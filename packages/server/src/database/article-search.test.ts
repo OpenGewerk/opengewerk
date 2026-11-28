@@ -220,6 +220,9 @@ describe('a catalogue of 700,000 articles', () => {
   beforeAll(async () => {
     // One connection: the triggers stay off only on the session that says so.
     const client = await admin.connect()
+    // The definition of the trigram index while it is gone, so that it comes
+    // back however the set-up ends.
+    let dropped: string | null = null
 
     try {
       // Off for the whole set-up: the triggers that write the search table,
@@ -259,6 +262,7 @@ describe('a catalogue of 700,000 articles', () => {
       }
 
       await client.query('drop index article_search_text')
+      dropped = index
       await client.query(
         `insert into article_search (id, tenant_id, article_id, text)
          select id, tenant_id, id, lower(number || ' ' || designation || coalesce(' ' || ean, ''))
@@ -273,9 +277,15 @@ describe('a catalogue of 700,000 articles', () => {
             and not exists (select 1 from article_search s where s.id = sa.id)`,
       )
       await client.query(index)
+      dropped = null
       await client.query('vacuum analyze articles, supplier_articles, article_search')
     } finally {
       await client.query(`set session_replication_role = origin`)
+
+      if (dropped !== null) {
+        await client.query(dropped)
+      }
+
       client.release()
     }
   }, 300_000)
