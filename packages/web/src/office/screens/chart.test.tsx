@@ -194,6 +194,30 @@ describe('the accounts', () => {
     expect(within(revenue).getByText('Umsätze zum allgemeinen Steuersatz')).toBeTruthy()
     expect(within(bank).getAllByText('keine')).toHaveLength(3)
   })
+
+  it('show an own account among the automatic accounts with its group in the VAT return', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', {
+      ...kept,
+      own: [
+        {
+          id: 'a-2',
+          number: '8401',
+          name: 'Erlöse Montage',
+          kind: 'Ertrag',
+          euer: 'Umsatzsteuerpflichtige Betriebseinnahmen',
+          vat: 'Umsätze zum allgemeinen Steuersatz',
+          bwa: 'Umsatzerlöse',
+        },
+      ],
+    })
+    mount()
+
+    const table = await screen.findByRole('table', { name: 'Eigene Konten' })
+    const own = within(table).getByRole('row', { name: /8401/ })
+
+    expect(within(own).getByText('Umsätze zum allgemeinen Steuersatz')).toBeTruthy()
+  })
 })
 
 describe('the office', () => {

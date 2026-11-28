@@ -375,6 +375,7 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
             <Column className="w-[64px]">Konto</Column>
             <Column>Bezeichnung</Column>
             <Column className="w-[190px]">EÜR</Column>
+            <Column className="w-[170px]">Voranmeldung</Column>
             <Column className="w-[130px]">BWA</Column>
             <Column className="w-[210px] text-right">
               <span className="sr-only">Ändern</span>
@@ -384,7 +385,7 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
         <tbody>
           {view.own.length === 0 ? (
             <tr>
-              <Cell colSpan={5} className="text-ink-muted">
+              <Cell colSpan={6} className="text-ink-muted">
                 Noch kein eigenes Konto.
               </Cell>
             </tr>
@@ -395,6 +396,9 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
                 <Cell>{account.name}</Cell>
                 <Cell>
                   <Place text={account.euer} />
+                </Cell>
+                <Cell>
+                  <Place text={account.vat} />
                 </Cell>
                 <Cell>
                   <Place text={account.bwa} />
@@ -460,7 +464,7 @@ function NewOwnPanel() {
         <SettingsText muted small>
           Weitere Konten legt der Betrieb selbst an, unter einer Nummer, die OpenGewerk nicht
           bebucht. Wohin ein eigenes Konto in EÜR und BWA gehört, ergibt sich aus dem Bereich seiner
-          Nummer.
+          Nummer, in der Voranmeldung aus der Steuerautomatik von DATEV, wo es eine gibt.
         </SettingsText>
         <div className="grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)]">
           <Field
