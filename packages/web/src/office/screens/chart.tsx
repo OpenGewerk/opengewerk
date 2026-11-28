@@ -68,6 +68,9 @@ function placesOf(account: { euer: string | null; vat?: string | null; bwa: stri
  * sees it all with nothing to press, like the taxes.
  */
 export function ChartScreen() {
+  // No business in the key: changing the business loads the page anew
+  // (`location.assign` in the platform's `office/tenants.tsx`), and with it
+  // a new cache, as for every screen of the office.
   const view = useQuery({ queryKey: ['chart'], queryFn: chartOfAccounts })
   const mayWrite = useMay('settings.write')
 
@@ -149,7 +152,8 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
           label="Kontenrahmen"
           options={chartOptions}
           value={picked}
-          disabled={!mayWrite}
+          // While a choice is on its way, a newer one would be lost when it lands.
+          disabled={!mayWrite || save.isPending}
           onChange={(value) => {
             setDraft(value)
             setSaved(false)

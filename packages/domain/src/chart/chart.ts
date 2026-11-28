@@ -564,17 +564,25 @@ export function placementOf(chart: Chart, number: string, day: IsoDate): Account
  * The tax an account books by itself on a day: its own, where OpenGewerk
  * ships it, or that of the automatic range it lies in, for an own account
  * among the accounts DATEV gives one function together.
+ *
+ * A number OpenGewerk ships an account under only for some years has no
+ * automatic outside them: 8192 took the small business only from 2025 on,
+ * and what it booked before is not in the data.
  */
 export function automaticOf(chart: Chart, number: string, day: IsoDate): AutomaticTax | null {
   refuseBeforeStart(chart, day)
 
-  const account = shipped[chart].accounts.find(
-    (candidate) =>
-      candidate.number === number && within(day, candidate.validFrom, candidate.validUntil),
+  const accounts = shipped[chart].accounts.filter((candidate) => candidate.number === number)
+  const account = accounts.find((candidate) =>
+    within(day, candidate.validFrom, candidate.validUntil),
   )
 
   if (account !== undefined) {
     return account.automatic
+  }
+
+  if (accounts.length > 0) {
+    return null
   }
 
   return automaticRangeOf(chart, number)?.tax ?? null

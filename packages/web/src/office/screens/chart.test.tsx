@@ -129,6 +129,42 @@ describe('a business without a chart', () => {
   })
 })
 
+describe('a choice on its way', () => {
+  it('holds the chart where it is, so that no newer choice is lost when it lands', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { chart: null, accounts: [], own: [] })
+
+    const answered = globalThis.fetch
+    let land: (() => void) | undefined
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Promise<Response>((resolve) => {
+            land = () => {
+              resolve(
+                new Response(JSON.stringify({ ...kept, chart: 'skr04', own: [] }), {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            }
+          })
+        : answered(path, init),
+    )
+    mount()
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    const skr03 = screen.getByRole('radio', { name: 'SKR03' })
+
+    await waitFor(() => {
+      expect(skr03.hasAttribute('disabled') || skr03.closest('fieldset')?.disabled).toBe(true)
+    })
+    land?.()
+  })
+})
+
 describe('the accounts', () => {
   it('show where each goes in the reports, and "keine" where it has no place', async () => {
     signedInAs('owner')

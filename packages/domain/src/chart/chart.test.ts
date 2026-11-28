@@ -7,6 +7,7 @@ import {
   accountFor,
   accountPurposes,
   type AccountPurpose,
+  automaticOf,
   type AutomaticTax,
   automaticTaxes,
   chartData,
@@ -101,6 +102,13 @@ describe('an account with a period', () => {
     }
   })
 
+  it('gives its number no automatic outside it, though an automatic range holds the number', () => {
+    expect(automaticOf('skr03', '8192', '2024-12-31' as IsoDate)).toBeNull()
+    expect(automaticOf('skr04', '4184', '2024-12-31' as IsoDate)).toBeNull()
+    expect(automaticOf('skr03', '8192', '2025-01-01' as IsoDate)).toBe('output_small_business')
+    expect(automaticOf('skr03', '8401', '2024-12-31' as IsoDate)).toBe('output_standard')
+  })
+
   it('answers nothing before the data begins, instead of a guess', () => {
     expect(() => accountFor('skr03', 'bank', '2023-12-31' as IsoDate)).toThrow(ChartError)
     expect(() => placementOf('skr03', '8400', '2023-12-31' as IsoDate)).toThrow(ChartError)
@@ -185,6 +193,7 @@ describe('the ranges of a chart', () => {
       ['4320', '7610', 'trade_tax'],
       ['4855', '6260', 'low_value_assets'],
       ['2375', '7680', 'premises_other'],
+      ['4681', '6691', 'meals'],
       ['4510', '7685', 'vehicle'],
       ['8921', '4645', 'private_vehicle_use'],
       ['8924', '4639', 'private_vehicle_use'],
@@ -232,6 +241,7 @@ describe('the ranges of a chart', () => {
     const day = '2026-11-28' as IsoDate
     const pairs = [
       ['2752', '4862', 'turnover_standard'],
+      ['8198', '4133', 'turnover_standard'],
       ['8340', '4340', 'turnover_other_rates'],
       ['8336', '4336', 'not_taxable'],
       ['8338', '4338', 'not_taxable'],
