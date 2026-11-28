@@ -389,6 +389,12 @@ export interface AutomaticRange {
   readonly from: string
   readonly to: string
   readonly tax: AutomaticTax
+  /**
+   * The first day the automatic holds. The data is read from one edition;
+   * an account the edition marks as new for its year (footnote 1) has no
+   * automatic before that year, and the data has no answer for it then.
+   */
+  readonly validFrom: IsoDate
   readonly source: string
 }
 
@@ -596,7 +602,15 @@ export function automaticOf(chart: Chart, number: string, day: IsoDate): Automat
     )
   }
 
-  return automaticRangeOf(chart, number)?.tax ?? null
+  const range = automaticRangeOf(chart, number)
+
+  if (range !== undefined && day < range.validFrom) {
+    throw new ChartError(
+      `Das Konto ${number} rechnet im ${chartLabels[chart]} seine Steuer erst ab dem ${range.validFrom} selbst, für den ${day} gibt der Kontenrahmen keine Antwort.`,
+    )
+  }
+
+  return range?.tax ?? null
 }
 
 /**

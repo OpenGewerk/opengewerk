@@ -130,6 +130,29 @@ describe('an account with a period', () => {
     expect(automaticOf('skr03', '8401', before)).toBe('output_standard')
   })
 
+  it('gives an account new in the edition its automatic only from that year on', () => {
+    const before = '2025-12-31' as IsoDate
+    const from = '2026-01-01' as IsoDate
+
+    for (const [chart, number] of [
+      ['skr03', '8198'],
+      ['skr03', '8708'],
+      ['skr04', '4133'],
+      ['skr04', '4709'],
+    ] as const) {
+      expect(() => automaticOf(chart, number, before), `${chart} ${number}`).toThrow(ChartError)
+      expect(automaticOf(chart, number, from), `${chart} ${number}`).toBe('output_standard')
+    }
+
+    expect(automaticOf('skr03', '8400', before)).toBe('output_standard')
+
+    for (const chart of charts) {
+      for (const range of chartData(chart).automatic) {
+        expect(['2024-01-01', '2026-01-01'], `${chart} ${range.from}`).toContain(range.validFrom)
+      }
+    }
+  })
+
   it('answers nothing for what is not a number of four digits', () => {
     expect(() => automaticOf('skr03', '84005', '2026-11-28' as IsoDate)).toThrow(ChartError)
     expect(() => automaticOf('skr04', '440', '2026-11-28' as IsoDate)).toThrow(ChartError)
