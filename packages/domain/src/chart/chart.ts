@@ -208,16 +208,27 @@ export const bwaPositionLabels: Readonly<Record<BwaPosition, string>> = {
  * function: a revenue account at 19 percent books the net amount to itself
  * and the tax to the account for it. Where an account has one, it also names
  * its place in the VAT return (`vatPositionOf`).
+ *
+ * `unplaced` is an automatic the chart gives without a rate OpenGewerk could
+ * read (collective accounts for cash discounts) or one the VAT return of #342
+ * has no place for yet (a tax warehouse, section 13a UStG). No own account
+ * takes such a number (`ownAccountProblem`).
  */
 export const automaticTaxes = [
   'output_standard',
   'output_reduced',
   'output_zero',
+  'output_other_rate',
   'output_reverse_charge',
   'output_tax_free',
+  'output_not_taxable',
   'output_small_business',
   'input_standard',
   'input_reduced',
+  'input_other_rate',
+  'input_acquisition',
+  'input_reverse_charge',
+  'unplaced',
 ] as const
 
 export type AutomaticTax = (typeof automaticTaxes)[number]
@@ -231,9 +242,13 @@ export const vatPositions = [
   'turnover_standard',
   'turnover_reduced',
   'turnover_zero',
+  'turnover_other_rates',
   'reverse_charge_supplier',
   'tax_free',
+  'not_taxable',
   'input_tax',
+  'intra_community_acquisition',
+  'reverse_charge_recipient',
 ] as const
 
 export type VatPosition = (typeof vatPositions)[number]
@@ -242,21 +257,31 @@ export const vatPositionLabels: Readonly<Record<VatPosition, string>> = {
   turnover_standard: 'Umsätze zum allgemeinen Steuersatz',
   turnover_reduced: 'Umsätze zum ermäßigten Steuersatz',
   turnover_zero: 'Umsätze zum Nullsteuersatz, § 12 Abs. 3 UStG',
+  turnover_other_rates: 'Umsätze zu anderen Steuersätzen',
   reverse_charge_supplier: 'Umsätze, für die der Leistungsempfänger die Steuer schuldet',
   tax_free: 'Steuerfreie Umsätze',
+  not_taxable: 'Nicht steuerbare Umsätze',
   input_tax: 'Abziehbare Vorsteuer',
+  intra_community_acquisition: 'Innergemeinschaftliche Erwerbe',
+  reverse_charge_recipient: 'Bezogene Leistungen, für die der Betrieb die Steuer schuldet',
 }
 
 const vatPositionOfTax: Readonly<Record<AutomaticTax, VatPosition | null>> = {
   output_standard: 'turnover_standard',
   output_reduced: 'turnover_reduced',
   output_zero: 'turnover_zero',
+  output_other_rate: 'turnover_other_rates',
   output_reverse_charge: 'reverse_charge_supplier',
   output_tax_free: 'tax_free',
+  output_not_taxable: 'not_taxable',
   // A small business files no VAT return (section 19 (1) UStG).
   output_small_business: null,
   input_standard: 'input_tax',
   input_reduced: 'input_tax',
+  input_other_rate: 'input_tax',
+  input_acquisition: 'intra_community_acquisition',
+  input_reverse_charge: 'reverse_charge_recipient',
+  unplaced: null,
 }
 
 export function vatPositionOf(tax: AutomaticTax | null): VatPosition | null {
@@ -552,10 +577,12 @@ export function automaticOf(chart: Chart, number: string, day: IsoDate): Automat
     return account.automatic
   }
 
-  return (
-    shipped[chart].automatic.find((range) => range.from <= number && number <= range.to)?.tax ??
-    null
-  )
+  return automaticRangeOf(chart, number)?.tax ?? null
+}
+
+/** The automatic range a number lies in, from the edition the data is read from. */
+function automaticRangeOf(chart: Chart, number: string): AutomaticRange | undefined {
+  return shipped[chart].automatic.find((range) => range.from <= number && number <= range.to)
 }
 
 /** Every number a chart ships an account under, in any year. */
@@ -579,6 +606,10 @@ export function ownAccountProblem(chart: Chart, number: string, name: string): s
 
   if (shippedNumbers(chart).has(number)) {
     return `Unter ${number} führt der ${chartLabels[chart]} schon ein Konto, das OpenGewerk bebucht.`
+  }
+
+  if (automaticRangeOf(chart, number)?.tax === 'unplaced') {
+    return `Das Konto ${number} rechnet im ${chartLabels[chart]} seine Steuer selbst, und diese Automatik kann OpenGewerk noch nicht in die Voranmeldung einordnen.`
   }
 
   const trimmed = name.trim()

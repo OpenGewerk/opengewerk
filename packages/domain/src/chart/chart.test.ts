@@ -7,6 +7,8 @@ import {
   accountFor,
   accountPurposes,
   type AccountPurpose,
+  type AutomaticTax,
+  automaticTaxes,
   chartData,
   ChartError,
   charts,
@@ -209,6 +211,111 @@ describe('the ranges of a chart', () => {
     expect(placementOf('skr03', '8420', day).vat).toBeNull()
   })
 
+  it('hold each number in one automatic range at most, with a tax OpenGewerk knows', () => {
+    for (const chart of charts) {
+      const sorted = [...chartData(chart).automatic].sort((a, b) => a.from.localeCompare(b.from))
+
+      sorted.forEach((range, index) => {
+        expect(automaticTaxes, `${chart} ${range.from}`).toContain(range.tax)
+        expect(range.to >= range.from, `${chart} ${range.from}`).toBe(true)
+
+        const before = sorted[index - 1]
+
+        if (before !== undefined) {
+          expect(range.from > before.to, `${chart} ${before.from} ${range.from}`).toBe(true)
+        }
+      })
+    }
+  })
+
+  it('place every automatic of both charts in the VAT return, or leave it unplaced', () => {
+    const day = '2026-11-28' as IsoDate
+    const pairs = [
+      ['2752', '4862', 'turnover_standard'],
+      ['8340', '4340', 'turnover_other_rates'],
+      ['8336', '4336', 'not_taxable'],
+      ['8338', '4338', 'not_taxable'],
+      ['8125', '4125', 'tax_free'],
+      ['8335', '4335', 'reverse_charge_supplier'],
+      ['1518', '1186', 'input_tax'],
+      ['3505', '5505', 'input_tax'],
+      ['3425', '5425', 'intra_community_acquisition'],
+      ['3120', '5920', 'reverse_charge_recipient'],
+      ['3730', '5730', null],
+      ['3560', '5560', null],
+    ] as const
+
+    for (const [skr03, skr04, vat] of pairs) {
+      expect(placementOf('skr03', skr03, day).vat, skr03).toBe(vat)
+      expect(placementOf('skr04', skr04, day).vat, skr04).toBe(vat)
+    }
+  })
+
+  it('split the revenue by the tax status of the accounts in it', () => {
+    const day = '2026-11-28' as IsoDate
+    const samples = [
+      ['skr03', '8310', 'taxable_revenue'],
+      ['skr03', '8320', 'tax_free_revenue'],
+      ['skr03', '8331', 'tax_free_revenue'],
+      ['skr03', '8335', 'tax_free_revenue'],
+      ['skr03', '8514', 'tax_free_revenue'],
+      ['skr03', '8519', 'taxable_revenue'],
+      ['skr03', '8590', 'taxable_revenue'],
+      ['skr03', '8614', 'tax_free_revenue'],
+      ['skr03', '8707', 'small_business_revenue'],
+      ['skr04', '4133', 'taxable_revenue'],
+      ['skr04', '4134', 'taxable_revenue'],
+      ['skr04', '4135', 'tax_free_revenue'],
+      ['skr04', '4136', 'taxable_revenue'],
+      ['skr04', '4320', 'tax_free_revenue'],
+      ['skr04', '4335', 'tax_free_revenue'],
+      ['skr04', '4940', 'taxable_revenue'],
+      ['skr04', '4949', 'tax_free_revenue'],
+      ['skr04', '4707', 'small_business_revenue'],
+    ] as const
+
+    for (const [chart, number, euer] of samples) {
+      expect(placementOf(chart, number, day).euer, `${chart} ${number}`).toBe(euer)
+    }
+  })
+
+  it('give every revenue account with an automatic the status its tax has in the profit statement', () => {
+    const day = '2026-11-28' as IsoDate
+    const revenue: readonly (string | null)[] = [
+      'taxable_revenue',
+      'tax_free_revenue',
+      'small_business_revenue',
+    ]
+    const statusOfTax: Partial<Record<AutomaticTax, string>> = {
+      output_standard: 'taxable_revenue',
+      output_reduced: 'taxable_revenue',
+      output_zero: 'taxable_revenue',
+      output_other_rate: 'taxable_revenue',
+      output_reverse_charge: 'tax_free_revenue',
+      output_tax_free: 'tax_free_revenue',
+      output_not_taxable: 'tax_free_revenue',
+      output_small_business: 'small_business_revenue',
+    }
+    let checked = 0
+
+    for (const chart of charts) {
+      for (const range of chartData(chart).automatic) {
+        const wanted = statusOfTax[range.tax]
+
+        for (let number = Number(range.from); number <= Number(range.to); number += 1) {
+          const placement = placementOf(chart, String(number).padStart(4, '0'), day)
+
+          if (wanted !== undefined && revenue.includes(placement.euer)) {
+            expect(placement.euer, `${chart} ${String(number)}`).toBe(wanted)
+            checked += 1
+          }
+        }
+      }
+    }
+
+    expect(checked).toBeGreaterThan(100)
+  })
+
   it('refuse what is not a number of four digits', () => {
     expect(() => rangeOf('skr03', '840')).toThrow(ChartError)
     expect(() => rangeOf('skr04', '84000')).toThrow(ChartError)
@@ -226,6 +333,13 @@ describe('an own account', () => {
     expect(ownAccountProblem('skr03', '8400', 'Erlöse')).toMatch(/schon ein Konto/)
     expect(ownAccountProblem('skr03', '8195', 'Erlöse')).toMatch(/schon ein Konto/)
     expect(ownAccountProblem('skr04', '1800', 'Bank')).toMatch(/schon ein Konto/)
+  })
+
+  it('is refused under a number whose automatic OpenGewerk cannot place, and taken among those it can', () => {
+    expect(ownAccountProblem('skr03', '3730', 'Skonti')).toMatch(/Automatik/)
+    expect(ownAccountProblem('skr04', '5560', 'Lager')).toMatch(/Automatik/)
+    expect(ownAccountProblem('skr03', '8401', 'Erlöse Montage')).toBeNull()
+    expect(ownAccountProblem('skr04', '4401', 'Erlöse Montage')).toBeNull()
   })
 
   it('is refused without four digits or without a name, and with a name too long for a list', () => {
