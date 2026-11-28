@@ -52,6 +52,7 @@ const screens = {
   serviceCall: () => import('./screens/service-call.js'),
   emergencySurcharges: () => import('./screens/emergency-surcharges.js'),
   onCall: () => import('./screens/on-call.js'),
+  chart: () => import('./screens/chart.js'),
   letterhead: () => import('./screens/letterhead.js'),
   numberRanges: () => import('./screens/number-ranges.js'),
   markupSetting: () => import('./screens/markup-setting.js'),
@@ -155,6 +156,7 @@ const ProcessingRecordScreen = lazyRouteComponent(
 )
 const MailSettingsScreen = lazyRouteComponent(screens.mailSettings, 'MailSettingsScreen')
 const TaxScreen = lazyRouteComponent(screens.taxes, 'TaxScreen')
+const ChartScreen = lazyRouteComponent(screens.chart, 'ChartScreen')
 const TextSnippetScreen = lazyRouteComponent(screens.textSnippets, 'TextSnippetScreen')
 const GridOperatorList = lazyRouteComponent(screens.gridOperators, 'GridOperatorList')
 const GridOperatorScreen = lazyRouteComponent(screens.gridOperators, 'GridOperatorScreen')
@@ -508,6 +510,11 @@ const routes = [
     getParentRoute: () => office,
     path: '/einstellungen/steuern',
     component: TaxScreen,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/einstellungen/kontenrahmen',
+    component: ChartScreen,
   }),
   createRoute({
     getParentRoute: () => office,

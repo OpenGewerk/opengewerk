@@ -1,0 +1,224 @@
+import type { RoleKey } from '@opengewerk/domain'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { InRouter } from '../../app/in-router.js'
+import type { ChartView } from '../../session/chart.js'
+import { aTenantChoice } from '../../session/test-tenants.js'
+import { ChartScreen } from './chart.js'
+
+/**
+ * The chart of accounts of a business (#320) on its screen: the owner
+ * chooses and keeps own accounts, the office sees the same without anything
+ * to press, and what the server refuses stands on the screen in its words.
+ */
+
+interface Call {
+  readonly path: string
+  readonly method: string
+  readonly body: unknown
+}
+
+let calls: Call[]
+let answers: Map<string, { status: number; body: unknown }>
+
+function serverSays(method: string, path: string, body: unknown, status = 200): void {
+  answers.set(`${method} ${path}`, { status, body })
+}
+
+function signedInAs(...roles: RoleKey[]) {
+  serverSays('GET', '/api/auth/get-session', {
+    user: { id: 'u-1', email: 'chefin@nord.example.de', name: 'Christa Chefin' },
+    session: { activeTenantId: 't-1' },
+  })
+  serverSays('GET', '/auth/tenants', [aTenantChoice(roles)])
+}
+
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  render(
+    <QueryClientProvider client={client}>
+      <InRouter>
+        <ChartScreen />
+      </InRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const kept: ChartView = {
+  chart: 'skr03',
+  accounts: [
+    {
+      number: '8400',
+      name: 'Erlöse 19 % USt',
+      kind: 'Ertrag',
+      euer: 'Umsatzsteuerpflichtige Betriebseinnahmen',
+      vat: 'Umsätze zum allgemeinen Steuersatz',
+      bwa: 'Umsatzerlöse',
+    },
+    { number: '1200', name: 'Bank', kind: 'Aktivkonto', euer: null, vat: null, bwa: null },
+  ],
+  own: [
+    {
+      id: 'a-1',
+      number: '4986',
+      name: 'Arbeitskleidung',
+      kind: 'Aufwand',
+      euer: 'Übrige Betriebsausgaben',
+      vat: null,
+      bwa: 'Sonstige Kosten',
+    },
+  ],
+}
+
+beforeEach(() => {
+  calls = []
+  answers = new Map()
+  serverSays('GET', '/settings/chart', kept)
+
+  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+
+    calls.push({
+      path,
+      method,
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
+    })
+
+    const answer = answers.get(`${method} ${path}`) ?? { status: 200, body: {} }
+
+    return Promise.resolve(
+      new Response(JSON.stringify(answer.body), {
+        status: answer.status,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+  })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('a business without a chart', () => {
+  it('chooses one, and only then sees the accounts', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { chart: null, accounts: [], own: [] })
+    serverSays('PUT', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    mount()
+
+    expect(await screen.findByText('Noch kein Kontenrahmen gewählt.')).toBeTruthy()
+    expect(screen.queryByRole('table', { name: 'Konten, die OpenGewerk bebucht' })).toBeNull()
+
+    await userEvent.click(screen.getByRole('radio', { name: 'SKR04' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
+    expect(calls.find((call) => call.method === 'PUT')).toMatchObject({
+      path: '/settings/chart',
+      body: { chart: 'skr04' },
+    })
+    expect(
+      await screen.findByRole('table', { name: 'Konten, die OpenGewerk bebucht' }),
+    ).toBeTruthy()
+  })
+})
+
+describe('the accounts', () => {
+  it('show where each goes in the reports, and "keine" where it has no place', async () => {
+    signedInAs('owner')
+    mount()
+
+    const table = await screen.findByRole('table', { name: 'Konten, die OpenGewerk bebucht' })
+    const revenue = within(table).getByRole('row', { name: /8400/ })
+    const bank = within(table).getByRole('row', { name: /1200/ })
+
+    expect(within(revenue).getByText('Umsätze zum allgemeinen Steuersatz')).toBeTruthy()
+    expect(within(bank).getAllByText('keine')).toHaveLength(3)
+  })
+})
+
+describe('the office', () => {
+  it('sees the chart and the accounts with nothing to press', async () => {
+    signedInAs('office')
+    mount()
+
+    expect(await screen.findByText('Gewählt: SKR03.')).toBeTruthy()
+    expect(await screen.findByText('Arbeitskleidung')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Umbenennen' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Entfernen' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Konto anlegen' })).toBeNull()
+    expect(
+      screen.getByRole('radio', { name: 'SKR04' }).hasAttribute('disabled') ||
+        screen.getByRole('radio', { name: 'SKR04' }).closest('fieldset')?.disabled,
+    ).toBe(true)
+  })
+})
+
+describe('an own account', () => {
+  it('is sent with its number and name, and a refusal stands on the screen', async () => {
+    signedInAs('owner')
+    serverSays(
+      'POST',
+      '/settings/chart/accounts',
+      { message: 'Das Konto 4986 gibt es schon.' },
+      409,
+    )
+    mount()
+
+    await userEvent.type(await screen.findByLabelText('Kontonummer'), '4986')
+    await userEvent.type(screen.getByLabelText('Bezeichnung'), 'Schutzkleidung')
+    await userEvent.click(screen.getByRole('button', { name: 'Konto anlegen' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Das Konto 4986 gibt es schon.')
+    expect(calls.find((call) => call.method === 'POST')).toMatchObject({
+      path: '/settings/chart/accounts',
+      body: { number: '4986', name: 'Schutzkleidung' },
+    })
+  })
+
+  it('takes a new name', async () => {
+    signedInAs('owner')
+    serverSays('PATCH', '/settings/chart/accounts/a-1', kept)
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Umbenennen' }))
+
+    const field = screen.getByLabelText('Neue Bezeichnung für 4986')
+
+    await userEvent.clear(field)
+    await userEvent.type(field, 'Arbeitskleidung und Schutzausrüstung')
+    await userEvent.click(within(field.closest('form')!).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PATCH')).toMatchObject({
+        path: '/settings/chart/accounts/a-1',
+        body: { name: 'Arbeitskleidung und Schutzausrüstung' },
+      })
+    })
+  })
+
+  it('is removed only after the question', async () => {
+    signedInAs('owner')
+    serverSays('DELETE', '/settings/chart/accounts/a-1', { ...kept, own: [] })
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Entfernen' }))
+
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(false)
+
+    const question = screen.getByRole('alertdialog', { name: 'Konto 4986 entfernen?' })
+
+    await userEvent.click(within(question).getByRole('button', { name: 'Entfernen' }))
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'DELETE')?.path).toBe(
+        '/settings/chart/accounts/a-1',
+      )
+    })
+  })
+})

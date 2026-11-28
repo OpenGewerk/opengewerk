@@ -111,6 +111,7 @@ export { type FormValue, type FormValues, type GroupBlock, readFormValues } from
 
 // The deadline engine of section 1.2 (#283): one record for everything that
 // falls due. The kinds are data, from the core and from the trade packages.
+export * from './chart/chart.js'
 export * from './deadlines/core.js'
 export * from './deadlines/deadline.js'
 // The kind, the registry and its factory share their names with the general

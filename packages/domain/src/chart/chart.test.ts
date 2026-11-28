@@ -1,0 +1,203 @@
+import type { IsoDate } from '@opengewerk/platform-domain'
+import { describe, expect, it } from 'vitest'
+
+import { taxTreatments } from '../model/document.js'
+import { vatRates } from '../rules/tax.js'
+import {
+  accountFor,
+  accountPurposes,
+  type AccountPurpose,
+  chartData,
+  ChartError,
+  charts,
+  ownAccountProblem,
+  placementOf,
+  rangeOf,
+  revenuePurposes,
+  taxGroupOf,
+  taxGroups,
+  taxKeys,
+} from './chart.js'
+
+/** A day in each year the data covers, and the turn of the year in between. */
+const days: readonly IsoDate[] = [
+  '2024-01-01',
+  '2024-12-31',
+  '2025-01-01',
+  '2026-11-28',
+  '2031-06-30',
+] as IsoDate[]
+
+describe('the tax groups', () => {
+  it('cover every rate and treatment a document line can have', () => {
+    for (const rate of vatRates) {
+      for (const treatment of taxTreatments) {
+        expect(taxGroups).toContain(taxGroupOf(rate, treatment))
+      }
+    }
+
+    expect(taxGroupOf('standard', 'small_business')).toBe('small_business')
+    expect(taxGroupOf('zero', 'reverse_charge')).toBe('reverse_charge')
+    expect(taxGroupOf('zero', 'standard')).toBe('zero_rate')
+  })
+
+  it('have a revenue account and a tax key, or an account that carries the tax, in both charts on every day', () => {
+    for (const chart of charts) {
+      for (const group of taxGroups) {
+        for (const day of days) {
+          const account = accountFor(chart, revenuePurposes[group], day)
+
+          expect(account.number).toMatch(/^[0-9]{4}$/)
+          expect(taxKeys[group] !== null || account.automatic !== null).toBe(true)
+        }
+      }
+    }
+  })
+
+  it('put a revenue account where the profit statement and the VAT return expect it', () => {
+    const expected: Readonly<Record<string, readonly [string | null, string | null]>> = {
+      standard_rate: ['taxable_revenue', 'turnover_standard'],
+      reduced_rate: ['taxable_revenue', 'turnover_reduced'],
+      zero_rate: ['taxable_revenue', 'turnover_zero'],
+      reverse_charge: ['tax_free_revenue', 'reverse_charge_supplier'],
+      tax_free: ['tax_free_revenue', 'tax_free'],
+      small_business: ['small_business_revenue', null],
+    }
+
+    for (const chart of charts) {
+      for (const group of taxGroups) {
+        const day = '2026-11-28' as IsoDate
+        const placement = placementOf(
+          chart,
+          accountFor(chart, revenuePurposes[group], day).number,
+          day,
+        )
+
+        expect([placement.kind, placement.euer, placement.vat]).toEqual([
+          'revenue',
+          ...(expected[group] ?? []),
+        ])
+        expect(placement.bwa).toBe('revenue')
+      }
+    }
+  })
+})
+
+describe('an account with a period', () => {
+  it('holds its purpose only within it', () => {
+    const smallBusiness = { skr03: ['8195', '8192'], skr04: ['4185', '4184'] } as const
+
+    for (const chart of charts) {
+      const [before, after] = smallBusiness[chart]
+
+      expect(accountFor(chart, 'revenue_small_business', '2024-12-31' as IsoDate).number).toBe(
+        before,
+      )
+      expect(accountFor(chart, 'revenue_small_business', '2025-01-01' as IsoDate).number).toBe(
+        after,
+      )
+    }
+  })
+
+  it('answers nothing before the data begins, instead of a guess', () => {
+    expect(() => accountFor('skr03', 'bank', '2023-12-31' as IsoDate)).toThrow(ChartError)
+  })
+
+  it('leaves no purpose without an account and none with two, in either chart', () => {
+    for (const chart of charts) {
+      const { accounts } = chartData(chart)
+
+      for (const purpose of accountPurposes) {
+        const held = accounts.filter((account) => account.purpose === purpose)
+
+        expect(held.length, `${chart} ${purpose}`).toBeGreaterThan(0)
+
+        for (const day of days) {
+          const on = held.filter(
+            (account) =>
+              account.validFrom <= day &&
+              (account.validUntil === null || day <= account.validUntil),
+          )
+
+          expect(on, `${chart} ${purpose} ${day}`).toHaveLength(1)
+        }
+      }
+    }
+  })
+})
+
+describe('the ranges of a chart', () => {
+  it('hold every four digit number exactly once', () => {
+    for (const chart of charts) {
+      const { ranges } = chartData(chart)
+      let next = 0
+
+      for (const range of ranges) {
+        expect(Number(range.from), `${chart} ${range.from}`).toBe(next)
+        expect(Number(range.to)).toBeGreaterThanOrEqual(Number(range.from))
+        next = Number(range.to) + 1
+      }
+
+      expect(next).toBe(10_000)
+    }
+  })
+
+  it('place every account OpenGewerk books where its purpose belongs', () => {
+    const expected: Partial<Record<AccountPurpose, readonly [string, string | null]>> = {
+      cash: ['asset', null],
+      bank: ['asset', null],
+      receivables: ['asset', null],
+      payables: ['liability', null],
+      input_vat_reduced: ['asset', 'input_tax'],
+      input_vat_standard: ['asset', 'input_tax'],
+      output_vat_reduced: ['liability', 'vat_received'],
+      output_vat_standard: ['liability', 'vat_received'],
+      vat_prepayments: ['liability', 'vat_paid'],
+      private_withdrawals: ['private', null],
+      private_contributions: ['private', null],
+      external_services: ['expense', 'external_services'],
+      goods_reduced: ['expense', 'goods'],
+      goods_standard: ['expense', 'goods'],
+      bank_charges: ['expense', 'other_expenses'],
+      carryforward: ['carryforward', null],
+    }
+
+    for (const chart of charts) {
+      for (const account of chartData(chart).accounts) {
+        const wanted = expected[account.purpose]
+
+        if (wanted !== undefined) {
+          const placement = placementOf(chart, account.number, account.validFrom)
+
+          expect([placement.kind, placement.euer], `${chart} ${account.number}`).toEqual(wanted)
+        }
+      }
+    }
+  })
+
+  it('refuse what is not a number of four digits', () => {
+    expect(() => rangeOf('skr03', '840')).toThrow(ChartError)
+    expect(() => rangeOf('skr04', '84000')).toThrow(ChartError)
+    expect(() => rangeOf('skr04', 'abcd')).toThrow(ChartError)
+  })
+})
+
+describe('an own account', () => {
+  it('takes a free number of four digits and a name', () => {
+    expect(ownAccountProblem('skr03', '4986', 'Arbeitskleidung')).toBeNull()
+    expect(ownAccountProblem('skr04', '6846', 'Arbeitskleidung')).toBeNull()
+  })
+
+  it('is refused under a number OpenGewerk books, in any year', () => {
+    expect(ownAccountProblem('skr03', '8400', 'Erlöse')).toMatch(/schon ein Konto/)
+    expect(ownAccountProblem('skr03', '8195', 'Erlöse')).toMatch(/schon ein Konto/)
+    expect(ownAccountProblem('skr04', '1800', 'Bank')).toMatch(/schon ein Konto/)
+  })
+
+  it('is refused without four digits or without a name, and with a name too long for a list', () => {
+    expect(ownAccountProblem('skr03', '498', 'Kleidung')).toMatch(/vier Ziffern/)
+    expect(ownAccountProblem('skr03', '4986', '   ')).toMatch(/Bezeichnung/)
+    expect(ownAccountProblem('skr03', '4986', 'x'.repeat(61))).toMatch(/höchstens 60/)
+    expect(ownAccountProblem('skr03', '4986', 'x'.repeat(60))).toBeNull()
+  })
+})

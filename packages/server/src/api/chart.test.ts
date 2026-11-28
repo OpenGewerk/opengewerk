@@ -1,0 +1,247 @@
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import { Database, newId } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { ApiModule } from './api.module.js'
+import { as, testIdentities as identities } from './test-identity.js'
+
+/**
+ * The chart of accounts and the own accounts of a business (#320), through
+ * HTTP. Worth testing: who may choose and keep accounts, what is refused, that
+ * the chart does not change under the own accounts, and that a business sees
+ * nothing of the next.
+ */
+
+const north = { id: newId<'tenant'>(), name: 'Elektro Nord GmbH' }
+const south = { id: newId<'tenant'>(), name: 'Elektro Süd GmbH' }
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+
+const owner = as(north.id, 'owner')
+const office = as(north.id, 'office')
+const southOwner = as(south.id, 'owner')
+
+function http() {
+  return request(app.getHttpServer())
+}
+
+interface View {
+  readonly chart: string | null
+  readonly accounts: readonly {
+    number: string
+    name: string
+    euer: string | null
+    vat: string | null
+  }[]
+  readonly own: readonly {
+    id: string
+    number: string
+    name: string
+    euer: string | null
+    bwa: string | null
+  }[]
+}
+
+async function view(who = owner): Promise<View> {
+  return (await http().get('/settings/chart').set('x-test-identity', who).expect(200)).body as View
+}
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  await admin.query('insert into tenants (id, name) values ($1, $2), ($3, $4)', [
+    north.id,
+    north.name,
+    south.id,
+    south.name,
+  ])
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [ApiModule.create(database, identities)],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+})
+
+afterAll(async () => {
+  await app.close()
+  await database.close()
+  await admin.end()
+})
+
+describe('a business that has not started its books', () => {
+  it('has no chart and no accounts, and the office may see that', async () => {
+    expect(await view(office)).toEqual({ chart: null, accounts: [], own: [] })
+  })
+
+  it('keeps no own account before it has chosen a chart', async () => {
+    const answer = await http()
+      .post('/settings/chart/accounts')
+      .set('x-test-identity', southOwner)
+      .send({ number: '6846', name: 'Arbeitskleidung' })
+      .expect(409)
+
+    expect(answer.body.message).toMatch(/Zuerst wird der Kontenrahmen gewählt/)
+  })
+})
+
+describe('choosing the chart', () => {
+  it('belongs to whoever answers for the business, not to the office', async () => {
+    await http()
+      .put('/settings/chart')
+      .set('x-test-identity', office)
+      .send({ chart: 'skr03' })
+      .expect(403)
+  })
+
+  it('takes SKR03 or SKR04 and nothing else', async () => {
+    await http()
+      .put('/settings/chart')
+      .set('x-test-identity', owner)
+      .send({ chart: 'skr05' })
+      .expect(400)
+  })
+
+  it('shows the accounts OpenGewerk books today, with their place in the reports', async () => {
+    const answer = await http()
+      .put('/settings/chart')
+      .set('x-test-identity', owner)
+      .send({ chart: 'skr03' })
+      .expect(200)
+    const body = answer.body as View
+
+    expect(body.chart).toBe('skr03')
+    expect(body.accounts.find((account) => account.number === '8400')).toMatchObject({
+      name: 'Erlöse 19 % USt',
+      euer: 'Umsatzsteuerpflichtige Betriebseinnahmen',
+      vat: 'Umsätze zum allgemeinen Steuersatz',
+    })
+    // The small business revenue moved to 8192 in 2025; 8195 is reserved now.
+    expect(body.accounts.map((account) => account.number)).toContain('8192')
+    expect(body.accounts.map((account) => account.number)).not.toContain('8195')
+  })
+})
+
+describe('an own account', () => {
+  it('is kept under a free number and placed by its range', async () => {
+    const answer = await http()
+      .post('/settings/chart/accounts')
+      .set('x-test-identity', owner)
+      .send({ number: '4986', name: '  Arbeitskleidung ' })
+      .expect(201)
+
+    expect((answer.body as View).own).toEqual([
+      expect.objectContaining({
+        number: '4986',
+        name: 'Arbeitskleidung',
+        euer: 'Übrige Betriebsausgaben',
+        bwa: 'Sonstige Kosten',
+      }),
+    ])
+  })
+
+  it('is refused under a number OpenGewerk books, a number it has already, or no number at all', async () => {
+    const booked = await http()
+      .post('/settings/chart/accounts')
+      .set('x-test-identity', owner)
+      .send({ number: '8400', name: 'Erlöse' })
+      .expect(400)
+
+    expect(booked.body.message).toMatch(/schon ein Konto/)
+
+    const twice = await http()
+      .post('/settings/chart/accounts')
+      .set('x-test-identity', owner)
+      .send({ number: '4986', name: 'Schutzkleidung' })
+      .expect(409)
+
+    expect(twice.body.message).toBe('Das Konto 4986 gibt es schon.')
+
+    await http()
+      .post('/settings/chart/accounts')
+      .set('x-test-identity', owner)
+      .send({ number: '49860', name: 'Schutzkleidung' })
+      .expect(400)
+  })
+
+  it('belongs to whoever answers for the business, not to the office', async () => {
+    await http()
+      .post('/settings/chart/accounts')
+      .set('x-test-identity', office)
+      .send({ number: '4987', name: 'Schutzkleidung' })
+      .expect(403)
+  })
+
+  it('keeps the chart from changing as long as it is there', async () => {
+    const answer = await http()
+      .put('/settings/chart')
+      .set('x-test-identity', owner)
+      .send({ chart: 'skr04' })
+      .expect(409)
+
+    expect(answer.body.message).toMatch(/eigene Konten im SKR03/)
+    expect((await view()).chart).toBe('skr03')
+  })
+
+  it('keeps the chart from changing in the database as well, past the route', async () => {
+    await expect(
+      admin.query(`update chart_choices set chart = 'skr04' where tenant_id = $1`, [north.id]),
+    ).rejects.toMatchObject({ code: '23503', constraint: 'own_accounts_in_chart_of_tenant' })
+  })
+
+  it('is not seen, renamed or removed by the business next door', async () => {
+    const [own] = (await view()).own
+
+    await http()
+      .put('/settings/chart')
+      .set('x-test-identity', southOwner)
+      .send({ chart: 'skr03' })
+      .expect(200)
+
+    expect((await view(southOwner)).own).toEqual([])
+
+    await http()
+      .patch(`/settings/chart/accounts/${own!.id}`)
+      .set('x-test-identity', southOwner)
+      .send({ name: 'Fremd' })
+      .expect(404)
+    await http()
+      .delete(`/settings/chart/accounts/${own!.id}`)
+      .set('x-test-identity', southOwner)
+      .expect(404)
+
+    expect((await view()).own).toEqual([expect.objectContaining({ name: 'Arbeitskleidung' })])
+  })
+
+  it('takes a new name, and once it is removed the chart may change', async () => {
+    const [own] = (await view()).own
+
+    const renamed = await http()
+      .patch(`/settings/chart/accounts/${own!.id}`)
+      .set('x-test-identity', owner)
+      .send({ name: 'Arbeitskleidung und Schutzausrüstung' })
+      .expect(200)
+
+    expect((renamed.body as View).own[0]?.name).toBe('Arbeitskleidung und Schutzausrüstung')
+
+    await http()
+      .delete(`/settings/chart/accounts/${own!.id}`)
+      .set('x-test-identity', owner)
+      .expect(200)
+    await http()
+      .put('/settings/chart')
+      .set('x-test-identity', owner)
+      .send({ chart: 'skr04' })
+      .expect(200)
+
+    expect((await view()).chart).toBe('skr04')
+  })
+})

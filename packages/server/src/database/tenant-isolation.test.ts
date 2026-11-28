@@ -871,6 +871,14 @@ const crossings: readonly {
             values (${own.tenant}, 'vde-0100-600', 1, ${own.installation}, ${other.job}, current_date)`,
   },
   {
+    // The chart of an own account is the one its own business chose, never
+    // the other's: North keeps SKR03, South SKR04 (#320).
+    key: 'own_accounts_in_chart_of_tenant',
+    write: (own) =>
+      sql`insert into own_accounts (tenant_id, chart, number, name)
+            values (${own.tenant}, 'skr04', '4986', 'Arbeitskleidung')`,
+  },
+  {
     key: 'letterheads_logo_in_tenant',
     write: (own, other) => repoint('letterheads', 'logo_file_id', own.letterhead, other.file),
   },
@@ -1557,6 +1565,8 @@ interface Planted {
   readonly attachment: string
   readonly timeEntry: string
   readonly letterhead: string
+  /** SKR03 in North, SKR04 in South (#320). */
+  readonly chartChoice: string
   readonly invitation: string
   readonly task: string
   readonly mail: string
@@ -1764,6 +1774,10 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
       [tenant, user],
     ),
     letterhead: await one('insert into letterheads (tenant_id) values ($1)', [tenant]),
+    chartChoice: await one('insert into chart_choices (tenant_id, chart) values ($1, $2)', [
+      tenant,
+      slug === 'nord' ? 'skr03' : 'skr04',
+    ]),
     tag: await one('insert into tags (tenant_id, name) values ($1, $2)', [tenant, `Tag ${slug}`]),
     siteAccess: await one(
       "insert into site_accesses (tenant_id, site_id, designation) values ($1, $2, 'Schlüsseltresor Hof')",

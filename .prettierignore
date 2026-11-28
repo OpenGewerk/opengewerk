@@ -17,3 +17,8 @@ pnpm-lock.yaml
 # drizzle-kit generates the migrations and rewrites the meta folder on every
 # run. Formatting it only gets it back reformatted at the next generate.
 packages/server/migrations/
+
+# The charts of accounts stand one range or account to a line, so that a check
+# against the DATEV chart, and every later change, reads line by line. Prettier
+# would spread each line over eight.
+packages/domain/src/chart/data/

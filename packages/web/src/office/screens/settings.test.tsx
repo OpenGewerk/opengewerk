@@ -80,6 +80,7 @@ describe('the settings', () => {
     expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
       '/einstellungen/briefkopf',
       '/einstellungen/steuern',
+      '/einstellungen/kontenrahmen',
       '/einstellungen/nummernkreise',
       '/einstellungen/zahlungsziel',
       '/einstellungen/aufschlag',
@@ -112,7 +113,7 @@ describe('the settings', () => {
     expect(screen.queryByRole('link', { name: /Zugänge/ })).toBeNull()
     expect(screen.queryByRole('link', { name: /Änderungsprotokoll/ })).toBeNull()
     // "Datenschutz" it reads; deleting there is for whoever leads (#317).
-    expect(screen.getAllByRole('link')).toHaveLength(14)
+    expect(screen.getAllByRole('link')).toHaveLength(15)
   })
 
   it('offer a technician none of them', async () => {

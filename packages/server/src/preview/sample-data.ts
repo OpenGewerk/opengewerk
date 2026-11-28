@@ -234,6 +234,10 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
     managingDirectors: 'Geschäftsführer: Max Nord',
   })
 
+  // The chart of accounts as the board draws it: SKR03 and one own account (#320).
+  await send(base, 'PUT', '/settings/chart', { chart: 'skr03' })
+  await post('/settings/chart/accounts', { number: '4986', name: 'Arbeitskleidung' })
+
   const berg = idOf(
     await post('/customers', {
       kind: 'private',

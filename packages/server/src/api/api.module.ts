@@ -92,6 +92,7 @@ import { IDENTITY_SOURCE, type IdentitySource } from './identity.js'
 import { InstallationsController } from './installations.controller.js'
 import { InstructionsController } from './instructions.controller.js'
 import { JobsController } from './jobs.controller.js'
+import { ChartController } from './chart.controller.js'
 import { LetterheadController } from './letterhead.controller.js'
 import { ReportFieldsController } from './report-fields.controller.js'
 import { SettingsController } from './settings.controller.js'
@@ -380,6 +381,7 @@ export class ApiModule {
         ReportFieldsController,
         InstructionsController,
         ...mailing.controllers,
+        ChartController,
         LetterheadController,
         ...backingUp.controllers,
         ...numbering.controllers,
