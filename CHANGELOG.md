@@ -12,15 +12,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Der Kontenrahmen eines Betriebs, SKR03 oder SKR04, unter „Einstellungen, Kontenrahmen“ (#320). Mitgeliefert werden nur die Konten,
   die OpenGewerk selbst bebucht, jedes mit seiner Seite im DATEV-Kontenrahmen 2026, und die Nummernbereiche beider Rahmen. Von jedem
   Konto mit Steuerautomatik (AM, AV) stehen Nummer, Steuer und Seite dabei, ohne Bezeichnung, und die Erlösbereiche sind nach dem
-  Steuerstatus ihrer Konten geteilt. Damit hat jedes Konto, auch ein eigenes, seine Art und seine Position in der
-  Einnahmenüberschussrechnung, der Umsatzsteuer-Voranmeldung und der BWA; die Zeilen und Kennzahlen eines Jahres ordnen #341 und #342
-  diesen Positionen zu. Jede Steuergruppe eines Belegs hat in beiden Rahmen ihr Erlöskonto und, wo DATEV einen verlangt, ihren
-  Steuerschlüssel. Ein Konto mit Gültigkeit wirkt nur in seinem Zeitraum: Die Erlöse als Kleinunternehmer stehen bis 2024 auf 8195 bzw.
-  4185, seit 2025 auf 8192 bzw. 4184. Eigene Konten legt der Inhaber unter einer freien Nummer aus vier Ziffern an, und solange es
-  welche gibt, bleibt der Kontenrahmen; das hält auch die Datenbank fest. Nicht nehmen kann ein eigenes Konto eine Nummer, deren
-  Automatik OpenGewerk noch nicht in der Voranmeldung einordnet: die Sammelkonten für Skonti, bei denen DATEV keinen Steuersatz nennt,
-  und die Konten für ein Umsatzsteuerlager. Eine Migration legt dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die Buchhaltung der Phase 3 bucht auf diese Konten,
-  und ihre Auswertungen lesen aus ihnen. Die ganze Kontenliste liefert OpenGewerk nicht mit, weil DATEV sie auch auszugsweise nicht
+  Steuerstatus ihrer Konten geteilt. Damit hat jedes Konto, auch ein eigenes, seine Art, seine Position in der
+  Einnahmenüberschussrechnung und der BWA und seine Gruppe in der Umsatzsteuer-Voranmeldung. Die Zeilen eines Jahres ordnet #341 den
+  Positionen der EÜR zu; die Kennzahlen der Voranmeldung bringt #342, auch dort, wo eine Gruppe mehrere Kennzahlen umfasst (etwa die
+  steuerfreien Umsätze mit und ohne Vorsteuerabzug). Jede Steuergruppe eines Belegs hat in beiden Rahmen ihr Erlöskonto. Ihr
+  Steuerschlüssel gilt nur für ein Konto ohne Automatik, ein Automatikkonto bucht die Steuer selbst. Ein Konto mit Gültigkeit wirkt nur
+  in seinem Zeitraum: Die Erlöse als Kleinunternehmer stehen bis 2024 auf 8195 bzw. 4185, seit 2025 auf 8192 bzw. 4184, und außerhalb
+  dieses Zeitraums gibt der Kontenrahmen für die Nummer keine Antwort. Eigene Konten legt der Inhaber unter einer freien Nummer aus vier
+  Ziffern an, und solange es welche gibt, bleibt der Kontenrahmen; das hält auch die Datenbank fest. Nicht nehmen kann ein eigenes Konto
+  eine Nummer, deren Automatik OpenGewerk noch nicht einordnet: die Sammelkonten für Skonti, bei denen DATEV keinen Steuersatz nennt,
+  und die Konten für ein Umsatzsteuerlager. Eine Migration legt dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die
+  Buchhaltung der Phase 3 bucht auf diese Konten, und ihre Auswertungen lesen aus ihnen. Die ganze Kontenliste liefert OpenGewerk nicht mit, weil DATEV sie auch auszugsweise nicht
   nachgedruckt haben will. Die Zuordnung zu EÜR und BWA wartet noch auf ihre fachliche Abnahme (#31).
 - Nach jedem Release prüft ein Job im Workflow „Release“ ein echtes Update von der Fassung davor über den Dienst für
   Aktualisierungen (#1107): Paket der vorigen Fassung holen und prüfen, starten, einen Betreiber anlegen, ein Update auf

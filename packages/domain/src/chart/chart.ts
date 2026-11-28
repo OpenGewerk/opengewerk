@@ -234,9 +234,13 @@ export const automaticTaxes = [
 export type AutomaticTax = (typeof automaticTaxes)[number]
 
 /**
- * Where the amounts of an account go in the VAT return (#342). Positions, as
- * for the profit statement: the numbers of the fields belong to the form of a
- * year, which #342 brings as a rule package.
+ * The group of the VAT return the amounts of an account go to, as the
+ * screen shows it. A group can hold several fields of the form: tax-free
+ * turnover holds supplies within the Union, exports and turnover without
+ * deduction, an acquisition within the Union holds every rate. The fields of
+ * a year come with the VAT return (#342). Where a group holds several, #342
+ * brings what tells them apart: the automatics here name the group, not the
+ * field.
  */
 export const vatPositions = [
   'turnover_standard',
@@ -521,11 +525,11 @@ export const revenuePurposes: Readonly<Record<TaxGroup, AccountPurpose>> = {
 }
 
 /**
- * The tax key of a group in the convention of DATEV, the same in both charts.
- * 3 and 2 are the keys for output tax at 19 and 7 percent. The other groups
- * have none: their revenue accounts carry the treatment as their automatic
- * function, and a key on a booking to such an account would be a second
- * statement of the same thing.
+ * The tax key of a group in the convention of DATEV, the same in both charts,
+ * for a booking to an account without an automatic (`taxKeyOf`). 3 and 2 are
+ * the keys for output tax at 19 and 7 percent. The other groups have none:
+ * they book to their revenue accounts, which carry the treatment as their
+ * automatic function.
  */
 export const taxKeys: Readonly<Record<TaxGroup, string | null>> = {
   standard_rate: '3',
@@ -565,12 +569,17 @@ export function placementOf(chart: Chart, number: string, day: IsoDate): Account
  * ships it, or that of the automatic range it lies in, for an own account
  * among the accounts DATEV gives one function together.
  *
- * A number OpenGewerk ships an account under only for some years has no
- * automatic outside them: 8192 took the small business only from 2025 on,
- * and what it booked before is not in the data.
+ * A number OpenGewerk ships an account under only for some years gets no
+ * answer outside them, its place in the reports included: 8192 took the
+ * small business only from 2025 on, and what it booked before is not in the
+ * data. As before the data begins, that is a refusal rather than a guess.
  */
 export function automaticOf(chart: Chart, number: string, day: IsoDate): AutomaticTax | null {
   refuseBeforeStart(chart, day)
+
+  if (!accountNumberIsValid(number)) {
+    throw new ChartError(`${number} ist keine Kontonummer im ${chartLabels[chart]}.`)
+  }
 
   const accounts = shipped[chart].accounts.filter((candidate) => candidate.number === number)
   const account = accounts.find((candidate) =>
@@ -582,10 +591,27 @@ export function automaticOf(chart: Chart, number: string, day: IsoDate): Automat
   }
 
   if (accounts.length > 0) {
-    return null
+    throw new ChartError(
+      `Das Konto ${number} führt der ${chartLabels[chart]} in OpenGewerk nicht am ${day}, für diesen Tag gibt er keine Antwort.`,
+    )
   }
 
   return automaticRangeOf(chart, number)?.tax ?? null
+}
+
+/**
+ * The tax key a booking to an account carries for a group, or null. An
+ * account with an automatic takes none: it books the tax by itself, and
+ * DATEV refuses a second statement of it on the booking. So a key is only
+ * for an account without one, such as 8200 "Erlöse" kept as an own account.
+ */
+export function taxKeyOf(
+  chart: Chart,
+  number: string,
+  group: TaxGroup,
+  day: IsoDate,
+): string | null {
+  return automaticOf(chart, number, day) === null ? taxKeys[group] : null
 }
 
 /** The automatic range a number lies in, from the edition the data is read from. */

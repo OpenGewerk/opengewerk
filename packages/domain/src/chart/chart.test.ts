@@ -19,6 +19,7 @@ import {
   revenuePurposes,
   taxGroupOf,
   taxGroups,
+  taxKeyOf,
   taxKeys,
 } from './chart.js'
 
@@ -44,17 +45,31 @@ describe('the tax groups', () => {
     expect(taxGroupOf('zero', 'standard')).toBe('zero_rate')
   })
 
-  it('have a revenue account and a tax key, or an account that carries the tax, in both charts on every day', () => {
+  it('have a revenue account that carries the tax by itself, so that a booking to it takes no key, in both charts on every day', () => {
     for (const chart of charts) {
       for (const group of taxGroups) {
         for (const day of days) {
           const account = accountFor(chart, revenuePurposes[group], day)
 
           expect(account.number).toMatch(/^[0-9]{4}$/)
-          expect(taxKeys[group] !== null || account.automatic !== null).toBe(true)
+          expect(account.automatic, `${chart} ${group} ${day}`).not.toBeNull()
+          expect(taxKeyOf(chart, account.number, group, day)).toBeNull()
         }
       }
     }
+  })
+
+  it('give a key only to a booking to an account without an automatic', () => {
+    const day = '2026-11-28' as IsoDate
+
+    expect(taxKeyOf('skr03', '8200', 'standard_rate', day)).toBe('3')
+    expect(taxKeyOf('skr03', '8200', 'reduced_rate', day)).toBe('2')
+    expect(taxKeyOf('skr04', '4200', 'standard_rate', day)).toBe('3')
+    expect(taxKeyOf('skr03', '8400', 'standard_rate', day)).toBeNull()
+    expect(taxKeyOf('skr03', '8401', 'standard_rate', day)).toBeNull()
+    expect(taxKeyOf('skr04', '4300', 'reduced_rate', day)).toBeNull()
+    expect(taxKeyOf('skr03', '8200', 'tax_free', day)).toBeNull()
+    expect(Object.values(taxKeys).filter((key) => key !== null)).toEqual(['3', '2'])
   })
 
   it('put a revenue account where the profit statement and the VAT return expect it', () => {
@@ -102,11 +117,23 @@ describe('an account with a period', () => {
     }
   })
 
-  it('gives its number no automatic outside it, though an automatic range holds the number', () => {
-    expect(automaticOf('skr03', '8192', '2024-12-31' as IsoDate)).toBeNull()
-    expect(automaticOf('skr04', '4184', '2024-12-31' as IsoDate)).toBeNull()
+  it('gives its number no answer outside it, though an automatic range holds the number', () => {
+    const before = '2024-12-31' as IsoDate
+
+    expect(() => automaticOf('skr03', '8192', before)).toThrow(ChartError)
+    expect(() => placementOf('skr04', '4184', before)).toThrow(ChartError)
+    expect(() => placementOf('skr03', '8195', '2025-01-01' as IsoDate)).toThrow(ChartError)
     expect(automaticOf('skr03', '8192', '2025-01-01' as IsoDate)).toBe('output_small_business')
-    expect(automaticOf('skr03', '8401', '2024-12-31' as IsoDate)).toBe('output_standard')
+    expect(placementOf('skr04', '4184', '2025-01-01' as IsoDate).euer).toBe(
+      'small_business_revenue',
+    )
+    expect(automaticOf('skr03', '8401', before)).toBe('output_standard')
+  })
+
+  it('answers nothing for what is not a number of four digits', () => {
+    expect(() => automaticOf('skr03', '84005', '2026-11-28' as IsoDate)).toThrow(ChartError)
+    expect(() => automaticOf('skr04', '440', '2026-11-28' as IsoDate)).toThrow(ChartError)
+    expect(automaticOf('skr03', '8405', '2026-11-28' as IsoDate)).toBe('output_standard')
   })
 
   it('answers nothing before the data begins, instead of a guess', () => {
@@ -349,6 +376,12 @@ describe('the ranges of a chart', () => {
       output_not_taxable: 'tax_free_revenue',
       output_small_business: 'small_business_revenue',
     }
+    // Revenue the profit statement lists apart from the turnover, whatever its tax.
+    const apart: readonly (string | null)[] = [
+      'asset_disposals',
+      'other_withdrawals',
+      'private_vehicle_use',
+    ]
     let checked = 0
 
     for (const chart of charts) {
@@ -358,8 +391,17 @@ describe('the ranges of a chart', () => {
         for (let number = Number(range.from); number <= Number(range.to); number += 1) {
           const placement = placementOf(chart, String(number).padStart(4, '0'), day)
 
-          if (wanted !== undefined && revenue.includes(placement.euer)) {
-            expect(placement.euer, `${chart} ${String(number)}`).toBe(wanted)
+          if (wanted !== undefined && placement.kind === 'revenue') {
+            const at = `${chart} ${String(number)}`
+
+            expect(revenue.includes(placement.euer) || apart.includes(placement.euer), at).toBe(
+              true,
+            )
+
+            if (revenue.includes(placement.euer)) {
+              expect(placement.euer, at).toBe(wanted)
+            }
+
             checked += 1
           }
         }
@@ -391,6 +433,17 @@ describe('an own account', () => {
   it('is refused under a number whose automatic OpenGewerk cannot place, and taken among those it can', () => {
     expect(ownAccountProblem('skr03', '3730', 'Skonti')).toMatch(/Automatik/)
     expect(ownAccountProblem('skr04', '5560', 'Lager')).toMatch(/Automatik/)
+    // Collective accounts for discounts on an acquisition or under section 13b, without a rate.
+    for (const [chart, number] of [
+      ['skr03', '3744'],
+      ['skr03', '3745'],
+      ['skr03', '3150'],
+      ['skr04', '5744'],
+      ['skr04', '5745'],
+      ['skr04', '5950'],
+    ] as const) {
+      expect(ownAccountProblem(chart, number, 'Skonti'), `${chart} ${number}`).toMatch(/Automatik/)
+    }
     expect(ownAccountProblem('skr03', '8401', 'Erlöse Montage')).toBeNull()
     expect(ownAccountProblem('skr04', '4401', 'Erlöse Montage')).toBeNull()
   })

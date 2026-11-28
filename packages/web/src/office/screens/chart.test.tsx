@@ -163,6 +163,23 @@ describe('a choice on its way', () => {
     })
     land?.()
   })
+
+  it('keeps the choice on the screen and says so when the chart cannot be read again', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    serverSays('PUT', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    mount()
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect(
+      await screen.findByText('Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden.'),
+    ).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
+    expect(screen.queryByText('Gespeichert.')).toBeNull()
+  })
 })
 
 describe('the accounts', () => {

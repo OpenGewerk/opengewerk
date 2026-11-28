@@ -123,11 +123,18 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
     mutationFn: (chart: Chart) => chooseChart(chart),
     onSuccess: async () => {
       setTrouble(null)
-      setSaved(true)
-      setDraft(null)
       // Read again rather than take this answer: another change may have
       // answered later and been newer.
       await queries.invalidateQueries({ queryKey: ['chart'] })
+
+      // The choice stays on the screen until the chart is read again; a
+      // reading that failed would show the chart from before as the saved one.
+      if (queries.getQueryState(['chart'])?.status === 'success') {
+        setDraft(null)
+        setSaved(true)
+      } else {
+        setTrouble('Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden.')
+      }
     },
     onError: (error) => {
       setSaved(false)
