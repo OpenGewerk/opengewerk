@@ -265,8 +265,10 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
               () => renameOwnAccount(account.id, name),
               'Das Konto ließ sich nicht umbenennen.',
             ).then((done) => {
+              // Only the edit this answer belongs to: another row may have
+              // been opened while it was on its way.
               if (done) {
-                setRenaming(null)
+                setRenaming((current) => (current?.id === account.id ? null : current))
               }
             })
           }}
@@ -441,6 +443,7 @@ function NewOwnPanel() {
             maxLength={4}
             placeholder="4986"
             value={number}
+            disabled={busy}
             hint="Vier Ziffern."
             onChange={(event) => {
               setNumber(event.target.value)
@@ -451,6 +454,7 @@ function NewOwnPanel() {
             name="ownAccountName"
             maxLength={60}
             value={name}
+            disabled={busy}
             hint="Höchstens 60 Zeichen."
             onChange={(event) => {
               setName(event.target.value)

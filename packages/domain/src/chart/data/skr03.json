@@ -1,7 +1,7 @@
 {
   "chart": "skr03",
   "edition": "DATEV-Kontenrahmen SKR 03, gültig für 2026, Art.-Nr. 11174, Stand 2026-01-01",
-  "note": "Die Konten, die OpenGewerk bebucht, und die Bereiche des Kontenrahmens, abgelesen aus dem DATEV-Kontenrahmen SKR 03, gültig für 2026 (Art.-Nr. 11174, Stand 2026-01-01). Die Seiten stehen je Zeile dabei. DATEV druckt den Kontenrahmen mit dem Vermerk, dass er auch auszugsweise nicht nachgedruckt werden darf; hier stehen deshalb nur die Konten, die OpenGewerk selbst bebucht, und die Bereiche, damit jede Nummer ihre Art und ihren Platz in den Auswertungen hat. Die Positionen für EÜR und BWA sind eine Zuordnung von OpenGewerk zu den Gruppen des Kontenrahmens, keine Angabe von DATEV, und warten auf ihre fachliche Abnahme (#31). Die Daten reichen zurück bis 2024: Davor gibt der Kontenrahmen keine Antwort, statt einer geratenen. Die Erlöse als Kleinunternehmer stehen bis 2024 auf 8195 und seit 2025 auf 8192.",
+  "note": "Die Konten, die OpenGewerk bebucht, und die Bereiche des Kontenrahmens, abgelesen aus dem DATEV-Kontenrahmen SKR 03, gültig für 2026 (Art.-Nr. 11174, Stand 2026-01-01). Die Seiten stehen je Zeile dabei. DATEV druckt den Kontenrahmen mit dem Vermerk, dass er auch auszugsweise nicht nachgedruckt werden darf; hier stehen deshalb nur die Konten, die OpenGewerk selbst bebucht, und die Bereiche, damit jede Nummer ihre Art und ihren Platz in den Auswertungen hat. Die Positionen für EÜR und BWA sind eine Zuordnung von OpenGewerk zu den Gruppen des Kontenrahmens, keine Angabe von DATEV, und warten auf ihre fachliche Abnahme (#31). Die Daten reichen zurück bis 2024: Davor gibt der Kontenrahmen keine Antwort, statt einer geratenen. Die Erlöse als Kleinunternehmer stehen bis 2024 auf 8195 und seit 2025 auf 8192. Weitere Automatikbereiche als die der Konten, die OpenGewerk bebucht, sind nicht aufgenommen.",
   "ranges": [
     {"from": "0000", "to": "0599", "kind": "asset", "euer": null, "bwa": null, "source": "S. 1-2, Anlagevermögen"},
     {"from": "0600", "to": "0799", "kind": "liability", "euer": null, "bwa": null, "source": "S. 2-3, Verbindlichkeiten"},
@@ -116,6 +116,13 @@
     {"from": "8960", "to": "8989", "kind": "revenue", "euer": null, "bwa": "inventory_change", "source": "S. 29, Bestandsveränderungen"},
     {"from": "8990", "to": "8999", "kind": "revenue", "euer": null, "bwa": "own_work", "source": "S. 29, Andere aktivierte Eigenleistungen"},
     {"from": "9000", "to": "9999", "kind": "carryforward", "euer": null, "bwa": null, "source": "S. 30-36, Vortrags-, Kapital-, Korrektur- und statistische Konten"}
+  ],
+  "automatic": [
+    {"from": "3300", "to": "3309", "tax": "input_reduced", "source": "S. 20, AV 3300-09 Wareneingang 7 % Vorsteuer"},
+    {"from": "3400", "to": "3409", "tax": "input_standard", "source": "S. 20, AV 3400-09 Wareneingang 19 % Vorsteuer"},
+    {"from": "8100", "to": "8104", "tax": "output_tax_free", "source": "S. 26, AM 8100-04 Steuerfreie Umsätze § 4 Nr. 8 ff. UStG"},
+    {"from": "8300", "to": "8309", "tax": "output_reduced", "source": "S. 26, AM 8300-09 Erlöse 7 % USt"},
+    {"from": "8400", "to": "8409", "tax": "output_standard", "source": "S. 27, AM 8400-09 Erlöse 19 % USt"}
   ],
   "accounts": [
     {"purpose": "cash", "number": "1000", "name": "Kasse", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 6"},

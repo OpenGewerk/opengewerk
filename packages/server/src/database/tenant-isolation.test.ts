@@ -874,9 +874,9 @@ const crossings: readonly {
     // The chart of an own account is the one its own business chose, never
     // the other's: North keeps SKR03, South SKR04 (#320).
     key: 'own_accounts_in_chart_of_tenant',
-    write: (own) =>
+    write: (own, other) =>
       sql`insert into own_accounts (tenant_id, chart, number, name)
-            values (${own.tenant}, 'skr04', '4986', 'Arbeitskleidung')`,
+            values (${own.tenant}, ${other.chart}, '4986', 'Arbeitskleidung')`,
   },
   {
     key: 'letterheads_logo_in_tenant',
@@ -1567,6 +1567,7 @@ interface Planted {
   readonly letterhead: string
   /** SKR03 in North, SKR04 in South (#320). */
   readonly chartChoice: string
+  readonly chart: 'skr03' | 'skr04'
   readonly invitation: string
   readonly task: string
   readonly mail: string
@@ -1778,6 +1779,7 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
       tenant,
       slug === 'nord' ? 'skr03' : 'skr04',
     ]),
+    chart: slug === 'nord' ? 'skr03' : 'skr04',
     tag: await one('insert into tags (tenant_id, name) values ($1, $2)', [tenant, `Tag ${slug}`]),
     siteAccess: await one(
       "insert into site_accesses (tenant_id, site_id, designation) values ($1, $2, 'Schlüsseltresor Hof')",

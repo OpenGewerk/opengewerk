@@ -175,6 +175,31 @@ describe('the ranges of a chart', () => {
     }
   })
 
+  it('place the same tax or asset in both charts where the profit statement expects it', () => {
+    const day = '2026-11-28' as IsoDate
+    const pairs = [
+      ['4320', '7610', 'trade_tax'],
+      ['4855', '6260', 'low_value_assets'],
+      ['2375', '7680', 'premises_other'],
+      ['4510', '7685', 'vehicle'],
+    ] as const
+
+    for (const [skr03, skr04, euer] of pairs) {
+      expect(placementOf('skr03', skr03, day).euer, skr03).toBe(euer)
+      expect(placementOf('skr04', skr04, day).euer, skr04).toBe(euer)
+    }
+  })
+
+  it('give an own account among automatic accounts the place of its range in the VAT return', () => {
+    const day = '2026-11-28' as IsoDate
+
+    expect(placementOf('skr03', '8401', day).vat).toBe('turnover_standard')
+    expect(placementOf('skr04', '4405', day).vat).toBe('turnover_standard')
+    expect(placementOf('skr03', '3305', day).vat).toBe('input_tax')
+    expect(placementOf('skr04', '4302', day).vat).toBe('turnover_reduced')
+    expect(placementOf('skr03', '8410', day).vat).toBeNull()
+  })
+
   it('refuse what is not a number of four digits', () => {
     expect(() => rangeOf('skr03', '840')).toThrow(ChartError)
     expect(() => rangeOf('skr04', '84000')).toThrow(ChartError)

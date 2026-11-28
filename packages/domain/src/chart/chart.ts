@@ -351,6 +351,18 @@ export interface ChartAccount {
   readonly source: string
 }
 
+/**
+ * A range of accounts that book their tax by themselves, as the chart marks
+ * them ("AM 8400-09"). An own account in such a range books like the account
+ * it belongs to, so it takes the same place in the VAT return.
+ */
+export interface AutomaticRange {
+  readonly from: string
+  readonly to: string
+  readonly tax: AutomaticTax
+  readonly source: string
+}
+
 /** One chart as it sits in the repository. */
 export interface ChartData {
   readonly chart: Chart
@@ -359,6 +371,7 @@ export interface ChartData {
   /** German, because whoever reads it is checking it against the chart. */
   readonly note: string
   readonly ranges: readonly AccountRange[]
+  readonly automatic: readonly AutomaticRange[]
   readonly accounts: readonly ChartAccount[]
 }
 
@@ -490,22 +503,38 @@ export interface AccountPlacement {
 /**
  * Where an account goes, the shipped and a business's own alike: kind and
  * the positions of the profit statement and the analysis from its range, the
- * place in the VAT return from its automatic function, which only a shipped
- * account has.
+ * place in the VAT return from its automatic function (`automaticOf`).
  */
 export function placementOf(chart: Chart, number: string, day: IsoDate): AccountPlacement {
   const range = rangeOf(chart, number)
-  const account = shipped[chart].accounts.find(
-    (candidate) =>
-      candidate.number === number && within(day, candidate.validFrom, candidate.validUntil),
-  )
 
   return {
     kind: range.kind,
     euer: range.euer,
     bwa: range.bwa,
-    vat: vatPositionOf(account?.automatic ?? null),
+    vat: vatPositionOf(automaticOf(chart, number, day)),
   }
+}
+
+/**
+ * The tax an account books by itself on a day: its own, where OpenGewerk
+ * ships it, or that of the automatic range it lies in, for an own account
+ * among the accounts DATEV gives one function together.
+ */
+export function automaticOf(chart: Chart, number: string, day: IsoDate): AutomaticTax | null {
+  const account = shipped[chart].accounts.find(
+    (candidate) =>
+      candidate.number === number && within(day, candidate.validFrom, candidate.validUntil),
+  )
+
+  if (account !== undefined) {
+    return account.automatic
+  }
+
+  return (
+    shipped[chart].automatic.find((range) => range.from <= number && number <= range.to)?.tax ??
+    null
+  )
 }
 
 /** Every number a chart ships an account under, in any year. */
