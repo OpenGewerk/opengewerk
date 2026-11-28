@@ -194,6 +194,9 @@ describe('the ranges of a chart', () => {
       ['4855', '6260', 'low_value_assets'],
       ['2375', '7680', 'premises_other'],
       ['4681', '6691', 'meals'],
+      ['8801', '6885', 'asset_disposals'],
+      ['8807', '6884', 'asset_disposals'],
+      ['2310', '6895', 'disposed_book_value'],
       ['4510', '7685', 'vehicle'],
       ['8921', '4645', 'private_vehicle_use'],
       ['8924', '4639', 'private_vehicle_use'],
@@ -205,6 +208,44 @@ describe('the ranges of a chart', () => {
     for (const [skr03, skr04, euer] of pairs) {
       expect(placementOf('skr03', skr03, day).euer, skr03).toBe(euer)
       expect(placementOf('skr04', skr04, day).euer, skr04).toBe(euer)
+    }
+  })
+
+  it('keep an account DATEV names alike in both charts in the same place in every report', () => {
+    const day = '2026-11-28' as IsoDate
+    // Each pair is one account in SKR03 and SKR04, found by its name in the chart.
+    const pairs = [
+      ['0930', '2980'],
+      ['0988', '2968'],
+      ['9950', '0080'],
+      ['1573', '1436'],
+      ['2281', '7641'],
+      ['2283', '7643'],
+      ['2310', '6895'],
+      ['2315', '4855'],
+      ['8801', '6885'],
+      ['4139', '6440'],
+      ['4856', '6245'],
+      ['4859', '6249'],
+      ['4681', '6691'],
+      ['4963', '6838'],
+      ['4964', '6837'],
+      ['4971', '6879'],
+      ['2660', '4840'],
+      ['2661', '4847'],
+      ['2666', '4843'],
+      ['8853', '4869'],
+      ['8320', '4320'],
+      ['8336', '4336'],
+      ['8590', '4940'],
+      ['8611', '4947'],
+      ['8614', '4949'],
+    ] as const
+
+    for (const [skr03, skr04] of pairs) {
+      expect(placementOf('skr04', skr04, day), `${skr03} ${skr04}`).toEqual(
+        placementOf('skr03', skr03, day),
+      )
     }
   })
 
