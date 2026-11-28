@@ -82,12 +82,18 @@ export function ChartScreen() {
         bucht in den Standardkontenrahmen von DATEV, damit die Steuerkanzlei die Buchungen ohne
         Umschlüsseln übernimmt.
       </SettingsText>
-      {view.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : view.isError ? (
-        <SettingsText muted>{saidWhy(view.error, 'Der Kontenrahmen kam nicht an.')}</SettingsText>
+      {view.data === undefined ? (
+        <SettingsText muted>
+          {view.isError ? saidWhy(view.error, 'Der Kontenrahmen kam nicht an.') : 'Wird geladen.'}
+        </SettingsText>
       ) : (
         <>
+          {/* A later reading that failed keeps what is on screen and its drafts. */}
+          {view.isError ? (
+            <SettingsText muted small>
+              {saidWhy(view.error, 'Der Kontenrahmen ließ sich nicht neu laden.')}
+            </SettingsText>
+          ) : null}
           <ChoicePanel view={view.data} mayWrite={mayWrite} />
           {view.data.chart === null ? null : (
             <>
@@ -104,16 +110,21 @@ export function ChartScreen() {
 
 function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWrite: boolean }) {
   const queries = useQueryClient()
-  const [picked, setPicked] = useState<Chart | null>(view.chart)
+  // Only a choice somebody made here; without one the screen follows the server.
+  const [draft, setDraft] = useState<Chart | null>(null)
+  const picked = draft ?? view.chart
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
 
   const save = useMutation({
     mutationFn: (chart: Chart) => chooseChart(chart),
-    onSuccess: (next) => {
+    onSuccess: async () => {
       setTrouble(null)
       setSaved(true)
-      queries.setQueryData(['chart'], next)
+      setDraft(null)
+      // Read again rather than take this answer: another change may have
+      // answered later and been newer.
+      await queries.invalidateQueries({ queryKey: ['chart'] })
     },
     onError: (error) => {
       setSaved(false)
@@ -140,7 +151,7 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
           value={picked}
           disabled={!mayWrite}
           onChange={(value) => {
-            setPicked(value)
+            setDraft(value)
             setSaved(false)
           }}
         />
@@ -237,7 +248,8 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
     setBusy(true)
 
     try {
-      queries.setQueryData(['chart'], await action())
+      await action()
+      await queries.invalidateQueries({ queryKey: ['chart'] })
       setTrouble(null)
 
       return true
@@ -265,8 +277,8 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
               () => renameOwnAccount(account.id, name),
               'Das Konto ließ sich nicht umbenennen.',
             ).then((done) => {
-              // Only the edit this answer belongs to: another row may have
-              // been opened while it was on its way.
+              // The draft is locked while the answer is on its way; the
+              // check keeps another row's edit open all the same.
               if (done) {
                 setRenaming((current) => (current?.id === account.id ? null : current))
               }
@@ -277,6 +289,7 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
             label={`Neue Bezeichnung für ${account.number}`}
             value={name}
             maxLength={60}
+            disabled={busy}
             onChange={(event) => {
               setName(event.target.value)
             }}
@@ -288,6 +301,7 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
           <Button
             type="button"
             size="small"
+            disabled={busy}
             onClick={() => {
               setRenaming(null)
             }}
@@ -302,6 +316,7 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
       <span className="flex justify-end gap-1.5">
         <Button
           size="small"
+          disabled={busy}
           onClick={() => {
             setRenaming(account)
             setName(account.name)
@@ -311,6 +326,7 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
         </Button>
         <Button
           size="small"
+          disabled={busy}
           onClick={() => {
             setRemoving(account)
           }}
@@ -415,7 +431,8 @@ function NewOwnPanel() {
     setBusy(true)
 
     try {
-      queries.setQueryData(['chart'], await createOwnAccount(number.trim(), name))
+      await createOwnAccount(number.trim(), name)
+      await queries.invalidateQueries({ queryKey: ['chart'] })
       setTrouble(null)
       setNumber('')
       setName('')

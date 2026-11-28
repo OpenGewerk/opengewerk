@@ -101,6 +101,8 @@ describe('an account with a period', () => {
 
   it('answers nothing before the data begins, instead of a guess', () => {
     expect(() => accountFor('skr03', 'bank', '2023-12-31' as IsoDate)).toThrow(ChartError)
+    expect(() => placementOf('skr03', '8400', '2023-12-31' as IsoDate)).toThrow(ChartError)
+    expect(() => placementOf('skr04', '4405', '2023-12-31' as IsoDate)).toThrow(ChartError)
   })
 
   it('leaves no purpose without an account and none with two, in either chart', () => {
@@ -182,6 +184,11 @@ describe('the ranges of a chart', () => {
       ['4855', '6260', 'low_value_assets'],
       ['2375', '7680', 'premises_other'],
       ['4510', '7685', 'vehicle'],
+      ['8921', '4645', 'private_vehicle_use'],
+      ['8924', '4639', 'private_vehicle_use'],
+      ['8922', '4646', 'other_withdrawals'],
+      ['2751', '4861', 'tax_free_revenue'],
+      ['2752', '4862', 'taxable_revenue'],
     ] as const
 
     for (const [skr03, skr04, euer] of pairs) {
@@ -197,7 +204,9 @@ describe('the ranges of a chart', () => {
     expect(placementOf('skr04', '4405', day).vat).toBe('turnover_standard')
     expect(placementOf('skr03', '3305', day).vat).toBe('input_tax')
     expect(placementOf('skr04', '4302', day).vat).toBe('turnover_reduced')
-    expect(placementOf('skr03', '8410', day).vat).toBeNull()
+    expect(placementOf('skr03', '8411', day).vat).toBe('turnover_standard')
+    expect(placementOf('skr04', '4415', day).vat).toBe('turnover_standard')
+    expect(placementOf('skr03', '8420', day).vat).toBeNull()
   })
 
   it('refuse what is not a number of four digits', () => {

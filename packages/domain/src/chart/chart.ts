@@ -386,6 +386,25 @@ export function chartData(chart: Chart): ChartData {
 
 export class ChartError extends Error {}
 
+/**
+ * The first day the data of a chart answers for. Before it, a question gets
+ * no answer instead of a guess, the ranges and the automatic ones included.
+ */
+export function chartStart(chart: Chart): IsoDate {
+  return shipped[chart].accounts.reduce<IsoDate>(
+    (earliest, account) => (account.validFrom < earliest ? account.validFrom : earliest),
+    shipped[chart].accounts[0]?.validFrom ?? ('9999-12-31' as IsoDate),
+  )
+}
+
+function refuseBeforeStart(chart: Chart, day: IsoDate): void {
+  if (day < chartStart(chart)) {
+    throw new ChartError(
+      `Der ${chartLabels[chart]} in OpenGewerk beginnt am ${chartStart(chart)}, für den ${day} gibt er keine Antwort.`,
+    )
+  }
+}
+
 /** Whether a day lies within a period that may be open at its end. */
 function within(day: IsoDate, from: IsoDate, until: IsoDate | null): boolean {
   return from <= day && (until === null || day <= until)
@@ -522,6 +541,8 @@ export function placementOf(chart: Chart, number: string, day: IsoDate): Account
  * among the accounts DATEV gives one function together.
  */
 export function automaticOf(chart: Chart, number: string, day: IsoDate): AutomaticTax | null {
+  refuseBeforeStart(chart, day)
+
   const account = shipped[chart].accounts.find(
     (candidate) =>
       candidate.number === number && within(day, candidate.validFrom, candidate.validUntil),

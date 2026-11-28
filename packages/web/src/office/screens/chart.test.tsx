@@ -114,6 +114,8 @@ describe('a business without a chart', () => {
     expect(screen.queryByRole('table', { name: 'Konten, die OpenGewerk bebucht' })).toBeNull()
 
     await userEvent.click(screen.getByRole('radio', { name: 'SKR04' }))
+    // What the server holds once the choice is made, read again after it.
+    serverSays('GET', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
     expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
@@ -181,7 +183,7 @@ describe('an own account', () => {
     })
   })
 
-  it('takes a new name', async () => {
+  it('takes a new name and shows it in the list', async () => {
     signedInAs('owner')
     serverSays('PATCH', '/settings/chart/accounts/a-1', kept)
     mount()
@@ -192,6 +194,10 @@ describe('an own account', () => {
 
     await userEvent.clear(field)
     await userEvent.type(field, 'Arbeitskleidung und Schutzausrüstung')
+    serverSays('GET', '/settings/chart', {
+      ...kept,
+      own: [{ ...kept.own[0]!, name: 'Arbeitskleidung und Schutzausrüstung' }],
+    })
     await userEvent.click(within(field.closest('form')!).getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {
@@ -200,6 +206,11 @@ describe('an own account', () => {
         body: { name: 'Arbeitskleidung und Schutzausrüstung' },
       })
     })
+
+    const own = screen.getByRole('table', { name: 'Eigene Konten' })
+
+    expect(await within(own).findByText('Arbeitskleidung und Schutzausrüstung')).toBeTruthy()
+    expect(within(own).queryByLabelText('Neue Bezeichnung für 4986')).toBeNull()
   })
 
   it('is removed only after the question', async () => {
@@ -213,6 +224,7 @@ describe('an own account', () => {
 
     const question = screen.getByRole('alertdialog', { name: 'Konto 4986 entfernen?' })
 
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
     await userEvent.click(within(question).getByRole('button', { name: 'Entfernen' }))
 
     await waitFor(() => {
