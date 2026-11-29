@@ -396,15 +396,18 @@ describe('a choice on its way', () => {
 
     await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
-    // Away before the answer, so nothing on the screen reads the chart after it.
+    // Away before the answer, and reading again after it fails, so what the server took is kept.
     await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
     land?.()
     await waitFor(() => {
       expect(client.isMutating()).toBe(0)
     })
+    expect(client.getQueryData(['chart-took'])).toBe('skr04')
 
     // Back on the screen, the reading brings SKR03 again, the same as the chart read before:
     // another tab chose it back meanwhile. It speaks for the server.
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
     await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
 
     await waitFor(() => {
@@ -447,12 +450,16 @@ describe('a choice on its way', () => {
     await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
     await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+    // Reading again after the change fails, so what the server took is kept.
+    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
     land?.()
     await waitFor(() => {
       expect(client.isMutating()).toBe(0)
     })
+    expect(client.getQueryData(['chart-took'])).toBe('skr04')
 
     // A reading lands while nothing shows the chart: another tab chose SKR03 back meanwhile.
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
     await client.refetchQueries({ queryKey: ['chart'], exact: true, type: 'all' })
 
     // Back on the screen, the next reading fails; the one that came through speaks for the server.
