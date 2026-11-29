@@ -15,7 +15,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Steuerstatus ihrer Konten geteilt. Damit hat jedes Konto, auch ein eigenes, seine Art, seine Position in der
   Einnahmenüberschussrechnung und der BWA und seine Gruppe in der Umsatzsteuer-Voranmeldung. Die Zeilen eines Jahres ordnet #341 den
   Positionen der EÜR zu; die Kennzahlen der Voranmeldung bringt #342, auch dort, wo eine Gruppe mehrere Kennzahlen umfasst (etwa die
-  steuerfreien Umsätze mit und ohne Vorsteuerabzug). Jede Steuergruppe eines Belegs hat in beiden Rahmen ihr Erlöskonto. Ihr
+  steuerfreien Umsätze mit und ohne Vorsteuerabzug). Jede Steuergruppe eines Belegs hat in beiden Rahmen ihr Erlöskonto. Die Einfuhrumsatzsteuer zählt in der EÜR zur Vorsteuer. Ihr
   Steuerschlüssel gilt nur für ein Erlöskonto ohne Automatik, das DATEV nicht mit KU (keine Umsatzsteuer) oder V (nur Vorsteuer) kennzeichnet; ein
   Automatikkonto bucht die Steuer selbst. Ein Konto mit Gültigkeit wirkt nur
   in seinem Zeitraum: Die Erlöse als Kleinunternehmer stehen bis 2024 auf 8195 bzw. 4185, seit 2025 auf 8192 bzw. 4184, und außerhalb

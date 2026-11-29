@@ -459,7 +459,12 @@ describe('a choice the server took without a reading after it', () => {
     land?.()
 
     expect(await screen.findByText('Gespeichert.')).toBeTruthy()
+    // Once the change is done, the choice the server took stands, not the draft before it.
+    await waitFor(() => {
+      expect(locked(screen.getByRole('radio', { name: 'SKR03' }))).toBe(false)
+    })
     expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
+    expect(unpressable(screen.getByRole('button', { name: 'Speichern' }))).toBe(true)
     // What the screen shows may be old until the reading comes through, and it says so.
     expect(await screen.findByText(stale)).toBeTruthy()
 

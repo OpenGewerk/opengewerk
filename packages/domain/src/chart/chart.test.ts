@@ -516,6 +516,22 @@ describe('the ranges of a chart', () => {
     expect(checked).toBeGreaterThan(100)
   })
 
+  it('count import VAT and the input tax on a new vehicle as input tax in the profit statement', () => {
+    const day = '2026-11-28' as IsoDate
+
+    for (const [skr03, skr04] of [
+      ['1588', '1433'],
+      ['1584', '1432'],
+    ] as const) {
+      expect(placementOf('skr03', skr03, day).euer, skr03).toBe('input_tax')
+      expect(placementOf('skr04', skr04, day).euer, skr04).toBe('input_tax')
+    }
+
+    // Beside them, what only passes through and what is deductible later keep no position.
+    expect(placementOf('skr03', '1590', day).euer).toBeNull()
+    expect(placementOf('skr04', '1434', day).euer).toBeNull()
+  })
+
   it('refuse what is not a number of four digits', () => {
     expect(() => rangeOf('skr03', '840')).toThrow(ChartError)
     expect(() => rangeOf('skr04', '84000')).toThrow(ChartError)

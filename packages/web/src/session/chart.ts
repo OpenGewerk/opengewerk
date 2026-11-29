@@ -42,9 +42,10 @@ export function chooseChart(chart: Chart): Promise<ChartView> {
 }
 
 /**
- * Sends the chart the screen shows with the account: if another tab changed
- * it meanwhile, the server refuses rather than keeping the account in a chart
- * the person did not see.
+ * Sends with the account the chart it was begun under, which is not always
+ * the one the screen shows by now: if another tab changed it meanwhile, the
+ * server refuses rather than keeping the account in a chart the person did
+ * not mean.
  */
 export function createOwnAccount(chart: Chart, number: string, name: string): Promise<ChartView> {
   return request<ChartView>(`${path}/accounts`, {
