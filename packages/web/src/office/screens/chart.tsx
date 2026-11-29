@@ -20,7 +20,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useEffect, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import {
@@ -79,6 +79,25 @@ export function ChartScreen() {
   // a new cache, as for every screen of the office.
   const view = useQuery({ queryKey: ['chart'], queryFn: chartOfAccounts })
   const mayWrite = useMay('settings.write')
+  const queries = useQueryClient()
+
+  // A reading that comes through speaks for the server, also one with the
+  // same chart as before and one of a query the cache had let go meanwhile:
+  // what the server took without a reading after it (`Took`) is over then.
+  useEffect(
+    () =>
+      queries.getQueryCache().subscribe((event) => {
+        if (
+          event.type === 'updated' &&
+          event.action.type === 'success' &&
+          event.query.queryKey.length === 1 &&
+          event.query.queryKey[0] === 'chart'
+        ) {
+          queries.setQueryData(tookKey, null)
+        }
+      }),
+    [queries],
+  )
   // One change at a time on the whole screen: each answer is the whole chart,
   // and two on their way could land in either order. Counted in the cache of
   // the queries and not held by the screen, so that it outlasts leaving the
@@ -169,22 +188,18 @@ function useWrite(): (work: () => Promise<void>) => Promise<void> {
     .mutateAsync
 }
 
-/** A choice the server took while no reading came through after it, and the reading it came after. */
-interface Took {
-  readonly chart: Chart
-  readonly at: number
-}
-
 /**
- * Where `Took` is kept: in the cache of the queries and not by the panel, so
- * that it outlasts leaving the screen and coming back, as the lock does. Not
- * under `['chart']`, which reading the chart again would read as well.
+ * Where the choice the server took while no reading came through after it is
+ * kept: in the cache of the queries and not by the panel, so that it outlasts
+ * leaving the screen and coming back, as the lock does. Not under `['chart']`,
+ * which reading the chart again would read as well. The next reading that
+ * comes through ends it (`ChartScreen`).
  */
 const tookKey = ['chart-took'] as const
 
-function useTook(): readonly [Took | null, (took: Took | null) => void] {
+function useTook(): readonly [Chart | null, (took: Chart | null) => void] {
   const queries = useQueryClient()
-  const { data } = useQuery<Took | null>({
+  const { data } = useQuery<Chart | null>({
     queryKey: tookKey,
     queryFn: () => null,
     initialData: null,
@@ -212,7 +227,7 @@ function ChoicePanel({
   // stands for what the server holds until a later reading speaks for it.
   // Saving it again would send what the server has, going back from it would not.
   const [took, setTook] = useTook()
-  const standing = took !== null && readings(queries) === took.at ? took.chart : view.chart
+  const standing = took ?? view.chart
   const picked = draft ?? standing
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
@@ -227,7 +242,7 @@ function ChoicePanel({
 
       const through = await readAgain(queries)
 
-      setTook(through ? null : { chart, at: readings(queries) })
+      setTook(through ? null : chart)
       setDraft(null)
     },
     onError: async (error) => {

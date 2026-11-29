@@ -310,6 +310,56 @@ describe('a choice on its way', () => {
     expect(unpressable(screen.getByRole('button', { name: 'Speichern' }))).toBe(true)
   })
 
+  it('lets the choice the server took go once a reading comes through, with the same chart as before', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+
+    const answered = globalThis.fetch
+    let land: (() => void) | undefined
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Promise<Response>((resolve) => {
+            land = () => {
+              resolve(
+                new Response(JSON.stringify({ ...kept, chart: 'skr04', own: [] }), {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            }
+          })
+        : answered(path, init),
+    )
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={client}>
+        <InRouter>
+          <Leaving />
+        </InRouter>
+      </QueryClientProvider>,
+    )
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    // Away before the answer, so nothing on the screen reads the chart after it.
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+    land?.()
+    await waitFor(() => {
+      expect(client.isMutating()).toBe(0)
+    })
+
+    // Back on the screen, the reading brings SKR03 again, the same as the chart read before:
+    // another tab chose it back meanwhile. It speaks for the server.
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: 'SKR03', checked: true })).toBeTruthy()
+    })
+  })
+
   it('keeps the choice and says the screen may be old when the chart cannot be read again', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/chart', { ...kept, own: [] })
