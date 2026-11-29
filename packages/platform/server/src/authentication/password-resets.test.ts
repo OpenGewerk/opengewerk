@@ -144,6 +144,27 @@ describe('a NUL in what a client sends to better-auth (opengewerk#1143)', () => 
       message: 'Die Angaben passen nicht zum Datenmodell.',
     })
   })
+
+  it('lets a password with a NUL through, which reaches the database only as its hash', async () => {
+    // Nothing refused such a password before, and an account that has one
+    // keeps signing in with it.
+    const email = 'nora@nord.example.de'
+    const withNul = 'ein-langes\u0000passwort'
+
+    await addStaffMember(instance.authentication, instance.database, {
+      email,
+      name: 'Nora Null',
+      password: withNul,
+      tenantId: north.id,
+      roles: ['member'],
+    })
+
+    await http()
+      .post(`${authenticationPath}/sign-in/email`)
+      .set('origin', origin)
+      .send({ email, password: withNul })
+      .expect(200)
+  })
 })
 
 describe('a new password in the log of every tenant', () => {

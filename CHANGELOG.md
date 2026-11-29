@@ -81,7 +81,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein NUL-Zeichen in einem Textfeld ergibt 400 statt 500 (#1143), an jeder Route, auch an denen der Anmeldung, und im
   Abgleich, der die Übertragung dann mit ihrer Operation ablehnt. Warum: PostgreSQL nimmt ein NUL in keinem Text an, weder in einer Textspalte (22021) noch
   in einem Wert aus JSON (22P05). Der Fehler liegt beim Aufrufer, und ein Gerät soll eine Ablehnung bekommen, die es
-  zeigen und verwerfen kann, statt eines Serverfehlers, mit dem es dieselbe Übertragung immer wieder schickt.
+  zeigen und verwerfen kann, statt eines Serverfehlers, mit dem es dieselbe Übertragung immer wieder schickt. Ein
+  Passwort ist ausgenommen: Es kommt nur als Hash in die Datenbank, und ein Konto, das eines mit NUL hat, meldet sich
+  weiter damit an.
 - Der Test mit dem Katalog von 700.000 Artikeln baut ihn in einem Drittel der Zeit auf (#1135). Warum: In der CI
   überschritt sein Aufbau das Limit von fünf Minuten. Jede der 1,4 Millionen Zeilen der Suchtabelle prüfte und sperrte
   über die Fremdschlüssel einzeln ihren Artikel und, wo sie eine hat, die Nummer ihres Lieferanten, und der
