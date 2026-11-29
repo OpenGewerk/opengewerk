@@ -64,6 +64,50 @@ describe('an answer of the server', () => {
 })
 
 /**
+ * A route that throws a NotFoundException without a sentence of its own gets
+ * the English word of Nest in its answer, and a screen that shows the refusal
+ * would show it as it is (opengewerk#1145).
+ */
+describe('a refusal without a sentence of the route', () => {
+  async function refusedWith(body: string, status: number): Promise<RequestRefused> {
+    answering(body, status)
+
+    const refused: unknown = await request('/roles/own-1').catch((error: unknown) => error)
+
+    expect(refused).toBeInstanceOf(RequestRefused)
+
+    return refused as RequestRefused
+  }
+
+  it('says in German what Nest said in English, also for a path with no route', async () => {
+    for (const [status, nest, said] of [
+      [404, 'Not Found', 'Das gibt es hier nicht mehr.'],
+      [404, 'Cannot GET /roles/own-1', 'Das gibt es hier nicht mehr.'],
+      [403, 'Forbidden', 'Dafür fehlt das Recht.'],
+      [500, 'Internal Server Error', 'Auf dem Server ist ein Fehler aufgetreten.'],
+    ] as const) {
+      const refused = await refusedWith(
+        JSON.stringify({ statusCode: status, message: nest }),
+        status,
+      )
+
+      expect(refused.message, nest).toBe(said)
+      expect(refused.status, nest).toBe(status)
+    }
+  })
+
+  it('keeps the sentence a route wrote, and the word of Nest under another status', async () => {
+    const own = await refusedWith('{"message":"Dieses Konto gibt es nicht mehr."}', 404)
+
+    expect(own.message).toBe('Dieses Konto gibt es nicht mehr.')
+
+    const elsewhere = await refusedWith('{"message":"Not Found"}', 409)
+
+    expect(elsewhere.message).toBe('Not Found')
+  })
+})
+
+/**
  * The server applies a transmission in the order of the outbox, by the place
  * each operation has there (opengewerk#955), and so the place has to reach
  * it. The fake servers of the other tests take the operations as objects and

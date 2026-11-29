@@ -118,6 +118,39 @@ export function isRefusedForGood(error: unknown): boolean {
 }
 
 /**
+ * What Nest answers for a route that gave no sentence of its own, by status,
+ * and the sentence that stands in for it on the screen. The server has these
+ * three without a sentence; the English word would otherwise be what a person
+ * reads (opengewerk#1145).
+ */
+const withoutSentence: Readonly<Record<number, { readonly nest: string; readonly said: string }>> =
+  {
+    403: { nest: 'Forbidden', said: 'Dafür fehlt das Recht.' },
+    404: { nest: 'Not Found', said: 'Das gibt es hier nicht mehr.' },
+    500: { nest: 'Internal Server Error', said: 'Auf dem Server ist ein Fehler aufgetreten.' },
+  }
+
+/**
+ * The sentence of a refusal: the one the server wrote, unless it is the bare
+ * word of Nest for its status, or the answer of Nest for a path that has no
+ * route at all ("Cannot GET /…"). Exported for a request that does not go
+ * through `request`, such as an upload that reports its progress.
+ */
+export function refusalSentence(status: number, message: string): string {
+  const standing = withoutSentence[status]
+
+  if (standing !== undefined && message === standing.nest) {
+    return standing.said
+  }
+
+  if (status === 404 && /^Cannot [A-Z]+ \//.test(message)) {
+    return withoutSentence[404]?.said ?? message
+  }
+
+  return message
+}
+
+/**
  * The refusal an answer that is not ok stands for, with the sentence of the
  * server. One that names another account (`isOtherAccount`) is told to
  * whoever listens (`onOtherAccount`), whichever request it answered.
@@ -133,7 +166,11 @@ async function refusal(response: Response): Promise<RequestRefused> {
 
     refused = new RequestRefused(
       response.status,
-      typeof message === 'string' ? message : Array.isArray(message) ? message.join(' ') : fallback,
+      typeof message === 'string'
+        ? refusalSentence(response.status, message)
+        : Array.isArray(message)
+          ? message.join(' ')
+          : fallback,
       body,
     )
   } catch {

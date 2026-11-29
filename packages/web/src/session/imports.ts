@@ -1,5 +1,10 @@
 import type { ArticleImport, ImportCharset, IsoDate } from '@opengewerk/domain'
-import { request, RequestRefused, workingInHeaders } from '@opengewerk/platform-web/sync'
+import {
+  refusalSentence,
+  request,
+  RequestRefused,
+  workingInHeaders,
+} from '@opengewerk/platform-web/sync'
 
 /**
  * The imports of a supplier from DATANORM (#297), at the routes of the
@@ -67,7 +72,9 @@ export function uploadImportFile(
         const said = (JSON.parse(sending.responseText) as { message?: unknown }).message
 
         if (typeof said === 'string') {
-          message = said
+          // In German where the route gave no sentence of its own, as every
+          // other request has it (opengewerk#1145).
+          message = refusalSentence(sending.status, said)
         }
       } catch {
         // The status says enough.

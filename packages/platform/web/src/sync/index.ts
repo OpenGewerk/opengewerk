@@ -72,6 +72,7 @@ export {
   isOtherAccount,
   isRefusedForGood,
   isUnauthenticated,
+  refusalSentence,
   request,
   requestFile,
   RequestRefused,
