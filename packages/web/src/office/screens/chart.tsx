@@ -130,15 +130,16 @@ export function ChartScreen() {
  * reading fails, the screen keeps what it shows, and the screen itself says
  * that it may be old for as long as reading fails; the chart stays marked as
  * stale and is read again. Changes on this screen go one at a time
- * (`Writing`). Says whether the reading did not fail: when nothing shows the
- * chart, there is no reading, and nothing failed either.
+ * (`Writing`). Says whether a reading came through: one that failed, one that
+ * waits for the network to come back and one nothing on the screen asked for
+ * did not.
  */
 async function readAgain(queries: QueryClient): Promise<boolean> {
-  const failures = queries.getQueryState(['chart'])?.errorUpdateCount ?? 0
+  const before = readings(queries)
 
   await queries.invalidateQueries({ queryKey: ['chart'] })
 
-  return (queries.getQueryState(['chart'])?.errorUpdateCount ?? 0) === failures
+  return readings(queries) > before
 }
 
 /**
@@ -175,14 +176,12 @@ function ChoicePanel({
   const queries = useQueryClient()
   // Only a choice somebody made here; without one the screen follows the server.
   const [draft, setDraft] = useState<Chart | null>(null)
-  // A choice the server took while reading the chart again failed: it stays
-  // on the screen until a later reading, which then speaks for the server.
-  const [keptSince, setKeptSince] = useState<number | null>(null)
-  const current = view.chart
-  const held = keptSince !== null && readings(queries) !== keptSince ? null : draft
-  const picked = held ?? current
-  // Kept, the choice is the server's already: saving it again would send what it has.
-  const confirmed = keptSince !== null && held !== null
+  // A choice the server took while no reading came through after it: it
+  // stands for what the server holds until a later reading speaks for it.
+  // Saving it again would send what the server has, going back from it would not.
+  const [took, setTook] = useState<{ readonly chart: Chart; readonly at: number } | null>(null)
+  const standing = took !== null && readings(queries) === took.at ? took.chart : view.chart
+  const picked = draft ?? standing
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
 
@@ -190,16 +189,14 @@ function ChoicePanel({
     // What `onSuccess` does is part of the change: the lock holds until the chart is read again.
     mutationKey: chartWrite,
     mutationFn: (chart: Chart) => chooseChart(chart),
-    onSuccess: async () => {
+    onSuccess: async (_answer, chart) => {
       setTrouble(null)
       setSaved(true)
 
-      if (await readAgain(queries)) {
-        setDraft(null)
-        setKeptSince(null)
-      } else {
-        setKeptSince(readings(queries))
-      }
+      const through = await readAgain(queries)
+
+      setTook(through ? null : { chart, at: readings(queries) })
+      setDraft(null)
     },
     onError: async (error) => {
       setSaved(false)
@@ -234,7 +231,6 @@ function ChoicePanel({
           disabled={!mayWrite || writing}
           onChange={(value) => {
             setDraft(value)
-            setKeptSince(null)
             setSaved(false)
           }}
         />
@@ -244,9 +240,9 @@ function ChoicePanel({
           führt.
         </SettingsText>
         <SettingsState>
-          {current === null
+          {standing === null
             ? 'Noch kein Kontenrahmen gewählt.'
-            : `Gewählt: ${chartWords[current]}.`}
+            : `Gewählt: ${chartWords[standing]}.`}
         </SettingsState>
         {mayWrite ? (
           <div className="flex flex-wrap items-center gap-3">
@@ -254,7 +250,7 @@ function ChoicePanel({
               type="submit"
               tone="primary"
               icon={Check}
-              disabled={writing || confirmed || picked === null || picked === current}
+              disabled={writing || picked === null || picked === standing}
             >
               {save.isPending ? 'Einen Moment' : 'Speichern'}
             </Button>
@@ -527,8 +523,11 @@ function NewOwnPanel({ chart, writing: busy }: { readonly chart: Chart } & Writi
   const [begunFor, setBegunFor] = useState<Chart | null>(null)
 
   // Emptied, the draft is gone, and the next one is begun under the chart shown then.
+  // Spaces alone are empty as well, as the button to create takes them.
   function typed(nextNumber: string, nextName: string) {
-    setBegunFor((before) => (nextNumber === '' && nextName === '' ? null : (before ?? chart)))
+    setBegunFor((before) =>
+      nextNumber.trim() === '' && nextName.trim() === '' ? null : (before ?? chart),
+    )
   }
 
   const write = useWrite()

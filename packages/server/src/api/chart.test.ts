@@ -391,6 +391,12 @@ describe('a change of the chart and a new own account at the same time', () => {
   it('answers a new name for an account another tab removes at the same time as gone', async () => {
     const id = newId<'own-account'>()
 
+    // North books in SKR03, whatever the tests before left.
+    await admin.query(
+      `insert into chart_choices (tenant_id, chart) values ($1, 'skr03')
+         on conflict (tenant_id) do update set chart = excluded.chart`,
+      [north.id],
+    )
     await admin.query(
       `insert into own_accounts (id, tenant_id, chart, number, name) values ($1, $2, 'skr03', '4988', 'Werkzeug')`,
       [id, north.id],

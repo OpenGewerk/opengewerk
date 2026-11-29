@@ -34,7 +34,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   nach § 13b oder ein Skonto keinen Steuersatz nennt (etwa die Sammelkonten für Skonti), die Konten des Dreiecksgeschäfts auf der
   Seite des Erwerbs (etwa 3552 und 3553 bzw. 5552 und 5553), deren Steuer die Voranmeldung nicht bei den Erwerben führt, die Konten
   für ein Umsatzsteuerlager, die Nummern, die DATEV freihält (R), und die 0000, die DATEV als fehlendes Konto liest. Scheitert nach
-  einer Änderung das Neulesen der Seite, bleibt sie, wie sie ist, und sagt, dass das Gezeigte veraltet sein kann. Eine Migration legt
+  einer Änderung das Neulesen der Seite, bleibt sie, wie sie ist, und sagt, dass das Gezeigte veraltet sein kann; kommt keine Lesung
+  durch, auch weil das Netz fehlt, bleibt die gespeicherte Wahl stehen, und zurück zum Rahmen davor lässt sie sich trotzdem wählen. Eine Migration legt
   dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die
   Buchhaltung der Phase 3 bucht auf diese Konten, und ihre Auswertungen lesen aus ihnen. Die ganze Kontenliste liefert OpenGewerk nicht mit, weil DATEV sie auch auszugsweise nicht
   nachgedruckt haben will. Die Zuordnung zu EÜR und BWA wartet noch auf ihre fachliche Abnahme (#31).

@@ -1,5 +1,10 @@
 import type { RoleKey } from '@opengewerk/domain'
-import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { useState } from 'react'
@@ -113,6 +118,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   focusManager.setFocused(undefined)
+  onlineManager.setOnline(true)
 })
 
 /** The screen, and a button that leaves it for another page and comes back. */
@@ -271,7 +277,11 @@ describe('a choice on its way', () => {
     // claim either: the choice stays where it was made, and the screen says it may be old.
     expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
     expect(screen.getByText('Gespeichert.')).toBeTruthy()
-    // The server has the choice already, so nothing offers to send it once more.
+    // The server has the choice already, so nothing offers to send it once more, also once the
+    // change is done and the screen no longer locked.
+    await waitFor(() => {
+      expect(locked(screen.getByRole('radio', { name: 'SKR03' }))).toBe(false)
+    })
     expect(unpressable(screen.getByRole('button', { name: 'Speichern' }))).toBe(true)
 
     // A later reading speaks for the server again, here after another tab chose SKR03 back:
@@ -287,6 +297,71 @@ describe('a choice on its way', () => {
       expect(screen.queryByText(stale)).toBeNull()
     })
     expect(screen.getByRole('radio', { name: 'SKR03', checked: true })).toBeTruthy()
+  })
+})
+
+describe('a choice the server took without a reading after it', () => {
+  it('may go back to the chart before', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    serverSays('PUT', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    mount()
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(stale)).toBeTruthy()
+    await waitFor(() => {
+      expect(locked(screen.getByRole('radio', { name: 'SKR03' }))).toBe(false)
+    })
+
+    // The server holds SKR04 now, so SKR03 is a change, though the chart read before said SKR03.
+    await userEvent.click(screen.getByRole('radio', { name: 'SKR03' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+        { chart: 'skr04' },
+        { chart: 'skr03' },
+      ])
+    })
+  })
+
+  it('stays when the reading waits for the network', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+
+    const answered = globalThis.fetch
+    let land: (() => void) | undefined
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Promise<Response>((resolve) => {
+            land = () => {
+              resolve(
+                new Response(JSON.stringify({ ...kept, chart: 'skr04', own: [] }), {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            }
+          })
+        : answered(path, init),
+    )
+    mount()
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(land).toBeDefined()
+    })
+
+    // The answer comes, the network goes: reading again waits, and nothing came through.
+    onlineManager.setOnline(false)
+    land?.()
+
+    expect(await screen.findByText('Gespeichert.')).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
   })
 })
 
@@ -583,6 +658,34 @@ describe('an own account', () => {
       })
     })
   })
+  it('is begun anew as well when no more than spaces are left in it', async () => {
+    signedInAs('owner')
+    mount()
+
+    const number = await screen.findByLabelText('Kontonummer')
+    const name = screen.getByLabelText('Bezeichnung')
+
+    await userEvent.type(number, '4987')
+    await userEvent.type(name, 'Werkzeug')
+    await userEvent.clear(number)
+    // The name goes over to a space at once, as when it is selected and typed over.
+    await userEvent.tripleClick(name)
+    await userEvent.keyboard(' ')
+
+    serverSays('GET', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    readOnReturn()
+    expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
+    await userEvent.type(number, '6846')
+    await userEvent.type(name, 'Arbeitskleidung')
+    await userEvent.click(screen.getByRole('button', { name: 'Konto anlegen' }))
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'POST')).toMatchObject({
+        body: { chart: 'skr04', number: '6846' },
+      })
+    })
+  })
+
   it('is begun anew under the chart shown, once both fields are emptied', async () => {
     signedInAs('owner')
     mount()
