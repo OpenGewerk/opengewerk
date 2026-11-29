@@ -259,6 +259,9 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   // Hours are told apart by when they began; whose they are the list says anyway.
   time_entries: ['started_at'],
   letterheads: ['company_name'],
+  // The chart by its name, an own account by its number and name (#320).
+  chart_choices: ['chart'],
+  own_accounts: ['number', 'name'],
   instructions: ['title', 'template'],
   form_definitions: ['key'],
   form_records: ['definition_key'],

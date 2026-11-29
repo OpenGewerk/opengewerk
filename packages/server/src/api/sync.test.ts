@@ -370,7 +370,10 @@ describe('the tables', () => {
       name === 'access_requests' ||
       // What the record of the processing says (#319), written at the desk.
       name === 'processing_record_settings' ||
-      name === 'processing_record_activities'
+      name === 'processing_record_activities' ||
+      // The chart of accounts and the own accounts (#320), chosen and kept at the desk.
+      name === 'chart_choices' ||
+      name === 'own_accounts'
 
     const declared = new Set<string>(syncEntities)
     const unaccounted = rows

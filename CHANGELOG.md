@@ -9,6 +9,38 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Der Kontenrahmen eines Betriebs, SKR03 oder SKR04, unter „Einstellungen, Kontenrahmen“ (#320). Mitgeliefert werden nur die Konten,
+  die OpenGewerk selbst bebucht, jedes mit seiner Seite im DATEV-Kontenrahmen 2026, und die Nummernbereiche beider Rahmen. Von jedem
+  Konto mit Steuerautomatik (AM, AV) stehen Nummer, Steuer und Seite dabei, ohne Bezeichnung, und die Erlösbereiche sind nach dem
+  Steuerstatus ihrer Konten geteilt. Damit hat jedes Konto, auch ein eigenes, seine Art, seine Position in der
+  Einnahmenüberschussrechnung und der BWA und seine Gruppe in der Umsatzsteuer-Voranmeldung. Die Zeilen eines Jahres ordnet #341 den
+  Positionen der EÜR zu; die Kennzahlen der Voranmeldung bringt #342, auch dort, wo eine Gruppe mehrere Kennzahlen umfasst (etwa die
+  steuerfreien Umsätze mit und ohne Vorsteuerabzug). Jede Steuergruppe eines Belegs hat in beiden Rahmen ihr Erlöskonto. Die Einfuhrumsatzsteuer zählt in der EÜR zur Vorsteuer. Ihr
+  Steuerschlüssel gilt nur für ein Erlöskonto ohne Automatik, das DATEV nicht mit KU (keine Umsatzsteuer) oder V (nur Vorsteuer) kennzeichnet; ein
+  Automatikkonto bucht die Steuer selbst. Ein Konto mit Gültigkeit wirkt nur
+  in seinem Zeitraum: Die Erlöse als Kleinunternehmer stehen bis 2024 auf 8195 bzw. 4185, seit 2025 auf 8192 bzw. 4184, und außerhalb
+  dieses Zeitraums gibt der Kontenrahmen für die Nummer keine Antwort. Die Konten, die OpenGewerk bebucht, stehen mit ihrer Gültigkeit
+  seit 2024 in den Daten. Die Automatik einer Nummer, unter der OpenGewerk kein Konto mitliefert, stammt aus der Ausgabe 2026 und gilt
+  ab 2026; für einen früheren Tag gibt der Kontenrahmen für eine solche Nummer keine Antwort, weil sie damals eine andere
+  Automatik gehabt haben kann (etwa 8196 bzw. 4186, bis 2025 ein Erlöskonto, seit 2026 reserviert). Eigene Konten legt der Inhaber unter einer freien Nummer aus vier
+  Ziffern an, mit einer Bezeichnung bis 60 Zeichen ohne Steuerzeichen, und solange es welche gibt, bleibt der Kontenrahmen; das hält
+  auch die Datenbank fest, und treffen ein Wechsel und ein neues eigenes Konto gleichzeitig aufeinander, sagt die Antwort auf das
+  spätere, was geschehen ist, und die Seite liest den Kontenrahmen neu; zwei gleiche erste Wahlen zugleich gelingen beide. Ein neues eigenes Konto nennt den Kontenrahmen, unter dem es begonnen wurde; hat ihn inzwischen jemand
+  gewechselt, etwa in einem anderen Tab, lehnt der Server ab, und die Seite liest den Kontenrahmen neu. Auf der Seite geht eine
+  Änderung zur Zeit hinaus, auch wenn jemand sie verlässt und zurückkommt, bevor die Änderung angekommen ist; neu gelesen wird
+  dann trotzdem. Ist ein eigenes Konto
+  beim Umbenennen oder Entfernen schon weg oder wird es im selben Moment entfernt, etwa aus einem anderen Tab, sagt die Seite das und
+  liest neu. Nicht nehmen kann ein eigenes Konto
+  eine Nummer, deren Automatik OpenGewerk noch nicht einordnet. Das sind die Konten, bei denen DATEV für einen Erwerb, eine Leistung
+  nach § 13b oder ein Skonto keinen Steuersatz nennt (etwa die Sammelkonten für Skonti), die Konten des Dreiecksgeschäfts auf der
+  Seite des Erwerbs (etwa 3552 und 3553 bzw. 5552 und 5553), deren Steuer die Voranmeldung nicht bei den Erwerben führt, die Konten
+  für ein Umsatzsteuerlager, die Nummern, die DATEV freihält (R), und die 0000, die DATEV als fehlendes Konto liest. Scheitert nach
+  einer Änderung das Neulesen der Seite oder wartet es auf das Netz, bleibt sie, wie sie ist, und sagt, dass das Gezeigte veraltet
+  sein kann; die gespeicherte Wahl bleibt dann stehen, auch nach dem Verlassen der Seite, und zurück zum Rahmen davor lässt sie sich
+  trotzdem wählen. Eine Migration legt
+  dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die
+  Buchhaltung der Phase 3 bucht auf diese Konten, und ihre Auswertungen lesen aus ihnen. Die ganze Kontenliste liefert OpenGewerk nicht mit, weil DATEV sie auch auszugsweise nicht
+  nachgedruckt haben will. Die Zuordnung zu EÜR und BWA wartet noch auf ihre fachliche Abnahme (#1146).
 - Nach jedem Release prüft ein Job im Workflow „Release“ ein echtes Update von der Fassung davor über den Dienst für
   Aktualisierungen (#1107): Paket der vorigen Fassung holen und prüfen, starten, einen Betreiber anlegen, ein Update auf
   die neue Fassung beauftragen und warten, bis der Lauf durch ist und `/health` mit ihr bereit ist. Warum: Bisher

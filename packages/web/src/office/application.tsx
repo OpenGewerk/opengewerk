@@ -9,6 +9,7 @@ import type {
 } from '@opengewerk/platform-web'
 import { auditLogPath } from '@opengewerk/platform-web/office'
 import {
+  BookOpen,
   CalendarClock,
   CalendarMinus,
   Clock,
@@ -52,6 +53,14 @@ const settings = [
     title: 'Steuern',
     about: 'Kleinunternehmerregelung, Ist-Versteuerung und der Übergang zur E-Rechnung.',
     icon: Euro,
+    right: 'settings.read',
+  },
+  {
+    key: 'kontenrahmen',
+    to: '/einstellungen/kontenrahmen',
+    title: 'Kontenrahmen',
+    about: 'SKR03 oder SKR04, die Konten, die OpenGewerk bebucht, und eigene Konten.',
+    icon: BookOpen,
     right: 'settings.read',
   },
   {

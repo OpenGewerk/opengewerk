@@ -127,6 +127,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       ended_at: 'Beendet am',
     },
   },
+  chart_choices: { label: 'Kontenrahmen', fields: { chart: 'Kontenrahmen' } },
   customer_tags: { label: 'Tag an einem Kunden', fields: { tag_id: 'Tag' } },
   customers: {
     label: 'Kunde',
@@ -272,6 +273,10 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
   offer_declines: {
     label: 'Ablehnung eines Angebots',
     fields: { document_id: 'Angebot', declined_on: 'Abgelehnt am', reason: 'Grund' },
+  },
+  own_accounts: {
+    label: 'Eigenes Konto',
+    fields: { chart: 'Kontenrahmen', number: 'Kontonummer', name: 'Bezeichnung' },
   },
   // The protocol of the deletion concept (#317).
   erasures: {

@@ -105,6 +105,8 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   auth_verifications: ofPerson('identifier', 'value'),
   board_sections: none,
   calendar_feeds: ofPerson('user_id', 'token_hash'),
+  // Which chart a business keeps its books in, and the names of its own accounts (#320).
+  chart_choices: none,
   circuits: none,
   communications: {
     about: ['customer', 'contact', 'person'],
@@ -281,6 +283,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   number_ranges: none,
   offer_declines: { about: ['customer'], columns: ['document_id', 'reason'] },
   on_call_shifts: ofPerson('user_id', 'starts_at', 'ends_at', 'note'),
+  own_accounts: business('name'),
   password_resets: ofPerson('user_id'),
   payments: { about: ['customer'], columns: ['document_id', 'amount_cents', 'received_on'] },
   people: ofPerson('name', 'user_id', 'joined_on', 'left_on'),
