@@ -2,6 +2,7 @@ import type { RoleKey } from '@opengewerk/domain'
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
@@ -110,8 +111,33 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   focusManager.setFocused(undefined)
 })
+
+/** The screen, and a button that leaves it for another page and comes back. */
+function Leaving() {
+  const [open, setOpen] = useState(true)
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(!open)
+        }}
+      >
+        Seite wechseln
+      </button>
+      {open ? <ChartScreen /> : <p>Steuern</p>}
+    </>
+  )
+}
+
+/** Whether a choice cannot be changed, by its own attribute or by its group. */
+function locked(element: HTMLElement): boolean {
+  return element.hasAttribute('disabled') || element.closest('fieldset')?.disabled === true
+}
 
 describe('a business without a chart', () => {
   it('chooses one, and only then sees the accounts', async () => {
@@ -174,6 +200,57 @@ describe('a choice on its way', () => {
     land?.()
   })
 
+  it('holds the lock when the screen is left and opened again before the choice lands', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { chart: null, accounts: [], own: [] })
+
+    const answered = globalThis.fetch
+    let land: (() => void) | undefined
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Promise<Response>((resolve) => {
+            land = () => {
+              resolve(
+                new Response(JSON.stringify({ ...kept, chart: 'skr04', own: [] }), {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            }
+          })
+        : answered(path, init),
+    )
+
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <InRouter>
+          <Leaving />
+        </InRouter>
+      </QueryClientProvider>,
+    )
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    // Away to another page of the settings and back, while the choice is on its way.
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+    expect(screen.queryByRole('radio', { name: 'SKR03' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+
+    expect(locked(await screen.findByRole('radio', { name: 'SKR03' }))).toBe(true)
+
+    serverSays('GET', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    land?.()
+
+    expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
+    await waitFor(() => {
+      expect(locked(screen.getByRole('radio', { name: 'SKR03' }))).toBe(false)
+    })
+  })
+
   it('keeps the choice and says the screen may be old when the chart cannot be read again', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/chart', { ...kept, own: [] })
@@ -191,7 +268,11 @@ describe('a choice on its way', () => {
     expect(screen.getByText('Gespeichert.')).toBeTruthy()
 
     // A later reading speaks for the server again, here after another tab chose SKR03 back:
-    // the kept choice and the warning go, and nothing offers SKR04 to save once more.
+    // the kept choice and the warning go, and nothing offers SKR04 to save once more. That
+    // holds though the clock of the device went back meanwhile.
+    const earlier = Date.now() - 3_600_000
+
+    vi.spyOn(Date, 'now').mockReturnValue(earlier)
     serverSays('GET', '/settings/chart', { ...kept, own: [] })
     readOnReturn()
 
@@ -278,6 +359,26 @@ describe('an own account', () => {
       path: '/settings/chart/accounts',
       body: { number: '4986', name: 'Schutzkleidung' },
     })
+  })
+
+  it('reads the chart again when the server refuses it for a change meanwhile', async () => {
+    signedInAs('owner')
+    serverSays(
+      'POST',
+      '/settings/chart/accounts',
+      { message: 'Der Kontenrahmen hat sich gerade geändert.' },
+      409,
+    )
+    mount()
+
+    await userEvent.type(await screen.findByLabelText('Kontonummer'), '4987')
+    await userEvent.type(screen.getByLabelText('Bezeichnung'), 'Werkzeug')
+    // Another tab chose SKR04 meanwhile, and this one has not read it yet.
+    serverSays('GET', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    await userEvent.click(screen.getByRole('button', { name: 'Konto anlegen' }))
+
+    expect(await screen.findByText('Der Kontenrahmen hat sich gerade geändert.')).toBeTruthy()
+    expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
   })
 
   it('takes a new name and shows it in the list', async () => {

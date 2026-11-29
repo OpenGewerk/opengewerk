@@ -12,7 +12,13 @@ import {
 } from '@opengewerk/platform-web'
 import { Saved, SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  type QueryClient,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
@@ -74,9 +80,10 @@ export function ChartScreen() {
   const view = useQuery({ queryKey: ['chart'], queryFn: chartOfAccounts })
   const mayWrite = useMay('settings.write')
   // One change at a time on the whole screen: each answer is the whole chart,
-  // and two on their way could land in either order.
-  const [writing, setWriting] = useState(false)
-  const lock: Writing = { writing, onWriting: setWriting }
+  // and two on their way could land in either order. Counted in the cache of
+  // the queries and not held by the screen, so that it outlasts leaving the
+  // screen and coming back while a change is still on its way.
+  const lock: Writing = { writing: useIsMutating({ mutationKey: chartWrite }) > 0 }
 
   return (
     <SettingsPage
@@ -139,38 +146,46 @@ function readAt(queries: QueryClient): number {
   return queries.getQueryState(['chart'])?.dataUpdatedAt ?? 0
 }
 
-/** The lock of the screen: whether a change is on its way, and how a panel says so. */
+/** The key every change of the chart runs under, which the lock of the screen counts. */
+const chartWrite = ['chart', 'write'] as const
+
+/** The lock of the screen: whether a change is on its way. */
 interface Writing {
   readonly writing: boolean
-  readonly onWriting: (on: boolean) => void
+}
+
+/**
+ * Runs a change of the chart, with what follows it on the screen, as a
+ * mutation under `chartWrite`, so that the lock holds until all of it is done.
+ */
+function useWrite(): (work: () => Promise<void>) => Promise<void> {
+  return useMutation({ mutationKey: chartWrite, mutationFn: (work: () => Promise<void>) => work() })
+    .mutateAsync
 }
 
 function ChoicePanel({
   view,
   mayWrite,
   writing,
-  onWriting,
 }: { readonly view: ChartView; readonly mayWrite: boolean } & Writing) {
   const queries = useQueryClient()
   // Only a choice somebody made here; without one the screen follows the server.
   const [draft, setDraft] = useState<Chart | null>(null)
   // A choice the server took while reading the chart again failed: it stays
   // on the screen until a later reading, which then speaks for the server.
+  // Told apart by the stamp of the reading, not by which is later: the clock
+  // of the device may have gone back meanwhile.
   const [keptSince, setKeptSince] = useState<number | null>(null)
   const current = view.chart
-  const held = keptSince !== null && readAt(queries) > keptSince ? null : draft
+  const held = keptSince !== null && readAt(queries) !== keptSince ? null : draft
   const picked = held ?? current
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
 
   const save = useMutation({
+    // What `onSuccess` does is part of the change: the lock holds until the chart is read again.
+    mutationKey: chartWrite,
     mutationFn: (chart: Chart) => chooseChart(chart),
-    onMutate: () => {
-      onWriting(true)
-    },
-    onSettled: () => {
-      onWriting(false)
-    },
     onSuccess: async () => {
       setTrouble(null)
       setSaved(true)
@@ -298,7 +313,6 @@ function OwnPanel({
   view,
   mayWrite,
   writing: busy,
-  onWriting: setBusy,
 }: { readonly view: ChartView; readonly mayWrite: boolean } & Writing) {
   const queries = useQueryClient()
   const [renaming, setRenaming] = useState<OwnAccountView | null>(null)
@@ -306,23 +320,24 @@ function OwnPanel({
   const [removing, setRemoving] = useState<OwnAccountView | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
 
+  const write = useWrite()
+
   async function run(action: () => Promise<ChartView>, fallback: string): Promise<boolean> {
-    setBusy(true)
+    let done = false
 
-    try {
-      await action()
+    await write(async () => {
+      try {
+        await action()
 
-      setTrouble(null)
-      await readAgain(queries)
+        setTrouble(null)
+        await readAgain(queries)
+        done = true
+      } catch (error) {
+        setTrouble(saidWhy(error, fallback))
+      }
+    })
 
-      return true
-    } catch (error) {
-      setTrouble(saidWhy(error, fallback))
-
-      return false
-    } finally {
-      setBusy(false)
-    }
+    return done
   }
 
   function actions(account: OwnAccountView) {
@@ -485,11 +500,7 @@ function OwnPanel({
   )
 }
 
-function NewOwnPanel({
-  chart,
-  writing: busy,
-  onWriting: setBusy,
-}: { readonly chart: Chart } & Writing) {
+function NewOwnPanel({ chart, writing: busy }: { readonly chart: Chart } & Writing) {
   const queries = useQueryClient()
   const [number, setNumber] = useState('')
   const [name, setName] = useState('')
@@ -504,23 +515,31 @@ function NewOwnPanel({
     setBegunFor((before) => (nextNumber === '' && nextName === '' ? null : (before ?? chart)))
   }
 
+  const write = useWrite()
+
   async function add(event: FormEvent) {
     event.preventDefault()
-    setBusy(true)
 
-    try {
-      await createOwnAccount(begunFor ?? chart, number.trim(), name)
+    await write(async () => {
+      try {
+        await createOwnAccount(begunFor ?? chart, number.trim(), name)
 
-      setTrouble(null)
-      await readAgain(queries)
-      setNumber('')
-      setName('')
-      setBegunFor(null)
-    } catch (error) {
-      setTrouble(saidWhy(error, 'Das Konto ließ sich nicht anlegen.'))
-    } finally {
-      setBusy(false)
-    }
+        setTrouble(null)
+        await readAgain(queries)
+        setNumber('')
+        setName('')
+        setBegunFor(null)
+      } catch (error) {
+        setTrouble(saidWhy(error, 'Das Konto ließ sich nicht anlegen.'))
+
+        // A conflict tells of a change meanwhile, such as another chart chosen
+        // in another tab: the screen shows it, and the draft keeps the chart it
+        // was begun under until both fields are emptied.
+        if (error instanceof RequestRefused && error.status === 409) {
+          await readAgain(queries)
+        }
+      }
+    })
   }
 
   return (

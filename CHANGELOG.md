@@ -26,7 +26,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Ziffern an, mit einer Bezeichnung bis 60 Zeichen ohne Steuerzeichen, und solange es welche gibt, bleibt der Kontenrahmen; das hält
   auch die Datenbank fest, und treffen ein Wechsel und ein neues eigenes Konto gleichzeitig aufeinander, sagt die Antwort auf das
   spätere, was geschehen ist. Ein neues eigenes Konto nennt den Kontenrahmen, unter dem es begonnen wurde; hat ihn inzwischen jemand
-  gewechselt, etwa in einem anderen Tab, lehnt der Server ab. Nicht nehmen kann ein eigenes Konto
+  gewechselt, etwa in einem anderen Tab, lehnt der Server ab, und die Seite liest den Kontenrahmen neu. Auf der Seite geht eine
+  Änderung zur Zeit hinaus, auch wenn jemand sie verlässt und zurückkommt, bevor die Änderung angekommen ist. Nicht nehmen kann ein eigenes Konto
   eine Nummer, deren Automatik OpenGewerk noch nicht einordnet. Das sind die Konten, bei denen DATEV für einen Erwerb, eine Leistung
   nach § 13b oder ein Skonto keinen Steuersatz nennt (etwa die Sammelkonten für Skonti), die Konten des Dreiecksgeschäfts auf der
   Seite des Erwerbs (etwa 3552 und 3553 bzw. 5552 und 5553), deren Steuer die Voranmeldung nicht bei den Erwerben führt, die Konten
