@@ -80,6 +80,10 @@ describe('the tax groups', () => {
     // Nor on revenue the chart marks KU, such as benefits in kind without VAT.
     expect(taxKeyOf('skr03', '8614', 'standard_rate', day)).toBeNull()
     expect(taxKeyOf('skr04', '4949', 'standard_rate', day)).toBeNull()
+    // Nor on revenue the chart marks V, where it allows input tax alone.
+    expect(taxKeyOf('skr03', '2736', 'standard_rate', day)).toBeNull()
+    expect(taxKeyOf('skr04', '4932', 'standard_rate', day)).toBeNull()
+    expect(taxKeyOf('skr04', '4934', 'reduced_rate', day)).toBeNull()
     expect(Object.values(taxKeys).filter((key) => key !== null)).toEqual(['3', '2'])
   })
 
@@ -413,6 +417,10 @@ describe('the ranges of a chart', () => {
       ['1518', '1186', 'input_tax'],
       ['3505', '5505', 'input_tax'],
       ['3425', '5425', 'intra_community_acquisition'],
+      // The last purchaser in a triangular transaction states the tax under 69
+      // and deducts it under 66, not as an acquisition: no group until #342.
+      ['3553', '5553', null],
+      ['3089', '5189', null],
       ['3120', '5920', 'reverse_charge_recipient'],
       ['3730', '5730', null],
       ['3560', '5560', null],
@@ -516,6 +524,12 @@ describe('the ranges of a chart', () => {
 })
 
 describe('an own account', () => {
+  it('is refused under a number whose automatic the VAT return has no group for', () => {
+    expect(ownAccountProblem('skr03', '3553', 'Dreieck')).toMatch(/nicht in die Voranmeldung/)
+    expect(ownAccountProblem('skr04', '5553', 'Dreieck')).toMatch(/nicht in die Voranmeldung/)
+    expect(ownAccountProblem('skr03', '3552', 'Dreieck')).toMatch(/nicht in die Voranmeldung/)
+  })
+
   it('is refused under 0000, which DATEV reads as no account, and taken under 0001', () => {
     expect(ownAccountProblem('skr03', '0000', 'Kasse')).toMatch(/fehlendes Konto/)
     expect(ownAccountProblem('skr04', '0000', 'Kasse')).toMatch(/fehlendes Konto/)

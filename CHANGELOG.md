@@ -16,7 +16,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Einnahmenüberschussrechnung und der BWA und seine Gruppe in der Umsatzsteuer-Voranmeldung. Die Zeilen eines Jahres ordnet #341 den
   Positionen der EÜR zu; die Kennzahlen der Voranmeldung bringt #342, auch dort, wo eine Gruppe mehrere Kennzahlen umfasst (etwa die
   steuerfreien Umsätze mit und ohne Vorsteuerabzug). Jede Steuergruppe eines Belegs hat in beiden Rahmen ihr Erlöskonto. Ihr
-  Steuerschlüssel gilt nur für ein Erlöskonto ohne Automatik, das DATEV nicht mit KU (keine Umsatzsteuer) kennzeichnet; ein
+  Steuerschlüssel gilt nur für ein Erlöskonto ohne Automatik, das DATEV nicht mit KU (keine Umsatzsteuer) oder V (nur Vorsteuer) kennzeichnet; ein
   Automatikkonto bucht die Steuer selbst. Ein Konto mit Gültigkeit wirkt nur
   in seinem Zeitraum: Die Erlöse als Kleinunternehmer stehen bis 2024 auf 8195 bzw. 4185, seit 2025 auf 8192 bzw. 4184, und außerhalb
   dieses Zeitraums gibt der Kontenrahmen für die Nummer keine Antwort. Die Konten, die OpenGewerk bebucht, stehen mit ihrer Gültigkeit
@@ -28,8 +28,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   spätere, was geschehen ist. Ein neues eigenes Konto nennt den Kontenrahmen, unter dem es begonnen wurde; hat ihn inzwischen jemand
   gewechselt, etwa in einem anderen Tab, lehnt der Server ab. Nicht nehmen kann ein eigenes Konto
   eine Nummer, deren Automatik OpenGewerk noch nicht einordnet. Das sind die Konten, bei denen DATEV für einen Erwerb, eine Leistung
-  nach § 13b oder ein Skonto keinen Steuersatz nennt (etwa die Sammelkonten für Skonti und der Erwerb des ersten Abnehmers im
-  Dreiecksgeschäft, 3552 bzw. 5552), die Konten für ein Umsatzsteuerlager, die Nummern, die DATEV freihält (R), und die 0000, die DATEV als fehlendes Konto liest. Scheitert nach
+  nach § 13b oder ein Skonto keinen Steuersatz nennt (etwa die Sammelkonten für Skonti), die Konten des Dreiecksgeschäfts auf der
+  Seite des Erwerbs (etwa 3552 und 3553 bzw. 5552 und 5553), deren Steuer die Voranmeldung nicht bei den Erwerben führt, die Konten
+  für ein Umsatzsteuerlager, die Nummern, die DATEV freihält (R), und die 0000, die DATEV als fehlendes Konto liest. Scheitert nach
   einer Änderung das Neulesen der Seite, bleibt sie, wie sie ist, und sagt, dass das Gezeigte veraltet sein kann. Eine Migration legt
   dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die
   Buchhaltung der Phase 3 bucht auf diese Konten, und ihre Auswertungen lesen aus ihnen. Die ganze Kontenliste liefert OpenGewerk nicht mit, weil DATEV sie auch auszugsweise nicht
