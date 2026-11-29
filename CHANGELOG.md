@@ -176,7 +176,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Sammlung konnte beim Prüfen den Speicher erschöpfen), und better-auth verlangt auch in 1.7.29 nur `^4.5.4`. Ob das
   hier ausnutzbar war, ist nicht belegt: `body-bytes.ts` begrenzt die Größe eines Anfragekörpers, bevor better-auth
   ihn prüft. Zwischen den Fassungen von better-auth liegen nur Korrekturen, keine verlangt eine Änderung am Code. Seit
-  1.7.29 behält eine Sitzung, die beim Ein- oder Ausschalten des zweiten Faktors ersetzt wird, den Zeitpunkt ihrer
+  1.7.29 behält eine Sitzung, die beim Einrichten der App für den zweiten Faktor ersetzt wird, den Zeitpunkt ihrer
   Anmeldung.
 - Eine Übertragung des Abgleichs nimmt für ihre Vorgänge höchstens 65 Sperren statt bis zu 2000 (GHSA-9f85-85g8-g7w3):
   bis 64 Vorgänge eine je Vorgang wie bisher, darüber eine für den ganzen Betrieb, und eine Kennung in Großbuchstaben
