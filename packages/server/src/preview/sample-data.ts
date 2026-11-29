@@ -247,6 +247,7 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
   const first = `${today.slice(0, 8)}01`
   const opening = (text: string, account: string, amountCents: number) =>
     post('/journal/opening', {
+      chart: 'skr03',
       bookedOn: first,
       text,
       lines: [

@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common'
 import {
   type Chart,
+  chartLabels,
   type IsoDate,
   isCalendarDay,
   type JournalEntry,
@@ -222,6 +223,9 @@ export class JournalController {
     const bookedOn = textOf(body, 'bookedOn', 'Buchungsdatum')
     const text = textOf(body, 'text', 'Text')
     const lines = linesOf(body)
+    // The chart the screen showed: the numbers of a draft mean other accounts
+    // in the other chart, and before the first booking it can still change.
+    const shown = textOf(body, 'chart', 'Kontenrahmen')
 
     if (!isCalendarDay(bookedOn)) {
       throw new BadRequestException('Das Buchungsdatum ist kein Tag des Kalenders.')
@@ -232,6 +236,12 @@ export class JournalController {
 
       if (chart === null) {
         throw new ConflictException(noChartSentence)
+      }
+
+      if (shown !== chart) {
+        throw new ConflictException(
+          `Der Kontenrahmen ist inzwischen der ${chartLabels[chart]}. Die Buchung bitte darin noch einmal ansehen.`,
+        )
       }
 
       const draft = { kind: 'opening' as const, bookedOn, documentDate: bookedOn, text, lines }

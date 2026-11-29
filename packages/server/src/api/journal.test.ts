@@ -56,6 +56,7 @@ interface View {
 /** The bank balance on a day, against the carryforward of SKR03. */
 function opening(bookedOn: string, amountCents = 125_000, bank = '1200') {
   return {
+    chart: 'skr03',
     bookedOn,
     text: 'Saldovortrag Bank',
     lines: [
@@ -375,6 +376,25 @@ describe('the journal', () => {
       .send({ bookedOn: '2026-02-05' })
       .expect(404)
     expect(refused.body.message).toBe('Diese Buchung gibt es nicht.')
+  })
+
+  it('books only in the chart the screen showed', async () => {
+    const before = (await month(2026, 7)).entries.length
+    // North has SKR03 by now; a draft made while SKR04 was shown is not booked.
+    const refused = await http()
+      .post('/journal/opening')
+      .set('x-test-identity', owner)
+      .send({ ...opening('2026-07-01'), chart: 'skr04' })
+      .expect(409)
+
+    expect(refused.body.message).toBe(
+      'Der Kontenrahmen ist inzwischen der SKR03. Die Buchung bitte darin noch einmal ansehen.',
+    )
+
+    const { chart: _left, ...unnamed } = opening('2026-07-01')
+
+    await http().post('/journal/opening').set('x-test-identity', owner).send(unnamed).expect(400)
+    expect((await month(2026, 7)).entries).toHaveLength(before)
   })
 
   it('reads a month that is a month, and none that is not', async () => {

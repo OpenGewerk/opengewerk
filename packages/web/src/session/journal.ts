@@ -57,6 +57,8 @@ export function journalMonth(year: number, month: number): Promise<JournalView> 
 
 /** An opening booking; answers with the month it went into. */
 export function bookOpening(draft: {
+  /** The chart the screen showed; the server books in no other. */
+  readonly chart: Chart
   readonly bookedOn: string
   readonly text: string
   readonly lines: readonly JournalLineDraft[]

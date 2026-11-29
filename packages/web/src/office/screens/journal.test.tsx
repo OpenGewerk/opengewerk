@@ -250,6 +250,7 @@ describe('the journal', () => {
       path: '/journal/opening',
       method: 'POST',
       body: {
+        chart: 'skr03',
         bookedOn: firstOfLastMonth,
         text: 'Saldovortrag Bank',
         lines: [
@@ -673,6 +674,40 @@ describe('the journal', () => {
 
     expect(await within(after).findByText('Storniert mit 9')).toBeTruthy()
     expect(within(after).queryByRole('button', { name: 'Stornieren' })).toBeNull()
+  })
+
+  it('reads the month again when the server turns an opening away', async () => {
+    signedInAs()
+    serverSays(
+      'POST',
+      '/journal/opening',
+      { message: `${labelOf(thisMonth)} ist festgeschrieben und nimmt keine Buchung mehr an.` },
+      409,
+    )
+    mount()
+
+    await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` })
+    await userEvent.click(screen.getByRole('button', { name: 'Eröffnungsbuchung' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Eröffnungsbuchung' })
+
+    await userEvent.type(within(dialog).getByLabelText(/^Text/), 'Saldovortrag Bank')
+
+    const [first, second] = within(dialog).getAllByRole('group', { name: /Zeile/ })
+
+    await userEvent.type(within(first!).getByLabelText('Konto'), '1200')
+    await userEvent.type(within(first!).getByLabelText(/Betrag/), '100,00')
+    await userEvent.type(within(second!).getByLabelText(/Betrag/), '100,00')
+    // What the server holds by now: the month is closed.
+    serverSays(
+      'GET',
+      pathOf(thisMonth),
+      monthView(thisMonth, { closed: true, closedAt: '2026-11-15T09:00:00Z' }),
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Buchen' }))
+
+    expect(await within(dialog).findByText(/ist festgeschrieben/)).toBeTruthy()
+    expect(await screen.findByText(/Festgeschrieben am/)).toBeTruthy()
   })
 
   it('takes an added line away again, and keeps the others', async () => {

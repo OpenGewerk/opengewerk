@@ -1,4 +1,9 @@
-import { type JournalSide, journalSideLabels, periodLockProblem } from '@opengewerk/domain'
+import {
+  type Chart,
+  type JournalSide,
+  journalSideLabels,
+  periodLockProblem,
+} from '@opengewerk/domain'
 import {
   Button,
   Cell,
@@ -58,11 +63,17 @@ async function markReversed(
 ): Promise<void> {
   const reversal = answer.entries.find((candidate) => candidate.reverses === entry.id)
 
-  if (reversal === undefined) {
+  const month = monthOf(entry.bookedOn)
+
+  // In the month of the answer the server marked it itself, and the reading
+  // that `took` began there is not called off.
+  if (
+    reversal === undefined ||
+    (month.year === answer.period.year && month.month === answer.period.month)
+  ) {
     return
   }
 
-  const month = monthOf(entry.bookedOn)
   const key = [...journalKey, month.year, month.month]
 
   await queries.cancelQueries({ queryKey: key, exact: true })
@@ -198,7 +209,9 @@ export function JournalScreen() {
           }}
         />
       ) : null}
-      {asking?.kind === 'opening' ? <OpeningDialog onClose={close} onBooked={landed} /> : null}
+      {asking?.kind === 'opening' && view.data?.chart ? (
+        <OpeningDialog chart={view.data.chart} onClose={close} onBooked={landed} />
+      ) : null}
       {asking?.kind === 'reverse' ? (
         <ReverseDialog entry={asking.entry} onClose={close} onBooked={landed} />
       ) : null}
@@ -393,9 +406,11 @@ const sideOptions = (['debit', 'credit'] as const).map((side) => ({
 }))
 
 function OpeningDialog({
+  chart,
   onClose,
   onBooked,
 }: {
+  readonly chart: Chart
   readonly onClose: () => void
   readonly onBooked: (month: Month) => void
 }) {
@@ -440,6 +455,7 @@ function OpeningDialog({
 
     try {
       const view = await bookOpening({
+        chart,
         bookedOn,
         text: text.trim(),
         lines: lines.map((line, index) => ({
@@ -453,6 +469,14 @@ function OpeningDialog({
     } catch (error) {
       setProblem(problemOf(error))
       setBusy(false)
+
+      // The month may have been closed meanwhile, or the chart changed: the
+      // screen behind the dialog shows what the server holds.
+      const month = monthOf(bookedOn)
+
+      void queries
+        .invalidateQueries({ queryKey: [...journalKey, month.year, month.month] })
+        .catch(() => undefined)
     }
   }
 
