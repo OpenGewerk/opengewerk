@@ -27,7 +27,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   auch die Datenbank fest, und treffen ein Wechsel und ein neues eigenes Konto gleichzeitig aufeinander, sagt die Antwort auf das
   spätere, was geschehen ist, und die Seite liest den Kontenrahmen neu; zwei gleiche erste Wahlen zugleich gelingen beide. Ein neues eigenes Konto nennt den Kontenrahmen, unter dem es begonnen wurde; hat ihn inzwischen jemand
   gewechselt, etwa in einem anderen Tab, lehnt der Server ab, und die Seite liest den Kontenrahmen neu. Auf der Seite geht eine
-  Änderung zur Zeit hinaus, auch wenn jemand sie verlässt und zurückkommt, bevor die Änderung angekommen ist. Ist ein eigenes Konto
+  Änderung zur Zeit hinaus, auch wenn jemand sie verlässt und zurückkommt, bevor die Änderung angekommen ist; neu gelesen wird
+  dann trotzdem. Ist ein eigenes Konto
   beim Umbenennen oder Entfernen schon weg oder wird es im selben Moment entfernt, etwa aus einem anderen Tab, sagt die Seite das und
   liest neu. Nicht nehmen kann ein eigenes Konto
   eine Nummer, deren Automatik OpenGewerk noch nicht einordnet. Das sind die Konten, bei denen DATEV für einen Erwerb, eine Leistung

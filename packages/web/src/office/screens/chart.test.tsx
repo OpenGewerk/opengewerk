@@ -310,6 +310,58 @@ describe('a choice on its way', () => {
     expect(unpressable(screen.getByRole('button', { name: 'Speichern' }))).toBe(true)
   })
 
+  it('reads the chart again when the choice lands while the screen is left, so that a later choice of another tab stands', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+
+    const answered = globalThis.fetch
+    let land: (() => void) | undefined
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Promise<Response>((resolve) => {
+            land = () => {
+              resolve(
+                new Response(JSON.stringify({ ...kept, chart: 'skr04', own: [] }), {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            }
+          })
+        : answered(path, init),
+    )
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={client}>
+        <InRouter>
+          <Leaving />
+        </InRouter>
+      </QueryClientProvider>,
+    )
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+
+    // While the screen is left, another tab chooses SKR03 back, after this choice.
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    land?.()
+    await waitFor(() => {
+      expect(client.isMutating()).toBe(0)
+    })
+
+    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+
+    expect(await screen.findByText(stale)).toBeTruthy()
+    // The reading after the change came through while the screen was left, and it speaks for
+    // the server, not the answer to the change.
+    expect(screen.getByRole('radio', { name: 'SKR03', checked: true })).toBeTruthy()
+  })
+
   it('lets the choice the server took go once a reading comes through, with the same chart as before', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/chart', { ...kept, own: [] })
@@ -472,6 +524,8 @@ describe('a choice on its way', () => {
     })
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
     await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+    // Reading again after the change fails, so what the server took stands.
+    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
     land?.()
     await waitFor(() => {
       expect(client.isMutating()).toBe(0)
@@ -479,7 +533,6 @@ describe('a choice on its way', () => {
 
     // Only now the reading from before lands, with SKR03; it does not pass for a later one.
     late?.()
-    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
     await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
 
     expect(await screen.findByText(stale)).toBeTruthy()

@@ -131,9 +131,9 @@ export function ChartScreen() {
  * reading fails, the screen keeps what it shows, and the screen itself says
  * that it may be old for as long as reading fails; the chart stays marked as
  * stale and is read again. Changes on this screen go one at a time
- * (`Writing`). Says whether a reading came through: one that failed, one that
- * waits for the network to come back and one nothing on the screen asked for
- * did not.
+ * (`Writing`). Says whether a reading came through: one that failed and one
+ * that waits for the network to come back did not, and none does once the
+ * cache has let the chart go.
  */
 async function readAgain(queries: QueryClient): Promise<boolean> {
   const before = readings(queries)
@@ -142,7 +142,10 @@ async function readAgain(queries: QueryClient): Promise<boolean> {
   // nothing on the screen waits for any longer; it would land with the chart
   // from before and pass for a later one. Called off, its answer is dropped.
   await queries.cancelQueries({ queryKey: ['chart'], exact: true })
-  await queries.invalidateQueries({ queryKey: ['chart'] })
+  // Read also when the screen was left meanwhile. The reading called off may
+  // have been a later one, and without one in its place what the server took
+  // would stand for a choice another tab made after it.
+  await queries.invalidateQueries({ queryKey: ['chart'], refetchType: 'all' })
 
   return readings(queries) > before
 }
