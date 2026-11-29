@@ -164,10 +164,23 @@ describe('a choice on its way', () => {
     land?.()
   })
 
-  it('keeps the choice on the screen and says so when the chart cannot be read again', async () => {
+  it('shows what the server took and says so when the chart cannot be read again', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/chart', { ...kept, own: [] })
-    serverSays('PUT', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    serverSays('PUT', '/settings/chart', {
+      chart: 'skr04',
+      accounts: [
+        {
+          number: '4400',
+          name: 'Erlöse 19 % USt',
+          kind: 'Ertrag',
+          euer: 'Umsatzsteuerpflichtige Betriebseinnahmen',
+          vat: 'Umsätze zum allgemeinen Steuersatz',
+          bwa: 'Umsatzerlöse',
+        },
+      ],
+      own: [],
+    })
     mount()
 
     await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
@@ -179,8 +192,14 @@ describe('a choice on its way', () => {
     ).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
     expect(screen.queryByText('Gespeichert.')).toBeNull()
-    // The server holds SKR04 now: that stands as chosen, and going back to SKR03 is a change to send.
+    // The server holds SKR04 now: that stands as chosen with its accounts, and going back to SKR03
+    // is a change to send.
     expect(screen.getByText('Gewählt: SKR04.')).toBeTruthy()
+
+    const table = screen.getByRole('table', { name: 'Konten, die OpenGewerk bebucht' })
+
+    expect(within(table).getByRole('row', { name: /4400/ })).toBeTruthy()
+    expect(within(table).queryByRole('row', { name: /8400/ })).toBeNull()
 
     // A button that keeps the focus is locked with aria-disabled, one without it with disabled.
     const locked = () => {

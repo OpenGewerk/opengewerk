@@ -115,36 +115,30 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
   const queries = useQueryClient()
   // Only a choice somebody made here; without one the screen follows the server.
   const [draft, setDraft] = useState<Chart | null>(null)
-  // A chart the server took while reading it again failed, with the reading it
-  // stands against: until the next reading, the server holds this one, not
-  // the one the screen read before.
-  const [confirmed, setConfirmed] = useState<{ chart: Chart; readAt: number } | null>(null)
-  const readAt = queries.getQueryState(['chart'])?.dataUpdatedAt ?? 0
-  const current = confirmed !== null && confirmed.readAt === readAt ? confirmed.chart : view.chart
+  const current = view.chart
   const picked = draft ?? current
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
 
   const save = useMutation({
     mutationFn: (chart: Chart) => chooseChart(chart),
-    onSuccess: async (_answer, chart) => {
+    onSuccess: async (answer) => {
       setTrouble(null)
       // Read again rather than take this answer: another change may have
       // answered later and been newer.
       await queries.invalidateQueries({ queryKey: ['chart'] })
 
-      // The choice stays on the screen until the chart is read again; a
-      // reading that failed would show the chart from before as the saved one.
-      const state = queries.getQueryState(['chart'])
-
-      if (state?.status === 'success') {
-        setDraft(null)
-        setConfirmed(null)
+      if (queries.getQueryState(['chart'])?.status === 'success') {
         setSaved(true)
       } else {
-        setConfirmed({ chart, readAt: state?.dataUpdatedAt ?? 0 })
+        // A reading that failed would leave the whole screen on the chart from
+        // before: the choice, the accounts and the form. The answer to the
+        // choice is what the server holds now, so the screen shows that.
+        queries.setQueryData(['chart'], answer)
         setTrouble('Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden.')
       }
+
+      setDraft(null)
     },
     onError: (error) => {
       setSaved(false)
