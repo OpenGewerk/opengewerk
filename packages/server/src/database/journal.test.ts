@@ -646,9 +646,11 @@ describe('a closed month', () => {
       await untilWaiting(admin, booking)
     } finally {
       closing.release()
-      await closing.done
+      // Both end before the test does, whatever happened to them.
+      await Promise.allSettled([closing.done, booking])
     }
 
+    await closing.done
     expect(await booking).toMatchObject({ code: monthClosed })
   })
 
@@ -667,9 +669,11 @@ describe('a closed month', () => {
       await untilWaiting(admin, closing)
     } finally {
       booking.release()
-      await booking.done
+      // Both end before the test does, whatever happened to them.
+      await Promise.allSettled([booking.done, closing])
     }
 
+    await booking.done
     await closing
 
     const { rows } = await admin.query<{ count: number }>(
@@ -730,8 +734,11 @@ describe('an own account a booking is checked against', () => {
       await untilWaiting(admin, removal)
     } finally {
       proceed()
-      await booking
+      // Both end before the test does, whatever happened to them.
+      await Promise.allSettled([booking, removal])
     }
+
+    await booking
 
     expect(await removal).toMatchObject({
       code: '23001',
