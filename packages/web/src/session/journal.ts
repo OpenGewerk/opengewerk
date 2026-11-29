@@ -23,8 +23,8 @@ export interface JournalEntryView {
   readonly text: string
   /** The booking a reversal cancels. */
   readonly reverses: string | null
-  /** The number of the reversal that cancels this booking, where it stands in the same month. */
-  readonly reversedIn: number | null
+  /** The reversal that cancels this booking, in whichever month it stands. */
+  readonly reversedBy: { readonly year: number; readonly number: number } | null
   readonly lines: readonly JournalLineView[]
 }
 

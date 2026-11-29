@@ -36,7 +36,7 @@ interface Entry {
   readonly kind: string
   readonly text: string
   readonly reverses: string | null
-  readonly reversedIn: number | null
+  readonly reversedBy: { year: number; number: number } | null
   readonly lines: readonly {
     account: string
     side: string
@@ -237,7 +237,10 @@ describe('the journal', () => {
       ['1200', 'credit'],
       ['9000', 'debit'],
     ])
-    expect(view.entries.find((candidate) => candidate.id === entry!.id)?.reversedIn).toBe(2)
+    expect(view.entries.find((candidate) => candidate.id === entry!.id)?.reversedBy).toEqual({
+      year: 2026,
+      number: 2,
+    })
 
     const again = await http()
       .post(`/journal/${entry!.id}/reversal`)
@@ -252,6 +255,30 @@ describe('the journal', () => {
       .send({ bookedOn: '2026-01-06' })
       .expect(409)
     expect(ofReversal.body.message).toMatch(/Eröffnungsbuchung/)
+  })
+
+  it('shows in the month of a booking that a later month reversed it', async () => {
+    const march = (
+      await http()
+        .post('/journal/opening')
+        .set('x-test-identity', owner)
+        .send({ ...opening('2026-03-02', 700), text: 'Saldovortrag Kasse März' })
+        .expect(201)
+    ).body as View
+    const entry = march.entries.find((candidate) => candidate.text === 'Saldovortrag Kasse März')
+
+    const april = (
+      await http()
+        .post(`/journal/${entry!.id}/reversal`)
+        .set('x-test-identity', owner)
+        .send({ bookedOn: '2026-04-01' })
+        .expect(201)
+    ).body as View
+    const reversal = april.entries.find((candidate) => candidate.reverses === entry!.id)
+
+    const reread = (await month(2026, 3)).entries.find((candidate) => candidate.id === entry!.id)
+
+    expect(reread?.reversedBy).toEqual({ year: 2026, number: reversal!.number })
   })
 
   it('closes a month that is over, once, and books nothing into it after', async () => {

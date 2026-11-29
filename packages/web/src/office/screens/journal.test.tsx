@@ -89,7 +89,7 @@ function monthView(
         documentDate: day,
         text: 'Saldovortrag Bank',
         reverses: null,
-        reversedIn: null,
+        reversedBy: null,
         lines: [
           {
             account: '1200',
@@ -119,7 +119,7 @@ function monthView(
         documentDate: day,
         text: 'Saldovortrag Kasse',
         reverses: null,
-        reversedIn: 3,
+        reversedBy: { year: month.year, number: 3 },
         lines: [
           {
             account: '1000',
@@ -372,6 +372,50 @@ describe('the journal', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: 'Buchung stornieren' })).toBeNull()
     })
+  })
+
+  it('shows a month as closed once the server took it, though reading it again fails', async () => {
+    signedInAs()
+    serverSays(
+      'POST',
+      '/journal/periods',
+      monthView(lastMonth, { closed: true, closedAt: '2026-11-29T10:00:00Z' }),
+    )
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: labelOf(lastMonth) }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: `${labelOf(lastMonth)} festschreiben` }),
+    )
+    serverSays('GET', pathOf(lastMonth), { message: 'Gerade nicht erreichbar.' }, 503)
+    await userEvent.click(await screen.findByRole('button', { name: 'Festschreiben' }))
+
+    expect(await screen.findByText(/Festgeschrieben am/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: `${labelOf(lastMonth)} festschreiben` })).toBeNull()
+  })
+
+  it('takes an added line away again, and keeps the others', async () => {
+    signedInAs()
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Eröffnungsbuchung' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Eröffnungsbuchung' })
+
+    expect(within(dialog).queryByRole('button', { name: 'Zeile entfernen' })).toBeNull()
+    await userEvent.type(
+      within(within(dialog).getAllByRole('group', { name: /Zeile/ })[0]!).getByLabelText('Konto'),
+      '1200',
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Zeile hinzufügen' }))
+    expect(within(dialog).getAllByRole('group', { name: /Zeile/ })).toHaveLength(3)
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Zeile entfernen' }))
+
+    const left = within(dialog).getAllByRole('group', { name: /Zeile/ })
+
+    expect(left).toHaveLength(2)
+    expect(within(left[0]!).getByLabelText('Konto')).toHaveProperty('value', '1200')
   })
 
   it('says that nothing is booked before the chart is chosen', async () => {

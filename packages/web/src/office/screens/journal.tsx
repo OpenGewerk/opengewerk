@@ -13,8 +13,8 @@ import {
 } from '@opengewerk/platform-web'
 import { date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import { Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronLeft, ChevronRight, Lock, Plus, X } from 'lucide-react'
+import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, ChevronLeft, ChevronRight, Lock, Plus, Trash2, X } from 'lucide-react'
 import { type FormEvent, Fragment, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
@@ -28,6 +28,17 @@ import {
 } from '../../session/journal.js'
 
 const journalKey = ['journal'] as const
+
+/**
+ * The month the server answered a change with, read in the transaction that
+ * made it, taken into the cache before the month is read again: a reading
+ * that fails afterwards leaves the screen on the answer and not on the state
+ * before the change.
+ */
+async function took(queries: QueryClient, view: JournalView): Promise<void> {
+  queries.setQueryData([...journalKey, view.period.year, view.period.month], view)
+  await queries.invalidateQueries({ queryKey: journalKey }).catch(() => undefined)
+}
 
 function problemOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Das hat nicht geklappt.'
@@ -235,10 +246,12 @@ function EntriesTable({
   }
 
   const action = (entry: JournalEntryView) => {
-    if (entry.reversedIn !== null) {
+    if (entry.reversedBy !== null) {
+      const { year, number } = entry.reversedBy
+
       return (
         <Status tone="neutral" icon={X}>
-          {`Storniert mit ${String(entry.reversedIn)}`}
+          {`Storniert mit ${year === entry.year ? String(number) : `${String(year)}-${String(number)}`}`}
         </Status>
       )
     }
@@ -385,7 +398,7 @@ function OpeningDialog({
     setProblem(null)
 
     try {
-      await bookOpening({
+      const view = await bookOpening({
         bookedOn,
         text: text.trim(),
         lines: lines.map((line, index) => ({
@@ -394,7 +407,7 @@ function OpeningDialog({
           amountCents: amounts[index] ?? 0,
         })),
       })
-      await queries.invalidateQueries({ queryKey: journalKey })
+      await took(queries, view)
       onBooked(monthOf(bookedOn))
     } catch (error) {
       setProblem(problemOf(error))
@@ -463,6 +476,18 @@ function OpeningDialog({
                 change(index, { amount: event.target.value })
               }}
             />
+            {index >= 2 ? (
+              <Button
+                size="small"
+                icon={Trash2}
+                className="self-end"
+                onClick={() => {
+                  setLines((current) => current.filter((_, at) => at !== index))
+                }}
+              >
+                Zeile entfernen
+              </Button>
+            ) : null}
           </div>
         ))}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -520,8 +545,7 @@ function ReverseDialog({
     setProblem(null)
 
     try {
-      await reverseBooking(entry.id, bookedOn)
-      await queries.invalidateQueries({ queryKey: journalKey })
+      await took(queries, await reverseBooking(entry.id, bookedOn))
       onBooked(monthOf(bookedOn))
     } catch (error) {
       setProblem(problemOf(error))
@@ -582,8 +606,7 @@ function CloseDialog({
     setBusy(true)
 
     try {
-      await closeMonth(month.year, month.month)
-      await queries.invalidateQueries({ queryKey: journalKey })
+      await took(queries, await closeMonth(month.year, month.month))
       onClosed(month)
     } catch (error) {
       setProblem(problemOf(error))

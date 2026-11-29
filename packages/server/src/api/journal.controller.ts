@@ -36,6 +36,7 @@ import {
   closedPeriodsOf,
   closePeriod,
   ownAccountsForBooking,
+  reversalsOf,
   reverse,
 } from '../database/journal.js'
 import { chartChoices, ownAccounts } from '../database/schema/index.js'
@@ -165,10 +166,9 @@ export class JournalController {
 
     const own = await ownAccountsOf(tx, chart)
     const entries = await bookingsOf(tx, period)
-    const reversed = new Map(
-      entries
-        .filter((entry) => entry.reverses !== null)
-        .map((entry) => [entry.reverses, entry.number] as const),
+    const reversed = await reversalsOf(
+      tx,
+      entries.map((entry) => entry.id),
     )
     const nameOf = (account: string, day: IsoDate) =>
       shippedAccountOn(chart, account, day)?.name ?? own.get(account) ?? null
@@ -189,8 +189,8 @@ export class JournalController {
         documentDate: entry.documentDate,
         text: entry.text,
         reverses: entry.reverses,
-        // Only within the month: a reversal in a later month names its booking itself.
-        reversedIn: reversed.get(entry.id) ?? null,
+        // In any month: a booking of January shows that February cancelled it.
+        reversedBy: reversed.get(entry.id) ?? null,
         lines: entry.lines.map((line) => ({
           ...line,
           sideLabel: journalSideLabels[line.side],

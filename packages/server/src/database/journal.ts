@@ -197,7 +197,44 @@ export async function bookingsOf(
       ),
     )
 
-  return rows.map((row) => entryFrom(row, lines))
+  const byEntry = new Map<string, LineRow[]>()
+
+  for (const line of lines) {
+    byEntry.set(line.entryId, [...(byEntry.get(line.entryId) ?? []), line])
+  }
+
+  return rows.map((row) => entryFrom(row, byEntry.get(row.id) ?? []))
+}
+
+/**
+ * The reversal of each of these bookings, by the booking it cancels, with
+ * its year and number: also one in a later month, so that a booking of
+ * January shows that February cancelled it.
+ */
+export async function reversalsOf(
+  tx: TenantTransaction,
+  ids: readonly JournalEntryId[],
+): Promise<Map<string, { readonly year: number; readonly number: number }>> {
+  if (ids.length === 0) {
+    return new Map()
+  }
+
+  const rows = await tx
+    .select({
+      reverses: journalEntries.reversesId,
+      year: journalEntries.year,
+      number: journalEntries.number,
+    })
+    .from(journalEntries)
+    .where(inArray(journalEntries.reversesId, [...ids]))
+
+  return new Map(
+    rows.flatMap((row) =>
+      row.reverses === null
+        ? []
+        : [[row.reverses, { year: row.year, number: row.number }] as const],
+    ),
+  )
 }
 
 /** One booking with its lines, or null. */

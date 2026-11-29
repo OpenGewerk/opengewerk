@@ -322,6 +322,24 @@ describe('a reversal', () => {
     })
   })
 
+  it('cancels another booking and not itself', async () => {
+    const tenant = await business()
+    const id = newId<'journal-entry'>()
+    const refused = await refusedWith(
+      database.forTenant({ tenantId: tenant }, (tx) =>
+        tx.execute(
+          sql`insert into journal_entries (id, tenant_id, chart, kind, booked_on, document_date, text, reverses_id)
+                values (${id}, ${tenant}, 'skr03', 'reversal', '2026-01-02', '2026-01-02', 'Storno', ${id})`,
+        ),
+      ),
+    )
+
+    expect(refused).toEqual({
+      code: holdsNotTogether,
+      message: 'Ein Storno hebt eine andere Buchung auf.',
+    })
+  })
+
   it('is one per booking, and itself not reversed', async () => {
     const tenant = await business()
     const entry = await booked(tenant, opening('2026-01-01'))
@@ -506,7 +524,8 @@ describe('an own account a booking is checked against', () => {
       })
     })
 
-    await read
+    // A booking that fails before it read would otherwise leave this waiting.
+    await Promise.race([read, booking])
 
     const removal = refusedBy(
       database.forTenant({ tenantId: tenant }, (tx) =>

@@ -166,6 +166,11 @@ BEGIN
 	END IF;
 
 	IF new.reverses_id IS NOT NULL THEN
+		-- The key lets a row point at itself; a reversal cancels another booking.
+		IF new.reverses_id = new.id THEN
+			RAISE EXCEPTION 'Ein Storno hebt eine andere Buchung auf.' USING ERRCODE = 'OG017';
+		END IF;
+
 		SELECT kind, sealed_at INTO v_reverses_kind, v_reverses_sealed FROM public.journal_entries
 		WHERE tenant_id = new.tenant_id AND id = new.reverses_id;
 
