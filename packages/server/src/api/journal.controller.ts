@@ -148,6 +148,9 @@ export class JournalController {
    */
   private async view(tx: TenantTransaction, period: JournalPeriod) {
     const chart = await chosenChart(tx)
+    // The closed months first, the bookings after: a month closes only once
+    // every booking into it has committed (the lock of its year), so a month
+    // read as closed here has all of its bookings in the reading below.
     const closed = await closedPeriodsOf(tx, period.year)
     const closing = closed.find((row) => row.month === period.month) ?? null
     const months = Array.from({ length: 12 }, (_, index) => ({

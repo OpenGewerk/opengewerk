@@ -524,6 +524,35 @@ describe('the journal', () => {
     expect(await screen.findByText('Wird geladen.')).toBeTruthy()
   })
 
+  it('reads the month again when the server says it is closed already', async () => {
+    signedInAs()
+    serverSays(
+      'POST',
+      '/journal/periods',
+      { message: `${labelOf(lastMonth)} ist schon festgeschrieben.` },
+      409,
+    )
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: labelOf(lastMonth) }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: `${labelOf(lastMonth)} festschreiben` }),
+    )
+    // Another desk closed it while the dialog was open.
+    serverSays(
+      'GET',
+      pathOf(lastMonth),
+      monthView(lastMonth, { closed: true, closedAt: '2026-11-29T10:00:00Z' }),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Festschreiben' }))
+
+    expect(await screen.findByText(`${labelOf(lastMonth)} ist schon festgeschrieben.`)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+
+    expect(await screen.findByText(/Festgeschrieben am/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: `${labelOf(lastMonth)} festschreiben` })).toBeNull()
+  })
+
   it('takes an added line away again, and keeps the others', async () => {
     signedInAs()
     mount()

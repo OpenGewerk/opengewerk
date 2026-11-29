@@ -645,6 +645,11 @@ function CloseDialog({
     } catch (error) {
       setProblem(problemOf(error))
       setBusy(false)
+      // Another desk may have closed it meanwhile: the month behind the
+      // dialog shows what the server holds, not what it showed before.
+      void queries
+        .invalidateQueries({ queryKey: [...journalKey, month.year, month.month] })
+        .catch(() => undefined)
     }
   }
 

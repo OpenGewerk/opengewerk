@@ -262,9 +262,11 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
   }
   const reversed = cash.entries.find((entry) => entry.text === 'Saldovortrag Kasse')
 
-  if (reversed) {
-    await post(`/journal/${reversed.id}/reversal`, { bookedOn: today })
+  if (!reversed) {
+    throw new Error('The preview found no opening of the cash to reverse')
   }
+
+  await post(`/journal/${reversed.id}/reversal`, { bookedOn: today })
 
   const berg = idOf(
     await post('/customers', {

@@ -150,8 +150,11 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await database.close()
-  await admin.end()
+  try {
+    await database.close()
+  } finally {
+    await admin.end()
+  }
 })
 
 describe('a booking', () => {
