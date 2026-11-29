@@ -262,6 +262,54 @@ describe('a choice on its way', () => {
     })
   })
 
+  it('keeps the choice the server took when the screen is opened again and reading fails', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+
+    const answered = globalThis.fetch
+    let land: (() => void) | undefined
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Promise<Response>((resolve) => {
+            land = () => {
+              resolve(
+                new Response(JSON.stringify({ ...kept, chart: 'skr04', own: [] }), {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            }
+          })
+        : answered(path, init),
+    )
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <InRouter>
+          <Leaving />
+        </InRouter>
+      </QueryClientProvider>,
+    )
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+
+    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
+    land?.()
+
+    expect(await screen.findByText(stale)).toBeTruthy()
+    await waitFor(() => {
+      expect(locked(screen.getByRole('radio', { name: 'SKR03' }))).toBe(false)
+    })
+    // The panel opened again knows what the server took, though the panel that saved it is gone.
+    expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
+    expect(unpressable(screen.getByRole('button', { name: 'Speichern' }))).toBe(true)
+  })
+
   it('keeps the choice and says the screen may be old when the chart cannot be read again', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/chart', { ...kept, own: [] })

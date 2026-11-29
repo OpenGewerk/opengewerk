@@ -169,6 +169,37 @@ function useWrite(): (work: () => Promise<void>) => Promise<void> {
     .mutateAsync
 }
 
+/** A choice the server took while no reading came through after it, and the reading it came after. */
+interface Took {
+  readonly chart: Chart
+  readonly at: number
+}
+
+/**
+ * Where `Took` is kept: in the cache of the queries and not by the panel, so
+ * that it outlasts leaving the screen and coming back, as the lock does. Not
+ * under `['chart']`, which reading the chart again would read as well.
+ */
+const tookKey = ['chart-took'] as const
+
+function useTook(): readonly [Took | null, (took: Took | null) => void] {
+  const queries = useQueryClient()
+  const { data } = useQuery<Took | null>({
+    queryKey: tookKey,
+    queryFn: () => null,
+    initialData: null,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  })
+
+  return [
+    data,
+    (took) => {
+      queries.setQueryData(tookKey, took)
+    },
+  ]
+}
+
 function ChoicePanel({
   view,
   mayWrite,
@@ -180,7 +211,7 @@ function ChoicePanel({
   // A choice the server took while no reading came through after it: it
   // stands for what the server holds until a later reading speaks for it.
   // Saving it again would send what the server has, going back from it would not.
-  const [took, setTook] = useState<{ readonly chart: Chart; readonly at: number } | null>(null)
+  const [took, setTook] = useTook()
   const standing = took !== null && readings(queries) === took.at ? took.chart : view.chart
   const picked = draft ?? standing
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -241,9 +272,11 @@ function ChoicePanel({
           führt.
         </SettingsText>
         <SettingsState>
-          {standing === null
+          {/* What was read, as the lists below: while no reading came through
+              after a change, the screen says that it may be old. */}
+          {view.chart === null
             ? 'Noch kein Kontenrahmen gewählt.'
-            : `Gewählt: ${chartWords[standing]}.`}
+            : `Gewählt: ${chartWords[view.chart]}.`}
         </SettingsState>
         {mayWrite ? (
           <div className="flex flex-wrap items-center gap-3">
