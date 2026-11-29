@@ -123,23 +123,21 @@ const notReadAgain = 'Gespeichert, aber die Seite ließ sich nicht neu laden.'
  * the answer to it: another change may have answered later and been newer.
  * When the reading fails, the screen shows the answer instead, so that it
  * does not keep a choice, an account or a name the server no longer holds;
- * unless a reading went through while the change was on its way (`sentAt`,
- * from `readings`), which may be newer. Changes go one at a time (`Writing`),
- * so no other answer can land in between. Says whether the reading went
- * through.
+ * unless another reading went through after the answer came, which is newer.
+ * A reading that ended while the change was on its way is older than the
+ * answer and does not count. Changes go one at a time (`Writing`), so no
+ * other answer can land in between. Says whether the reading went through.
  */
-async function readAgain(
-  queries: QueryClient,
-  answer: ChartView,
-  sentAt: number,
-): Promise<boolean> {
+async function readAgain(queries: QueryClient, answer: ChartView): Promise<boolean> {
+  const answeredAt = readings(queries)
+
   await queries.invalidateQueries({ queryKey: ['chart'] })
 
   if (queries.getQueryState(['chart'])?.status === 'success') {
     return true
   }
 
-  if (readings(queries) === sentAt) {
+  if (readings(queries) === answeredAt) {
     queries.setQueryData(['chart'], answer)
   }
 
@@ -172,21 +170,17 @@ function ChoicePanel({
   const [saved, setSaved] = useState(false)
 
   const save = useMutation({
-    mutationFn: async (chart: Chart) => {
-      const sentAt = readings(queries)
-
-      return { answer: await chooseChart(chart), sentAt }
-    },
+    mutationFn: (chart: Chart) => chooseChart(chart),
     onMutate: () => {
       onWriting(true)
     },
     onSettled: () => {
       onWriting(false)
     },
-    onSuccess: async ({ answer, sentAt }) => {
+    onSuccess: async (answer) => {
       setTrouble(null)
 
-      if (await readAgain(queries, answer, sentAt)) {
+      if (await readAgain(queries, answer)) {
         setSaved(true)
       } else {
         setTrouble('Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden.')
@@ -321,10 +315,9 @@ function OwnPanel({
     setBusy(true)
 
     try {
-      const sentAt = readings(queries)
       const answer = await action()
 
-      setTrouble((await readAgain(queries, answer, sentAt)) ? null : notReadAgain)
+      setTrouble((await readAgain(queries, answer)) ? null : notReadAgain)
 
       return true
     } catch (error) {
@@ -508,10 +501,9 @@ function NewOwnPanel({ writing: busy, onWriting: setBusy }: Writing) {
     setBusy(true)
 
     try {
-      const sentAt = readings(queries)
       const answer = await createOwnAccount(number.trim(), name)
 
-      setTrouble((await readAgain(queries, answer, sentAt)) ? null : notReadAgain)
+      setTrouble((await readAgain(queries, answer)) ? null : notReadAgain)
       setNumber('')
       setName('')
     } catch (error) {

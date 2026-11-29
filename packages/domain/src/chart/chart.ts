@@ -278,7 +278,9 @@ const vatPositionOfTax: Readonly<Record<AutomaticTax, VatPosition | null>> = {
   output_reverse_charge: 'reverse_charge_supplier',
   output_tax_free: 'tax_free',
   output_not_taxable: 'not_taxable',
-  // A small business files no VAT return (section 19 (1) UStG).
+  // The turnover a small business makes itself goes in no group of the VAT
+  // return (section 19 (1) UStG). What it owes as a recipient under section
+  // 13b books to another account, with its own automatic.
   output_small_business: null,
   input_standard: 'input_tax',
   input_reduced: 'input_tax',

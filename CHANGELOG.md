@@ -18,8 +18,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   steuerfreien Umsätze mit und ohne Vorsteuerabzug). Jede Steuergruppe eines Belegs hat in beiden Rahmen ihr Erlöskonto. Ihr
   Steuerschlüssel gilt nur für ein Konto ohne Automatik, ein Automatikkonto bucht die Steuer selbst. Ein Konto mit Gültigkeit wirkt nur
   in seinem Zeitraum: Die Erlöse als Kleinunternehmer stehen bis 2024 auf 8195 bzw. 4185, seit 2025 auf 8192 bzw. 4184, und außerhalb
-  dieses Zeitraums gibt der Kontenrahmen für die Nummer keine Antwort. Die Automatik jeder anderen Nummer stammt aus der Ausgabe 2026
-  und gilt ab 2026; für einen früheren Tag gibt der Kontenrahmen für eine solche Nummer keine Antwort, weil sie damals eine andere
+  dieses Zeitraums gibt der Kontenrahmen für die Nummer keine Antwort. Die Konten, die OpenGewerk bebucht, stehen mit ihrer Gültigkeit
+  seit 2024 in den Daten. Die Automatik einer Nummer, unter der OpenGewerk kein Konto mitliefert, stammt aus der Ausgabe 2026 und gilt
+  ab 2026; für einen früheren Tag gibt der Kontenrahmen für eine solche Nummer keine Antwort, weil sie damals eine andere
   Automatik gehabt haben kann (etwa 8196 bzw. 4186, bis 2025 ein Erlöskonto, seit 2026 reserviert). Eigene Konten legt der Inhaber unter einer freien Nummer aus vier
   Ziffern an, und solange es welche gibt, bleibt der Kontenrahmen; das hält auch die Datenbank fest. Nicht nehmen kann ein eigenes Konto
   eine Nummer, deren Automatik OpenGewerk noch nicht einordnet. Das sind die Konten, bei denen DATEV für einen Erwerb, eine Leistung
