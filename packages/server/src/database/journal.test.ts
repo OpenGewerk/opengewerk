@@ -1,10 +1,18 @@
 import type { JournalEntryDraft, TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { book, bookingOf, closePeriod, ownAccountsForBooking, reverse } from './journal.js'
+import {
+  book,
+  bookingOf,
+  BookingRefused,
+  closePeriod,
+  ownAccountsForBooking,
+  reverse,
+} from './journal.js'
+import { journalEntries, journalLines } from './schema/index.js'
 import { applicationDatabaseUrl, connect, refusedBy, resetToMigrated } from './test-database.js'
 import { heldOpen, untilWaiting } from './test-locks.js'
 
@@ -55,6 +63,48 @@ function booked(tenant: TenantId, draft: JournalEntryDraft) {
   )
 }
 
+/**
+ * A booking written the way `book` writes it, but past `journalEntryProblem`:
+ * for the tests that ask the database itself what it refuses.
+ */
+function writtenPastTheRule(tenant: TenantId, draft: JournalEntryDraft) {
+  return database.forTenant({ tenantId: tenant, userId: 'lena' }, async (tx) => {
+    const [entry] = await tx
+      .insert(journalEntries)
+      .values({
+        tenantId: tenant,
+        chart: 'skr03',
+        kind: draft.kind,
+        bookedOn: draft.bookedOn,
+        documentDate: draft.documentDate,
+        text: draft.text,
+      })
+      .returning({ id: journalEntries.id })
+
+    if (!entry) {
+      throw new Error('The insert returned no booking')
+    }
+
+    await tx.insert(journalLines).values(
+      draft.lines.map((line, index) => ({
+        tenantId: tenant,
+        entryId: entry.id,
+        position: index + 1,
+        account: line.account,
+        side: line.side,
+        amountCents: line.amountCents,
+        taxKey: line.taxKey,
+      })),
+    )
+    await tx
+      .update(journalEntries)
+      .set({ postedAt: new Date() })
+      .where(eq(journalEntries.id, entry.id))
+
+    return entry
+  })
+}
+
 /** A transaction as the owner of the tables, past every grant and policy. */
 async function asOwner<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await admin.connect()
@@ -85,6 +135,9 @@ async function refusedWith(write: Promise<unknown>): Promise<{ code: string; mes
         return { code: found.code, message: String(found.message) }
       }
     }
+
+    // Not a refusal of the database: whatever broke is what the test reports.
+    throw error
   }
 
   throw new Error('The database accepted a write that it should have refused')
@@ -106,9 +159,12 @@ describe('a booking', () => {
     const tenant = await business()
 
     const first = await booked(tenant, opening('2026-01-01'))
-    // A booking that fails takes its number back with it.
+    // A booking the database refuses takes its number back with it.
     await refusedBy(
-      booked(tenant, { ...opening('2026-01-02'), lines: opening('2026-01-02').lines.slice(0, 1) }),
+      writtenPastTheRule(tenant, {
+        ...opening('2026-01-02'),
+        lines: opening('2026-01-02').lines.slice(0, 1),
+      }),
     )
     const second = await booked(tenant, opening('2026-02-01'))
     const nextYear = await booked(tenant, opening('2027-01-01'))
@@ -127,7 +183,7 @@ describe('a booking', () => {
     const tenant = await business()
     const unequal = opening('2026-01-01')
     const refused = await refusedWith(
-      booked(tenant, {
+      writtenPastTheRule(tenant, {
         ...unequal,
         lines: [unequal.lines[0]!, { ...unequal.lines[1]!, amountCents: 999 }],
       }),
@@ -135,6 +191,30 @@ describe('a booking', () => {
 
     expect(refused).toMatchObject({ code: holdsNotTogether })
     expect(refused.message).toBe('Soll und Haben einer Buchung sind nicht gleich.')
+  })
+
+  it('goes through `book` only on accounts the business keeps, which the database cannot tell', async () => {
+    const tenant = await business()
+    // 1210 is a number of SKR03 that OpenGewerk does not ship, and this
+    // business keeps no own account with it.
+    const unkept: JournalEntryDraft = {
+      ...opening('2026-01-01'),
+      lines: [
+        { account: '1210', side: 'debit', amountCents: 1_000, taxKey: null },
+        { account: '9000', side: 'credit', amountCents: 1_000, taxKey: null },
+      ],
+    }
+
+    const refused = await booked(tenant, unkept).then(
+      () => null,
+      (error: unknown) => error,
+    )
+
+    expect(refused).toBeInstanceOf(BookingRefused)
+    expect((refused as Error).message).toBe('Ein Konto 1210 führt der Betrieb im SKR03 nicht.')
+
+    // The database alone takes it, so that the check has to stand in `book`.
+    await expect(writtenPastTheRule(tenant, unkept)).resolves.toBeDefined()
   })
 
   it('does not commit unsealed, and takes no line after its seal', async () => {

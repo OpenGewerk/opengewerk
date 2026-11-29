@@ -41,6 +41,35 @@ function took(queries: QueryClient, view: JournalView): void {
   void queries.invalidateQueries({ queryKey: journalKey }).catch(() => undefined)
 }
 
+/**
+ * The booking a reversal cancelled, marked in the cache of its own month as
+ * the server answered: reversed in a later month, it is not in the answer,
+ * and a reading of its month that fails afterwards would offer to reverse it
+ * once more.
+ */
+function markReversed(queries: QueryClient, entry: JournalEntryView, answer: JournalView): void {
+  const reversal = answer.entries.find((candidate) => candidate.reverses === entry.id)
+
+  if (reversal === undefined) {
+    return
+  }
+
+  const month = monthOf(entry.bookedOn)
+
+  queries.setQueryData<JournalView>([...journalKey, month.year, month.month], (cached) =>
+    cached === undefined
+      ? cached
+      : {
+          ...cached,
+          entries: cached.entries.map((candidate) =>
+            candidate.id === entry.id
+              ? { ...candidate, reversedBy: { year: reversal.year, number: reversal.number } }
+              : candidate,
+          ),
+        },
+  )
+}
+
 function problemOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Das hat nicht geklappt.'
 }
@@ -142,6 +171,7 @@ export function JournalScreen() {
           setAsking({ kind: 'close' })
         }}
       />
+      {view.isPending ? <p className="text-[13px] text-ink-muted">Wird geladen.</p> : null}
       {view.isError ? <Empty>{problemOf(view.error)}</Empty> : null}
       {view.data && view.data.chart === null ? (
         <Empty>
@@ -546,7 +576,10 @@ function ReverseDialog({
     setProblem(null)
 
     try {
-      took(queries, await reverseBooking(entry.id, bookedOn))
+      const answer = await reverseBooking(entry.id, bookedOn)
+
+      took(queries, answer)
+      markReversed(queries, entry, answer)
       onBooked(monthOf(bookedOn))
     } catch (error) {
       setProblem(problemOf(error))

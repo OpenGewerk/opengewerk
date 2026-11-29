@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import type { TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import { type SQL, sql } from 'drizzle-orm'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import * as schema from './schema/index.js'
@@ -1530,8 +1530,7 @@ describe('a reference to a record of another business', () => {
       )
       expect(pastTheTrigger).toEqual({ code: foreignKeyViolation, constraint: journalReversalKey })
     } finally {
-      await client.query('rollback')
-      client.release()
+      await rollBackAndRelease(client)
     }
   })
 
@@ -1583,8 +1582,7 @@ describe('a reference to a record of another business', () => {
         constraint: journalOwnAccountKey,
       })
     } finally {
-      await client.query('rollback')
-      client.release()
+      await rollBackAndRelease(client)
     }
   })
 
@@ -2082,4 +2080,21 @@ async function connectAsApplication() {
   await pool.query('select 1')
 
   return pool
+}
+
+/**
+ * Ends a probe that switched a trigger off for its own transaction. A client
+ * whose rollback failed goes back broken, so that the pool drops it instead
+ * of handing out a connection with the trigger still off.
+ */
+async function rollBackAndRelease(client: PoolClient): Promise<void> {
+  try {
+    await client.query('rollback')
+  } catch (error) {
+    client.release(error instanceof Error ? error : new Error(String(error)))
+
+    throw error
+  }
+
+  client.release()
 }

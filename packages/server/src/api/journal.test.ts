@@ -377,8 +377,28 @@ describe('the journal', () => {
       'year=2026&month=0',
       'year=abc&month=1',
       'month=1',
+      'year=2026&month=1&month=2',
     ]) {
       await http().get(`/journal?${query}`).set('x-test-identity', owner).expect(400)
+    }
+  })
+
+  it('closes no month it is sent as anything but two numbers', async () => {
+    for (const body of [
+      { year: '2026', month: '1' },
+      { year: 2026, month: { valueOf: null, toString: null } },
+      { year: 2026, month: [1] },
+      { year: 2026 },
+    ]) {
+      const refused = await http()
+        .post('/journal/periods')
+        .set('x-test-identity', owner)
+        .send(body)
+        .expect(400)
+
+      expect(refused.body.message, JSON.stringify(body)).toBe(
+        'Ein Monat ist ein Jahr und eine Zahl von 1 bis 12.',
+      )
     }
   })
 })

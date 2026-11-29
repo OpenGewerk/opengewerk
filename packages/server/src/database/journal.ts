@@ -5,6 +5,7 @@ import {
   type JournalEntryDraft,
   type JournalEntryId,
   type JournalLine,
+  journalEntryProblem,
   type JournalPeriod,
   reversalLines,
   type TenantId,
@@ -68,14 +69,28 @@ function entryFrom(row: EntryRow, lines: readonly LineRow[]): JournalEntry {
   }
 }
 
+/** A draft `book` turned away, with the sentence of `journalEntryProblem`. */
+export class BookingRefused extends Error {}
+
 /**
  * Writes a booking with its lines and seals it, in the transaction it is
- * given (#321). The database draws the number, checks the month and, at the
- * seal, that debit and credit are equal; what the caller checked before is
- * checked there again. The draft is checked by `journalEntryProblem` first,
- * so that a mistake gets its sentence rather than the database's.
+ * given (#321). The draft is checked by `journalEntryProblem` here, against
+ * the own accounts held for the transaction, so that every caller books only
+ * on accounts the business keeps; the database knows no shipped account and
+ * cannot check that. It draws the number, checks the month and, at the seal,
+ * that debit and credit are equal.
  */
 export async function book(tx: TenantTransaction, booking: Booking): Promise<JournalEntry> {
+  const problem = journalEntryProblem(
+    booking.chart,
+    booking.draft,
+    await ownAccountsForBooking(tx, booking.chart),
+  )
+
+  if (problem !== null) {
+    throw new BookingRefused(problem)
+  }
+
   return write(tx, booking.tenantId, booking.chart, {
     kind: booking.draft.kind,
     bookedOn: booking.draft.bookedOn,
@@ -168,19 +183,29 @@ async function write(
   return entryFrom(sealed ?? row, lines)
 }
 
-/** The bookings of a month, in the order of their numbers, with their lines. */
-export async function bookingsOf(
-  tx: TenantTransaction,
-  period: JournalPeriod,
-): Promise<JournalEntry[]> {
+/** The bookings booked in a month, as a condition on `journal_entries`. */
+function bookedIn(period: JournalPeriod) {
   const day = (year: number, month: number) =>
     `${String(year)}-${String(month).padStart(2, '0')}-01`
   const from = day(period.year, period.month)
   const until = period.month === 12 ? day(period.year + 1, 1) : day(period.year, period.month + 1)
+
+  return and(gte(journalEntries.bookedOn, from), lt(journalEntries.bookedOn, until))
+}
+
+/**
+ * The bookings of a month, in the order of their numbers, with their lines.
+ * The lines come by the month as well, not by a list of the bookings, which
+ * a full month would make longer than a statement takes parameters.
+ */
+export async function bookingsOf(
+  tx: TenantTransaction,
+  period: JournalPeriod,
+): Promise<JournalEntry[]> {
   const rows = await tx
     .select()
     .from(journalEntries)
-    .where(and(gte(journalEntries.bookedOn, from), lt(journalEntries.bookedOn, until)))
+    .where(bookedIn(period))
     .orderBy(asc(journalEntries.number))
 
   if (rows.length === 0) {
@@ -193,32 +218,34 @@ export async function bookingsOf(
     .where(
       inArray(
         journalLines.entryId,
-        rows.map((row) => row.id),
+        tx.select({ id: journalEntries.id }).from(journalEntries).where(bookedIn(period)),
       ),
     )
 
   const byEntry = new Map<string, LineRow[]>()
 
   for (const line of lines) {
-    byEntry.set(line.entryId, [...(byEntry.get(line.entryId) ?? []), line])
+    const ofEntry = byEntry.get(line.entryId)
+
+    if (ofEntry === undefined) {
+      byEntry.set(line.entryId, [line])
+    } else {
+      ofEntry.push(line)
+    }
   }
 
   return rows.map((row) => entryFrom(row, byEntry.get(row.id) ?? []))
 }
 
 /**
- * The reversal of each of these bookings, by the booking it cancels, with
+ * The reversal of each booking of a month, by the booking it cancels, with
  * its year and number: also one in a later month, so that a booking of
  * January shows that February cancelled it.
  */
 export async function reversalsOf(
   tx: TenantTransaction,
-  ids: readonly JournalEntryId[],
+  period: JournalPeriod,
 ): Promise<Map<string, { readonly year: number; readonly number: number }>> {
-  if (ids.length === 0) {
-    return new Map()
-  }
-
   const rows = await tx
     .select({
       reverses: journalEntries.reversesId,
@@ -226,7 +253,12 @@ export async function reversalsOf(
       number: journalEntries.number,
     })
     .from(journalEntries)
-    .where(inArray(journalEntries.reversesId, [...ids]))
+    .where(
+      inArray(
+        journalEntries.reversesId,
+        tx.select({ id: journalEntries.id }).from(journalEntries).where(bookedIn(period)),
+      ),
+    )
 
   return new Map(
     rows.flatMap((row) =>

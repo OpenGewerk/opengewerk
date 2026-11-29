@@ -16,7 +16,6 @@ import {
   type JournalEntry,
   journalEntryKindLabels,
   type JournalEntryId,
-  journalEntryProblem,
   type JournalLine,
   type JournalPeriod,
   journalSideLabels,
@@ -32,10 +31,10 @@ import { eq } from 'drizzle-orm'
 import {
   book,
   bookingOf,
+  BookingRefused,
   bookingsOf,
   closedPeriodsOf,
   closePeriod,
-  ownAccountsForBooking,
   reversalsOf,
   reverse,
 } from '../database/journal.js'
@@ -72,6 +71,10 @@ function periodFrom(query: Record<string, unknown>, today: IsoDate): JournalPeri
 
   if (year === undefined && month === undefined) {
     return periodOf(today)
+  }
+
+  if (typeof year !== 'string' || typeof month !== 'string') {
+    throw new BadRequestException('Ein Monat ist ein Jahr und eine Zahl von 1 bis 12.')
   }
 
   const period = { year: Number(year), month: Number(month) }
@@ -166,10 +169,7 @@ export class JournalController {
 
     const own = await ownAccountsOf(tx, chart)
     const entries = await bookingsOf(tx, period)
-    const reversed = await reversalsOf(
-      tx,
-      entries.map((entry) => entry.id),
-    )
+    const reversed = await reversalsOf(tx, period)
     const nameOf = (account: string, day: IsoDate) =>
       shippedAccountOn(chart, account, day)?.name ?? own.get(account) ?? null
 
@@ -232,13 +232,16 @@ export class JournalController {
       }
 
       const draft = { kind: 'opening' as const, bookedOn, documentDate: bookedOn, text, lines }
-      const problem = journalEntryProblem(chart, draft, await ownAccountsForBooking(tx, chart))
 
-      if (problem !== null) {
-        throw new BadRequestException(problem)
+      try {
+        await book(tx, { tenantId: identity.tenantId, chart, draft })
+      } catch (error) {
+        if (error instanceof BookingRefused) {
+          throw new BadRequestException(error.message)
+        }
+
+        throw error
       }
-
-      await book(tx, { tenantId: identity.tenantId, chart, draft })
 
       return this.view(tx, periodOf(bookedOn))
     })
@@ -302,7 +305,13 @@ export class JournalController {
   @RequiresPermission('journal.write')
   async close(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
     const { year, month } = (body ?? {}) as Record<string, unknown>
-    const period = { year: Number(year), month: Number(month) }
+
+    // Numbers as JSON sends them; anything else would be turned into one first.
+    if (typeof year !== 'number' || typeof month !== 'number') {
+      throw new BadRequestException('Ein Monat ist ein Jahr und eine Zahl von 1 bis 12.')
+    }
+
+    const period = { year, month }
     const problem = periodLockProblem(period, todayInGermany())
 
     if (problem !== null) {

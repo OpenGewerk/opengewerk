@@ -470,6 +470,60 @@ describe('the journal', () => {
     expect(screen.queryByRole('button', { name: `${labelOf(lastMonth)} festschreiben` })).toBeNull()
   })
 
+  it('marks a booking of an earlier month as reversed, though reading that month again fails', async () => {
+    signedInAs()
+
+    const reversal = {
+      ...monthView(thisMonth).entries[0]!,
+      id: 'e-7',
+      number: 7,
+      kind: 'reversal' as const,
+      kindLabel: 'Storno',
+      bookedOn: now,
+      text: 'Storno 2026-1: Saldovortrag Bank',
+      reverses: 'e-1',
+    }
+
+    serverSays('POST', '/journal/e-1/reversal', monthView(thisMonth, { entries: [reversal] }))
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: labelOf(lastMonth) }))
+
+    const before = await screen.findByRole('table', { name: `Buchungen im ${labelOf(lastMonth)}` })
+
+    await userEvent.click(within(before).getByRole('button', { name: 'Stornieren' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Buchung stornieren' })
+
+    // From here on the month of the booking is not read again.
+    serverSays('GET', pathOf(lastMonth), { message: 'Gerade nicht erreichbar.' }, 503)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stornieren' }))
+    await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` })
+    await userEvent.click(screen.getByRole('button', { name: labelOf(lastMonth) }))
+
+    const after = await screen.findByRole('table', { name: `Buchungen im ${labelOf(lastMonth)}` })
+
+    expect(await within(after).findByText('Storniert mit 7')).toBeTruthy()
+    expect(within(after).queryByRole('button', { name: 'Stornieren' })).toBeNull()
+  })
+
+  it('says that it loads a month it has not read yet', async () => {
+    signedInAs()
+    vi.stubGlobal('fetch', (path: string) =>
+      path.startsWith('/journal')
+        ? new Promise<Response>(() => undefined)
+        : Promise.resolve(
+            new Response(JSON.stringify(answers.get(`GET ${path}`)?.body ?? {}), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          ),
+    )
+    mount()
+
+    expect(await screen.findByText('Wird geladen.')).toBeTruthy()
+  })
+
   it('takes an added line away again, and keeps the others', async () => {
     signedInAs()
     mount()
