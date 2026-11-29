@@ -1,4 +1,4 @@
-import type { JournalEntryDraft, TenantId } from '@opengewerk/domain'
+import type { JournalEntryDraft, JournalEntryId, TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import { eq, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
@@ -218,6 +218,53 @@ describe('a booking', () => {
 
     // The database alone takes it, so that the check has to stand in `book`.
     await expect(writtenPastTheRule(tenant, unkept)).resolves.toBeDefined()
+  })
+
+  it('takes a line only with its booking, not into one another transaction is still writing', async () => {
+    const tenant = await business()
+    let id: string | undefined
+
+    // A booking written and sealed in a transaction that stays open.
+    const writing = heldOpen(database, tenant, async (tx) => {
+      const entry = await book(tx, {
+        tenantId: tenant,
+        chart: 'skr03',
+        draft: opening('2026-06-01'),
+      })
+
+      id = entry.id
+
+      return entry
+    })
+
+    try {
+      await writing.open
+
+      const refused = await refusedWith(
+        database.forTenant({ tenantId: tenant }, (tx) =>
+          tx.insert(journalLines).values({
+            tenantId: tenant,
+            entryId: id as JournalEntryId,
+            position: 3,
+            account: '1200',
+            side: 'debit',
+            amountCents: 1,
+            taxKey: null,
+          }),
+        ),
+      )
+
+      expect(refused.code).toBe(holdsNotTogether)
+    } finally {
+      writing.release()
+      await writing.done
+    }
+
+    const { rows } = await admin.query<{ lines: number }>(
+      'select count(*)::int as lines from journal_lines where entry_id = $1',
+      [id],
+    )
+    expect(rows[0]?.lines).toBe(2)
   })
 
   it('does not commit unsealed, and takes no line after its seal', async () => {

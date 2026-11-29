@@ -322,6 +322,15 @@ BEGIN
 	SELECT chart, posted_at INTO v_chart, v_sealed FROM public.journal_entries
 	WHERE tenant_id = new.tenant_id AND id = new.entry_id;
 
+	-- A booking this transaction does not see is one that another transaction
+	-- is still writing, or none of this business. A line goes only into the
+	-- booking written here: left to the key, a line could follow a booking that
+	-- commits sealed between this check and the key's.
+	IF NOT FOUND THEN
+		RAISE EXCEPTION 'Eine Zeile kommt mit ihrer Buchung, in derselben Transaktion.'
+			USING ERRCODE = 'OG017';
+	END IF;
+
 	IF v_sealed IS NOT NULL THEN
 		RAISE EXCEPTION 'Eine Buchung ändert sich nicht mehr. Eine Korrektur ist ein Storno.'
 			USING ERRCODE = 'OG016';
