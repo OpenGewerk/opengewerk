@@ -25,7 +25,7 @@ describe('what a refusal of the database becomes', () => {
   })
 
   it('is a 400 when the caller sent something that does not fit the model', () => {
-    for (const code of ['22P02', '23502', '23503', '23505', '23514', '22007']) {
+    for (const code of ['22P02', '23502', '23503', '23505', '23514', '22007', '22021', '22P05']) {
       expect(answerFor(fromTheDatabase({ code })), code).toBeInstanceOf(BadRequestException)
     }
   })

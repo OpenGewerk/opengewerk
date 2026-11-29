@@ -1031,6 +1031,31 @@ describe('sending an outbox', () => {
     })
   })
 
+  it('answers a NUL in a text as a mistake of the client, naming the operation (opengewerk#1143)', async () => {
+    // PostgreSQL holds a NUL in no text: in a text column it refuses one with
+    // 22021, in a value of JSON with 22P05.
+    const inText = operation({
+      entity: 'notes',
+      patches: [{ field: 'text', to: 'Zähler\u0000stand' }],
+    })
+    const inJson = operation({
+      entity: 'notes',
+      patches: [
+        { field: 'text', to: 'Zählerstand' },
+        { field: 'details', to: '{"room": "Keller\\u0000"}' },
+      ],
+    })
+
+    for (const sent of [inText, inJson]) {
+      const answer = await push(olga(), [sent]).expect(400)
+
+      expect(answer.body).toMatchObject({
+        message: 'Die Angaben passen nicht zum Datenmodell.',
+        operationId: sent.id,
+      })
+    }
+  })
+
   it('names no operation over a failure of its own, and says its cause in the log (opengewerk#1105)', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const answer = await push(olga(), [
