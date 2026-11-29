@@ -75,8 +75,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Lehnt der Server etwas ohne eigenen Satz ab, steht auf dem Bildschirm ein deutscher Satz statt „Not Found“,
   „Forbidden“ oder „Internal Server Error“ (#1145), ebenso für einen Pfad ohne Route. Warum: Im Server werfen 147
   Stellen ein 404 ohne Satz, und Nest schickt dann sein englisches Wort, das die Bildschirme unverändert zeigten. Die
-  Übersetzung sitzt an einer Stelle im Fundament und wirkt damit für jede Route, auch für die der Haustechnik nach dem
-  Anheben des Submoduls. Wo eine Route einen eigenen Satz hat, bleibt er.
+  Übersetzung sitzt an einer Stelle im Fundament und wirkt damit für jede Anfrage, auch für das Hochladen einer
+  Importdatei, das an `request` vorbeigeht, und für die Haustechnik nach dem Anheben des Submoduls. Wo eine Route einen
+  eigenen Satz hat, bleibt er.
 - Der Test mit dem Katalog von 700.000 Artikeln baut ihn in einem Drittel der Zeit auf (#1135). Warum: In der CI
   überschritt sein Aufbau das Limit von fünf Minuten. Jede der 1,4 Millionen Zeilen der Suchtabelle prüfte und sperrte
   über die Fremdschlüssel einzeln ihren Artikel und, wo sie eine hat, die Nummer ihres Lieferanten, und der

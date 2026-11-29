@@ -133,9 +133,10 @@ const withoutSentence: Readonly<Record<number, { readonly nest: string; readonly
 /**
  * The sentence of a refusal: the one the server wrote, unless it is the bare
  * word of Nest for its status, or the answer of Nest for a path that has no
- * route at all ("Cannot GET /…").
+ * route at all ("Cannot GET /…"). Exported for a request that does not go
+ * through `request`, such as an upload that reports its progress.
  */
-function sentenceOf(status: number, message: string): string {
+export function refusalSentence(status: number, message: string): string {
   const standing = withoutSentence[status]
 
   if (standing !== undefined && message === standing.nest) {
@@ -166,7 +167,7 @@ async function refusal(response: Response): Promise<RequestRefused> {
     refused = new RequestRefused(
       response.status,
       typeof message === 'string'
-        ? sentenceOf(response.status, message)
+        ? refusalSentence(response.status, message)
         : Array.isArray(message)
           ? message.join(' ')
           : fallback,
