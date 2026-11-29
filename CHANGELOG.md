@@ -39,7 +39,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   trotzdem wählen. Eine Migration legt
   dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die
   Buchhaltung der Phase 3 bucht auf diese Konten, und ihre Auswertungen lesen aus ihnen. Die ganze Kontenliste liefert OpenGewerk nicht mit, weil DATEV sie auch auszugsweise nicht
-  nachgedruckt haben will. Die Zuordnung zu EÜR und BWA wartet noch auf ihre fachliche Abnahme (#31).
+  nachgedruckt haben will. Die Zuordnung zu EÜR und BWA wartet noch auf ihre fachliche Abnahme (#1146).
 - Nach jedem Release prüft ein Job im Workflow „Release“ ein echtes Update von der Fassung davor über den Dienst für
   Aktualisierungen (#1107): Paket der vorigen Fassung holen und prüfen, starten, einen Betreiber anlegen, ein Update auf
   die neue Fassung beauftragen und warten, bis der Lauf durch ist und `/health` mit ihr bereit ist. Warum: Bisher
