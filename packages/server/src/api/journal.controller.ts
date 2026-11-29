@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -13,6 +14,7 @@ import {
   type Chart,
   chartLabels,
   type IsoDate,
+  isAllowed,
   isCalendarDay,
   type JournalEntry,
   journalEntryKindLabels,
@@ -21,6 +23,7 @@ import {
   type JournalPeriod,
   journalSideLabels,
   journalSides,
+  missingPermission,
   periodLabel,
   periodLockProblem,
   periodOf,
@@ -63,6 +66,17 @@ async function ownAccountsOf(tx: TenantTransaction, chart: Chart): Promise<Map<s
     .where(eq(ownAccounts.chart, chart))
 
   return new Map(rows.map((row) => [row.number, row.name]))
+}
+
+/**
+ * A change in the journal answers with its month. Whoever books therefore
+ * reads as well: a role that may book but not read would read through the
+ * answer.
+ */
+function readsToo(identity: RequestIdentity): void {
+  if (!isAllowed(identity, 'journal.read')) {
+    throw new ForbiddenException(missingPermission('journal.read'))
+  }
 }
 
 /** The month a query names, or the month of today. */
@@ -220,6 +234,8 @@ export class JournalController {
   @Post('opening')
   @RequiresPermission('journal.write')
   async open(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
+    readsToo(identity)
+
     const bookedOn = textOf(body, 'bookedOn', 'Buchungsdatum')
     const text = textOf(body, 'text', 'Text')
     const lines = linesOf(body)
@@ -271,6 +287,8 @@ export class JournalController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
+    readsToo(identity)
+
     const bookedOn = textOf(body, 'bookedOn', 'Buchungsdatum')
 
     if (!isCalendarDay(bookedOn)) {
@@ -317,6 +335,8 @@ export class JournalController {
   @Post('periods')
   @RequiresPermission('journal.write')
   async close(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
+    readsToo(identity)
+
     const { year, month } = (body ?? {}) as Record<string, unknown>
 
     // Numbers as JSON sends them; anything else would be turned into one first.

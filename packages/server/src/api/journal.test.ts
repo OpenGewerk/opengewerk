@@ -378,6 +378,28 @@ describe('the journal', () => {
     expect(refused.body.message).toBe('Diese Buchung gibt es nicht.')
   })
 
+  it('books, reverses and closes nothing for whom may book but not read', async () => {
+    // A role of its own with the right to book only: the answer of a change
+    // is the month, which it may not read.
+    const booksOnly = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: [],
+      rights: ['journal.write'],
+    })
+    const before = (await month(2026, 8)).entries.length
+
+    for (const [path, body] of [
+      ['/journal/opening', opening('2026-08-01')],
+      [`/journal/${newId<'journal-entry'>()}/reversal`, { bookedOn: '2026-08-02' }],
+      ['/journal/periods', { year: 2026, month: 8 }],
+    ] as const) {
+      await http().post(path).set('x-test-identity', booksOnly).send(body).expect(403)
+    }
+
+    expect((await month(2026, 8)).entries).toHaveLength(before)
+  })
+
   it('books only in the chart the screen showed', async () => {
     const before = (await month(2026, 7)).entries.length
     // North has SKR03 by now; a draft made while SKR04 was shown is not booked.
