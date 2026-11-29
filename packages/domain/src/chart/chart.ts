@@ -9,7 +9,7 @@ import skr04 from './data/skr04.json' with { type: 'json' }
  * The charts of accounts a business keeps its books in (#320): the standard
  * charts of DATEV, SKR03 ordered by the flow of the business, SKR04 by the
  * financial statements. A business chooses one when it starts its books and
- * may change it as long as nothing is booked.
+ * may change it as long as nothing is booked and it keeps no own accounts.
  *
  * Neither is shipped whole. DATEV prints both with the note that they may not
  * be reprinted, not even in part, and a business books on a few dozen of the
