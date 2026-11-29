@@ -115,13 +115,19 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
   const queries = useQueryClient()
   // Only a choice somebody made here; without one the screen follows the server.
   const [draft, setDraft] = useState<Chart | null>(null)
-  const picked = draft ?? view.chart
+  // A chart the server took while reading it again failed, with the reading it
+  // stands against: until the next reading, the server holds this one, not
+  // the one the screen read before.
+  const [confirmed, setConfirmed] = useState<{ chart: Chart; readAt: number } | null>(null)
+  const readAt = queries.getQueryState(['chart'])?.dataUpdatedAt ?? 0
+  const current = confirmed !== null && confirmed.readAt === readAt ? confirmed.chart : view.chart
+  const picked = draft ?? current
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
 
   const save = useMutation({
     mutationFn: (chart: Chart) => chooseChart(chart),
-    onSuccess: async () => {
+    onSuccess: async (_answer, chart) => {
       setTrouble(null)
       // Read again rather than take this answer: another change may have
       // answered later and been newer.
@@ -129,10 +135,14 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
 
       // The choice stays on the screen until the chart is read again; a
       // reading that failed would show the chart from before as the saved one.
-      if (queries.getQueryState(['chart'])?.status === 'success') {
+      const state = queries.getQueryState(['chart'])
+
+      if (state?.status === 'success') {
         setDraft(null)
+        setConfirmed(null)
         setSaved(true)
       } else {
+        setConfirmed({ chart, readAt: state?.dataUpdatedAt ?? 0 })
         setTrouble('Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden.')
       }
     },
@@ -172,9 +182,9 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
           führt.
         </SettingsText>
         <SettingsState>
-          {view.chart === null
+          {current === null
             ? 'Noch kein Kontenrahmen gewählt.'
-            : `Gewählt: ${chartWords[view.chart]}.`}
+            : `Gewählt: ${chartWords[current]}.`}
         </SettingsState>
         {mayWrite ? (
           <div className="flex flex-wrap items-center gap-3">
@@ -182,7 +192,7 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
               type="submit"
               tone="primary"
               icon={Check}
-              disabled={save.isPending || picked === null || picked === view.chart}
+              disabled={save.isPending || picked === null || picked === current}
             >
               {save.isPending ? 'Einen Moment' : 'Speichern'}
             </Button>

@@ -179,6 +179,21 @@ describe('a choice on its way', () => {
     ).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
     expect(screen.queryByText('Gespeichert.')).toBeNull()
+    // The server holds SKR04 now: that stands as chosen, and going back to SKR03 is a change to send.
+    expect(screen.getByText('Gewählt: SKR04.')).toBeTruthy()
+
+    // A button that keeps the focus is locked with aria-disabled, one without it with disabled.
+    const locked = () => {
+      const button = screen.getByRole('button', { name: 'Speichern' })
+
+      return button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true'
+    }
+
+    expect(locked()).toBe(true)
+
+    await userEvent.click(screen.getByRole('radio', { name: 'SKR03' }))
+
+    expect(locked()).toBe(false)
   })
 })
 
