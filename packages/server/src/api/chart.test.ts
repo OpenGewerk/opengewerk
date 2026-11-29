@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { Database, newId } from '@opengewerk/platform-server'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -258,11 +258,14 @@ describe('an own account', () => {
   })
 })
 
-/** Until another connection waits for a lock this test holds. */
-async function untilWaiting(): Promise<void> {
+/** Until another connection waits for a lock the connection of this test holds. */
+async function untilWaiting(holder: PoolClient): Promise<void> {
+  const { rows: held } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
+
   for (let attempt = 0; attempt < 250; attempt += 1) {
     const { rows } = await admin.query<{ waiting: string }>(
-      'select count(*) as waiting from pg_locks where not granted',
+      'select count(*) as waiting from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+      [held[0]?.pid],
     )
 
     if (Number(rows[0]?.waiting) > 0) {
@@ -294,7 +297,7 @@ describe('a change of the chart and a new own account at the same time', () => {
         .send({ chart: 'skr04', number: '4986', name: 'Arbeitskleidung' })
         .then((answer) => answer)
 
-      await untilWaiting()
+      await untilWaiting(holder)
       await holder.query('commit')
 
       const answer = await answered
@@ -330,7 +333,7 @@ describe('a change of the chart and a new own account at the same time', () => {
         .send({ chart: 'skr04' })
         .then((answer) => answer)
 
-      await untilWaiting()
+      await untilWaiting(holder)
       await holder.query('commit')
 
       const answer = await answered

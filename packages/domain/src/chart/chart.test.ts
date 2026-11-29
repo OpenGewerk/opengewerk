@@ -264,6 +264,9 @@ describe('the ranges of a chart', () => {
       ['4855', '6260', 'low_value_assets'],
       ['2375', '7680', 'premises_other'],
       ['4681', '6691', 'meals'],
+      ['4945', '6821', 'training'],
+      ['4958', '6833', 'leasing'],
+      ['4946', '6822', 'other_expenses'],
       ['8801', '6885', 'asset_disposals'],
       ['8807', '6884', 'asset_disposals'],
       ['2310', '6895', 'disposed_book_value'],
@@ -310,6 +313,9 @@ describe('the ranges of a chart', () => {
       ['8590', '4940'],
       ['8611', '4947'],
       ['8614', '4949'],
+      ['4946', '6822'],
+      ['4949', '6824'],
+      ['4958', '6833'],
     ] as const
 
     for (const [skr03, skr04] of pairs) {

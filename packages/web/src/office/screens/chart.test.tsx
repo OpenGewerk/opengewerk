@@ -430,4 +430,30 @@ describe('an own account', () => {
       })
     })
   })
+  it('is begun anew under the chart shown, once both fields are emptied', async () => {
+    signedInAs('owner')
+    mount()
+
+    const number = await screen.findByLabelText('Kontonummer')
+    const name = screen.getByLabelText('Bezeichnung')
+
+    await userEvent.type(number, '4987')
+    await userEvent.type(name, 'Werkzeug')
+
+    // The chart changes; the draft is thrown away and a new one begun.
+    serverSays('GET', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    readOnReturn()
+    expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
+    await userEvent.clear(number)
+    await userEvent.clear(name)
+    await userEvent.type(number, '6846')
+    await userEvent.type(name, 'Arbeitskleidung')
+    await userEvent.click(screen.getByRole('button', { name: 'Konto anlegen' }))
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'POST')).toMatchObject({
+        body: { chart: 'skr04', number: '6846', name: 'Arbeitskleidung' },
+      })
+    })
+  })
 })

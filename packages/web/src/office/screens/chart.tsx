@@ -499,8 +499,9 @@ function NewOwnPanel({
   // hears of the chart it was meant for and refuses rather than keeping it there.
   const [begunFor, setBegunFor] = useState<Chart | null>(null)
 
-  function typed() {
-    setBegunFor((before) => before ?? chart)
+  // Emptied, the draft is gone, and the next one is begun under the chart shown then.
+  function typed(nextNumber: string, nextName: string) {
+    setBegunFor((before) => (nextNumber === '' && nextName === '' ? null : (before ?? chart)))
   }
 
   async function add(event: FormEvent) {
@@ -543,7 +544,7 @@ function NewOwnPanel({
             hint="Vier Ziffern."
             onChange={(event) => {
               setNumber(event.target.value)
-              typed()
+              typed(event.target.value, name)
             }}
           />
           <Field
@@ -554,7 +555,7 @@ function NewOwnPanel({
             hint="Höchstens 60 Zeichen."
             onChange={(event) => {
               setName(event.target.value)
-              typed()
+              typed(number, event.target.value)
             }}
           />
         </div>
