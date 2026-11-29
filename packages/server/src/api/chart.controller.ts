@@ -193,6 +193,9 @@ export class ChartController {
   @Post('accounts')
   @RequiresPermission('settings.write')
   async create(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
+    // The chart the screen showed: the same number means another account in
+    // the other chart, so a request from a tab that missed a change is refused.
+    const expected = chartFrom(body)
     const number = textFrom(body, 'number', 'Kontonummer')
     const name = textFrom(body, 'name', 'Bezeichnung')
 
@@ -202,6 +205,12 @@ export class ChartController {
       if (chart === null) {
         throw new ConflictException(
           'Zuerst wird der Kontenrahmen gewählt, dann ein eigenes Konto angelegt.',
+        )
+      }
+
+      if (chart !== expected) {
+        throw new ConflictException(
+          `Gewählt ist inzwischen der ${chartLabels[chart]}. Nach dem Neuladen der Seite lässt sich das Konto dort anlegen.`,
         )
       }
 

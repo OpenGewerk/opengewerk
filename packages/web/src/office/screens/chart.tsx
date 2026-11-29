@@ -106,7 +106,7 @@ export function ChartScreen() {
             <>
               <BookedPanel view={view.data} chart={view.data.chart} />
               <OwnPanel view={view.data} mayWrite={mayWrite} {...lock} />
-              {mayWrite ? <NewOwnPanel {...lock} /> : null}
+              {mayWrite ? <NewOwnPanel chart={view.data.chart} {...lock} /> : null}
             </>
           )}
         </>
@@ -480,7 +480,11 @@ function OwnPanel({
   )
 }
 
-function NewOwnPanel({ writing: busy, onWriting: setBusy }: Writing) {
+function NewOwnPanel({
+  chart,
+  writing: busy,
+  onWriting: setBusy,
+}: { readonly chart: Chart } & Writing) {
   const queries = useQueryClient()
   const [number, setNumber] = useState('')
   const [name, setName] = useState('')
@@ -491,7 +495,7 @@ function NewOwnPanel({ writing: busy, onWriting: setBusy }: Writing) {
     setBusy(true)
 
     try {
-      await createOwnAccount(number.trim(), name)
+      await createOwnAccount(chart, number.trim(), name)
 
       setTrouble((await readAgain(queries)) ? null : notReadAgain)
       setNumber('')

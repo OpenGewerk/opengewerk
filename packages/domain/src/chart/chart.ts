@@ -410,6 +410,12 @@ export interface ChartData {
   readonly note: string
   readonly ranges: readonly AccountRange[]
   readonly automatic: readonly AutomaticRange[]
+  /** The ranges the edition marks KU over a class: DATEV computes no output tax on them. */
+  readonly withoutOutputTax: readonly {
+    readonly from: string
+    readonly to: string
+    readonly source: string
+  }[]
   /** The numbers the edition keeps free (R), which no own account takes. */
   readonly reserved: readonly {
     readonly from: string
@@ -638,8 +644,10 @@ function automaticStart(chart: Chart): IsoDate {
  * account with an automatic takes none: it books the tax by itself, and
  * DATEV refuses a second statement of it on the booking. So a key is only
  * for an account without one, such as 8200 "Erlöse" kept as an own account.
- * The keys are those of output tax, so only a revenue account takes one; on
- * a carryforward in class 9 DATEV computes no tax at all.
+ * The keys are those of output tax, so only a revenue account takes one,
+ * and none that the chart marks KU, where DATEV computes no output tax (8614
+ * "Verrechnete sonstige Sachbezüge ohne Umsatzsteuer", the carryforwards in
+ * class 9).
  */
 export function taxKeyOf(
   chart: Chart,
@@ -647,7 +655,11 @@ export function taxKeyOf(
   group: TaxGroup,
   day: IsoDate,
 ): string | null {
-  if (automaticOf(chart, number, day) !== null || rangeOf(chart, number).kind !== 'revenue') {
+  if (
+    automaticOf(chart, number, day) !== null ||
+    rangeOf(chart, number).kind !== 'revenue' ||
+    shipped[chart].withoutOutputTax.some((range) => range.from <= number && number <= range.to)
+  ) {
     return null
   }
 

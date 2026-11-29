@@ -86,7 +86,7 @@ describe('a business that has not started its books', () => {
     const answer = await http()
       .post('/settings/chart/accounts')
       .set('x-test-identity', southOwner)
-      .send({ number: '6846', name: 'Arbeitskleidung' })
+      .send({ chart: 'skr04', number: '6846', name: 'Arbeitskleidung' })
       .expect(409)
 
     expect(answer.body.message).toMatch(/Zuerst wird der Kontenrahmen gewählt/)
@@ -135,7 +135,7 @@ describe('an own account', () => {
     const answer = await http()
       .post('/settings/chart/accounts')
       .set('x-test-identity', owner)
-      .send({ number: '4986', name: '  Arbeitskleidung ' })
+      .send({ chart: 'skr03', number: '4986', name: '  Arbeitskleidung ' })
       .expect(201)
 
     expect((answer.body as View).own).toEqual([
@@ -148,11 +148,23 @@ describe('an own account', () => {
     ])
   })
 
+  it('is refused when it was made for another chart than the one chosen now', async () => {
+    // A tab that still shows SKR04 while the business books in SKR03.
+    const answer = await http()
+      .post('/settings/chart/accounts')
+      .set('x-test-identity', owner)
+      .send({ chart: 'skr04', number: '4988', name: 'Werkzeug' })
+      .expect(409)
+
+    expect(answer.body.message).toMatch(/Gewählt ist inzwischen der SKR03/)
+    expect((await view()).own.map((own) => own.number)).toEqual(['4986'])
+  })
+
   it('is refused under a number OpenGewerk books, a number it has already, or no number at all', async () => {
     const booked = await http()
       .post('/settings/chart/accounts')
       .set('x-test-identity', owner)
-      .send({ number: '8400', name: 'Erlöse' })
+      .send({ chart: 'skr03', number: '8400', name: 'Erlöse' })
       .expect(400)
 
     expect(booked.body.message).toMatch(/schon ein Konto/)
@@ -160,7 +172,7 @@ describe('an own account', () => {
     const twice = await http()
       .post('/settings/chart/accounts')
       .set('x-test-identity', owner)
-      .send({ number: '4986', name: 'Schutzkleidung' })
+      .send({ chart: 'skr03', number: '4986', name: 'Schutzkleidung' })
       .expect(409)
 
     expect(twice.body.message).toBe('Das Konto 4986 gibt es schon.')
@@ -168,7 +180,7 @@ describe('an own account', () => {
     await http()
       .post('/settings/chart/accounts')
       .set('x-test-identity', owner)
-      .send({ number: '49860', name: 'Schutzkleidung' })
+      .send({ chart: 'skr03', number: '49860', name: 'Schutzkleidung' })
       .expect(400)
   })
 
@@ -176,7 +188,7 @@ describe('an own account', () => {
     await http()
       .post('/settings/chart/accounts')
       .set('x-test-identity', office)
-      .send({ number: '4987', name: 'Schutzkleidung' })
+      .send({ chart: 'skr03', number: '4987', name: 'Schutzkleidung' })
       .expect(403)
   })
 
@@ -279,7 +291,7 @@ describe('a change of the chart and a new own account at the same time', () => {
       const answered = http()
         .post('/settings/chart/accounts')
         .set('x-test-identity', owner)
-        .send({ number: '4986', name: 'Arbeitskleidung' })
+        .send({ chart: 'skr04', number: '4986', name: 'Arbeitskleidung' })
         .then((answer) => answer)
 
       await untilWaiting()

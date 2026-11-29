@@ -236,7 +236,11 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
 
   // The chart of accounts as the board draws it: SKR03 and one own account (#320).
   await send(base, 'PUT', '/settings/chart', { chart: 'skr03' })
-  await post('/settings/chart/accounts', { number: '4986', name: 'Arbeitskleidung' })
+  await post('/settings/chart/accounts', {
+    chart: 'skr03',
+    number: '4986',
+    name: 'Arbeitskleidung',
+  })
 
   const berg = idOf(
     await post('/customers', {

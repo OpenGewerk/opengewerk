@@ -345,7 +345,7 @@ describe('an own account', () => {
       ),
     ).toBeTruthy()
     expect(calls.find((call) => call.method === 'POST')).toMatchObject({
-      body: { number: '4987', name: 'Werkzeug' },
+      body: { chart: 'skr03', number: '4987', name: 'Werkzeug' },
     })
   })
 

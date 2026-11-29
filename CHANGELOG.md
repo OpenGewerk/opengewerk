@@ -16,7 +16,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Einnahmenüberschussrechnung und der BWA und seine Gruppe in der Umsatzsteuer-Voranmeldung. Die Zeilen eines Jahres ordnet #341 den
   Positionen der EÜR zu; die Kennzahlen der Voranmeldung bringt #342, auch dort, wo eine Gruppe mehrere Kennzahlen umfasst (etwa die
   steuerfreien Umsätze mit und ohne Vorsteuerabzug). Jede Steuergruppe eines Belegs hat in beiden Rahmen ihr Erlöskonto. Ihr
-  Steuerschlüssel gilt nur für ein Konto ohne Automatik, ein Automatikkonto bucht die Steuer selbst. Ein Konto mit Gültigkeit wirkt nur
+  Steuerschlüssel gilt nur für ein Erlöskonto ohne Automatik, das DATEV nicht mit KU (keine Umsatzsteuer) kennzeichnet; ein
+  Automatikkonto bucht die Steuer selbst. Ein Konto mit Gültigkeit wirkt nur
   in seinem Zeitraum: Die Erlöse als Kleinunternehmer stehen bis 2024 auf 8195 bzw. 4185, seit 2025 auf 8192 bzw. 4184, und außerhalb
   dieses Zeitraums gibt der Kontenrahmen für die Nummer keine Antwort. Die Konten, die OpenGewerk bebucht, stehen mit ihrer Gültigkeit
   seit 2024 in den Daten. Die Automatik einer Nummer, unter der OpenGewerk kein Konto mitliefert, stammt aus der Ausgabe 2026 und gilt
@@ -24,7 +25,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Automatik gehabt haben kann (etwa 8196 bzw. 4186, bis 2025 ein Erlöskonto, seit 2026 reserviert). Eigene Konten legt der Inhaber unter einer freien Nummer aus vier
   Ziffern an, mit einer Bezeichnung bis 60 Zeichen ohne Steuerzeichen, und solange es welche gibt, bleibt der Kontenrahmen; das hält
   auch die Datenbank fest, und treffen ein Wechsel und ein neues eigenes Konto gleichzeitig aufeinander, sagt die Antwort auf das
-  spätere, was geschehen ist. Nicht nehmen kann ein eigenes Konto
+  spätere, was geschehen ist. Ein neues eigenes Konto nennt den Kontenrahmen, den der Bildschirm zeigt; hat ihn inzwischen jemand
+  gewechselt, etwa in einem anderen Tab, lehnt der Server ab. Nicht nehmen kann ein eigenes Konto
   eine Nummer, deren Automatik OpenGewerk noch nicht einordnet. Das sind die Konten, bei denen DATEV für einen Erwerb, eine Leistung
   nach § 13b oder ein Skonto keinen Steuersatz nennt (etwa die Sammelkonten für Skonti und der Erwerb des ersten Abnehmers im
   Dreiecksgeschäft, 3552 bzw. 5552), die Konten für ein Umsatzsteuerlager und die Nummern, die DATEV freihält (R). Scheitert nach

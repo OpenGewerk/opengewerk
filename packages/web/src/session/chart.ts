@@ -41,10 +41,15 @@ export function chooseChart(chart: Chart): Promise<ChartView> {
   return request<ChartView>(path, { method: 'PUT', body: JSON.stringify({ chart }) })
 }
 
-export function createOwnAccount(number: string, name: string): Promise<ChartView> {
+/**
+ * Sends the chart the screen shows with the account: if another tab changed
+ * it meanwhile, the server refuses rather than keeping the account in a chart
+ * the person did not see.
+ */
+export function createOwnAccount(chart: Chart, number: string, name: string): Promise<ChartView> {
   return request<ChartView>(`${path}/accounts`, {
     method: 'POST',
-    body: JSON.stringify({ number, name }),
+    body: JSON.stringify({ chart, number, name }),
   })
 }
 

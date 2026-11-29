@@ -77,6 +77,9 @@ describe('the tax groups', () => {
     // Output tax only on revenue: a carryforward in class 9 computes none.
     expect(taxKeyOf('skr03', '9001', 'standard_rate', day)).toBeNull()
     expect(taxKeyOf('skr04', '9001', 'standard_rate', day)).toBeNull()
+    // Nor on revenue the chart marks KU, such as benefits in kind without VAT.
+    expect(taxKeyOf('skr03', '8614', 'standard_rate', day)).toBeNull()
+    expect(taxKeyOf('skr04', '4949', 'standard_rate', day)).toBeNull()
     expect(Object.values(taxKeys).filter((key) => key !== null)).toEqual(['3', '2'])
   })
 
@@ -557,6 +560,8 @@ describe('an own account', () => {
     expect(ownAccountProblem('skr03', '8196', 'Automaten')).toMatch(/hält DATEV/)
     expect(ownAccountProblem('skr04', '4186', 'Automaten')).toMatch(/hält DATEV/)
     expect(ownAccountProblem('skr03', '8430', 'Erlöse')).toMatch(/hält DATEV/)
+    // The end of a reserved range the chart prints on the next line ("R 2000" and "-03").
+    expect(ownAccountProblem('skr03', '2003', 'Material')).toMatch(/hält DATEV/)
     expect(ownAccountProblem('skr03', '8200', 'Erlöse Montage')).toBeNull()
   })
 })
