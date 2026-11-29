@@ -18,7 +18,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Hand fest, sobald er vorbei ist; danach nimmt er keine Buchung mehr an und öffnet sich nicht wieder, und eine Sperre
   je Betrieb und Jahr hält Buchung und Festschreiben auseinander. Für den Start gibt es Eröffnungsbuchungen auf
   Bestandskonten gegen 9000 Saldenvorträge. Sobald etwas gebucht ist, bleibt der Kontenrahmen, und ein eigenes Konto mit
-  Buchungen lässt sich nicht mehr entfernen. Das Journal sieht und bebucht vorerst nur der Inhaber, mit den neuen
+  Buchungen lässt sich nicht mehr entfernen. Nummer und Kontenrahmen eines eigenen Kontos ändert auch die Datenbank nicht mehr,
+  nur seinen Namen. Das Journal sieht und bebucht vorerst nur der Inhaber, mit den neuen
   Rechten „Das Journal ansehen“ und „Buchen und Monate festschreiben“; eine Migration gibt sie dem Inhaber jedes
   bestehenden Betriebs. Die Auskunft nach Art. 15 DSGVO nennt beim Festschreiben eines Monats, wann es geschah. Warum: Die Buchhaltung der Phase 3 bucht in dieses Journal, von den Belegen (#322) bis zu EÜR,
   Voranmeldung und BWA. Jede Buchung ist damit ab dem Speichern unveränderlich, wie es Rz. 85 der GoBD verlangt.

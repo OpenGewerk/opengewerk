@@ -138,7 +138,9 @@ function ignore(): void {
 }
 
 type Asking =
-  | { readonly kind: 'opening' }
+  // With the chart the screen showed when it opened: changed meanwhile, every
+  // booking from the dialog is turned away until it opens again.
+  | { readonly kind: 'opening'; readonly chart: Chart }
   | { readonly kind: 'reverse'; readonly entry: JournalEntryView }
   | { readonly kind: 'close' }
 
@@ -155,6 +157,7 @@ export function JournalScreen() {
     queryKey: [...journalKey, shown.year, shown.month],
     queryFn: () => journalMonth(shown.year, shown.month),
   })
+  const shownChart = view.data?.chart ?? null
   const close = () => {
     setAsking(null)
   }
@@ -170,12 +173,12 @@ export function JournalScreen() {
         title="Journal"
         count={view.data?.chart ? view.data.chart.toUpperCase() : undefined}
         actions={
-          mayWrite && view.data?.chart ? (
+          mayWrite && shownChart ? (
             <Button
               tone="primary"
               icon={Plus}
               onClick={() => {
-                setAsking({ kind: 'opening' })
+                setAsking({ kind: 'opening', chart: shownChart })
               }}
             >
               Eröffnungsbuchung
@@ -209,8 +212,8 @@ export function JournalScreen() {
           }}
         />
       ) : null}
-      {asking?.kind === 'opening' && view.data?.chart ? (
-        <OpeningDialog chart={view.data.chart} onClose={close} onBooked={landed} />
+      {asking?.kind === 'opening' ? (
+        <OpeningDialog chart={asking.chart} onClose={close} onBooked={landed} />
       ) : null}
       {asking?.kind === 'reverse' ? (
         <ReverseDialog entry={asking.entry} onClose={close} onBooked={landed} />
@@ -472,11 +475,7 @@ function OpeningDialog({
 
       // The month may have been closed meanwhile, or the chart changed: the
       // screen behind the dialog shows what the server holds.
-      const month = monthOf(bookedOn)
-
-      void queries
-        .invalidateQueries({ queryKey: [...journalKey, month.year, month.month] })
-        .catch(() => undefined)
+      void queries.invalidateQueries({ queryKey: journalKey }).catch(() => undefined)
     }
   }
 

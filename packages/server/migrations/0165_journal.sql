@@ -415,6 +415,13 @@ CREATE TRIGGER "journal_lines_not_emptied" BEFORE TRUNCATE ON "journal_lines"
 CREATE TRIGGER "journal_periods_not_emptied" BEFORE TRUNCATE ON "journal_periods"
 	FOR EACH STATEMENT EXECUTE FUNCTION "journal_not_emptied"();--> statement-breakpoint
 
+-- An own account keeps its number and its chart. A line of the journal names
+-- its account by the number, and a reversal finds the own account again by
+-- it; renumbered, a reversal would land on whatever account took the number
+-- next. The business changes the name, nothing else (#320 offers no more).
+REVOKE UPDATE ON "own_accounts" FROM "opengewerk_app";--> statement-breakpoint
+GRANT UPDATE ("name", "updated_at") ON "own_accounts" TO "opengewerk_app";--> statement-breakpoint
+
 ALTER TABLE "tenant_roles" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 SELECT set_config('app.reason', 'migration', true);--> statement-breakpoint
 UPDATE "tenant_roles" SET "rights" = array_append("rights", 'journal.read')

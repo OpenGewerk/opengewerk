@@ -391,6 +391,38 @@ describe('a booking', () => {
   })
 })
 
+describe('an own account', () => {
+  it('keeps its number and its chart, so that a reversal finds it again, and changes its name', async () => {
+    const tenant = await business()
+
+    await admin.query(
+      "insert into own_accounts (tenant_id, chart, number, name) values ($1, 'skr03', '1210', 'Zweite Bank')",
+      [tenant],
+    )
+
+    const asTheApplication = (statement: ReturnType<typeof sql>) =>
+      database.forTenant({ tenantId: tenant }, (tx) => tx.execute(statement))
+
+    // insufficient_privilege: the application may write the name only.
+    for (const change of [
+      sql`update own_accounts set number = '1211' where tenant_id = ${tenant}`,
+      sql`update own_accounts set chart = 'skr04' where tenant_id = ${tenant}`,
+    ]) {
+      expect(await refusedBy(asTheApplication(change))).toMatchObject({ code: '42501' })
+    }
+
+    await asTheApplication(
+      sql`update own_accounts set name = 'Bank Süd', updated_at = now() where tenant_id = ${tenant}`,
+    )
+
+    const { rows } = await admin.query<{ number: string; name: string }>(
+      'select number, name from own_accounts where tenant_id = $1',
+      [tenant],
+    )
+    expect(rows).toEqual([{ number: '1210', name: 'Bank Süd' }])
+  })
+})
+
 describe('a reversal', () => {
   it('cancels a booking, names it, and turns its lines round', async () => {
     const tenant = await business()
