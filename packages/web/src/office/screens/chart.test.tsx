@@ -377,4 +377,70 @@ describe('an own account', () => {
 
     expect(within(table).getByRole('row', { name: /4987/ })).toBeTruthy()
   })
+
+  it('keeps a later rename when an earlier answer lands after it, both without a new reading', async () => {
+    signedInAs('owner')
+
+    const werkzeug = {
+      id: 'a-2',
+      number: '4987',
+      name: 'Werkzeug',
+      kind: 'Aufwand',
+      euer: 'Übrige Betriebsausgaben',
+      vat: null,
+      bwa: 'Sonstige Kosten',
+    }
+    const renamed = { ...kept.own[0]!, name: 'Schutzkleidung' }
+
+    serverSays('PATCH', '/settings/chart/accounts/a-1', { ...kept, own: [renamed, werkzeug] })
+
+    const answered = globalThis.fetch
+    let land: (() => void) | undefined
+
+    // The new account is taken, but its answer is held back until after the rename.
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? new Promise<Response>((resolve) => {
+            land = () => {
+              resolve(
+                new Response(JSON.stringify({ ...kept, own: [kept.own[0]!, werkzeug] }), {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            }
+          })
+        : answered(path, init),
+    )
+    mount()
+
+    await userEvent.type(await screen.findByLabelText('Kontonummer'), '4987')
+    await userEvent.type(screen.getByLabelText('Bezeichnung'), 'Werkzeug')
+    await userEvent.click(screen.getByRole('button', { name: 'Konto anlegen' }))
+    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Umbenennen' }))
+
+    const field = screen.getByLabelText('Neue Bezeichnung für 4986')
+
+    await userEvent.clear(field)
+    await userEvent.type(field, 'Schutzkleidung')
+    await userEvent.click(within(field.closest('form')!).getByRole('button', { name: 'Speichern' }))
+
+    const table = await screen.findByRole('table', { name: 'Eigene Konten' })
+
+    await waitFor(() => {
+      expect(within(table).getByText('Schutzkleidung')).toBeTruthy()
+    })
+
+    land?.()
+
+    await waitFor(() => {
+      expect(
+        screen.getAllByText('Gespeichert, aber die Seite ließ sich nicht neu laden.'),
+      ).toHaveLength(2)
+    })
+    expect(within(table).getByText('Schutzkleidung')).toBeTruthy()
+    expect(within(table).queryByText('Arbeitskleidung')).toBeNull()
+  })
 })

@@ -365,6 +365,8 @@ describe('the ranges of a chart', () => {
       ['skr03', '8614', 'tax_free_revenue'],
       ['skr03', '8707', 'small_business_revenue'],
       ['skr03', '8950', 'tax_free_revenue'],
+      ['skr03', '8196', 'taxable_revenue'],
+      ['skr04', '4186', 'taxable_revenue'],
       ['skr04', '4690', 'tax_free_revenue'],
       ['skr04', '4133', 'taxable_revenue'],
       ['skr04', '4134', 'taxable_revenue'],

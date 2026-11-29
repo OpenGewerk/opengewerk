@@ -22,8 +22,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   (etwa 8198 bzw. 4133), seine Automatik erst ab 2026. Einschränkung: Was DATEV für 2025 neu eingeführt hat, kennzeichnet die Ausgabe
   2026 nicht mehr; bekannt und mit Gültigkeit geführt ist davon 8192 bzw. 4184. Eigene Konten legt der Inhaber unter einer freien Nummer aus vier
   Ziffern an, und solange es welche gibt, bleibt der Kontenrahmen; das hält auch die Datenbank fest. Nicht nehmen kann ein eigenes Konto
-  eine Nummer, deren Automatik OpenGewerk noch nicht einordnet: die Sammelkonten für Skonti, bei denen DATEV keinen Steuersatz nennt,
-  und die Konten für ein Umsatzsteuerlager. Eine Migration legt dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die
+  eine Nummer, deren Automatik OpenGewerk noch nicht einordnet. Das sind die Konten, bei denen DATEV für einen Erwerb, eine Leistung
+  nach § 13b oder ein Skonto keinen Steuersatz nennt (etwa die Sammelkonten für Skonti und der Erwerb des ersten Abnehmers im
+  Dreiecksgeschäft, 3552 bzw. 5552), und die Konten für ein Umsatzsteuerlager. Eine Migration legt dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die
   Buchhaltung der Phase 3 bucht auf diese Konten, und ihre Auswertungen lesen aus ihnen. Die ganze Kontenliste liefert OpenGewerk nicht mit, weil DATEV sie auch auszugsweise nicht
   nachgedruckt haben will. Die Zuordnung zu EÜR und BWA wartet noch auf ihre fachliche Abnahme (#31).
 - Nach jedem Release prüft ein Job im Workflow „Release“ ein echtes Update von der Fassung davor über den Dienst für
