@@ -309,7 +309,14 @@ describe('a change of the chart and a new own account at the same time', () => {
   // Each reads the state before the other is written; the key between the two
   // tables refuses the later one, and the route says why instead of a 400.
   it('answers the new own account with a conflict when the chart changes under it', async () => {
-    // North books in SKR04 without own accounts, from the tests before.
+    // North books in SKR04 without own accounts, whatever the tests before left.
+    await admin.query(`delete from own_accounts where tenant_id = $1`, [north.id])
+    await admin.query(
+      `insert into chart_choices (tenant_id, chart) values ($1, 'skr04')
+         on conflict (tenant_id) do update set chart = excluded.chart`,
+      [north.id],
+    )
+
     const holder = await admin.connect()
     let started: Promise<unknown> = Promise.resolve()
 
@@ -349,6 +356,14 @@ describe('a change of the chart and a new own account at the same time', () => {
   })
 
   it('answers the change of the chart with a conflict when an own account comes at the same time', async () => {
+    // North books in SKR03 without own accounts, whatever the tests before left.
+    await admin.query(`delete from own_accounts where tenant_id = $1`, [north.id])
+    await admin.query(
+      `insert into chart_choices (tenant_id, chart) values ($1, 'skr03')
+         on conflict (tenant_id) do update set chart = excluded.chart`,
+      [north.id],
+    )
+
     const holder = await admin.connect()
     let started: Promise<unknown> = Promise.resolve()
 
