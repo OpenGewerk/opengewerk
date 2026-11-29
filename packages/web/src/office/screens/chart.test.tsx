@@ -386,7 +386,7 @@ describe('an own account', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Das Konto 4986 gibt es schon.')
     expect(calls.find((call) => call.method === 'POST')).toMatchObject({
       path: '/settings/chart/accounts',
-      body: { number: '4986', name: 'Schutzkleidung' },
+      body: { chart: 'skr03', number: '4986', name: 'Schutzkleidung' },
     })
   })
 
