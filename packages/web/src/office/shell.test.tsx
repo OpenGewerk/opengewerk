@@ -188,6 +188,9 @@ describe('the navigation of the office', () => {
       'Personal',
       'Mitarbeiter',
       'Abwesenheiten',
+      // The journal, the owner's alone for now (#321).
+      'Buchhaltung',
+      'Journal',
       ...foot,
       'Einstellungen',
     ])

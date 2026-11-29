@@ -1,0 +1,330 @@
+import { roles } from '@opengewerk/domain'
+import { today } from '@opengewerk/platform-web/format'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { InRouter } from '../../app/in-router.js'
+import type { JournalView } from '../../session/journal.js'
+import { aTenantChoice } from '../../session/test-tenants.js'
+import { JournalScreen } from './journal.js'
+
+/**
+ * The journal of a business (#321) on its screen: the bookings of a month
+ * with their lines, an opening booking, the reversal of one and closing a
+ * month, and nothing to press without the right to book.
+ */
+
+interface Call {
+  readonly path: string
+  readonly method: string
+  readonly body: unknown
+}
+
+let calls: Call[]
+let answers: Map<string, { status: number; body: unknown }>
+
+function serverSays(method: string, path: string, body: unknown, status = 200): void {
+  answers.set(`${method} ${path}`, { status, body })
+}
+
+function signedInAs(rights?: readonly string[]) {
+  serverSays('GET', '/api/auth/get-session', {
+    user: { id: 'u-1', email: 'chefin@nord.example.de', name: 'Christa Chefin' },
+    session: { activeTenantId: 't-1' },
+  })
+  serverSays('GET', '/auth/tenants', [
+    aTenantChoice(['owner'], rights === undefined ? {} : { rights: [...rights] }),
+  ])
+}
+
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  render(
+    <QueryClientProvider client={client}>
+      <InRouter>
+        <JournalScreen />
+      </InRouter>
+    </QueryClientProvider>,
+  )
+}
+
+/** The month of today, the one before and their paths, as the screen asks them. */
+const now = today()
+const thisMonth = { year: Number(now.slice(0, 4)), month: Number(now.slice(5, 7)) }
+const lastMonth =
+  thisMonth.month === 1
+    ? { year: thisMonth.year - 1, month: 12 }
+    : { year: thisMonth.year, month: thisMonth.month - 1 }
+const pathOf = (month: { year: number; month: number }) =>
+  `/journal?year=${String(month.year)}&month=${String(month.month)}`
+const labelOf = (month: { year: number; month: number }) =>
+  `${new Date(Date.UTC(month.year, month.month - 1, 1)).toLocaleDateString('de-DE', {
+    month: 'long',
+    timeZone: 'UTC',
+  })} ${String(month.year)}`
+
+function monthView(
+  month: { year: number; month: number },
+  over: Partial<JournalView> = {},
+): JournalView {
+  const day = `${String(month.year)}-${String(month.month).padStart(2, '0')}-01`
+
+  return {
+    chart: 'skr03',
+    period: { ...month, label: labelOf(month) },
+    closed: false,
+    closedAt: null,
+    months: [],
+    entries: [
+      {
+        id: 'e-1',
+        number: 1,
+        year: month.year,
+        kind: 'opening',
+        kindLabel: 'Eröffnungsbuchung',
+        bookedOn: day,
+        documentDate: day,
+        text: 'Saldovortrag Bank',
+        reverses: null,
+        reversedIn: null,
+        lines: [
+          {
+            account: '1200',
+            side: 'debit',
+            sideLabel: 'Soll',
+            amountCents: 1_250_000,
+            taxKey: null,
+            name: 'Bank',
+          },
+          {
+            account: '9000',
+            side: 'credit',
+            sideLabel: 'Haben',
+            amountCents: 1_250_000,
+            taxKey: null,
+            name: 'Saldenvorträge, Sachkonten',
+          },
+        ],
+      },
+      {
+        id: 'e-2',
+        number: 2,
+        year: month.year,
+        kind: 'opening',
+        kindLabel: 'Eröffnungsbuchung',
+        bookedOn: day,
+        documentDate: day,
+        text: 'Saldovortrag Kasse',
+        reverses: null,
+        reversedIn: 3,
+        lines: [
+          {
+            account: '1000',
+            side: 'debit',
+            sideLabel: 'Soll',
+            amountCents: 35_000,
+            taxKey: null,
+            name: 'Kasse',
+          },
+          {
+            account: '9000',
+            side: 'credit',
+            sideLabel: 'Haben',
+            amountCents: 35_000,
+            taxKey: null,
+            name: 'Saldenvorträge, Sachkonten',
+          },
+        ],
+      },
+    ],
+    ...over,
+  }
+}
+
+beforeEach(() => {
+  calls = []
+  answers = new Map()
+  serverSays('GET', pathOf(thisMonth), monthView(thisMonth))
+  serverSays('GET', pathOf(lastMonth), monthView(lastMonth))
+  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+
+    calls.push({
+      path,
+      method,
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
+    })
+
+    const answer = answers.get(`${method} ${path}`) ?? { status: 200, body: {} }
+
+    return Promise.resolve(
+      new Response(JSON.stringify(answer.body), {
+        status: answer.status,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+  })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('the journal', () => {
+  it('shows the bookings of the month with their lines, and what is reversed', async () => {
+    signedInAs()
+    mount()
+
+    const table = await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` })
+
+    expect(within(table).getByText('Saldovortrag Bank')).toBeTruthy()
+    expect(within(table).getAllByText('12.500,00 €')).toHaveLength(2)
+    expect(within(table).getAllByText('Saldenvorträge, Sachkonten')).toHaveLength(2)
+    expect(within(table).getByText('Storniert mit 3')).toBeTruthy()
+    // Only the booking that is not reversed yet offers its reversal.
+    expect(within(table).getAllByRole('button', { name: 'Stornieren' })).toHaveLength(1)
+  })
+
+  it('offers nothing to book, reverse or close without the right to book', async () => {
+    signedInAs([...roles.office.permissions, 'journal.read'])
+    mount()
+
+    await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` })
+    await userEvent.click(screen.getByRole('button', { name: labelOf(lastMonth) }))
+    await screen.findByRole('table', { name: `Buchungen im ${labelOf(lastMonth)}` })
+
+    expect(screen.queryByRole('button', { name: 'Eröffnungsbuchung' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
+    expect(screen.queryByRole('button', { name: `${labelOf(lastMonth)} festschreiben` })).toBeNull()
+  })
+
+  it('sends an opening booking with its lines in cents, and shows the month it went into', async () => {
+    signedInAs()
+    serverSays('POST', '/journal/opening', monthView(thisMonth))
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Eröffnungsbuchung' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Eröffnungsbuchung' })
+
+    await userEvent.type(within(dialog).getByLabelText(/^Text/), 'Saldovortrag Bank')
+
+    const [first, second] = within(dialog).getAllByRole('group', { name: /Zeile/ })
+
+    await userEvent.type(within(first!).getByLabelText('Konto'), '1200')
+    await userEvent.type(within(first!).getByLabelText(/Betrag/), '12.500,00')
+    await userEvent.type(within(second!).getByLabelText(/Betrag/), '12.500,00')
+
+    expect(within(dialog).getByText('Soll 12.500,00 € · Haben 12.500,00 €')).toBeTruthy()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Buchen' }))
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Eröffnungsbuchung' })).toBeNull()
+    })
+    expect(calls.find((call) => call.method === 'POST')).toEqual({
+      path: '/journal/opening',
+      method: 'POST',
+      body: {
+        bookedOn: now,
+        text: 'Saldovortrag Bank',
+        lines: [
+          { account: '1200', side: 'debit', amountCents: 1_250_000 },
+          { account: '9000', side: 'credit', amountCents: 1_250_000 },
+        ],
+      },
+    })
+  })
+
+  it('keeps the dialog open with the sentence of the server when it refuses', async () => {
+    signedInAs()
+    serverSays(
+      'POST',
+      '/journal/opening',
+      { message: 'Soll und Haben einer Buchung sind gleich.' },
+      400,
+    )
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Eröffnungsbuchung' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Eröffnungsbuchung' })
+    const [first, second] = within(dialog).getAllByRole('group', { name: /Zeile/ })
+
+    await userEvent.type(within(dialog).getByLabelText(/^Text/), 'Bank')
+    await userEvent.type(within(first!).getByLabelText('Konto'), '1200')
+    await userEvent.type(within(first!).getByLabelText(/Betrag/), '100')
+    await userEvent.type(within(second!).getByLabelText(/Betrag/), '99')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Buchen' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveProperty(
+      'textContent',
+      'Soll und Haben einer Buchung sind gleich.',
+    )
+  })
+
+  it('reverses a booking on the day given', async () => {
+    signedInAs()
+    serverSays('POST', '/journal/e-1/reversal', monthView(thisMonth))
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Stornieren' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Buchung stornieren' })
+
+    expect(
+      within(dialog).getByText(/Buchung 1 vom .*Saldovortrag Bank, 12\.500,00 €\./),
+    ).toBeTruthy()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stornieren' }))
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'POST')).toEqual({
+        path: '/journal/e-1/reversal',
+        method: 'POST',
+        body: { bookedOn: now },
+      })
+    })
+  })
+
+  it('closes a month that is over after asking, and not the running one', async () => {
+    signedInAs()
+    serverSays(
+      'POST',
+      '/journal/periods',
+      monthView(lastMonth, { closed: true, closedAt: '2026-11-29T10:00:00Z' }),
+    )
+    mount()
+
+    await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` })
+    expect(screen.queryByRole('button', { name: `${labelOf(thisMonth)} festschreiben` })).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: labelOf(lastMonth) }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: `${labelOf(lastMonth)} festschreiben` }),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Festschreiben' }))
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'POST')).toEqual({
+        path: '/journal/periods',
+        method: 'POST',
+        body: lastMonth,
+      })
+    })
+  })
+
+  it('says that nothing is booked before the chart is chosen', async () => {
+    signedInAs()
+    serverSays('GET', pathOf(thisMonth), monthView(thisMonth, { chart: null, entries: [] }))
+    mount()
+
+    expect(
+      await screen.findByText(/Gebucht wird erst, wenn der Kontenrahmen gewählt ist/),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Eröffnungsbuchung' })).toBeNull()
+  })
+})

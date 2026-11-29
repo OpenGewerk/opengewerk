@@ -242,6 +242,30 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
     name: 'Arbeitskleidung',
   })
 
+  // The journal as the board draws it (#321): bank and cash the business
+  // starts with on the first of the month, and the reversal of the cash.
+  const first = `${today.slice(0, 8)}01`
+  const opening = (text: string, account: string, amountCents: number) =>
+    post('/journal/opening', {
+      bookedOn: first,
+      text,
+      lines: [
+        { account, side: 'debit', amountCents },
+        { account: '9000', side: 'credit', amountCents },
+      ],
+    })
+
+  await opening('Saldovortrag Bank', '1200', 1_250_000)
+
+  const cash = (await opening('Saldovortrag Kasse', '1000', 35_000)) as {
+    entries: { id: string; text: string }[]
+  }
+  const reversed = cash.entries.find((entry) => entry.text === 'Saldovortrag Kasse')
+
+  if (reversed) {
+    await post(`/journal/${reversed.id}/reversal`, { bookedOn: today })
+  }
+
   const berg = idOf(
     await post('/customers', {
       kind: 'private',

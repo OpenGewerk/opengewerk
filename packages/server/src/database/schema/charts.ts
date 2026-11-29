@@ -1,7 +1,7 @@
 import { primaryId, tenantIsolation, timestamps } from '@opengewerk/platform-server'
 import { tenantColumn } from '@opengewerk/platform-server/schema'
 import { sql } from 'drizzle-orm'
-import { check, foreignKey, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core'
+import { check, foreignKey, pgTable, text, unique, uniqueIndex } from 'drizzle-orm/pg-core'
 
 /**
  * The chart of accounts a business keeps its books in (#320), SKR03 or SKR04.
@@ -10,8 +10,8 @@ import { check, foreignKey, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-co
  *
  * A table of its own for the reason the letterhead has one: `tenants` is read
  * from outside a business. No sync columns; a device does not choose a chart.
- * The chart may change only as long as nothing is booked. There is no journal
- * yet; when it comes with #321, that rule moves into the database with it.
+ * The chart may change only as long as nothing is booked: the bookings of the
+ * journal (#321) point at the choice with a key, as the own accounts do.
  */
 export const chartChoices = pgTable(
   'chart_choices',
@@ -53,6 +53,8 @@ export const ownAccounts = pgTable(
   },
   (table) => [
     tenantIsolation(table.tenantId),
+    // The target of the key from the lines of the journal (#321).
+    unique('own_accounts_tenant_id_key').on(table.tenantId, table.id),
     uniqueIndex('own_accounts_number').on(table.tenantId, table.chart, table.number),
     foreignKey({
       columns: [table.tenantId, table.chart],

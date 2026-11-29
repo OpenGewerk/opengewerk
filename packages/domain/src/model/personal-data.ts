@@ -237,6 +237,11 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     about: ['customer'],
     columns: ['customer_id', 'site_id', 'installation_id', 'designation', 'description'],
   },
+  // Who entered a booking and who closed a month (#321). The text of a booking
+  // is the business's own words; the documents of #322 bring their own.
+  journal_entries: ofPerson('created_by'),
+  journal_lines: none,
+  journal_periods: ofPerson('locked_by'),
   leave_entitlements: ofPerson('person_id', 'entitled_half_days', 'carried_half_days'),
   letterheads: business(
     'company_name',

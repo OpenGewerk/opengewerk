@@ -1,0 +1,223 @@
+import {
+  type Chart,
+  type DocumentId,
+  type JournalEntry,
+  type JournalEntryDraft,
+  type JournalEntryId,
+  type JournalLine,
+  type JournalPeriod,
+  reversalLines,
+  type TenantId,
+} from '@opengewerk/domain'
+import type { TenantTransaction } from '@opengewerk/platform-server'
+import { and, asc, eq, gte, inArray, lt } from 'drizzle-orm'
+
+import { journalEntries, journalLines, journalPeriods } from './schema/index.js'
+
+/** What `book` writes beside the draft. */
+export interface Booking {
+  readonly tenantId: TenantId
+  readonly chart: Chart
+  readonly draft: JournalEntryDraft
+  /** The document the booking books, from #322 on. */
+  readonly documentId?: DocumentId
+}
+
+type EntryRow = typeof journalEntries.$inferSelect
+type LineRow = typeof journalLines.$inferSelect
+
+function entryFrom(row: EntryRow, lines: readonly LineRow[]): JournalEntry {
+  return {
+    id: row.id,
+    kind: row.kind as JournalEntry['kind'],
+    number: row.number,
+    year: row.year,
+    bookedOn: row.bookedOn,
+    documentDate: row.documentDate,
+    text: row.text,
+    reverses: row.reversesId,
+    lines: lines
+      .filter((line) => line.entryId === row.id)
+      .sort((left, right) => left.position - right.position)
+      .map((line) => ({
+        account: line.account,
+        side: line.side as JournalLine['side'],
+        amountCents: line.amountCents,
+        taxKey: line.taxKey,
+      })),
+  }
+}
+
+/**
+ * Writes a booking with its lines and seals it, in the transaction it is
+ * given (#321). The database draws the number, checks the month and, at the
+ * seal, that debit and credit are equal; what the caller checked before is
+ * checked there again. The draft is checked by `journalEntryProblem` first,
+ * so that a mistake gets its sentence rather than the database's.
+ */
+export async function book(tx: TenantTransaction, booking: Booking): Promise<JournalEntry> {
+  return write(tx, booking.tenantId, booking.chart, {
+    kind: booking.draft.kind,
+    bookedOn: booking.draft.bookedOn,
+    documentDate: booking.draft.documentDate,
+    text: booking.draft.text.trim(),
+    documentId: booking.documentId ?? null,
+    reversesId: null,
+    lines: booking.draft.lines,
+  })
+}
+
+/**
+ * Cancels a booking by a reversal: a booking of its own on a day, with the
+ * lines of the one it cancels turned round and its text after "Storno". The
+ * database refuses a second reversal of the same booking and a reversal of a
+ * reversal.
+ */
+export async function reverse(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  original: JournalEntry,
+  chart: Chart,
+  bookedOn: string,
+): Promise<JournalEntry> {
+  const text = `Storno ${String(original.year)}-${String(original.number)}: ${original.text}`
+
+  return write(tx, tenantId, chart, {
+    kind: 'reversal',
+    bookedOn,
+    documentDate: original.documentDate,
+    text: [...text].slice(0, 60).join('').trim(),
+    documentId: null,
+    reversesId: original.id,
+    lines: reversalLines(original.lines),
+  })
+}
+
+async function write(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  chart: Chart,
+  entry: {
+    readonly kind: JournalEntry['kind']
+    readonly bookedOn: string
+    readonly documentDate: string
+    readonly text: string
+    readonly documentId: DocumentId | null
+    readonly reversesId: JournalEntryId | null
+    readonly lines: readonly JournalLine[]
+  },
+): Promise<JournalEntry> {
+  const [row] = await tx
+    .insert(journalEntries)
+    .values({
+      tenantId,
+      chart,
+      kind: entry.kind,
+      bookedOn: entry.bookedOn,
+      documentDate: entry.documentDate,
+      text: entry.text,
+      documentId: entry.documentId,
+      reversesId: entry.reversesId,
+    })
+    .returning()
+
+  if (!row) {
+    throw new Error('The insert returned no booking')
+  }
+
+  const lines = await tx
+    .insert(journalLines)
+    .values(
+      entry.lines.map((line, index) => ({
+        tenantId,
+        entryId: row.id,
+        position: index + 1,
+        account: line.account,
+        side: line.side,
+        amountCents: line.amountCents,
+        taxKey: line.taxKey,
+      })),
+    )
+    .returning()
+  const [sealed] = await tx
+    .update(journalEntries)
+    .set({ sealedAt: new Date() })
+    .where(eq(journalEntries.id, row.id))
+    .returning()
+
+  return entryFrom(sealed ?? row, lines)
+}
+
+/** The bookings of a month, in the order of their numbers, with their lines. */
+export async function bookingsOf(
+  tx: TenantTransaction,
+  period: JournalPeriod,
+): Promise<JournalEntry[]> {
+  const day = (year: number, month: number) =>
+    `${String(year)}-${String(month).padStart(2, '0')}-01`
+  const from = day(period.year, period.month)
+  const until = period.month === 12 ? day(period.year + 1, 1) : day(period.year, period.month + 1)
+  const rows = await tx
+    .select()
+    .from(journalEntries)
+    .where(and(gte(journalEntries.bookedOn, from), lt(journalEntries.bookedOn, until)))
+    .orderBy(asc(journalEntries.number))
+
+  if (rows.length === 0) {
+    return []
+  }
+
+  const lines = await tx
+    .select()
+    .from(journalLines)
+    .where(
+      inArray(
+        journalLines.entryId,
+        rows.map((row) => row.id),
+      ),
+    )
+
+  return rows.map((row) => entryFrom(row, lines))
+}
+
+/** One booking with its lines, or null. */
+export async function bookingOf(
+  tx: TenantTransaction,
+  id: JournalEntryId,
+): Promise<(JournalEntry & { readonly reversedBy: JournalEntryId | null }) | null> {
+  const [row] = await tx.select().from(journalEntries).where(eq(journalEntries.id, id))
+
+  if (!row) {
+    return null
+  }
+
+  const lines = await tx.select().from(journalLines).where(eq(journalLines.entryId, id))
+  const [reversal] = await tx
+    .select({ id: journalEntries.id })
+    .from(journalEntries)
+    .where(eq(journalEntries.reversesId, id))
+
+  return { ...entryFrom(row, lines), reversedBy: reversal?.id ?? null }
+}
+
+/** Closes a month. The database refuses a month that is not over and one closed already. */
+export async function closePeriod(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  period: JournalPeriod,
+): Promise<void> {
+  await tx.insert(journalPeriods).values({ tenantId, year: period.year, month: period.month })
+}
+
+/** The months of a year the business has closed, with when. */
+export async function closedPeriodsOf(tx: TenantTransaction, year: number) {
+  return tx
+    .select({
+      month: journalPeriods.month,
+      lockedAt: journalPeriods.lockedAt,
+      lockedBy: journalPeriods.lockedBy,
+    })
+    .from(journalPeriods)
+    .where(eq(journalPeriods.year, year))
+    .orderBy(asc(journalPeriods.month))
+}

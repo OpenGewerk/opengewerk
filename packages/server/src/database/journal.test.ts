@@ -1,0 +1,457 @@
+import type { JournalEntryDraft, TenantId } from '@opengewerk/domain'
+import { Database, newId } from '@opengewerk/platform-server'
+import { sql } from 'drizzle-orm'
+import type { Pool, PoolClient } from 'pg'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { book, bookingOf, closePeriod, reverse } from './journal.js'
+import { applicationDatabaseUrl, connect, refusedBy, resetToMigrated } from './test-database.js'
+import { heldOpen, untilWaiting } from './test-locks.js'
+
+/**
+ * The journal has to hold where the application is not asked (#321): a
+ * booking that does not balance, a line added afterwards, a change or a
+ * removal, a booking into a closed month, also by the owner of the tables and
+ * in two transactions at the same moment.
+ */
+
+let admin: Pool
+let database: Database
+
+const changedNot = 'OG016'
+const holdsNotTogether = 'OG017'
+const monthClosed = 'OG018'
+const monthNotOver = 'OG019'
+const closedStays = 'OG020'
+
+/** A business of its own for a test, with SKR03 chosen. */
+async function business(): Promise<TenantId> {
+  const tenant = newId<'tenant'>()
+
+  await admin.query("insert into tenants (id, name) values ($1, 'Elektro Buch GmbH')", [tenant])
+  await admin.query("insert into chart_choices (tenant_id, chart) values ($1, 'skr03')", [tenant])
+
+  return tenant
+}
+
+/** The bank balance at the start of a month, against the carryforward. */
+function opening(bookedOn: string, amountCents = 1_000): JournalEntryDraft {
+  return {
+    kind: 'opening',
+    bookedOn,
+    documentDate: bookedOn,
+    text: 'Saldovortrag Bank',
+    lines: [
+      { account: '1200', side: 'debit', amountCents, taxKey: null },
+      { account: '9000', side: 'credit', amountCents, taxKey: null },
+    ],
+  }
+}
+
+/** A booking of the tenant through the application, as `lena`. */
+function booked(tenant: TenantId, draft: JournalEntryDraft) {
+  return database.forTenant({ tenantId: tenant, userId: 'lena' }, (tx) =>
+    book(tx, { tenantId: tenant, chart: 'skr03', draft }),
+  )
+}
+
+/** A transaction as the owner of the tables, past every grant and policy. */
+async function asOwner<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await admin.connect()
+
+  try {
+    await client.query('begin')
+    const result = await work(client)
+    await client.query('commit')
+
+    return result
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
+/** A refusal with the sentence the trigger raised, for the refusals that say why. */
+async function refusedWith(write: Promise<unknown>): Promise<{ code: string; message: string }> {
+  try {
+    await write
+  } catch (error) {
+    for (const candidate of [error, (error as { cause?: unknown }).cause]) {
+      const found = candidate as { code?: unknown; message?: unknown } | undefined
+
+      if (typeof found?.code === 'string') {
+        return { code: found.code, message: String(found.message) }
+      }
+    }
+  }
+
+  throw new Error('The database accepted a write that it should have refused')
+}
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  database = Database.connect(applicationDatabaseUrl())
+})
+
+afterAll(async () => {
+  await database.close()
+  await admin.end()
+})
+
+describe('a booking', () => {
+  it('gets its number within its year from the database, from 1 and without holes, and who entered it', async () => {
+    const tenant = await business()
+
+    const first = await booked(tenant, opening('2026-01-01'))
+    // A booking that fails takes its number back with it.
+    await refusedBy(
+      booked(tenant, { ...opening('2026-01-02'), lines: opening('2026-01-02').lines.slice(0, 1) }),
+    )
+    const second = await booked(tenant, opening('2026-02-01'))
+    const nextYear = await booked(tenant, opening('2027-01-01'))
+
+    expect([first.number, second.number, nextYear.number]).toEqual([1, 2, 1])
+    expect([first.year, nextYear.year]).toEqual([2026, 2027])
+
+    const { rows } = await admin.query<{ created_by: string; sealed: boolean }>(
+      'select created_by, sealed_at is not null as sealed from journal_entries where id = $1',
+      [first.id],
+    )
+    expect(rows[0]).toEqual({ created_by: 'lena', sealed: true })
+  })
+
+  it('is refused at its seal where debit and credit differ, by a single cent', async () => {
+    const tenant = await business()
+    const unequal = opening('2026-01-01')
+    const refused = await refusedWith(
+      booked(tenant, {
+        ...unequal,
+        lines: [unequal.lines[0]!, { ...unequal.lines[1]!, amountCents: 999 }],
+      }),
+    )
+
+    expect(refused).toMatchObject({ code: holdsNotTogether })
+    expect(refused.message).toBe('Soll und Haben einer Buchung sind nicht gleich.')
+  })
+
+  it('does not commit unsealed, and takes no line after its seal', async () => {
+    const tenant = await business()
+    const unsealed = await refusedBy(
+      database.forTenant({ tenantId: tenant }, (tx) =>
+        tx.execute(sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text)
+                         values (${tenant}, 'skr03', 'opening', '2026-01-01', '2026-01-01', 'Offen')`),
+      ),
+    )
+    expect(unsealed).toMatchObject({ code: holdsNotTogether })
+
+    const entry = await booked(tenant, opening('2026-01-01'))
+    // Two lines that balance each other would leave the sum alone: refused all the same.
+    const added = await refusedBy(
+      database.forTenant({ tenantId: tenant }, (tx) =>
+        tx.execute(sql`insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+                         values (${tenant}, ${entry.id}, 3, '1000', 'debit', 50),
+                                (${tenant}, ${entry.id}, 4, '9000', 'credit', 50)`),
+      ),
+    )
+    expect(added).toMatchObject({ code: changedNot })
+  })
+
+  it('is changed and removed by no role, the owner of the tables included', async () => {
+    const tenant = await business()
+    const entry = await booked(tenant, opening('2026-01-01'))
+
+    // The application has no grant for it at all.
+    for (const statement of [
+      sql`update journal_entries set text = 'Anders' where id = ${entry.id}`,
+      sql`delete from journal_entries where id = ${entry.id}`,
+      sql`update journal_lines set amount_cents = 1 where entry_id = ${entry.id}`,
+      sql`delete from journal_lines where entry_id = ${entry.id}`,
+    ]) {
+      const refused = await refusedBy(
+        database.forTenant({ tenantId: tenant }, (tx) => tx.execute(statement)),
+      )
+
+      expect(refused.code).toBe('42501')
+    }
+
+    // Sealing once more is a change as well.
+    expect(
+      await refusedBy(
+        database.forTenant({ tenantId: tenant }, (tx) =>
+          tx.execute(sql`update journal_entries set sealed_at = now() where id = ${entry.id}`),
+        ),
+      ),
+    ).toMatchObject({ code: changedNot })
+
+    // The owner has every grant, and the triggers refuse.
+    for (const statement of [
+      ['update journal_entries set text = $2 where id = $1', [entry.id, 'Anders']],
+      ['update journal_entries set sealed_at = null where id = $1', [entry.id]],
+      ['delete from journal_entries where id = $1', [entry.id]],
+      ['update journal_lines set amount_cents = 1 where entry_id = $1', [entry.id]],
+      ['delete from journal_lines where entry_id = $1', [entry.id]],
+    ] as const) {
+      const refused = await refusedBy(
+        asOwner((client) => client.query(statement[0], [...statement[1]])),
+      )
+
+      expect(refused, statement[0]).toMatchObject({ code: changedNot })
+    }
+
+    for (const table of ['journal_entries', 'journal_lines', 'journal_periods']) {
+      expect(
+        await refusedBy(asOwner((client) => client.query(`truncate ${table} cascade`))),
+        table,
+      ).toMatchObject({
+        code: changedNot,
+      })
+    }
+
+    const { rows } = await admin.query<{ text: string; lines: number }>(
+      `select text, (select count(*)::int from journal_lines where entry_id = $1) as lines
+         from journal_entries where id = $1`,
+      [entry.id],
+    )
+    expect(rows[0]).toEqual({ text: 'Saldovortrag Bank', lines: 2 })
+  })
+
+  it('keeps the chart of the business and every own account it is booked on', async () => {
+    // A business without an own account: the key of the booking is the one that holds.
+    const plain = await business()
+
+    await booked(plain, opening('2026-01-01'))
+
+    const choice = await refusedBy(
+      database.forTenant({ tenantId: plain }, (tx) =>
+        tx.execute(sql`update chart_choices set chart = 'skr04' where tenant_id = ${plain}`),
+      ),
+    )
+    expect(choice).toMatchObject({
+      code: '23503',
+      constraint: 'journal_entries_in_chart_of_tenant',
+    })
+
+    const tenant = await business()
+
+    await admin.query(
+      "insert into own_accounts (tenant_id, chart, number, name) values ($1, 'skr03', '1210', 'Zweite Bank')",
+      [tenant],
+    )
+    await booked(tenant, {
+      ...opening('2026-01-01'),
+      lines: [
+        { account: '1210', side: 'debit', amountCents: 500, taxKey: null },
+        { account: '9000', side: 'credit', amountCents: 500, taxKey: null },
+      ],
+    })
+
+    const removed = await refusedBy(
+      database.forTenant({ tenantId: tenant }, (tx) =>
+        tx.execute(sql`delete from own_accounts where tenant_id = ${tenant} and number = '1210'`),
+      ),
+    )
+    // restrict_violation: the key is `on delete restrict`.
+    expect(removed).toMatchObject({
+      code: '23001',
+      constraint: 'journal_lines_own_account_in_tenant',
+    })
+  })
+})
+
+describe('a reversal', () => {
+  it('cancels a booking, names it, and turns its lines round', async () => {
+    const tenant = await business()
+    const entry = await booked(tenant, opening('2026-01-01'))
+    const reversal = await database.forTenant({ tenantId: tenant }, (tx) =>
+      reverse(tx, tenant, entry, 'skr03', '2026-01-15'),
+    )
+
+    expect(reversal).toMatchObject({ kind: 'reversal', reverses: entry.id, number: 2 })
+    expect(reversal.lines.map((line) => [line.account, line.side])).toEqual([
+      ['1200', 'credit'],
+      ['9000', 'debit'],
+    ])
+    expect(
+      await database.forTenant({ tenantId: tenant }, (tx) => bookingOf(tx, entry.id)),
+    ).toMatchObject({ reversedBy: reversal.id })
+  })
+
+  it('is refused where its lines are not those of the booking turned round', async () => {
+    const tenant = await business()
+    const entry = await booked(tenant, opening('2026-01-01', 1_000))
+    const refused = await refusedWith(
+      database.forTenant({ tenantId: tenant }, (tx) =>
+        reverse(
+          tx,
+          tenant,
+          { ...entry, lines: opening('2026-01-01', 900).lines },
+          'skr03',
+          '2026-01-15',
+        ),
+      ),
+    )
+
+    expect(refused).toMatchObject({ code: holdsNotTogether })
+    expect(refused.message).toBe(
+      'Ein Storno kehrt genau die Zeilen der Buchung um, die es aufhebt.',
+    )
+  })
+
+  it('is one per booking, and itself not reversed', async () => {
+    const tenant = await business()
+    const entry = await booked(tenant, opening('2026-01-01'))
+    const reversal = await database.forTenant({ tenantId: tenant }, (tx) =>
+      reverse(tx, tenant, entry, 'skr03', '2026-01-15'),
+    )
+
+    expect(
+      await refusedBy(
+        database.forTenant({ tenantId: tenant }, (tx) =>
+          reverse(tx, tenant, entry, 'skr03', '2026-01-16'),
+        ),
+      ),
+    ).toMatchObject({ code: '23505', constraint: 'journal_entries_reversal' })
+
+    const twice = await refusedWith(
+      database.forTenant({ tenantId: tenant }, (tx) =>
+        reverse(tx, tenant, reversal, 'skr03', '2026-01-16'),
+      ),
+    )
+    expect(twice).toMatchObject({ code: holdsNotTogether })
+    expect(twice.message).toBe('Ein Storno wird nicht storniert.')
+  })
+})
+
+describe('a closed month', () => {
+  it('takes no booking any more, and the months around it still do', async () => {
+    const tenant = await business()
+
+    await database.forTenant({ tenantId: tenant, userId: 'lena' }, (tx) =>
+      closePeriod(tx, tenant, { year: 2026, month: 2 }),
+    )
+
+    const refused = await refusedWith(booked(tenant, opening('2026-02-28')))
+    expect(refused).toMatchObject({ code: monthClosed })
+    expect(refused.message).toBe(
+      'Der Monat 02/2026 ist festgeschrieben und nimmt keine Buchung mehr an.',
+    )
+
+    await booked(tenant, opening('2026-01-31'))
+    await booked(tenant, opening('2026-03-01'))
+
+    const { rows } = await admin.query<{ locked_by: string }>(
+      'select locked_by from journal_periods where tenant_id = $1',
+      [tenant],
+    )
+    expect(rows).toEqual([{ locked_by: 'lena' }])
+  })
+
+  it('is closed only once it is over, in Germany', async () => {
+    const tenant = await business()
+    const { rows } = await admin.query<{ year: number; month: number }>(
+      `select extract(year from now() at time zone 'Europe/Berlin')::int as year,
+              extract(month from now() at time zone 'Europe/Berlin')::int as month`,
+    )
+    const current = rows[0]!
+
+    expect(
+      await refusedBy(
+        database.forTenant({ tenantId: tenant }, (tx) => closePeriod(tx, tenant, current)),
+      ),
+    ).toMatchObject({ code: monthNotOver })
+  })
+
+  it('does not open again, for nobody', async () => {
+    const tenant = await business()
+
+    await database.forTenant({ tenantId: tenant }, (tx) =>
+      closePeriod(tx, tenant, { year: 2026, month: 1 }),
+    )
+
+    expect(
+      await refusedBy(
+        database.forTenant({ tenantId: tenant }, (tx) =>
+          tx.execute(sql`delete from journal_periods where tenant_id = ${tenant}`),
+        ),
+      ),
+    ).toMatchObject({ code: '42501' })
+
+    for (const statement of [
+      'delete from journal_periods where tenant_id = $1',
+      'update journal_periods set month = 3 where tenant_id = $1',
+    ]) {
+      expect(
+        await refusedBy(asOwner((client) => client.query(statement, [tenant]))),
+        statement,
+      ).toMatchObject({ code: closedStays })
+    }
+
+    expect(
+      await refusedBy(
+        database.forTenant({ tenantId: tenant }, (tx) =>
+          closePeriod(tx, tenant, { year: 2026, month: 1 }),
+        ),
+      ),
+    ).toMatchObject({ code: '23505', constraint: 'journal_periods_month' })
+  })
+
+  it('lets no booking slip in that read the month as open while it was closed', async () => {
+    const tenant = await business()
+
+    // The closing holds the lock of the year and has not committed yet.
+    const closing = heldOpen(database, tenant, (tx) =>
+      closePeriod(tx, tenant, { year: 2026, month: 3 }),
+    )
+    await closing.open
+
+    const booking = refusedBy(booked(tenant, opening('2026-03-15')))
+    await untilWaiting(admin, booking)
+    closing.release()
+    await closing.done
+
+    expect(await booking).toMatchObject({ code: monthClosed })
+  })
+
+  it('waits for a booking that is on its way, which then stands in the month', async () => {
+    const tenant = await business()
+
+    const booking = heldOpen(database, tenant, (tx) =>
+      book(tx, { tenantId: tenant, chart: 'skr03', draft: opening('2026-04-10') }),
+    )
+    await booking.open
+
+    const closing = database.forTenant({ tenantId: tenant }, (tx) =>
+      closePeriod(tx, tenant, { year: 2026, month: 4 }),
+    )
+    await untilWaiting(admin, closing)
+    booking.release()
+    await booking.done
+    await closing
+
+    const { rows } = await admin.query<{ count: number }>(
+      "select count(*)::int as count from journal_entries where tenant_id = $1 and booked_on = '2026-04-10'",
+      [tenant],
+    )
+    expect(rows[0]?.count).toBe(1)
+  })
+})
+
+describe('two bookings at the same moment', () => {
+  it('get one number each, in the order they were written', async () => {
+    const tenant = await business()
+
+    const first = heldOpen(database, tenant, (tx) =>
+      book(tx, { tenantId: tenant, chart: 'skr03', draft: opening('2026-05-01') }),
+    )
+    await first.open
+
+    const second = booked(tenant, opening('2026-05-02'))
+    await untilWaiting(admin, second)
+    first.release()
+
+    expect([(await first.done).number, (await second).number]).toEqual([1, 2])
+  })
+})

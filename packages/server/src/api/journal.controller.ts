@@ -1,0 +1,329 @@
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common'
+import {
+  type Chart,
+  type IsoDate,
+  isCalendarDay,
+  type JournalEntry,
+  journalEntryKindLabels,
+  type JournalEntryId,
+  journalEntryProblem,
+  type JournalLine,
+  type JournalPeriod,
+  journalSideLabels,
+  journalSides,
+  periodLabel,
+  periodLockProblem,
+  periodOf,
+  shippedAccountOn,
+} from '@opengewerk/domain'
+import { Database, isUniqueViolation, type TenantTransaction } from '@opengewerk/platform-server'
+import { eq } from 'drizzle-orm'
+
+import {
+  book,
+  bookingOf,
+  bookingsOf,
+  closedPeriodsOf,
+  closePeriod,
+  reverse,
+} from '../database/journal.js'
+import { chartChoices, ownAccounts } from '../database/schema/index.js'
+import { todayInGermany } from '../today.js'
+import { RequiresPermission } from './authorization.js'
+import { CurrentIdentity, type RequestIdentity } from './identity.js'
+
+/** What a booking that is not there is answered with, also one of another business. */
+const goneSentence = 'Diese Buchung gibt es nicht.'
+
+const noChartSentence = 'Zuerst wird der Kontenrahmen gewählt, dann gebucht.'
+
+async function chosenChart(tx: TenantTransaction): Promise<Chart | null> {
+  const [row] = await tx.select({ chart: chartChoices.chart }).from(chartChoices)
+
+  return (row?.chart as Chart | undefined) ?? null
+}
+
+/** The own accounts of the business in its chart, by number. */
+async function ownAccountsOf(tx: TenantTransaction, chart: Chart): Promise<Map<string, string>> {
+  const rows = await tx
+    .select({ number: ownAccounts.number, name: ownAccounts.name })
+    .from(ownAccounts)
+    .where(eq(ownAccounts.chart, chart))
+
+  return new Map(rows.map((row) => [row.number, row.name]))
+}
+
+/** The month a query names, or the month of today. */
+function periodFrom(query: Record<string, unknown>, today: IsoDate): JournalPeriod {
+  const year = query['year']
+  const month = query['month']
+
+  if (year === undefined && month === undefined) {
+    return periodOf(today)
+  }
+
+  const period = { year: Number(year), month: Number(month) }
+
+  if (
+    !Number.isInteger(period.year) ||
+    !Number.isInteger(period.month) ||
+    period.month < 1 ||
+    period.month > 12 ||
+    period.year < 2000 ||
+    period.year > 9999
+  ) {
+    throw new BadRequestException('Ein Monat ist ein Jahr und eine Zahl von 1 bis 12.')
+  }
+
+  return period
+}
+
+function textOf(body: unknown, key: string, label: string): string {
+  const value = (body as Record<string, unknown> | null)?.[key]
+
+  if (typeof value !== 'string') {
+    throw new BadRequestException(`„${label}“ muss ein Text sein.`)
+  }
+
+  return value.trim()
+}
+
+/** The lines a request sends: account, side and amount in cents, nothing else. */
+function linesOf(body: unknown): JournalLine[] {
+  const value = (body as Record<string, unknown> | null)?.['lines']
+
+  if (!Array.isArray(value)) {
+    throw new BadRequestException('Eine Buchung hat Zeilen.')
+  }
+
+  return value.map((line: unknown) => {
+    const { account, side, amountCents } = (line ?? {}) as Record<string, unknown>
+
+    if (
+      typeof account !== 'string' ||
+      typeof side !== 'string' ||
+      typeof amountCents !== 'number'
+    ) {
+      throw new BadRequestException('Eine Zeile hat ein Konto, eine Seite und einen Betrag.')
+    }
+
+    if (!(journalSides as readonly string[]).includes(side)) {
+      throw new BadRequestException('Eine Zeile steht im Soll oder im Haben.')
+    }
+
+    return { account: account.trim(), side: side as JournalLine['side'], amountCents, taxKey: null }
+  })
+}
+
+/**
+ * The journal of the business (#321): the bookings of a month, an opening
+ * booking, the reversal of one, and closing a month.
+ *
+ * Under rights of their own, which only the owner holds (`journal.read`,
+ * `journal.write`). The bookings of documents come with #322; until then the
+ * journal books what a business starts with.
+ */
+@Controller('journal')
+export class JournalController {
+  constructor(private readonly database: Database) {}
+
+  /**
+   * A month of the journal: its bookings with their lines and the names of
+   * their accounts, whether it is closed, and which months of its year are.
+   */
+  private async view(tx: TenantTransaction, period: JournalPeriod) {
+    const chart = await chosenChart(tx)
+    const closed = await closedPeriodsOf(tx, period.year)
+    const closing = closed.find((row) => row.month === period.month) ?? null
+    const months = Array.from({ length: 12 }, (_, index) => ({
+      month: index + 1,
+      label: periodLabel({ year: period.year, month: index + 1 }),
+      closed: closed.some((row) => row.month === index + 1),
+    }))
+
+    if (chart === null) {
+      return {
+        chart: null,
+        period: { ...period, label: periodLabel(period) },
+        closed: closing !== null,
+        closedAt: closing?.lockedAt ?? null,
+        months,
+        entries: [],
+      }
+    }
+
+    const own = await ownAccountsOf(tx, chart)
+    const entries = await bookingsOf(tx, period)
+    const reversed = new Map(
+      entries
+        .filter((entry) => entry.reverses !== null)
+        .map((entry) => [entry.reverses, entry.number] as const),
+    )
+    const nameOf = (account: string, day: IsoDate) =>
+      shippedAccountOn(chart, account, day)?.name ?? own.get(account) ?? null
+
+    return {
+      chart,
+      period: { ...period, label: periodLabel(period) },
+      closed: closing !== null,
+      closedAt: closing?.lockedAt ?? null,
+      months,
+      entries: entries.map((entry) => ({
+        id: entry.id,
+        number: entry.number,
+        year: entry.year,
+        kind: entry.kind,
+        kindLabel: journalEntryKindLabels[entry.kind],
+        bookedOn: entry.bookedOn,
+        documentDate: entry.documentDate,
+        text: entry.text,
+        reverses: entry.reverses,
+        // Only within the month: a reversal in a later month names its booking itself.
+        reversedIn: reversed.get(entry.id) ?? null,
+        lines: entry.lines.map((line) => ({
+          ...line,
+          sideLabel: journalSideLabels[line.side],
+          name: nameOf(line.account, entry.bookedOn),
+        })),
+      })),
+    }
+  }
+
+  @Get()
+  @RequiresPermission('journal.read')
+  read(@CurrentIdentity() identity: RequestIdentity, @Query() query: Record<string, unknown>) {
+    const period = periodFrom(query, todayInGermany())
+
+    return this.database.forTenant(identity, (tx) => this.view(tx, period))
+  }
+
+  /**
+   * An opening booking: the balances a business starts its books with, bank
+   * and cash against the carryforward. Checked by `journalEntryProblem`, then
+   * by the database.
+   */
+  @Post('opening')
+  @RequiresPermission('journal.write')
+  async open(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
+    const bookedOn = textOf(body, 'bookedOn', 'Buchungsdatum')
+    const text = textOf(body, 'text', 'Text')
+    const lines = linesOf(body)
+
+    if (!isCalendarDay(bookedOn)) {
+      throw new BadRequestException('Das Buchungsdatum ist kein Tag des Kalenders.')
+    }
+
+    return this.database.forTenant(identity, async (tx) => {
+      const chart = await chosenChart(tx)
+
+      if (chart === null) {
+        throw new ConflictException(noChartSentence)
+      }
+
+      const draft = { kind: 'opening' as const, bookedOn, documentDate: bookedOn, text, lines }
+      const problem = journalEntryProblem(
+        chart,
+        draft,
+        new Set((await ownAccountsOf(tx, chart)).keys()),
+      )
+
+      if (problem !== null) {
+        throw new BadRequestException(problem)
+      }
+
+      await book(tx, { tenantId: identity.tenantId, chart, draft })
+
+      return this.view(tx, periodOf(bookedOn))
+    })
+  }
+
+  /**
+   * The reversal of an opening booking, on a day. A booking of a document is
+   * reversed with its document (#322), so that the two do not part.
+   */
+  @Post(':id/reversal')
+  @RequiresPermission('journal.write')
+  async reverseOpening(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const bookedOn = textOf(body, 'bookedOn', 'Buchungsdatum')
+
+    if (!isCalendarDay(bookedOn)) {
+      throw new BadRequestException('Das Buchungsdatum ist kein Tag des Kalenders.')
+    }
+
+    return this.database.forTenant(identity, async (tx) => {
+      const chart = await chosenChart(tx)
+      const original = await bookingOf(tx, id as JournalEntryId)
+
+      if (chart === null || original === null) {
+        throw new NotFoundException(goneSentence)
+      }
+
+      if (original.kind !== 'opening') {
+        throw new ConflictException(
+          'Storniert wird hier eine Eröffnungsbuchung. Eine Buchung aus einem Beleg wird mit ihrem Beleg storniert.',
+        )
+      }
+
+      if (original.reversedBy !== null) {
+        throw new ConflictException('Diese Buchung ist schon storniert.')
+      }
+
+      if (bookedOn < original.bookedOn) {
+        throw new BadRequestException('Ein Storno steht nicht vor der Buchung, die es aufhebt.')
+      }
+
+      try {
+        await reverse(tx, identity.tenantId, original as JournalEntry, chart, bookedOn)
+      } catch (error) {
+        if (isUniqueViolation(error, 'journal_entries_reversal')) {
+          throw new ConflictException('Diese Buchung ist schon storniert.')
+        }
+
+        throw error
+      }
+
+      return this.view(tx, periodOf(bookedOn))
+    })
+  }
+
+  /** Closes a month that is over. It does not open again. */
+  @Post('periods')
+  @RequiresPermission('journal.write')
+  async close(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
+    const { year, month } = (body ?? {}) as Record<string, unknown>
+    const period = { year: Number(year), month: Number(month) }
+    const problem = periodLockProblem(period, todayInGermany())
+
+    if (problem !== null) {
+      throw new BadRequestException(problem)
+    }
+
+    return this.database.forTenant(identity, async (tx) => {
+      try {
+        await closePeriod(tx, identity.tenantId, period)
+      } catch (error) {
+        if (isUniqueViolation(error, 'journal_periods_month')) {
+          throw new ConflictException(`${periodLabel(period)} ist schon festgeschrieben.`)
+        }
+
+        throw error
+      }
+
+      return this.view(tx, period)
+    })
+  }
+}

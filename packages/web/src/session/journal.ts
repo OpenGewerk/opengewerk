@@ -1,0 +1,81 @@
+import type { Chart, JournalEntryKind, JournalSide } from '@opengewerk/domain'
+import { request } from '@opengewerk/platform-web/sync'
+
+/** A line of a booking as the journal shows it, with the name of its account. */
+export interface JournalLineView {
+  readonly account: string
+  readonly side: JournalSide
+  readonly sideLabel: string
+  readonly amountCents: number
+  readonly taxKey: string | null
+  /** The name of the account in the chart, or of the business's own; null where neither knows it. */
+  readonly name: string | null
+}
+
+export interface JournalEntryView {
+  readonly id: string
+  readonly number: number
+  readonly year: number
+  readonly kind: JournalEntryKind
+  readonly kindLabel: string
+  readonly bookedOn: string
+  readonly documentDate: string
+  readonly text: string
+  /** The booking a reversal cancels. */
+  readonly reverses: string | null
+  /** The number of the reversal that cancels this booking, where it stands in the same month. */
+  readonly reversedIn: number | null
+  readonly lines: readonly JournalLineView[]
+}
+
+/** A month of the journal of the business (#321). */
+export interface JournalView {
+  readonly chart: Chart | null
+  readonly period: { readonly year: number; readonly month: number; readonly label: string }
+  readonly closed: boolean
+  readonly closedAt: string | null
+  readonly months: readonly {
+    readonly month: number
+    readonly label: string
+    readonly closed: boolean
+  }[]
+  readonly entries: readonly JournalEntryView[]
+}
+
+/** A line as the form sends it. */
+export interface JournalLineDraft {
+  readonly account: string
+  readonly side: JournalSide
+  readonly amountCents: number
+}
+
+const path = '/journal'
+
+export function journalMonth(year: number, month: number): Promise<JournalView> {
+  return request<JournalView>(`${path}?year=${String(year)}&month=${String(month)}`)
+}
+
+/** An opening booking; answers with the month it went into. */
+export function bookOpening(draft: {
+  readonly bookedOn: string
+  readonly text: string
+  readonly lines: readonly JournalLineDraft[]
+}): Promise<JournalView> {
+  return request<JournalView>(`${path}/opening`, { method: 'POST', body: JSON.stringify(draft) })
+}
+
+/** The reversal of an opening booking on a day; answers with the month it went into. */
+export function reverseBooking(id: string, bookedOn: string): Promise<JournalView> {
+  return request<JournalView>(`${path}/${encodeURIComponent(id)}/reversal`, {
+    method: 'POST',
+    body: JSON.stringify({ bookedOn }),
+  })
+}
+
+/** Closes a month that is over. */
+export function closeMonth(year: number, month: number): Promise<JournalView> {
+  return request<JournalView>(`${path}/periods`, {
+    method: 'POST',
+    body: JSON.stringify({ year, month }),
+  })
+}
