@@ -6,7 +6,37 @@ import {
 } from '@nestjs/common'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { databaseErrors, isUniqueViolation } from './database-errors.js'
+import { databaseErrors, holdsNul, isUniqueViolation } from './database-errors.js'
+
+describe('a NUL in what a client sent (opengewerk#1143)', () => {
+  it('is found in a text, in a key and deep down in lists and objects', () => {
+    let deep: unknown = 'unten\u0000'
+
+    for (let level = 0; level < 10_000; level += 1) {
+      deep = level % 2 === 0 ? [deep] : { level: deep }
+    }
+
+    expect(holdsNul('a\u0000b')).toBe(true)
+    expect(holdsNul({ ['na\u0000me']: 'Werkzeug' })).toBe(true)
+    expect(holdsNul({ token: 'abc', list: ['x', { inner: 'y\u0000' }] })).toBe(true)
+    expect(holdsNul(deep)).toBe(true)
+  })
+
+  it('is not found where there is none', () => {
+    for (const value of [
+      undefined,
+      null,
+      0,
+      true,
+      '',
+      'Zählerstand',
+      { a: ['b', { c: 'd' }] },
+      [],
+    ]) {
+      expect(holdsNul(value), JSON.stringify(value)).toBe(false)
+    }
+  })
+})
 
 /** An error the way the driver raises it, wrapped the way Drizzle wraps it. */
 function fromTheDatabase(fields: Record<string, unknown>): Error {

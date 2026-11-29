@@ -25,6 +25,40 @@ const badRequestCodes = new Set([
   '22P05', // untranslatable_character, from a value of JSON
 ])
 
+/** What a caller reads when what it sent does not fit the model. */
+export const notFittingTheModel = 'Die Angaben passen nicht zum Datenmodell.'
+
+/**
+ * Whether a value a client sent holds a NUL anywhere, in a text or a key, at
+ * any depth. For the routes that hand what they get to the database past the
+ * filter (`DatabaseExceptionFilter`), which is the authentication of
+ * better-auth: PostgreSQL holds a NUL in no text and would answer 500 there
+ * (opengewerk#1143).
+ */
+export function holdsNul(value: unknown): boolean {
+  const waiting: unknown[] = [value]
+
+  while (waiting.length > 0) {
+    const next = waiting.pop()
+
+    if (typeof next === 'string') {
+      if (next.includes('\u0000')) {
+        return true
+      }
+    } else if (next !== null && typeof next === 'object') {
+      for (const [key, item] of Object.entries(next)) {
+        if (key.includes('\u0000')) {
+          return true
+        }
+
+        waiting.push(item)
+      }
+    }
+  }
+
+  return false
+}
+
 /** insufficient_privilege. What a row level security policy answers with. */
 const rowLevelSecurity = '42501'
 
@@ -178,7 +212,7 @@ export function databaseErrors(conflicts: Readonly<Record<string, string>> = {})
     }
 
     if (code && badRequestCodes.has(code)) {
-      return new BadRequestException('Die Angaben passen nicht zum Datenmodell.')
+      return new BadRequestException(notFittingTheModel)
     }
 
     return new InternalServerErrorException()

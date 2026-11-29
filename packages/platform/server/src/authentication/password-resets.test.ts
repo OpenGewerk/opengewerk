@@ -122,6 +122,30 @@ afterAll(async () => {
   foundation.remove()
 })
 
+describe('a NUL in what a client sends to better-auth (opengewerk#1143)', () => {
+  it('is refused as a mistake of the client before the database sees it', async () => {
+    // Without a NUL, better-auth looks the token up and does not find it.
+    const unknown = await http()
+      .post(`${authenticationPath}/reset-password`)
+      .set('origin', origin)
+      .send({ token: 'abcdef', newPassword: second })
+      .expect(400)
+
+    expect(unknown.body).toMatchObject({ code: 'INVALID_TOKEN' })
+
+    const inBody = await http()
+      .post(`${authenticationPath}/reset-password`)
+      .set('origin', origin)
+      .send({ token: 'abc\u0000def', newPassword: second })
+      .expect(400)
+
+    expect(inBody.body).toMatchObject({
+      code: 'NUL_IN_TEXT',
+      message: 'Die Angaben passen nicht zum Datenmodell.',
+    })
+  })
+})
+
 describe('a new password in the log of every tenant', () => {
   it('stands there once it came through the link, whose and when, and never with the token', async () => {
     const pia = await person('pia@nord.example.de')

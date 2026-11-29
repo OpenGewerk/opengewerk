@@ -8,6 +8,7 @@ import { twoFactor } from 'better-auth/plugins'
 import { and, eq, exists, ne, or, sql } from 'drizzle-orm'
 
 import { clientAddressHeader } from '../api/client-address.js'
+import { holdsNul, notFittingTheModel } from '../api/database-errors.js'
 import type { ServerApplication } from '../configuration.js'
 import type { Database } from '../database/database.js'
 import {
@@ -758,6 +759,14 @@ export function createAuthentication({
        * (`sign-in-codes.ts`).
        */
       before: createAuthMiddleware(async (ctx) => {
+        // A NUL in what a client sends, refused before better-auth hands it
+        // to the database. PostgreSQL holds a NUL in no text, and its refusal
+        // would come back as a 500, since these routes do not pass the filter
+        // of the others (opengewerk#1143).
+        if (holdsNul(ctx.body) || holdsNul(ctx.query) || holdsNul(ctx.params)) {
+          throw new APIError('BAD_REQUEST', { code: 'NUL_IN_TEXT', message: notFittingTheModel })
+        }
+
         // A session whose credentials were taken back since it was signed in
         // is over at every route of better-auth as well (`credentials.ts`):
         // whoever holds it changes no password and registers no passkey with
