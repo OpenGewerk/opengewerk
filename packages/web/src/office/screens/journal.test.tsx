@@ -213,13 +213,21 @@ describe('the journal', () => {
 
   it('sends an opening booking with its lines in cents, and shows the month it went into', async () => {
     signedInAs()
-    serverSays('POST', '/journal/opening', monthView(thisMonth))
+
+    // Into last month, while the screen shows this one.
+    const firstOfLastMonth = `${String(lastMonth.year)}-${String(lastMonth.month).padStart(2, '0')}-01`
+
+    serverSays('POST', '/journal/opening', monthView(lastMonth))
     mount()
 
+    await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` })
     await userEvent.click(await screen.findByRole('button', { name: 'Eröffnungsbuchung' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'Eröffnungsbuchung' })
+    const day = within(dialog).getByLabelText(/^Buchungsdatum/)
 
+    await userEvent.clear(day)
+    await userEvent.type(day, firstOfLastMonth)
     await userEvent.type(within(dialog).getByLabelText(/^Text/), 'Saldovortrag Bank')
 
     const [first, second] = within(dialog).getAllByRole('group', { name: /Zeile/ })
@@ -235,11 +243,14 @@ describe('the journal', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: 'Eröffnungsbuchung' })).toBeNull()
     })
+    expect(
+      await screen.findByRole('table', { name: `Buchungen im ${labelOf(lastMonth)}` }),
+    ).toBeTruthy()
     expect(calls.find((call) => call.method === 'POST')).toEqual({
       path: '/journal/opening',
       method: 'POST',
       body: {
-        bookedOn: now,
+        bookedOn: firstOfLastMonth,
         text: 'Saldovortrag Bank',
         lines: [
           { account: '1200', side: 'debit', amountCents: 1_250_000 },

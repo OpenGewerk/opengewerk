@@ -94,9 +94,15 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await app.close()
-  await database.close()
-  await admin.end()
+  try {
+    await app.close()
+  } finally {
+    try {
+      await database.close()
+    } finally {
+      await admin.end()
+    }
+  }
 })
 
 describe('the journal', () => {
