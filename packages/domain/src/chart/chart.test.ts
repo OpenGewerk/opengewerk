@@ -206,6 +206,9 @@ describe('the ranges of a chart', () => {
       let next = 0
 
       for (const range of ranges) {
+        // Compared as text: "599" would sort after "0600" and take numbers of another range.
+        expect(range.from, `${chart} ${range.from}`).toMatch(/^[0-9]{4}$/)
+        expect(range.to, `${chart} ${range.to}`).toMatch(/^[0-9]{4}$/)
         expect(Number(range.from), `${chart} ${range.from}`).toBe(next)
         expect(Number(range.to)).toBeGreaterThanOrEqual(Number(range.from))
         next = Number(range.to) + 1
@@ -535,5 +538,13 @@ describe('an own account', () => {
     expect(ownAccountProblem('skr03', '4986', '   ')).toMatch(/Bezeichnung/)
     expect(ownAccountProblem('skr03', '4986', 'x'.repeat(61))).toMatch(/höchstens 60/)
     expect(ownAccountProblem('skr03', '4986', 'x'.repeat(60))).toBeNull()
+  })
+
+  it('counts a name in characters, as the database does, and takes no control character', () => {
+    // 60 characters outside the basic plane are 120 units of UTF-16.
+    expect(ownAccountProblem('skr03', '4986', '🔧'.repeat(60))).toBeNull()
+    expect(ownAccountProblem('skr03', '4986', '🔧'.repeat(61))).toMatch(/höchstens 60/)
+    expect(ownAccountProblem('skr03', '4986', 'Werk\u0000zeug')).toMatch(/Steuerzeichen/)
+    expect(ownAccountProblem('skr03', '4986', 'Werk\tzeug')).toMatch(/Steuerzeichen/)
   })
 })

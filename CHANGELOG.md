@@ -22,7 +22,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   seit 2024 in den Daten. Die Automatik einer Nummer, unter der OpenGewerk kein Konto mitliefert, stammt aus der Ausgabe 2026 und gilt
   ab 2026; für einen früheren Tag gibt der Kontenrahmen für eine solche Nummer keine Antwort, weil sie damals eine andere
   Automatik gehabt haben kann (etwa 8196 bzw. 4186, bis 2025 ein Erlöskonto, seit 2026 reserviert). Eigene Konten legt der Inhaber unter einer freien Nummer aus vier
-  Ziffern an, und solange es welche gibt, bleibt der Kontenrahmen; das hält auch die Datenbank fest. Nicht nehmen kann ein eigenes Konto
+  Ziffern an, mit einer Bezeichnung bis 60 Zeichen ohne Steuerzeichen, und solange es welche gibt, bleibt der Kontenrahmen; das hält
+  auch die Datenbank fest, und treffen ein Wechsel und ein neues eigenes Konto gleichzeitig aufeinander, sagt die Antwort auf das
+  spätere, was geschehen ist. Nicht nehmen kann ein eigenes Konto
   eine Nummer, deren Automatik OpenGewerk noch nicht einordnet. Das sind die Konten, bei denen DATEV für einen Erwerb, eine Leistung
   nach § 13b oder ein Skonto keinen Steuersatz nennt (etwa die Sammelkonten für Skonti und der Erwerb des ersten Abnehmers im
   Dreiecksgeschäft, 3552 bzw. 5552), und die Konten für ein Umsatzsteuerlager. Eine Migration legt dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die

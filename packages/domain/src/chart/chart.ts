@@ -680,7 +680,16 @@ export function ownAccountProblem(chart: Chart, number: string, name: string): s
     return 'Ein Konto braucht eine Bezeichnung.'
   }
 
-  if (trimmed.length > ownAccountNameLength) {
+  // A control character has no place in a name a list shows, and the
+  // database cannot keep a NUL in text at all.
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return 'Eine Bezeichnung enthält keine Steuerzeichen.'
+  }
+
+  // Counted in characters, as the database counts them, not in the units of
+  // UTF-16 that `length` counts.
+  if ([...trimmed].length > ownAccountNameLength) {
     return `Eine Bezeichnung hat höchstens ${String(ownAccountNameLength)} Zeichen.`
   }
 

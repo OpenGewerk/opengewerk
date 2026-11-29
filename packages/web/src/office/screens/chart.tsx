@@ -116,28 +116,33 @@ export function ChartScreen() {
 }
 
 /** What the screen says when a change went through and reading the chart again did not. */
-const notReadAgain = 'Gespeichert, aber die Seite ließ sich nicht neu laden.'
+const notReadAgain =
+  'Gespeichert, aber die Seite ließ sich nicht neu laden; was hier steht, kann veraltet sein.'
 
 /**
  * Reads the chart again after a change the server took, rather than taking
  * the answer to it: another change may have answered later and been newer.
  * When the reading fails, the screen shows the answer instead, so that it
  * does not keep a choice, an account or a name the server no longer holds;
- * unless another reading went through after the answer came, which is newer.
- * A reading that ended while the change was on its way is older than the
- * answer and does not count. Changes go one at a time (`Writing`), so no
- * other answer can land in between. Says whether the reading went through.
+ * unless a reading went through since the change was sent (`sentAt`, from
+ * `readings`). Without a revision from the server, nothing tells whether that
+ * reading or the answer is newer, and another tab may have changed the chart
+ * in between; so the answer never replaces it, and the screen says that what
+ * it shows may be old. Changes on this screen go one at a time (`Writing`).
+ * Says whether the reading went through.
  */
-async function readAgain(queries: QueryClient, answer: ChartView): Promise<boolean> {
-  const answeredAt = readings(queries)
-
+async function readAgain(
+  queries: QueryClient,
+  answer: ChartView,
+  sentAt: number,
+): Promise<boolean> {
   await queries.invalidateQueries({ queryKey: ['chart'] })
 
   if (queries.getQueryState(['chart'])?.status === 'success') {
     return true
   }
 
-  if (readings(queries) === answeredAt) {
+  if (readings(queries) === sentAt) {
     queries.setQueryData(['chart'], answer)
   }
 
@@ -170,20 +175,26 @@ function ChoicePanel({
   const [saved, setSaved] = useState(false)
 
   const save = useMutation({
-    mutationFn: (chart: Chart) => chooseChart(chart),
+    mutationFn: async (chart: Chart) => {
+      const sentAt = readings(queries)
+
+      return { answer: await chooseChart(chart), sentAt }
+    },
     onMutate: () => {
       onWriting(true)
     },
     onSettled: () => {
       onWriting(false)
     },
-    onSuccess: async (answer) => {
+    onSuccess: async ({ answer, sentAt }) => {
       setTrouble(null)
 
-      if (await readAgain(queries, answer)) {
+      if (await readAgain(queries, answer, sentAt)) {
         setSaved(true)
       } else {
-        setTrouble('Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden.')
+        setTrouble(
+          'Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden; was hier steht, kann veraltet sein.',
+        )
       }
 
       setDraft(null)
@@ -315,9 +326,10 @@ function OwnPanel({
     setBusy(true)
 
     try {
+      const sentAt = readings(queries)
       const answer = await action()
 
-      setTrouble((await readAgain(queries, answer)) ? null : notReadAgain)
+      setTrouble((await readAgain(queries, answer, sentAt)) ? null : notReadAgain)
 
       return true
     } catch (error) {
@@ -355,7 +367,6 @@ function OwnPanel({
           <Field
             label={`Neue Bezeichnung für ${account.number}`}
             value={name}
-            maxLength={60}
             disabled={busy}
             onChange={(event) => {
               setName(event.target.value)
@@ -501,9 +512,10 @@ function NewOwnPanel({ writing: busy, onWriting: setBusy }: Writing) {
     setBusy(true)
 
     try {
+      const sentAt = readings(queries)
       const answer = await createOwnAccount(number.trim(), name)
 
-      setTrouble((await readAgain(queries, answer)) ? null : notReadAgain)
+      setTrouble((await readAgain(queries, answer, sentAt)) ? null : notReadAgain)
       setNumber('')
       setName('')
     } catch (error) {
@@ -539,7 +551,6 @@ function NewOwnPanel({ writing: busy, onWriting: setBusy }: Writing) {
           <Field
             label="Bezeichnung"
             name="ownAccountName"
-            maxLength={60}
             value={name}
             disabled={busy}
             hint="Höchstens 60 Zeichen."

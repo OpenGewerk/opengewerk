@@ -245,3 +245,85 @@ describe('an own account', () => {
     expect((await view()).chart).toBe('skr04')
   })
 })
+
+/** Until another connection waits for a lock this test holds. */
+async function untilWaiting(): Promise<void> {
+  for (let attempt = 0; attempt < 250; attempt += 1) {
+    const { rows } = await admin.query<{ waiting: string }>(
+      'select count(*) as waiting from pg_locks where not granted',
+    )
+
+    if (Number(rows[0]?.waiting) > 0) {
+      return
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+
+  throw new Error('The route never waited for the lock this test holds.')
+}
+
+describe('a change of the chart and a new own account at the same time', () => {
+  // Each reads the state before the other is written; the key between the two
+  // tables refuses the later one, and the route says why instead of a 400.
+  it('answers the new own account with a conflict when the chart changes under it', async () => {
+    // North books in SKR04 without own accounts, from the tests before.
+    const holder = await admin.connect()
+
+    try {
+      await holder.query('begin')
+      await holder.query(`update chart_choices set chart = 'skr03' where tenant_id = $1`, [
+        north.id,
+      ])
+
+      const answered = http()
+        .post('/settings/chart/accounts')
+        .set('x-test-identity', owner)
+        .send({ number: '4986', name: 'Arbeitskleidung' })
+        .then((answer) => answer)
+
+      await untilWaiting()
+      await holder.query('commit')
+
+      const answer = await answered
+
+      expect(answer.status).toBe(409)
+      expect(answer.body.message).toMatch(/Kontenrahmen hat sich gerade geändert/)
+    } finally {
+      holder.release()
+    }
+
+    expect(await view()).toMatchObject({ chart: 'skr03', own: [] })
+  })
+
+  it('answers the change of the chart with a conflict when an own account comes at the same time', async () => {
+    const holder = await admin.connect()
+
+    try {
+      await holder.query('begin')
+      await holder.query(
+        `insert into own_accounts (id, tenant_id, chart, number, name) values ($1, $2, 'skr03', '4987', 'Werkzeug')`,
+        [newId<'own-account'>(), north.id],
+      )
+
+      const answered = http()
+        .put('/settings/chart')
+        .set('x-test-identity', owner)
+        .send({ chart: 'skr04' })
+        .then((answer) => answer)
+
+      await untilWaiting()
+      await holder.query('commit')
+
+      const answer = await answered
+
+      expect(answer.status).toBe(409)
+      expect(answer.body.message).toMatch(/Gerade ist ein eigenes Konto entstanden/)
+    } finally {
+      holder.release()
+    }
+
+    expect(await view()).toMatchObject({ chart: 'skr03', own: [{ number: '4987' }] })
+    await admin.query(`delete from own_accounts where tenant_id = $1`, [north.id])
+  })
+})

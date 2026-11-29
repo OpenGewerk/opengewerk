@@ -72,6 +72,21 @@ async function chosenChart(tx: TenantTransaction): Promise<Chart | null> {
 }
 
 /**
+ * Whether the database refused a write because the chart and the own
+ * accounts no longer fit: a change of the chart and a new own account met,
+ * each having read the state before the other. The route's own checks cannot
+ * see that, only the key between the two tables. Drizzle keeps the driver's
+ * error as the cause.
+ */
+function chartMovedUnder(error: unknown): boolean {
+  return [error, (error as { cause?: unknown } | undefined)?.cause].some((candidate) => {
+    const found = candidate as { code?: unknown; constraint?: unknown } | undefined
+
+    return found?.code === '23503' && found.constraint === 'own_accounts_in_chart_of_tenant'
+  })
+}
+
+/**
  * The chart of accounts of the business and its own accounts (#320).
  *
  * Under the settings rights, like the taxes: the office reads which chart the
@@ -153,14 +168,23 @@ export class ChartController {
         )
       }
 
-      await tx
-        .insert(chartChoices)
-        .values({ tenantId: identity.tenantId, chart })
-        .onConflictDoUpdate({
-          target: chartChoices.tenantId,
-          set: { chart, updatedAt: new Date() },
-          setWhere: ne(chartChoices.chart, chart),
-        })
+      try {
+        await tx
+          .insert(chartChoices)
+          .values({ tenantId: identity.tenantId, chart })
+          .onConflictDoUpdate({
+            target: chartChoices.tenantId,
+            set: { chart, updatedAt: new Date() },
+            setWhere: ne(chartChoices.chart, chart),
+          })
+      } catch (error) {
+        throw chartMovedUnder(error)
+          ? new ConflictException(
+              'Gerade ist ein eigenes Konto entstanden. Solange es eigene Konten gibt, bleibt der ' +
+                'Kontenrahmen; zum Wechseln sind sie zuerst zu entfernen.',
+            )
+          : error
+      }
 
       return this.view(tx)
     })
@@ -190,8 +214,14 @@ export class ChartController {
       try {
         await tx.insert(ownAccounts).values({ tenantId: identity.tenantId, chart, number, name })
       } catch (error) {
-        throw isUniqueViolation(error, 'own_accounts_number')
-          ? new ConflictException(`Das Konto ${number} gibt es schon.`)
+        if (isUniqueViolation(error, 'own_accounts_number')) {
+          throw new ConflictException(`Das Konto ${number} gibt es schon.`)
+        }
+
+        throw chartMovedUnder(error)
+          ? new ConflictException(
+              'Der Kontenrahmen hat sich gerade geändert. Nach dem Neuladen der Seite lässt sich das Konto noch einmal anlegen.',
+            )
           : error
       }
 

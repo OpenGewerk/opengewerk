@@ -188,7 +188,9 @@ describe('a choice on its way', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
     expect(
-      await screen.findByText('Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden.'),
+      await screen.findByText(
+        'Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden; was hier steht, kann veraltet sein.',
+      ),
     ).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
     expect(screen.queryByText('Gespeichert.')).toBeNull()
@@ -370,7 +372,9 @@ describe('an own account', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Konto anlegen' }))
 
     expect(
-      await screen.findByText('Gespeichert, aber die Seite ließ sich nicht neu laden.'),
+      await screen.findByText(
+        'Gespeichert, aber die Seite ließ sich nicht neu laden; was hier steht, kann veraltet sein.',
+      ),
     ).toBeTruthy()
 
     const table = screen.getByRole('table', { name: 'Eigene Konten' })
