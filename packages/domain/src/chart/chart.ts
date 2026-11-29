@@ -410,6 +410,12 @@ export interface ChartData {
   readonly note: string
   readonly ranges: readonly AccountRange[]
   readonly automatic: readonly AutomaticRange[]
+  /** The numbers the edition keeps free (R), which no own account takes. */
+  readonly reserved: readonly {
+    readonly from: string
+    readonly to: string
+    readonly source: string
+  }[]
   readonly accounts: readonly ChartAccount[]
 }
 
@@ -632,6 +638,8 @@ function automaticStart(chart: Chart): IsoDate {
  * account with an automatic takes none: it books the tax by itself, and
  * DATEV refuses a second statement of it on the booking. So a key is only
  * for an account without one, such as 8200 "Erlöse" kept as an own account.
+ * The keys are those of output tax, so only a revenue account takes one; on
+ * a carryforward in class 9 DATEV computes no tax at all.
  */
 export function taxKeyOf(
   chart: Chart,
@@ -639,7 +647,11 @@ export function taxKeyOf(
   group: TaxGroup,
   day: IsoDate,
 ): string | null {
-  return automaticOf(chart, number, day) === null ? taxKeys[group] : null
+  if (automaticOf(chart, number, day) !== null || rangeOf(chart, number).kind !== 'revenue') {
+    return null
+  }
+
+  return taxKeys[group]
 }
 
 /** The automatic range a number lies in, from the edition the data is read from. */
@@ -674,6 +686,12 @@ export function ownAccountProblem(chart: Chart, number: string, name: string): s
     return `Das Konto ${number} rechnet im ${chartLabels[chart]} seine Steuer selbst, und diese Automatik kann OpenGewerk noch nicht in die Voranmeldung einordnen.`
   }
 
+  // DATEV keeps these free (R) until it gives them a function; an own account
+  // there could meet one of DATEV's later.
+  if (shipped[chart].reserved.some((range) => range.from <= number && number <= range.to)) {
+    return `Die Nummer ${number} hält DATEV im ${chartLabels[chart]} frei, bis sie eine Funktion bekommt.`
+  }
+
   const trimmed = name.trim()
 
   if (trimmed === '') {
@@ -682,8 +700,7 @@ export function ownAccountProblem(chart: Chart, number: string, name: string): s
 
   // A control character has no place in a name a list shows, and the
   // database cannot keep a NUL in text at all.
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+  if (/\p{Cc}/u.test(trimmed)) {
     return 'Eine Bezeichnung enthält keine Steuerzeichen.'
   }
 

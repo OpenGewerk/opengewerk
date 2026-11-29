@@ -121,37 +121,20 @@ const notReadAgain =
 
 /**
  * Reads the chart again after a change the server took, rather than taking
- * the answer to it: another change may have answered later and been newer.
- * When the reading fails, the screen shows the answer instead, so that it
- * does not keep a choice, an account or a name the server no longer holds;
- * unless a reading went through since the change was sent (`sentAt`, from
- * `readings`). Without a revision from the server, nothing tells whether that
- * reading or the answer is newer, and another tab may have changed the chart
- * in between; so the answer never replaces it, and the screen says that what
- * it shows may be old. Changes on this screen go one at a time (`Writing`).
- * Says whether the reading went through.
+ * the answer to it: another change, here or in another tab, may have answered
+ * later and been newer, and nothing from the server says which is. When the
+ * reading fails, the screen keeps what it shows and says that it may be old,
+ * rather than guessing; the chart stays marked as stale and is read again the
+ * next time it is shown. Changes on this screen go one at a time (`Writing`).
+ * Says whether the reading did not fail: when nothing shows the chart, there
+ * is no reading, and nothing failed either.
  */
-async function readAgain(
-  queries: QueryClient,
-  answer: ChartView,
-  sentAt: number,
-): Promise<boolean> {
+async function readAgain(queries: QueryClient): Promise<boolean> {
+  const failures = queries.getQueryState(['chart'])?.errorUpdateCount ?? 0
+
   await queries.invalidateQueries({ queryKey: ['chart'] })
 
-  if (queries.getQueryState(['chart'])?.status === 'success') {
-    return true
-  }
-
-  if (readings(queries) === sentAt) {
-    queries.setQueryData(['chart'], answer)
-  }
-
-  return false
-}
-
-/** How often the chart on the screen has changed, to tell which answer is newer. */
-function readings(queries: QueryClient): number {
-  return queries.getQueryState(['chart'])?.dataUpdateCount ?? 0
+  return (queries.getQueryState(['chart'])?.errorUpdateCount ?? 0) === failures
 }
 
 /** The lock of the screen: whether a change is on its way, and how a panel says so. */
@@ -175,29 +158,26 @@ function ChoicePanel({
   const [saved, setSaved] = useState(false)
 
   const save = useMutation({
-    mutationFn: async (chart: Chart) => {
-      const sentAt = readings(queries)
-
-      return { answer: await chooseChart(chart), sentAt }
-    },
+    mutationFn: (chart: Chart) => chooseChart(chart),
     onMutate: () => {
       onWriting(true)
     },
     onSettled: () => {
       onWriting(false)
     },
-    onSuccess: async ({ answer, sentAt }) => {
+    onSuccess: async () => {
       setTrouble(null)
 
-      if (await readAgain(queries, answer, sentAt)) {
+      if (await readAgain(queries)) {
         setSaved(true)
+        setDraft(null)
       } else {
+        // The choice stays where it was made: the server took it, and the
+        // chart read before may be older.
         setTrouble(
           'Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden; was hier steht, kann veraltet sein.',
         )
       }
-
-      setDraft(null)
     },
     onError: (error) => {
       setSaved(false)
@@ -326,10 +306,9 @@ function OwnPanel({
     setBusy(true)
 
     try {
-      const sentAt = readings(queries)
-      const answer = await action()
+      await action()
 
-      setTrouble((await readAgain(queries, answer, sentAt)) ? null : notReadAgain)
+      setTrouble((await readAgain(queries)) ? null : notReadAgain)
 
       return true
     } catch (error) {
@@ -512,10 +491,9 @@ function NewOwnPanel({ writing: busy, onWriting: setBusy }: Writing) {
     setBusy(true)
 
     try {
-      const sentAt = readings(queries)
-      const answer = await createOwnAccount(number.trim(), name)
+      await createOwnAccount(number.trim(), name)
 
-      setTrouble((await readAgain(queries, answer, sentAt)) ? null : notReadAgain)
+      setTrouble((await readAgain(queries)) ? null : notReadAgain)
       setNumber('')
       setName('')
     } catch (error) {

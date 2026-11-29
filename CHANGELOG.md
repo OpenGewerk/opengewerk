@@ -27,7 +27,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   spätere, was geschehen ist. Nicht nehmen kann ein eigenes Konto
   eine Nummer, deren Automatik OpenGewerk noch nicht einordnet. Das sind die Konten, bei denen DATEV für einen Erwerb, eine Leistung
   nach § 13b oder ein Skonto keinen Steuersatz nennt (etwa die Sammelkonten für Skonti und der Erwerb des ersten Abnehmers im
-  Dreiecksgeschäft, 3552 bzw. 5552), und die Konten für ein Umsatzsteuerlager. Eine Migration legt dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die
+  Dreiecksgeschäft, 3552 bzw. 5552), die Konten für ein Umsatzsteuerlager und die Nummern, die DATEV freihält (R). Scheitert nach
+  einer Änderung das Neulesen der Seite, bleibt sie, wie sie ist, und sagt, dass das Gezeigte veraltet sein kann. Eine Migration legt
+  dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die
   Buchhaltung der Phase 3 bucht auf diese Konten, und ihre Auswertungen lesen aus ihnen. Die ganze Kontenliste liefert OpenGewerk nicht mit, weil DATEV sie auch auszugsweise nicht
   nachgedruckt haben will. Die Zuordnung zu EÜR und BWA wartet noch auf ihre fachliche Abnahme (#31).
 - Nach jedem Release prüft ein Job im Workflow „Release“ ein echtes Update von der Fassung davor über den Dienst für

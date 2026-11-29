@@ -164,23 +164,10 @@ describe('a choice on its way', () => {
     land?.()
   })
 
-  it('shows what the server took and says so when the chart cannot be read again', async () => {
+  it('keeps the choice and says the screen may be old when the chart cannot be read again', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/chart', { ...kept, own: [] })
-    serverSays('PUT', '/settings/chart', {
-      chart: 'skr04',
-      accounts: [
-        {
-          number: '4400',
-          name: 'Erlöse 19 % USt',
-          kind: 'Ertrag',
-          euer: 'Umsatzsteuerpflichtige Betriebseinnahmen',
-          vat: 'Umsätze zum allgemeinen Steuersatz',
-          bwa: 'Umsatzerlöse',
-        },
-      ],
-      own: [],
-    })
+    serverSays('PUT', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
     mount()
 
     await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
@@ -192,29 +179,10 @@ describe('a choice on its way', () => {
         'Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden; was hier steht, kann veraltet sein.',
       ),
     ).toBeTruthy()
+    // Nothing tells whether the answer or the chart read before is newer, so the screen does not
+    // claim either: the choice stays where it was made, and "Gespeichert." does not appear.
     expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
     expect(screen.queryByText('Gespeichert.')).toBeNull()
-    // The server holds SKR04 now: that stands as chosen with its accounts, and going back to SKR03
-    // is a change to send.
-    expect(screen.getByText('Gewählt: SKR04.')).toBeTruthy()
-
-    const table = screen.getByRole('table', { name: 'Konten, die OpenGewerk bebucht' })
-
-    expect(within(table).getByRole('row', { name: /4400/ })).toBeTruthy()
-    expect(within(table).queryByRole('row', { name: /8400/ })).toBeNull()
-
-    // A button that keeps the focus is locked with aria-disabled, one without it with disabled.
-    const locked = () => {
-      const button = screen.getByRole('button', { name: 'Speichern' })
-
-      return button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true'
-    }
-
-    expect(locked()).toBe(true)
-
-    await userEvent.click(screen.getByRole('radio', { name: 'SKR03' }))
-
-    expect(locked()).toBe(false)
   })
 })
 
@@ -347,7 +315,7 @@ describe('an own account', () => {
     })
   })
 
-  it('stands in the list when it was kept but the chart cannot be read again', async () => {
+  it('is kept, and the screen says it may be old, when the chart cannot be read again', async () => {
     signedInAs('owner')
     serverSays('POST', '/settings/chart/accounts', {
       ...kept,
@@ -376,10 +344,9 @@ describe('an own account', () => {
         'Gespeichert, aber die Seite ließ sich nicht neu laden; was hier steht, kann veraltet sein.',
       ),
     ).toBeTruthy()
-
-    const table = screen.getByRole('table', { name: 'Eigene Konten' })
-
-    expect(within(table).getByRole('row', { name: /4987/ })).toBeTruthy()
+    expect(calls.find((call) => call.method === 'POST')).toMatchObject({
+      body: { number: '4987', name: 'Werkzeug' },
+    })
   })
 
   it('locks every other change on the screen while one is on its way', async () => {

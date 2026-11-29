@@ -74,6 +74,9 @@ describe('the tax groups', () => {
     expect(taxKeyOf('skr03', '8401', 'standard_rate', day)).toBeNull()
     expect(taxKeyOf('skr04', '4300', 'reduced_rate', day)).toBeNull()
     expect(taxKeyOf('skr03', '8200', 'tax_free', day)).toBeNull()
+    // Output tax only on revenue: a carryforward in class 9 computes none.
+    expect(taxKeyOf('skr03', '9001', 'standard_rate', day)).toBeNull()
+    expect(taxKeyOf('skr04', '9001', 'standard_rate', day)).toBeNull()
     expect(Object.values(taxKeys).filter((key) => key !== null)).toEqual(['3', '2'])
   })
 
@@ -546,5 +549,14 @@ describe('an own account', () => {
     expect(ownAccountProblem('skr03', '4986', '🔧'.repeat(61))).toMatch(/höchstens 60/)
     expect(ownAccountProblem('skr03', '4986', 'Werk\u0000zeug')).toMatch(/Steuerzeichen/)
     expect(ownAccountProblem('skr03', '4986', 'Werk\tzeug')).toMatch(/Steuerzeichen/)
+    expect(ownAccountProblem('skr03', '4986', 'Werk\u0085zeug')).toMatch(/Steuerzeichen/)
+  })
+
+  it('is refused under a number DATEV keeps free, and taken beside it', () => {
+    // Reserved since 2026 (R), and inner numbers of longer reserved ranges.
+    expect(ownAccountProblem('skr03', '8196', 'Automaten')).toMatch(/hält DATEV/)
+    expect(ownAccountProblem('skr04', '4186', 'Automaten')).toMatch(/hält DATEV/)
+    expect(ownAccountProblem('skr03', '8430', 'Erlöse')).toMatch(/hält DATEV/)
+    expect(ownAccountProblem('skr03', '8200', 'Erlöse Montage')).toBeNull()
   })
 })

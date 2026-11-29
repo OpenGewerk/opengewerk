@@ -290,7 +290,13 @@ describe('a change of the chart and a new own account at the same time', () => {
       expect(answer.status).toBe(409)
       expect(answer.body.message).toMatch(/Kontenrahmen hat sich gerade geändert/)
     } finally {
-      holder.release()
+      // A test that broke off before its commit takes back what it holds, so
+      // no lock outlives it and blocks the next.
+      try {
+        await holder.query('rollback')
+      } finally {
+        holder.release()
+      }
     }
 
     expect(await view()).toMatchObject({ chart: 'skr03', own: [] })
@@ -320,7 +326,13 @@ describe('a change of the chart and a new own account at the same time', () => {
       expect(answer.status).toBe(409)
       expect(answer.body.message).toMatch(/Gerade ist ein eigenes Konto entstanden/)
     } finally {
-      holder.release()
+      // A test that broke off before its commit takes back what it holds, so
+      // no lock outlives it and blocks the next.
+      try {
+        await holder.query('rollback')
+      } finally {
+        holder.release()
+      }
     }
 
     expect(await view()).toMatchObject({ chart: 'skr03', own: [{ number: '4987' }] })
