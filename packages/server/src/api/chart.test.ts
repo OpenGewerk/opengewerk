@@ -284,6 +284,7 @@ describe('a change of the chart and a new own account at the same time', () => {
   it('answers the new own account with a conflict when the chart changes under it', async () => {
     // North books in SKR04 without own accounts, from the tests before.
     const holder = await admin.connect()
+    let started: Promise<unknown> = Promise.resolve()
 
     try {
       await holder.query('begin')
@@ -296,6 +297,7 @@ describe('a change of the chart and a new own account at the same time', () => {
         .set('x-test-identity', owner)
         .send({ chart: 'skr04', number: '4986', name: 'Arbeitskleidung' })
         .then((answer) => answer)
+      started = answered
 
       await untilWaiting(holder)
       await holder.query('commit')
@@ -306,11 +308,13 @@ describe('a change of the chart and a new own account at the same time', () => {
       expect(answer.body.message).toMatch(/Kontenrahmen hat sich gerade geändert/)
     } finally {
       // A test that broke off before its commit takes back what it holds, so
-      // no lock outlives it and blocks the next.
+      // no lock outlives it, and waits for the request it started, so none of
+      // its writes lands in the next test.
       try {
         await holder.query('rollback')
       } finally {
         holder.release()
+        await started.catch(() => undefined)
       }
     }
 
@@ -319,6 +323,7 @@ describe('a change of the chart and a new own account at the same time', () => {
 
   it('answers the change of the chart with a conflict when an own account comes at the same time', async () => {
     const holder = await admin.connect()
+    let started: Promise<unknown> = Promise.resolve()
 
     try {
       await holder.query('begin')
@@ -332,6 +337,7 @@ describe('a change of the chart and a new own account at the same time', () => {
         .set('x-test-identity', owner)
         .send({ chart: 'skr04' })
         .then((answer) => answer)
+      started = answered
 
       await untilWaiting(holder)
       await holder.query('commit')
@@ -342,11 +348,13 @@ describe('a change of the chart and a new own account at the same time', () => {
       expect(answer.body.message).toMatch(/Gerade ist ein eigenes Konto entstanden/)
     } finally {
       // A test that broke off before its commit takes back what it holds, so
-      // no lock outlives it and blocks the next.
+      // no lock outlives it, and waits for the request it started, so none of
+      // its writes lands in the next test.
       try {
         await holder.query('rollback')
       } finally {
         holder.release()
+        await started.catch(() => undefined)
       }
     }
 
