@@ -89,6 +89,8 @@ async function markReversed(
           ),
         },
   )
+  // Read afresh behind the mark: the reading `took` began here was called off.
+  void queries.invalidateQueries({ queryKey: key, exact: true }).catch(() => undefined)
 }
 
 function problemOf(error: unknown): string {

@@ -763,6 +763,17 @@ describe('two bookings at the same moment', () => {
 
     first.release()
 
-    expect([(await first.done).number, (await second).number]).toEqual([1, 2])
+    // Both end before the test does, also when one of them fails.
+    const [one, two] = await Promise.allSettled([first.done, second])
+
+    if (one.status === 'rejected') {
+      throw one.reason
+    }
+
+    if (two.status === 'rejected') {
+      throw two.reason
+    }
+
+    expect([one.value.number, two.value.number]).toEqual([1, 2])
   })
 })
