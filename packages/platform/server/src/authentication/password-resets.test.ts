@@ -122,6 +122,61 @@ afterAll(async () => {
   foundation.remove()
 })
 
+describe('a NUL in what a client sends to better-auth (opengewerk#1143)', () => {
+  it('is refused as a mistake of the client before the database sees it', async () => {
+    // Without a NUL, better-auth looks the token up and does not find it.
+    const unknown = await http()
+      .post(`${authenticationPath}/reset-password`)
+      .set('origin', origin)
+      .send({ token: 'abcdef', newPassword: second })
+      .expect(400)
+
+    expect(unknown.body).toMatchObject({ code: 'INVALID_TOKEN' })
+
+    const inBody = await http()
+      .post(`${authenticationPath}/reset-password`)
+      .set('origin', origin)
+      .send({ token: 'abc\u0000def', newPassword: second })
+      .expect(400)
+
+    expect(inBody.body).toMatchObject({
+      code: 'NUL_IN_TEXT',
+      message: 'Die Angaben passen nicht zum Datenmodell.',
+    })
+
+    // better-auth reads the token from the query as well.
+    const inQuery = await http()
+      .post(`${authenticationPath}/reset-password`)
+      .query({ token: 'abc\u0000def' })
+      .set('origin', origin)
+      .send({ newPassword: second })
+      .expect(400)
+
+    expect(inQuery.body).toMatchObject({ code: 'NUL_IN_TEXT' })
+  })
+
+  it('lets a password with a NUL through, which reaches the database only as its hash', async () => {
+    // Nothing refused such a password before, and an account that has one
+    // keeps signing in with it.
+    const email = 'nora@nord.example.de'
+    const withNul = 'ein-langes\u0000passwort'
+
+    await addStaffMember(instance.authentication, instance.database, {
+      email,
+      name: 'Nora Null',
+      password: withNul,
+      tenantId: north.id,
+      roles: ['member'],
+    })
+
+    await http()
+      .post(`${authenticationPath}/sign-in/email`)
+      .set('origin', origin)
+      .send({ email, password: withNul })
+      .expect(200)
+  })
+})
+
 describe('a new password in the log of every tenant', () => {
   it('stands there once it came through the link, whose and when, and never with the token', async () => {
     const pia = await person('pia@nord.example.de')

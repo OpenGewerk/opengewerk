@@ -8,6 +8,7 @@ import { twoFactor } from 'better-auth/plugins'
 import { and, eq, exists, ne, or, sql } from 'drizzle-orm'
 
 import { clientAddressHeader } from '../api/client-address.js'
+import { holdsNul, notFittingTheModel } from '../api/database-errors.js'
 import type { ServerApplication } from '../configuration.js'
 import type { Database } from '../database/database.js'
 import {
@@ -174,6 +175,23 @@ const settingUpASecondFactor: ReadonlySet<string> = new Set([
   ...registering,
   renewingRecoveryCodes,
 ])
+
+/**
+ * The fields of better-auth that hold a password. A password reaches the
+ * database only as its hash, so a NUL in it does no harm there, and nothing
+ * refused one before opengewerk#1143: an account that has one keeps signing
+ * in with it.
+ */
+const passwordFields = new Set(['password', 'newPassword', 'currentPassword'])
+
+/** A body without its passwords: what of it may reach the database as text. */
+function asText(body: unknown): unknown {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return body
+  }
+
+  return Object.fromEntries(Object.entries(body).filter(([key]) => !passwordFields.has(key)))
+}
 
 /**
  * The routes of better-auth that are switched off, see `disabledPaths` in
@@ -758,6 +776,14 @@ export function createAuthentication({
        * (`sign-in-codes.ts`).
        */
       before: createAuthMiddleware(async (ctx) => {
+        // A NUL in what a client sends, refused before better-auth hands it
+        // to the database. PostgreSQL holds a NUL in no text, and its refusal
+        // would come back as a 500, since these routes do not pass the filter
+        // of the others (opengewerk#1143). A password is left out of it.
+        if (holdsNul(asText(ctx.body)) || holdsNul(ctx.query) || holdsNul(ctx.params)) {
+          throw new APIError('BAD_REQUEST', { code: 'NUL_IN_TEXT', message: notFittingTheModel })
+        }
+
         // A session whose credentials were taken back since it was signed in
         // is over at every route of better-auth as well (`credentials.ts`):
         // whoever holds it changes no password and registers no passkey with

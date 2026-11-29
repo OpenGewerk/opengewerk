@@ -78,6 +78,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Übersetzung sitzt an einer Stelle im Fundament und wirkt damit für jede Anfrage, auch für das Hochladen einer
   Importdatei, das an `request` vorbeigeht, und für die Haustechnik nach dem Anheben des Submoduls. Wo eine Route einen
   eigenen Satz hat, bleibt er.
+- Ein NUL-Zeichen in einem Textfeld ergibt 400 statt 500 (#1143), an jeder Route, auch an denen der Anmeldung, und im
+  Abgleich, der die Übertragung dann mit ihrer Operation ablehnt. Warum: PostgreSQL nimmt ein NUL in keinem Text an, weder in einer Textspalte (22021) noch
+  in einem Wert aus JSON (22P05). Der Fehler liegt beim Aufrufer, und ein Gerät soll eine Ablehnung bekommen, die es
+  zeigen und verwerfen kann, statt eines Serverfehlers, mit dem es dieselbe Übertragung immer wieder schickt. Ein
+  Passwort ist ausgenommen: Es kommt nur als Hash in die Datenbank, und ein Konto, das eines mit NUL hat, meldet sich
+  weiter damit an.
 - Der Test mit dem Katalog von 700.000 Artikeln baut ihn in einem Drittel der Zeit auf (#1135). Warum: In der CI
   überschritt sein Aufbau das Limit von fünf Minuten. Jede der 1,4 Millionen Zeilen der Suchtabelle prüfte und sperrte
   über die Fremdschlüssel einzeln ihren Artikel und, wo sie eine hat, die Nummer ihres Lieferanten, und der
@@ -165,11 +171,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
-- better-auth und sein Passkey-Baustein stehen auf 1.7.28 statt 1.7.18, und `pnpm-workspace.yaml` hebt zod mit einem
-  Override auf 4.6.7 (#1119). Warum: Für zod 4.6.5 gibt es die Sicherheitsmeldung GHSA-mrhx-c7xc-m3w5 (eine übergroße
-  Sammlung konnte beim Prüfen den Speicher erschöpfen), und better-auth verlangt auch in 1.7.28 nur `^4.5.4`. Ob das
+- better-auth und sein Passkey-Baustein stehen auf 1.7.29 statt 1.7.18, und `pnpm-workspace.yaml` hebt zod mit einem
+  Override auf 4.6.7 (#1119, #1143). Warum: Für zod 4.6.5 gibt es die Sicherheitsmeldung GHSA-mrhx-c7xc-m3w5 (eine übergroße
+  Sammlung konnte beim Prüfen den Speicher erschöpfen), und better-auth verlangt auch in 1.7.29 nur `^4.5.4`. Ob das
   hier ausnutzbar war, ist nicht belegt: `body-bytes.ts` begrenzt die Größe eines Anfragekörpers, bevor better-auth
-  ihn prüft. Zwischen den beiden Fassungen von better-auth liegen nur Korrekturen, keine verlangt eine Änderung am Code.
+  ihn prüft. Zwischen den Fassungen von better-auth liegen nur Korrekturen, keine verlangt eine Änderung am Code. Seit
+  1.7.29 behält eine Sitzung, die beim Einrichten der App für den zweiten Faktor ersetzt wird, den Zeitpunkt ihrer
+  Anmeldung.
 - Eine Übertragung des Abgleichs nimmt für ihre Vorgänge höchstens 65 Sperren statt bis zu 2000 (GHSA-9f85-85g8-g7w3):
   bis 64 Vorgänge eine je Vorgang wie bisher, darüber eine für den ganzen Betrieb, und eine Kennung in Großbuchstaben
   trifft dieselbe Sperre. Ein Vorgang, den der Abgleich wiederholt, weil sein Datensatz sich zwischendurch geändert hat,
