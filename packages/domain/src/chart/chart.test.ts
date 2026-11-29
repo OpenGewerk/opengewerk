@@ -339,6 +339,52 @@ describe('the ranges of a chart', () => {
     }
   })
 
+  it('carry the automatic of accounts the chart marks, checked by number rather than from the data', () => {
+    const day = '2026-11-28' as IsoDate
+    const expected = {
+      skr03: {
+        '3130': 'input_reverse_charge',
+        '3717': 'input_acquisition',
+        '3718': 'input_acquisition',
+        '3736': 'input_standard',
+        '3738': 'input_standard',
+        '3741': 'input_acquisition',
+        '3751': 'input_reduced',
+        '3754': 'input_reduced',
+        '3761': 'input_standard',
+        '3784': 'input_reduced',
+        '8160': 'output_tax_free',
+        '8165': 'output_tax_free',
+        '8613': 'output_standard',
+        '8627': 'output_tax_free',
+        '8632': 'output_reduced',
+        '8643': 'output_standard',
+        '8730': 'unplaced',
+        '8917': 'output_reduced',
+      },
+      skr04: {
+        '4130': 'output_tax_free',
+        '4133': 'output_standard',
+        '4704': 'output_tax_free',
+        '4706': 'output_tax_free',
+        '4730': 'unplaced',
+        '5717': 'input_acquisition',
+        '5718': 'input_acquisition',
+        '5721': 'input_standard',
+        '5751': 'input_reduced',
+        '5754': 'input_reduced',
+        '5784': 'input_reduced',
+        '5791': 'input_standard',
+      },
+    } as const
+
+    for (const chart of charts) {
+      for (const [number, tax] of Object.entries(expected[chart])) {
+        expect(automaticOf(chart, number, day), `${chart} ${number}`).toBe(tax)
+      }
+    }
+  })
+
   it('place every automatic of both charts in the VAT return, or leave it unplaced', () => {
     const day = '2026-11-28' as IsoDate
     const pairs = [
