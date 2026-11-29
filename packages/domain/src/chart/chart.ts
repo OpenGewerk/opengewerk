@@ -390,9 +390,10 @@ export interface AutomaticRange {
   readonly to: string
   readonly tax: AutomaticTax
   /**
-   * The first day the automatic holds. The data is read from one edition;
-   * an account the edition marks as new for its year (footnote 1) has no
-   * automatic before that year, and the data has no answer for it then.
+   * The first day the automatic holds: the year of the edition it is read
+   * from. What a number booked before that year is not in the data, so
+   * before it the chart gives no answer for a number OpenGewerk ships no
+   * account under, rather than the automatic of a later year.
    */
   readonly validFrom: IsoDate
   readonly source: string
@@ -603,14 +604,25 @@ export function automaticOf(chart: Chart, number: string, day: IsoDate): Automat
   }
 
   const range = automaticRangeOf(chart, number)
+  // A number in no range has no automatic, but only in the years the data
+  // knows: before its edition it may have had one (8196 until 2025).
+  const from = range?.validFrom ?? automaticStart(chart)
 
-  if (range !== undefined && day < range.validFrom) {
+  if (day < from) {
     throw new ChartError(
-      `Das Konto ${number} rechnet im ${chartLabels[chart]} seine Steuer erst ab dem ${range.validFrom} selbst, für den ${day} gibt der Kontenrahmen keine Antwort.`,
+      `Wie das Konto ${number} im ${chartLabels[chart]} seine Steuer rechnet, weiß OpenGewerk erst ab dem ${from}, für den ${day} gibt der Kontenrahmen keine Antwort.`,
     )
   }
 
   return range?.tax ?? null
+}
+
+/** The first day the automatic of the data holds for every number: the year of its edition. */
+function automaticStart(chart: Chart): IsoDate {
+  return shipped[chart].automatic.reduce<IsoDate>(
+    (earliest, range) => (range.validFrom < earliest ? range.validFrom : earliest),
+    shipped[chart].automatic[0]?.validFrom ?? chartStart(chart),
+  )
 }
 
 /**

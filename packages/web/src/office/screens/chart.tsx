@@ -73,6 +73,10 @@ export function ChartScreen() {
   // a new cache, as for every screen of the office.
   const view = useQuery({ queryKey: ['chart'], queryFn: chartOfAccounts })
   const mayWrite = useMay('settings.write')
+  // One change at a time on the whole screen: each answer is the whole chart,
+  // and two on their way could land in either order.
+  const [writing, setWriting] = useState(false)
+  const lock: Writing = { writing, onWriting: setWriting }
 
   return (
     <SettingsPage
@@ -97,12 +101,12 @@ export function ChartScreen() {
               {saidWhy(view.error, 'Der Kontenrahmen ließ sich nicht neu laden.')}
             </SettingsText>
           ) : null}
-          <ChoicePanel view={view.data} mayWrite={mayWrite} />
+          <ChoicePanel view={view.data} mayWrite={mayWrite} {...lock} />
           {view.data.chart === null ? null : (
             <>
               <BookedPanel view={view.data} chart={view.data.chart} />
-              <OwnPanel view={view.data} mayWrite={mayWrite} />
-              {mayWrite ? <NewOwnPanel /> : null}
+              <OwnPanel view={view.data} mayWrite={mayWrite} {...lock} />
+              {mayWrite ? <NewOwnPanel {...lock} /> : null}
             </>
           )}
         </>
@@ -119,9 +123,10 @@ const notReadAgain = 'Gespeichert, aber die Seite ließ sich nicht neu laden.'
  * the answer to it: another change may have answered later and been newer.
  * When the reading fails, the screen shows the answer instead, so that it
  * does not keep a choice, an account or a name the server no longer holds;
- * unless something newer stands on it already since the change was sent
- * (`sentAt`, from `readings`), such as the answer to a later rename. Says
- * whether the reading went through.
+ * unless a reading went through while the change was on its way (`sentAt`,
+ * from `readings`), which may be newer. Changes go one at a time (`Writing`),
+ * so no other answer can land in between. Says whether the reading went
+ * through.
  */
 async function readAgain(
   queries: QueryClient,
@@ -146,7 +151,18 @@ function readings(queries: QueryClient): number {
   return queries.getQueryState(['chart'])?.dataUpdateCount ?? 0
 }
 
-function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWrite: boolean }) {
+/** The lock of the screen: whether a change is on its way, and how a panel says so. */
+interface Writing {
+  readonly writing: boolean
+  readonly onWriting: (on: boolean) => void
+}
+
+function ChoicePanel({
+  view,
+  mayWrite,
+  writing,
+  onWriting,
+}: { readonly view: ChartView; readonly mayWrite: boolean } & Writing) {
   const queries = useQueryClient()
   // Only a choice somebody made here; without one the screen follows the server.
   const [draft, setDraft] = useState<Chart | null>(null)
@@ -160,6 +176,12 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
       const sentAt = readings(queries)
 
       return { answer: await chooseChart(chart), sentAt }
+    },
+    onMutate: () => {
+      onWriting(true)
+    },
+    onSettled: () => {
+      onWriting(false)
     },
     onSuccess: async ({ answer, sentAt }) => {
       setTrouble(null)
@@ -195,8 +217,8 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
           label="Kontenrahmen"
           options={chartOptions}
           value={picked}
-          // While a choice is on its way, a newer one would be lost when it lands.
-          disabled={!mayWrite || save.isPending}
+          // While a change is on its way, a newer choice would be lost when it lands.
+          disabled={!mayWrite || writing}
           onChange={(value) => {
             setDraft(value)
             setSaved(false)
@@ -218,7 +240,7 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
               type="submit"
               tone="primary"
               icon={Check}
-              disabled={save.isPending || picked === null || picked === current}
+              disabled={writing || picked === null || picked === current}
             >
               {save.isPending ? 'Einen Moment' : 'Speichern'}
             </Button>
@@ -283,13 +305,17 @@ function BookedPanel({ view, chart }: { readonly view: ChartView; readonly chart
   )
 }
 
-function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWrite: boolean }) {
+function OwnPanel({
+  view,
+  mayWrite,
+  writing: busy,
+  onWriting: setBusy,
+}: { readonly view: ChartView; readonly mayWrite: boolean } & Writing) {
   const queries = useQueryClient()
   const [renaming, setRenaming] = useState<OwnAccountView | null>(null)
   const [name, setName] = useState('')
   const [removing, setRemoving] = useState<OwnAccountView | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
 
   async function run(action: () => Promise<ChartView>, fallback: string): Promise<boolean> {
     setBusy(true)
@@ -471,12 +497,11 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
   )
 }
 
-function NewOwnPanel() {
+function NewOwnPanel({ writing: busy, onWriting: setBusy }: Writing) {
   const queries = useQueryClient()
   const [number, setNumber] = useState('')
   const [name, setName] = useState('')
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
 
   async function add(event: FormEvent) {
     event.preventDefault()

@@ -127,28 +127,34 @@ describe('an account with a period', () => {
     expect(placementOf('skr04', '4184', '2025-01-01' as IsoDate).euer).toBe(
       'small_business_revenue',
     )
-    expect(automaticOf('skr03', '8401', before)).toBe('output_standard')
   })
 
-  it('gives an account new in the edition its automatic only from that year on', () => {
+  it('gives the automatic of a number from the year of its edition on, and before only for an account it ships', () => {
     const before = '2025-12-31' as IsoDate
     const from = '2026-01-01' as IsoDate
 
+    // New in 2026, an own account among the automatic accounts, and one reserved since 2026.
     for (const [chart, number] of [
       ['skr03', '8198'],
-      ['skr03', '8708'],
+      ['skr03', '8401'],
       ['skr04', '4133'],
-      ['skr04', '4709'],
+      ['skr04', '4401'],
     ] as const) {
       expect(() => automaticOf(chart, number, before), `${chart} ${number}`).toThrow(ChartError)
       expect(automaticOf(chart, number, from), `${chart} ${number}`).toBe('output_standard')
     }
 
-    expect(automaticOf('skr03', '8400', before)).toBe('output_standard')
+    // Reserved since 2026, with an automatic of its own until 2025, and a number without one.
+    expect(() => automaticOf('skr03', '8196', before)).toThrow(ChartError)
+    expect(automaticOf('skr03', '8196', from)).toBeNull()
+    expect(() => taxKeyOf('skr03', '8200', 'standard_rate', before)).toThrow(ChartError)
+    expect(taxKeyOf('skr03', '8200', 'standard_rate', from)).toBe('3')
+    expect(automaticOf('skr03', '8400', '2024-06-30' as IsoDate)).toBe('output_standard')
+    expect(placementOf('skr04', '4400', '2024-06-30' as IsoDate).vat).toBe('turnover_standard')
 
     for (const chart of charts) {
       for (const range of chartData(chart).automatic) {
-        expect(['2024-01-01', '2026-01-01'], `${chart} ${range.from}`).toContain(range.validFrom)
+        expect(range.validFrom, `${chart} ${range.from}`).toBe('2026-01-01')
       }
     }
   })
