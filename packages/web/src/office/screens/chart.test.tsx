@@ -362,6 +362,16 @@ describe('a choice the server took without a reading after it', () => {
 
     expect(await screen.findByText('Gespeichert.')).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
+    // What the screen shows may be old until the reading comes through, and it says so.
+    expect(await screen.findByText(stale)).toBeTruthy()
+
+    serverSays('GET', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    onlineManager.setOnline(true)
+
+    await waitFor(() => {
+      expect(screen.queryByText(stale)).toBeNull()
+    })
+    expect(screen.getByText('Gewählt: SKR04.')).toBeTruthy()
   })
 })
 

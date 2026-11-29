@@ -102,9 +102,10 @@ export function ChartScreen() {
         </SettingsText>
       ) : (
         <>
-          {/* A later reading that failed keeps what is on screen and its drafts,
-              and says so until a reading goes through again. */}
-          {view.isError ? (
+          {/* A later reading that failed, or that waits for the network, keeps
+              what is on screen and its drafts, and says so until a reading goes
+              through again. */}
+          {view.isError || view.isPaused ? (
             <p role="alert" className="text-body font-semibold text-conflict">
               Der Kontenrahmen ließ sich nicht neu laden; was hier steht, kann veraltet sein.
             </p>
