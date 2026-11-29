@@ -344,4 +344,37 @@ describe('an own account', () => {
       )
     })
   })
+
+  it('stands in the list when it was kept but the chart cannot be read again', async () => {
+    signedInAs('owner')
+    serverSays('POST', '/settings/chart/accounts', {
+      ...kept,
+      own: [
+        ...kept.own,
+        {
+          id: 'a-2',
+          number: '4987',
+          name: 'Werkzeug',
+          kind: 'Aufwand',
+          euer: 'Übrige Betriebsausgaben',
+          vat: null,
+          bwa: 'Sonstige Kosten',
+        },
+      ],
+    })
+    mount()
+
+    await userEvent.type(await screen.findByLabelText('Kontonummer'), '4987')
+    await userEvent.type(screen.getByLabelText('Bezeichnung'), 'Werkzeug')
+    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
+    await userEvent.click(screen.getByRole('button', { name: 'Konto anlegen' }))
+
+    expect(
+      await screen.findByText('Gespeichert, aber die Seite ließ sich nicht neu laden.'),
+    ).toBeTruthy()
+
+    const table = screen.getByRole('table', { name: 'Eigene Konten' })
+
+    expect(within(table).getByRole('row', { name: /4987/ })).toBeTruthy()
+  })
 })

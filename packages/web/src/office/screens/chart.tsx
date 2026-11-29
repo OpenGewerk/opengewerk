@@ -12,7 +12,7 @@ import {
 } from '@opengewerk/platform-web'
 import { Saved, SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
@@ -111,6 +111,28 @@ export function ChartScreen() {
   )
 }
 
+/** What the screen says when a change went through and reading the chart again did not. */
+const notReadAgain = 'Gespeichert, aber die Seite ließ sich nicht neu laden.'
+
+/**
+ * Reads the chart again after a change the server took, rather than taking
+ * the answer to it: another change may have answered later and been newer.
+ * When the reading fails, the screen shows the answer instead, so that it
+ * does not keep a choice, an account or a name the server no longer holds.
+ * Says whether the reading went through.
+ */
+async function readAgain(queries: QueryClient, answer: ChartView): Promise<boolean> {
+  await queries.invalidateQueries({ queryKey: ['chart'] })
+
+  if (queries.getQueryState(['chart'])?.status === 'success') {
+    return true
+  }
+
+  queries.setQueryData(['chart'], answer)
+
+  return false
+}
+
 function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWrite: boolean }) {
   const queries = useQueryClient()
   // Only a choice somebody made here; without one the screen follows the server.
@@ -124,17 +146,10 @@ function ChoicePanel({ view, mayWrite }: { readonly view: ChartView; readonly ma
     mutationFn: (chart: Chart) => chooseChart(chart),
     onSuccess: async (answer) => {
       setTrouble(null)
-      // Read again rather than take this answer: another change may have
-      // answered later and been newer.
-      await queries.invalidateQueries({ queryKey: ['chart'] })
 
-      if (queries.getQueryState(['chart'])?.status === 'success') {
+      if (await readAgain(queries, answer)) {
         setSaved(true)
       } else {
-        // A reading that failed would leave the whole screen on the chart from
-        // before: the choice, the accounts and the form. The answer to the
-        // choice is what the server holds now, so the screen shows that.
-        queries.setQueryData(['chart'], answer)
         setTrouble('Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden.')
       }
 
@@ -263,9 +278,9 @@ function OwnPanel({ view, mayWrite }: { readonly view: ChartView; readonly mayWr
     setBusy(true)
 
     try {
-      await action()
-      await queries.invalidateQueries({ queryKey: ['chart'] })
-      setTrouble(null)
+      const answer = await action()
+
+      setTrouble((await readAgain(queries, answer)) ? null : notReadAgain)
 
       return true
     } catch (error) {
@@ -450,9 +465,9 @@ function NewOwnPanel() {
     setBusy(true)
 
     try {
-      await createOwnAccount(number.trim(), name)
-      await queries.invalidateQueries({ queryKey: ['chart'] })
-      setTrouble(null)
+      const answer = await createOwnAccount(number.trim(), name)
+
+      setTrouble((await readAgain(queries, answer)) ? null : notReadAgain)
       setNumber('')
       setName('')
     } catch (error) {
