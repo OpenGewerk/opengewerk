@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { Database, newId } from '@opengewerk/platform-server'
+import type { Server } from 'node:http'
 import type { Pool, PoolClient } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -439,7 +440,14 @@ describe('two first choices of the same chart at the same time', () => {
     // Neither sees a chart, and the later one meets the first at one of the
     // two keys of the table, at random; a hundred and more businesses with six
     // choices each meet at both often enough. In rounds, so that the requests
-    // of one round still find a connection.
+    // of one round still find a connection, and on one server that listens
+    // for all of them instead of one each.
+    const server = app.getHttpServer() as Server
+
+    if (!server.listening) {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    }
+
     const refused: unknown[] = []
 
     for (let round = 0; round < 5; round += 1) {
