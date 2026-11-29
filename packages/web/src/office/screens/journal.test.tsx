@@ -51,8 +51,15 @@ function mount() {
   )
 }
 
+/**
+ * A fixed day in the middle of a month, so that the suite does not cross
+ * midnight or a month while it runs: only the clock of `Date`, the timers stay
+ * real for the events of the screen.
+ */
+const fixed = new Date('2026-11-15T10:00:00Z')
+
 /** The month of today, the one before and their paths, as the screen asks them. */
-const now = today()
+const now = today(fixed)
 const thisMonth = { year: Number(now.slice(0, 4)), month: Number(now.slice(5, 7)) }
 const lastMonth =
   thisMonth.month === 1
@@ -145,6 +152,7 @@ function monthView(
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: fixed })
   calls = []
   answers = new Map()
   serverSays('GET', pathOf(thisMonth), monthView(thisMonth))
@@ -170,6 +178,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -321,14 +330,31 @@ describe('the journal', () => {
     signedInAs()
     serverSays(
       'GET',
-      pathOf(thisMonth),
-      monthView(thisMonth, { closed: true, closedAt: '2026-11-02T10:00:00Z' }),
+      pathOf(lastMonth),
+      monthView(lastMonth, { closed: true, closedAt: '2026-11-02T10:00:00Z' }),
     )
+    serverSays('POST', '/journal/e-1/reversal', monthView(thisMonth))
     mount()
 
-    const table = await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` })
+    await userEvent.click(await screen.findByRole('button', { name: labelOf(lastMonth) }))
 
-    expect(within(table).getAllByRole('button', { name: 'Stornieren' })).toHaveLength(1)
+    const table = await screen.findByRole('table', { name: `Buchungen im ${labelOf(lastMonth)}` })
+
+    await userEvent.click(within(table).getByRole('button', { name: 'Stornieren' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Buchung stornieren' })
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stornieren' }))
+
+    // Into today's month, and the screen follows it there.
+    expect(
+      await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` }),
+    ).toBeTruthy()
+    expect(calls.find((call) => call.method === 'POST')).toEqual({
+      path: '/journal/e-1/reversal',
+      method: 'POST',
+      body: { bookedOn: now },
+    })
   })
 
   it('cannot be closed while it sends, so that its answer lands in no other dialog', async () => {

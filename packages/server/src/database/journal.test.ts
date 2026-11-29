@@ -322,6 +322,37 @@ describe('a reversal', () => {
     })
   })
 
+  it('goes on a booking written before it, and not before its day', async () => {
+    const tenant = await business()
+    const entry = await booked(tenant, opening('2026-01-10'))
+
+    // A reversal first and its booking after it, in one statement.
+    const later = newId<'journal-entry'>()
+    const first = await refusedWith(
+      database.forTenant({ tenantId: tenant }, (tx) =>
+        tx.execute(
+          sql`insert into journal_entries (id, tenant_id, chart, kind, booked_on, document_date, text, reverses_id)
+                values (${newId<'journal-entry'>()}, ${tenant}, 'skr03', 'reversal', '2026-01-12', '2026-01-12', 'Storno', ${later}),
+                       (${later}, ${tenant}, 'skr03', 'opening', '2026-01-11', '2026-01-11', 'Später', null)`,
+        ),
+      ),
+    )
+    expect(first).toEqual({
+      code: holdsNotTogether,
+      message: 'Die Buchung, die storniert wird, gibt es nicht.',
+    })
+
+    const before = await refusedWith(
+      database.forTenant({ tenantId: tenant }, (tx) =>
+        reverse(tx, tenant, entry, 'skr03', '2026-01-09'),
+      ),
+    )
+    expect(before).toEqual({
+      code: holdsNotTogether,
+      message: 'Ein Storno steht nicht vor der Buchung, die es aufhebt.',
+    })
+  })
+
   it('cancels another booking and not itself', async () => {
     const tenant = await business()
     const id = newId<'journal-entry'>()

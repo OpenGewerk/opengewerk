@@ -35,9 +35,10 @@ const journalKey = ['journal'] as const
  * that fails afterwards leaves the screen on the answer and not on the state
  * before the change.
  */
-async function took(queries: QueryClient, view: JournalView): Promise<void> {
+function took(queries: QueryClient, view: JournalView): void {
   queries.setQueryData([...journalKey, view.period.year, view.period.month], view)
-  await queries.invalidateQueries({ queryKey: journalKey }).catch(() => undefined)
+  // In the background: the dialog closes on the answer and does not wait for it.
+  void queries.invalidateQueries({ queryKey: journalKey }).catch(() => undefined)
 }
 
 function problemOf(error: unknown): string {
@@ -407,7 +408,7 @@ function OpeningDialog({
           amountCents: amounts[index] ?? 0,
         })),
       })
-      await took(queries, view)
+      took(queries, view)
       onBooked(monthOf(bookedOn))
     } catch (error) {
       setProblem(problemOf(error))
@@ -545,7 +546,7 @@ function ReverseDialog({
     setProblem(null)
 
     try {
-      await took(queries, await reverseBooking(entry.id, bookedOn))
+      took(queries, await reverseBooking(entry.id, bookedOn))
       onBooked(monthOf(bookedOn))
     } catch (error) {
       setProblem(problemOf(error))
@@ -606,7 +607,7 @@ function CloseDialog({
     setBusy(true)
 
     try {
-      await took(queries, await closeMonth(month.year, month.month))
+      took(queries, await closeMonth(month.year, month.month))
       onClosed(month)
     } catch (error) {
       setProblem(problemOf(error))

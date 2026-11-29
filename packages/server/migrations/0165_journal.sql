@@ -150,6 +150,7 @@ DECLARE
 	v_month integer := extract(month from new.booked_on)::integer;
 	v_reverses_kind text;
 	v_reverses_sealed timestamptz;
+	v_reverses_day date;
 BEGIN
 	new.year := extract(year from new.booked_on)::integer;
 
@@ -171,8 +172,16 @@ BEGIN
 			RAISE EXCEPTION 'Ein Storno hebt eine andere Buchung auf.' USING ERRCODE = 'OG017';
 		END IF;
 
-		SELECT kind, sealed_at INTO v_reverses_kind, v_reverses_sealed FROM public.journal_entries
+		SELECT kind, sealed_at, booked_on INTO v_reverses_kind, v_reverses_sealed, v_reverses_day
+		FROM public.journal_entries
 		WHERE tenant_id = new.tenant_id AND id = new.reverses_id;
+
+		-- Found, in this business, and written before: one inserted later in
+		-- the same statement passes the key at its end, but is not sealed.
+		-- The key stays behind this, for a booking of another business.
+		IF NOT FOUND THEN
+			RAISE EXCEPTION 'Die Buchung, die storniert wird, gibt es nicht.' USING ERRCODE = 'OG017';
+		END IF;
 
 		IF v_reverses_kind = 'reversal' THEN
 			RAISE EXCEPTION 'Ein Storno wird nicht storniert.' USING ERRCODE = 'OG017';
@@ -180,8 +189,12 @@ BEGIN
 
 		-- Only a booking that is sealed: one still open could take lines after
 		-- its reversal was sealed, which then cancels it no longer.
-		IF v_reverses_kind IS NOT NULL AND v_reverses_sealed IS NULL THEN
+		IF v_reverses_sealed IS NULL THEN
 			RAISE EXCEPTION 'Storniert wird eine versiegelte Buchung.' USING ERRCODE = 'OG017';
+		END IF;
+
+		IF new.booked_on < v_reverses_day THEN
+			RAISE EXCEPTION 'Ein Storno steht nicht vor der Buchung, die es aufhebt.' USING ERRCODE = 'OG017';
 		END IF;
 	END IF;
 

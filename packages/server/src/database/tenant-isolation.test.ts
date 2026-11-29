@@ -430,6 +430,9 @@ const defectPhotoKey = 'attachments_defect_in_tenant'
 /** The key of the own account of a line of the journal (#321), behind the trigger that sets it. */
 const journalOwnAccountKey = 'journal_lines_own_account_in_tenant'
 
+/** The key of the booking a reversal cancels (#321), behind the trigger that finds it. */
+const journalReversalKey = 'journal_entries_reverses_in_tenant'
+
 /**
  * The keys of the search over the catalogue (#461, ADR 0015), which the
  * application cannot write at all: its triggers write it as the owner, from
@@ -893,12 +896,6 @@ const crossings: readonly {
     write: (own, other) =>
       sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text, document_id)
             values (${own.tenant}, ${own.chart}, 'regular', '2026-01-02', '2026-01-02', 'Rechnung', ${other.document})`,
-  },
-  {
-    key: 'journal_entries_reverses_in_tenant',
-    write: (own, other) =>
-      sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text, reverses_id)
-            values (${own.tenant}, ${own.chart}, 'reversal', '2026-01-02', '2026-01-02', 'Storno', ${other.journalEntry})`,
   },
   {
     // The trigger finds no booking of the other business and asks nothing of
@@ -1438,6 +1435,7 @@ describe('a reference to a record of another business', () => {
       lineKey,
       defectPhotoKey,
       journalOwnAccountKey,
+      journalReversalKey,
       ...pvLinks.map((link) => link.key),
       ...searchKeys.map((search) => search.key),
     ])
@@ -1501,6 +1499,36 @@ describe('a reference to a record of another business', () => {
         ]),
       )
       expect(pastTheTrigger).toEqual({ code: foreignKeyViolation, constraint: defectPhotoKey })
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
+  })
+
+  it('refuses the reversal of a booking of another business before the key, and by the key behind that', async () => {
+    // Through the application the trigger finds no booking of the other
+    // business to reverse and refuses first (#321).
+    const reversal = sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text, reverses_id)
+          values (${own.tenant}, ${own.chart}, 'reversal', '2026-01-02', '2026-01-02', 'Storno', ${other.journalEntry})`
+    const throughTheApplication = await refusedBy(
+      database.forTenant({ tenantId: north.id }, (tx) => tx.execute(reversal)),
+    )
+    expect(throughTheApplication.code).toBe('OG017')
+
+    // Past the trigger, switched off for this one transaction, the key holds.
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query('alter table journal_entries disable trigger journal_entries_as_entered')
+      const pastTheTrigger = await refusedBy(
+        client.query(
+          `insert into journal_entries (tenant_id, chart, year, number, kind, booked_on, document_date, text, reverses_id)
+             values ($1, $2, 2026, 99, 'reversal', '2026-01-02', '2026-01-02', 'Storno', $3)`,
+          [own.tenant, own.chart, other.journalEntry],
+        ),
+      )
+      expect(pastTheTrigger).toEqual({ code: foreignKeyViolation, constraint: journalReversalKey })
     } finally {
       await client.query('rollback')
       client.release()
