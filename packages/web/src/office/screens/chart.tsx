@@ -344,6 +344,12 @@ function OwnPanel({
         done = true
       } catch (error) {
         setTrouble(saidWhy(error, fallback))
+
+        // Gone tells of a change meanwhile, the account removed in another
+        // tab: the screen reads the chart again and no longer shows it.
+        if (error instanceof RequestRefused && error.status === 404) {
+          await readAgain(queries)
+        }
       }
     })
 

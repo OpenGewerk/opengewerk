@@ -461,6 +461,29 @@ describe('an own account', () => {
     })
   })
 
+  it('is gone from the screen when another tab removed it already', async () => {
+    signedInAs('owner')
+    serverSays(
+      'DELETE',
+      '/settings/chart/accounts/a-1',
+      { message: 'Dieses eigene Konto gibt es nicht mehr.' },
+      404,
+    )
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Entfernen' }))
+
+    const question = screen.getByRole('alertdialog', { name: 'Konto 4986 entfernen?' })
+
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    await userEvent.click(within(question).getByRole('button', { name: 'Entfernen' }))
+
+    expect(await screen.findByText('Dieses eigene Konto gibt es nicht mehr.')).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.queryAllByText('Arbeitskleidung')).toEqual([])
+    })
+  })
+
   it('is kept, and the screen says it may be old, when the chart cannot be read again', async () => {
     signedInAs('owner')
     serverSays('POST', '/settings/chart/accounts', {

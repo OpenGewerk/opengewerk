@@ -78,6 +78,13 @@ async function chosenChart(tx: TenantTransaction): Promise<Chart | null> {
  * see that, only the key between the two tables. Drizzle keeps the driver's
  * error as the cause.
  */
+/**
+ * What an own account that is not there is answered with: removed meanwhile,
+ * in another tab perhaps. The same for an account of another business, so it
+ * tells nothing of one.
+ */
+const goneSentence = 'Dieses eigene Konto gibt es nicht mehr.'
+
 function chartMovedUnder(error: unknown): boolean {
   return [error, (error as { cause?: unknown } | undefined)?.cause].some((candidate) => {
     const found = candidate as { code?: unknown; constraint?: unknown } | undefined
@@ -255,7 +262,7 @@ export class ChartController {
         .where(eq(ownAccounts.id, id as OwnAccountId))
 
       if (!existing) {
-        throw new NotFoundException()
+        throw new NotFoundException(goneSentence)
       }
 
       const problem = ownAccountProblem(existing.chart as Chart, existing.number, name)
@@ -284,7 +291,7 @@ export class ChartController {
         .returning({ id: ownAccounts.id })
 
       if (!removed) {
-        throw new NotFoundException()
+        throw new NotFoundException(goneSentence)
       }
 
       return this.view(tx)

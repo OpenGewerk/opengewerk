@@ -235,11 +235,13 @@ describe('an own account', () => {
 
     expect((await view(southOwner)).own).toEqual([])
 
-    await http()
+    const renamed = await http()
       .patch(`/settings/chart/accounts/${own!.id}`)
       .set('x-test-identity', southOwner)
       .send({ name: 'Fremd' })
       .expect(404)
+
+    expect(renamed.body.message).toBe('Dieses eigene Konto gibt es nicht mehr.')
     await http()
       .delete(`/settings/chart/accounts/${own!.id}`)
       .set('x-test-identity', southOwner)
@@ -263,6 +265,15 @@ describe('an own account', () => {
       .delete(`/settings/chart/accounts/${own!.id}`)
       .set('x-test-identity', owner)
       .expect(200)
+
+    // Removed once, it is gone, in words for the screen rather than those of the framework.
+    const again = await http()
+      .delete(`/settings/chart/accounts/${own!.id}`)
+      .set('x-test-identity', owner)
+      .expect(404)
+
+    expect(again.body.message).toBe('Dieses eigene Konto gibt es nicht mehr.')
+
     await http()
       .put('/settings/chart')
       .set('x-test-identity', owner)
