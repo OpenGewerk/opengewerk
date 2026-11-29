@@ -1782,7 +1782,7 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
            values ($1, $2, 1, $3, 'debit', 100), ($1, $2, 2, '9000', 'credit', 100)`,
         [tenant, id, bank],
       )
-      await client.query('update journal_entries set sealed_at = now() where id = $1', [id])
+      await client.query('update journal_entries set posted_at = now() where id = $1', [id])
       await client.query('commit')
 
       return id

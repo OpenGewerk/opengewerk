@@ -117,7 +117,7 @@ describe('a booking', () => {
     expect([first.year, nextYear.year]).toEqual([2026, 2027])
 
     const { rows } = await admin.query<{ created_by: string; sealed: boolean }>(
-      'select created_by, sealed_at is not null as sealed from journal_entries where id = $1',
+      'select created_by, posted_at is not null as sealed from journal_entries where id = $1',
       [first.id],
     )
     expect(rows[0]).toEqual({ created_by: 'lena', sealed: true })
@@ -181,7 +181,7 @@ describe('a booking', () => {
     expect(
       await refusedBy(
         database.forTenant({ tenantId: tenant }, (tx) =>
-          tx.execute(sql`update journal_entries set sealed_at = now() where id = ${entry.id}`),
+          tx.execute(sql`update journal_entries set posted_at = now() where id = ${entry.id}`),
         ),
       ),
     ).toMatchObject({ code: changedNot })
@@ -189,7 +189,7 @@ describe('a booking', () => {
     // The owner has every grant, and the triggers refuse.
     for (const statement of [
       ['update journal_entries set text = $2 where id = $1', [entry.id, 'Anders']],
-      ['update journal_entries set sealed_at = null where id = $1', [entry.id]],
+      ['update journal_entries set posted_at = null where id = $1', [entry.id]],
       ['delete from journal_entries where id = $1', [entry.id]],
       ['update journal_lines set amount_cents = 1 where entry_id = $1', [entry.id]],
       ['delete from journal_lines where entry_id = $1', [entry.id]],

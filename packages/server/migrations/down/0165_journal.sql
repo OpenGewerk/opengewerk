@@ -16,7 +16,7 @@ DROP TABLE IF EXISTS "journal_entries";--> statement-breakpoint
 DROP TABLE IF EXISTS "journal_periods";--> statement-breakpoint
 DROP FUNCTION IF EXISTS "journal_entry_as_entered"();--> statement-breakpoint
 DROP FUNCTION IF EXISTS "journal_entry_sealed_once"();--> statement-breakpoint
-DROP FUNCTION IF EXISTS "journal_entry_sealed_at_end"();--> statement-breakpoint
+DROP FUNCTION IF EXISTS "journal_entry_posted_at_end"();--> statement-breakpoint
 DROP FUNCTION IF EXISTS "journal_line_as_entered"();--> statement-breakpoint
 DROP FUNCTION IF EXISTS "journal_line_stays"();--> statement-breakpoint
 DROP FUNCTION IF EXISTS "journal_period_as_closed"();--> statement-breakpoint

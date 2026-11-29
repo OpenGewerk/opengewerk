@@ -373,7 +373,12 @@ describe('the tables', () => {
       name === 'processing_record_activities' ||
       // The chart of accounts and the own accounts (#320), chosen and kept at the desk.
       name === 'chart_choices' ||
-      name === 'own_accounts'
+      name === 'own_accounts' ||
+      // The journal (#321), booked and closed at the desk by whoever may book;
+      // no device keeps a copy of the books.
+      name === 'journal_entries' ||
+      name === 'journal_lines' ||
+      name === 'journal_periods'
 
     const declared = new Set<string>(syncEntities)
     const unaccounted = rows

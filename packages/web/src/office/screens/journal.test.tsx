@@ -400,6 +400,56 @@ describe('the journal', () => {
     })
   })
 
+  it('cannot be closed by Escape while it closes a month', async () => {
+    signedInAs()
+
+    const answered = globalThis.fetch
+    let land: (() => void) | undefined
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? new Promise<Response>((resolve) => {
+            land = () => {
+              resolve(
+                new Response(
+                  JSON.stringify(
+                    monthView(lastMonth, { closed: true, closedAt: '2026-11-29T10:00:00Z' }),
+                  ),
+                  { status: 200, headers: { 'Content-Type': 'application/json' } },
+                ),
+              )
+            }
+          })
+        : answered(path, init),
+    )
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: labelOf(lastMonth) }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: `${labelOf(lastMonth)} festschreiben` }),
+    )
+
+    const title = `${labelOf(lastMonth)} festschreiben`
+    const dialog = await screen.findByRole('alertdialog', { name: title })
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Festschreiben' }))
+    await waitFor(() => {
+      expect(land).toBeDefined()
+    })
+
+    expect(within(dialog).getByRole('button', { name: 'Abbrechen' })).toHaveProperty(
+      'disabled',
+      true,
+    )
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('alertdialog', { name: title })).toBeTruthy()
+
+    land?.()
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog', { name: title })).toBeNull()
+    })
+  })
+
   it('shows a month as closed once the server took it, though reading it again fails', async () => {
     signedInAs()
     serverSays(

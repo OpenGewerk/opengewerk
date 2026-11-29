@@ -161,7 +161,7 @@ async function write(
     .returning()
   const [sealed] = await tx
     .update(journalEntries)
-    .set({ sealedAt: new Date() })
+    .set({ postedAt: new Date() })
     .where(eq(journalEntries.id, row.id))
     .returning()
 

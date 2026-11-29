@@ -13876,8 +13876,8 @@
           "notNull": true,
           "default": "now()"
         },
-        "sealed_at": {
-          "name": "sealed_at",
+        "posted_at": {
+          "name": "posted_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

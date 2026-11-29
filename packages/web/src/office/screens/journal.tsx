@@ -622,7 +622,7 @@ function CloseDialog({
       confirm="Festschreiben"
       tone="primary"
       busy={busy}
-      onCancel={onClose}
+      onCancel={busy ? ignore : onClose}
       onConfirm={() => void confirm()}
     >
       {problem ??

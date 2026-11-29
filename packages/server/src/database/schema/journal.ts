@@ -25,7 +25,7 @@ import { documents } from './documents.js'
  * A booking is written with its lines and sealed in the same transaction;
  * after that nothing changes it, whoever asks, the owner of the tables
  * included (migration 0165). Sealing is the one change a booking gets: from
- * no `sealed_at` to one. The database checks there that debit and credit are
+ * no `posted_at` to one. The database checks there that debit and credit are
  * equal, and a trigger at the end of the transaction that no booking stays
  * open. A correction is a reversal, a booking of its own that names the one
  * it cancels and turns its lines round, which the seal checks as well.
@@ -60,7 +60,7 @@ export const journalEntries = pgTable(
     reversesId: reference<'journal-entry'>('reverses_id'),
     createdBy: text('created_by'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    sealedAt: timestamp('sealed_at', { withTimezone: true }),
+    postedAt: timestamp('posted_at', { withTimezone: true }),
   },
   (table) => [
     tenantIsolation(table.tenantId),

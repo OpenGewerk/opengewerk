@@ -262,6 +262,10 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   // The chart by its name, an own account by its number and name (#320).
   chart_choices: ['chart'],
   own_accounts: ['number', 'name'],
+  // A booking by its year and number, a line by its account, a month by itself (#321).
+  journal_entries: ['year', 'number'],
+  journal_lines: ['account'],
+  journal_periods: ['year', 'month'],
   instructions: ['title', 'template'],
   form_definitions: ['key'],
   form_records: ['definition_key'],

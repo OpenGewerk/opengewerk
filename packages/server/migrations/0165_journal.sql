@@ -2,7 +2,7 @@
 -- accounts of its chart, and the months it has closed.
 --
 -- **`journal_entries`**: a booking, written with its lines and sealed in the
--- same transaction. Sealing is the one change it gets, from no `sealed_at` to
+-- same transaction. Sealing is the one change it gets, from no `posted_at` to
 -- one, and the trigger on it checks that debit and credit are equal; a
 -- trigger at the end of the transaction refuses a booking left open. After it
 -- nothing changes the booking and nothing removes it, for every role, the
@@ -51,7 +51,7 @@ CREATE TABLE "journal_entries" (
 	"reverses_id" uuid,
 	"created_by" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"sealed_at" timestamp with time zone,
+	"posted_at" timestamp with time zone,
 	CONSTRAINT "journal_entries_tenant_id_key" UNIQUE("tenant_id","id"),
 	CONSTRAINT "journal_entries_chart_known" CHECK ("journal_entries"."chart" in ('skr03', 'skr04')),
 	CONSTRAINT "journal_entries_kind_known" CHECK ("journal_entries"."kind" in ('regular', 'opening', 'reversal')),
@@ -117,7 +117,7 @@ ALTER TABLE "journal_periods" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 -- A booking is inserted and sealed, a line and a closed month only inserted.
 -- No DELETE: nothing in the journal goes.
 GRANT SELECT, INSERT ON "journal_entries" TO "opengewerk_app";--> statement-breakpoint
-GRANT UPDATE ("sealed_at") ON "journal_entries" TO "opengewerk_app";--> statement-breakpoint
+GRANT UPDATE ("posted_at") ON "journal_entries" TO "opengewerk_app";--> statement-breakpoint
 GRANT SELECT, INSERT ON "journal_lines" TO "opengewerk_app";--> statement-breakpoint
 GRANT SELECT, INSERT ON "journal_periods" TO "opengewerk_app";--> statement-breakpoint
 CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "journal_entries"
@@ -134,7 +134,7 @@ CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "journal_peri
 -- transaction ends.
 CREATE FUNCTION "lock_journal_year"(p_tenant uuid, p_year integer) RETURNS void
 	LANGUAGE sql
-	SET search_path = pg_catalog, public
+	SET search_path = pg_catalog, public, pg_temp
 AS $$
 	SELECT pg_advisory_xact_lock(hashtextextended('journal-year:' || p_tenant::text || ':' || p_year::text, 0));
 $$;--> statement-breakpoint
@@ -144,7 +144,7 @@ $$;--> statement-breakpoint
 -- is written: a month that is closed, a reversal of a reversal.
 CREATE FUNCTION "journal_entry_as_entered"() RETURNS trigger
 	LANGUAGE plpgsql
-	SET search_path = pg_catalog, public
+	SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
 	v_month integer := extract(month from new.booked_on)::integer;
@@ -172,7 +172,7 @@ BEGIN
 			RAISE EXCEPTION 'Ein Storno hebt eine andere Buchung auf.' USING ERRCODE = 'OG017';
 		END IF;
 
-		SELECT kind, sealed_at, booked_on INTO v_reverses_kind, v_reverses_sealed, v_reverses_day
+		SELECT kind, posted_at, booked_on INTO v_reverses_kind, v_reverses_sealed, v_reverses_day
 		FROM public.journal_entries
 		WHERE tenant_id = new.tenant_id AND id = new.reverses_id;
 
@@ -204,7 +204,7 @@ BEGIN
 
 	new.created_by := nullif(current_setting('app.user_id', true), '');
 	new.created_at := now();
-	new.sealed_at := NULL;
+	new.posted_at := NULL;
 
 	RETURN new;
 END;
@@ -220,7 +220,7 @@ CREATE TRIGGER "journal_entries_as_entered" BEFORE INSERT ON "journal_entries"
 -- refused, whoever asks.
 CREATE FUNCTION "journal_entry_sealed_once"() RETURNS trigger
 	LANGUAGE plpgsql
-	SET search_path = pg_catalog, public
+	SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
 	v_lines integer;
@@ -228,8 +228,8 @@ DECLARE
 	v_credit bigint;
 BEGIN
 	IF tg_op = 'DELETE'
-		OR old.sealed_at IS NOT NULL
-		OR new.sealed_at IS NULL
+		OR old.posted_at IS NOT NULL
+		OR new.posted_at IS NULL
 		OR (new.id, new.tenant_id, new.chart, new.year, new.number, new.kind, new.booked_on,
 			new.document_date, new.text, new.document_id, new.reverses_id, new.created_by, new.created_at)
 			IS DISTINCT FROM
@@ -275,7 +275,7 @@ BEGIN
 			USING ERRCODE = 'OG017';
 	END IF;
 
-	new.sealed_at := now();
+	new.posted_at := now();
 
 	RETURN new;
 END;
@@ -286,14 +286,14 @@ CREATE TRIGGER "journal_entries_sealed_once" BEFORE UPDATE OR DELETE ON "journal
 
 -- At the end of the transaction that wrote it, a booking is sealed, or the
 -- transaction does not commit.
-CREATE FUNCTION "journal_entry_sealed_at_end"() RETURNS trigger
+CREATE FUNCTION "journal_entry_posted_at_end"() RETURNS trigger
 	LANGUAGE plpgsql
-	SET search_path = pg_catalog, public
+	SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
 	IF NOT EXISTS (
 		SELECT 1 FROM public.journal_entries
-		WHERE tenant_id = new.tenant_id AND id = new.id AND sealed_at IS NOT NULL
+		WHERE tenant_id = new.tenant_id AND id = new.id AND posted_at IS NOT NULL
 	) THEN
 		RAISE EXCEPTION 'Eine Buchung wird mit ihren Zeilen versiegelt, bevor ihre Transaktion endet.'
 			USING ERRCODE = 'OG017';
@@ -303,9 +303,9 @@ BEGIN
 END;
 $$;--> statement-breakpoint
 
-CREATE CONSTRAINT TRIGGER "journal_entries_sealed_at_end" AFTER INSERT ON "journal_entries"
+CREATE CONSTRAINT TRIGGER "journal_entries_posted_at_end" AFTER INSERT ON "journal_entries"
 	DEFERRABLE INITIALLY DEFERRED
-	FOR EACH ROW EXECUTE FUNCTION "journal_entry_sealed_at_end"();--> statement-breakpoint
+	FOR EACH ROW EXECUTE FUNCTION "journal_entry_posted_at_end"();--> statement-breakpoint
 
 -- A line goes only into a booking that is not sealed yet, which is one the
 -- same transaction wrote: no line is added to a booking afterwards. And it
@@ -313,13 +313,13 @@ CREATE CONSTRAINT TRIGGER "journal_entries_sealed_at_end" AFTER INSERT ON "journ
 -- the request says about that is overwritten.
 CREATE FUNCTION "journal_line_as_entered"() RETURNS trigger
 	LANGUAGE plpgsql
-	SET search_path = pg_catalog, public
+	SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
 	v_chart text;
 	v_sealed timestamptz;
 BEGIN
-	SELECT chart, sealed_at INTO v_chart, v_sealed FROM public.journal_entries
+	SELECT chart, posted_at INTO v_chart, v_sealed FROM public.journal_entries
 	WHERE tenant_id = new.tenant_id AND id = new.entry_id;
 
 	IF v_sealed IS NOT NULL THEN
@@ -339,7 +339,7 @@ CREATE TRIGGER "journal_lines_as_entered" BEFORE INSERT ON "journal_lines"
 
 CREATE FUNCTION "journal_line_stays"() RETURNS trigger
 	LANGUAGE plpgsql
-	SET search_path = pg_catalog, public
+	SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
 	RAISE EXCEPTION 'Eine Buchung ändert sich nicht mehr. Eine Korrektur ist ein Storno.'
@@ -354,7 +354,7 @@ CREATE TRIGGER "journal_lines_stay" BEFORE UPDATE OR DELETE ON "journal_lines"
 -- year, with who closed it and when from the database.
 CREATE FUNCTION "journal_period_as_closed"() RETURNS trigger
 	LANGUAGE plpgsql
-	SET search_path = pg_catalog, public
+	SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
 	PERFORM public.lock_journal_year(new.tenant_id, new.year);
@@ -378,7 +378,7 @@ CREATE TRIGGER "journal_periods_as_closed" BEFORE INSERT ON "journal_periods"
 
 CREATE FUNCTION "journal_period_stays"() RETURNS trigger
 	LANGUAGE plpgsql
-	SET search_path = pg_catalog, public
+	SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
 	RAISE EXCEPTION 'Ein festgeschriebener Monat bleibt festgeschrieben.' USING ERRCODE = 'OG020';
@@ -392,7 +392,7 @@ CREATE TRIGGER "journal_periods_stay" BEFORE UPDATE OR DELETE ON "journal_period
 -- it; it gets a trigger of its own, as the audit log has.
 CREATE FUNCTION "journal_not_emptied"() RETURNS trigger
 	LANGUAGE plpgsql
-	SET search_path = pg_catalog, public
+	SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
 	RAISE EXCEPTION 'Das Journal wird nicht geleert.' USING ERRCODE = 'OG016';
