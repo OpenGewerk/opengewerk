@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -206,5 +207,83 @@ describe('a month of the journal', () => {
     ]) {
       expect(periodLockProblem(period, '2026-06-01'), JSON.stringify(period)).toMatch(/1 bis 12/)
     }
+  })
+})
+
+/**
+ * The checks the concept asks of the booking logic (section 4.8 of the
+ * feature outline): the sum check and debit equal to credit, for any amounts
+ * and not only the examples above.
+ */
+describe('the books, for any amounts', () => {
+  const amount = fc.integer({ min: 1, max: 1_000_000_000 })
+  const side = fc.constantFrom<JournalLine['side']>('debit', 'credit')
+  const line = fc.record({
+    account: fc.constantFrom('1000', '1200', '9000'),
+    side,
+    amountCents: amount,
+    taxKey: fc.constant(null),
+  })
+  const sumOf = (lines: readonly JournalLine[], wanted: JournalLine['side']) =>
+    lines.filter((each) => each.side === wanted).reduce((sum, each) => sum + each.amountCents, 0)
+
+  it('call lines balanced exactly when their debit and their credit add up to the same', () => {
+    // Small amounts, so that sums a cent apart come up often.
+    const near = fc.record({
+      account: fc.constantFrom('1000', '1200', '9000'),
+      side,
+      amountCents: fc.integer({ min: 1, max: 20 }),
+      taxKey: fc.constant(null),
+    })
+
+    fc.assert(
+      fc.property(fc.array(near, { maxLength: 12 }), (lines) => {
+        expect(isBalanced(lines)).toBe(sumOf(lines, 'debit') === sumOf(lines, 'credit'))
+      }),
+    )
+  })
+
+  it('leave nothing on any account once a booking and its reversal are added up', () => {
+    fc.assert(
+      fc.property(fc.array(line, { minLength: 1, maxLength: 12 }), (lines) => {
+        const reversed = reversalLines(lines)
+        const balance = new Map<string, number>()
+
+        for (const each of [...lines, ...reversed]) {
+          const signed = each.side === 'debit' ? each.amountCents : -each.amountCents
+
+          balance.set(each.account, (balance.get(each.account) ?? 0) + signed)
+        }
+
+        expect([...balance.values()].every((sum) => sum === 0)).toBe(true)
+        expect(reversalLines(reversed)).toEqual(lines)
+        expect(isBalanced(reversed)).toBe(isBalanced(lines))
+      }),
+    )
+  })
+
+  it('take any opening whose debit equals its credit, and none a single cent off', () => {
+    const balances = fc.array(
+      fc.record({ account: fc.constantFrom('1000', '1200'), amountCents: amount }),
+      { minLength: 1, maxLength: 10 },
+    )
+
+    fc.assert(
+      fc.property(balances, (each) => {
+        const total = each.reduce((sum, balance) => sum + balance.amountCents, 0)
+        const draft = (carried: number): JournalEntryDraft => ({
+          ...opening,
+          lines: [
+            ...each.map((balance) => debit(balance.account, balance.amountCents)),
+            credit('9000', carried),
+          ],
+        })
+
+        expect(journalEntryProblem('skr03', draft(total), none)).toBeNull()
+        expect(journalEntryProblem('skr03', draft(total + 1), none)).toBe(
+          'Soll und Haben einer Buchung sind gleich.',
+        )
+      }),
+    )
   })
 })

@@ -265,6 +265,17 @@ export function accountColumns(table: string): {
   }
 }
 
+/**
+ * When a person did what a row says they did: the moment of the column that
+ * names them (`locked_at` for `locked_by`), else when the row was written or
+ * last changed. A closed month of the journal (#321) has only the first.
+ */
+function momentOfAction(column: string, row: Readonly<Record<string, unknown>>) {
+  const own = /_by$/.test(column) ? row[column.replace(/_by$/, '_at')] : undefined
+
+  return (own ?? row['created_at'] ?? row['updated_at'] ?? null) as string | null
+}
+
 /** A moment as the database spells it in text: "2026-11-05 05:39:54.36+00". */
 const databaseMoment = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?[+-]\d{2}(:?\d{2})?$/
 
@@ -778,7 +789,7 @@ async function personReport(
       table,
       recordId: typeof row['id'] === 'string' ? row['id'] : null,
       column,
-      at: (row['created_at'] ?? row['updated_at'] ?? null) as string | null,
+      at: momentOfAction(column, row),
     })
   }
 

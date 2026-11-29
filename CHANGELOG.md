@@ -20,7 +20,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Bestandskonten gegen 9000 Saldenvorträge. Sobald etwas gebucht ist, bleibt der Kontenrahmen, und ein eigenes Konto mit
   Buchungen lässt sich nicht mehr entfernen. Das Journal sieht und bebucht vorerst nur der Inhaber, mit den neuen
   Rechten „Das Journal ansehen“ und „Buchen und Monate festschreiben“; eine Migration gibt sie dem Inhaber jedes
-  bestehenden Betriebs. Warum: Die Buchhaltung der Phase 3 bucht in dieses Journal, von den Belegen (#322) bis zu EÜR,
+  bestehenden Betriebs. Die Auskunft nach Art. 15 DSGVO nennt beim Festschreiben eines Monats, wann es geschah. Warum: Die Buchhaltung der Phase 3 bucht in dieses Journal, von den Belegen (#322) bis zu EÜR,
   Voranmeldung und BWA. Jede Buchung ist damit ab dem Speichern unveränderlich, wie es Rz. 85 der GoBD verlangt.
 - Der Kontenrahmen eines Betriebs, SKR03 oder SKR04, unter „Einstellungen, Kontenrahmen“ (#320). Mitgeliefert werden nur die Konten,
   die OpenGewerk selbst bebucht, jedes mit seiner Seite im DATEV-Kontenrahmen 2026, und die Nummernbereiche beider Rahmen. Von jedem
