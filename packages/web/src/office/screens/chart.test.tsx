@@ -1,5 +1,5 @@
 import type { RoleKey } from '@opengewerk/domain'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -46,6 +46,15 @@ function mount() {
       </InRouter>
     </QueryClientProvider>,
   )
+}
+
+/** What the screen says while reading the chart again fails. */
+const stale = 'Der Kontenrahmen ließ sich nicht neu laden; was hier steht, kann veraltet sein.'
+
+/** The tab comes back into view, and the screen reads again what may have changed meanwhile. */
+function readOnReturn() {
+  focusManager.setFocused(false)
+  focusManager.setFocused(true)
 }
 
 const kept: ChartView = {
@@ -101,6 +110,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  focusManager.setFocused(undefined)
 })
 
 describe('a business without a chart', () => {
@@ -174,15 +184,21 @@ describe('a choice on its way', () => {
     serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    expect(
-      await screen.findByText(
-        'Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden; was hier steht, kann veraltet sein.',
-      ),
-    ).toBeTruthy()
+    expect(await screen.findByText(stale)).toBeTruthy()
     // Nothing tells whether the answer or the chart read before is newer, so the screen does not
-    // claim either: the choice stays where it was made, and "Gespeichert." does not appear.
+    // claim either: the choice stays where it was made, and the screen says it may be old.
     expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
-    expect(screen.queryByText('Gespeichert.')).toBeNull()
+    expect(screen.getByText('Gespeichert.')).toBeTruthy()
+
+    // A later reading speaks for the server again, here after another tab chose SKR03 back:
+    // the kept choice and the warning go, and nothing offers SKR04 to save once more.
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    readOnReturn()
+
+    await waitFor(() => {
+      expect(screen.queryByText(stale)).toBeNull()
+    })
+    expect(screen.getByRole('radio', { name: 'SKR03', checked: true })).toBeTruthy()
   })
 })
 
@@ -339,11 +355,7 @@ describe('an own account', () => {
     serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
     await userEvent.click(screen.getByRole('button', { name: 'Konto anlegen' }))
 
-    expect(
-      await screen.findByText(
-        'Gespeichert, aber die Seite ließ sich nicht neu laden; was hier steht, kann veraltet sein.',
-      ),
-    ).toBeTruthy()
+    expect(await screen.findByText(stale)).toBeTruthy()
     expect(calls.find((call) => call.method === 'POST')).toMatchObject({
       body: { chart: 'skr03', number: '4987', name: 'Werkzeug' },
     })
@@ -395,6 +407,27 @@ describe('an own account', () => {
 
     await waitFor(() => {
       expect(controls().map(locked)).toEqual([false, false, false])
+    })
+  })
+
+  it('is sent for the chart it was begun under, though another tab changed the chart meanwhile', async () => {
+    signedInAs('owner')
+    mount()
+
+    await userEvent.type(await screen.findByLabelText('Kontonummer'), '4987')
+    await userEvent.type(screen.getByLabelText('Bezeichnung'), 'Werkzeug')
+
+    // Another tab chooses SKR04; this one reads it when it comes back into view.
+    serverSays('GET', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    readOnReturn()
+    expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Konto anlegen' }))
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'POST')).toMatchObject({
+        body: { chart: 'skr03', number: '4987', name: 'Werkzeug' },
+      })
     })
   })
 })

@@ -95,11 +95,12 @@ export function ChartScreen() {
         </SettingsText>
       ) : (
         <>
-          {/* A later reading that failed keeps what is on screen and its drafts. */}
+          {/* A later reading that failed keeps what is on screen and its drafts,
+              and says so until a reading goes through again. */}
           {view.isError ? (
-            <SettingsText muted small>
-              {saidWhy(view.error, 'Der Kontenrahmen ließ sich nicht neu laden.')}
-            </SettingsText>
+            <p role="alert" className="text-body font-semibold text-conflict">
+              Der Kontenrahmen ließ sich nicht neu laden; was hier steht, kann veraltet sein.
+            </p>
           ) : null}
           <ChoicePanel view={view.data} mayWrite={mayWrite} {...lock} />
           {view.data.chart === null ? null : (
@@ -115,19 +116,15 @@ export function ChartScreen() {
   )
 }
 
-/** What the screen says when a change went through and reading the chart again did not. */
-const notReadAgain =
-  'Gespeichert, aber die Seite ließ sich nicht neu laden; was hier steht, kann veraltet sein.'
-
 /**
  * Reads the chart again after a change the server took, rather than taking
  * the answer to it: another change, here or in another tab, may have answered
  * later and been newer, and nothing from the server says which is. When the
- * reading fails, the screen keeps what it shows and says that it may be old,
- * rather than guessing; the chart stays marked as stale and is read again the
- * next time it is shown. Changes on this screen go one at a time (`Writing`).
- * Says whether the reading did not fail: when nothing shows the chart, there
- * is no reading, and nothing failed either.
+ * reading fails, the screen keeps what it shows, and the screen itself says
+ * that it may be old for as long as reading fails; the chart stays marked as
+ * stale and is read again. Changes on this screen go one at a time
+ * (`Writing`). Says whether the reading did not fail: when nothing shows the
+ * chart, there is no reading, and nothing failed either.
  */
 async function readAgain(queries: QueryClient): Promise<boolean> {
   const failures = queries.getQueryState(['chart'])?.errorUpdateCount ?? 0
@@ -135,6 +132,11 @@ async function readAgain(queries: QueryClient): Promise<boolean> {
   await queries.invalidateQueries({ queryKey: ['chart'] })
 
   return (queries.getQueryState(['chart'])?.errorUpdateCount ?? 0) === failures
+}
+
+/** When the chart on the screen was last read. */
+function readAt(queries: QueryClient): number {
+  return queries.getQueryState(['chart'])?.dataUpdatedAt ?? 0
 }
 
 /** The lock of the screen: whether a change is on its way, and how a panel says so. */
@@ -152,8 +154,12 @@ function ChoicePanel({
   const queries = useQueryClient()
   // Only a choice somebody made here; without one the screen follows the server.
   const [draft, setDraft] = useState<Chart | null>(null)
+  // A choice the server took while reading the chart again failed: it stays
+  // on the screen until a later reading, which then speaks for the server.
+  const [keptSince, setKeptSince] = useState<number | null>(null)
   const current = view.chart
-  const picked = draft ?? current
+  const held = keptSince !== null && readAt(queries) > keptSince ? null : draft
+  const picked = held ?? current
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
 
@@ -167,16 +173,13 @@ function ChoicePanel({
     },
     onSuccess: async () => {
       setTrouble(null)
+      setSaved(true)
 
       if (await readAgain(queries)) {
-        setSaved(true)
         setDraft(null)
+        setKeptSince(null)
       } else {
-        // The choice stays where it was made: the server took it, and the
-        // chart read before may be older.
-        setTrouble(
-          'Der Kontenrahmen ist gespeichert, ließ sich aber nicht neu laden; was hier steht, kann veraltet sein.',
-        )
+        setKeptSince(readAt(queries))
       }
     },
     onError: (error) => {
@@ -206,6 +209,7 @@ function ChoicePanel({
           disabled={!mayWrite || writing}
           onChange={(value) => {
             setDraft(value)
+            setKeptSince(null)
             setSaved(false)
           }}
         />
@@ -308,7 +312,8 @@ function OwnPanel({
     try {
       await action()
 
-      setTrouble((await readAgain(queries)) ? null : notReadAgain)
+      setTrouble(null)
+      await readAgain(queries)
 
       return true
     } catch (error) {
@@ -489,17 +494,27 @@ function NewOwnPanel({
   const [number, setNumber] = useState('')
   const [name, setName] = useState('')
   const [trouble, setTrouble] = useState<string | null>(null)
+  // The chart the account was begun under. A number means another account in
+  // the other chart, so if the chart changes while it is typed, the server
+  // hears of the chart it was meant for and refuses rather than keeping it there.
+  const [begunFor, setBegunFor] = useState<Chart | null>(null)
+
+  function typed() {
+    setBegunFor((before) => before ?? chart)
+  }
 
   async function add(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
 
     try {
-      await createOwnAccount(chart, number.trim(), name)
+      await createOwnAccount(begunFor ?? chart, number.trim(), name)
 
-      setTrouble((await readAgain(queries)) ? null : notReadAgain)
+      setTrouble(null)
+      await readAgain(queries)
       setNumber('')
       setName('')
+      setBegunFor(null)
     } catch (error) {
       setTrouble(saidWhy(error, 'Das Konto ließ sich nicht anlegen.'))
     } finally {
@@ -528,6 +543,7 @@ function NewOwnPanel({
             hint="Vier Ziffern."
             onChange={(event) => {
               setNumber(event.target.value)
+              typed()
             }}
           />
           <Field
@@ -538,6 +554,7 @@ function NewOwnPanel({
             hint="Höchstens 60 Zeichen."
             onChange={(event) => {
               setName(event.target.value)
+              typed()
             }}
           />
         </div>
