@@ -387,4 +387,79 @@ describe('a change of the chart and a new own account at the same time', () => {
     expect(await view()).toMatchObject({ chart: 'skr03', own: [{ number: '4987' }] })
     await admin.query(`delete from own_accounts where tenant_id = $1`, [north.id])
   })
+
+  it('answers a new name for an account another tab removes at the same time as gone', async () => {
+    const id = newId<'own-account'>()
+
+    await admin.query(
+      `insert into own_accounts (id, tenant_id, chart, number, name) values ($1, $2, 'skr03', '4988', 'Werkzeug')`,
+      [id, north.id],
+    )
+
+    const holder = await admin.connect()
+    let started: Promise<unknown> = Promise.resolve()
+
+    try {
+      await holder.query('begin')
+      await holder.query(`delete from own_accounts where id = $1`, [id])
+
+      const answered = http()
+        .patch(`/settings/chart/accounts/${id}`)
+        .set('x-test-identity', owner)
+        .send({ name: 'Werkzeuge' })
+        .then((answer) => answer)
+      started = answered
+
+      await untilWaiting(holder)
+      await holder.query('commit')
+
+      const answer = await answered
+
+      expect(answer.status).toBe(404)
+      expect(answer.body.message).toBe('Dieses eigene Konto gibt es nicht mehr.')
+    } finally {
+      try {
+        await holder.query('rollback')
+      } finally {
+        holder.release()
+        await started.catch(() => undefined)
+      }
+    }
+  })
+})
+
+describe('two first choices of the same chart at the same time', () => {
+  it('are both taken, whichever key of the table the later one meets', async () => {
+    // Neither sees a chart, and the later one meets the first at one of the
+    // two keys of the table, at random; a hundred and more businesses with six
+    // choices each meet at both often enough. In rounds, so that the requests
+    // of one round still find a connection.
+    const refused: unknown[] = []
+
+    for (let round = 0; round < 5; round += 1) {
+      const businesses = Array.from({ length: 30 }, () => newId<'tenant'>())
+
+      await admin.query(
+        `insert into tenants (id, name) select id, 'Gleichzeitig' from unnest($1::uuid[]) as id`,
+        [businesses],
+      )
+
+      const answers = await Promise.all(
+        businesses.flatMap((business) =>
+          [1, 2, 3, 4, 5, 6].map(() =>
+            http()
+              .put('/settings/chart')
+              .set('x-test-identity', as(business, 'owner'))
+              .send({ chart: 'skr03' }),
+          ),
+        ),
+      )
+
+      refused.push(
+        ...answers.filter((answer) => answer.status !== 200).map((answer) => answer.body),
+      )
+    }
+
+    expect(refused).toEqual([])
+  })
 })

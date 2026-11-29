@@ -72,19 +72,19 @@ async function chosenChart(tx: TenantTransaction): Promise<Chart | null> {
 }
 
 /**
- * Whether the database refused a write because the chart and the own
- * accounts no longer fit: a change of the chart and a new own account met,
- * each having read the state before the other. The route's own checks cannot
- * see that, only the key between the two tables. Drizzle keeps the driver's
- * error as the cause.
- */
-/**
  * What an own account that is not there is answered with: removed meanwhile,
  * in another tab perhaps. The same for an account of another business, so it
  * tells nothing of one.
  */
 const goneSentence = 'Dieses eigene Konto gibt es nicht mehr.'
 
+/**
+ * Whether the database refused a write because the chart and the own
+ * accounts no longer fit: a change of the chart and a new own account met,
+ * each having read the state before the other. The route's own checks cannot
+ * see that, only the key between the two tables. Drizzle keeps the driver's
+ * error as the cause.
+ */
 function chartMovedUnder(error: unknown): boolean {
   return [error, (error as { cause?: unknown } | undefined)?.cause].some((candidate) => {
     const found = candidate as { code?: unknown; constraint?: unknown } | undefined
@@ -176,14 +176,18 @@ export class ChartController {
       }
 
       try {
+        // A first choice, and nothing on a conflict with either key of the
+        // table: an upsert names one of them, and two first choices at the
+        // same time could meet at the other and refuse the later. Any change
+        // of a chart there is already comes after, by itself.
         await tx
           .insert(chartChoices)
           .values({ tenantId: identity.tenantId, chart })
-          .onConflictDoUpdate({
-            target: chartChoices.tenantId,
-            set: { chart, updatedAt: new Date() },
-            setWhere: ne(chartChoices.chart, chart),
-          })
+          .onConflictDoNothing()
+        await tx
+          .update(chartChoices)
+          .set({ chart, updatedAt: new Date() })
+          .where(and(eq(chartChoices.tenantId, identity.tenantId), ne(chartChoices.chart, chart)))
       } catch (error) {
         throw chartMovedUnder(error)
           ? new ConflictException(
@@ -256,10 +260,13 @@ export class ChartController {
     const name = textFrom(body, 'name', 'Bezeichnung')
 
     return this.database.forTenant(identity, async (tx) => {
+      // Held until the new name is written: removed meanwhile in another tab,
+      // the account is gone here as well, and not renamed into nothing.
       const [existing] = await tx
         .select({ chart: ownAccounts.chart, number: ownAccounts.number })
         .from(ownAccounts)
         .where(eq(ownAccounts.id, id as OwnAccountId))
+        .for('update')
 
       if (!existing) {
         throw new NotFoundException(goneSentence)
