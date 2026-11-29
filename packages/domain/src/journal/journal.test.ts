@@ -58,7 +58,7 @@ describe('a booking', () => {
         { ...opening, lines: [debit('1200', 1_250_001), credit('9000', 1_250_000)] },
         none,
       ),
-    ).toBe('Soll und Haben einer Buchung sind gleich.')
+    ).toBe('Soll und Haben einer Buchung sind nicht gleich.')
   })
 
   it('has a line on each side, two at least', () => {
@@ -281,7 +281,7 @@ describe('the books, for any amounts', () => {
 
         expect(journalEntryProblem('skr03', draft(total), none)).toBeNull()
         expect(journalEntryProblem('skr03', draft(total + 1), none)).toBe(
-          'Soll und Haben einer Buchung sind gleich.',
+          'Soll und Haben einer Buchung sind nicht gleich.',
         )
       }),
     )

@@ -240,7 +240,7 @@ export function journalEntryProblem(
   }
 
   if (!isBalanced(draft.lines)) {
-    return 'Soll und Haben einer Buchung sind gleich.'
+    return 'Soll und Haben einer Buchung sind nicht gleich.'
   }
 
   return null

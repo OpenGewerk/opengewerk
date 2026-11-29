@@ -33,10 +33,14 @@ const journalKey = ['journal'] as const
  * The month the server answered a change with, read in the transaction that
  * made it, taken into the cache before the month is read again: a reading
  * that fails afterwards leaves the screen on the answer and not on the state
- * before the change.
+ * before the change. A reading of the month still on its way began before the
+ * change; it is called off first, so that it cannot land on the answer.
  */
-function took(queries: QueryClient, view: JournalView): void {
-  queries.setQueryData([...journalKey, view.period.year, view.period.month], view)
+async function took(queries: QueryClient, view: JournalView): Promise<void> {
+  const key = [...journalKey, view.period.year, view.period.month]
+
+  await queries.cancelQueries({ queryKey: key, exact: true })
+  queries.setQueryData(key, view)
   // In the background: the dialog closes on the answer and does not wait for it.
   void queries.invalidateQueries({ queryKey: journalKey }).catch(() => undefined)
 }
@@ -47,7 +51,11 @@ function took(queries: QueryClient, view: JournalView): void {
  * and a reading of its month that fails afterwards would offer to reverse it
  * once more.
  */
-function markReversed(queries: QueryClient, entry: JournalEntryView, answer: JournalView): void {
+async function markReversed(
+  queries: QueryClient,
+  entry: JournalEntryView,
+  answer: JournalView,
+): Promise<void> {
   const reversal = answer.entries.find((candidate) => candidate.reverses === entry.id)
 
   if (reversal === undefined) {
@@ -55,8 +63,10 @@ function markReversed(queries: QueryClient, entry: JournalEntryView, answer: Jou
   }
 
   const month = monthOf(entry.bookedOn)
+  const key = [...journalKey, month.year, month.month]
 
-  queries.setQueryData<JournalView>([...journalKey, month.year, month.month], (cached) =>
+  await queries.cancelQueries({ queryKey: key, exact: true })
+  queries.setQueryData<JournalView>(key, (cached) =>
     cached === undefined
       ? cached
       : {
@@ -438,7 +448,7 @@ function OpeningDialog({
           amountCents: amounts[index] ?? 0,
         })),
       })
-      took(queries, view)
+      await took(queries, view)
       onBooked(monthOf(bookedOn))
     } catch (error) {
       setProblem(problemOf(error))
@@ -448,106 +458,108 @@ function OpeningDialog({
 
   return (
     <Dialog title="Eröffnungsbuchung" onClose={busy ? ignore : onClose} width={640}>
-      <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>
-        <div className="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
-          <Field
-            label="Buchungsdatum"
-            type="date"
-            required
-            starred
-            value={bookedOn}
-            onChange={(event) => {
-              setBookedOn(event.target.value)
-            }}
-          />
-          <Field
-            label="Text"
-            required
-            starred
-            maxLength={60}
-            hint="Höchstens 60 Zeichen."
-            value={text}
-            onChange={(event) => {
-              setText(event.target.value)
-            }}
-          />
-        </div>
-        {lines.map((line, index) => (
-          <div
-            key={index}
-            className="grid gap-2.5 sm:grid-cols-[130px_130px_minmax(0,1fr)]"
-            role="group"
-            aria-label={`Zeile ${String(index + 1)}`}
-          >
+      <form onSubmit={(event) => void save(event)}>
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <div className="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
             <Field
-              label="Konto"
-              inputMode="numeric"
+              label="Buchungsdatum"
+              type="date"
               required
-              value={line.account}
+              starred
+              value={bookedOn}
               onChange={(event) => {
-                change(index, { account: event.target.value })
-              }}
-            />
-            <SelectField
-              label="Seite"
-              value={line.side}
-              options={sideOptions}
-              onChange={(value) => {
-                change(index, { side: value as JournalSide })
+                setBookedOn(event.target.value)
               }}
             />
             <Field
-              label="Betrag"
-              numeric
-              unit="€"
-              inputMode="decimal"
+              label="Text"
               required
-              value={line.amount}
+              starred
+              maxLength={60}
+              hint="Höchstens 60 Zeichen."
+              value={text}
               onChange={(event) => {
-                change(index, { amount: event.target.value })
+                setText(event.target.value)
               }}
             />
-            {index >= 2 ? (
-              <Button
-                size="small"
-                icon={Trash2}
-                className="self-end"
-                onClick={() => {
-                  setLines((current) => current.filter((_, at) => at !== index))
-                }}
-              >
-                Zeile entfernen
-              </Button>
-            ) : null}
           </div>
-        ))}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Button
-            size="small"
-            icon={Plus}
-            onClick={() => {
-              setLines((current) => [...current, { account: '', side: 'debit', amount: '' }])
-            }}
-          >
-            Zeile hinzufügen
-          </Button>
-          <span className="text-[13px] text-ink-muted">
-            {`Soll ${euros(sums.debit)} · Haben ${euros(sums.credit)}`}
-          </span>
-        </div>
-        <p className="m-0 text-[13px] text-ink-muted">
-          Eine Eröffnungsbuchung geht auf Bestandskonten wie Bank und Kasse und gegen 9000
-          Saldenvorträge. Erlöse und Aufwand beginnen jedes Jahr bei null.
-        </p>
-        <Problem>{problem}</Problem>
-        <DialogActions>
-          <Button onClick={onClose} disabled={busy}>
-            Abbrechen
-          </Button>
-          <Button type="submit" tone="primary" icon={Check} disabled={busy}>
-            Buchen
-          </Button>
-        </DialogActions>
+          {lines.map((line, index) => (
+            <div
+              key={index}
+              className="grid gap-2.5 sm:grid-cols-[130px_130px_minmax(0,1fr)]"
+              role="group"
+              aria-label={`Zeile ${String(index + 1)}`}
+            >
+              <Field
+                label="Konto"
+                inputMode="numeric"
+                required
+                value={line.account}
+                onChange={(event) => {
+                  change(index, { account: event.target.value })
+                }}
+              />
+              <SelectField
+                label="Seite"
+                value={line.side}
+                options={sideOptions}
+                onChange={(value) => {
+                  change(index, { side: value as JournalSide })
+                }}
+              />
+              <Field
+                label="Betrag"
+                numeric
+                unit="€"
+                inputMode="decimal"
+                required
+                value={line.amount}
+                onChange={(event) => {
+                  change(index, { amount: event.target.value })
+                }}
+              />
+              {index >= 2 ? (
+                <Button
+                  size="small"
+                  icon={Trash2}
+                  className="self-end"
+                  onClick={() => {
+                    setLines((current) => current.filter((_, at) => at !== index))
+                  }}
+                >
+                  Zeile entfernen
+                </Button>
+              ) : null}
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Button
+              size="small"
+              icon={Plus}
+              onClick={() => {
+                setLines((current) => [...current, { account: '', side: 'debit', amount: '' }])
+              }}
+            >
+              Zeile hinzufügen
+            </Button>
+            <span className="text-[13px] text-ink-muted">
+              {`Soll ${euros(sums.debit)} · Haben ${euros(sums.credit)}`}
+            </span>
+          </div>
+          <p className="m-0 text-[13px] text-ink-muted">
+            Eine Eröffnungsbuchung geht auf Bestandskonten wie Bank und Kasse und gegen 9000
+            Saldenvorträge. Erlöse und Aufwand beginnen jedes Jahr bei null.
+          </p>
+          <Problem>{problem}</Problem>
+          <DialogActions>
+            <Button onClick={onClose} disabled={busy}>
+              Abbrechen
+            </Button>
+            <Button type="submit" tone="primary" icon={Check} disabled={busy}>
+              Buchen
+            </Button>
+          </DialogActions>
+        </fieldset>
       </form>
     </Dialog>
   )
@@ -578,45 +590,55 @@ function ReverseDialog({
     try {
       const answer = await reverseBooking(entry.id, bookedOn)
 
-      took(queries, answer)
-      markReversed(queries, entry, answer)
+      await took(queries, answer)
+      await markReversed(queries, entry, answer)
       onBooked(monthOf(bookedOn))
     } catch (error) {
       setProblem(problemOf(error))
       setBusy(false)
+
+      // Another desk may have reversed it meanwhile: the month of the booking
+      // shows what the server holds once the dialog is gone.
+      const month = monthOf(entry.bookedOn)
+
+      void queries
+        .invalidateQueries({ queryKey: [...journalKey, month.year, month.month] })
+        .catch(() => undefined)
     }
   }
 
   return (
     <Dialog title="Buchung stornieren" onClose={busy ? ignore : onClose} width={520}>
-      <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>
-        <p className="m-0 text-[14px]">
-          {`Buchung ${String(entry.number)} vom ${date(entry.bookedOn)}, ${entry.text}, ${euros(total)}.`}
-        </p>
-        <Field
-          label="Buchungsdatum"
-          type="date"
-          required
-          starred
-          hint="Nicht vor der Buchung und in einem Monat, der nicht festgeschrieben ist."
-          value={bookedOn}
-          onChange={(event) => {
-            setBookedOn(event.target.value)
-          }}
-        />
-        <p className="m-0 text-[13px] text-ink-muted">
-          Das Storno bucht die Zeilen der Buchung auf der anderen Seite und verweist auf sie. Die
-          Buchung selbst bleibt stehen.
-        </p>
-        <Problem>{problem}</Problem>
-        <DialogActions>
-          <Button onClick={onClose} disabled={busy}>
-            Abbrechen
-          </Button>
-          <Button type="submit" tone="primary" icon={X} disabled={busy}>
-            Stornieren
-          </Button>
-        </DialogActions>
+      <form onSubmit={(event) => void save(event)}>
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <p className="m-0 text-[14px]">
+            {`Buchung ${String(entry.number)} vom ${date(entry.bookedOn)}, ${entry.text}, ${euros(total)}.`}
+          </p>
+          <Field
+            label="Buchungsdatum"
+            type="date"
+            required
+            starred
+            hint="Nicht vor der Buchung und in einem Monat, der nicht festgeschrieben ist."
+            value={bookedOn}
+            onChange={(event) => {
+              setBookedOn(event.target.value)
+            }}
+          />
+          <p className="m-0 text-[13px] text-ink-muted">
+            Das Storno bucht die Zeilen der Buchung auf der anderen Seite und verweist auf sie. Die
+            Buchung selbst bleibt stehen.
+          </p>
+          <Problem>{problem}</Problem>
+          <DialogActions>
+            <Button onClick={onClose} disabled={busy}>
+              Abbrechen
+            </Button>
+            <Button type="submit" tone="primary" icon={X} disabled={busy}>
+              Stornieren
+            </Button>
+          </DialogActions>
+        </fieldset>
       </form>
     </Dialog>
   )
@@ -640,7 +662,7 @@ function CloseDialog({
     setBusy(true)
 
     try {
-      took(queries, await closeMonth(month.year, month.month))
+      await took(queries, await closeMonth(month.year, month.month))
       onClosed(month)
     } catch (error) {
       setProblem(problemOf(error))

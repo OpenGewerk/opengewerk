@@ -674,9 +674,15 @@ describe('two bookings at the same moment', () => {
 
     try {
       await untilWaiting(admin, second)
-    } finally {
+    } catch (error) {
       first.release()
+      // Both end before the test does, whatever happened to them.
+      await Promise.allSettled([first.done, second])
+
+      throw error
     }
+
+    first.release()
 
     expect([(await first.done).number, (await second).number]).toEqual([1, 2])
   })

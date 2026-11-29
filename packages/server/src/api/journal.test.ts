@@ -176,7 +176,7 @@ describe('the journal', () => {
             { account: '9000', side: 'credit', amountCents: 99 },
           ],
         },
-        'Soll und Haben einer Buchung sind gleich.',
+        'Soll und Haben einer Buchung sind nicht gleich.',
       ],
       [
         {

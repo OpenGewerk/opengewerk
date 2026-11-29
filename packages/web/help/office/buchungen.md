@@ -5,7 +5,7 @@ Hier stehen die Buchungen des Betriebs, Monat für Monat, jede mit ihren Zeilen 
 ## Schritt für Schritt
 
 1. Mit „Eröffnungsbuchung“ die Bestände erfassen, mit denen der Betrieb seine Bücher beginnt, etwa Bank und Kasse gegen 9000 Saldenvorträge.
-2. Eine falsche Eröffnungsbuchung stornieren. Das Storno bucht ihre Zeilen auf der anderen Seite, die Buchung selbst bleibt stehen. Stimmte nur ein Betrag nicht, danach eine neue Eröffnungsbuchung mit den richtigen Beträgen erfassen; das Storno allein bringt das Konto auf null.
+2. Eine falsche Eröffnungsbuchung stornieren. Das Storno bucht ihre Zeilen auf der anderen Seite, die Buchung selbst bleibt stehen. Stimmte nur ein Betrag nicht, danach eine neue Eröffnungsbuchung mit den richtigen Beträgen erfassen; das Storno hebt nur die falsche Buchung auf.
 3. Einen Monat festschreiben, wenn er vorbei ist und alles gebucht ist, spätestens mit der Umsatzsteuer-Voranmeldung.
 
 ## Gut zu wissen

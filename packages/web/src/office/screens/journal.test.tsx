@@ -265,7 +265,7 @@ describe('the journal', () => {
     serverSays(
       'POST',
       '/journal/opening',
-      { message: 'Soll und Haben einer Buchung sind gleich.' },
+      { message: 'Soll und Haben einer Buchung sind nicht gleich.' },
       400,
     )
     mount()
@@ -283,7 +283,7 @@ describe('the journal', () => {
 
     expect(await within(dialog).findByRole('alert')).toHaveProperty(
       'textContent',
-      'Soll und Haben einer Buchung sind gleich.',
+      'Soll und Haben einer Buchung sind nicht gleich.',
     )
   })
 
@@ -402,6 +402,13 @@ describe('the journal', () => {
     const cancel = within(dialog).getByRole('button', { name: 'Abbrechen' })
 
     expect(cancel).toHaveProperty('disabled', true)
+    // What is shown is what went out: the day cannot change while it sends.
+    // A browser locks every field in a disabled fieldset; jsdom does not tell.
+    expect(
+      within(dialog)
+        .getByLabelText(/^Buchungsdatum/)
+        .closest('fieldset')?.disabled,
+    ).toBe(true)
     await userEvent.keyboard('{Escape}')
     expect(screen.getByRole('dialog', { name: 'Buchung stornieren' })).toBeTruthy()
 
@@ -562,6 +569,110 @@ describe('the journal', () => {
 
     expect(await screen.findByText(/Festgeschrieben am/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: `${labelOf(lastMonth)} festschreiben` })).toBeNull()
+  })
+
+  it('keeps the answer of a booking, though a reading of its month begun before lands after it', async () => {
+    signedInAs()
+
+    const answered = globalThis.fetch
+    let late: (() => void) | undefined
+    let asked = false
+
+    // The first reading of last month answers only when the test says so, and
+    // with the month as it was before the booking.
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+      if (!asked && (init?.method ?? 'GET') === 'GET' && path === pathOf(lastMonth)) {
+        asked = true
+
+        return new Promise<Response>((resolve) => {
+          late = () => {
+            resolve(
+              new Response(JSON.stringify(monthView(lastMonth, { entries: [] })), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
+          }
+        })
+      }
+
+      return answered(path, init)
+    })
+    serverSays('POST', '/journal/opening', monthView(lastMonth))
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: labelOf(lastMonth) }))
+    await waitFor(() => {
+      expect(late).toBeDefined()
+    })
+    await userEvent.click(screen.getByRole('button', { name: labelOf(thisMonth) }))
+    await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` })
+    await userEvent.click(screen.getByRole('button', { name: 'Eröffnungsbuchung' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Eröffnungsbuchung' })
+    const day = within(dialog).getByLabelText(/^Buchungsdatum/)
+
+    await userEvent.clear(day)
+    await userEvent.type(
+      day,
+      `${String(lastMonth.year)}-${String(lastMonth.month).padStart(2, '0')}-01`,
+    )
+    await userEvent.type(within(dialog).getByLabelText(/^Text/), 'Saldovortrag Bank')
+
+    const [first, second] = within(dialog).getAllByRole('group', { name: /Zeile/ })
+
+    await userEvent.type(within(first!).getByLabelText('Konto'), '1200')
+    await userEvent.type(within(first!).getByLabelText(/Betrag/), '12.500,00')
+    await userEvent.type(within(second!).getByLabelText(/Betrag/), '12.500,00')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Buchen' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Eröffnungsbuchung' })).toBeNull()
+    })
+
+    // Now the old reading lands.
+    late?.()
+    await new Promise((settled) => setTimeout(settled, 50))
+
+    const table = await screen.findByRole('table', { name: `Buchungen im ${labelOf(lastMonth)}` })
+
+    expect(within(table).getByText('Saldovortrag Kasse')).toBeTruthy()
+  })
+
+  it('reads the month of a booking again when the server says it is reversed already', async () => {
+    signedInAs()
+    serverSays(
+      'POST',
+      '/journal/e-1/reversal',
+      { message: 'Diese Buchung ist schon storniert.' },
+      409,
+    )
+    mount()
+
+    const before = await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` })
+
+    await userEvent.click(within(before).getByRole('button', { name: 'Stornieren' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Buchung stornieren' })
+
+    // Another desk reversed it while the dialog was open.
+    serverSays(
+      'GET',
+      pathOf(thisMonth),
+      monthView(thisMonth, {
+        entries: [
+          { ...monthView(thisMonth).entries[0]!, reversedBy: { year: thisMonth.year, number: 9 } },
+        ],
+      }),
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stornieren' }))
+
+    expect(await within(dialog).findByText('Diese Buchung ist schon storniert.')).toBeTruthy()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+
+    const after = await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` })
+
+    expect(await within(after).findByText('Storniert mit 9')).toBeTruthy()
+    expect(within(after).queryByRole('button', { name: 'Stornieren' })).toBeNull()
   })
 
   it('takes an added line away again, and keeps the others', async () => {
