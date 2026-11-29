@@ -29,7 +29,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   gewechselt, etwa in einem anderen Tab, lehnt der Server ab. Nicht nehmen kann ein eigenes Konto
   eine Nummer, deren Automatik OpenGewerk noch nicht einordnet. Das sind die Konten, bei denen DATEV für einen Erwerb, eine Leistung
   nach § 13b oder ein Skonto keinen Steuersatz nennt (etwa die Sammelkonten für Skonti und der Erwerb des ersten Abnehmers im
-  Dreiecksgeschäft, 3552 bzw. 5552), die Konten für ein Umsatzsteuerlager und die Nummern, die DATEV freihält (R). Scheitert nach
+  Dreiecksgeschäft, 3552 bzw. 5552), die Konten für ein Umsatzsteuerlager, die Nummern, die DATEV freihält (R), und die 0000, die DATEV als fehlendes Konto liest. Scheitert nach
   einer Änderung das Neulesen der Seite, bleibt sie, wie sie ist, und sagt, dass das Gezeigte veraltet sein kann. Eine Migration legt
   dafür zwei Tabellen an, bestehende Daten ändern sich nicht. Warum: Die
   Buchhaltung der Phase 3 bucht auf diese Konten, und ihre Auswertungen lesen aus ihnen. Die ganze Kontenliste liefert OpenGewerk nicht mit, weil DATEV sie auch auszugsweise nicht

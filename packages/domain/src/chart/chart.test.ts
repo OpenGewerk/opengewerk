@@ -516,6 +516,12 @@ describe('the ranges of a chart', () => {
 })
 
 describe('an own account', () => {
+  it('is refused under 0000, which DATEV reads as no account, and taken under 0001', () => {
+    expect(ownAccountProblem('skr03', '0000', 'Kasse')).toMatch(/fehlendes Konto/)
+    expect(ownAccountProblem('skr04', '0000', 'Kasse')).toMatch(/fehlendes Konto/)
+    expect(ownAccountProblem('skr03', '0001', 'Anlagen im Bau')).toBeNull()
+  })
+
   it('takes a free number of four digits and a name', () => {
     expect(ownAccountProblem('skr03', '4986', 'Arbeitskleidung')).toBeNull()
     expect(ownAccountProblem('skr04', '6846', 'Arbeitskleidung')).toBeNull()

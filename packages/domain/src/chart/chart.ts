@@ -690,6 +690,11 @@ export function ownAccountProblem(chart: Chart, number: string, name: string): s
     return 'Eine Kontonummer hat vier Ziffern.'
   }
 
+  // DATEV reads 0000 as no account at all and refuses a booking on it.
+  if (number === '0000') {
+    return 'Die Nummer 0000 liest DATEV als fehlendes Konto.'
+  }
+
   if (shippedNumbers(chart).has(number)) {
     return `Unter ${number} führt der ${chartLabels[chart]} schon ein Konto, das OpenGewerk bebucht.`
   }
