@@ -67,6 +67,14 @@ const immutableNote =
   'Jede Buchung ist ab dem Speichern unveränderlich, wie es die GoBD verlangen; eine Korrektur ist ein Storno. ' +
   'Ein festgeschriebener Monat nimmt keine Buchung mehr an und öffnet sich nicht wieder.'
 
+/**
+ * What a dialog does with a request to close while it sends: nothing. Closed
+ * then, its answer would land in a dialog opened after it.
+ */
+function ignore(): void {
+  // Nothing: the dialog closes once its answer is there.
+}
+
 type Asking =
   | { readonly kind: 'opening' }
   | { readonly kind: 'reverse'; readonly entry: JournalEntryView }
@@ -235,7 +243,8 @@ function EntriesTable({
       )
     }
 
-    return mayWrite && entry.kind === 'opening' && !view.closed ? (
+    // Also in a closed month: the reversal goes into an open one, on its own day.
+    return mayWrite && entry.kind === 'opening' ? (
       <Button
         size="small"
         onClick={() => {
@@ -394,7 +403,7 @@ function OpeningDialog({
   }
 
   return (
-    <Dialog title="Eröffnungsbuchung" onClose={onClose} width={640}>
+    <Dialog title="Eröffnungsbuchung" onClose={busy ? ignore : onClose} width={640}>
       <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>
         <div className="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
           <Field
@@ -476,7 +485,9 @@ function OpeningDialog({
         </p>
         <Problem>{problem}</Problem>
         <DialogActions>
-          <Button onClick={onClose}>Abbrechen</Button>
+          <Button onClick={onClose} disabled={busy}>
+            Abbrechen
+          </Button>
           <Button type="submit" tone="primary" icon={Check} disabled={busy}>
             Buchen
           </Button>
@@ -519,7 +530,7 @@ function ReverseDialog({
   }
 
   return (
-    <Dialog title="Buchung stornieren" onClose={onClose} width={520}>
+    <Dialog title="Buchung stornieren" onClose={busy ? ignore : onClose} width={520}>
       <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>
         <p className="m-0 text-[14px]">
           {`Buchung ${String(entry.number)} vom ${date(entry.bookedOn)}, ${entry.text}, ${euros(total)}.`}
@@ -541,7 +552,9 @@ function ReverseDialog({
         </p>
         <Problem>{problem}</Problem>
         <DialogActions>
-          <Button onClick={onClose}>Abbrechen</Button>
+          <Button onClick={onClose} disabled={busy}>
+            Abbrechen
+          </Button>
           <Button type="submit" tone="primary" icon={X} disabled={busy}>
             Stornieren
           </Button>

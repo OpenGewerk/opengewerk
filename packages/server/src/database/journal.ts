@@ -12,7 +12,27 @@ import {
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, gte, inArray, lt } from 'drizzle-orm'
 
-import { journalEntries, journalLines, journalPeriods } from './schema/index.js'
+import { journalEntries, journalLines, journalPeriods, ownAccounts } from './schema/index.js'
+
+/**
+ * The numbers of the own accounts of the business in its chart, held until
+ * the transaction ends (`FOR KEY SHARE`), for a booking that is checked
+ * against them. Removing one of them waits for the booking, and then the key
+ * of its line refuses it; read without the lock, an account removed between
+ * the check and the line would leave a line on an account that is gone.
+ */
+export async function ownAccountsForBooking(
+  tx: TenantTransaction,
+  chart: Chart,
+): Promise<ReadonlySet<string>> {
+  const rows = await tx
+    .select({ number: ownAccounts.number })
+    .from(ownAccounts)
+    .where(eq(ownAccounts.chart, chart))
+    .for('key share')
+
+  return new Set(rows.map((row) => row.number))
+}
 
 /** What `book` writes beside the draft. */
 export interface Booking {

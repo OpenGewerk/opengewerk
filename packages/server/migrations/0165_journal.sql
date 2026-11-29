@@ -149,6 +149,7 @@ AS $$
 DECLARE
 	v_month integer := extract(month from new.booked_on)::integer;
 	v_reverses_kind text;
+	v_reverses_sealed timestamptz;
 BEGIN
 	new.year := extract(year from new.booked_on)::integer;
 
@@ -165,11 +166,17 @@ BEGIN
 	END IF;
 
 	IF new.reverses_id IS NOT NULL THEN
-		SELECT kind INTO v_reverses_kind FROM public.journal_entries
+		SELECT kind, sealed_at INTO v_reverses_kind, v_reverses_sealed FROM public.journal_entries
 		WHERE tenant_id = new.tenant_id AND id = new.reverses_id;
 
 		IF v_reverses_kind = 'reversal' THEN
 			RAISE EXCEPTION 'Ein Storno wird nicht storniert.' USING ERRCODE = 'OG017';
+		END IF;
+
+		-- Only a booking that is sealed: one still open could take lines after
+		-- its reversal was sealed, which then cancels it no longer.
+		IF v_reverses_kind IS NOT NULL AND v_reverses_sealed IS NULL THEN
+			RAISE EXCEPTION 'Storniert wird eine versiegelte Buchung.' USING ERRCODE = 'OG017';
 		END IF;
 	END IF;
 

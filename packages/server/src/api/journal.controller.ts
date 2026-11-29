@@ -35,6 +35,7 @@ import {
   bookingsOf,
   closedPeriodsOf,
   closePeriod,
+  ownAccountsForBooking,
   reverse,
 } from '../database/journal.js'
 import { chartChoices, ownAccounts } from '../database/schema/index.js'
@@ -231,11 +232,7 @@ export class JournalController {
       }
 
       const draft = { kind: 'opening' as const, bookedOn, documentDate: bookedOn, text, lines }
-      const problem = journalEntryProblem(
-        chart,
-        draft,
-        new Set((await ownAccountsOf(tx, chart)).keys()),
-      )
+      const problem = journalEntryProblem(chart, draft, await ownAccountsForBooking(tx, chart))
 
       if (problem !== null) {
         throw new BadRequestException(problem)

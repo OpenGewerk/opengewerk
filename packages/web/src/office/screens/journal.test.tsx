@@ -317,6 +317,63 @@ describe('the journal', () => {
     })
   })
 
+  it('reverses a booking of a closed month as well, into an open one', async () => {
+    signedInAs()
+    serverSays(
+      'GET',
+      pathOf(thisMonth),
+      monthView(thisMonth, { closed: true, closedAt: '2026-11-02T10:00:00Z' }),
+    )
+    mount()
+
+    const table = await screen.findByRole('table', { name: `Buchungen im ${labelOf(thisMonth)}` })
+
+    expect(within(table).getAllByRole('button', { name: 'Stornieren' })).toHaveLength(1)
+  })
+
+  it('cannot be closed while it sends, so that its answer lands in no other dialog', async () => {
+    signedInAs()
+
+    const answered = globalThis.fetch
+    let land: (() => void) | undefined
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? new Promise<Response>((resolve) => {
+            land = () => {
+              resolve(
+                new Response(JSON.stringify(monthView(thisMonth)), {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            }
+          })
+        : answered(path, init),
+    )
+    mount()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Stornieren' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Buchung stornieren' })
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stornieren' }))
+    await waitFor(() => {
+      expect(land).toBeDefined()
+    })
+
+    const cancel = within(dialog).getByRole('button', { name: 'Abbrechen' })
+
+    expect(cancel).toHaveProperty('disabled', true)
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('dialog', { name: 'Buchung stornieren' })).toBeTruthy()
+
+    land?.()
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Buchung stornieren' })).toBeNull()
+    })
+  })
+
   it('says that nothing is booked before the chart is chosen', async () => {
     signedInAs()
     serverSays('GET', pathOf(thisMonth), monthView(thisMonth, { chart: null, entries: [] }))
