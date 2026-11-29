@@ -360,6 +360,57 @@ describe('a choice on its way', () => {
     })
   })
 
+  it('lets the choice the server took go when a reading lands while the screen is left', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+
+    const answered = globalThis.fetch
+    let land: (() => void) | undefined
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Promise<Response>((resolve) => {
+            land = () => {
+              resolve(
+                new Response(JSON.stringify({ ...kept, chart: 'skr04', own: [] }), {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            }
+          })
+        : answered(path, init),
+    )
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={client}>
+        <InRouter>
+          <Leaving />
+        </InRouter>
+      </QueryClientProvider>,
+    )
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+    land?.()
+    await waitFor(() => {
+      expect(client.isMutating()).toBe(0)
+    })
+
+    // A reading lands while nothing shows the chart: another tab chose SKR03 back meanwhile.
+    await client.refetchQueries({ queryKey: ['chart'], exact: true, type: 'all' })
+
+    // Back on the screen, the next reading fails; the one that came through speaks for the server.
+    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+
+    expect(await screen.findByText(stale)).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'SKR03', checked: true })).toBeTruthy()
+  })
+
   it('keeps the choice and says the screen may be old when the chart cannot be read again', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/chart', { ...kept, own: [] })

@@ -20,7 +20,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
-import { type FormEvent, useEffect, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import {
@@ -79,25 +79,6 @@ export function ChartScreen() {
   // a new cache, as for every screen of the office.
   const view = useQuery({ queryKey: ['chart'], queryFn: chartOfAccounts })
   const mayWrite = useMay('settings.write')
-  const queries = useQueryClient()
-
-  // A reading that comes through speaks for the server, also one with the
-  // same chart as before and one of a query the cache had let go meanwhile:
-  // what the server took without a reading after it (`Took`) is over then.
-  useEffect(
-    () =>
-      queries.getQueryCache().subscribe((event) => {
-        if (
-          event.type === 'updated' &&
-          event.action.type === 'success' &&
-          event.query.queryKey.length === 1 &&
-          event.query.queryKey[0] === 'chart'
-        ) {
-          queries.setQueryData(tookKey, null)
-        }
-      }),
-    [queries],
-  )
   // One change at a time on the whole screen: each answer is the whole chart,
   // and two on their way could land in either order. Counted in the cache of
   // the queries and not held by the screen, so that it outlasts leaving the
@@ -193,9 +174,37 @@ function useWrite(): (work: () => Promise<void>) => Promise<void> {
  * kept: in the cache of the queries and not by the panel, so that it outlasts
  * leaving the screen and coming back, as the lock does. Not under `['chart']`,
  * which reading the chart again would read as well. The next reading that
- * comes through ends it (`ChartScreen`).
+ * comes through ends it (`keepTook`).
  */
 const tookKey = ['chart-took'] as const
+
+/** The clients whose cache already ends what the server took with every reading. */
+const endingTook = new WeakSet<QueryClient>()
+
+/**
+ * Keeps what the server took, and sees to it that a reading that comes
+ * through ends it: also one with the same chart as before, one of a query the
+ * cache had let go meanwhile, and one that lands after the screen was left.
+ * Watched on the cache of the client, for as long as the client lives, so
+ * that no screen has to be open for it.
+ */
+function keepTook(queries: QueryClient, took: Chart | null): void {
+  if (took !== null && !endingTook.has(queries)) {
+    endingTook.add(queries)
+    queries.getQueryCache().subscribe((event) => {
+      if (
+        event.type === 'updated' &&
+        event.action.type === 'success' &&
+        event.query.queryKey.length === 1 &&
+        event.query.queryKey[0] === 'chart'
+      ) {
+        queries.setQueryData(tookKey, null)
+      }
+    })
+  }
+
+  queries.setQueryData(tookKey, took)
+}
 
 function useTook(): readonly [Chart | null, (took: Chart | null) => void] {
   const queries = useQueryClient()
@@ -210,7 +219,7 @@ function useTook(): readonly [Chart | null, (took: Chart | null) => void] {
   return [
     data,
     (took) => {
-      queries.setQueryData(tookKey, took)
+      keepTook(queries, took)
     },
   ]
 }
