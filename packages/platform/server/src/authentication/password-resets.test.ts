@@ -143,6 +143,16 @@ describe('a NUL in what a client sends to better-auth (opengewerk#1143)', () => 
       code: 'NUL_IN_TEXT',
       message: 'Die Angaben passen nicht zum Datenmodell.',
     })
+
+    // better-auth reads the token from the query as well.
+    const inQuery = await http()
+      .post(`${authenticationPath}/reset-password`)
+      .query({ token: 'abc\u0000def' })
+      .set('origin', origin)
+      .send({ newPassword: second })
+      .expect(400)
+
+    expect(inQuery.body).toMatchObject({ code: 'NUL_IN_TEXT' })
   })
 
   it('lets a password with a NUL through, which reaches the database only as its hash', async () => {
