@@ -176,6 +176,13 @@ export function reversalLines(lines: readonly JournalLine[]): JournalLine[] {
 const openingKinds = new Set(['asset', 'liability', 'equity', 'carryforward'])
 
 /**
+ * The account every opening booking is booked against, in both charts:
+ * 9000 Saldenvorträge, Sachkonten. Bank against cash is a transfer, not an
+ * opening.
+ */
+export const openingCarryforward = '9000'
+
+/**
  * Why a booking cannot go into the journal as it is asked for, or null.
  * German, because the office reads it.
  *
@@ -241,6 +248,13 @@ export function journalEntryProblem(
 
   if (!isBalanced(draft.lines)) {
     return 'Soll und Haben einer Buchung sind nicht gleich.'
+  }
+
+  if (
+    draft.kind === 'opening' &&
+    !draft.lines.some((line) => line.account === openingCarryforward)
+  ) {
+    return `Eine Eröffnungsbuchung geht gegen ${openingCarryforward} Saldenvorträge.`
   }
 
   return null

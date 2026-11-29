@@ -223,7 +223,10 @@ export class JournalController {
   read(@CurrentIdentity() identity: RequestIdentity, @Query() query: Record<string, unknown>) {
     const period = periodFrom(query, todayInGermany())
 
-    return this.database.forTenant(identity, (tx) => this.view(tx, period))
+    // One state of the business for the whole month: the chart, the closed
+    // months, the bookings and their reversals, read one after the other,
+    // fit together only when no booking or closing lands between them.
+    return this.database.readingTenant(identity, (tx) => this.view(tx, period))
   }
 
   /**

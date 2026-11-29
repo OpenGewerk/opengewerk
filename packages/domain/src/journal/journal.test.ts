@@ -153,6 +153,25 @@ describe('an opening booking', () => {
     }
   })
 
+  it('goes against 9000, and bank against cash is no opening', () => {
+    // Bank and cash: 1200 and 1000 in SKR03, 1800 and 1600 in SKR04.
+    for (const [chart, bank, cash] of [
+      ['skr03', '1200', '1000'],
+      ['skr04', '1800', '1600'],
+    ] as const) {
+      expect(
+        journalEntryProblem(
+          chart,
+          { ...opening, lines: [debit(bank, 100), credit(cash, 100)] },
+          none,
+        ),
+        chart,
+      ).toBe('Eine Eröffnungsbuchung geht gegen 9000 Saldenvorträge.')
+    }
+
+    expect(journalEntryProblem('skr03', opening, none)).toBeNull()
+  })
+
   it('carries no tax key', () => {
     expect(
       journalEntryProblem(
