@@ -141,9 +141,13 @@ async function readAgain(queries: QueryClient): Promise<boolean> {
   return (queries.getQueryState(['chart'])?.errorUpdateCount ?? 0) === failures
 }
 
-/** When the chart on the screen was last read. */
-function readAt(queries: QueryClient): number {
-  return queries.getQueryState(['chart'])?.dataUpdatedAt ?? 0
+/**
+ * How often the chart on the screen has been read: a count and not a time, so
+ * that neither a clock that went back nor two readings in the same millisecond
+ * can pass one reading for another.
+ */
+function readings(queries: QueryClient): number {
+  return queries.getQueryState(['chart'])?.dataUpdateCount ?? 0
 }
 
 /** The key every change of the chart runs under, which the lock of the screen counts. */
@@ -173,12 +177,12 @@ function ChoicePanel({
   const [draft, setDraft] = useState<Chart | null>(null)
   // A choice the server took while reading the chart again failed: it stays
   // on the screen until a later reading, which then speaks for the server.
-  // Told apart by the stamp of the reading, not by which is later: the clock
-  // of the device may have gone back meanwhile.
   const [keptSince, setKeptSince] = useState<number | null>(null)
   const current = view.chart
-  const held = keptSince !== null && readAt(queries) !== keptSince ? null : draft
+  const held = keptSince !== null && readings(queries) !== keptSince ? null : draft
   const picked = held ?? current
+  // Kept, the choice is the server's already: saving it again would send what it has.
+  const confirmed = keptSince !== null && held !== null
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
 
@@ -194,12 +198,18 @@ function ChoicePanel({
         setDraft(null)
         setKeptSince(null)
       } else {
-        setKeptSince(readAt(queries))
+        setKeptSince(readings(queries))
       }
     },
-    onError: (error) => {
+    onError: async (error) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Der Kontenrahmen ließ sich nicht speichern.'))
+
+      // A conflict tells of a change meanwhile, such as an own account kept in
+      // another tab: the screen shows it, and the choice made here stays.
+      if (error instanceof RequestRefused && error.status === 409) {
+        await readAgain(queries)
+      }
     },
   })
 
@@ -244,7 +254,7 @@ function ChoicePanel({
               type="submit"
               tone="primary"
               icon={Check}
-              disabled={writing || picked === null || picked === current}
+              disabled={writing || confirmed || picked === null || picked === current}
             >
               {save.isPending ? 'Einen Moment' : 'Speichern'}
             </Button>

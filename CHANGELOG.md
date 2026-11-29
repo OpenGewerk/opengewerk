@@ -25,7 +25,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Automatik gehabt haben kann (etwa 8196 bzw. 4186, bis 2025 ein Erlöskonto, seit 2026 reserviert). Eigene Konten legt der Inhaber unter einer freien Nummer aus vier
   Ziffern an, mit einer Bezeichnung bis 60 Zeichen ohne Steuerzeichen, und solange es welche gibt, bleibt der Kontenrahmen; das hält
   auch die Datenbank fest, und treffen ein Wechsel und ein neues eigenes Konto gleichzeitig aufeinander, sagt die Antwort auf das
-  spätere, was geschehen ist. Ein neues eigenes Konto nennt den Kontenrahmen, unter dem es begonnen wurde; hat ihn inzwischen jemand
+  spätere, was geschehen ist, und die Seite liest den Kontenrahmen neu. Ein neues eigenes Konto nennt den Kontenrahmen, unter dem es begonnen wurde; hat ihn inzwischen jemand
   gewechselt, etwa in einem anderen Tab, lehnt der Server ab, und die Seite liest den Kontenrahmen neu. Auf der Seite geht eine
   Änderung zur Zeit hinaus, auch wenn jemand sie verlässt und zurückkommt, bevor die Änderung angekommen ist. Nicht nehmen kann ein eigenes Konto
   eine Nummer, deren Automatik OpenGewerk noch nicht einordnet. Das sind die Konten, bei denen DATEV für einen Erwerb, eine Leistung

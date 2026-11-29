@@ -134,6 +134,11 @@ function Leaving() {
   )
 }
 
+/** Whether a button cannot be pressed, by its attribute or, while focused, by its state. */
+function unpressable(button: HTMLElement): boolean {
+  return button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true'
+}
+
 /** Whether a choice cannot be changed, by its own attribute or by its group. */
 function locked(element: HTMLElement): boolean {
   return element.hasAttribute('disabled') || element.closest('fieldset')?.disabled === true
@@ -266,6 +271,8 @@ describe('a choice on its way', () => {
     // claim either: the choice stays where it was made, and the screen says it may be old.
     expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
     expect(screen.getByText('Gespeichert.')).toBeTruthy()
+    // The server has the choice already, so nothing offers to send it once more.
+    expect(unpressable(screen.getByRole('button', { name: 'Speichern' }))).toBe(true)
 
     // A later reading speaks for the server again, here after another tab chose SKR03 back:
     // the kept choice and the warning go, and nothing offers SKR04 to save once more. That
@@ -280,6 +287,28 @@ describe('a choice on its way', () => {
       expect(screen.queryByText(stale)).toBeNull()
     })
     expect(screen.getByRole('radio', { name: 'SKR03', checked: true })).toBeTruthy()
+  })
+})
+
+describe('a choice the server refuses', () => {
+  it('reads the chart again, so that the own account that holds it is seen', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    serverSays(
+      'PUT',
+      '/settings/chart',
+      { message: 'Gerade ist ein eigenes Konto entstanden.' },
+      409,
+    )
+    mount()
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    // Another tab kept an own account meanwhile, and this one has not read it yet.
+    serverSays('GET', '/settings/chart', kept)
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect(await screen.findByText('Gerade ist ein eigenes Konto entstanden.')).toBeTruthy()
+    expect((await screen.findAllByText('Arbeitskleidung')).length).toBeGreaterThan(0)
   })
 })
 
