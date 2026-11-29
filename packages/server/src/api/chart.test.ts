@@ -185,11 +185,26 @@ describe('an own account', () => {
   })
 
   it('belongs to whoever answers for the business, not to the office', async () => {
+    const [own] = (await view()).own
+
     await http()
       .post('/settings/chart/accounts')
       .set('x-test-identity', office)
       .send({ chart: 'skr03', number: '4987', name: 'Schutzkleidung' })
       .expect(403)
+    await http()
+      .patch(`/settings/chart/accounts/${own!.id}`)
+      .set('x-test-identity', office)
+      .send({ name: 'Schutzkleidung' })
+      .expect(403)
+    await http()
+      .delete(`/settings/chart/accounts/${own!.id}`)
+      .set('x-test-identity', office)
+      .expect(403)
+
+    expect((await view()).own).toEqual([
+      expect.objectContaining({ number: '4986', name: 'Arbeitskleidung' }),
+    ])
   })
 
   it('keeps the chart from changing as long as it is there', async () => {

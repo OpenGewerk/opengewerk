@@ -8,6 +8,7 @@ import {
   tripCharacteristicLabel,
 } from '@opengewerk/platform-domain'
 
+import { chartLabels } from '../chart/chart.js'
 import type { VatRate } from '../rules/tax.js'
 import { accessRequestStatusLabel, accessSubjectLabel } from './access-request.js'
 import { applianceMobilityLabel } from './appliance.js'
@@ -161,6 +162,9 @@ export const valueWords: Readonly<Record<string, Readonly<Record<string, Words>>
     cable_installation_method: cableInstallationMethodLabel,
   },
   time_entries: { kind: timeEntryKindLabel },
+  // SKR03 and SKR04 as DATEV writes them (#320).
+  chart_choices: { chart: chartLabels },
+  own_accounts: { chart: chartLabels },
   // Copper and aluminium by name (#462).
   supplier_article_metals: { metal: metalNames },
   supplier_metal_prices: { metal: metalNames },
