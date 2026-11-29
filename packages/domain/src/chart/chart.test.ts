@@ -52,7 +52,12 @@ describe('the tax groups', () => {
           const account = accountFor(chart, revenuePurposes[group], day)
 
           expect(account.number).toMatch(/^[0-9]{4}$/)
-          expect(account.automatic, `${chart} ${group} ${day}`).not.toBeNull()
+          // Either the account books the tax by itself, or the group has none to book
+          // (the small business until 2024, on 8195 and 4185 without an automatic).
+          expect(
+            account.automatic !== null || taxKeys[group] === null,
+            `${chart} ${group} ${day}`,
+          ).toBe(true)
           expect(taxKeyOf(chart, account.number, group, day)).toBeNull()
         }
       }
