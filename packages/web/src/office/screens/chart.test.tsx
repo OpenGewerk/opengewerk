@@ -411,6 +411,81 @@ describe('a choice on its way', () => {
     expect(screen.getByRole('radio', { name: 'SKR03', checked: true })).toBeTruthy()
   })
 
+  it('keeps the choice the server took when a reading begun before it lands afterwards', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+
+    const answered = globalThis.fetch
+    let land: (() => void) | undefined
+    let late: (() => void) | undefined
+    let holding = false
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return new Promise<Response>((resolve) => {
+          land = () => {
+            resolve(
+              new Response(JSON.stringify({ ...kept, chart: 'skr04', own: [] }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
+          }
+        })
+      }
+
+      if (holding && path === '/settings/chart') {
+        holding = false
+
+        // The chart as it was before the change, held back until after it.
+        return new Promise<Response>((resolve) => {
+          late = () => {
+            resolve(
+              new Response(JSON.stringify({ ...kept, own: [] }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
+          }
+        })
+      }
+
+      return answered(path, init)
+    })
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={client}>
+        <InRouter>
+          <Leaving />
+        </InRouter>
+      </QueryClientProvider>,
+    )
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    // A reading begins before the change and is held back.
+    holding = true
+    void client.refetchQueries({ queryKey: ['chart'], exact: true })
+    await waitFor(() => {
+      expect(late).toBeDefined()
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+    land?.()
+    await waitFor(() => {
+      expect(client.isMutating()).toBe(0)
+    })
+
+    // Only now the reading from before lands, with SKR03; it does not pass for a later one.
+    late?.()
+    serverSays('GET', '/settings/chart', { message: 'Gerade nicht erreichbar.' }, 503)
+    await userEvent.click(screen.getByRole('button', { name: 'Seite wechseln' }))
+
+    expect(await screen.findByText(stale)).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'SKR04', checked: true })).toBeTruthy()
+  })
+
   it('keeps the choice and says the screen may be old when the chart cannot be read again', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/chart', { ...kept, own: [] })

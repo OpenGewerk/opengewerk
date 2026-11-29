@@ -138,6 +138,10 @@ export function ChartScreen() {
 async function readAgain(queries: QueryClient): Promise<boolean> {
   const before = readings(queries)
 
+  // A reading begun before the change may still be on its way, also one that
+  // nothing on the screen waits for any longer; it would land with the chart
+  // from before and pass for a later one. Called off, its answer is dropped.
+  await queries.cancelQueries({ queryKey: ['chart'], exact: true })
   await queries.invalidateQueries({ queryKey: ['chart'] })
 
   return readings(queries) > before
