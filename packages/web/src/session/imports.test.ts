@@ -99,7 +99,7 @@ describe('a refused upload of an import', () => {
   it('names another account signed in, and the page asks again who is signed in, as for every request', async () => {
     const client = new QueryClient()
     const askedAgain = vi.spyOn(client, 'invalidateQueries')
-    const view = render(createElement(QueryProvider, { client }, null))
+    const view = render(createElement(QueryProvider, { client, children: null }))
 
     answeringUploads(
       409,
