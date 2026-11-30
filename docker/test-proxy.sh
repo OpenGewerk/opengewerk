@@ -53,6 +53,19 @@ if grep -nE '^[[:space:]]*Header[[:space:]]' "$templates/apache.conf"; then
   fail 'apache.conf setzt einen Header in der Antwort'
 fi
 check 'keine Vorlage setzt einen Header in der Antwort'
+# A file of an import from DATANORM has up to 200 MB (#1155), and both
+# templates let it through at its route; behind 2 MB everywhere else, a
+# catalogue got 413 from the proxy before the application saw it.
+import_path='suppliers/[^/]+/imports/files/[0-9a-f]{64}$'
+grep -qF "location ~ \"^/$import_path\" {" "$templates/nginx.conf" ||
+  fail 'nginx.conf hat keinen Block für die Dateien eines Imports'
+grep -qF 'client_max_body_size 200m;' "$templates/nginx.conf" ||
+  fail 'nginx.conf lässt keine Datei eines Imports bis 200 MB durch'
+[ "$(grep -cF "$import_path" "$templates/apache.conf")" -ge 2 ] ||
+  fail 'apache.conf nimmt die Dateien eines Imports nicht von 2 MB und 50 MB aus'
+grep -qF -- '-gt 209715200' "$templates/apache.conf" ||
+  fail 'apache.conf lässt keine Datei eines Imports bis 200 MB durch'
+check 'beide Vorlagen lassen eine Datei eines Imports bis 200 MB durch'
 
 mkdir -p "$work/letsencrypt/live/$name"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$name" \
