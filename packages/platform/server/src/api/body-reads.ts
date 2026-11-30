@@ -20,11 +20,16 @@ import { identityProperty, type RequestWithIdentity } from './identity.js'
  * holding a place costs the bytes of a real file and not a byte every half
  * minute. An account whose body was cut off or broken off waits two minutes
  * before it reads again (as with the files of an import of the application).
+ *
+ * The holders that routes nobody signs in to name (`BodyHolder`) hold no more
+ * together than `namedBytes`, as much as one account: what everybody who was
+ * not signed in held together before a route could name a holder.
  */
 export const bodyReadLimits: Readonly<{
   accountBytes: number
   tenantBytes: number
   instanceBytes: number
+  namedBytes: number
   quietMs: number
   wholeMs: number
   waitAfterCutMs: number
@@ -32,6 +37,7 @@ export const bodyReadLimits: Readonly<{
   accountBytes: 40_000_000,
   tenantBytes: 65_000_000,
   instanceBytes: 256_000_000,
+  namedBytes: 40_000_000,
   quietMs: 30_000,
   wholeMs: 240_000,
   waitAfterCutMs: 120_000,
@@ -59,21 +65,18 @@ function refused(message: string): HttpException {
 }
 
 /**
- * Whom a read counts against: an account and its tenant. A route nobody signs
- * in to names its own, under keys no account or tenant has (a prefix of its
- * own), so that its senders are not one account with everybody else who is not
- * signed in, and a sender whose body was cut off does not make all of them wait.
+ * Whom a read counts against where a route nobody signs in to names it: an
+ * account and its tenant, so that its senders are not one account with
+ * everybody else who is not signed in, and a sender whose body was cut off does
+ * not make all of them wait. The route takes both from a set it checked before
+ * (a tenant that exists, the address a request came from), never as a request
+ * writes them. Their keys are kept apart from those of accounts signed in, so
+ * that no holder a route names is ever an account or a tenant, and all of them
+ * together hold no more than `namedBytes`.
  */
 export interface BodyHolder {
   readonly tenant: string
   readonly account: string
-}
-
-/** The account signed in and its tenant; empty keys for a request nobody signed. */
-function signedInHolder(request: Request): BodyHolder {
-  const identity = (request as RequestWithIdentity)[identityProperty]
-
-  return { tenant: identity?.tenantId ?? '', account: identity?.userId ?? '' }
 }
 
 /** Bytes held, by key. */
@@ -107,6 +110,8 @@ class BodyReads {
   limits = { ...bodyReadLimits }
 
   private held = 0
+  /** What the holders routes name hold, all of them together. */
+  private named = 0
   private readonly byTenant = new Held()
   private readonly byAccount = new Held()
   private readonly cutAt = new Map<string, number>()
@@ -125,28 +130,33 @@ class BodyReads {
    * @throws HttpException 408 when the body came too slowly
    * @throws BadRequestException when its sender broke off
    */
-  async read(
-    request: Request,
-    most: number,
-    holder: BodyHolder = signedInHolder(request),
-  ): Promise<Buffer | null> {
+  async read(request: Request, most: number, holder?: BodyHolder): Promise<Buffer | null> {
     // An application that still reads the body in front of the route holds
     // it already; there is nothing left to wait for.
     if (Buffer.isBuffer(request.body)) {
       return bodyBytesOf(request, most)
     }
 
-    const { tenant, account } = holder
+    const identity = (request as RequestWithIdentity)[identityProperty]
+    // A holder a route names lives under keys of its own, which no account
+    // and no tenant signed in has.
+    const tenant = holder === undefined ? (identity?.tenantId ?? '') : `named:${holder.tenant}`
+    const account = holder === undefined ? (identity?.userId ?? '') : `named:${holder.account}`
     const said = Number(request.header('content-length') ?? '')
     const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
     const charge = announced ? Math.min(Math.max(said, 0), most) : most
+    const named = holder === undefined ? 0 : charge
     const now = Date.now()
 
-    // What waited long enough goes, so that the list holds only who waits.
+    // What waited long enough goes, so that the list holds only who waits. It
+    // is in the order of the cuts, and the first that still waits ends the
+    // look: a read does not walk all who wait.
     for (const [key, at] of this.cutAt) {
-      if (at + this.limits.waitAfterCutMs <= now) {
-        this.cutAt.delete(key)
+      if (at + this.limits.waitAfterCutMs > now) {
+        break
       }
+
+      this.cutAt.delete(key)
     }
 
     if (this.cutAt.has(account)) {
@@ -155,6 +165,7 @@ class BodyReads {
 
     if (
       this.held + charge > this.limits.instanceBytes ||
+      this.named + named > this.limits.namedBytes ||
       this.byTenant.of(tenant) + charge > this.limits.tenantBytes ||
       this.byAccount.of(account) + charge > this.limits.accountBytes
     ) {
@@ -162,18 +173,23 @@ class BodyReads {
     }
 
     this.held += charge
+    this.named += named
     this.byTenant.add(tenant, charge)
     this.byAccount.add(account, charge)
 
     try {
       return await this.timed(request, most, charge)
     } catch (error) {
-      // Cut off or broken off: the account waits before it holds a place again.
+      // Cut off or broken off: the account waits before it holds a place
+      // again. Set anew at the end, so that the list stays in the order of the
+      // cuts when two reads of one account are cut off.
+      this.cutAt.delete(account)
       this.cutAt.set(account, Date.now())
 
       throw error
     } finally {
       this.held -= charge
+      this.named -= named
       this.byTenant.add(tenant, -charge)
       this.byAccount.add(account, -charge)
     }
