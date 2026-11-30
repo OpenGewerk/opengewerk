@@ -7,6 +7,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  accountChanged,
+  AnsweredForAnotherAccount,
   directWrite,
   httpTransport,
   onOtherAccount,
@@ -276,5 +278,63 @@ describe('the account a request names', () => {
     stop()
     await expect(request('/staff')).rejects.toBeInstanceOf(RequestRefused)
     expect(heard).toBe(2)
+  })
+})
+
+/**
+ * An answer that arrives after another account took the page over belongs to
+ * the one before. Handed to a screen, it went into the emptied cache under a
+ * key that names no account, and the next screen read it there.
+ */
+describe('an answer after another account took the page over', () => {
+  /** A fetch that answers only when the test says so. */
+  function heldAnswer(): () => void {
+    let answer = (): void => undefined
+
+    vi.stubGlobal(
+      'fetch',
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = () => {
+            resolve(
+              new Response('{"entries":["Eintrag von Anna"]}', {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
+          }
+        }),
+    )
+
+    return () => {
+      answer()
+    }
+  }
+
+  it('reaches no screen, and one asked afterwards is answered as ever', async () => {
+    const answer = heldAnswer()
+    const asked = request('/records')
+
+    accountChanged()
+    answer()
+
+    await expect(asked).rejects.toBeInstanceOf(AnsweredForAnotherAccount)
+
+    const again = heldAnswer()
+    const afterwards = request('/records')
+
+    again()
+
+    await expect(afterwards).resolves.toEqual({ entries: ['Eintrag von Anna'] })
+  })
+
+  it('reaches no screen as a file either', async () => {
+    const answer = heldAnswer()
+    const asked = requestFile('/records/export', 'text/csv')
+
+    accountChanged()
+    answer()
+
+    await expect(asked).rejects.toBeInstanceOf(AnsweredForAnotherAccount)
   })
 })

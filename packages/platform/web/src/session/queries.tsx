@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, queryOptions, useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect } from 'react'
 
-import { isRefusedForGood, onOtherAccount } from '../sync/transport.js'
+import { accountChanged, isRefusedForGood, onOtherAccount } from '../sync/transport.js'
 import { type Account, availableTenants, currentAccount, legalTexts } from './session.js'
 
 /**
@@ -86,8 +86,9 @@ const keptAcrossAccounts = new Set(['account', 'legal-texts'])
  * requests for access of one tenant were otherwise shown to the next account
  * signed in on the same page, until the answer for it arrived, and for good
  * where asking again failed. The answer of `accountQuery` says who it is now;
- * when that changes, what was asked for the one before goes. Returns the way
- * to stop watching.
+ * when that changes, what was asked for the one before goes, and so does what
+ * is still on its way for it (`accountChanged`): an answer that came later
+ * would otherwise land in the emptied cache. Returns the way to stop watching.
  */
 export function forgetOnAccountChange(client: QueryClient): () => void {
   let known: string | null | undefined
@@ -101,6 +102,7 @@ export function forgetOnAccountChange(client: QueryClient): () => void {
     const who = account ? `${account.userId}:${account.tenantId ?? ''}` : null
 
     if (known !== undefined && who !== known) {
+      accountChanged()
       client.removeQueries({
         predicate: (query) => !keptAcrossAccounts.has(String(query.queryKey[0])),
       })

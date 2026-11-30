@@ -8,7 +8,7 @@ import { render } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { request, RequestRefused } from '../sync/transport.js'
+import { AnsweredForAnotherAccount, request, RequestRefused } from '../sync/transport.js'
 import { askAgainOnOtherAccount, forgetOnAccountChange, queries, QueryProvider } from './queries.js'
 
 /**
@@ -137,6 +137,46 @@ describe('the answers of a page when another account signs in on it', () => {
     expect(client.getQueryData(['tenants'])).toBeUndefined()
 
     stop()
+  })
+
+  it('go also when they are still on their way, and not for the same account again', async () => {
+    const client = new QueryClient()
+    const stop = forgetOnAccountChange(client)
+    const answers: (() => void)[] = []
+
+    vi.stubGlobal(
+      'fetch',
+      () =>
+        new Promise<Response>((resolve) => {
+          answers.push(() => {
+            resolve(
+              new Response('["Anfrage von Anna"]', {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
+          })
+        }),
+    )
+
+    client.setQueryData(['account'], someone('anna', 't-1'))
+
+    // Asked for Anna; the same account answered again keeps it hers.
+    const kept = request('/privacy/access-requests')
+
+    client.setQueryData(['account'], someone('anna', 't-1'))
+    answers.shift()?.()
+    await expect(kept).resolves.toEqual(['Anfrage von Anna'])
+
+    // Asked for Anna, answered once Bert is signed in on the page.
+    const late = request('/privacy/access-requests')
+
+    client.setQueryData(['account'], someone('bert', 't-1'))
+    answers.shift()?.()
+    await expect(late).rejects.toBeInstanceOf(AnsweredForAnotherAccount)
+
+    stop()
+    vi.unstubAllGlobals()
   })
 })
 
