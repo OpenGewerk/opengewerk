@@ -141,10 +141,11 @@ export class ArticleImportsController {
   )
   async upload(
     @CurrentIdentity() identity: RequestIdentity,
+    @Param('supplierId') supplierId: string,
     @Param('sha256') sha256: string,
     @Req() request: Request,
   ) {
-    this.importerOf(identity)
+    const importer = this.importerOf(identity)
 
     const malformed = fileHashProblem(sha256)
 
@@ -152,7 +153,9 @@ export class ArticleImportsController {
       throw new BadRequestException(malformed)
     }
 
-    // Refused before a byte of the body is read.
+    // Both refused before a byte of the body is read.
+    await this.imports.refuseUnlessSupplier(importer, supplierId as SupplierId)
+
     const busy = this.busyFor(identity)
 
     if (busy) {

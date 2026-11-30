@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto'
 import { createHash } from 'node:crypto'
 
 import type { ArticleImport, ImportSummary, RoleKey } from '@opengewerk/domain'
+import type * as Sync from '@opengewerk/platform-web/sync'
 import { SyncProvider, openLocalStore } from '@opengewerk/platform-web/sync'
 import { TestServer } from '@opengewerk/platform-web/testing'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -182,6 +183,25 @@ function anImport(
   } as ArticleImport
 }
 
+/**
+ * Where the page stands in its changes of account (`accountTurn`): a test
+ * moves it to have another account take the page over.
+ */
+const page = vi.hoisted(() => ({ turn: 0 }))
+
+vi.mock('@opengewerk/platform-web/sync', async (importOriginal) => {
+  const original = await importOriginal<typeof Sync>()
+
+  return {
+    ...original,
+    accountTurn: () => page.turn,
+    stillTurn: (turn: number) => turn === page.turn,
+  }
+})
+
+/** What happens while a file is being sent, where a test says. */
+let whileSending: () => void = () => undefined
+
 /** The stand in for a browser sending a file: it records the request and says yes. */
 class FakeRequest {
   readonly upload: { onprogress: ((event: ProgressEvent) => void) | null } = { onprogress: null }
@@ -200,6 +220,7 @@ class FakeRequest {
 
   send(body: Blob) {
     uploads.push({ path: this.path, size: body.size })
+    whileSending()
     this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 2 } as ProgressEvent)
     this.status = 200
     this.responseText = '{}'
@@ -211,6 +232,8 @@ beforeEach(() => {
   calls = []
   answers = []
   uploads = []
+  page.turn = 0
+  whileSending = () => undefined
   server = new TestServer()
   server.put('suppliers', {
     id: 's-1',
@@ -341,6 +364,36 @@ describe('the files of a delivery', () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/lieferanten/s-1/import/i-1')
     })
+  })
+
+  /**
+   * The queue ran on after another account took the page over, and the files
+   * still waiting went up under the one now.
+   */
+  it('stop going up once another account took the page over, for the files still waiting', async () => {
+    signedInAs('office')
+    await mount('/lieferanten/s-1/import')
+
+    const person = userEvent.setup()
+
+    // While the first goes up, somebody else signs in on the browser.
+    whileSending = () => {
+      page.turn += 1
+    }
+
+    await person.upload(
+      await screen.findByLabelText('Dateien der Lieferung', { selector: 'input' }),
+      [
+        new File(['A;N;5700123;00;Mantelleitung'], 'DATANORM.001'),
+        new File(['P;A;5700123;1;99500'], 'DATPREIS.001'),
+      ],
+    )
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/Inzwischen ist hier jemand anderes angemeldet/)).toHaveLength(2)
+    })
+    expect(uploads).toHaveLength(1)
+    expect(screen.queryByText('Hochgeladen')).toBeNull()
   })
 
   it('refuse a file larger than an import takes, before it goes up', async () => {

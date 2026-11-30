@@ -1,8 +1,10 @@
 import type { ArticleImport, ImportCharset, IsoDate } from '@opengewerk/domain'
 import {
-  refusalSentence,
+  accountTurn,
+  AnsweredForAnotherAccount,
+  refusalOf,
   request,
-  RequestRefused,
+  stillTurn,
   workingInHeaders,
 } from '@opengewerk/platform-web/sync'
 
@@ -35,14 +37,28 @@ export async function sha256Of(file: Blob): Promise<string> {
  * Stores one file of a delivery and says how far it is, in hundredths. With
  * `XMLHttpRequest` and not `fetch`, which says nothing about a body going up;
  * a catalogue of a wholesaler takes a minute.
+ *
+ * Past `request`, so it does itself what `request` does about another
+ * account: it sends nothing once the page works for another account than at
+ * `turn` (`accountTurn`, taken when the file was queued), turns an answer
+ * that came after the change away (`AnsweredForAnotherAccount`), and a
+ * refusal that names another account signed in is heard by the page
+ * (`refusalOf`).
  */
 export function uploadImportFile(
   supplierId: string,
   sha256: string,
   file: Blob,
   onProgress: (part: number) => void,
+  turn: number = accountTurn(),
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (!stillTurn(turn)) {
+      reject(new AnsweredForAnotherAccount())
+
+      return
+    }
+
     const sending = new XMLHttpRequest()
 
     sending.open('PUT', `${base(supplierId)}/files/${sha256}`)
@@ -61,26 +77,29 @@ export function uploadImportFile(
     }
     sending.onload = () => {
       if (sending.status >= 200 && sending.status < 300) {
-        resolve()
+        if (stillTurn(turn)) {
+          resolve()
+        } else {
+          reject(new AnsweredForAnotherAccount())
+        }
 
         return
       }
 
-      let message = `Der Server hat die Datei abgelehnt (${String(sending.status)}).`
+      let body: unknown = null
 
       try {
-        const said = (JSON.parse(sending.responseText) as { message?: unknown }).message
-
-        if (typeof said === 'string') {
-          // In German where the route gave no sentence of its own, as every
-          // other request has it (opengewerk#1145).
-          message = refusalSentence(sending.status, said)
-        }
+        body = JSON.parse(sending.responseText) as unknown
       } catch {
         // The status says enough.
       }
 
-      reject(new RequestRefused(sending.status, message))
+      // In German where the route gave no sentence of its own, as every other
+      // request has it (opengewerk#1145), and heard by the page where it
+      // names another account signed in.
+      const refused = refusalOf(sending.status, body)
+
+      reject(stillTurn(turn) ? refused : new AnsweredForAnotherAccount())
     }
     sending.onerror = () => {
       reject(new TypeError('Failed to fetch'))

@@ -23,7 +23,13 @@ import {
 } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
 import { Empty, NoteBox, PageHead, RecordColumns, Screen } from '@opengewerk/platform-web/office'
-import { RequestRefused, text, useRecord } from '@opengewerk/platform-web/sync'
+import {
+  accountTurn,
+  AnsweredForAnotherAccount,
+  RequestRefused,
+  text,
+  useRecord,
+} from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Check, Paperclip, Plus, RefreshCw, Upload } from 'lucide-react'
@@ -269,17 +275,26 @@ export function NewImportScreen() {
     )
   }
 
-  async function send(entry: Chosen) {
+  async function send(entry: Chosen, turn: number) {
     try {
       const sha256 = await sha256Of(entry.file)
 
-      await uploadImportFile(supplierId, sha256, entry.file, (part) => {
-        update(entry.key, { part: Math.min(part, 99) })
-      })
+      await uploadImportFile(
+        supplierId,
+        sha256,
+        entry.file,
+        (part) => {
+          update(entry.key, { part: Math.min(part, 99) })
+        },
+        turn,
+      )
       update(entry.key, { sha256, part: 100 })
     } catch (error) {
       update(entry.key, {
-        problem: saidWhy(error, 'Die Datei kam nicht an. Keine Verbindung.'),
+        problem:
+          error instanceof AnsweredForAnotherAccount
+            ? error.message
+            : saidWhy(error, 'Die Datei kam nicht an. Keine Verbindung.'),
       })
     }
   }
@@ -308,10 +323,15 @@ export function NewImportScreen() {
 
     setChosen((before) => [...before, ...entries])
 
+    // For whoever chose them: the queue runs on after the screen is gone, and
+    // a file waiting in it does not go up once another account took the page
+    // over (`accountTurn`).
+    const turn = accountTurn()
+
     // One after another: the server takes one file of a business at a time.
     for (const entry of entries) {
       if (entry.problem === null) {
-        queue.current = queue.current.then(() => send(entry))
+        queue.current = queue.current.then(() => send(entry, turn))
       }
     }
   }

@@ -8,13 +8,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   accountChanged,
+  accountTurn,
   AnsweredForAnotherAccount,
   directWrite,
   httpTransport,
+  isOtherAccount,
   onOtherAccount,
+  refusalOf,
   request,
   RequestRefused,
   requestFile,
+  stillTurn,
   workAs,
   workingInHeaders,
 } from './transport.js'
@@ -279,6 +283,25 @@ describe('the account a request names', () => {
     await expect(request('/staff')).rejects.toBeInstanceOf(RequestRefused)
     expect(heard).toBe(2)
   })
+
+  it('heard as another account signed in past `request` tells whoever listens as well', () => {
+    let heard = 0
+    const stop = onOtherAccount(() => {
+      heard += 1
+    })
+
+    // An upload over XMLHttpRequest reads status and body itself (`refusalOf`).
+    expect(refusalOf(409, { code: 'in_use', message: 'Abgelehnt.' }).message).toBe('Abgelehnt.')
+    expect(refusalOf(500, null).message).toBe('Der Server hat die Anfrage abgelehnt (500).')
+    expect(heard).toBe(0)
+
+    const refused = refusalOf(409, { code: 'other_account', message: 'Abgelehnt.' })
+
+    expect(isOtherAccount(refused)).toBe(true)
+    expect(heard).toBe(1)
+
+    stop()
+  })
 })
 
 /**
@@ -366,5 +389,16 @@ describe('an answer after another account took the page over', () => {
     answer()
 
     await expect(asked).rejects.toBeInstanceOf(AnsweredForAnotherAccount)
+  })
+
+  it('is known past `request` by the turn taken when the work was asked for', () => {
+    const turn = accountTurn()
+
+    expect(stillTurn(turn)).toBe(true)
+
+    accountChanged()
+
+    expect(stillTurn(turn)).toBe(false)
+    expect(stillTurn(accountTurn())).toBe(true)
   })
 })

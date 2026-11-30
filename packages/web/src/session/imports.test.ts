@@ -1,10 +1,34 @@
-import { RequestRefused } from '@opengewerk/platform-web/sync'
+import type * as Sync from '@opengewerk/platform-web/sync'
+import {
+  accountTurn,
+  AnsweredForAnotherAccount,
+  isOtherAccount,
+  RequestRefused,
+} from '@opengewerk/platform-web/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { uploadImportFile } from './imports.js'
 
-/** An upload that the server answers with the given status and body, at once. */
-function answeringUploads(status: number, body: string): void {
+/** Whether another account took the page over while a file went up, where a test says so. */
+const takeover = vi.hoisted(() => ({ happened: false }))
+
+vi.mock('@opengewerk/platform-web/sync', async (importOriginal) => {
+  const original = await importOriginal<typeof Sync>()
+
+  return {
+    ...original,
+    stillTurn: (turn: number) => !takeover.happened && original.stillTurn(turn),
+  }
+})
+
+/** How many uploads went out to the server. */
+let sent = 0
+
+/**
+ * An upload that the server answers with the given status and body, at once,
+ * with `meanwhile` in between.
+ */
+function answeringUploads(status: number, body: string, meanwhile = (): void => undefined): void {
   class Answering {
     status = 0
     responseText = ''
@@ -18,6 +42,8 @@ function answeringUploads(status: number, body: string): void {
     setRequestHeader(): void {}
 
     send(): void {
+      sent += 1
+      meanwhile()
       this.status = status
       this.responseText = body
       this.onload?.()
@@ -27,13 +53,15 @@ function answeringUploads(status: number, body: string): void {
   vi.stubGlobal('XMLHttpRequest', Answering)
 }
 
+function uploaded(turn?: number): Promise<unknown> {
+  return uploadImportFile('s-1', 'a'.repeat(64), new Blob(['x']), () => {}, turn).then(
+    () => 'stored',
+    (error: unknown) => error,
+  )
+}
+
 async function refusedUpload(): Promise<RequestRefused> {
-  const refused: unknown = await uploadImportFile(
-    's-1',
-    'a'.repeat(64),
-    new Blob(['x']),
-    () => {},
-  ).catch((error: unknown) => error)
+  const refused = await uploaded()
 
   expect(refused).toBeInstanceOf(RequestRefused)
 
@@ -42,6 +70,8 @@ async function refusedUpload(): Promise<RequestRefused> {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  takeover.happened = false
+  sent = 0
 })
 
 /**
@@ -60,5 +90,47 @@ describe('a refused upload of an import', () => {
     answeringUploads(422, '{"message":"Die Datei ist kein DATANORM."}')
 
     expect((await refusedUpload()).message).toBe('Die Datei ist kein DATANORM.')
+  })
+
+  it('names another account signed in, as every request does, so that the page asks again', async () => {
+    answeringUploads(
+      409,
+      '{"code":"other_account","message":"Hier ist jemand anderes angemeldet."}',
+    )
+
+    expect(isOtherAccount(await refusedUpload())).toBe(true)
+  })
+})
+
+/**
+ * A queue of uploads ran on after another account took the page over, and the
+ * files waiting in it went up under the one now, to the supplier of the
+ * business before.
+ */
+describe('an upload of an import after another account took the page over', () => {
+  it('sends nothing for a file queued before', async () => {
+    answeringUploads(200, '{}')
+
+    expect(await uploaded(accountTurn() - 1)).toBeInstanceOf(AnsweredForAnotherAccount)
+    expect(sent).toBe(0)
+
+    expect(await uploaded(accountTurn())).toBe('stored')
+    expect(sent).toBe(1)
+  })
+
+  it('turns away the answer to a file that was going up meanwhile', async () => {
+    answeringUploads(200, '{}', () => {
+      takeover.happened = true
+    })
+
+    expect(await uploaded()).toBeInstanceOf(AnsweredForAnotherAccount)
+  })
+
+  it('turns away a refusal that came meanwhile, with its sentence about the one before', async () => {
+    answeringUploads(422, '{"message":"Die Datei von Anna ist kein DATANORM."}', () => {
+      takeover.happened = true
+    })
+
+    expect(await uploaded()).toBeInstanceOf(AnsweredForAnotherAccount)
   })
 })

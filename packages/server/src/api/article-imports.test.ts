@@ -50,6 +50,8 @@ let imports: ArticleImports
 let storageRoot: string
 
 let hansa = ''
+/** A supplier of the other business. */
+let southern = ''
 let cable = ''
 let other = ''
 let breaker = ''
@@ -81,9 +83,10 @@ function put(
   bytes: Uint8Array,
   who = office,
   sha256 = createHash('sha256').update(bytes).digest('hex'),
+  supplier = hansa,
 ) {
   return http()
-    .put(`/suppliers/${hansa}/imports/files/${sha256}`)
+    .put(`/suppliers/${supplier}/imports/files/${sha256}`)
     .set('x-test-identity', who)
     .set('Content-Type', 'application/octet-stream')
     .send(Buffer.from(bytes))
@@ -186,6 +189,7 @@ beforeAll(async () => {
   await app.init()
   imports = app.get(ArticleImports)
   imports.today = () => today
+  southern = (await send('post', '/suppliers', { name: 'Großhandel Süd' }, 201, elsewhere)).id
 
   hansa = (await send('post', '/suppliers', { name: 'Elektro-Großhandel Hansa' }, 201)).id
   // The business's markup on material, 25 % (#463). The cable and the breaker
@@ -318,6 +322,28 @@ describe('a file of a delivery', () => {
     await put(new Uint8Array(0)).expect(400)
   })
 
+  /**
+   * A page that went on uploading after another account took it over sent
+   * the files of the business before to the supplier of that one, under the
+   * one now, and they were stored under the one now.
+   */
+  it('is refused at a supplier that is not of the business, before its body is read', async () => {
+    const bytes = new TextEncoder().encode('V an einen fremden Lieferanten')
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+
+    await put(bytes, elsewhere).expect(404)
+    await put(bytes, elsewhere, sha256, newId<'supplier'>()).expect(404)
+    expect(await count('select count(*) from files where sha256 = $1', [sha256])).toBe(0)
+
+    await put(bytes, elsewhere, sha256, southern).expect(200)
+    expect(
+      await count('select count(*) from files where tenant_id = $1 and sha256 = $2', [
+        south.id,
+        sha256,
+      ]),
+    ).toBe(1)
+  })
+
   it('is read one at a time for each business, and a second one meanwhile is refused before its body is read', async () => {
     const server = app.getHttpServer() as Server
 
@@ -362,7 +388,12 @@ describe('a file of a delivery', () => {
 
       // Another business is not locked out by it; with one place on the
       // instance only, it would be.
-      await put(new TextEncoder().encode('V eines anderen Betriebs'), elsewhere).expect(200)
+      await put(
+        new TextEncoder().encode('V eines anderen Betriebs'),
+        elsewhere,
+        undefined,
+        southern,
+      ).expect(200)
 
       const controller = app.get(ArticleImportsController)
       const before = controller.readLimits
@@ -370,7 +401,12 @@ describe('a file of a delivery', () => {
       controller.readLimits = { ...before, atOnce: 1 }
 
       try {
-        await put(new TextEncoder().encode('V eines anderen Betriebs, voll'), elsewhere).expect(429)
+        await put(
+          new TextEncoder().encode('V eines anderen Betriebs, voll'),
+          elsewhere,
+          undefined,
+          southern,
+        ).expect(429)
       } finally {
         controller.readLimits = before
       }
@@ -515,6 +551,8 @@ describe('a file of a delivery', () => {
         await put(
           new TextEncoder().encode('V ein anderer Betrieb'),
           JSON.stringify({ userId: 'south', tenantId: south.id, roles: ['owner'] }),
+          undefined,
+          southern,
         ).expect(200)
 
         // Its wait over, both store again.

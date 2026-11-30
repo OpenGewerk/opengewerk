@@ -256,6 +256,16 @@ export class ArticleImports {
     this.running.add(running)
   }
 
+  /**
+   * Refuses a supplier that is none of the business's, or deleted, as every
+   * route of an import does: a file goes up to the address of its supplier,
+   * and a page that went on uploading for another business than the one now
+   * signed in would otherwise store it under the one now.
+   */
+  async refuseUnlessSupplier(importer: Importer, supplierId: SupplierId): Promise<void> {
+    await this.database.forTenant(importer, (tx) => supplierOf(tx, supplierId))
+  }
+
   list(importer: Importer, supplierId: SupplierId): Promise<readonly ArticleImport[]> {
     return this.database.forTenant(importer, async (tx) => {
       const rows = await tx
