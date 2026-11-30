@@ -70,6 +70,10 @@ export const journalEntries = pgTable(
     uniqueIndex('journal_entries_reversal')
       .on(table.reversesId)
       .where(sql`${table.reversesId} is not null`),
+    // One booking per document (#322): issued once, booked once.
+    uniqueIndex('journal_entries_document')
+      .on(table.tenantId, table.documentId)
+      .where(sql`${table.documentId} is not null and ${table.kind} = 'regular'`),
     index('journal_entries_booked_idx').on(table.tenantId, table.bookedOn),
     foreignKey({
       columns: [table.tenantId, table.chart],

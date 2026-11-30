@@ -114,6 +114,8 @@ export { type FormValue, type FormValues, type GroupBlock, readFormValues } from
 export * from './chart/chart.js'
 // The journal of #321, booked on the accounts of that chart.
 export * from './journal/journal.js'
+// What an issued document books into it (#322).
+export * from './journal/document-posting.js'
 export * from './deadlines/core.js'
 export * from './deadlines/deadline.js'
 // The kind, the registry and its factory share their names with the general

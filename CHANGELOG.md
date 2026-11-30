@@ -9,6 +9,23 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Ausgangsbelege verbuchen sich von selbst ins Journal (#322). Rechnung, Schlussrechnung, Sammelrechnung,
+  Abschlagsrechnung, Teilrechnung und Dauerrechnung buchen beim Festschreiben, in derselben Transaktion: Forderungen an
+  Erlös und Umsatzsteuer je Satz, aus dem eingefrorenen Stand des Belegs. Bei Soll-Versteuerung steht die Buchung am Tag
+  der Leistung und die Steuer auf „Umsatzsteuer“, bei Ist-Versteuerung am Datum der Rechnung und auf „Umsatzsteuer nicht
+  fällig“. Eine Abschlagsrechnung bucht ihre Steuer immer auf „nicht fällig“, denn sie entsteht erst mit der Zahlung. Die
+  Schlussrechnung bucht, was die Leistung zu den Abschlägen hinzufügt, und bei Soll-Versteuerung wird mit ihr die Steuer
+  der Abschläge fällig, die noch nicht bezahlt ist. Von einem Abschlag ohne Buchung, festgeschrieben vor der Wahl des
+  Kontenrahmens, zieht sie nur ab, was auf ihn eingegangen ist, und bucht den Rest als Teil der Leistung mit, ohne Steuer
+  umzubuchen, die nie auf dem Konto stand. Kleinunternehmer und § 13b buchen ohne Steuer auf ihre
+  eigenen Erlöskonten, der Nullsteuersatz für PV auf Erlöse 0 %. Eine Stornorechnung storniert die Buchung der Rechnung,
+  mit ihrem eigenen Datum als Belegdatum. Der Buchungstext nennt Belegart und Nummer, nicht den Kunden: Eine Buchung wird
+  nie geändert oder gelöscht, und ein Name darin bliebe nach der Löschung des Kunden stehen; wessen Beleg es ist, sagt der
+  Beleg, auf den sie verweist, und die Auskunft an den Kunden enthält seine Buchungen mit ihren Zeilen. Liegt der
+  Tag in einem festgeschriebenen Monat, steht die Buchung am ersten Tag des nächsten offenen. Scheitert die Buchung, wird
+  der Beleg nicht festgeschrieben, und jeder Beleg bucht höchstens einmal. Ein Betrieb ohne gewählten Kontenrahmen
+  schreibt fest wie bisher. Warum: Die EÜR, die Voranmeldung und die BWA der Phase 3 rechnen aus dem Journal, und ohne
+  die Ausgangsbelege fehlte darin der größte Teil der Erlöse.
 - Das Journal der Buchhaltung unter „Buchhaltung, Journal“ (#321): doppelte Buchführung auf den Konten des Kontenrahmens,
   je Monat mit den Zeilen jeder Buchung im Soll und im Haben. Eine Buchung wird mit ihren Zeilen geschrieben und in
   derselben Transaktion versiegelt; dabei prüft die Datenbank, dass Soll und Haben gleich sind, und danach ändert und
@@ -93,6 +110,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   oder für 200 MB bei etwa 5,5 Mbit/s. Warum nicht länger: Die Grenze von Node gilt für jede Route des Servers, und sie
   für einen Import anzuheben, ließe auch jede andere Anfrage, ohne Anmeldung eingeschlossen, doppelt so lange langsam
   senden.
+- Die Vorlagen für den Proxy (`docker/proxy/apache.conf`, `docker/proxy/nginx.conf`) lassen eine Datei eines Imports aus
+  DATANORM bis 200 MB durch (#1155). Bisher bekam jeder Katalog über 2 MB vom Proxy sofort 413, bevor die Anwendung ihn
+  sah, weil nur `/files/` und `/sync` größer sein durften. Wer seinen Proxy nach einer der Vorlagen eingerichtet hat,
+  übernimmt den neuen Block für `/suppliers/<Lieferant>/imports/files/<Prüfsumme>` von Hand; `docs/betrieb.md` nennt den
+  Pfad jetzt bei den Grenzen. Warum: Der Import nimmt eine Datei bis 200 MB an, und hinter den Vorlagen ging davon nichts
+  über 2 MB durch.
 - Lehnt der Server etwas ohne eigenen Satz ab, steht auf dem Bildschirm ein deutscher Satz statt „Not Found“,
   „Forbidden“ oder „Internal Server Error“ (#1145), ebenso für einen Pfad ohne Route. Warum: Im Server werfen 147
   Stellen ein 404 ohne Satz, und Nest schickt dann sein englisches Wort, das die Bildschirme unverändert zeigten. Die
