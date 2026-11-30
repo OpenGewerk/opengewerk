@@ -30,6 +30,8 @@ export interface Credit {
 export interface OpenItems {
   readonly invoices: readonly OpenInvoice[]
   readonly credits: readonly Credit[]
+  /** The number of the bank account a payment books on, null before the business chose its chart. */
+  readonly bankAccount: string | null
 }
 
 /**

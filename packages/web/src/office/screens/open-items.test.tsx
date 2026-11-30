@@ -101,7 +101,7 @@ const credit = {
   creditCents: 5_000,
 } as const
 
-const items: OpenItems = { invoices: [final, later], credits: [credit] }
+const items: OpenItems = { invoices: [final, later], credits: [credit], bankAccount: '1200' }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: fixed })
@@ -111,10 +111,12 @@ beforeEach(() => {
   serverSays('GET', '/payments/open-items?customerId=c-1', {
     invoices: [later, final],
     credits: [],
+    bankAccount: '1200',
   })
   serverSays('GET', '/payments/open-items?customerId=c-2', {
     invoices: [{ ...later, documentId: 'd-231', number: 'RE-2026-0231', customerId: 'c-2' }],
     credits: [credit],
+    bankAccount: '1200',
   })
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
@@ -197,6 +199,7 @@ describe('the open items', () => {
       (within(dialog).getByLabelText('Betrag für RE-2026-0242') as HTMLInputElement).value,
     ).toBe('131,74')
     expect(within(dialog).getByText(/Rest als Guthaben: 0,00\s€/)).toBeDefined()
+    expect(within(dialog).getByText('1200 Bank')).toBeDefined()
 
     await person.clear(within(dialog).getByLabelText('Betrag für RE-2026-0242'))
 

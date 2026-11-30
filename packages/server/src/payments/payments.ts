@@ -1,4 +1,5 @@
 import {
+  accountFor,
   allocationBookingOf,
   allocationPosting,
   type BilledAmount,
@@ -994,6 +995,8 @@ export interface Credit {
 export interface OpenItems {
   readonly invoices: readonly OpenInvoice[]
   readonly credits: readonly Credit[]
+  /** The number of the bank account a payment books on, null before the business chose its chart. */
+  readonly bankAccount: string | null
 }
 
 /**
@@ -1080,7 +1083,13 @@ export async function openItems(
       (left.number ?? '').localeCompare(right.number ?? ''),
   )
 
-  return { invoices, credits: await creditsOf(tx, customerId) }
+  const chart = await chosenChartOf(tx)
+
+  return {
+    invoices,
+    credits: await creditsOf(tx, customerId),
+    bankAccount: chart === null ? null : accountFor(chart, 'bank', today).number,
+  }
 }
 
 /** Every payment with something left as credit, oldest first. */

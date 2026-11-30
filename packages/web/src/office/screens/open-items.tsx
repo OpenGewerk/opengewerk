@@ -73,6 +73,11 @@ export function paymentsChanged(queries: QueryClient): void {
   }
 }
 
+/** The account a payment books on, with its number once the business keeps a journal. */
+function bankOf(items: OpenItems | undefined): string {
+  return items?.bankAccount ? `${items.bankAccount} Bank` : 'Bank'
+}
+
 function days(count: number): string {
   return count === 1 ? '1 Tag' : `${String(count)} Tagen`
 }
@@ -603,7 +608,7 @@ export function PaymentDialog({
             />
           </div>
           <Facts>
-            <Fact label="Konto">Bank</Fact>
+            <Fact label="Konto">{bankOf(open.data)}</Fact>
           </Facts>
           {customerId !== '' && open.data && invoices.length === 0 ? (
             <p className="m-0 text-[13px] text-ink-muted">
@@ -636,22 +641,25 @@ export function PaymentDialog({
                       {centsAsInput(invoice.openCents)}
                     </Cell>
                     <Cell numeric>
-                      <label className="sr-only" htmlFor={`anteil-${invoice.documentId}`}>
-                        {`Betrag für ${invoice.number ?? 'die Rechnung'}`}
-                      </label>
-                      <input
-                        id={`anteil-${invoice.documentId}`}
-                        inputMode="decimal"
-                        value={partOf(invoice.documentId)}
-                        onChange={(event) => {
-                          setTyped((before) => ({
-                            ...before,
-                            [invoice.documentId]: event.target.value,
-                          }))
-                          setProblem(null)
-                        }}
-                        className="numeric h-[34px] w-full rounded-control border border-strong bg-input px-2.5 text-right text-[14px] text-ink"
-                      />
+                      <span className="flex items-center gap-2">
+                        <label className="sr-only" htmlFor={`anteil-${invoice.documentId}`}>
+                          {`Betrag für ${invoice.number ?? 'die Rechnung'}`}
+                        </label>
+                        <input
+                          id={`anteil-${invoice.documentId}`}
+                          inputMode="decimal"
+                          value={partOf(invoice.documentId)}
+                          onChange={(event) => {
+                            setTyped((before) => ({
+                              ...before,
+                              [invoice.documentId]: event.target.value,
+                            }))
+                            setProblem(null)
+                          }}
+                          className="numeric h-[34px] w-full rounded-control border border-strong bg-input px-2.5 text-right text-[14px] text-ink"
+                        />
+                        <span className="text-[14px] text-ink-muted">€</span>
+                      </span>
                     </Cell>
                   </tr>
                 ))}
@@ -785,20 +793,27 @@ export function SetOffDialog({
               }}
             />
           </div>
-          <Field
-            label="Verrechnet am"
-            type="date"
-            required
-            starred
-            min={credit.receivedOn}
-            max={today()}
-            hint="Nicht vor der Zahlung und nicht in der Zukunft."
-            value={on}
-            onChange={(event) => {
-              setOn(event.target.value)
-              setProblem(null)
-            }}
-          />
+          <div className="sm:max-w-[170px]">
+            <Field
+              label="Verrechnet am"
+              type="date"
+              required
+              starred
+              min={credit.receivedOn}
+              max={today()}
+              hint="Nicht vor der Zahlung und nicht in der Zukunft."
+              value={on}
+              onChange={(event) => {
+                setOn(event.target.value)
+                setProblem(null)
+              }}
+            />
+          </div>
+          {open.data && invoices.length === 0 ? (
+            <p className="m-0 text-[13px] leading-normal text-ink-muted">
+              Bei diesem Kunden ist keine Rechnung offen. Das Guthaben lässt sich zurückzahlen.
+            </p>
+          ) : null}
           {invoice && left !== null ? (
             <p className="m-0 text-[13px] leading-normal text-ink-muted">
               {`Danach sind von ${invoice.number ?? 'der Rechnung'} noch ${euros(left)} offen. Bei Ist-Versteuerung wird die Umsatzsteuer auf diesen Teil an diesem Tag fällig.`}
@@ -835,6 +850,10 @@ export function RefundDialog({
   readonly onDone: () => void
 }) {
   const queries = useQueryClient()
+  const open = useQuery({
+    queryKey: [...openItemsKey, credit.customerId],
+    queryFn: () => openItems(credit.customerId),
+  })
   const [amount, setAmount] = useState(() => centsAsInput(credit.creditCents))
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
@@ -907,7 +926,7 @@ export function RefundDialog({
             />
           </div>
           <Facts>
-            <Fact label="Von Konto">Bank</Fact>
+            <Fact label="Von Konto">{bankOf(open.data)}</Fact>
           </Facts>
           <p className="m-0 text-[13px] leading-normal text-ink-muted">
             Erfasst wird die Überweisung, die schon hinausgegangen ist. OpenGewerk überweist nichts

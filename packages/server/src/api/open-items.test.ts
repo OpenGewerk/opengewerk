@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { addDays, type IsoDate, type TenantId } from '@opengewerk/domain'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
+import { type SQL, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -464,6 +465,64 @@ describe('a payment', () => {
 
     expect(items.credits.some((credit) => credit.paymentId === payment.id)).toBe(false)
     expect(items.invoices.some((item) => item.documentId === invoice.id)).toBe(false)
+  })
+})
+
+describe('a payment as it was written', () => {
+  it('is reversed once and changed in nothing else, nor is the part its allocation pays', async () => {
+    const invoice = await issued(north)
+    const { payment, allocations } = await paid(north, {
+      amountCents: 10_000,
+      shares: [{ documentId: invoice.id, amountCents: 10_000 }],
+    })
+    const refused = (work: Promise<unknown>) =>
+      work.then(
+        () => null,
+        (error: unknown) =>
+          (error as { code?: string; cause?: { code?: string } }).cause?.code ??
+          (error as { code?: string }).code,
+      )
+    const asApplication = (statement: (id: string) => SQL, id: string | undefined) =>
+      database.forTenant({ tenantId: north.id }, (tx) => tx.execute(statement(id ?? '')))
+
+    // The application may change only these columns, and the triggers only so.
+    await http()
+      .post(`/payments/${payment.id}/reversal`)
+      .set('x-test-identity', north.office)
+      .expect(200)
+    expect(
+      await refused(
+        asApplication(
+          (id) =>
+            sql`update payments set reversed_on = '2026-01-01', reversed_at = now() where id = ${id}`,
+          payment.id,
+        ),
+      ),
+    ).toBe('OG021')
+    expect(
+      await refused(
+        asApplication(
+          (id) => sql`update payments set journal = 'outside' where id = ${id}`,
+          payment.id,
+        ),
+      ),
+    ).toBe('OG021')
+    expect(
+      await refused(
+        asApplication(
+          (id) => sql`update payment_allocations set split = '{"grossCents": 1}' where id = ${id}`,
+          allocations[0]?.id,
+        ),
+      ),
+    ).toBe('OG021')
+    expect(
+      await refused(
+        asApplication(
+          (id) => sql`update payments set amount_cents = 1 where id = ${id}`,
+          payment.id,
+        ),
+      ),
+    ).toBe('42501')
   })
 })
 
