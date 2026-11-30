@@ -138,15 +138,19 @@ class BodyReads {
     }
 
     const identity = (request as RequestWithIdentity)[identityProperty]
-    // A holder a route names lives under keys of its own, which no account
-    // and no tenant signed in has.
-    const tenant = holder === undefined ? (identity?.tenantId ?? '') : `named:${holder.tenant}`
-    const account = holder === undefined ? (identity?.userId ?? '') : `named:${holder.account}`
+    // A holder a route names and an account signed in live under keys with
+    // prefixes of their own, so that they never meet, whatever an id is like.
+    const tenant =
+      holder === undefined ? `signed:${identity?.tenantId ?? ''}` : `named:${holder.tenant}`
+    const account =
+      holder === undefined ? `signed:${identity?.userId ?? ''}` : `named:${holder.account}`
     const said = Number(request.header('content-length') ?? '')
     const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
     const charge = announced ? Math.min(Math.max(said, 0), most) : most
     const named = holder === undefined ? 0 : charge
-    const now = Date.now()
+    // A clock that never goes back, so that the list stays in the order of the
+    // cuts when the time of the system is set back.
+    const now = performance.now()
 
     // What waited long enough goes, so that the list holds only who waits. It
     // is in the order of the cuts, and the first that still waits ends the
@@ -184,7 +188,7 @@ class BodyReads {
       // again. Set anew at the end, so that the list stays in the order of the
       // cuts when two reads of one account are cut off.
       this.cutAt.delete(account)
-      this.cutAt.set(account, Date.now())
+      this.cutAt.set(account, performance.now())
 
       throw error
     } finally {
