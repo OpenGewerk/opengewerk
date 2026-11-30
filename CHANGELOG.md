@@ -103,6 +103,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Die Vorlagen für den Proxy (`docker/proxy/apache.conf`, `docker/proxy/nginx.conf`) lassen eine Datei eines Imports aus
+  DATANORM bis 200 MB durch (#1155). Bisher bekam jeder Katalog über 2 MB vom Proxy sofort 413, bevor die Anwendung ihn
+  sah, weil nur `/files/` und `/sync` größer sein durften. Wer seinen Proxy nach einer der Vorlagen eingerichtet hat,
+  übernimmt den neuen Block für `/suppliers/<Lieferant>/imports/files/<Prüfsumme>` von Hand; `docs/betrieb.md` nennt den
+  Pfad jetzt bei den Grenzen. Warum: Der Import nimmt eine Datei bis 200 MB an, und hinter den Vorlagen ging davon nichts
+  über 2 MB durch.
 - Lehnt der Server etwas ohne eigenen Satz ab, steht auf dem Bildschirm ein deutscher Satz statt „Not Found“,
   „Forbidden“ oder „Internal Server Error“ (#1145), ebenso für einen Pfad ohne Route. Warum: Im Server werfen 147
   Stellen ein 404 ohne Satz, und Nest schickt dann sein englisches Wort, das die Bildschirme unverändert zeigten. Die

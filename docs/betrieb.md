@@ -1240,12 +1240,14 @@ Was darüber hinaus zu wissen ist, auch für einen anderen Proxy wie Caddy:
   Ob es stimmt, zeigt nach einer Anmeldung „Konto“ unter „Angemeldete Geräte“:
   dort steht beim eigenen Gerät die Netzadresse, von der es kam. Steht dort
   keine, ergänzt der Proxy den Header nicht.
-- **Der Proxy begrenzt Anfragen je Pfad: groß nur für Dateien und den
-  Postausgang.** Eine Datei für die Ablage an `/files/` darf 25 MB haben und
-  eine Übertragung des Postausgangs an `POST /sync` 8 MB. Beide liest die
+- **Der Proxy begrenzt Anfragen je Pfad: groß nur für Dateien, den
+  Postausgang und die Dateien eines Imports.** Eine Datei für die Ablage an
+  `/files/` darf 25 MB haben und eine Übertragung des Postausgangs an
+  `POST /sync` 8 MB; der Proxy lässt dort 50 MB durch. Eine Datei eines Imports
+  aus DATANORM an `PUT /suppliers/<Lieferant>/imports/files/<Prüfsumme>` darf
+  200 MB haben, und der Proxy lässt sie bis dahin durch. Alle drei liest die
   Anwendung erst, wenn feststeht, wer sie schickt, und die Grenze, die für einen
-  Betrieb gilt, setzt sie selbst, mit einem Satz dazu; der Proxy lässt dort
-  50 MB durch. Überall sonst reichen 2 MB: das Größte dort ist das Logo im
+  Betrieb gilt, setzt sie selbst, mit einem Satz dazu. Überall sonst reichen 2 MB: das Größte dort ist das Logo im
   Briefkopf mit 1 MB, die Anmeldung unter `/api/auth/` nimmt höchstens 64 kB an
   und jede andere Route 100 kB. So erreicht ein großer Körper ohne Anmeldung die
   Anwendung gar nicht erst. nginx nimmt ohne Angabe nur 1 MB an, Caddy hat keine
