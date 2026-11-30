@@ -198,6 +198,13 @@ export class ArticleImportsController {
         }
       }
       request.once('close', closed)
+
+      // Closed already, while the route was still asking whether the supplier
+      // is the business's: `close` came before anybody listened, and nothing
+      // else would end the read and give the place back.
+      if (request.destroyed) {
+        closed()
+      }
     })
 
     request.setTimeout(this.readLimits.quietMs, cut)

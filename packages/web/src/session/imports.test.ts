@@ -92,7 +92,9 @@ describe('a refused upload of an import', () => {
     expect((await refusedUpload()).message).toBe('Die Datei ist kein DATANORM.')
   })
 
-  it('names another account signed in, as every request does, so that the page asks again', async () => {
+  // That the page then asks again who is signed in, `refusalOf` holds
+  // (`transport.test.ts`).
+  it('names another account signed in, as every request does', async () => {
     answeringUploads(
       409,
       '{"code":"other_account","message":"Hier ist jemand anderes angemeldet."}',
