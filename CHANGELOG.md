@@ -86,6 +86,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Eine große Datei eines Imports aus DATANORM bricht nicht mehr nach fünf Minuten ab (#1153). Die Route gibt einer Datei
+  zehn Minuten, genug für 200 MB bei 2,7 Mbit/s, aber Node beendete jede Anfrage schon nach fünf (`requestTimeout`), und
+  unter etwa 5,4 Mbit/s endete ein großer Katalog als „kam nicht vollständig an“, mit fünf Minuten Wartezeit danach. Der
+  Server lässt eine Anfrage jetzt elf Minuten laufen, die Kopfzeilen müssen weiter innerhalb einer Minute da sein. Warum:
+  Die Grenze, die die Route zusagt, galt nie.
 - Lehnt der Server etwas ohne eigenen Satz ab, steht auf dem Bildschirm ein deutscher Satz statt „Not Found“,
   „Forbidden“ oder „Internal Server Error“ (#1145), ebenso für einen Pfad ohne Route. Warum: Im Server werfen 147
   Stellen ein 404 ohne Satz, und Nest schickt dann sein englisches Wort, das die Bildschirme unverändert zeigten. Die

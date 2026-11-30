@@ -54,6 +54,20 @@ import { CurrentIdentity, type RequestIdentity } from './identity.js'
 /** A file of a delivery that did not come in whole: too slow, or broken off by its sender. */
 class FileNotReceived extends HttpException {}
 
+/**
+ * How long a file of an import may take to come in: 30 seconds without a
+ * byte, ten minutes in all, which is still 200 MB at 2.7 Mbit/s. Two files at
+ * once on the instance, and five minutes of waiting for an account whose file
+ * was cut off, so that sending slowly does not hold a place again and again.
+ * The HTTP server lets a request run that long (`allowLongestBody`).
+ */
+export const importReadLimits: Readonly<{
+  quietMs: number
+  wholeMs: number
+  atOnce: number
+  waitAfterCutMs: number
+}> = { quietMs: 30_000, wholeMs: 600_000, atOnce: 2, waitAfterCutMs: 300_000 }
+
 @Controller('suppliers/:supplierId/imports')
 export class ArticleImportsController {
   /**
@@ -73,14 +87,8 @@ export class ArticleImportsController {
    */
   private readonly cutAt = new Map<string, number>()
 
-  /**
-   * How long a file may take to come in: 30 seconds without a byte, ten
-   * minutes in all, which is still 200 MB at 2.7 Mbit/s. Two files at once on
-   * the instance, and five minutes of waiting for an account whose file was
-   * cut off, so that sending slowly does not hold a place again and again.
-   * Shorter in a test.
-   */
-  readLimits = { quietMs: 30_000, wholeMs: 600_000, atOnce: 2, waitAfterCutMs: 300_000 }
+  /** `importReadLimits`, shorter in a test. */
+  readLimits = { ...importReadLimits }
 
   /** Why a file of this person is not read now, or null when it is. */
   private busyFor(identity: RequestIdentity): string | null {

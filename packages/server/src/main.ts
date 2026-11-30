@@ -41,6 +41,7 @@ import { DocumentFiles } from './api/document-files.js'
 import { mailAttachments } from './mail/attachments.js'
 import { accountMessages } from './mail/account-messages.js'
 import { endInterruptedImports } from './datanorm/imports.js'
+import { allowLongestBody } from './http-limits.js'
 import { SellingPrices } from './pricing/selling-prices.js'
 import { startDeadlineWorker } from './deadlines/engine.js'
 import { startMailWorker } from './mail/worker.js'
@@ -207,6 +208,9 @@ async function start(): Promise<void> {
       serverPaths,
     },
   )
+
+  // A file of an import may take ten minutes, Node's own limit is five (#1153).
+  allowLongestBody(application.getHttpServer())
 
   // Stopped in this order when the container runtime asks (`stopOnSignals`).
   // The mail job first: a pass that is running finishes, so that a message
