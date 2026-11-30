@@ -114,6 +114,8 @@ export async function reverse(
   original: JournalEntry,
   chart: Chart,
   bookedOn: string,
+  /** The cancellation of the document whose booking this reverses (#322). */
+  options: { readonly documentId?: DocumentId } = {},
 ): Promise<JournalEntry> {
   const text = `Storno ${String(original.year)}-${String(original.number)}: ${original.text}`
 
@@ -122,7 +124,7 @@ export async function reverse(
     bookedOn,
     documentDate: original.documentDate,
     text: [...text].slice(0, 60).join('').trim(),
-    documentId: null,
+    documentId: options.documentId ?? null,
     reversesId: original.id,
     lines: reversalLines(original.lines),
   })
