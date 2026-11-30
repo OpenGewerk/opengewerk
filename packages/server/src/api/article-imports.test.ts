@@ -618,90 +618,105 @@ describe('a file of a delivery', () => {
    * The route asks whether the supplier is the business's before it reads a
    * byte. A sender that broke off meanwhile closed the request before the
    * read listened for it, and the read held the place of the business for
-   * good.
+   * good; so did one that had sent the whole file before it broke off, which
+   * the read can no longer take either.
    */
-  it('gives the place back when its sender broke off while the route asked about the supplier', async () => {
-    const controller = app.get(ArticleImportsController)
-    const before = controller.readLimits
-    const server = app.getHttpServer() as Server
-    const asking = imports.refuseUnlessSupplier.bind(imports)
-    let askedAbout: () => void = () => undefined
-    let answer: () => void = () => undefined
-    const asked = new Promise<void>((resolve) => {
-      askedAbout = resolve
-    })
-    const held = new Promise<void>((resolve) => {
-      answer = resolve
-    })
-
-    controller.readLimits = { ...before, waitAfterCutMs: 60_000 }
-    imports.refuseUnlessSupplier = async (importer, supplierId) => {
-      askedAbout()
-      await held
-
-      return asking(importer, supplierId)
-    }
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-
-    try {
-      const { port } = server.address() as AddressInfo
-      const broken = httpRequest({
-        host: '127.0.0.1',
-        port,
-        method: 'PUT',
-        path: `/suppliers/${hansa}/imports/files/${'d'.repeat(64)}`,
-        headers: {
-          'content-type': 'application/octet-stream',
-          'content-length': '1000000',
-          'x-test-identity': office,
-        },
+  it.each([
+    ['with part of its file', false],
+    ['with all of its file', true],
+  ] as const)(
+    'gives the place back when its sender broke off %s while the route asked about the supplier',
+    async (_how, whole) => {
+      const controller = app.get(ArticleImportsController)
+      const before = controller.readLimits
+      const server = app.getHttpServer() as Server
+      const asking = imports.refuseUnlessSupplier.bind(imports)
+      let askedAbout: () => void = () => undefined
+      let answer: () => void = () => undefined
+      const asked = new Promise<void>((resolve) => {
+        askedAbout = resolve
       })
-      const ended = new Promise<void>((resolve) => {
-        broken.on('error', () => {
-          resolve()
-        })
-        broken.on('close', () => {
-          resolve()
-        })
+      const held = new Promise<void>((resolve) => {
+        answer = resolve
       })
 
-      broken.write(Buffer.alloc(10, 0x44))
-      await asked
-      broken.destroy()
-      await ended
-      // The server sees the socket close before the route goes on.
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      imports.refuseUnlessSupplier = asking
-      answer()
+      controller.readLimits = { ...before, waitAfterCutMs: 60_000 }
+      imports.refuseUnlessSupplier = async (importer, supplierId) => {
+        askedAbout()
+        await held
 
-      // Counted as broken off, so its business waits; held, it would say
-      // that a file of the business is being stored right now.
-      const waiting =
-        'Die letzte Datei kam nicht vollständig an. Bitte in ein paar Minuten noch einmal versuchen.'
-      let said = ''
-
-      for (let attempt = 0; attempt < 50 && said !== waiting; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 20))
-        said = String(
-          (
-            (await put(new TextEncoder().encode(`V nach dem Abbruch ${String(attempt)}`))).body as {
-              message?: string
-            }
-          ).message,
-        )
+        return asking(importer, supplierId)
       }
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 
-      expect(said).toBe(waiting)
+      try {
+        const { port } = server.address() as AddressInfo
+        const broken = httpRequest({
+          host: '127.0.0.1',
+          port,
+          method: 'PUT',
+          path: `/suppliers/${hansa}/imports/files/${'d'.repeat(64)}`,
+          headers: {
+            'content-type': 'application/octet-stream',
+            'content-length': whole ? '10' : '1000000',
+            'x-test-identity': office,
+          },
+        })
+        const ended = new Promise<void>((resolve) => {
+          broken.on('error', () => {
+            resolve()
+          })
+          broken.on('close', () => {
+            resolve()
+          })
+        })
 
-      controller.readLimits = { ...controller.readLimits, waitAfterCutMs: 0 }
-      await put(new TextEncoder().encode('V wieder frei')).expect(200)
-    } finally {
-      imports.refuseUnlessSupplier = asking
-      answer()
-      controller.readLimits = before
-      await new Promise((resolve) => server.close(resolve))
-    }
-  })
+        if (whole) {
+          broken.end(Buffer.alloc(10, 0x44))
+        } else {
+          broken.write(Buffer.alloc(10, 0x44))
+        }
+
+        await asked
+        // The server has what was sent before the sender goes.
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        broken.destroy()
+        await ended
+        // The server sees the socket close before the route goes on.
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        imports.refuseUnlessSupplier = asking
+        answer()
+
+        // Counted as broken off, so its business waits; held, it would say
+        // that a file of the business is being stored right now.
+        const waiting =
+          'Die letzte Datei kam nicht vollständig an. Bitte in ein paar Minuten noch einmal versuchen.'
+        let said = ''
+
+        for (let attempt = 0; attempt < 50 && said !== waiting; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 20))
+          said = String(
+            (
+              (await put(new TextEncoder().encode(`V nach dem Abbruch ${String(attempt)}`)))
+                .body as {
+                message?: string
+              }
+            ).message,
+          )
+        }
+
+        expect(said).toBe(waiting)
+
+        controller.readLimits = { ...controller.readLimits, waitAfterCutMs: 0 }
+        await put(new TextEncoder().encode('V wieder frei')).expect(200)
+      } finally {
+        imports.refuseUnlessSupplier = asking
+        answer()
+        controller.readLimits = before
+        await new Promise((resolve) => server.close(resolve))
+      }
+    },
+  )
 })
 
 describe('an import from DATANORM', () => {

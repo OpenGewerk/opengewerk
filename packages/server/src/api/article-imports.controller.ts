@@ -201,9 +201,11 @@ export class ArticleImportsController {
 
       // Closed already, while the route was still asking whether the supplier
       // is the business's: `close` came before anybody listened, and nothing
-      // else would end the read and give the place back.
-      if (request.destroyed) {
-        closed()
+      // else would end the read and give the place back. A request that is
+      // destroyed gives no byte more, even where all of them had come in,
+      // unless something in front of the route read the body already.
+      if (request.destroyed && !Buffer.isBuffer(request.body)) {
+        reject(new Error('The sender broke off'))
       }
     })
 
