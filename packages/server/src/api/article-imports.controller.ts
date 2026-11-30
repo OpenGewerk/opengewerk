@@ -56,20 +56,22 @@ class FileNotReceived extends HttpException {}
 
 /**
  * How long a file of an import may take to come in: 30 seconds without a
- * byte, four and a half minutes in all. That is a zipped catalogue of about
- * 90 MB at 2.7 Mbit/s, or a file of 200 MB at about 6 Mbit/s. Node ends every
- * request whose body is not in after five minutes (`requestTimeout`, checked
- * every 30 seconds), for every route of the server alike; until #1153 the
- * route promised ten, which never held. Two files at once on the instance, and
- * five minutes of waiting for an account whose file was cut off, so that
- * sending slowly does not hold a place again and again.
+ * byte, and just under five minutes in all. That is a zipped catalogue of
+ * about 100 MB at 2.7 Mbit/s, or a file of 200 MB at about 5.5 Mbit/s. Node
+ * ends every request whose body is not in five minutes after its first byte
+ * (`requestTimeout`), for every route of the server alike; the route ends
+ * first, by the few seconds headers, guards and the check of the supplier may
+ * take, so that the file is counted as cut off and its sender hears why.
+ * Until #1153 the route promised ten minutes, which never held. Two files at
+ * once on the instance, and five minutes of waiting for an account whose file
+ * was cut off, so that sending slowly does not hold a place again and again.
  */
 export const importReadLimits: Readonly<{
   quietMs: number
   wholeMs: number
   atOnce: number
   waitAfterCutMs: number
-}> = { quietMs: 30_000, wholeMs: 270_000, atOnce: 2, waitAfterCutMs: 300_000 }
+}> = { quietMs: 30_000, wholeMs: 295_000, atOnce: 2, waitAfterCutMs: 300_000 }
 
 @Controller('suppliers/:supplierId/imports')
 export class ArticleImportsController {

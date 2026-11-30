@@ -87,11 +87,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Behoben
 
 - Die Route für die Dateien eines Imports aus DATANORM sagt einer Datei nur noch die Zeit zu, die sie wirklich hat (#1153):
-  viereinhalb Minuten statt zehn. Node beendet jede Anfrage, deren Inhalt nach fünf Minuten nicht da ist, und die zehn
-  Minuten galten deshalb nie; ein großer Katalog brach ab und zählte als „kam nicht vollständig an“, mit fünf Minuten
-  Wartezeit danach. Viereinhalb Minuten reichen für einen gezippten Katalog von etwa 90 MB bei 2,7 Mbit/s oder für 200 MB
-  bei etwa 6 Mbit/s. Warum nicht länger: Die Grenze von Node gilt für jede Route des Servers, und sie für einen Import
-  anzuheben, ließe auch jede andere Anfrage, ohne Anmeldung eingeschlossen, doppelt so lange langsam senden.
+  knapp fünf Minuten statt zehn. Node beendet jede Anfrage, deren Inhalt fünf Minuten nach ihrem ersten Byte nicht da
+  ist, und die zehn Minuten galten deshalb nie; ein großer Katalog brach ab und zählte als „kam nicht vollständig an“, mit
+  fünf Minuten Wartezeit danach. Knapp fünf Minuten reichen für einen gezippten Katalog von etwa 100 MB bei 2,7 Mbit/s
+  oder für 200 MB bei etwa 5,5 Mbit/s. Warum nicht länger: Die Grenze von Node gilt für jede Route des Servers, und sie
+  für einen Import anzuheben, ließe auch jede andere Anfrage, ohne Anmeldung eingeschlossen, doppelt so lange langsam
+  senden.
 - Lehnt der Server etwas ohne eigenen Satz ab, steht auf dem Bildschirm ein deutscher Satz statt „Not Found“,
   „Forbidden“ oder „Internal Server Error“ (#1145), ebenso für einen Pfad ohne Route. Warum: Im Server werfen 147
   Stellen ein 404 ohne Satz, und Nest schickt dann sein englisches Wort, das die Bildschirme unverändert zeigten. Die
