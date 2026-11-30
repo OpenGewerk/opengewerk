@@ -7,6 +7,33 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-30
+
+Mit der zehnten Fassung beginnt Phase 3 mit der Buchhaltung. Ein Betrieb wählt unter „Einstellungen, Kontenrahmen“
+SKR03 oder SKR04, und von da an bucht jede Rechnung beim Festschreiben selbst ins neue Journal: Forderung an Erlös und
+Umsatzsteuer je Satz, bei Soll- wie bei Ist-Versteuerung, eine Stornorechnung als Storno der Buchung. Das Journal
+führt doppelt, eine Buchung ist ab dem Speichern unveränderlich und wird nur durch ein Storno korrigiert, und einen
+vergangenen Monat schreibt der Inhaber fest. Vorerst sieht und bebucht es nur er. Belege, die vor der Wahl des
+Kontenrahmens festgeschrieben wurden, bucht OpenGewerk nicht nach. EÜR, Umsatzsteuer-Voranmeldung und BWA, die aus
+dem Journal rechnen, folgen in den nächsten Fassungen.
+
+Daneben nimmt eine Dauerrechnung den Steuersatz vom Tag der Wartung, wenn der Wartungsvertrag das so festlegt, und
+die Angabe zur Ist-Versteuerung auf einer Rechnung richtet sich nach dem Tag der Leistung. Ein festgeschriebener
+Beleg zeigt die Summen, die er beim Festschreiben festgehalten hat, und lehnt der Server etwas ab, steht dort ein
+deutscher Satz statt „Internal Server Error“. Aus Phase 2 fehlen weiter der Messgeräte-Import (#309) und DATANORM 5
+mit der Zuschlagsstaffel aus den Z-Sätzen (#455, #798).
+
+Der Abschnitt „Sicherheit“ schließt fünf Lücken. Viele große Übertragungen zugleich konnten die Sperrtabelle der
+Datenbank füllen, langsam gesendete Uploads hielten Speicher und Plätze der Instanz fest, und nach einem Wechsel des
+Kontos auf demselben Gerät konnten eine späte Antwort oder die Dateien eines Imports beim neuen Konto landen. Welche
+Fassungen betroffen waren, steht in den Advisories.
+
+Vor dem Update: Die Migrationen 0159 bis 0166 laufen beim Start. Eine Instanz ab 0.9.0 spielt diese Fassung auf
+Linux über „Aktualisierung“ im Bereich der Instanz ein, mit einer Sicherung vorher; der Weg von Hand aus
+`docs/betrieb.md` bleibt daneben. Wer seinen Proxy nach `docker/proxy/apache.conf` oder `docker/proxy/nginx.conf`
+eingerichtet hat, übernimmt den neuen Block für die Dateien eines Imports von Hand, sonst lehnt der Proxy jeden
+Katalog über 2 MB ab.
+
 ### Hinzugefügt
 
 - `bodyReads.read` im Fundament nimmt einen Halter für Routen ohne Anmeldung, also Konto und Mandant aus einer Menge, die
