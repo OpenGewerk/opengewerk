@@ -757,6 +757,21 @@ describe('a final invoice under accrual accounting', () => {
     )
 
     expect(rows).toEqual([{ amount_cents: 33_193 }])
+
+    // Taken off, the progress invoice is open no more, and the rest goes to the final invoice.
+    const items = await openItemsOf(north)
+
+    expect(items.invoices.some((item) => item.documentId === progress.id)).toBe(false)
+    expect(items.invoices.some((item) => item.documentId === final.id)).toBe(true)
+
+    const refused = await pay(north, {
+      amountCents: 1_000,
+      shares: [{ documentId: progress.id, amountCents: 1_000 }],
+    }).expect(422)
+
+    expect((refused.body as { message: string }).message).toContain(
+      'Die Zahlung geht deshalb an die Schlussrechnung.',
+    )
   })
 })
 
