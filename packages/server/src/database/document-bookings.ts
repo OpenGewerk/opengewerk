@@ -13,11 +13,11 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, eq, gte } from 'drizzle-orm'
+import { and, eq, gte, inArray } from 'drizzle-orm'
 
 import { book, bookingOf, reverse } from './journal.js'
 import { parameterAt } from './parameters.js'
-import { chartChoices, journalEntries, journalPeriods } from './schema/index.js'
+import { chartChoices, documents, journalEntries, journalPeriods } from './schema/index.js'
 
 /** The chart the business chose, or null before it chose one and keeps no journal yet. */
 export async function chosenChartOf(tx: TenantTransaction): Promise<Chart | null> {
@@ -70,6 +70,34 @@ export async function firstOpenDayFrom(
 }
 
 /**
+ * The progress invoices a document takes off that have no booking in the
+ * journal, by number: issued before the business chose its chart. A number
+ * names one document of a business (`documents_number_unique`).
+ */
+async function unbookedOf(
+  tx: TenantTransaction,
+  deductions: DocumentContent['deductions'],
+): Promise<string[]> {
+  const numbers = deductions.map((deduction) => deduction.number)
+
+  if (numbers.length === 0) {
+    return []
+  }
+
+  const booked = await tx
+    .select({ number: documents.number })
+    .from(documents)
+    .innerJoin(
+      journalEntries,
+      and(eq(journalEntries.documentId, documents.id), eq(journalEntries.kind, 'regular')),
+    )
+    .where(inArray(documents.number, numbers))
+  const found = new Set(booked.map((row) => row.number))
+
+  return numbers.filter((number) => !found.has(number))
+}
+
+/**
  * Books a document in the transaction that issues it (#322; decided by Moritz
  * on 30.11.2026: no issued document without its booking, and a booking that
  * fails keeps the document from being issued). Nothing for a kind that books
@@ -104,6 +132,7 @@ export async function bookDocument(
     {
       cashAccounting,
       bookedOn,
+      outsideJournal: await unbookedOf(tx, content.deductions),
     },
   )
 
@@ -147,5 +176,6 @@ export async function reverseDocumentBooking(
 
   return reverse(tx, tenantId, original, chart, await firstOpenDayFrom(tx, chart, from), {
     documentId: cancellation.id,
+    documentDate: cancellation.documentDate,
   })
 }

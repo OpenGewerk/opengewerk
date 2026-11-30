@@ -15,8 +15,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   der Leistung und die Steuer auf „Umsatzsteuer“, bei Ist-Versteuerung am Datum der Rechnung und auf „Umsatzsteuer nicht
   fällig“. Eine Abschlagsrechnung bucht ihre Steuer immer auf „nicht fällig“, denn sie entsteht erst mit der Zahlung. Die
   Schlussrechnung bucht, was die Leistung zu den Abschlägen hinzufügt, und bei Soll-Versteuerung wird mit ihr die Steuer
-  der Abschläge fällig, die noch nicht bezahlt ist. Kleinunternehmer und § 13b buchen ohne Steuer auf ihre eigenen
-  Erlöskonten, der Nullsteuersatz für PV auf Erlöse 0 %. Eine Stornorechnung storniert die Buchung der Rechnung. Liegt der
+  der Abschläge fällig, die noch nicht bezahlt ist. Von einem Abschlag ohne Buchung, festgeschrieben vor der Wahl des
+  Kontenrahmens, zieht sie nur ab, was auf ihn eingegangen ist, und bucht den Rest als Teil der Leistung mit, ohne Steuer
+  umzubuchen, die nie auf dem Konto stand. Kleinunternehmer und § 13b buchen ohne Steuer auf ihre
+  eigenen Erlöskonten, der Nullsteuersatz für PV auf Erlöse 0 %. Eine Stornorechnung storniert die Buchung der Rechnung,
+  mit ihrem eigenen Datum als Belegdatum. Liegt der
   Tag in einem festgeschriebenen Monat, steht die Buchung am ersten Tag des nächsten offenen. Scheitert die Buchung, wird
   der Beleg nicht festgeschrieben, und jeder Beleg bucht höchstens einmal. Ein Betrieb ohne gewählten Kontenrahmen
   schreibt fest wie bisher. Warum: Die EÜR, die Voranmeldung und die BWA der Phase 3 rechnen aus dem Journal, und ohne

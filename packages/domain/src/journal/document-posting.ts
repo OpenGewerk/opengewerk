@@ -2,9 +2,9 @@ import type { IsoDate } from '@opengewerk/platform-domain'
 
 import { accountFor, type AccountPurpose, type Chart } from '../chart/chart.js'
 import { closesProgressInvoices, type DocumentKind } from '../model/document.js'
-import type { DocumentContent } from '../model/document-content.js'
+import type { DeductionContent, DocumentContent } from '../model/document-content.js'
 import { supplyDateOf } from '../rules/e-invoice.js'
-import type { BilledAmount } from '../rules/invoice.js'
+import { type BilledAmount, deductedPart } from '../rules/invoice.js'
 import type { VatRate } from '../rules/tax.js'
 import { documentKindLabel } from '../model/value-words.js'
 import { type JournalEntryDraft, type JournalLine, journalTextLength } from './journal.js'
@@ -95,15 +95,30 @@ function rateOf(amount: BilledAmount, rate: VatRate): { net: number; tax: number
  * tax of what the progress invoices billed and has not come in falls due as
  * well, as `received` on each deduction says.
  *
+ * A progress invoice issued before the business chose its chart has no
+ * booking (`outsideJournal`). What came in on it belongs to the time before
+ * the journal and is taken off, as the final invoice takes it off
+ * (section 14 (5) UStG); what did not is owed with this document and booked
+ * with it, revenue and tax as the rest of the work. None of its tax is moved:
+ * it never came onto the account for tax not due.
+ *
  * Under section 19 and section 13b no tax is shown, and the revenue goes on
  * its own account without a line of tax.
  */
 export function postingOfDocument(
   chart: Chart,
   content: PostedContent & { readonly kind: BookedDocumentKind },
-  options: { readonly cashAccounting: boolean; readonly bookedOn: IsoDate },
+  options: {
+    readonly cashAccounting: boolean
+    readonly bookedOn: IsoDate
+    /**
+     * The numbers of the progress invoices taken off that have no booking in
+     * the journal, issued before the business chose its chart.
+     */
+    readonly outsideJournal?: readonly string[]
+  },
 ): JournalEntryDraft | null {
-  const { cashAccounting, bookedOn } = options
+  const { cashAccounting, bookedOn, outsideJournal = [] } = options
   const account = (purpose: AccountPurpose) => accountFor(chart, purpose, bookedOn).number
   // Debit less credit, per account, in the order the accounts first come up.
   const balance = new Map<string, number>()
@@ -111,10 +126,14 @@ export function postingOfDocument(
     balance.set(number, (balance.get(number) ?? 0) + cents)
   }
 
+  // What a progress invoice taken off booked already: its whole billed
+  // amount, or where it has no booking, what came in on it before.
+  const bookedBefore = (deduction: DeductionContent): BilledAmount =>
+    outsideJournal.includes(deduction.number) ? deductedPart(deduction) : deduction.billed
   const billedBefore = (rate: VatRate) =>
     content.deductions.reduce(
       (sum, deduction) => {
-        const each = rateOf(deduction.billed, rate)
+        const each = rateOf(bookedBefore(deduction), rate)
 
         return { net: sum.net + each.net, tax: sum.tax + each.tax }
       },
@@ -140,7 +159,7 @@ export function postingOfDocument(
   } else {
     const net =
       content.totals.netCents -
-      content.deductions.reduce((sum, deduction) => sum + deduction.billed.netCents, 0)
+      content.deductions.reduce((sum, deduction) => sum + bookedBefore(deduction).netCents, 0)
 
     add(account('receivables'), net)
     add(
@@ -161,6 +180,10 @@ export function postingOfDocument(
     content.kind !== 'progress_invoice'
   ) {
     for (const deduction of content.deductions) {
+      if (outsideJournal.includes(deduction.number)) {
+        continue
+      }
+
       for (const rate of ['standard', 'reduced'] as const) {
         const billed = rateOf(deduction.billed, rate).tax
         const received = deduction.received === null ? 0 : rateOf(deduction.received, rate).tax
@@ -192,13 +215,18 @@ export function postingOfDocument(
   const label = closesProgressInvoices(content)
     ? 'Schlussrechnung'
     : documentKindLabel[content.kind]
+  // A control character in a name the document may carry would make the
+  // booking refused, and the document with it (`journalEntryProblem`).
   const text = `${label} ${content.number ?? ''}, ${content.recipient.name}`
 
   return {
     kind: 'regular',
     bookedOn,
     documentDate: content.documentDate,
-    text: [...text.replace(/\s+/g, ' ').trim()].slice(0, journalTextLength).join('').trim(),
+    text: [...text.replace(/[\s\p{Cc}]+/gu, ' ').trim()]
+      .slice(0, journalTextLength)
+      .join('')
+      .trim(),
     lines,
   }
 }

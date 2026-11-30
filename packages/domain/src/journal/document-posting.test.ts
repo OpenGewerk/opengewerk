@@ -37,9 +37,13 @@ function amount(byRate: readonly RateTotal[]): BilledAmount {
   return { netCents, taxCents, grossCents: netCents + taxCents, byRate }
 }
 
-function deduction(billed: BilledAmount, received: BilledAmount | null): DeductionContent {
+function deduction(
+  billed: BilledAmount,
+  received: BilledAmount | null,
+  number = 'AR-2026-001',
+): DeductionContent {
   return {
-    number: 'AR-2026-001',
+    number,
     documentDate: '2026-09-15',
     taxTreatment: 'standard',
     billed,
@@ -209,7 +213,8 @@ describe('a progress invoice and the final invoice', () => {
       ],
     })
 
-    // Paid in full: its payment moved its tax already.
+    // Paid in full: its tax falls due with the payment (#327), not with the
+    // final work.
     expect(
       postingOfDocument('skr03', invoice({ deductions: [deduction(billed, billed)] }), {
         cashAccounting: false,
@@ -224,6 +229,49 @@ describe('a progress invoice and the final invoice', () => {
         bookedOn: '2026-11-03',
       })?.lines,
     ).toEqual([debit('1400', 83_300), credit('8400', 70_000), credit('1766', 13_300)])
+  })
+
+  it('books what is still owed on a progress invoice from before the chart, and takes off only what came in on it', () => {
+    const billed = amount([rate('standard', 30_000)])
+    const outside = {
+      cashAccounting: false,
+      bookedOn: '2026-10-31',
+      outsideJournal: ['AR-2026-001'],
+    }
+
+    // Nothing came in: the final invoice asks for the whole work, and books it
+    // with its tax due, moving nothing from tax not due, where it never was.
+    expect(
+      postingOfDocument('skr03', invoice({ deductions: [deduction(billed, nothing)] }), outside)
+        ?.lines,
+    ).toEqual([debit('1400', 119_000), credit('8400', 100_000), credit('1776', 19_000)])
+
+    // A part came in before the journal: that part stays outside it.
+    expect(
+      postingOfDocument(
+        'skr03',
+        invoice({ deductions: [deduction(billed, amount([rate('standard', 10_000)]))] }),
+        outside,
+      )?.lines,
+    ).toEqual([debit('1400', 107_100), credit('8400', 90_000), credit('1776', 17_100)])
+  })
+
+  it('writes a text the journal takes, whatever control character the name of the customer carries', () => {
+    const named = (name: string) =>
+      invoice({ recipient: { ...invoice().recipient, name } as PostedContent['recipient'] })
+
+    for (const name of [
+      `Familie${String.fromCharCode(0x85)}Berg`,
+      `Familie Berg${String.fromCharCode(0x7f)}`,
+    ]) {
+      const draft = postingOfDocument('skr03', named(name), {
+        cashAccounting: false,
+        bookedOn: '2026-10-31',
+      })
+
+      expect(draft?.text).toMatch(/^Rechnung RE-2026-014, Familie Berg$/)
+      expect(journalEntryProblem('skr03', draft!, new Set())).toBeNull()
+    }
   })
 
   it('books nothing where the work adds nothing and no tax falls due', () => {
@@ -266,44 +314,75 @@ describe('the booking of a document, for any amounts', () => {
     )
   })
 
+  /**
+   * A progress invoice with no booking, from before the chart, adds nothing to
+   * receivables but what is still owed on it, which the final invoice books;
+   * what came in on it stays outside the journal, as it came in there.
+   */
   it('books on receivables exactly what the work is worth, the progress invoices and the final one together', () => {
     fc.assert(
       fc.property(
-        fc.array(fc.integer({ min: 1, max: 1_000_000 }), { minLength: 1, maxLength: 4 }),
+        fc.array(
+          fc.record({
+            net: fc.integer({ min: 1, max: 1_000_000 }),
+            booked: fc.boolean(),
+            share: fc.integer({ min: 0, max: 100 }),
+          }),
+          { minLength: 1, maxLength: 4 },
+        ),
         fc.integer({ min: 1, max: 1_000_000 }),
         fc.boolean(),
         (steps, rest, cash) => {
-          const progress = steps.map((net) => amount([rate('standard', net)]))
+          const progress = steps.map((step, index) => ({
+            ...step,
+            number: `AR-2026-00${String(index + 1)}`,
+            billed: amount([rate('standard', step.net)]),
+            received: step.booked
+              ? nothing
+              : amount([rate('standard', Math.floor((step.net * step.share) / 100))]),
+          }))
           const whole = rate(
             'standard',
-            steps.reduce((sum, net) => sum + net, rest),
-            progress.reduce((sum, each) => sum + each.taxCents, 0) +
+            steps.reduce((sum, step) => sum + step.net, rest),
+            progress.reduce((sum, each) => sum + each.billed.taxCents, 0) +
               Math.round((rest * 1900) / 10_000),
           )
           const receivables = (lines: readonly JournalLine[] | undefined) =>
             (lines ?? [])
               .filter((line) => line.account === '1400')
               .reduce((sum, line) => sum + (line.side === 'debit' ? 1 : -1) * line.amountCents, 0)
-          const bookedProgress = progress.map(
-            (billed) =>
-              postingOfDocument(
-                'skr03',
-                invoice({ kind: 'progress_invoice', byRate: billed.byRate }) as never,
-                { cashAccounting: cash, bookedOn: '2026-09-15' },
-              )?.lines,
-          )
+          const bookedProgress = progress
+            .filter((each) => each.booked)
+            .map(
+              (each) =>
+                postingOfDocument(
+                  'skr03',
+                  invoice({ kind: 'progress_invoice', byRate: each.billed.byRate }) as never,
+                  { cashAccounting: cash, bookedOn: '2026-09-15' },
+                )?.lines,
+            )
           const final = postingOfDocument(
             'skr03',
             invoice({
               byRate: [whole],
-              deductions: progress.map((billed) => deduction(billed, nothing)),
+              deductions: progress.map((each) =>
+                deduction(each.billed, each.received, each.number),
+              ),
             }),
-            { cashAccounting: cash, bookedOn: '2026-10-31' },
+            {
+              cashAccounting: cash,
+              bookedOn: '2026-10-31',
+              outsideJournal: progress.filter((each) => !each.booked).map((each) => each.number),
+            },
           )
+          const outsideBefore = progress
+            .filter((each) => !each.booked)
+            .reduce((sum, each) => sum + each.received.grossCents, 0)
 
           expect(
             [...bookedProgress, final?.lines].reduce((sum, lines) => sum + receivables(lines), 0),
-          ).toBe(whole.grossCents)
+          ).toBe(whole.grossCents - outsideBefore)
+          expect(isBalanced(final?.lines ?? [])).toBe(true)
         },
       ),
     )

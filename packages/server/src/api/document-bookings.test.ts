@@ -8,7 +8,7 @@ import type { TenantId } from '@opengewerk/domain'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { todayInGermany } from '../today.js'
@@ -130,8 +130,37 @@ async function draft(of: Business, kind: string, period: Record<string, string>)
   return document
 }
 
-function issue(of: Business, documentId: string) {
-  return http().post(`/documents/${documentId}/issue`).set('x-test-identity', of.office)
+function issue(of: Business, documentId: string, body: object = {}) {
+  return http().post(`/documents/${documentId}/issue`).set('x-test-identity', of.office).send(body)
+}
+
+/**
+ * The final invoice after an issued progress invoice, with 100,00 € net of
+ * work added to what the progress invoice billed, issued with nothing
+ * received on it.
+ */
+async function finalAfter(of: Business, progress: DocumentRow) {
+  const final = (
+    await http()
+      .post(`/documents/${progress.id}/successors`)
+      .set('x-test-identity', of.office)
+      .send({ kind: 'final_invoice', documentDate: '2026-09-21' })
+      .expect(201)
+  ).body as DocumentRow
+
+  await http()
+    .post(`/documents/${final.id}/lines`)
+    .set('x-test-identity', of.office)
+    .send({
+      designation: 'Messung und Protokoll',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 10_000,
+    })
+    .expect(201)
+  await issue(of, final.id, { received: { [progress.number ?? '']: 0 } }).expect(201)
+
+  return final
 }
 
 /** The booking of a document, with its lines in their order. */
@@ -223,18 +252,36 @@ describe('an issued invoice', () => {
     await issue(north, invoice.id).expect(201)
 
     const original = await bookingOf(invoice.id)
-    const cancellation = (
-      await http()
-        .post(`/documents/${invoice.id}/cancellation`)
-        .set('x-test-identity', north.office)
-        .expect(201)
-    ).body as DocumentRow
+
+    // Cancelled three days later, so that the two documents carry two dates.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + 3 * 86_400_000)
+
+    let cancellation: DocumentRow
+    let cancelledOn: string
+
+    try {
+      cancellation = (
+        await http()
+          .post(`/documents/${invoice.id}/cancellation`)
+          .set('x-test-identity', north.office)
+          .expect(201)
+      ).body as DocumentRow
+      cancelledOn = todayInGermany()
+    } finally {
+      vi.useRealTimers()
+    }
+
     const reversal = await bookingOf(cancellation.id)
 
+    expect(cancellation.documentDate).toBe(cancelledOn)
+    expect(cancellation.documentDate).not.toBe(original?.document_date)
     expect(reversal).toMatchObject({
       kind: 'reversal',
       reverses_id: original?.id,
-      booked_on: todayInGermany(),
+      booked_on: cancelledOn,
+      // It names the cancellation, so it carries the cancellation's date.
+      document_date: cancellation.documentDate,
       lines: [
         { account: '1400', side: 'credit', amount_cents: 207_893 },
         { account: '8400', side: 'debit', amount_cents: 174_700 },
@@ -302,6 +349,46 @@ describe('a progress invoice', () => {
         { account: '1400', side: 'debit', amount_cents: 207_893 },
         { account: '8400', side: 'credit', amount_cents: 174_700 },
         { account: '1766', side: 'credit', amount_cents: 33_193 },
+      ],
+    })
+  })
+
+  it('has its unpaid tax fall due with the final work, which the final invoice books', async () => {
+    const progress = await draft(north, 'progress_invoice', period)
+    const issued = (await issue(north, progress.id).expect(201)).body as DocumentRow
+    const final = await finalAfter(north, issued)
+
+    expect(await bookingOf(final.id)).toMatchObject({
+      lines: [
+        { account: '1400', side: 'debit', amount_cents: 11_900 },
+        { account: '8400', side: 'credit', amount_cents: 10_000 },
+        { account: '1776', side: 'credit', amount_cents: 35_093 },
+        { account: '1766', side: 'debit', amount_cents: 33_193 },
+      ],
+    })
+  })
+
+  it('issued before the business chose its chart, is booked by the final invoice where nothing came in on it, moving no tax', async () => {
+    const west = await business('Elektro West GmbH')
+    const progress = await draft(west, 'progress_invoice', period)
+    const issued = (await issue(west, progress.id).expect(201)).body as DocumentRow
+
+    expect(await bookingOf(progress.id)).toBeNull()
+
+    await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [
+      west.id,
+      'skr03',
+    ])
+
+    const final = await finalAfter(west, issued)
+
+    // The whole work: the progress invoice is owed with the final one, and
+    // its tax never came onto the account for tax not due.
+    expect(await bookingOf(final.id)).toMatchObject({
+      lines: [
+        { account: '1400', side: 'debit', amount_cents: 219_793 },
+        { account: '8400', side: 'credit', amount_cents: 184_700 },
+        { account: '1776', side: 'credit', amount_cents: 35_093 },
       ],
     })
   })

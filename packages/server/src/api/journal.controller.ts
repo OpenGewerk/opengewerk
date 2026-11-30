@@ -150,8 +150,9 @@ function linesOf(body: unknown): JournalLine[] {
  * booking, the reversal of one, and closing a month.
  *
  * Under rights of their own, which only the owner holds (`journal.read`,
- * `journal.write`). The bookings of documents come with #322; until then the
- * journal books what a business starts with.
+ * `journal.write`). By hand the journal books only what a business starts
+ * with; a document books itself when it is issued (#322), and its booking is
+ * reversed only by its cancellation.
  */
 @Controller('journal')
 export class JournalController {
