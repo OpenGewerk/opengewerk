@@ -59,9 +59,10 @@ class FileNotReceived extends HttpException {}
  * byte, and just under five minutes in all. That is a zipped catalogue of
  * about 100 MB at 2.7 Mbit/s, or a file of 200 MB at about 5.5 Mbit/s. Node
  * ends every request whose body is not in five minutes after its first byte
- * (`requestTimeout`), for every route of the server alike; the route ends
- * first, by the few seconds headers, guards and the check of the supplier may
- * take, so that the file is counted as cut off and its sender hears why.
+ * (`requestTimeout`), for every route of the server alike. The route ends at
+ * a fixed time just before, by the few seconds headers, guards and the check
+ * of the supplier take as a rule, and counts the file as cut off. The sender
+ * sees a broken connection either way; that it hears why is #1156.
  * Until #1153 the route promised ten minutes, which never held. Two files at
  * once on the instance, and five minutes of waiting for an account whose file
  * was cut off, so that sending slowly does not hold a place again and again.
