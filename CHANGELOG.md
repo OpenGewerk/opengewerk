@@ -104,7 +104,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Behoben
 
 - Reißt beim Hochladen einer Datei eines Imports die Verbindung ab, sagt der Bildschirm jetzt, dass die Datei auch zu
-  langsam gekommen sein kann und ein neuer Versuch dann erst in ein paar Minuten geht (#1156). Bisher stand dort nur
+  langsam gekommen sein kann und ein neuer Versuch in beiden Fällen erst in ein paar Minuten geht (#1156). Bisher stand dort nur
   „Keine Verbindung“, und hinter einem Proxy, der für die geschlossene Verbindung 502 oder 504 antwortet, „Der Server hat
   die Anfrage abgelehnt (502)“. Warum: Schneidet die Route eine Datei ab, schließt sie die Verbindung, bevor ihr eigener
   Satz den Browser erreicht, und wer gleich noch einmal hochlud, bekam fünf Minuten lang eine Ablehnung, ohne zu wissen,
@@ -222,13 +222,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Sicherheit
 
 - Eine Datei eines Imports aus DATANORM hält ihren Platz nicht mehr mit einem Byte je halbe Minute. Die Route las eine
-  Datei je Betrieb und zwei auf der Instanz und schnitt sie erst nach 30 Sekunden Stille ab, gemessen am Socket; ein
-  Absender, der ab und zu ein Byte oder bei `chunked` nur Rahmenzeichen schickte, hielt so einen der zwei Plätze fast fünf
-  Minuten, und andere Betriebe konnten keinen Katalog hochladen. Jetzt misst die Route die Stille an den Daten der Datei
-  und verlangt nach den ersten 30 Sekunden das Tempo, mit dem die angekündigte Länge in der Zeit ankäme, wie `bodyReads`
-  im Fundament, und mindestens 10 kB/s, bis die Datei da ist: Ein Platz gilt für eine Datei, klein oder groß, und wer nur
-  ein paar Bytes ankündigte, hielt ihn sonst ebenso lange. Warum: Zwei Konten in zwei Betrieben hielten sonst den Import
-  der ganzen Instanz fest.
+  Datei je Betrieb und hatte zwei Plätze auf der Instanz, gleich wie groß die Datei war, und schnitt sie erst nach 30
+  Sekunden Stille ab, gemessen am Socket; ein Absender, der ab und zu ein Byte oder bei `chunked` nur Rahmenzeichen
+  schickte, hielt so einen der zwei Plätze fast fünf Minuten, und andere Betriebe konnten keinen Katalog hochladen. Jetzt
+  zählt die Instanz angekündigte Bytes wie `bodyReads` im Fundament, höchstens 400 MB zugleich, die Stille wird an den
+  Daten der Datei gemessen, und nach den ersten 30 Sekunden gilt das Tempo, mit dem die angekündigte Länge in der Zeit
+  ankäme, dazu mindestens 10 kB/s, bis die Datei da ist. Warum: Zwei Konten in zwei Betrieben hielten sonst den Import der
+  ganzen Instanz fest.
 - Große Inhalte an die Ablage (`/files/`), den Postausgang (`POST /sync`), die Tabellen des Fundaments und das Logo im
   Briefkopf werden nur noch in begrenzter Menge gleichzeitig gelesen. Bisher hielt der Prozess jeden solchen Inhalt ganz
   im Speicher, bevor er ihn prüfte, und die Budgets je Stunde zählten ihn erst danach; wer viele Uploads öffnete und das

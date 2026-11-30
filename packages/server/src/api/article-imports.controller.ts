@@ -63,27 +63,41 @@ class FileNotReceived extends HttpException {}
  * a fixed time just before, by the few seconds headers, guards and the check
  * of the supplier take as a rule, and counts the file as cut off. The sender
  * sees a broken connection either way; that it hears why is #1156.
- * Until #1153 the route promised ten minutes, which never held. Two files at
- * once on the instance, and five minutes of waiting for an account whose file
- * was cut off, so that sending slowly does not hold a place again and again.
+ * Until #1153 the route promised ten minutes, which never held. Five minutes
+ * of waiting for an account and its business whose file was cut off, so that
+ * sending slowly does not hold a place again and again.
  *
- * A place is one file, small or large. Past its first 30 seconds a file is in
- * whole or comes at 10 kB/s at least, which every line does: a sender that
- * announced a few bytes and sent one now and then held a place as long as one
- * with a catalogue.
+ * The instance reads files of at most twice the largest file at once, counted
+ * by the length each announces, as `bodyReads` counts every other body: a
+ * file without a length counts as the largest. Until #1156 it counted two
+ * files, small or large, and a sender that announced a byte held one of the
+ * two as long as a catalogue. Past its first 30 seconds a file is in whole or
+ * comes at 10 kB/s at least, which every line does, so that a few announced
+ * bytes do not hold the one place of a business for five minutes either.
  */
 export const importReadLimits: Readonly<{
   quietMs: number
   wholeMs: number
-  atOnce: number
+  instanceBytes: number
   waitAfterCutMs: number
   leastBytesPerSecond: number
 }> = {
   quietMs: 30_000,
   wholeMs: 295_000,
-  atOnce: 2,
+  instanceBytes: 2 * importFileBytes,
   waitAfterCutMs: 300_000,
   leastBytesPerSecond: 10_000,
+}
+
+/**
+ * The length a file announces, or the largest a file may be where it
+ * announces none: what it may grow to while it is read.
+ */
+function lengthOf(request: Request): number {
+  const said = Number(request.header('content-length') ?? '')
+  const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
+
+  return announced ? Math.min(Math.max(said, 0), importFileBytes) : importFileBytes
 }
 
 @Controller('suppliers/:supplierId/imports')
@@ -93,10 +107,13 @@ export class ArticleImportsController {
    * up to 200 MB is held in memory while it is read and hashed, and the
    * budgets of the hour count it only afterwards, so they bound what is
    * stored and not what is held (security reviews of #777). So one file at a
-   * time for each tenant, and a few in all on the instance, which bounds the
-   * memory without one tenant locking out the others.
+   * time for each tenant, and `instanceBytes` in all on the instance, which
+   * bounds the memory without one tenant locking out the others.
    */
   private readonly readingFor = new Set<string>()
+
+  /** The bytes the files being read right now announced, all tenants together. */
+  private held = 0
 
   /**
    * The accounts and the tenants whose last file was cut off for coming in
@@ -108,8 +125,8 @@ export class ArticleImportsController {
   /** `importReadLimits`, shorter in a test. */
   readLimits = { ...importReadLimits }
 
-  /** Why a file of this person is not read now, or null when it is. */
-  private busyFor(identity: RequestIdentity): string | null {
+  /** Why a file of this person of `length` bytes is not read now, or null when it is. */
+  private busyFor(identity: RequestIdentity, length: number): string | null {
     const now = Date.now()
 
     // What waited long enough goes, so that the list holds only who waits.
@@ -130,7 +147,7 @@ export class ArticleImportsController {
       return 'Gerade wird schon eine Datei eines Imports dieses Betriebs gespeichert. Bitte gleich noch einmal versuchen.'
     }
 
-    if (this.readingFor.size >= this.readLimits.atOnce) {
+    if (this.held + length > this.readLimits.instanceBytes) {
       return 'Gerade werden schon Dateien von Importen gespeichert. Bitte gleich noch einmal versuchen.'
     }
 
@@ -182,7 +199,8 @@ export class ArticleImportsController {
     // Both refused before a byte of the body is read.
     await this.imports.refuseUnlessSupplier(importer, supplierId as SupplierId)
 
-    const busy = this.busyFor(identity)
+    const length = lengthOf(request)
+    const busy = this.busyFor(identity, length)
 
     if (busy) {
       throw new HttpException(
@@ -192,9 +210,10 @@ export class ArticleImportsController {
     }
 
     this.readingFor.add(identity.tenantId)
+    this.held += length
 
     try {
-      return await this.stored(identity, sha256, request)
+      return await this.stored(identity, sha256, request, length)
     } catch (error) {
       if (error instanceof FileNotReceived) {
         const now = Date.now()
@@ -206,23 +225,21 @@ export class ArticleImportsController {
       throw error
     } finally {
       this.readingFor.delete(identity.tenantId)
+      this.held -= length
     }
   }
 
   /** The body, read within `readLimits`; one that stalls or takes too long is cut off. */
-  private async bodyOf(request: Request): Promise<Buffer | null> {
+  private async bodyOf(request: Request, length: number): Promise<Buffer | null> {
     const { quietMs, wholeMs, leastBytesPerSecond } = this.readLimits
     const late = new Error('The file came in too slowly')
     const cut = () => request.destroy(late)
     const deadline = setTimeout(cut, wholeMs)
-    // The length it announces, or the most a file may be where it announces
-    // none: past the first `quietMs` the file has to come so fast that the
-    // rest of it arrives within `wholeMs`, as `bodyReads` asks of every large
-    // body. A file sent evenly within the time stays ahead of this line; a
-    // sender that holds a place with a byte now and then falls behind it.
-    const said = Number(request.header('content-length') ?? '')
-    const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
-    const length = announced ? Math.min(Math.max(said, 0), importFileBytes) : importFileBytes
+    // Past the first `quietMs` the file of `length` bytes has to come so fast
+    // that the rest of it arrives within `wholeMs`, as `bodyReads` asks of
+    // every large body. A file sent evenly within the time stays ahead of
+    // this line; a sender that holds a place with a byte now and then falls
+    // behind it.
     const started = Date.now()
     let received = 0
     // Silence is measured on the bytes of the file and not on the socket: the
@@ -298,8 +315,13 @@ export class ArticleImportsController {
     }
   }
 
-  private async stored(identity: RequestIdentity, sha256: string, request: Request) {
-    const body = await this.bodyOf(request)
+  private async stored(
+    identity: RequestIdentity,
+    sha256: string,
+    request: Request,
+    length: number,
+  ) {
+    const body = await this.bodyOf(request, length)
 
     if (body === null) {
       throw new PayloadTooLargeException(

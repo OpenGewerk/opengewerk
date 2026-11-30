@@ -247,13 +247,14 @@ function NotAllowed({ supplierId }: { readonly supplierId: string }) {
 // --- The files of a delivery -------------------------------------------------------------
 
 /**
- * What a file that did not get through says when the connection broke: no
- * connection, or the server cut it off for coming too slowly and lets the
- * business send again in a few minutes.
+ * What a file that did not get through says when the connection broke: it
+ * broke off, or the server cut the file off for coming too slowly. Either way
+ * the server lets the account and its business send again only in a few
+ * minutes, so the sentence names the wait for both.
  */
 export const uploadBroke =
-  'Die Datei kam nicht an. Entweder war die Verbindung weg, oder sie kam zu langsam; ' +
-  'dann geht ein neuer Versuch in ein paar Minuten.'
+  'Die Datei kam nicht an: Die Verbindung brach ab, oder die Datei kam zu langsam. ' +
+  'Ein neuer Versuch geht in ein paar Minuten.'
 
 interface Chosen {
   readonly key: string

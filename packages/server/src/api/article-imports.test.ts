@@ -434,8 +434,8 @@ describe('a file of a delivery', () => {
 
       expect(second).toBe(429)
 
-      // Another business is not locked out by it; with one place on the
-      // instance only, it would be.
+      // Another business is not locked out by it; with the instance holding
+      // no more than the first one announced, it would be.
       await put(
         new TextEncoder().encode('V eines anderen Betriebs'),
         elsewhere,
@@ -446,7 +446,7 @@ describe('a file of a delivery', () => {
       const controller = app.get(ArticleImportsController)
       const before = controller.readLimits
 
-      controller.readLimits = { ...before, atOnce: 1 }
+      controller.readLimits = { ...before, instanceBytes: bytes.length }
 
       try {
         await put(
@@ -472,12 +472,24 @@ describe('a file of a delivery', () => {
   it.each([
     [
       'stalls',
-      { quietMs: 300, wholeMs: 60_000, atOnce: 2, waitAfterCutMs: 0, leastBytesPerSecond: 0 },
+      {
+        quietMs: 300,
+        wholeMs: 60_000,
+        instanceBytes: 400_000_000,
+        waitAfterCutMs: 0,
+        leastBytesPerSecond: 0,
+      },
       0,
     ],
     [
       'trickles in too long',
-      { quietMs: 60_000, wholeMs: 600, atOnce: 2, waitAfterCutMs: 0, leastBytesPerSecond: 0 },
+      {
+        quietMs: 60_000,
+        wholeMs: 600,
+        instanceBytes: 400_000_000,
+        waitAfterCutMs: 0,
+        leastBytesPerSecond: 0,
+      },
       100,
     ],
   ] as const)(
@@ -537,19 +549,71 @@ describe('a file of a delivery', () => {
 
   // A slow line is no reason to cut a file off that keeps coming and is in
   // within the time the route gives it (#1153).
-  it('is stored when it trickles in evenly and is whole within the time it is given', async () => {
+  it('holds on the instance only the bytes it announced, so that a business announcing a few locks out no other', async () => {
     const controller = app.get(ArticleImportsController)
     const before = controller.readLimits
     const server = app.getHttpServer() as Server
-    const bytes = new Uint8Array(100).fill(0x45)
+
+    // Room for a thousand bytes: a place counted for a file, small or large,
+    // would be taken by the eleven bytes below.
+    controller.readLimits = { ...before, instanceBytes: 1_000 }
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+
+    const { port } = server.address() as AddressInfo
+    const few = httpRequest({
+      host: '127.0.0.1',
+      port,
+      method: 'PUT',
+      path: `/suppliers/${hansa}/imports/files/${'b'.repeat(64)}`,
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-length': '11',
+        'x-test-identity': office,
+      },
+    })
+
+    few.on('error', () => undefined)
+    few.write(Buffer.alloc(1, 0x42))
+
+    try {
+      // Held once its own business is refused a second file.
+      let second = 0
+
+      for (let attempt = 0; attempt < 100 && second !== 429; attempt += 1) {
+        second = (await put(new TextEncoder().encode(`V neben wenigen ${String(attempt)}`))).status
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+
+      expect(second).toBe(429)
+
+      await put(
+        new TextEncoder().encode('V eines anderen Betriebs neben wenigen Bytes'),
+        elsewhere,
+        undefined,
+        southern,
+      ).expect(200)
+    } finally {
+      few.destroy()
+      controller.readLimits = { ...before, waitAfterCutMs: 0 }
+      await put(new TextEncoder().encode('V wieder frei nach wenigen Bytes')).expect(200)
+      controller.readLimits = before
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('is stored when it trickles in evenly above the least rate and is whole within the time it is given', async () => {
+    const controller = app.get(ArticleImportsController)
+    const before = controller.readLimits
+    const server = app.getHttpServer() as Server
+    const bytes = new Uint8Array(20_000).fill(0x45)
     const sha256 = createHash('sha256').update(bytes).digest('hex')
 
     controller.readLimits = {
       quietMs: 300,
-      wholeMs: 3_000,
-      atOnce: 2,
+      wholeMs: 4_000,
+      instanceBytes: 400_000_000,
       waitAfterCutMs: 0,
-      leastBytesPerSecond: 0,
+      leastBytesPerSecond: 5_000,
     }
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 
@@ -574,9 +638,10 @@ describe('a file of a delivery', () => {
         even.on('error', reject)
       })
 
-      // Ten bytes every 100 ms: about a second in all, never 300 ms without one.
-      for (let at = 0; at < bytes.length; at += 10) {
-        even.write(Buffer.from(bytes.subarray(at, at + 10)))
+      // A thousand bytes every 100 ms: about two seconds in all, never 300 ms
+      // without one, twice the least rate and ahead of the pace.
+      for (let at = 0; at < bytes.length; at += 1_000) {
+        even.write(Buffer.from(bytes.subarray(at, at + 1_000)))
         await new Promise((resolve) => setTimeout(resolve, 100))
       }
 
@@ -603,7 +668,7 @@ describe('a file of a delivery', () => {
       controller.readLimits = {
         quietMs: 300,
         wholeMs: 60_000,
-        atOnce: 2,
+        instanceBytes: 400_000_000,
         waitAfterCutMs: 60_000,
         leastBytesPerSecond: 0,
       }
@@ -834,7 +899,7 @@ describe('a file of a delivery', () => {
     }
 
     it('is cut off once it falls behind the pace at which the file comes in time', async () => {
-      await within({ quietMs: 300, wholeMs: 60_000 }, async () => {
+      await within({ quietMs: 300, wholeMs: 60_000, leastBytesPerSecond: 0 }, async () => {
         const { port } = app.getHttpServer().address() as AddressInfo
         const slow = httpRequest({
           host: '127.0.0.1',
@@ -900,7 +965,7 @@ describe('a file of a delivery', () => {
     })
 
     it('is cut off when only the framing of a chunked body keeps coming', async () => {
-      await within({ quietMs: 300, wholeMs: 1_000_000_000 }, async () => {
+      await within({ quietMs: 300, wholeMs: 1_000_000_000, leastBytesPerSecond: 0 }, async () => {
         const { port } = app.getHttpServer().address() as AddressInfo
         const socket = openSocket(port, '127.0.0.1')
 
