@@ -648,8 +648,12 @@ describe('a large body being read', () => {
   it('is cut off when it stalls, and its room comes back', async () => {
     const small = Buffer.alloc(200_000, 0x46)
 
-    await within({ tenantBytes: 1_000_000, quietMs: 300 }, async () => {
+    // With a whole time this long and a thousand bytes sent the pace asks
+    // nothing for minutes: only the silence cuts it off.
+    await within({ tenantBytes: 1_000_000, quietMs: 300, wholeMs: 1_000_000_000 }, async () => {
       const stalled = held('mia', 900_000)
+
+      stalled.sent.write(Buffer.alloc(1000, 0x43))
 
       try {
         // While it is held, nina is kept out; cut off after 300 ms without a
@@ -740,6 +744,12 @@ describe('a large body being read', () => {
    */
   it('makes the account whose body was cut off wait, and not its colleagues', async () => {
     const small = Buffer.alloc(200_000, 0x49)
+
+    await within({}, async () => {
+      // What earlier tests left waiting is gone before this one counts, so
+      // that mia's body is read and then cut off, not refused at once.
+      expect(await until(200, small, 'mia')).toBe(200)
+    })
 
     await within({ quietMs: 300, waitAfterCutMs: 60_000 }, async () => {
       const stalled = held('mia', 900_000)
