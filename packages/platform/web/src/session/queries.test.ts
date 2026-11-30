@@ -178,6 +178,39 @@ describe('the answers of a page when another account signs in on it', () => {
     stop()
     vi.unstubAllGlobals()
   })
+
+  it('go also for an account the cache named before it was watched', async () => {
+    const client = new QueryClient()
+    let answer = (): void => undefined
+
+    vi.stubGlobal(
+      'fetch',
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = () => {
+            resolve(
+              new Response('["Anfrage von Anna"]', {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
+          }
+        }),
+    )
+
+    // Anna is in the cache already when watching begins.
+    client.setQueryData(['account'], someone('anna', 't-1'))
+
+    const stop = forgetOnAccountChange(client)
+    const late = request('/privacy/access-requests')
+
+    client.setQueryData(['account'], someone('bert', 't-1'))
+    answer()
+    await expect(late).rejects.toBeInstanceOf(AnsweredForAnotherAccount)
+
+    stop()
+    vi.unstubAllGlobals()
+  })
 })
 
 /**

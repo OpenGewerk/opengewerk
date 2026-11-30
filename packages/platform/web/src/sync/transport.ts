@@ -241,6 +241,16 @@ function stillAnswered<Answer>(askedAt: number, answer: Answer): Answer {
   return answer
 }
 
+/**
+ * The refusal, unless another account took the page over since the request
+ * was asked: a refusal carries the sentence of the server, which may name a
+ * record of the one before. Whoever listens for another account signed in has
+ * heard it by then (`refusal`).
+ */
+function stillRefused(askedAt: number, refused: Error): Error {
+  return askedAt === accountChanges ? refused : new AnsweredForAnotherAccount()
+}
+
 /** The account this page works for, once it knows who is signed in (opengewerk#882). */
 let workingAs: string | null = null
 
@@ -332,7 +342,7 @@ export async function request<Answer>(path: string, init?: RequestInit): Promise
   })
 
   if (!response.ok) {
-    throw await refusal(response)
+    throw stillRefused(askedAt, await refusal(response))
   }
 
   if (response.status === 204) {
@@ -374,7 +384,7 @@ export async function requestFile(
   })
 
   if (!response.ok) {
-    throw await refusal(response)
+    throw stillRefused(askedAt, await refusal(response))
   }
 
   const content = await response.blob()

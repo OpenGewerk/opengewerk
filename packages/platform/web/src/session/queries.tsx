@@ -91,15 +91,20 @@ const keptAcrossAccounts = new Set(['account', 'legal-texts'])
  * would otherwise land in the emptied cache. Returns the way to stop watching.
  */
 export function forgetOnAccountChange(client: QueryClient): () => void {
-  let known: string | null | undefined
+  const whoOf = (account: Account | null | undefined) =>
+    account ? `${account.userId}:${account.tenantId ?? ''}` : null
+  // Whoever the cache already names when watching begins, so that the first
+  // answer after it that names somebody else counts as a change as well.
+  const present = client.getQueryState<Account | null>(accountQuery.queryKey)
+  let known: string | null | undefined =
+    present?.status === 'success' ? whoOf(present.data) : undefined
 
   return client.getQueryCache().subscribe((event) => {
     if (event.query.queryKey[0] !== 'account' || event.query.state.status !== 'success') {
       return
     }
 
-    const account = event.query.state.data as Account | null | undefined
-    const who = account ? `${account.userId}:${account.tenantId ?? ''}` : null
+    const who = whoOf(event.query.state.data as Account | null | undefined)
 
     if (known !== undefined && who !== known) {
       accountChanged()

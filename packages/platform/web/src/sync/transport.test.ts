@@ -328,6 +328,36 @@ describe('an answer after another account took the page over', () => {
     await expect(afterwards).resolves.toEqual({ entries: ['Eintrag von Anna'] })
   })
 
+  it('reaches no screen as a refusal either, with the sentence of the server about the one before', async () => {
+    let answer = (): void => undefined
+
+    vi.stubGlobal(
+      'fetch',
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = () => {
+            resolve(
+              new Response('{"message":"Der Eintrag von Anna ist schon festgeschrieben."}', {
+                status: 409,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
+          }
+        }),
+    )
+
+    const before = request('/records')
+
+    answer()
+    await expect(before).rejects.toBeInstanceOf(RequestRefused)
+
+    const asked = request('/records')
+
+    accountChanged()
+    answer()
+    await expect(asked).rejects.toBeInstanceOf(AnsweredForAnotherAccount)
+  })
+
   it('reaches no screen as a file either', async () => {
     const answer = heldAnswer()
     const asked = requestFile('/records/export', 'text/csv')
