@@ -111,6 +111,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Tempo, Frist und Wartezeit großer Inhalte laufen auf einer Uhr, die nicht springt, in `bodyReads` im Fundament wie
+  beim Import aus DATANORM (#1162). Warum: An der Systemuhr hätte ein Sprung nach vorn, etwa nach einem Abgleich per NTP,
+  einen Upload im verlangten Tempo abgeschnitten und eine Wartezeit zu früh beendet; ein Sprung zurück hätte das Tempo
+  eine Weile nicht geprüft.
 - Reißt beim Hochladen einer Datei eines Imports die Verbindung ab, sagt der Bildschirm jetzt, dass die Datei auch zu
   langsam gekommen sein kann und ein neuer Versuch in beiden Fällen erst in ein paar Minuten geht (#1156). Bisher stand dort nur
   „Keine Verbindung“, und hinter einem Proxy, der für die geschlossene Verbindung 502 oder 504 antwortet, „Der Server hat

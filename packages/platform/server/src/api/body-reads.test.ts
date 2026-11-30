@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { HttpException } from '@nestjs/common'
 import express, { type Request } from 'express'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { bodiesWait, bodyReadLimits, bodyReads } from './body-reads.js'
 import { identityProperty, type RequestIdentity, type RequestWithIdentity } from './identity.js'
@@ -292,6 +292,76 @@ describe('a body read for the holder its route names', () => {
         first.destroy()
         second.destroy()
         hanna.destroy()
+        bodyReads.limits = { ...bodyReads.limits, waitAfterCutMs: 0 }
+      }
+    })
+  })
+})
+
+describe('a body read while the clock of the system jumps (#1162)', () => {
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  it('is kept when it comes at its pace and the clock is set forward meanwhile', async () => {
+    await within({ quietMs: 300, wholeMs: 3_000 }, async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+
+      try {
+        const { port } = server.address() as AddressInfo
+        const bytes = Buffer.alloc(2_000, 0x4a)
+        const sent = httpRequest({
+          host: '127.0.0.1',
+          port,
+          method: 'PUT',
+          path: '/signed',
+          headers: {
+            'content-type': 'application/octet-stream',
+            'content-length': String(bytes.length),
+          },
+        })
+        const answered = new Promise<number>((resolve) => {
+          sent.on('response', (reply) => {
+            reply.resume()
+            resolve(reply.statusCode ?? 0)
+          })
+          sent.on('error', () => {
+            resolve(0)
+          })
+        })
+
+        // Two hundred bytes every 100 ms, well ahead of the pace; halfway the
+        // clock of the system jumps a minute ahead.
+        for (let at = 0; at < bytes.length; at += 200) {
+          sent.write(bytes.subarray(at, at + 200))
+
+          if (at === 1_000) {
+            vi.setSystemTime(Date.now() + 60_000)
+          }
+
+          await pause(100)
+        }
+
+        sent.end()
+        expect(await answered).toBe(200)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
+  it('ends the wait after a cut on time when the clock is set back meanwhile', async () => {
+    await within({ quietMs: 300, waitAfterCutMs: 800 }, async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+
+      const stalled = held('/held/north/mila', 1_000)
+
+      try {
+        expect(await until(429, '/held/north/mila')).toEqual({ status: 429, message: bodiesWait })
+        vi.setSystemTime(Date.now() - 600_000)
+        await pause(1_000)
+        expect((await once('/held/north/mila')).status).toBe(200)
+      } finally {
+        vi.useRealTimers()
+        stalled.destroy()
         bodyReads.limits = { ...bodyReads.limits, waitAfterCutMs: 0 }
       }
     })

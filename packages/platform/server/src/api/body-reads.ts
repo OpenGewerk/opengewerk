@@ -233,8 +233,10 @@ class BodyReads {
     // Past the first `quietMs`, so much of what it announced that the rest
     // comes within `wholeMs` at the same pace. A file sent evenly within the
     // time stays ahead of this line all the way; a sender that holds a place
-    // with a byte now and then falls behind it at once.
-    const started = Date.now()
+    // with a byte now and then falls behind it at once. Measured on the clock
+    // that never jumps, as the waits are: a system clock set forward would
+    // cut off a body that keeps the pace (opengewerk#1162).
+    const started = performance.now()
     let received = 0
     // Silence is measured on the bytes of the body, not on the socket: the
     // framing of a chunked body (an extension that never ends) keeps a socket
@@ -248,7 +250,7 @@ class BodyReads {
     const span = wholeMs - quietMs
     const pace = setInterval(
       () => {
-        const past = Date.now() - started - quietMs
+        const past = performance.now() - started - quietMs
 
         if (past > 0 && span > 0 && received < (charge * past) / span) {
           cut()

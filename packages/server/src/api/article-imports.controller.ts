@@ -129,7 +129,9 @@ export class ArticleImportsController {
 
   /** Why a file of this person of `length` bytes is not read now, or null when it is. */
   private busyFor(identity: RequestIdentity, length: number): string | null {
-    const now = Date.now()
+    // The clock that never jumps, for the waits as for the pace
+    // (opengewerk#1162): a system clock set forward would end a wait early.
+    const now = performance.now()
 
     // What waited long enough goes, so that the list holds only who waits.
     for (const [key, at] of this.cutAt) {
@@ -218,7 +220,7 @@ export class ArticleImportsController {
       return await this.stored(identity, sha256, request, length)
     } catch (error) {
       if (error instanceof FileNotReceived) {
-        const now = Date.now()
+        const now = performance.now()
 
         this.cutAt.set(`account:${identity.userId}`, now)
         this.cutAt.set(`tenant:${identity.tenantId}`, now)
@@ -242,7 +244,7 @@ export class ArticleImportsController {
     // every large body. A file sent evenly within the time stays ahead of
     // this line; a sender that holds a place with a byte now and then falls
     // behind it.
-    const started = Date.now()
+    const started = performance.now()
     let received = 0
     // Silence is measured on the bytes of the file and not on the socket: the
     // framing of a chunked body (an extension that never ends) keeps a socket
@@ -256,7 +258,7 @@ export class ArticleImportsController {
     const span = wholeMs - quietMs
     const pace = setInterval(
       () => {
-        const past = Date.now() - started - quietMs
+        const past = performance.now() - started - quietMs
         const byLength = span > 0 ? (length * past) / span : 0
         const needed = Math.min(length, Math.max(byLength, (leastBytesPerSecond * past) / 1000))
 
