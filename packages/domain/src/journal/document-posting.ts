@@ -215,9 +215,12 @@ export function postingOfDocument(
   const label = closesProgressInvoices(content)
     ? 'Schlussrechnung'
     : documentKindLabel[content.kind]
-  // A control character in a name the document may carry would make the
-  // booking refused, and the document with it (`journalEntryProblem`).
-  const text = `${label} ${content.number ?? ''}, ${content.recipient.name}`
+  // The kind and the number, and not the customer: a booking is never changed
+  // or removed, and a name in it would outlast the erasure of the customer.
+  // Whose document it is, the document it names says (`documentId`). A
+  // control character in the number would make the booking refused, and the
+  // document with it (`journalEntryProblem`).
+  const text = `${label} ${content.number ?? ''}`
 
   return {
     kind: 'regular',

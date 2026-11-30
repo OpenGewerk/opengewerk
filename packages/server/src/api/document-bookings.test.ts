@@ -11,6 +11,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { gatherAccessReport } from '../privacy/access-report.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -229,6 +230,29 @@ afterAll(async () => {
 })
 
 describe('an issued invoice', () => {
+  /**
+   * A booking is never changed or removed. It names the customer through the
+   * document alone, which has a way to be emptied, and is in the answer the
+   * customer gets to a request for access (Art. 15 GDPR).
+   */
+  it('is in the answer to a request for access of its customer, and names the customer only through the document', async () => {
+    const invoice = await draft(north, 'final_invoice', period)
+
+    await issue(north, invoice.id).expect(201)
+
+    const booking = await bookingOf(invoice.id)
+    const report = await database.forTenant({ tenantId: north.id }, (tx) =>
+      gatherAccessReport(tx, 'customer', north.customerId),
+    )
+    const { rows } = await admin.query<{ text: string }>(
+      'select text from journal_entries where id = $1',
+      [booking?.id],
+    )
+
+    expect(report?.tables.get('journal_entries')?.map((row) => row['id'])).toContain(booking?.id)
+    expect(rows[0]?.text).not.toContain('Berg')
+  })
+
   it('books on the day of the work, receivables against revenue and tax due, naming its document', async () => {
     const invoice = await draft(north, 'final_invoice', period)
     const issued = (await issue(north, invoice.id).expect(201)).body as DocumentRow

@@ -122,7 +122,7 @@ describe('an invoice', () => {
       kind: 'regular',
       bookedOn: '2026-10-31',
       documentDate: '2026-11-03',
-      text: 'Rechnung RE-2026-014, Familie Berg',
+      text: 'Rechnung RE-2026-014',
       lines: [debit('1400', 119_000), credit('8400', 100_000), credit('1776', 19_000)],
     })
   })
@@ -188,7 +188,7 @@ describe('a progress invoice and the final invoice', () => {
     expect(
       postingOfDocument('skr03', first as never, { cashAccounting: false, bookedOn: '2026-09-15' }),
     ).toMatchObject({
-      text: 'Abschlagsrechnung RE-2026-014, Familie Berg',
+      text: 'Abschlagsrechnung RE-2026-014',
       lines: [debit('1400', 35_700), credit('8400', 30_000), credit('1766', 5_700)],
     })
   })
@@ -204,7 +204,7 @@ describe('a progress invoice and the final invoice', () => {
         bookedOn: '2026-10-31',
       }),
     ).toMatchObject({
-      text: 'Schlussrechnung RE-2026-014, Familie Berg',
+      text: 'Schlussrechnung RE-2026-014',
       lines: [
         debit('1400', 83_300),
         credit('8400', 70_000),
@@ -256,20 +256,27 @@ describe('a progress invoice and the final invoice', () => {
     ).toEqual([debit('1400', 107_100), credit('8400', 90_000), credit('1776', 17_100)])
   })
 
-  it('writes a text the journal takes, whatever control character the name of the customer carries', () => {
-    const named = (name: string) =>
-      invoice({ recipient: { ...invoice().recipient, name } as PostedContent['recipient'] })
+  it('names the document and not the customer, whose name would outlast its erasure in the journal', () => {
+    const draft = postingOfDocument('skr03', invoice(), {
+      cashAccounting: false,
+      bookedOn: '2026-10-31',
+    })
 
-    for (const name of [
-      `Familie${String.fromCharCode(0x85)}Berg`,
-      `Familie Berg${String.fromCharCode(0x7f)}`,
+    expect(draft?.text).toBe('Rechnung RE-2026-014')
+    expect(draft?.text).not.toContain('Berg')
+  })
+
+  it('writes a text the journal takes, whatever control character the number carries', () => {
+    for (const number of [
+      `RE-2026${String.fromCharCode(0x85)}014`,
+      `RE-2026-014${String.fromCharCode(0x7f)}`,
     ]) {
-      const draft = postingOfDocument('skr03', named(name), {
+      const draft = postingOfDocument('skr03', invoice({ number }), {
         cashAccounting: false,
         bookedOn: '2026-10-31',
       })
 
-      expect(draft?.text).toMatch(/^Rechnung RE-2026-014, Familie Berg$/)
+      expect(draft?.text).toMatch(/^Rechnung RE-2026[ -]014$/)
       expect(journalEntryProblem('skr03', draft!, new Set())).toBeNull()
     }
   })
