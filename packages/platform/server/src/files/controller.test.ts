@@ -32,7 +32,7 @@ import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { INSTANCE_SETTINGS } from '../instance/instance.controller.js'
 import { InstanceSettingsCache } from '../instance/settings.js'
-import { bodyReads } from '../api/body-reads.js'
+import { bodyReadLimits, bodyReads } from '../api/body-reads.js'
 import { fileParts } from './controller.js'
 import { FileStore } from './store.js'
 import { testHeicPhoto } from './test-pictures.js'
@@ -681,6 +681,57 @@ describe('a large body being read', () => {
         slow.sent.destroy()
       }
     })
+  })
+
+  /**
+   * A byte every half minute kept a place for four minutes, and two accounts
+   * kept their colleagues out of the room of their tenant.
+   */
+  it('is cut off once it falls behind the pace at which what it announced comes in time', async () => {
+    const small = Buffer.alloc(200_000, 0x4a)
+
+    await within({ tenantBytes: 1_000_000, quietMs: 300, wholeMs: 3_000 }, async () => {
+      const drip = held('mia', 900_000)
+      const bytes = setInterval(() => {
+        drip.sent.write(Buffer.alloc(1, 0x43))
+      }, 100)
+
+      try {
+        expect(await until(429, small, 'nina')).toBe(429)
+        // Never 300 ms without a byte, and far from three seconds: only the
+        // pace cuts it off.
+        expect(await until(200, small, 'nina')).toBe(200)
+      } finally {
+        clearInterval(bytes)
+        drip.sent.destroy()
+      }
+    })
+  })
+
+  it('makes an account wait whose sender broke off, and not its colleagues', async () => {
+    const small = Buffer.alloc(200_000, 0x4b)
+
+    await within({}, async () => {
+      // What earlier tests left waiting is gone before this one counts.
+      expect(await until(200, small, 'nina')).toBe(200)
+    })
+
+    await within({ waitAfterCutMs: 60_000 }, async () => {
+      const first = held('mia', 900_000)
+
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      first.sent.destroy()
+      await first.answered
+
+      expect(await until(429, small, 'mia')).toBe(429)
+      expect(await until(200, small, 'nina')).toBe(200)
+    })
+  })
+
+  it('leaves a tenant room for a largest file beside an account that holds all it may', () => {
+    expect(bodyReadLimits.tenantBytes).toBeGreaterThanOrEqual(
+      bodyReadLimits.accountBytes + largestFileBytes,
+    )
   })
 
   /**

@@ -212,10 +212,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Briefkopf werden nur noch in begrenzter Menge gleichzeitig gelesen. Bisher hielt der Prozess jeden solchen Inhalt ganz
   im Speicher, bevor er ihn prüfte, und die Budgets je Stunde zählten ihn erst danach; wer viele Uploads öffnete und das
   letzte Byte zurückhielt, hielt bis zu fünf Minuten je 25 MB fest. Jetzt zählt ein Inhalt nach der Länge, die er
-  ankündigt, gegen 40 MB je Konto, 64 MB je Mandant und 256 MB für die Instanz; darüber antwortet der Server vor dem
-  ersten Byte mit 429, und der Abgleich schickt später noch einmal. Ein Inhalt, der 30 Sekunden stockt oder länger als
-  vier Minuten braucht, wird abgeschnitten, und sein Konto wartet danach zwei Minuten, ebenso nach einem Abbruch durch den
-  Absender. So hält ein Konto keinen Platz mit einem Byte je halbe Minute fest, und seine Kollegen kommen weiter durch.
+  ankündigt, gegen 40 MB je Konto, 65 MB je Mandant und 256 MB für die Instanz; darüber antwortet der Server vor dem
+  ersten Byte mit 429, und der Abgleich schickt später noch einmal. Ein Inhalt, der 30 Sekunden stockt, länger als vier
+  Minuten braucht oder nach den ersten 30 Sekunden langsamer kommt, als es für seine angekündigte Länge in den vier Minuten
+  nötig wäre, wird abgeschnitten, und sein Konto wartet danach zwei Minuten, ebenso nach einem Abbruch durch den Absender.
+  So hält ein Konto keinen Platz mit einem Byte je halbe Minute fest, und neben einem Konto, das alles hält, was es darf,
+  hat im Mandanten noch die größte Datei Platz.
   Warum: Ein angemeldetes Konto konnte so den Speicher der Instanz füllen, bis sie neu startete.
 - Eine Antwort, die erst ankommt, nachdem auf derselben Seite jemand anderes angemeldet ist, landet nicht mehr im
   Zwischenspeicher. Bisher leerte die Seite beim Wechsel des Kontos oder Betriebs ihren Zwischenspeicher, eine Antwort auf

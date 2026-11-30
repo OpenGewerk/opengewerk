@@ -13,11 +13,13 @@ import { identityProperty, type RequestWithIdentity } from './identity.js'
  * in; without this, many slow bodies at once held as many megabytes as their
  * senders liked for as long as Node let them.
  *
- * An account holds less than its tenant, so that one account cannot keep its
- * colleagues out, and an account whose body was cut off or broken off waits
- * two minutes before it reads again, so that holding a place costs the bytes
- * of a real file and not a byte every half minute (as with the files of an
- * import of the application).
+ * An account holds less than its tenant, and the tenant has room for a full
+ * account and a largest file besides, so that one account cannot keep its
+ * colleagues out. Past its first 30 seconds a body has to keep the pace at
+ * which what it announced comes within the four minutes, or it is cut off:
+ * holding a place costs the bytes of a real file and not a byte every half
+ * minute. An account whose body was cut off or broken off waits two minutes
+ * before it reads again (as with the files of an import of the application).
  */
 export const bodyReadLimits: Readonly<{
   accountBytes: number
@@ -28,7 +30,7 @@ export const bodyReadLimits: Readonly<{
   waitAfterCutMs: number
 }> = {
   accountBytes: 40_000_000,
-  tenantBytes: 64_000_000,
+  tenantBytes: 65_000_000,
   instanceBytes: 256_000_000,
   quietMs: 30_000,
   wholeMs: 240_000,
@@ -143,7 +145,7 @@ class BodyReads {
     this.byAccount.add(account, charge)
 
     try {
-      return await this.timed(request, most)
+      return await this.timed(request, most, charge)
     } catch (error) {
       // Cut off or broken off: the account waits before it holds a place again.
       this.cutAt.set(account, Date.now())
@@ -156,11 +158,37 @@ class BodyReads {
     }
   }
 
-  /** The body, read within the time it is given; one that stalls or takes too long is cut off. */
-  private async timed(request: Request, most: number): Promise<Buffer | null> {
+  /**
+   * The body, read within the time it is given; one that stalls, falls behind
+   * the pace of its `charge` or takes too long is cut off.
+   */
+  private async timed(request: Request, most: number, charge: number): Promise<Buffer | null> {
+    const { quietMs, wholeMs } = this.limits
     const late = new Error('The body came in too slowly')
     const cut = () => request.destroy(late)
-    const deadline = setTimeout(cut, this.limits.wholeMs)
+    const deadline = setTimeout(cut, wholeMs)
+    // Past the first `quietMs`, so much of what it announced that the rest
+    // comes within `wholeMs` at the same pace. A file sent evenly within the
+    // time stays ahead of this line all the way; a sender that holds a place
+    // with a byte now and then falls behind it at once.
+    const started = Date.now()
+    let received = 0
+    const count = (chunk: Buffer) => {
+      received += chunk.byteLength
+    }
+    const span = wholeMs - quietMs
+    const pace = setInterval(
+      () => {
+        const past = Date.now() - started - quietMs
+
+        if (past > 0 && span > 0 && received < (charge * past) / span) {
+          cut()
+        }
+      },
+      Math.max(50, Math.min(1000, quietMs / 3)),
+    )
+
+    request.on('data', count)
     // A sender that breaks off ends the request with `close` and not always
     // with an error.
     let closed: () => void = () => undefined
@@ -179,7 +207,7 @@ class BodyReads {
       }
     })
 
-    request.setTimeout(this.limits.quietMs, cut)
+    request.setTimeout(quietMs, cut)
 
     try {
       return await Promise.race([bodyBytesOf(request, most), brokenOff])
@@ -194,6 +222,8 @@ class BodyReads {
       throw new BadRequestException(bodyBrokenOff)
     } finally {
       clearTimeout(deadline)
+      clearInterval(pace)
+      request.off('data', count)
       request.setTimeout(0)
       request.off('close', closed)
       brokenOff.catch(() => undefined)
