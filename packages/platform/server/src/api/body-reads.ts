@@ -173,8 +173,14 @@ class BodyReads {
     // with a byte now and then falls behind it at once.
     const started = Date.now()
     let received = 0
+    // Silence is measured on the bytes of the body, not on the socket: the
+    // framing of a chunked body (an extension that never ends) keeps a socket
+    // busy without a byte of the body.
+    let quiet = setTimeout(cut, quietMs)
     const count = (chunk: Buffer) => {
       received += chunk.byteLength
+      clearTimeout(quiet)
+      quiet = setTimeout(cut, quietMs)
     }
     const span = wholeMs - quietMs
     const pace = setInterval(
@@ -207,8 +213,6 @@ class BodyReads {
       }
     })
 
-    request.setTimeout(quietMs, cut)
-
     try {
       return await Promise.race([bodyBytesOf(request, most), brokenOff])
     } catch (error) {
@@ -222,9 +226,9 @@ class BodyReads {
       throw new BadRequestException(bodyBrokenOff)
     } finally {
       clearTimeout(deadline)
+      clearTimeout(quiet)
       clearInterval(pace)
       request.off('data', count)
-      request.setTimeout(0)
       request.off('close', closed)
       brokenOff.catch(() => undefined)
     }

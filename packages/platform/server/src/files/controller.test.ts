@@ -3,7 +3,7 @@ import 'reflect-metadata'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -663,6 +663,50 @@ describe('a large body being read', () => {
         expect(await until(200, small, 'nina')).toBe(200)
       } finally {
         stalled.sent.destroy()
+      }
+    })
+  })
+
+  /**
+   * Silence was measured on the socket: a chunked body whose extension never
+   * ended kept the socket busy without a byte of the body, and its place for
+   * the whole four minutes.
+   */
+  it('is cut off when only the framing of a chunked body keeps coming', async () => {
+    const small = Buffer.alloc(200_000, 0x4c)
+    // A chunked body counts with the most a file may be.
+    const limits = { tenantBytes: largestFileBytes + 100_000, quietMs: 300, wholeMs: 1_000_000_000 }
+
+    await within(limits, async () => {
+      const { port } = app.getHttpServer().address() as AddressInfo
+      const socket = connect(port, '127.0.0.1')
+      const ended = new Promise<void>((resolve) => {
+        socket.on('close', () => {
+          resolve()
+        })
+        socket.on('error', () => undefined)
+      })
+
+      socket.write(
+        `PUT /files/${'d'.repeat(64)} HTTP/1.1\r\nHost: 127.0.0.1\r\n` +
+          'Content-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n' +
+          `${testIdentityHeader}: ${identityOf('mia')}\r\n\r\n` +
+          `3e8\r\n${'x'.repeat(1000)}\r\n5;`,
+      )
+
+      // Characters of an extension that never ends: the socket stays busy,
+      // the body gets no byte more.
+      const framing = setInterval(() => {
+        socket.write('a')
+      }, 100)
+
+      try {
+        expect(await until(429, small, 'nina')).toBe(429)
+        expect(await until(200, small, 'nina')).toBe(200)
+      } finally {
+        clearInterval(framing)
+        socket.destroy()
+        await ended
       }
     })
   })
