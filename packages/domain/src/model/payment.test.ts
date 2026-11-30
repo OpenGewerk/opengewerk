@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import type { IsoDate } from '@opengewerk/platform-domain'
-import { paymentProblem, receivesPayments } from './payment.js'
+import {
+  creditDayProblem,
+  paymentProblem,
+  receivesPayments,
+  sharesProblem,
+  suggestedShares,
+} from './payment.js'
 
 const today = '2026-09-24' as IsoDate
 
@@ -38,5 +44,84 @@ describe('what a payment is recorded on', () => {
     expect(receivesPayments('final_invoice')).toBe(true)
     expect(receivesPayments('cancellation_invoice')).toBe(false)
     expect(receivesPayments('quote')).toBe(false)
+  })
+})
+
+describe('a payment spread over invoices (#327)', () => {
+  it('takes whole cents for each invoice, each once, and not more than came in', () => {
+    expect(sharesProblem(10_000, [])).toBeNull()
+    expect(sharesProblem(10_000, [{ documentId: 'a', amountCents: 10_000 }])).toBeNull()
+    expect(sharesProblem(10_000, 'all')).toBe('Die Verteilung auf Rechnungen fehlt.')
+    expect(sharesProblem(10_000, [{ amountCents: 100 }])).toBe(
+      'Zu jedem Betrag gehört eine Rechnung.',
+    )
+    expect(sharesProblem(10_000, [{ documentId: 'a', amountCents: 0 }])).toBe(
+      'Jeder Betrag einer Rechnung ist ein Betrag in Euro und Cent über null.',
+    )
+    expect(
+      sharesProblem(10_000, [
+        { documentId: 'a', amountCents: 100 },
+        { documentId: 'a', amountCents: 100 },
+      ]),
+    ).toBe('Jede Rechnung steht in der Verteilung nur einmal.')
+    expect(
+      sharesProblem(10_000, [
+        { documentId: 'a', amountCents: 5_000 },
+        { documentId: 'b', amountCents: 5_001 },
+      ]),
+    ).toBe('Verteilt ist mehr, als eingegangen ist.')
+  })
+
+  it('is suggested on the invoice longest due first, each as far as it is open, the rest as credit', () => {
+    const open = [
+      {
+        documentId: 'later',
+        openCents: 5_000,
+        dueOn: '2026-10-15',
+        documentDate: '2026-10-01',
+        number: 'RE-2',
+      },
+      {
+        documentId: 'none',
+        openCents: 1_000,
+        dueOn: null,
+        documentDate: '2026-09-01',
+        number: 'RE-3',
+      },
+      {
+        documentId: 'first',
+        openCents: 3_000,
+        dueOn: '2026-10-03',
+        documentDate: '2026-09-19',
+        number: 'RE-1',
+      },
+    ] as const
+
+    expect(suggestedShares(7_000, open)).toEqual({
+      shares: [
+        { documentId: 'first', amountCents: 3_000 },
+        { documentId: 'later', amountCents: 4_000 },
+      ],
+      restCents: 0,
+    })
+    expect(suggestedShares(10_000, open)).toEqual({
+      shares: [
+        { documentId: 'first', amountCents: 3_000 },
+        { documentId: 'later', amountCents: 5_000 },
+        { documentId: 'none', amountCents: 1_000 },
+      ],
+      restCents: 1_000,
+    })
+  })
+
+  it('is set off or paid back on a day not before the payment and not to come', () => {
+    expect(creditDayProblem('2026-09-24', '2026-09-20', today)).toBeNull()
+    expect(creditDayProblem('2026-09-19', '2026-09-20', today)).toBe(
+      'Der Tag liegt nicht vor der Zahlung, aus der das Guthaben stammt.',
+    )
+    expect(creditDayProblem('2026-09-25', '2026-09-20', today)).toBe(
+      'Der Tag liegt nicht in der Zukunft.',
+    )
+    expect(creditDayProblem('25.09.2026', '2026-09-20', today)).toBe('Der Tag ist kein Datum.')
   })
 })

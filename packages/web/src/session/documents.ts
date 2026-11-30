@@ -136,9 +136,22 @@ export function deductionsOf(id: string): Promise<readonly DeductionContent[]> {
   return request<readonly DeductionContent[]>(`/documents/${encodeURIComponent(id)}/deductions`)
 }
 
+/** A payment as the card at an invoice shows it: the part of it this invoice got (#327). */
+export interface InvoicePayment {
+  /** The payment, which is reversed as a whole. */
+  readonly id: string
+  readonly allocationId: string
+  readonly amountCents: number
+  readonly receivedOn: IsoDate
+  /** The whole payment, which may be more than this invoice got. */
+  readonly paymentCents: number
+  /** Whether it came from a credit set off later. */
+  readonly fromCredit: boolean
+}
+
 /** What came in on an invoice, and what the invoice asks for, as the server holds it. */
 export interface PaymentsOf {
-  readonly payments: readonly Payment[]
+  readonly payments: readonly InvoicePayment[]
   readonly billedCents: number
   readonly receivedCents: number
 }
@@ -164,20 +177,17 @@ export function openAmounts(): Promise<readonly OpenAmount[]> {
   return request<readonly OpenAmount[]>('/payments/open')
 }
 
+/**
+ * Records a payment at an invoice: as far as the invoice is open it pays it,
+ * and what is more becomes the customer's credit (#327).
+ */
 export function recordPayment(
   id: string,
   payment: { readonly amountCents: number; readonly receivedOn: IsoDate },
-): Promise<Payment> {
-  return request<Payment>(`/documents/${encodeURIComponent(id)}/payments`, {
+): Promise<{ readonly payment: Payment }> {
+  return request<{ readonly payment: Payment }>(`/documents/${encodeURIComponent(id)}/payments`, {
     method: 'POST',
     body: JSON.stringify(payment),
-  })
-}
-
-/** Removes a payment recorded by mistake; a wrong one is removed and recorded again. */
-export function removePayment(id: string, paymentId: string): Promise<unknown> {
-  return request(`/documents/${encodeURIComponent(id)}/payments/${encodeURIComponent(paymentId)}`, {
-    method: 'DELETE',
   })
 }
 

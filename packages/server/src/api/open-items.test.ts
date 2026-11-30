@@ -1,0 +1,727 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import { addDays, type IsoDate, type TenantId } from '@opengewerk/domain'
+import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { openReceivables } from '../deadlines/sources.js'
+import { bookPendingPayments } from '../payments/payments.js'
+import { todayInGermany } from '../today.js'
+import { ApiModule } from './api.module.js'
+import { as, testIdentities as identities } from './test-identity.js'
+import { invoiceable, readyToInvoice } from './test-invoice.js'
+
+/**
+ * The open items (#327): a payment of a customer spread over its open
+ * invoices, what is more as its credit, set off later or paid back, and a
+ * payment recorded by mistake reversed as a whole. Each books into the
+ * journal of the business once it keeps one: the money bank to receivables,
+ * and what an invoice still needs from it, the tax under cash accounting and
+ * of a progress invoice.
+ */
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+let storageRoot: string
+
+const standIn: Renderer = () => Promise.resolve(new TextEncoder().encode('%PDF-1.7 Probedruck'))
+const today = todayInGermany()
+
+interface Business {
+  readonly id: TenantId
+  readonly office: string
+  readonly owner: string
+  readonly customerId: string
+  readonly otherCustomerId: string
+  readonly jobId: string
+}
+
+interface DocumentRow {
+  readonly id: string
+  readonly status: string
+  readonly number: string | null
+  readonly documentDate: string
+}
+
+interface Entry {
+  readonly id: string
+  readonly kind: string
+  readonly text: string
+  readonly allocation_id: string | null
+  readonly reverses_id: string | null
+  readonly lines: readonly { account: string; side: string; amount_cents: number }[]
+}
+
+function http() {
+  return request(app.getHttpServer())
+}
+
+async function customer(office: string, name: string) {
+  const created = await http()
+    .post('/customers')
+    .set('x-test-identity', office)
+    .send({ kind: 'private', name, ...invoiceable })
+    .expect(201)
+
+  return (created.body as { id: string }).id
+}
+
+async function business(name: string, setup: { chart?: 'skr03'; cash?: boolean } = {}) {
+  const id = newId<'tenant'>() as TenantId
+
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [id, name])
+  await readyToInvoice(admin, id)
+
+  if (setup.chart) {
+    await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [
+      id,
+      setup.chart,
+    ])
+  }
+
+  const office = as(id, 'office')
+  const owner = as(id, 'owner')
+
+  if (setup.cash) {
+    await http()
+      .post('/settings/parameters')
+      .set('x-test-identity', owner)
+      .send({ key: 'cash_accounting.permitted', from: '2026-01-01', value: 1 })
+      .expect(201)
+  }
+
+  const customerId = await customer(office, 'Familie Berg')
+  const otherCustomerId = await customer(office, 'Familie Lang')
+  const job = await http()
+    .post('/jobs')
+    .set('x-test-identity', office)
+    .send({ customerId, kind: 'project', designation: 'Zählerschrank Lindenweg' })
+    .expect(201)
+
+  return {
+    id,
+    office,
+    owner,
+    customerId,
+    otherCustomerId,
+    jobId: (job.body as { id: string }).id,
+  } as Business
+}
+
+const period = { serviceFrom: '2026-09-01', serviceUntil: '2026-09-15' }
+
+/** An issued invoice of 1.747,00 € net and 331,93 € tax, 2.078,93 € in all. */
+async function issued(
+  of: Business,
+  kind = 'final_invoice',
+  customerId = of.customerId,
+): Promise<DocumentRow> {
+  const created = await http()
+    .post('/documents')
+    .set('x-test-identity', of.office)
+    .send({
+      customerId,
+      ...(customerId === of.customerId ? { jobId: of.jobId } : {}),
+      kind,
+      documentDate: '2026-09-18',
+      ...period,
+    })
+    .expect(201)
+  const document = created.body as DocumentRow
+
+  for (const line of [
+    {
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 124_000,
+    },
+    { designation: 'Arbeitszeit', quantityMilli: 6500, unit: 'hour', unitPriceCents: 7800 },
+  ]) {
+    await http()
+      .post(`/documents/${document.id}/lines`)
+      .set('x-test-identity', of.office)
+      .send(line)
+      .expect(201)
+  }
+
+  return (
+    await http()
+      .post(`/documents/${document.id}/issue`)
+      .set('x-test-identity', of.office)
+      .send({})
+      .expect(201)
+  ).body as DocumentRow
+}
+
+const gross = 207_893
+
+function pay(
+  of: Business,
+  body: {
+    amountCents: number
+    receivedOn?: string
+    shares: { documentId: string; amountCents: number }[]
+    customerId?: string
+  },
+) {
+  return http()
+    .post('/payments')
+    .set('x-test-identity', of.office)
+    .send({ customerId: of.customerId, receivedOn: today, ...body })
+}
+
+async function paid(of: Business, body: Parameters<typeof pay>[1]) {
+  const answer = await pay(of, body).expect(201)
+
+  return answer.body as {
+    payment: { id: string }
+    allocations: { id: string; documentId: string }[]
+  }
+}
+
+async function openItemsOf(of: Business, customerId?: string) {
+  const answer = await http()
+    .get(`/payments/open-items${customerId ? `?customerId=${customerId}` : ''}`)
+    .set('x-test-identity', of.office)
+    .expect(200)
+
+  return answer.body as {
+    invoices: { documentId: string; openCents: number; receivedCents: number; state: string }[]
+    credits: { paymentId: string; creditCents: number }[]
+  }
+}
+
+/** Every booking of a payment, in the order of their numbers, with their lines. */
+async function bookingsOfPayment(paymentId: string): Promise<Entry[]> {
+  const { rows } = await admin.query<Omit<Entry, 'lines'>>(
+    `select id, kind, text, allocation_id, reverses_id from journal_entries
+      where payment_id = $1 order by year, number`,
+    [paymentId],
+  )
+  const entries: Entry[] = []
+
+  for (const row of rows) {
+    const lines = await admin.query<Entry['lines'][number]>(
+      'select account, side, amount_cents::int from journal_lines where entry_id = $1 order by position',
+      [row.id],
+    )
+
+    entries.push({ ...row, lines: lines.rows })
+  }
+
+  return entries
+}
+
+/** Debit less credit of an account over every booking of a business. */
+async function balanceOf(of: Business, account: string): Promise<number> {
+  const { rows } = await admin.query<{ balance: string }>(
+    `select coalesce(sum(case l.side when 'debit' then l.amount_cents else -l.amount_cents end), 0) as balance
+       from journal_lines l join journal_entries e on e.id = l.entry_id
+      where e.tenant_id = $1 and l.account = $2`,
+    [of.id, account],
+  )
+
+  return Number(rows[0]?.balance ?? 0)
+}
+
+let north: Business
+let east: Business
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  storageRoot = mkdtempSync(join(tmpdir(), 'opengewerk-posten-'))
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [
+      ApiModule.create(database, identities, {
+        files: new FileStore(storageRoot),
+        renderer: standIn,
+      }),
+    ],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+  // Accrual accounting in the north, cash accounting in the east, both SKR03.
+  north = await business('Elektro Nord GmbH', { chart: 'skr03' })
+  east = await business('Elektro Ost GmbH', { chart: 'skr03', cash: true })
+})
+
+afterAll(async () => {
+  try {
+    await app.close()
+  } finally {
+    try {
+      await database.close()
+    } finally {
+      await admin.end()
+      rmSync(storageRoot, { recursive: true, force: true })
+    }
+  }
+})
+
+describe('a payment', () => {
+  it('pays the invoices of its customer as far as each is open, and what is more is the credit', async () => {
+    const first = await issued(north)
+    const second = await issued(north)
+    const { payment, allocations } = await paid(north, {
+      amountCents: 300_000,
+      shares: [
+        { documentId: first.id, amountCents: gross },
+        { documentId: second.id, amountCents: 50_000 },
+      ],
+    })
+
+    expect(allocations).toHaveLength(2)
+
+    const items = await openItemsOf(north, north.customerId)
+
+    expect(items.invoices.find((item) => item.documentId === first.id)).toBeUndefined()
+    expect(items.invoices.find((item) => item.documentId === second.id)).toMatchObject({
+      openCents: gross - 50_000,
+      receivedCents: 50_000,
+      state: 'partly_paid',
+    })
+    expect(items.credits.find((credit) => credit.paymentId === payment.id)?.creditCents).toBe(
+      300_000 - gross - 50_000,
+    )
+
+    // Under accrual accounting the invoices booked their tax with the work:
+    // the payment books the money, the whole of it, credit included.
+    expect(await bookingsOfPayment(payment.id)).toMatchObject([
+      {
+        kind: 'regular',
+        allocation_id: null,
+        text: `Zahlung ${first.number ?? ''} und 1 weitere`,
+        lines: [
+          { account: '1200', side: 'debit', amount_cents: 300_000 },
+          { account: '1400', side: 'credit', amount_cents: 300_000 },
+        ],
+      },
+    ])
+  })
+
+  it('is refused for more than an invoice still asks, naming what is open, and writes nothing', async () => {
+    const invoice = await issued(north)
+
+    await paid(north, {
+      amountCents: 100_000,
+      shares: [{ documentId: invoice.id, amountCents: 100_000 }],
+    })
+
+    const before = await admin.query(
+      'select count(*)::int as n from payments where tenant_id = $1',
+      [north.id],
+    )
+    const refused = await pay(north, {
+      amountCents: 200_000,
+      shares: [{ documentId: invoice.id, amountCents: gross - 100_000 + 1 }],
+    }).expect(422)
+
+    expect((refused.body as { message: string }).message).toMatch(
+      /So viel fordert die Rechnung .* nicht mehr\. Offen ist noch 1\.078,93\s€\./,
+    )
+    expect(
+      (
+        await admin.query('select count(*)::int as n from payments where tenant_id = $1', [
+          north.id,
+        ])
+      ).rows,
+    ).toEqual(before.rows)
+  })
+
+  it('goes only to invoices of its own customer that are issued, and not beyond itself', async () => {
+    const own = await issued(north)
+    const others = await issued(north, 'final_invoice', north.otherCustomerId)
+    const draft = (
+      await http()
+        .post('/documents')
+        .set('x-test-identity', north.office)
+        .send({ customerId: north.customerId, kind: 'final_invoice', documentDate: '2026-09-18' })
+        .expect(201)
+    ).body as DocumentRow
+
+    const message = async (body: Parameters<typeof pay>[1]) =>
+      ((await pay(north, body).expect(422)).body as { message: string }).message
+
+    expect(
+      await message({
+        amountCents: 1_000,
+        shares: [{ documentId: others.id, amountCents: 1_000 }],
+      }),
+    ).toContain('gehört zu einem anderen Kunden')
+    expect(
+      await message({ amountCents: 1_000, shares: [{ documentId: draft.id, amountCents: 1_000 }] }),
+    ).toBe('Eine Zahlung geht erst an eine festgeschriebene Rechnung.')
+    expect(
+      await message({ amountCents: 1_000, shares: [{ documentId: own.id, amountCents: 1_001 }] }),
+    ).toBe('Verteilt ist mehr, als eingegangen ist.')
+    expect(
+      await message({
+        amountCents: 2_000,
+        shares: [
+          { documentId: own.id, amountCents: 1_000 },
+          { documentId: own.id, amountCents: 1_000 },
+        ],
+      }),
+    ).toBe('Jede Rechnung steht in der Verteilung nur einmal.')
+    expect(await message({ amountCents: 1_000, receivedOn: addDays(today, 1), shares: [] })).toBe(
+      'Ein Eingang liegt nicht in der Zukunft.',
+    )
+    expect(await message({ amountCents: 1_000, customerId: newId<'customer'>(), shares: [] })).toBe(
+      'Diesen Kunden gibt es nicht.',
+    )
+  })
+
+  it('moves the tax of what it pays under cash accounting, to the cent once the invoice is paid', async () => {
+    const invoice = await issued(east)
+
+    // The invoice put its tax on the account for tax not due.
+    expect(await balanceOf(east, '1766')).toBe(-33_193)
+
+    const first = await paid(east, {
+      amountCents: 100_000,
+      shares: [{ documentId: invoice.id, amountCents: 100_000 }],
+    })
+    const [, allocation] = await bookingsOfPayment(first.payment.id)
+
+    expect(allocation).toMatchObject({
+      allocation_id: first.allocations[0]?.id,
+      lines: [
+        { account: '1766', side: 'debit', amount_cents: 15_966 },
+        { account: '1776', side: 'credit', amount_cents: 15_966 },
+      ],
+    })
+
+    await paid(east, {
+      amountCents: gross - 100_000,
+      shares: [{ documentId: invoice.id, amountCents: gross - 100_000 }],
+    })
+
+    expect(await balanceOf(east, '1766')).toBe(0)
+    expect(await balanceOf(east, '1776')).toBe(-33_193)
+    expect(await balanceOf(east, '1400')).toBe(0)
+  })
+
+  it('moves the tax of a progress invoice when it is paid, under accrual accounting too', async () => {
+    const progress = await issued(north, 'progress_invoice')
+    const { payment } = await paid(north, {
+      amountCents: gross,
+      shares: [{ documentId: progress.id, amountCents: gross }],
+    })
+
+    expect((await bookingsOfPayment(payment.id))[1]?.lines).toEqual([
+      { account: '1766', side: 'debit', amount_cents: 33_193 },
+      { account: '1776', side: 'credit', amount_cents: 33_193 },
+    ])
+  })
+
+  it('is recorded and read only by whoever may, not by a technician', async () => {
+    const technician = as(north.id, 'technician')
+    const paymentId = newId<'payment'>()
+
+    await http().get('/payments/open-items').set('x-test-identity', technician).expect(403)
+    await http().post('/payments').set('x-test-identity', technician).send({}).expect(403)
+
+    for (const path of ['set-offs', 'refunds', 'reversal']) {
+      await http()
+        .post(`/payments/${paymentId}/${path}`)
+        .set('x-test-identity', technician)
+        .send({})
+        .expect(403)
+    }
+  })
+
+  it('of another business is not there', async () => {
+    const invoice = await issued(north)
+    const { payment } = await paid(north, {
+      amountCents: 5_000,
+      shares: [{ documentId: invoice.id, amountCents: 1_000 }],
+    })
+
+    for (const path of ['set-offs', 'refunds', 'reversal']) {
+      const answer = await http()
+        .post(`/payments/${payment.id}/${path}`)
+        .set('x-test-identity', east.office)
+        .send({ documentId: invoice.id, amountCents: 1_000, on: today })
+        .expect(422)
+
+      expect((answer.body as { message: string }).message).toBe('Diese Zahlung gibt es nicht.')
+    }
+
+    const items = await openItemsOf(east)
+
+    expect(items.credits.some((credit) => credit.paymentId === payment.id)).toBe(false)
+    expect(items.invoices.some((item) => item.documentId === invoice.id)).toBe(false)
+  })
+})
+
+describe('a credit', () => {
+  it('is set off against a later invoice of the customer, which books its tax that day under cash accounting', async () => {
+    const earlier = await issued(east)
+    const later = await issued(east)
+    const { payment } = await paid(east, {
+      amountCents: gross + 10_000,
+      shares: [{ documentId: earlier.id, amountCents: gross }],
+    })
+
+    const setOff = await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', east.office)
+      .send({ documentId: later.id, amountCents: 10_000, on: today })
+      .expect(201)
+    const allocationId = (setOff.body as { id: string }).id
+    const booking = (await bookingsOfPayment(payment.id)).find(
+      (entry) => entry.allocation_id === allocationId,
+    )
+
+    expect(booking).toMatchObject({
+      text: `Verrechnung Guthaben, ${later.number ?? ''}`,
+      lines: [
+        { account: '1766', side: 'debit', amount_cents: 1_597 },
+        { account: '1776', side: 'credit', amount_cents: 1_597 },
+      ],
+    })
+    expect(
+      (await openItemsOf(east)).credits.some((credit) => credit.paymentId === payment.id),
+    ).toBe(false)
+  })
+
+  it('is not set off beyond itself, against another customer, or before its payment', async () => {
+    const invoice = await issued(north)
+    const others = await issued(north, 'final_invoice', north.otherCustomerId)
+    const { payment } = await paid(north, {
+      amountCents: 5_000,
+      receivedOn: '2026-10-02',
+      shares: [],
+    })
+    const message = async (body: object) =>
+      (
+        (
+          await http()
+            .post(`/payments/${payment.id}/set-offs`)
+            .set('x-test-identity', north.office)
+            .send(body)
+            .expect(422)
+        ).body as { message: string }
+      ).message
+
+    expect(await message({ documentId: invoice.id, amountCents: 5_001, on: today })).toMatch(
+      /Es sind noch 50,00\s€\./,
+    )
+    expect(await message({ documentId: others.id, amountCents: 1_000, on: today })).toContain(
+      'gehört zu einem anderen Kunden als das Guthaben',
+    )
+    expect(await message({ documentId: invoice.id, amountCents: 1_000, on: '2026-10-01' })).toBe(
+      'Der Tag liegt nicht vor der Zahlung, aus der das Guthaben stammt.',
+    )
+    expect(
+      await message({ documentId: invoice.id, amountCents: 1_000, on: addDays(today, 1) }),
+    ).toBe('Der Tag liegt nicht in der Zukunft.')
+  })
+
+  it('is paid back from the bank, and not more than is left', async () => {
+    const { payment } = await paid(north, { amountCents: 8_000, shares: [] })
+
+    await http()
+      .post(`/payments/${payment.id}/refunds`)
+      .set('x-test-identity', north.office)
+      .send({ amountCents: 8_001, on: today })
+      .expect(422)
+
+    const refund = await http()
+      .post(`/payments/${payment.id}/refunds`)
+      .set('x-test-identity', north.office)
+      .send({ amountCents: 8_000, on: today })
+      .expect(201)
+
+    expect(
+      (await bookingsOfPayment(payment.id)).find(
+        (entry) => entry.allocation_id === (refund.body as { id: string }).id,
+      ),
+    ).toMatchObject({
+      text: 'Rückzahlung Guthaben',
+      lines: [
+        { account: '1400', side: 'debit', amount_cents: 8_000 },
+        { account: '1200', side: 'credit', amount_cents: 8_000 },
+      ],
+    })
+
+    const again = await http()
+      .post(`/payments/${payment.id}/refunds`)
+      .set('x-test-identity', north.office)
+      .send({ amountCents: 1, on: today })
+      .expect(422)
+
+    expect((again.body as { message: string }).message).toBe(
+      'Aus dieser Zahlung ist kein Guthaben mehr da.',
+    )
+  })
+})
+
+describe('reversing a payment', () => {
+  it('reverses each of its bookings, opens its invoices again and takes its credit', async () => {
+    const invoice = await issued(east)
+    const { payment } = await paid(east, {
+      amountCents: 150_000,
+      shares: [{ documentId: invoice.id, amountCents: 100_000 }],
+    })
+
+    await http()
+      .post(`/payments/${payment.id}/reversal`)
+      .set('x-test-identity', east.office)
+      .expect(200)
+
+    const bookings = await bookingsOfPayment(payment.id)
+    const regular = bookings.filter((entry) => entry.kind === 'regular')
+    const reversals = bookings.filter((entry) => entry.kind === 'reversal')
+
+    expect(regular).toHaveLength(2)
+    expect(reversals.map((entry) => entry.reverses_id).sort()).toEqual(
+      regular.map((entry) => entry.id).sort(),
+    )
+
+    const items = await openItemsOf(east)
+
+    expect(items.invoices.find((item) => item.documentId === invoice.id)?.openCents).toBe(gross)
+    expect(items.credits.some((credit) => credit.paymentId === payment.id)).toBe(false)
+    expect(await balanceOf(east, '1766')).toBeLessThan(0)
+  })
+})
+
+describe('a payment from before the open items', () => {
+  it('is booked once, with the part of its invoice worked out', async () => {
+    const west = await business('Elektro West GmbH', { chart: 'skr03', cash: true })
+    const invoice = await issued(west)
+    const legacy = newId<'payment'>()
+
+    // As migration 0167 leaves one recorded after the chart was chosen.
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 100000, $4, 'pending')`,
+      [legacy, west.id, west.customerId, today],
+    )
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ($1, $2, 'invoice', $3, 100000, $4)`,
+      [west.id, legacy, invoice.id, today],
+    )
+
+    expect(
+      await database.forTenant({ tenantId: west.id }, (tx) => bookPendingPayments(tx, west.id)),
+    ).toBe(1)
+    expect(
+      await database.forTenant({ tenantId: west.id }, (tx) => bookPendingPayments(tx, west.id)),
+    ).toBe(0)
+    expect((await bookingsOfPayment(legacy)).map((entry) => entry.lines)).toEqual([
+      [
+        { account: '1200', side: 'debit', amount_cents: 100_000 },
+        { account: '1400', side: 'credit', amount_cents: 100_000 },
+      ],
+      [
+        { account: '1766', side: 'debit', amount_cents: 15_966 },
+        { account: '1776', side: 'credit', amount_cents: 15_966 },
+      ],
+    ])
+    expect(
+      (
+        await admin.query<{ journal: string; split: { grossCents: number } }>(
+          `select p.journal, a.split from payments p join payment_allocations a on a.payment_id = p.id
+            where p.id = $1`,
+          [legacy],
+        )
+      ).rows,
+    ).toMatchObject([{ journal: 'booked', split: { grossCents: 100_000 } }])
+  })
+})
+
+describe('a final invoice under accrual accounting', () => {
+  it('books with the work the tax of a progress payment that came after it, and reverses that payment’s booking', async () => {
+    const progress = await issued(north, 'progress_invoice')
+    const { payment, allocations } = await paid(north, {
+      amountCents: 50_000,
+      receivedOn: '2026-10-05',
+      shares: [{ documentId: progress.id, amountCents: 50_000 }],
+    })
+    const final = (
+      await http()
+        .post(`/documents/${progress.id}/successors`)
+        .set('x-test-identity', north.office)
+        .send({ kind: 'final_invoice' })
+        .expect(201)
+    ).body as DocumentRow
+
+    await http()
+      .patch(`/documents/${final.id}`)
+      .set('x-test-identity', north.office)
+      .send(period)
+      .expect(200)
+    await http()
+      .post(`/documents/${final.id}/lines`)
+      .set('x-test-identity', north.office)
+      .send({
+        designation: 'Messung',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+      })
+      .expect(201)
+    await http()
+      .post(`/documents/${final.id}/issue`)
+      .set('x-test-identity', north.office)
+      .send({ received: { [progress.number ?? '']: 50_000 } })
+      .expect(201)
+
+    const bookings = await bookingsOfPayment(payment.id)
+    const reversal = bookings.find((entry) => entry.kind === 'reversal')
+
+    expect(reversal).toMatchObject({ allocation_id: allocations[0]?.id })
+
+    // The whole tax of the progress invoice falls due with the work, on the
+    // day of the final invoice's booking, and the account for tax not due is
+    // empty for it.
+    const { rows } = await admin.query<{ amount_cents: number }>(
+      `select l.amount_cents::int from journal_lines l join journal_entries e on e.id = l.entry_id
+        where e.document_id = $1 and l.account = '1766' and l.side = 'debit'`,
+      [final.id],
+    )
+
+    expect(rows).toEqual([{ amount_cents: 33_193 }])
+  })
+})
+
+describe('the deadline of an open invoice', () => {
+  it('is due the day after the invoice is, and drops once it is paid', async () => {
+    const invoice = await issued(north)
+    const sources = () => database.forTenant({ tenantId: north.id }, (tx) => openReceivables(tx))
+    const source = (await sources()).find((one) => one.sourceId === invoice.id)
+    const { rows } = await admin.query<{ due: string }>(
+      `select s.content -> 'paymentTerm' ->> 'dueOn' as due from document_snapshots s where s.document_id = $1`,
+      [invoice.id],
+    )
+
+    expect(source).toMatchObject({
+      sourceLabel: invoice.number,
+      namedDueOn: addDays(rows[0]?.due as IsoDate, 1),
+      values: { documentId: invoice.id, customerId: north.customerId },
+    })
+
+    await paid(north, {
+      amountCents: gross,
+      shares: [{ documentId: invoice.id, amountCents: gross }],
+    })
+
+    expect((await sources()).some((one) => one.sourceId === invoice.id)).toBe(false)
+  })
+})

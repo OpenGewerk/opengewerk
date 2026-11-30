@@ -29,7 +29,7 @@ import {
 import { heldOpen, untilWaiting } from '../database/test-locks.js'
 import { deductionsFor } from '../documents/deductions.js'
 import { todayInGermany } from '../today.js'
-import { recordPayment } from '../payments/payments.js'
+import { recordPaymentOn } from '../payments/payments.js'
 import { ApiModule } from './api.module.js'
 import { binary } from './test-binary.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -535,7 +535,7 @@ describe('cancelling while somebody else writes to the invoice', () => {
   it('waits for a payment being recorded, then refuses', async () => {
     const invoice = await issuedInvoice()
     const paying = heldOpen(database, north.id, (tx) =>
-      recordPayment(
+      recordPaymentOn(
         tx,
         north.id,
         invoice.id as never,
@@ -552,7 +552,7 @@ describe('cancelling while somebody else writes to the invoice', () => {
 
     const answer = await cancelling
     expect(answer.status).toBe(409)
-    expect((answer.body as { message: string }).message).toContain('Zahlungseingänge')
+    expect((answer.body as { message: string }).message).toContain('Zahlungen erfasst')
     expect((await documentRow(invoice.id)).status).toBe('issued')
   })
 

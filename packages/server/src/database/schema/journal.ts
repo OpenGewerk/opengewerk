@@ -17,6 +17,7 @@ import {
 
 import { chartChoices, ownAccounts } from './charts.js'
 import { documents } from './documents.js'
+import { paymentAllocations, payments } from './payments.js'
 
 /**
  * The journal of a business (#321): one row per booking, its lines in
@@ -56,6 +57,13 @@ export const journalEntries = pgTable(
     text: text('text').notNull(),
     /** The document a booking books, from #322 on. */
     documentId: reference<'document'>('document_id'),
+    /**
+     * The payment a booking books (#327): the money coming in, with
+     * `allocation_id` empty, or one of its allocations. A reversal of either
+     * names them as well.
+     */
+    paymentId: reference<'payment'>('payment_id'),
+    allocationId: reference<'payment-allocation'>('allocation_id'),
     /** The booking a reversal cancels. */
     reversesId: reference<'journal-entry'>('reverses_id'),
     createdBy: text('created_by'),
@@ -74,7 +82,18 @@ export const journalEntries = pgTable(
     uniqueIndex('journal_entries_document')
       .on(table.tenantId, table.documentId)
       .where(sql`${table.documentId} is not null and ${table.kind} = 'regular'`),
+    // One booking of the money that came in per payment, one per allocation
+    // (#327); each is reversed with the payment.
+    uniqueIndex('journal_entries_payment')
+      .on(table.tenantId, table.paymentId)
+      .where(
+        sql`${table.paymentId} is not null and ${table.allocationId} is null and ${table.kind} = 'regular'`,
+      ),
+    uniqueIndex('journal_entries_allocation')
+      .on(table.tenantId, table.allocationId)
+      .where(sql`${table.allocationId} is not null and ${table.kind} = 'regular'`),
     index('journal_entries_booked_idx').on(table.tenantId, table.bookedOn),
+    index('journal_entries_payment_idx').on(table.tenantId, table.paymentId),
     foreignKey({
       columns: [table.tenantId, table.chart],
       foreignColumns: [chartChoices.tenantId, chartChoices.chart],
@@ -85,6 +104,20 @@ export const journalEntries = pgTable(
       foreignColumns: [documents.tenantId, documents.id],
       name: 'journal_entries_document_in_tenant',
     }).onDelete('restrict'),
+    foreignKey({
+      columns: [table.tenantId, table.paymentId],
+      foreignColumns: [payments.tenantId, payments.id],
+      name: 'journal_entries_payment_in_tenant',
+    }).onDelete('restrict'),
+    foreignKey({
+      columns: [table.tenantId, table.allocationId],
+      foreignColumns: [paymentAllocations.tenantId, paymentAllocations.id],
+      name: 'journal_entries_allocation_in_tenant',
+    }).onDelete('restrict'),
+    check(
+      'journal_entries_allocation_with_payment',
+      sql`${table.allocationId} is null or ${table.paymentId} is not null`,
+    ),
     foreignKey({
       columns: [table.tenantId, table.reversesId],
       foreignColumns: [table.tenantId, table.id],

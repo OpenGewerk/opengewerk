@@ -241,7 +241,10 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   // customer a booking was made for (#322). The text of a booking is the
   // business's own words; one of a document names its kind and number and not
   // the customer, since a booking is never changed or removed.
-  journal_entries: { about: ['customer', 'person'], columns: ['document_id', 'created_by'] },
+  journal_entries: {
+    about: ['customer', 'person'],
+    columns: ['document_id', 'payment_id', 'allocation_id', 'created_by'],
+  },
   // What a booking of a customer's document booked, with its amounts (#322);
   // the lines of an opening are reached from no customer.
   journal_lines: { about: ['customer'], columns: ['entry_id'] },
@@ -294,7 +297,11 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   on_call_shifts: ofPerson('user_id', 'starts_at', 'ends_at', 'note'),
   own_accounts: business('name'),
   password_resets: ofPerson('user_id'),
-  payments: { about: ['customer'], columns: ['document_id', 'amount_cents', 'received_on'] },
+  payment_allocations: {
+    about: ['customer'],
+    columns: ['payment_id', 'document_id', 'amount_cents', 'allocated_on'],
+  },
+  payments: { about: ['customer'], columns: ['customer_id', 'amount_cents', 'received_on'] },
   people: ofPerson('name', 'user_id', 'joined_on', 'left_on'),
   // What the record of the processing says (#319): the business, its data
   // protection officer and its own words on the activities, no subject.

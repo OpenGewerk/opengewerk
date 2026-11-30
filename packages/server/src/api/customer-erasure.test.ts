@@ -105,6 +105,7 @@ async function vossberg(): Promise<Fixture> {
   const access = newId<'site-access'>()
   const request = newId<'early-start-request'>()
   const pdf = newId<'file'>()
+  const payment = newId<'payment'>()
 
   await admin.query(
     `begin;
@@ -153,8 +154,10 @@ async function vossberg(): Promise<Fixture> {
               (default, '${north}', '${hex('b')}', 10, 'image/jpeg');
      insert into document_files (tenant_id, document_id, purpose, file_id)
        values ('${north}', '${invoice}', 'pdf', '${pdf}');
-     insert into payments (tenant_id, document_id, amount_cents, received_on)
-       values ('${north}', '${invoice}', 2856, '2017-06-20');
+     insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+       values ('${payment}', '${north}', '${customer}', 2856, '2017-06-20', 'outside');
+     insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+       values ('${north}', '${payment}', 'invoice', '${invoice}', 2856, '2017-06-20');
      insert into attachments (id, tenant_id, customer_id, title)
        values ('${attachment}', '${north}', '${customer}', 'Foto bei ${family}');
      insert into attachment_versions (tenant_id, attachment_id, sha256, file_name, media_type, size_bytes)
@@ -290,7 +293,7 @@ beforeEach(async () => {
     `begin; set local session_replication_role = replica;
      delete from audit_redactions; delete from erasures; delete from erasure_requests;
      delete from erasure_automations; delete from mail_outbox; delete from deadlines; delete from tasks;
-     delete from payments; delete from document_files; delete from document_snapshots;
+     delete from payment_allocations; delete from payments; delete from document_files; delete from document_snapshots;
      delete from document_signatures; delete from document_lines; delete from documents;
      delete from attachment_versions; delete from attachments; delete from files;
      delete from early_start_requests; delete from job_notes; delete from appointments; delete from jobs;
@@ -743,6 +746,7 @@ describe('deleting a customer (#845)', () => {
       'communications',
       'document_snapshots',
       'document_files',
+      'payment_allocations',
       'payments',
       'attachment_versions',
       'files',

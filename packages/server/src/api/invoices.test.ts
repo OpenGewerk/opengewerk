@@ -131,7 +131,7 @@ async function issue(documentId: string, expected = 201, body: Record<string, un
   return answer.body as DocumentRow & { message?: string; unconfirmed?: string[] }
 }
 
-/** A payment recorded on an issued invoice, #189. */
+/** A payment recorded on an issued invoice, #189; what is more becomes credit (#327). */
 async function pay(documentId: string, amountCents: number, receivedOn = '2026-09-10') {
   const answer = await http()
     .post(`/documents/${documentId}/payments`)
@@ -139,7 +139,12 @@ async function pay(documentId: string, amountCents: number, receivedOn = '2026-0
     .send({ amountCents, receivedOn })
     .expect(201)
 
-  return answer.body as { id: string }
+  return (answer.body as { payment: { id: string } }).payment
+}
+
+/** Reverses a payment as a whole (#327). */
+function reversal(paymentId: string) {
+  return http().post(`/payments/${paymentId}/reversal`).set('x-test-identity', office())
 }
 
 /**
@@ -639,16 +644,17 @@ describe('a final invoice after progress invoices', () => {
     expect(jobs.at(-1)?.html ?? '').toMatch(/gestellt 571,20\s€, nichts eingegangen/)
   })
 
-  it('keeps what it took off when a payment is removed afterwards', async () => {
+  it('keeps what it took off, and the payment it took off is not reversed under it', async () => {
     const { first, final } = await readyChain()
     const payment = await pay(first.id, 57_120)
 
     await issue(final.id, 201, await confirmed(final.id))
-    await http()
-      .delete(`/documents/${first.id}/payments/${payment.id}`)
-      .set('x-test-identity', office())
-      .expect(204)
 
+    const refused = await reversal(payment.id).expect(422)
+
+    expect((refused.body as { message: string }).message).toContain(
+      'Erst die Schlussrechnung stornieren.',
+    )
     expect((await deductionsOf(final.id))[0]?.received?.grossCents).toBe(57_120)
     expect((await snapshotOf(final.id))?.deductions[0]?.received?.grossCents).toBe(57_120)
   })
@@ -724,16 +730,27 @@ describe('payments on an invoice', () => {
     expect(listed).toMatchObject({ billedCents: 14_280, receivedCents: 10_000 })
   })
 
-  it('are refused above what the invoice asks for, naming what is still open', async () => {
+  it('pay the invoice as far as it is open, and what is more becomes credit (#327)', async () => {
     const invoice = await issuedInvoice()
 
     await pay(invoice.id, 14_000)
 
-    const refused = await record(invoice.id, { amountCents: 281, receivedOn: '2026-09-20' }, 422)
+    const more = await pay(invoice.id, 281)
+    const listed = (
+      await http()
+        .get(`/documents/${invoice.id}/payments`)
+        .set('x-test-identity', office())
+        .expect(200)
+    ).body as { receivedCents: number; payments: { amountCents: number; paymentCents: number }[] }
 
-    expect(refused.message).toMatch(/So viel fordert die Rechnung nicht\. Offen ist noch 2,80\s€\./)
+    expect(listed.receivedCents).toBe(14_280)
+    expect(listed.payments.at(-1)).toMatchObject({ amountCents: 280, paymentCents: 281 })
 
-    await pay(invoice.id, 280)
+    const items = (
+      await http().get('/payments/open-items').set('x-test-identity', office()).expect(200)
+    ).body as { credits: { paymentId: string; creditCents: number }[] }
+
+    expect(items.credits.find((credit) => credit.paymentId === more.id)?.creditCents).toBe(1)
   })
 
   it('are checked as the form checks them', async () => {
@@ -755,10 +772,10 @@ describe('payments on an invoice', () => {
 
     expect(
       (await record(drafted.id, { amountCents: 100, receivedOn: '2026-09-20' }, 422)).message,
-    ).toBe('Ein Eingang wird erst zu einer festgeschriebenen Rechnung erfasst.')
+    ).toBe('Eine Zahlung geht erst an eine festgeschriebene Rechnung.')
     expect(
       (await record(confirmation.id, { amountCents: 100, receivedOn: '2026-09-20' }, 422)).message,
-    ).toBe('Ein Eingang wird nur zu einer Rechnung erfasst, die etwas fordert.')
+    ).toBe('Eine Zahlung geht nur an eine Rechnung, die etwas fordert.')
 
     await http()
       .get(`/documents/${drafted.id}/payments`)
@@ -766,18 +783,24 @@ describe('payments on an invoice', () => {
       .expect(404)
   })
 
-  it('are removed one by one, and a removed one is gone', async () => {
+  it('are reversed as a whole, once, and a reversed one counts no more (#327)', async () => {
     const invoice = await issuedInvoice()
     const payment = await pay(invoice.id, 1_000)
 
-    await http()
-      .delete(`/documents/${invoice.id}/payments/${payment.id}`)
-      .set('x-test-identity', office())
-      .expect(204)
-    await http()
-      .delete(`/documents/${invoice.id}/payments/${payment.id}`)
-      .set('x-test-identity', office())
-      .expect(404)
+    await reversal(payment.id).expect(200)
+
+    const again = await reversal(payment.id).expect(422)
+
+    expect((again.body as { message: string }).message).toBe('Die Zahlung ist schon storniert.')
+
+    const listed = (
+      await http()
+        .get(`/documents/${invoice.id}/payments`)
+        .set('x-test-identity', office())
+        .expect(200)
+    ).body as { receivedCents: number; payments: unknown[] }
+
+    expect(listed).toMatchObject({ receivedCents: 0, payments: [] })
   })
 
   it('belong to the office: a technician neither reads nor records them', async () => {
@@ -830,12 +853,9 @@ describe('payments on an invoice', () => {
       .set('x-test-identity', office())
       .expect(409)
 
-    expect((refused.body as { message: string }).message).toContain('Zahlungseingänge')
+    expect((refused.body as { message: string }).message).toContain('Zahlungen erfasst')
 
-    await http()
-      .delete(`/documents/${invoice.id}/payments/${payment.id}`)
-      .set('x-test-identity', office())
-      .expect(204)
+    await reversal(payment.id).expect(200)
     await http()
       .post(`/documents/${invoice.id}/cancellation`)
       .set('x-test-identity', office())
@@ -844,7 +864,7 @@ describe('payments on an invoice', () => {
     // A cancelled invoice takes no more.
     expect(
       (await record(invoice.id, { amountCents: 100, receivedOn: '2026-09-20' }, 422)).message,
-    ).toBe('Die Rechnung ist storniert, auf sie geht nichts mehr ein.')
+    ).toContain('ist storniert, auf sie geht nichts mehr ein.')
   })
 })
 

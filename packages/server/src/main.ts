@@ -42,6 +42,7 @@ import { mailAttachments } from './mail/attachments.js'
 import { accountMessages } from './mail/account-messages.js'
 import { endInterruptedImports } from './datanorm/imports.js'
 import { SellingPrices } from './pricing/selling-prices.js'
+import { bookPendingPaymentsEverywhere } from './payments/pending.js'
 import { startDeadlineWorker } from './deadlines/engine.js'
 import { startMailWorker } from './mail/worker.js'
 import { startPushWorker } from './push/worker.js'
@@ -262,6 +263,20 @@ async function start(): Promise<void> {
       })
       .catch((error: unknown) => {
         console.error('Die Rollen der Betriebe ließen sich nicht prüfen.', error)
+      })
+  }
+
+  // The payments recorded before the open items (#327) book once, in the
+  // order they came in, before the first request reads them.
+  if (!configuration.closed) {
+    await bookPendingPaymentsEverywhere(database)
+      .then((booked) => {
+        for (const [tenantId, count] of booked) {
+          console.info(`Der Betrieb ${tenantId}: ${String(count)} Zahlungen nachgebucht.`)
+        }
+      })
+      .catch((error: unknown) => {
+        console.error('Die Zahlungen von vor den offenen Posten ließen sich nicht buchen.', error)
       })
   }
 

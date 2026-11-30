@@ -55,6 +55,8 @@ import { contactMonthsOf, customerStandings } from '../privacy/customer-erasure.
 import { dueSites } from '../privacy/site-erasure.js'
 import { duePeople, dueSicknesses, dueStaffYears } from '../privacy/staff-erasure.js'
 import { tradeForms } from '../forms/registry.js'
+import { openItems } from '../payments/payments.js'
+import { todayInGermany } from '../today.js'
 
 /**
  * What a deadline of this application hangs on beside its source, as its
@@ -1070,6 +1072,52 @@ export const erasableSites: SourceQuery<DeadlineValues> = async (tx) => {
     }))
 }
 
+/**
+ * The invoices that are overdue or will be (#327): one source for each issued
+ * invoice with a due day on which something is still open, named by its
+ * number, due the day after its due day and counted from its date. Paid,
+ * cancelled or taken off by a final invoice, it drops; the open items decide
+ * that, as the list in the office shows it.
+ */
+export const openReceivables: SourceQuery<DeadlineValues> = async (tx) => {
+  // Open is open on any day; the day only counts how long one is overdue.
+  const { invoices } = await openItems(tx, todayInGermany())
+  const ids = invoices
+    .filter((invoice) => invoice.dueOn !== null)
+    .map((invoice) => invoice.documentId)
+
+  if (ids.length === 0) {
+    return []
+  }
+
+  const places = await tx
+    .select({ id: documents.id, siteId: documents.siteId, jobId: documents.jobId })
+    .from(documents)
+    .where(inArray(documents.id, ids))
+  const placeOf = new Map(places.map((row) => [row.id as string, row]))
+
+  return invoices.flatMap((invoice) =>
+    invoice.dueOn === null
+      ? []
+      : [
+          {
+            sourceId: invoice.documentId,
+            sourceLabel: invoice.number ?? '',
+            anchorOn: invoice.documentDate,
+            namedDueOn: addDays(invoice.dueOn, 1),
+            naturalUserId: null,
+            values: {
+              documentId: invoice.documentId,
+              installationId: null,
+              customerId: invoice.customerId,
+              siteId: (placeOf.get(invoice.documentId)?.siteId ?? null) as SiteId | null,
+              jobId: (placeOf.get(invoice.documentId)?.jobId ?? null) as JobId | null,
+            },
+          },
+        ],
+  )
+}
+
 /** Every source there is, by the name a kind gives it. */
 export const deadlineSourceQueries: Readonly<Record<DeadlineSource, SourceQuery<DeadlineValues>>> =
   {
@@ -1092,4 +1140,5 @@ export const deadlineSourceQueries: Readonly<Record<DeadlineSource, SourceQuery<
     staff_year: erasableStaffYears,
     person: erasablePeople,
     site: erasableSites,
+    receivable: openReceivables,
   }

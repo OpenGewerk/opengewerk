@@ -116,6 +116,8 @@ export * from './chart/chart.js'
 export * from './journal/journal.js'
 // What an issued document books into it (#322).
 export * from './journal/document-posting.js'
+// How the payments of #327 book.
+export * from './journal/payment-posting.js'
 export * from './deadlines/core.js'
 export * from './deadlines/deadline.js'
 // The kind, the registry and its factory share their names with the general
@@ -135,6 +137,7 @@ export * from './rules/mandatory-details.js'
 export * from './rules/outline.js'
 export * from './rules/parameter.js'
 export * from './rules/payment.js'
+export * from './rules/open-items.js'
 export * from './rules/shipped.js'
 export * from './rules/tax.js'
 export * from './rules/working-time.js'

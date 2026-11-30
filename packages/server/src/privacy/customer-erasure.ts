@@ -310,7 +310,15 @@ export async function emptyCustomer(
   )
 
   // What stays on the server goes.
-  await take('payments', sql`delete from payments where document_id in ${documentsOf} returning id`)
+  // A payment that booked into the journal stays with its bookings, which are
+  // never removed and name no customer (#327); the others go.
+  const unbookedPaymentsOf = sql`(select p.id from payments p where p.customer_id = ${k}
+    and not exists (select 1 from journal_entries j where j.payment_id = p.id))`
+  await take(
+    'payment_allocations',
+    sql`delete from payment_allocations where payment_id in ${unbookedPaymentsOf} returning id`,
+  )
+  await take('payments', sql`delete from payments where id in ${unbookedPaymentsOf} returning id`)
   await take(
     'offer_declines',
     sql`delete from offer_declines where document_id in ${documentsOf} returning id`,

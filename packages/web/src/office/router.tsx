@@ -54,6 +54,7 @@ const screens = {
   onCall: () => import('./screens/on-call.js'),
   chart: () => import('./screens/chart.js'),
   journal: () => import('./screens/journal.js'),
+  openItems: () => import('./screens/open-items.js'),
   letterhead: () => import('./screens/letterhead.js'),
   numberRanges: () => import('./screens/number-ranges.js'),
   markupSetting: () => import('./screens/markup-setting.js'),
@@ -159,6 +160,7 @@ const MailSettingsScreen = lazyRouteComponent(screens.mailSettings, 'MailSetting
 const TaxScreen = lazyRouteComponent(screens.taxes, 'TaxScreen')
 const ChartScreen = lazyRouteComponent(screens.chart, 'ChartScreen')
 const JournalScreen = lazyRouteComponent(screens.journal, 'JournalScreen')
+const OpenItemsScreen = lazyRouteComponent(screens.openItems, 'OpenItemsScreen')
 const TextSnippetScreen = lazyRouteComponent(screens.textSnippets, 'TextSnippetScreen')
 const GridOperatorList = lazyRouteComponent(screens.gridOperators, 'GridOperatorList')
 const GridOperatorScreen = lazyRouteComponent(screens.gridOperators, 'GridOperatorScreen')
@@ -387,6 +389,8 @@ const routes = [
   createRoute({ getParentRoute: () => office, path: '/abwesenheiten', component: AbsencesScreen }),
   // The journal (#321), for whoever reads it; the server's path is /journal.
   createRoute({ getParentRoute: () => office, path: '/buchungen', component: JournalScreen }),
+  // The open items (#327), for whoever reads payments; the server's path is /payments.
+  createRoute({ getParentRoute: () => office, path: '/offene-posten', component: OpenItemsScreen }),
   createRoute({
     getParentRoute: () => office,
     path: '/abwesenheiten/$personId',

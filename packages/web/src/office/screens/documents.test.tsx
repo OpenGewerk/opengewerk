@@ -2856,9 +2856,11 @@ describe('what came in on an invoice (#189)', () => {
             : [
                 {
                   id: 'p-1',
-                  documentId: 'd-1',
+                  allocationId: 'a-1',
                   amountCents: receivedCents,
                   receivedOn: '2026-09-12',
+                  paymentCents: receivedCents,
+                  fromCredit: false,
                 },
               ],
         billedCents: 57_120,
@@ -2885,7 +2887,7 @@ describe('what came in on an invoice (#189)', () => {
     paymentsAre(30_000)
     serverSays('POST', '/documents/d-1/payments', (body) => ({
       status: 201,
-      body: { id: 'p-2', documentId: 'd-1', ...(body as object) },
+      body: { payment: { id: 'p-2', customerId: 'c-1', ...(body as object) } },
     }))
 
     await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
@@ -2905,39 +2907,57 @@ describe('what came in on an invoice (#189)', () => {
     })
   })
 
-  it('is refused above what is open before the server is asked', async () => {
+  it('is sent above what is open, and the rest becomes the customer’s credit (#327)', async () => {
     paymentsAre(30_000)
+    serverSays('POST', '/documents/d-1/payments', (body) => ({
+      status: 201,
+      body: { payment: { id: 'p-2', customerId: 'c-1', ...(body as object) } },
+    }))
 
     await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
     const person = userEvent.setup()
     const card = within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
 
+    expect(card.getByText(/wird Guthaben des Kunden/)).toBeDefined()
+
     await person.type(card.getByLabelText('Betrag in Euro'), '300')
     await person.click(card.getByRole('button', { name: 'Eingang erfassen' }))
 
-    expect(
-      await card.findByText(/So viel fordert die Rechnung nicht\. Offen ist noch 271,20\s€\./),
-    ).toBeDefined()
-    expect(calls.some((call) => call.method === 'POST' && call.path.endsWith('/payments'))).toBe(
-      false,
-    )
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/documents/d-1/payments')
+          ?.body,
+      ).toMatchObject({ amountCents: 30_000 })
+    })
   })
 
-  it('is removed with the button beside it', async () => {
+  it('is reversed as a whole after asking, with the button beside it (#327)', async () => {
     paymentsAre(30_000)
-    serverSays('DELETE', '/documents/d-1/payments/p-1', () => ({ status: 204, body: null }))
+    serverSays('POST', '/payments/p-1/reversal', () => ({
+      status: 200,
+      body: { id: 'p-1', reversedOn: '2026-09-20' },
+    }))
 
     await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
     const person = userEvent.setup()
 
     await person.click(
       await screen.findByRole('button', {
-        name: /Eingang vom 12\.09\.2026 über 300,00\s€ entfernen/,
+        name: /Zahlung vom 12\.09\.2026 über 300,00\s€ stornieren/,
       }),
     )
 
+    const asking = await screen.findByRole('alertdialog', { name: 'Zahlung stornieren' })
+
+    expect(within(asking).getByText(/zugeordnet zu RE-2026-0001/)).toBeDefined()
+    expect(calls.some((call) => call.path === '/payments/p-1/reversal')).toBe(false)
+
+    await person.click(within(asking).getByRole('button', { name: 'Stornieren' }))
+
     await waitFor(() => {
-      expect(calls.some((call) => call.method === 'DELETE')).toBe(true)
+      expect(
+        calls.some((call) => call.method === 'POST' && call.path === '/payments/p-1/reversal'),
+      ).toBe(true)
     })
   })
 

@@ -1,0 +1,86 @@
+import type { DocumentKind, IsoDate, OpenItemState, Payment, Share } from '@opengewerk/domain'
+import { request } from '@opengewerk/platform-web/sync'
+
+/** An open invoice in the list of open items (#327). */
+export interface OpenInvoice {
+  readonly documentId: string
+  readonly number: string | null
+  readonly kind: DocumentKind
+  readonly customerId: string
+  readonly customerName: string
+  readonly documentDate: IsoDate
+  readonly dueOn: IsoDate | null
+  readonly billedCents: number
+  readonly receivedCents: number
+  readonly openCents: number
+  readonly state: OpenItemState
+  readonly overdueDays: number | null
+}
+
+/** What is left of a payment as the credit of its customer. */
+export interface Credit {
+  readonly paymentId: string
+  readonly customerId: string
+  readonly customerName: string
+  readonly receivedOn: IsoDate
+  readonly paymentCents: number
+  readonly creditCents: number
+}
+
+export interface OpenItems {
+  readonly invoices: readonly OpenInvoice[]
+  readonly credits: readonly Credit[]
+}
+
+/**
+ * The open items of the business, or of one customer, as the server holds
+ * them. On the server only, like the payments: they are recorded in the office
+ * with a connection.
+ */
+export function openItems(customerId?: string): Promise<OpenItems> {
+  return request<OpenItems>(
+    `/payments/open-items${customerId ? `?customerId=${encodeURIComponent(customerId)}` : ''}`,
+  )
+}
+
+/** Records a payment of a customer, spread over its open invoices; the rest is its credit. */
+export function recordPayment(payment: {
+  readonly customerId: string
+  readonly amountCents: number
+  readonly receivedOn: IsoDate
+  readonly shares: readonly Share[]
+}): Promise<{ readonly payment: Payment }> {
+  return request<{ readonly payment: Payment }>('/payments', {
+    method: 'POST',
+    body: JSON.stringify(payment),
+  })
+}
+
+/** Sets a credit off against an open invoice of the same customer. */
+export function setOffCredit(
+  paymentId: string,
+  setOff: { readonly documentId: string; readonly amountCents: number; readonly on: IsoDate },
+): Promise<unknown> {
+  return request(`/payments/${encodeURIComponent(paymentId)}/set-offs`, {
+    method: 'POST',
+    body: JSON.stringify(setOff),
+  })
+}
+
+/** Records that a credit was paid back from the bank. */
+export function refundCredit(
+  paymentId: string,
+  refund: { readonly amountCents: number; readonly on: IsoDate },
+): Promise<unknown> {
+  return request(`/payments/${encodeURIComponent(paymentId)}/refunds`, {
+    method: 'POST',
+    body: JSON.stringify(refund),
+  })
+}
+
+/** Reverses a payment recorded by mistake, as a whole. */
+export function reversePayment(paymentId: string): Promise<Payment> {
+  return request<Payment>(`/payments/${encodeURIComponent(paymentId)}/reversal`, {
+    method: 'POST',
+  })
+}

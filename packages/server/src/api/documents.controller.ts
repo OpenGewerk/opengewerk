@@ -67,6 +67,7 @@ import {
   documentSnapshots,
   documentSources,
   numberRanges,
+  paymentAllocations,
   payments,
 } from '../database/schema/index.js'
 import { articlePricesOn, type PriceOfDay, pricedFromArticle } from '../documents/article-prices.js'
@@ -1158,20 +1159,23 @@ export async function cancelInvoice(
   }
 
   const [paid] = await tx
-    .select({ id: payments.id })
-    .from(payments)
-    .where(eq(payments.documentId, original.id))
+    .select({ id: paymentAllocations.id })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(paymentAllocations.documentId, original.id), isNull(payments.reversedAt)))
     .limit(1)
 
   if (paid) {
     // Money that came in on a cancelled invoice would count nowhere: a
     // final invoice passes a cancelled progress invoice over (#189). It
     // belongs to the invoice that replaces this one, and somebody who
-    // knows moves it there, rather than the cancellation guessing.
+    // knows moves it there, rather than the cancellation guessing. What a
+    // cancellation of a paid invoice does to the tax until the money goes
+    // back (section 17 UStG) comes with the correction of invoices (#330).
     throw new ConflictException(
-      'Auf diese Rechnung sind Zahlungseingänge erfasst. Eine stornierte Rechnung zählt ' +
-        'nirgends mehr mit, deshalb die Eingänge vor dem Stornieren entfernen und an der ' +
-        'Rechnung erfassen, die diese ersetzt.',
+      'Auf diese Rechnung sind Zahlungen erfasst. Eine stornierte Rechnung zählt nirgends ' +
+        'mehr mit, deshalb die Zahlungen vor dem Stornieren stornieren und an der Rechnung ' +
+        'erfassen, die diese ersetzt.',
     )
   }
 

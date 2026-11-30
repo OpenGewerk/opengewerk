@@ -42,6 +42,9 @@ export interface Booking {
   readonly draft: JournalEntryDraft
   /** The document the booking books, from #322 on. */
   readonly documentId?: DocumentId
+  /** The payment the booking books, and the allocation of it (#327). */
+  readonly paymentId?: string
+  readonly allocationId?: string
 }
 
 type EntryRow = typeof journalEntries.$inferSelect
@@ -97,6 +100,8 @@ export async function book(tx: TenantTransaction, booking: Booking): Promise<Jou
     documentDate: booking.draft.documentDate,
     text: booking.draft.text.trim(),
     documentId: booking.documentId ?? null,
+    paymentId: booking.paymentId ?? null,
+    allocationId: booking.allocationId ?? null,
     reversesId: null,
     lines: booking.draft.lines,
   })
@@ -117,9 +122,15 @@ export async function reverse(
   /**
    * The cancellation of the document whose booking this reverses (#322), and
    * its date: the reversal then names that document, so it carries its date
-   * and not the one of the invoice it cancels.
+   * and not the one of the invoice it cancels. A reversal of a booking of a
+   * payment names the payment and its allocation, as the booking does (#327).
    */
-  options: { readonly documentId?: DocumentId; readonly documentDate?: string } = {},
+  options: {
+    readonly documentId?: DocumentId
+    readonly documentDate?: string
+    readonly paymentId?: string
+    readonly allocationId?: string
+  } = {},
 ): Promise<JournalEntry> {
   const text = `Storno ${String(original.year)}-${String(original.number)}: ${original.text}`
 
@@ -129,6 +140,8 @@ export async function reverse(
     documentDate: options.documentDate ?? original.documentDate,
     text: [...text].slice(0, 60).join('').trim(),
     documentId: options.documentId ?? null,
+    paymentId: options.paymentId ?? null,
+    allocationId: options.allocationId ?? null,
     reversesId: original.id,
     lines: reversalLines(original.lines),
   })
@@ -144,6 +157,8 @@ async function write(
     readonly documentDate: string
     readonly text: string
     readonly documentId: DocumentId | null
+    readonly paymentId: string | null
+    readonly allocationId: string | null
     readonly reversesId: JournalEntryId | null
     readonly lines: readonly JournalLine[]
   },
@@ -158,6 +173,8 @@ async function write(
       documentDate: entry.documentDate,
       text: entry.text,
       documentId: entry.documentId,
+      paymentId: entry.paymentId as never,
+      allocationId: entry.allocationId as never,
       reversesId: entry.reversesId,
     })
     .returning()

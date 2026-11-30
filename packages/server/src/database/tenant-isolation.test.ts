@@ -715,10 +715,24 @@ const crossings: readonly {
             values (${own.tenant}, ${own.document}, ${other.document}, 1)`,
   },
   {
-    key: 'payments_document_in_tenant',
+    // A payment is money of a customer of its own business (#327), and goes
+    // to invoices of that business.
+    key: 'payments_customer_in_tenant',
     write: (own, other) =>
-      sql`insert into payments (tenant_id, document_id, amount_cents, received_on)
-            values (${own.tenant}, ${other.document}, 100, '2026-09-01')`,
+      sql`insert into payments (tenant_id, customer_id, amount_cents, received_on)
+            values (${own.tenant}, ${other.customer}, 100, '2026-09-01')`,
+  },
+  {
+    key: 'payment_allocations_payment_in_tenant',
+    write: (own, other) =>
+      sql`insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+            values (${own.tenant}, ${other.payment}, 'refund', 100, '2026-09-01')`,
+  },
+  {
+    key: 'payment_allocations_document_in_tenant',
+    write: (own, other) =>
+      sql`insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+            values (${own.tenant}, ${own.payment}, 'invoice', ${other.document}, 100, '2026-09-01')`,
   },
   {
     key: 'document_files_document_in_tenant',
@@ -899,6 +913,19 @@ const crossings: readonly {
     write: (own, other) =>
       sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text, document_id)
             values (${own.tenant}, ${own.chart}, 'regular', '2026-01-02', '2026-01-02', 'Rechnung', ${other.document})`,
+  },
+  {
+    // A booking of a payment books one of its own business (#327).
+    key: 'journal_entries_payment_in_tenant',
+    write: (own, other) =>
+      sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text, payment_id)
+            values (${own.tenant}, ${own.chart}, 'regular', '2026-01-02', '2026-01-02', 'Zahlung', ${other.payment})`,
+  },
+  {
+    key: 'journal_entries_allocation_in_tenant',
+    write: (own, other) =>
+      sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text, payment_id, allocation_id)
+            values (${own.tenant}, ${own.chart}, 'regular', '2026-01-02', '2026-01-02', 'Zahlung', ${own.payment}, ${other.allocation})`,
   },
   {
     key: 'letterheads_logo_in_tenant',
@@ -1708,6 +1735,9 @@ interface Planted {
   readonly ownAccount: string
   /** An opening booking of the bank, sealed, on 1 January 2026 (#321). */
   readonly journalEntry: string
+  /** A payment of the customer above, outside the journal, and its allocation to the document above (#327). */
+  readonly payment: string
+  readonly allocation: string
   readonly invitation: string
   readonly task: string
   readonly mail: string
@@ -1857,6 +1887,11 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
     "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Klaus Lehmann')",
     [tenant],
   )
+  const payment = await one(
+    `insert into payments (tenant_id, customer_id, amount_cents, received_on, journal)
+       values ($1, $2, 100, '2026-09-01', 'outside')`,
+    [tenant, customer],
+  )
   const serviceCall = await one(
     "insert into jobs (tenant_id, customer_id, kind, designation) values ($1, $2, 'service', 'Sicherung Küche')",
     [tenant, consumer],
@@ -1964,6 +1999,12 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
     journalEntry: await booked(
       slug === 'nord' ? 'skr03' : 'skr04',
       slug === 'nord' ? '1200' : '1800',
+    ),
+    payment,
+    allocation: await one(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ($1, $2, 'invoice', $3, 100, '2026-09-01')`,
+      [tenant, payment, document],
     ),
     tag: await one('insert into tags (tenant_id, name) values ($1, $2)', [tenant, `Tag ${slug}`]),
     siteAccess: await one(

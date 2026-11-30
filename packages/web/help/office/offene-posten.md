@@ -1,0 +1,17 @@
+# Offene Posten
+
+Hier steht, was Kunden dem Betrieb noch schulden: jede festgeschriebene Rechnung, bis sie bezahlt oder storniert ist, mit dem Tag, an dem sie fällig ist. Darunter stehen die Guthaben von Kunden, die mehr gezahlt haben, als offen war.
+
+## Schritt für Schritt
+
+1. Mit „Zahlung erfassen“ den Kunden wählen, Betrag und Tag des Eingangs eintragen. OpenGewerk verteilt den Betrag auf die offenen Rechnungen dieses Kunden, die am längsten fällige zuerst. Jeder Betrag lässt sich ändern.
+2. Bleibt etwas übrig, wird es Guthaben des Kunden. Mit „Verrechnen“ geht es an eine spätere Rechnung, mit „Zurückzahlen“ wird die Überweisung an den Kunden erfasst.
+3. Eine falsch erfasste Zahlung an der Rechnung unter „Zahlungseingänge“ stornieren und richtig neu erfassen.
+
+## Gut zu wissen
+
+- Eine Abschlagsrechnung, die eine festgeschriebene Schlussrechnung abzieht, steht hier nicht mehr. Ihren Rest fordert die Schlussrechnung, und dorthin geht auch eine Zahlung, die danach kommt.
+- Eine Rechnung, auf der noch etwas offen ist, wird am Tag nach ihrem Zahlungsziel überfällig. Dann entsteht eine Aufgabe, der Zahlung nachzugehen; wie, steht unter [Einstellungen, Fristen](/einstellungen/fristen).
+- Hat der Betrieb seinen Kontenrahmen gewählt, wird jede Zahlung gebucht: der Betrag auf die Bank und gegen die Forderungen, ein Guthaben bleibt auf den Forderungen stehen. Bei Ist-Versteuerung und bei Abschlagsrechnungen wird mit der Zahlung die Umsatzsteuer fällig. Ein Storno bucht alles zurück, die Buchungen bleiben im Journal stehen.
+- Zahlungen gehen bisher nur über die Bank. Barzahlungen kommen mit dem Kassenbuch.
+- Eine Rechnung, auf die etwas gezahlt ist, lässt sich erst stornieren, wenn ihre Zahlungen storniert sind. Danach die Zahlung an der Rechnung erfassen, die sie ersetzt.

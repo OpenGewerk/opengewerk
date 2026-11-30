@@ -1,0 +1,1139 @@
+import {
+  creditDayProblem,
+  documentKindLabel,
+  type IsoDate,
+  paymentProblem,
+  type Share,
+  sharesProblem,
+  suggestedShares,
+} from '@opengewerk/domain'
+import {
+  Button,
+  Cell,
+  Column,
+  Confirm,
+  Dialog,
+  DialogActions,
+  Field,
+  Panel,
+  SelectField,
+  Status,
+  TablePanel,
+} from '@opengewerk/platform-web'
+import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
+import { Chip, Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
+import { RequestRefused, useRecords } from '@opengewerk/platform-web/sync'
+import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { Check, Plus } from 'lucide-react'
+import { type FormEvent, useMemo, useState } from 'react'
+
+import { useMay } from '../../app/queries.js'
+import {
+  type Credit,
+  openItems,
+  type OpenItems,
+  type OpenInvoice,
+  recordPayment,
+  refundCredit,
+  reversePayment,
+  setOffCredit,
+} from '../../session/open-items.js'
+import { Fact, Facts } from '../layout.js'
+
+const openItemsKey = ['open-items'] as const
+
+function problemOf(error: unknown): string {
+  return error instanceof RequestRefused || error instanceof Error
+    ? error.message
+    : 'Das hat nicht geklappt.'
+}
+
+function Problem({ children }: { readonly children: string | null }) {
+  return children ? (
+    <p role="alert" className="m-0 text-body font-semibold text-conflict">
+      {children}
+    </p>
+  ) : null
+}
+
+/** What a dialog does with a request to close while it sends: nothing. */
+function ignore(): void {
+  // Nothing: the dialog closes once its answer is there.
+}
+
+/**
+ * Everything that reads payments, read afresh after one changed: the open
+ * items, the card at an invoice, the chip "Offen" of the list of documents,
+ * and what a final invoice in draft would take off.
+ */
+export function paymentsChanged(queries: QueryClient): void {
+  for (const queryKey of [openItemsKey, ['payments'], ['deductions']]) {
+    void queries.invalidateQueries({ queryKey }).catch(() => undefined)
+  }
+}
+
+function days(count: number): string {
+  return count === 1 ? '1 Tag' : `${String(count)} Tagen`
+}
+
+/** The state of an open invoice in the words and the colour of the boards. */
+function StateOf({ invoice }: { readonly invoice: OpenInvoice }) {
+  if (invoice.overdueDays !== null) {
+    const since = `überfällig seit ${days(invoice.overdueDays)}`
+
+    return (
+      <Status tone="conflict">
+        {invoice.state === 'partly_paid'
+          ? `Teilweise, ${since}`
+          : `Überfällig seit ${days(invoice.overdueDays)}`}
+      </Status>
+    )
+  }
+
+  return (
+    <Status tone="waiting">
+      {invoice.state === 'partly_paid' ? 'Teilweise bezahlt' : 'Offen'}
+    </Status>
+  )
+}
+
+type Filter = 'open' | 'overdue' | 'credits'
+
+type Asking =
+  | { readonly kind: 'payment'; readonly customerId: string | null }
+  | { readonly kind: 'set-off'; readonly credit: Credit }
+  | { readonly kind: 'refund'; readonly credit: Credit }
+
+/**
+ * The open items of the business (#327): every issued invoice until it is
+ * paid or cancelled, with its due day, and the credits of customers, as the
+ * boards "Offene Posten" draw them. Recording a payment, setting a credit off
+ * and paying one back start here.
+ */
+export function OpenItemsScreen() {
+  const mayWrite = useMay('payment.write')
+  const items = useQuery({ queryKey: openItemsKey, queryFn: () => openItems() })
+  const [filter, setFilter] = useState<Filter>('open')
+  const [search, setSearch] = useState('')
+  const [asking, setAsking] = useState<Asking | null>(null)
+  const close = () => {
+    setAsking(null)
+  }
+
+  const data = items.data
+  const needle = search.trim().toLowerCase()
+  const matches = (number: string | null, customerName: string) =>
+    needle === '' ||
+    (number ?? '').toLowerCase().includes(needle) ||
+    customerName.toLowerCase().includes(needle)
+  const invoices = (data?.invoices ?? []).filter(
+    (invoice) =>
+      filter !== 'credits' &&
+      (filter !== 'overdue' || invoice.overdueDays !== null) &&
+      matches(invoice.number, invoice.customerName),
+  )
+  const credits = (data?.credits ?? []).filter(
+    (credit) => filter !== 'overdue' && matches(null, credit.customerName),
+  )
+  const openCents = (data?.invoices ?? []).reduce((sum, invoice) => sum + invoice.openCents, 0)
+  const overdue = (data?.invoices ?? []).filter((invoice) => invoice.overdueDays !== null)
+  const creditCents = (data?.credits ?? []).reduce((sum, credit) => sum + credit.creditCents, 0)
+  const creditCustomers = new Set((data?.credits ?? []).map((credit) => credit.customerId)).size
+
+  return (
+    <Screen>
+      <PageHead
+        title="Offene Posten"
+        count={
+          data
+            ? `${String(data.invoices.length)} ${data.invoices.length === 1 ? 'Rechnung' : 'Rechnungen'}, ` +
+              `${String(data.credits.length)} Guthaben`
+            : undefined
+        }
+        actions={
+          mayWrite ? (
+            <Button
+              tone="primary"
+              icon={Plus}
+              onClick={() => {
+                setAsking({ kind: 'payment', customerId: null })
+              }}
+            >
+              Zahlung erfassen
+            </Button>
+          ) : null
+        }
+      />
+      {items.isPending ? <p className="text-[13px] text-ink-muted">Wird geladen.</p> : null}
+      {items.isError ? (
+        <Empty>
+          Die offenen Posten stehen auf dem Server und lassen sich ohne Verbindung nicht anzeigen.
+        </Empty>
+      ) : null}
+      {data ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Figure title="Offen" value={euros(openCents)} sub={rechnungen(data.invoices.length)} />
+            <Figure
+              title="Davon überfällig"
+              value={euros(overdue.reduce((sum, invoice) => sum + invoice.openCents, 0))}
+              sub={rechnungen(overdue.length)}
+              alarm={overdue.length > 0}
+            />
+            <Figure
+              title="Guthaben von Kunden"
+              value={euros(creditCents)}
+              sub={creditCustomers === 1 ? '1 Kunde' : `${String(creditCustomers)} Kunden`}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-[9px]">
+            <label htmlFor="offene-posten-suche" className="sr-only">
+              Offene Posten durchsuchen
+            </label>
+            <input
+              id="offene-posten-suche"
+              type="search"
+              placeholder="Nummer oder Kunde …"
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value)
+              }}
+              className="h-8 w-[300px] max-w-full rounded-control border border-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10"
+            />
+            <Chip
+              pressed={filter === 'open'}
+              onPress={() => {
+                setFilter('open')
+              }}
+            >
+              Alle offenen
+            </Chip>
+            <Chip
+              pressed={filter === 'overdue'}
+              onPress={() => {
+                setFilter('overdue')
+              }}
+            >
+              Überfällig
+            </Chip>
+            <Chip
+              pressed={filter === 'credits'}
+              onPress={() => {
+                setFilter('credits')
+              }}
+            >
+              Guthaben
+            </Chip>
+            <span className="grow" />
+            <span className="text-[13px] text-ink-faint max-sm:hidden">
+              Sortiert nach Fälligkeit
+            </span>
+          </div>
+          {invoices.length === 0 && credits.length === 0 ? (
+            <Empty>
+              {filter === 'overdue'
+                ? 'Keine Rechnung ist überfällig.'
+                : filter === 'credits'
+                  ? 'Kein Kunde hat ein Guthaben.'
+                  : 'Nichts ist offen: jede festgeschriebene Rechnung ist bezahlt oder storniert.'}
+            </Empty>
+          ) : (
+            <ItemsTable
+              invoices={invoices}
+              credits={credits}
+              mayWrite={mayWrite}
+              onSetOff={(credit) => {
+                setAsking({ kind: 'set-off', credit })
+              }}
+              onRefund={(credit) => {
+                setAsking({ kind: 'refund', credit })
+              }}
+            />
+          )}
+        </>
+      ) : null}
+      {asking?.kind === 'payment' ? (
+        <PaymentDialog customerId={asking.customerId} onClose={close} onDone={close} />
+      ) : null}
+      {asking?.kind === 'set-off' ? (
+        <SetOffDialog credit={asking.credit} onClose={close} onDone={close} />
+      ) : null}
+      {asking?.kind === 'refund' ? (
+        <RefundDialog credit={asking.credit} onClose={close} onDone={close} />
+      ) : null}
+    </Screen>
+  )
+}
+
+function rechnungen(count: number): string {
+  return count === 1 ? '1 Rechnung' : `${String(count)} Rechnungen`
+}
+
+function Figure({
+  title,
+  value,
+  sub,
+  alarm = false,
+}: {
+  readonly title: string
+  readonly value: string
+  readonly sub: string
+  readonly alarm?: boolean
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-[3px] rounded-panel border border-line bg-surface px-3.5 py-2.5">
+      <span className="text-[13px] text-ink-muted">{title}</span>
+      <span className={`numeric text-[20px] font-semibold ${alarm ? 'text-conflict' : 'text-ink'}`}>
+        {value}
+      </span>
+      <span className="text-[12px] text-ink-faint">{sub}</span>
+    </div>
+  )
+}
+
+const note =
+  'Eine Rechnung ist offen, bis sie bezahlt oder storniert ist. Eine Abschlagsrechnung, die eine festgeschriebene ' +
+  'Schlussrechnung abzieht, fordert ihren Rest über die Schlussrechnung. Zahlt ein Kunde mehr, als offen ist, wird der ' +
+  'Rest sein Guthaben: es wird mit einer späteren Rechnung verrechnet oder zurückgezahlt.'
+
+function CreditActions({
+  credit,
+  onSetOff,
+  onRefund,
+}: {
+  readonly credit: Credit
+  readonly onSetOff: (credit: Credit) => void
+  readonly onRefund: (credit: Credit) => void
+}) {
+  return (
+    <span className="inline-flex flex-wrap justify-end gap-1.5">
+      <Button
+        size="small"
+        aria-label={`Guthaben von ${credit.customerName} verrechnen`}
+        onClick={() => {
+          onSetOff(credit)
+        }}
+      >
+        Verrechnen
+      </Button>
+      <Button
+        size="small"
+        aria-label={`Guthaben von ${credit.customerName} zurückzahlen`}
+        onClick={() => {
+          onRefund(credit)
+        }}
+      >
+        Zurückzahlen
+      </Button>
+    </span>
+  )
+}
+
+function ItemsTable({
+  invoices,
+  credits,
+  mayWrite,
+  onSetOff,
+  onRefund,
+}: {
+  readonly invoices: readonly OpenInvoice[]
+  readonly credits: readonly Credit[]
+  readonly mayWrite: boolean
+  readonly onSetOff: (credit: Credit) => void
+  readonly onRefund: (credit: Credit) => void
+}) {
+  const invoiceLink = (invoice: OpenInvoice) => (
+    <Link to={`/belege/${invoice.documentId}`} className="text-ink no-underline">
+      {invoice.number ?? 'ohne Nummer'}
+    </Link>
+  )
+  const customerLink = (customerId: string, name: string) => (
+    <Link to={`/kunden/${customerId}`} className="text-ink no-underline">
+      {name}
+    </Link>
+  )
+
+  return (
+    <TablePanel
+      caption="Offene Rechnungen und Guthaben"
+      cards={[
+        ...invoices.map((invoice) => ({
+          key: invoice.documentId,
+          title: invoiceLink(invoice),
+          sub: (
+            <>
+              {`${documentKindLabel[invoice.kind]}, ${invoice.customerName}`}
+              <span className="block">
+                {invoice.dueOn ? `Fällig ${date(invoice.dueOn)}` : 'Ohne Fälligkeit'}
+              </span>
+            </>
+          ),
+          right: (
+            <span className="flex flex-col items-end gap-1">
+              <span
+                className={`numeric font-semibold ${invoice.overdueDays !== null ? 'text-conflict' : ''}`}
+              >
+                {euros(invoice.openCents)}
+              </span>
+              <StateOf invoice={invoice} />
+            </span>
+          ),
+        })),
+        ...credits.map((credit) => ({
+          key: credit.paymentId,
+          title: `Guthaben, ${credit.customerName}`,
+          sub: `aus der Zahlung vom ${date(credit.receivedOn)}`,
+          right: (
+            <span className="numeric font-semibold text-done">{euros(-credit.creditCents)}</span>
+          ),
+          ...(mayWrite
+            ? { actions: <CreditActions credit={credit} onSetOff={onSetOff} onRefund={onRefund} /> }
+            : {}),
+        })),
+      ]}
+      note={note}
+    >
+      <thead>
+        <tr>
+          <Column className="w-[136px]">Rechnung</Column>
+          <Column className="min-w-[160px]">Kunde</Column>
+          <Column className="w-[86px]">Datum</Column>
+          <Column className="w-[86px]">Fällig</Column>
+          <Column numeric className="w-[96px]">
+            Gefordert
+          </Column>
+          <Column numeric className="w-[100px]">
+            Eingegangen
+          </Column>
+          <Column numeric className="w-[96px]">
+            Offen
+          </Column>
+          <Column className="w-[236px] text-right">Stand</Column>
+        </tr>
+      </thead>
+      <tbody>
+        {invoices.map((invoice) => {
+          const late = invoice.overdueDays !== null
+
+          return (
+            <tr key={invoice.documentId}>
+              <Cell className="font-semibold">
+                {invoiceLink(invoice)}
+                <span className="block text-[12px] text-ink-faint">
+                  {documentKindLabel[invoice.kind]}
+                </span>
+              </Cell>
+              <Cell>{customerLink(invoice.customerId, invoice.customerName)}</Cell>
+              <Cell>{date(invoice.documentDate)}</Cell>
+              <Cell className={late ? 'font-semibold text-conflict' : ''}>
+                {invoice.dueOn ? date(invoice.dueOn) : ''}
+              </Cell>
+              <Cell numeric>{centsAsInput(invoice.billedCents)}</Cell>
+              <Cell numeric className={invoice.receivedCents === 0 ? 'text-ink-faint' : ''}>
+                {centsAsInput(invoice.receivedCents)}
+              </Cell>
+              <Cell numeric className={`font-semibold ${late ? 'text-conflict' : ''}`}>
+                {centsAsInput(invoice.openCents)}
+              </Cell>
+              <Cell className="text-right">
+                <StateOf invoice={invoice} />
+              </Cell>
+            </tr>
+          )
+        })}
+        {credits.map((credit) => (
+          <tr key={credit.paymentId}>
+            <Cell>
+              <span className="font-semibold">Guthaben</span>
+              <span className="block text-[12px] text-ink-faint">
+                {`aus der Zahlung vom ${date(credit.receivedOn)}`}
+              </span>
+            </Cell>
+            <Cell>{customerLink(credit.customerId, credit.customerName)}</Cell>
+            <Cell>{date(credit.receivedOn)}</Cell>
+            <Cell>{''}</Cell>
+            <Cell numeric>{''}</Cell>
+            <Cell numeric>{''}</Cell>
+            <Cell numeric className="font-semibold text-done">
+              {centsAsInput(-credit.creditCents)}
+            </Cell>
+            <Cell className="text-right">
+              {mayWrite ? (
+                <CreditActions credit={credit} onSetOff={onSetOff} onRefund={onRefund} />
+              ) : null}
+            </Cell>
+          </tr>
+        ))}
+      </tbody>
+    </TablePanel>
+  )
+}
+
+/**
+ * Recording a payment (#327): who paid, how much and when, and how it is
+ * spread over the open invoices of that customer, the one longest due first.
+ * Every amount can be changed; what is left over becomes the credit.
+ */
+export function PaymentDialog({
+  customerId: preset,
+  onClose,
+  onDone,
+}: {
+  readonly customerId: string | null
+  readonly onClose: () => void
+  readonly onDone: () => void
+}) {
+  const queries = useQueryClient()
+  const customers = useRecords('customers')
+  const [customerId, setCustomerId] = useState(preset ?? '')
+  const [amount, setAmount] = useState('')
+  const [receivedOn, setReceivedOn] = useState<string>(() => today())
+  const [typed, setTyped] = useState<Readonly<Record<string, string>>>({})
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const open = useQuery({
+    queryKey: [...openItemsKey, customerId],
+    queryFn: () => openItems(customerId),
+    enabled: customerId !== '',
+  })
+  const options = useMemo(
+    () =>
+      customers
+        .filter((customer) => customer['deletedAt'] === null || customer['deletedAt'] === undefined)
+        .map((customer) => ({
+          value: String(customer['id']),
+          label: String(customer['name'] ?? ''),
+        }))
+        .sort((left, right) => left.label.localeCompare(right.label, 'de')),
+    [customers],
+  )
+  const amountCents = parseEuros(amount)
+  const invoices = open.data?.invoices ?? []
+  const suggested = suggestedShares(amountCents ?? 0, invoices)
+  // A typed amount wins over the suggestion; an empty field is nothing.
+  const partOf = (documentId: string): string =>
+    typed[documentId] ??
+    centsAsInput(
+      suggested.shares.find((share) => share.documentId === documentId)?.amountCents ?? 0,
+    )
+  const shares: Share[] = invoices.flatMap((invoice) => {
+    const cents = parseEuros(partOf(invoice.documentId)) ?? 0
+
+    return cents > 0 ? [{ documentId: invoice.documentId, amountCents: cents }] : []
+  })
+  const allocated = shares.reduce((sum, share) => sum + share.amountCents, 0)
+  const rest = (amountCents ?? 0) - allocated
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+
+    const found =
+      (customerId === '' ? 'Bitte den Kunden wählen, der gezahlt hat.' : null) ??
+      paymentProblem({ amountCents, receivedOn }, today() as IsoDate) ??
+      sharesProblem(amountCents ?? 0, shares) ??
+      invoices
+        .filter((invoice) => (parseEuros(partOf(invoice.documentId)) ?? 0) > invoice.openCents)
+        .map(
+          (invoice) =>
+            `So viel fordert die Rechnung ${invoice.number ?? ''} nicht. Offen ist noch ${euros(invoice.openCents)}.`,
+        )[0] ??
+      null
+
+    setProblem(found)
+
+    if (found !== null || amountCents === null) {
+      return
+    }
+
+    setBusy(true)
+
+    try {
+      await recordPayment({ customerId, amountCents, receivedOn: receivedOn as IsoDate, shares })
+      paymentsChanged(queries)
+      onDone()
+    } catch (error) {
+      setProblem(problemOf(error))
+      setBusy(false)
+      paymentsChanged(queries)
+    }
+  }
+
+  return (
+    <Dialog title="Zahlung erfassen" onClose={busy ? ignore : onClose} width={640}>
+      <form onSubmit={(event) => void save(event)} noValidate>
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px_150px]">
+            <SelectField
+              label="Kunde"
+              required
+              starred
+              value={customerId}
+              options={[{ value: '', label: 'Bitte wählen' }, ...options]}
+              onChange={(value) => {
+                setCustomerId(value)
+                setTyped({})
+                setProblem(null)
+              }}
+            />
+            <Field
+              label="Betrag in Euro"
+              required
+              starred
+              numeric
+              inputMode="decimal"
+              value={amount}
+              onChange={(event) => {
+                setAmount(event.target.value)
+                setTyped({})
+                setProblem(null)
+              }}
+            />
+            <Field
+              label="Eingegangen am"
+              type="date"
+              required
+              starred
+              max={today()}
+              value={receivedOn}
+              onChange={(event) => {
+                setReceivedOn(event.target.value)
+                setProblem(null)
+              }}
+            />
+          </div>
+          <Facts>
+            <Fact label="Konto">Bank</Fact>
+          </Facts>
+          {customerId !== '' && open.data && invoices.length === 0 ? (
+            <p className="m-0 text-[13px] text-ink-muted">
+              Bei diesem Kunden ist keine Rechnung offen. Die Zahlung wird ganz sein Guthaben.
+            </p>
+          ) : null}
+          {invoices.length > 0 ? (
+            <TablePanel caption="Verteilung auf offene Rechnungen">
+              <thead>
+                <tr>
+                  <Column>Offene Rechnung</Column>
+                  <Column numeric className="w-[100px]">
+                    Offen
+                  </Column>
+                  <Column numeric className="w-[170px]">
+                    Diese Zahlung
+                  </Column>
+                </tr>
+              </thead>
+              <tbody>
+                {invoices.map((invoice) => (
+                  <tr key={invoice.documentId}>
+                    <Cell className="font-semibold">
+                      {invoice.number ?? 'ohne Nummer'}
+                      <span className="block text-[12px] font-normal text-ink-faint">
+                        {`${documentKindLabel[invoice.kind]}${invoice.dueOn ? `, fällig ${date(invoice.dueOn)}` : ''}`}
+                      </span>
+                    </Cell>
+                    <Cell numeric className="font-medium">
+                      {centsAsInput(invoice.openCents)}
+                    </Cell>
+                    <Cell numeric>
+                      <label className="sr-only" htmlFor={`anteil-${invoice.documentId}`}>
+                        {`Betrag für ${invoice.number ?? 'die Rechnung'}`}
+                      </label>
+                      <input
+                        id={`anteil-${invoice.documentId}`}
+                        inputMode="decimal"
+                        value={partOf(invoice.documentId)}
+                        onChange={(event) => {
+                          setTyped((before) => ({
+                            ...before,
+                            [invoice.documentId]: event.target.value,
+                          }))
+                          setProblem(null)
+                        }}
+                        className="numeric h-[34px] w-full rounded-control border border-strong bg-input px-2.5 text-right text-[14px] text-ink"
+                      />
+                    </Cell>
+                  </tr>
+                ))}
+              </tbody>
+            </TablePanel>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2.5 text-[14px]">
+            <span className="text-ink-muted">{`Zugeordnet ${euros(allocated)}`}</span>
+            <span className="grow" />
+            <span className="font-semibold">
+              {rest >= 0
+                ? `Rest als Guthaben: ${euros(rest)}`
+                : `Mehr verteilt als eingegangen: ${euros(-rest)}`}
+            </span>
+          </div>
+          <p className="m-0 text-[13px] leading-normal text-ink-muted">
+            Verteilt wird zuerst auf die Rechnung, die am längsten fällig ist; jeder Betrag lässt
+            sich ändern. Was übrig bleibt, wird Guthaben des Kunden. Barzahlungen kommen mit dem
+            Kassenbuch.
+          </p>
+          <Problem>{problem}</Problem>
+          <DialogActions>
+            <Button onClick={onClose} disabled={busy}>
+              Abbrechen
+            </Button>
+            <Button type="submit" tone="primary" icon={Check} disabled={busy}>
+              Zahlung buchen
+            </Button>
+          </DialogActions>
+        </fieldset>
+      </form>
+    </Dialog>
+  )
+}
+
+/** Setting a credit off against an open invoice of the same customer. */
+export function SetOffDialog({
+  credit,
+  onClose,
+  onDone,
+}: {
+  readonly credit: Credit
+  readonly onClose: () => void
+  readonly onDone: () => void
+}) {
+  const queries = useQueryClient()
+  const open = useQuery({
+    queryKey: [...openItemsKey, credit.customerId],
+    queryFn: () => openItems(credit.customerId),
+  })
+  const invoices = open.data?.invoices ?? []
+  const [chosen, setChosen] = useState('')
+  const [amount, setAmount] = useState<string | null>(null)
+  const [on, setOn] = useState<string>(() => today())
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const documentId = chosen || invoices[0]?.documentId || ''
+  const invoice = invoices.find((each) => each.documentId === documentId)
+  const shown = amount ?? centsAsInput(Math.min(credit.creditCents, invoice?.openCents ?? 0))
+  const amountCents = parseEuros(shown)
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+
+    const found =
+      (invoice === undefined ? 'Bei diesem Kunden ist keine Rechnung offen.' : null) ??
+      creditDayProblem(on, credit.receivedOn, today() as IsoDate) ??
+      sharesProblem(credit.creditCents, [{ documentId, amountCents }]) ??
+      (invoice && amountCents !== null && amountCents > invoice.openCents
+        ? `So viel fordert die Rechnung ${invoice.number ?? ''} nicht. Offen ist noch ${euros(invoice.openCents)}.`
+        : null)
+
+    setProblem(
+      found === 'Verteilt ist mehr, als eingegangen ist.'
+        ? `Das Guthaben ist ${euros(credit.creditCents)}.`
+        : found,
+    )
+
+    if (found !== null || amountCents === null) {
+      return
+    }
+
+    setBusy(true)
+
+    try {
+      await setOffCredit(credit.paymentId, { documentId, amountCents, on: on as IsoDate })
+      paymentsChanged(queries)
+      onDone()
+    } catch (error) {
+      setProblem(problemOf(error))
+      setBusy(false)
+      paymentsChanged(queries)
+    }
+  }
+
+  const left = invoice && amountCents !== null ? Math.max(invoice.openCents - amountCents, 0) : null
+
+  return (
+    <Dialog title="Guthaben verrechnen" onClose={busy ? ignore : onClose} width={520}>
+      <form onSubmit={(event) => void save(event)} noValidate>
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <p className="m-0 text-[14px]">
+            {`Guthaben von ${credit.customerName} aus der Zahlung vom ${date(credit.receivedOn)}: ${euros(credit.creditCents)}.`}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px]">
+            <SelectField
+              label="Rechnung"
+              required
+              starred
+              value={documentId}
+              options={invoices.map((each) => ({
+                value: each.documentId,
+                label: `${each.number ?? 'ohne Nummer'}, offen ${euros(each.openCents)}`,
+              }))}
+              onChange={(value) => {
+                setChosen(value)
+                setAmount(null)
+                setProblem(null)
+              }}
+            />
+            <Field
+              label="Betrag in Euro"
+              required
+              starred
+              numeric
+              inputMode="decimal"
+              value={shown}
+              onChange={(event) => {
+                setAmount(event.target.value)
+                setProblem(null)
+              }}
+            />
+          </div>
+          <Field
+            label="Verrechnet am"
+            type="date"
+            required
+            starred
+            min={credit.receivedOn}
+            max={today()}
+            hint="Nicht vor der Zahlung und nicht in der Zukunft."
+            value={on}
+            onChange={(event) => {
+              setOn(event.target.value)
+              setProblem(null)
+            }}
+          />
+          {invoice && left !== null ? (
+            <p className="m-0 text-[13px] leading-normal text-ink-muted">
+              {`Danach sind von ${invoice.number ?? 'der Rechnung'} noch ${euros(left)} offen. Bei Ist-Versteuerung wird die Umsatzsteuer auf diesen Teil an diesem Tag fällig.`}
+            </p>
+          ) : null}
+          <Problem>{problem}</Problem>
+          <DialogActions>
+            <Button onClick={onClose} disabled={busy}>
+              Abbrechen
+            </Button>
+            <Button
+              type="submit"
+              tone="primary"
+              icon={Check}
+              disabled={busy || invoice === undefined}
+            >
+              Verrechnen
+            </Button>
+          </DialogActions>
+        </fieldset>
+      </form>
+    </Dialog>
+  )
+}
+
+/** Recording that a credit was paid back from the bank. */
+export function RefundDialog({
+  credit,
+  onClose,
+  onDone,
+}: {
+  readonly credit: Credit
+  readonly onClose: () => void
+  readonly onDone: () => void
+}) {
+  const queries = useQueryClient()
+  const [amount, setAmount] = useState(() => centsAsInput(credit.creditCents))
+  const [on, setOn] = useState<string>(() => today())
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+
+    const amountCents = parseEuros(amount)
+    const found =
+      (amountCents === null || !Number.isInteger(amountCents) || amountCents <= 0
+        ? 'Der Betrag ist ein Betrag in Euro und Cent über null.'
+        : null) ??
+      (amountCents !== null && amountCents > credit.creditCents
+        ? `Das Guthaben ist ${euros(credit.creditCents)}.`
+        : null) ??
+      creditDayProblem(on, credit.receivedOn, today() as IsoDate)
+
+    setProblem(found)
+
+    if (found !== null || amountCents === null) {
+      return
+    }
+
+    setBusy(true)
+
+    try {
+      await refundCredit(credit.paymentId, { amountCents, on: on as IsoDate })
+      paymentsChanged(queries)
+      onDone()
+    } catch (error) {
+      setProblem(problemOf(error))
+      setBusy(false)
+      paymentsChanged(queries)
+    }
+  }
+
+  return (
+    <Dialog title="Guthaben zurückzahlen" onClose={busy ? ignore : onClose} width={520}>
+      <form onSubmit={(event) => void save(event)} noValidate>
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <p className="m-0 text-[14px]">
+            {`Guthaben von ${credit.customerName} aus der Zahlung vom ${date(credit.receivedOn)}: ${euros(credit.creditCents)}.`}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-[170px_170px]">
+            <Field
+              label="Betrag in Euro"
+              required
+              starred
+              numeric
+              inputMode="decimal"
+              value={amount}
+              onChange={(event) => {
+                setAmount(event.target.value)
+                setProblem(null)
+              }}
+            />
+            <Field
+              label="Zurückgezahlt am"
+              type="date"
+              required
+              starred
+              min={credit.receivedOn}
+              max={today()}
+              value={on}
+              onChange={(event) => {
+                setOn(event.target.value)
+                setProblem(null)
+              }}
+            />
+          </div>
+          <Facts>
+            <Fact label="Von Konto">Bank</Fact>
+          </Facts>
+          <p className="m-0 text-[13px] leading-normal text-ink-muted">
+            Erfasst wird die Überweisung, die schon hinausgegangen ist. OpenGewerk überweist nichts
+            selbst.
+          </p>
+          <Problem>{problem}</Problem>
+          <DialogActions>
+            <Button onClick={onClose} disabled={busy}>
+              Abbrechen
+            </Button>
+            <Button type="submit" tone="primary" icon={Check} disabled={busy}>
+              Rückzahlung buchen
+            </Button>
+          </DialogActions>
+        </fieldset>
+      </form>
+    </Dialog>
+  )
+}
+
+/**
+ * Reversing a payment recorded by mistake, as a whole: every invoice it went
+ * to is open again by that much, and its bookings stay in the journal with
+ * their reversals.
+ */
+export function ReversePaymentDialog({
+  payment,
+  onClose,
+  onDone,
+}: {
+  readonly payment: {
+    readonly id: string
+    readonly receivedOn: IsoDate
+    readonly paymentCents: number
+    readonly numbers: string
+  }
+  readonly onClose: () => void
+  readonly onDone: () => void
+}) {
+  const queries = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  async function confirm() {
+    setBusy(true)
+
+    try {
+      await reversePayment(payment.id)
+      paymentsChanged(queries)
+      onDone()
+    } catch (error) {
+      setProblem(problemOf(error))
+      setBusy(false)
+      paymentsChanged(queries)
+    }
+  }
+
+  return (
+    <Confirm
+      open
+      title="Zahlung stornieren"
+      confirm="Stornieren"
+      tone="danger"
+      busy={busy}
+      onCancel={busy ? ignore : onClose}
+      onConfirm={() => void confirm()}
+    >
+      {problem ??
+        `Zahlung vom ${date(payment.receivedOn)} über ${euros(payment.paymentCents)}, zugeordnet zu ${payment.numbers}. ` +
+          'Das Storno bucht die Zahlung zurück und hebt jede Zuordnung auf; die Rechnung ist danach wieder um diesen ' +
+          'Betrag offen. Die Buchungen bleiben im Journal stehen.'}
+    </Confirm>
+  )
+}
+
+/**
+ * "Offene Posten" in the file of a customer: what is open, the credit and
+ * what can be done with it, as the board "Kundenakte, offene Posten" draws it.
+ */
+export function OpenItemsCard({ customerId }: { readonly customerId: string }) {
+  const mayRead = useMay('payment.read')
+  const mayWrite = useMay('payment.write')
+  const items = useQuery({
+    queryKey: [...openItemsKey, customerId],
+    queryFn: () => openItems(customerId),
+    enabled: mayRead,
+  })
+  const [asking, setAsking] = useState<Asking | null>(null)
+  const close = () => {
+    setAsking(null)
+  }
+
+  if (!mayRead || items.isPending) {
+    return null
+  }
+
+  // An answer this card does not understand is no answer either.
+  const answer: OpenItems | undefined = items.data
+  const understood =
+    answer !== undefined && Array.isArray(answer.invoices) && Array.isArray(answer.credits)
+
+  if (!understood) {
+    return (
+      <Panel title="Offene Posten">
+        <p className="text-[13px] leading-[1.45] text-ink-muted">
+          Die offenen Posten stehen auf dem Server und lassen sich ohne Verbindung nicht anzeigen.
+        </p>
+      </Panel>
+    )
+  }
+
+  const { invoices, credits } = answer
+  const openCents = invoices.reduce((sum, invoice) => sum + invoice.openCents, 0)
+  const creditCents = credits.reduce((sum, credit) => sum + credit.creditCents, 0)
+  const single = credits.length === 1 ? credits[0] : undefined
+
+  return (
+    <Panel title="Offene Posten">
+      <div className="flex flex-col gap-[9px]">
+        <Facts>
+          <Fact label="Offen">{euros(openCents)}</Fact>
+          <Fact label="Guthaben">{euros(creditCents)}</Fact>
+        </Facts>
+        {invoices.length + credits.length > 0 ? (
+          <ul className="text-[13px] text-ink">
+            {invoices.map((invoice) => (
+              <li key={invoice.documentId} className="border-b border-row py-1.5">
+                <div className="flex items-baseline gap-2">
+                  <Link
+                    to={`/belege/${invoice.documentId}`}
+                    className="text-copper-text underline underline-offset-2"
+                  >
+                    {invoice.number ?? 'ohne Nummer'}
+                  </Link>
+                  <span className="grow" />
+                  <span className="numeric whitespace-nowrap font-semibold">
+                    {euros(invoice.openCents)}
+                  </span>
+                </div>
+                <div
+                  className={`text-[12px] ${invoice.overdueDays !== null ? 'text-conflict' : 'text-ink-faint'}`}
+                >
+                  {`${documentKindLabel[invoice.kind]}${
+                    invoice.overdueDays !== null
+                      ? `, überfällig seit ${days(invoice.overdueDays)}`
+                      : invoice.dueOn
+                        ? `, fällig ${date(invoice.dueOn)}`
+                        : ''
+                  }`}
+                </div>
+              </li>
+            ))}
+            {credits.map((credit) => (
+              <li key={credit.paymentId} className="border-b border-row py-1.5">
+                <div className="flex items-baseline gap-2">
+                  <span>Guthaben</span>
+                  <span className="grow" />
+                  <span className="numeric whitespace-nowrap font-semibold text-done">
+                    {euros(-credit.creditCents)}
+                  </span>
+                </div>
+                <div className="text-[12px] text-ink-faint">
+                  {`aus der Zahlung vom ${date(credit.receivedOn)}`}
+                </div>
+                {mayWrite && credits.length > 1 ? (
+                  <div className="mt-1.5">
+                    <CreditActions
+                      credit={credit}
+                      onSetOff={(chosen) => {
+                        setAsking({ kind: 'set-off', credit: chosen })
+                      }}
+                      onRefund={(chosen) => {
+                        setAsking({ kind: 'refund', credit: chosen })
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[13px] leading-[1.45] text-ink-muted">Nichts offen, kein Guthaben.</p>
+        )}
+        {mayWrite ? (
+          <div className="flex flex-wrap gap-1.5">
+            {single ? (
+              <>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    setAsking({ kind: 'set-off', credit: single })
+                  }}
+                >
+                  Verrechnen
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    setAsking({ kind: 'refund', credit: single })
+                  }}
+                >
+                  Zurückzahlen
+                </Button>
+              </>
+            ) : null}
+            <Button
+              size="small"
+              icon={Plus}
+              onClick={() => {
+                setAsking({ kind: 'payment', customerId })
+              }}
+            >
+              Zahlung erfassen
+            </Button>
+          </div>
+        ) : null}
+      </div>
+      {asking?.kind === 'payment' ? (
+        <PaymentDialog customerId={asking.customerId} onClose={close} onDone={close} />
+      ) : null}
+      {asking?.kind === 'set-off' ? (
+        <SetOffDialog credit={asking.credit} onClose={close} onDone={close} />
+      ) : null}
+      {asking?.kind === 'refund' ? (
+        <RefundDialog credit={asking.credit} onClose={close} onDone={close} />
+      ) : null}
+    </Panel>
+  )
+}

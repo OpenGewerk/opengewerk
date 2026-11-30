@@ -3,14 +3,13 @@ import {
   type DeductionContent,
   type DocumentId,
   deducts,
-  receivedShare,
   RuleError,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { eq } from 'drizzle-orm'
 
 import { documents, documentSnapshots } from '../database/schema/index.js'
-import { receivedOn } from '../payments/payments.js'
+import { receivedOf, receivedOn } from '../payments/payments.js'
 
 type DocumentRow = typeof documents.$inferSelect
 
@@ -145,12 +144,9 @@ export async function deductionsFor(
 
     return {
       ...deduction,
-      // Never more than it billed: an overpayment is for the open items of
-      // phase 3 to settle, and recording one is refused before it gets here.
-      received: receivedShare(
-        deduction.billed,
-        Math.min(paid?.cents ?? 0, Math.max(deduction.billed.grossCents, 0)),
-      ),
+      // The parts its payments paid (#327), never more than it billed: what
+      // goes beyond an invoice is the customer's credit and no allocation.
+      received: receivedOf(deduction.billed, paid),
       receivedOn: paid?.lastOn ?? null,
     }
   })

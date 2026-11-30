@@ -7,6 +7,36 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- Offene Posten im Büro unter „Buchhaltung“ (#327): jede festgeschriebene Rechnung, bis sie bezahlt oder storniert ist,
+  mit Fälligkeit, überfälligen Tagen und dem, was offen ist, dazu die Guthaben von Kunden. Eine Zahlung verteilt sich
+  auf die offenen Rechnungen ihres Kunden, die am längsten fällige zuerst, und was darüber hinausgeht, wird Guthaben,
+  das sich mit einer späteren Rechnung verrechnen oder zurückzahlen lässt. Die Kundenakte zeigt dasselbe für den
+  Kunden. Damit weiß OpenGewerk, was bezahlt ist, und Mahnwesen, Skonto und EÜR bauen darauf auf.
+- Zahlungen und Rückzahlungen buchen ins Journal, sobald der Betrieb seinen Kontenrahmen gewählt hat: der Betrag
+  zwischen Bank und Forderungen, und bei Ist-Versteuerung und bei Abschlagsrechnungen dazu die Umsatzsteuer, die mit
+  der Zahlung fällig wird, anteilig je Steuersatz. Eine Verrechnung bucht nur diese Steuer. So steht die
+  Umsatzsteuer in dem Monat, in dem sie entsteht.
+- Die Frist „Rechnung überfällig“ (#327): Am Tag nach dem Zahlungsziel entsteht eine Aufgabe, der Zahlung nachzugehen.
+  Sie entfällt, sobald die Rechnung bezahlt, storniert oder von einer Schlussrechnung abgezogen ist.
+
+### Geändert
+
+- Eine falsch erfasste Zahlung wird an der Rechnung storniert statt entfernt (#327). Das Storno bucht alles zurück,
+  die Buchungen bleiben im Journal stehen, wie es die GoBD verlangen.
+- Mehr als offen ist, lässt sich an einer Rechnung jetzt erfassen (#327). Der Rest wird Guthaben des Kunden; bisher
+  lehnte OpenGewerk den Eingang ab.
+- Bei Soll-Versteuerung bucht die Schlussrechnung die Umsatzsteuer einer Abschlagszahlung, die erst nach dem Ende
+  der Arbeit eingegangen ist, mit der Arbeit und storniert die Buchung der Zahlung (#327). Die Steuer der ganzen
+  Leistung entsteht an deren Ende und gehört in diese Voranmeldung, nicht in die des Zahlungseingangs.
+- Die Zahlungen, die seit der Wahl des Kontenrahmens an Rechnungen erfasst wurden, bucht der Server beim ersten
+  Start nach dem Update einmal nach (#327). Zahlungen aus der Zeit davor bleiben außerhalb des Journals, wie die
+  Belege aus dieser Zeit.
+- Einschränkung: Eine Rechnung, auf die etwas gezahlt ist, wird weiter erst storniert, wenn ihre Zahlungen storniert
+  sind. Was das Storno einer bezahlten Rechnung bis zur Rückzahlung an der Umsatzsteuer ändert (§ 17 UStG), kommt mit
+  der Rechnungskorrektur (#330).
+
 ## [0.10.0] - 2026-11-30
 
 Mit der zehnten Fassung beginnt Phase 3 mit der Buchhaltung. Ein Betrieb wählt unter „Einstellungen, Kontenrahmen“
