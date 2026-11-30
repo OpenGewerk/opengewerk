@@ -246,6 +246,15 @@ function NotAllowed({ supplierId }: { readonly supplierId: string }) {
 
 // --- The files of a delivery -------------------------------------------------------------
 
+/**
+ * What a file that did not get through says when the connection broke: no
+ * connection, or the server cut it off for coming too slowly and lets the
+ * business send again in a few minutes.
+ */
+export const uploadBroke =
+  'Die Datei kam nicht an. Entweder war die Verbindung weg, oder sie kam zu langsam; ' +
+  'dann geht ein neuer Versuch in ein paar Minuten.'
+
 interface Chosen {
   readonly key: string
   readonly file: File
@@ -294,7 +303,10 @@ export function NewImportScreen() {
         problem:
           error instanceof AnsweredForAnotherAccount
             ? error.message
-            : saidWhy(error, 'Die Datei kam nicht an. Keine Verbindung.'),
+            : // Cut off for coming too slowly, the route ends the connection
+              // before its sentence can reach the browser (opengewerk#1156):
+              // a broken connection is the most it says.
+              saidWhy(error, uploadBroke),
       })
     }
   }

@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { aTenantChoice } from '../../session/test-tenants.js'
 import { SyncClient } from '../../sync/client.js'
-import { ImportScreen, NewImportScreen } from './imports.js'
+import { ImportScreen, NewImportScreen, uploadBroke } from './imports.js'
 import { SupplierScreen } from './suppliers.js'
 
 /**
@@ -202,6 +202,9 @@ vi.mock('@opengewerk/platform-web/sync', async (importOriginal) => {
 /** What happens while a file is being sent, where a test says. */
 let whileSending: () => void = () => undefined
 
+/** Whether the connection breaks while a file is being sent, where a test says. */
+let sendingBreaks = false
+
 /** The stand in for a browser sending a file: it records the request and says yes. */
 class FakeRequest {
   readonly upload: { onprogress: ((event: ProgressEvent) => void) | null } = { onprogress: null }
@@ -221,6 +224,13 @@ class FakeRequest {
   send(body: Blob) {
     uploads.push({ path: this.path, size: body.size })
     whileSending()
+
+    if (sendingBreaks) {
+      setTimeout(() => this.onerror?.(), 0)
+
+      return
+    }
+
     this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 2 } as ProgressEvent)
     this.status = 200
     this.responseText = '{}'
@@ -234,6 +244,7 @@ beforeEach(() => {
   uploads = []
   page.turn = 0
   whileSending = () => undefined
+  sendingBreaks = false
   server = new TestServer()
   server.put('suppliers', {
     id: 's-1',
@@ -394,6 +405,21 @@ describe('the files of a delivery', () => {
     })
     expect(uploads).toHaveLength(1)
     expect(screen.queryByText('Hochgeladen')).toBeNull()
+  })
+
+  it('say, when the connection breaks while one goes up, that it may have come too slowly', async () => {
+    signedInAs('office')
+    await mount('/lieferanten/s-1/import')
+
+    const person = userEvent.setup()
+
+    sendingBreaks = true
+    await person.upload(
+      await screen.findByLabelText('Dateien der Lieferung', { selector: 'input' }),
+      [new File(['A;N;5700123;00;Mantelleitung'], 'DATANORM.001')],
+    )
+
+    expect(await screen.findByText(uploadBroke)).toBeTruthy()
   })
 
   it('refuse a file larger than an import takes, before it goes up', async () => {

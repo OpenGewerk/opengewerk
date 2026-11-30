@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { request as httpRequest, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, connect as openSocket } from 'node:net'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -764,6 +764,116 @@ describe('a file of a delivery', () => {
       }
     },
   )
+
+  /**
+   * A file of an import was measured on its silence alone, and that on the
+   * socket: a byte every half minute, or only the framing of a chunked body,
+   * held one of the two places of the instance for the whole time.
+   */
+  describe('held by a sender that sends next to nothing', () => {
+    const waiting =
+      'Die letzte Datei kam nicht vollständig an. Bitte in ein paar Minuten noch einmal versuchen.'
+
+    /** What the business is told about its next file, asked until it is the wait or a second has passed. */
+    async function toldToWait(): Promise<string> {
+      let said = ''
+
+      for (let attempt = 0; attempt < 50 && said !== waiting; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        said = String(
+          (
+            (await put(new TextEncoder().encode(`V danach ${String(attempt)}`))).body as {
+              message?: string
+            }
+          ).message,
+        )
+      }
+
+      return said
+    }
+
+    async function within(
+      limits: Partial<ArticleImportsController['readLimits']>,
+      work: () => Promise<void>,
+    ) {
+      const controller = app.get(ArticleImportsController)
+      const before = controller.readLimits
+      const server = app.getHttpServer() as Server
+
+      controller.readLimits = { ...before, waitAfterCutMs: 60_000, ...limits }
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+
+      try {
+        await work()
+      } finally {
+        controller.readLimits = { ...controller.readLimits, waitAfterCutMs: 0 }
+        await put(new TextEncoder().encode('V wieder frei nach dem Tropfen')).expect(200)
+        controller.readLimits = before
+        await new Promise((resolve) => server.close(resolve))
+      }
+    }
+
+    it('is cut off once it falls behind the pace at which the file comes in time', async () => {
+      await within({ quietMs: 300, wholeMs: 60_000 }, async () => {
+        const { port } = app.getHttpServer().address() as AddressInfo
+        const slow = httpRequest({
+          host: '127.0.0.1',
+          port,
+          method: 'PUT',
+          path: `/suppliers/${hansa}/imports/files/${'f'.repeat(64)}`,
+          headers: {
+            'content-type': 'application/octet-stream',
+            'content-length': '1000000',
+            'x-test-identity': office,
+          },
+        })
+
+        slow.on('error', () => undefined)
+        slow.write(Buffer.alloc(10, 0x46))
+
+        // Never 300 ms without a byte, and far from a minute: only the pace
+        // cuts it off.
+        const drip = setInterval(() => {
+          slow.write(Buffer.alloc(1, 0x46))
+        }, 100)
+
+        try {
+          expect(await toldToWait()).toBe(waiting)
+        } finally {
+          clearInterval(drip)
+          slow.destroy()
+        }
+      })
+    })
+
+    it('is cut off when only the framing of a chunked body keeps coming', async () => {
+      await within({ quietMs: 300, wholeMs: 1_000_000_000 }, async () => {
+        const { port } = app.getHttpServer().address() as AddressInfo
+        const socket = openSocket(port, '127.0.0.1')
+
+        socket.on('error', () => undefined)
+        socket.write(
+          `PUT /suppliers/${hansa}/imports/files/${'e'.repeat(64)} HTTP/1.1\r\n` +
+            'Host: 127.0.0.1\r\nContent-Type: application/octet-stream\r\n' +
+            `Transfer-Encoding: chunked\r\nx-test-identity: ${office}\r\n\r\n` +
+            `3e8\r\n${'x'.repeat(1000)}\r\n5;`,
+        )
+
+        // Characters of an extension that never ends: the socket stays busy,
+        // the file gets no byte more.
+        const framing = setInterval(() => {
+          socket.write('a')
+        }, 100)
+
+        try {
+          expect(await toldToWait()).toBe(waiting)
+        } finally {
+          clearInterval(framing)
+          socket.destroy()
+        }
+      })
+    })
+  })
 })
 
 describe('an import from DATANORM', () => {

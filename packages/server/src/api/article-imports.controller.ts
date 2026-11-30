@@ -199,9 +199,42 @@ export class ArticleImportsController {
 
   /** The body, read within `readLimits`; one that stalls or takes too long is cut off. */
   private async bodyOf(request: Request): Promise<Buffer | null> {
+    const { quietMs, wholeMs } = this.readLimits
     const late = new Error('The file came in too slowly')
     const cut = () => request.destroy(late)
-    const deadline = setTimeout(cut, this.readLimits.wholeMs)
+    const deadline = setTimeout(cut, wholeMs)
+    // The length it announces, or the most a file may be where it announces
+    // none: past the first `quietMs` the file has to come so fast that the
+    // rest of it arrives within `wholeMs`, as `bodyReads` asks of every large
+    // body. A file sent evenly within the time stays ahead of this line; a
+    // sender that holds a place with a byte now and then falls behind it.
+    const said = Number(request.header('content-length') ?? '')
+    const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
+    const length = announced ? Math.min(Math.max(said, 0), importFileBytes) : importFileBytes
+    const started = Date.now()
+    let received = 0
+    // Silence is measured on the bytes of the file and not on the socket: the
+    // framing of a chunked body (an extension that never ends) keeps a socket
+    // busy without a byte of the file.
+    let quiet = setTimeout(cut, quietMs)
+    const count = (chunk: Buffer) => {
+      received += chunk.byteLength
+      clearTimeout(quiet)
+      quiet = setTimeout(cut, quietMs)
+    }
+    const span = wholeMs - quietMs
+    const pace = setInterval(
+      () => {
+        const past = Date.now() - started - quietMs
+
+        if (past > 0 && span > 0 && received < (length * past) / span) {
+          cut()
+        }
+      },
+      Math.max(50, Math.min(1000, quietMs / 3)),
+    )
+
+    request.on('data', count)
     // A sender that breaks off ends the request with `close` and not always
     // with an error; the place is given back either way.
     let closed: () => void = () => undefined
@@ -223,8 +256,6 @@ export class ArticleImportsController {
       }
     })
 
-    request.setTimeout(this.readLimits.quietMs, cut)
-
     try {
       return await Promise.race([bodyBytesOf(request, importFileBytes), brokenOff])
     } catch (error) {
@@ -245,7 +276,9 @@ export class ArticleImportsController {
       )
     } finally {
       clearTimeout(deadline)
-      request.setTimeout(0)
+      clearTimeout(quiet)
+      clearInterval(pace)
+      request.off('data', count)
       request.off('close', closed)
       brokenOff.catch(() => undefined)
     }
