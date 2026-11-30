@@ -36,6 +36,7 @@ export type PostedContent = Pick<
   | 'documentDate'
   | 'serviceFrom'
   | 'serviceUntil'
+  | 'supplyOn'
   | 'taxTreatment'
   | 'recipient'
   | 'totals'

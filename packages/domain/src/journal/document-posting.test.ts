@@ -78,6 +78,7 @@ function invoice(
     } as PostedContent['recipient'],
     totals: { ...totals, taxNote: null },
     deductions: [],
+    supplyOn: null,
     ...rest,
   } as PostedContent & { readonly kind: 'final_invoice' }
 }
@@ -104,6 +105,11 @@ describe('the day a document is booked on', () => {
       '2026-11-03',
     )
     expect(bookingDayOf(invoice(), true)).toBe('2026-11-03')
+  })
+
+  it('is the day of the supply the document names, where it names one, under accrual accounting', () => {
+    expect(bookingDayOf(invoice({ supplyOn: '2026-10-05' }), false)).toBe('2026-10-05')
+    expect(bookingDayOf(invoice({ supplyOn: '2026-10-05' }), true)).toBe('2026-11-03')
   })
 
   it('is the date of a progress invoice either way, which asks for a payment before the work', () => {
