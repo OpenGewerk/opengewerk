@@ -21,14 +21,19 @@ import { identityProperty, type RequestWithIdentity } from './identity.js'
  * minute. An account whose body was cut off or broken off waits two minutes
  * before it reads again (as with the files of an import of the application).
  *
- * The holders that routes nobody signs in to name (`BodyHolder`) hold no more
- * together than `namedBytes`, as much as one account: what everybody who was
- * not signed in held together before a route could name a holder.
+ * The holders that routes nobody signs in to name (`BodyHolder`) have limits
+ * of their own, in the same steps: a body of at most `namedAccountBytes`, as
+ * much for one holder, room for a second beside it in its tenant, and all of
+ * them together no more than `namedBytes`, as much as one account signed in:
+ * what everybody who was not signed in held together before a route could
+ * name a holder. So one holder that holds all it may keeps no other out.
  */
 export const bodyReadLimits: Readonly<{
   accountBytes: number
   tenantBytes: number
   instanceBytes: number
+  namedAccountBytes: number
+  namedTenantBytes: number
   namedBytes: number
   quietMs: number
   wholeMs: number
@@ -37,6 +42,8 @@ export const bodyReadLimits: Readonly<{
   accountBytes: 40_000_000,
   tenantBytes: 65_000_000,
   instanceBytes: 256_000_000,
+  namedAccountBytes: 10_000_000,
+  namedTenantBytes: 20_000_000,
   namedBytes: 40_000_000,
   quietMs: 30_000,
   wholeMs: 240_000,
@@ -71,8 +78,9 @@ function refused(message: string): HttpException {
  * not make all of them wait. The route takes both from a set it checked before
  * (a tenant that exists, the address a request came from), never as a request
  * writes them. Their keys are kept apart from those of accounts signed in, so
- * that no holder a route names is ever an account or a tenant, and all of them
- * together hold no more than `namedBytes`.
+ * that no holder a route names is ever an account or a tenant; they read at
+ * most `namedAccountBytes` at a time, and all of them together hold no more
+ * than `namedBytes`.
  */
 export interface BodyHolder {
   readonly tenant: string
@@ -126,6 +134,7 @@ class BodyReads {
    * cut off when it stalls or takes too long, and whatever happens its bytes
    * count no longer once the read is over.
    *
+   * @throws Error when a route names a holder and lets it send more than `namedAccountBytes`
    * @throws HttpException 429 when too much is being read already, or the account waits
    * @throws HttpException 408 when the body came too slowly
    * @throws BadRequestException when its sender broke off
@@ -135,6 +144,13 @@ class BodyReads {
     // it already; there is nothing left to wait for.
     if (Buffer.isBuffer(request.body)) {
       return bodyBytesOf(request, most)
+    }
+
+    // A route that lets a holder send more than one may hold is wrong, not busy.
+    if (holder !== undefined && most > this.limits.namedAccountBytes) {
+      throw new Error(
+        `A route reads at most ${String(this.limits.namedAccountBytes)} bytes for a holder it names`,
+      )
     }
 
     const identity = (request as RequestWithIdentity)[identityProperty]
@@ -148,6 +164,10 @@ class BodyReads {
     const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
     const charge = announced ? Math.min(Math.max(said, 0), most) : most
     const named = holder === undefined ? 0 : charge
+    const accountLimit =
+      holder === undefined ? this.limits.accountBytes : this.limits.namedAccountBytes
+    const tenantLimit =
+      holder === undefined ? this.limits.tenantBytes : this.limits.namedTenantBytes
     // A clock that never goes back, so that the list stays in the order of the
     // cuts when the time of the system is set back.
     const now = performance.now()
@@ -170,8 +190,8 @@ class BodyReads {
     if (
       this.held + charge > this.limits.instanceBytes ||
       this.named + named > this.limits.namedBytes ||
-      this.byTenant.of(tenant) + charge > this.limits.tenantBytes ||
-      this.byAccount.of(account) + charge > this.limits.accountBytes
+      this.byTenant.of(tenant) + charge > tenantLimit ||
+      this.byAccount.of(account) + charge > accountLimit
     ) {
       throw refused(bodiesBusy)
     }

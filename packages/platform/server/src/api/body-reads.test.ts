@@ -6,7 +6,7 @@ import express, { type Request } from 'express'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { bodiesWait, bodyReads } from './body-reads.js'
+import { bodiesWait, bodyReadLimits, bodyReads } from './body-reads.js'
 import { identityProperty, type RequestIdentity, type RequestWithIdentity } from './identity.js'
 
 /**
@@ -49,7 +49,8 @@ async function answer(work: () => Promise<Buffer | null>, response: express.Resp
 app.put('/held/:tenant/:account', (req: Request<{ tenant: string; account: string }>, response) => {
   const holder = { tenant: req.params.tenant, account: req.params.account }
 
-  void answer(() => bodyReads.read(req, 1_000_000, holder), response)
+  // As much as a holder may send, the most a route may let it.
+  void answer(() => bodyReads.read(req, bodyReads.limits.namedAccountBytes, holder), response)
 })
 
 app.put('/signed', (req, response) => {
@@ -133,7 +134,7 @@ async function within(limits: Partial<typeof bodyReads.limits>, work: () => Prom
 
 describe('a body read for the holder its route names', () => {
   it('counts against that holder, not against everybody nobody signed in', async () => {
-    await within({ accountBytes: 1_000, tenantBytes: 10_000, instanceBytes: 100_000 }, async () => {
+    await within({ namedAccountBytes: 1_000, namedTenantBytes: 10_000 }, async () => {
       const first = held('/held/north/anna', 1_000)
 
       try {
@@ -150,7 +151,7 @@ describe('a body read for the holder its route names', () => {
   })
 
   it('counts against the tenant the route names', async () => {
-    await within({ accountBytes: 1_000, tenantBytes: 1_500, instanceBytes: 100_000 }, async () => {
+    await within({ namedAccountBytes: 1_000, namedTenantBytes: 1_500 }, async () => {
       const first = held('/held/north/anna', 1_000)
 
       try {
@@ -166,7 +167,7 @@ describe('a body read for the holder its route names', () => {
 
   it('holds no more for all holders routes name than their own share, while the accounts signed in are read', async () => {
     await within(
-      { accountBytes: 1_000, tenantBytes: 10_000, instanceBytes: 100_000, namedBytes: 1_500 },
+      { namedAccountBytes: 1_000, namedTenantBytes: 10_000, namedBytes: 1_500 },
       async () => {
         const first = held('/held/north/anna', 1_000)
 
@@ -175,6 +176,54 @@ describe('a body read for the holder its route names', () => {
           expect((await until(429, '/held/south/carl', 600)).status).toBe(429)
           expect((await until(200, '/signed', 600, 'erik')).status).toBe(200)
           expect((await until(200, '/signed', 600)).status).toBe(200)
+        } finally {
+          first.destroy()
+        }
+      },
+    )
+  })
+
+  it('keeps room beside a holder that holds all it may, with the limits it ships with', async () => {
+    // The limits as shipped, only without the wait after a cut.
+    await within({}, async () => {
+      const first = held('/held/north/ida', bodyReadLimits.namedAccountBytes)
+
+      try {
+        expect((await until(429, '/held/north/ida')).status).toBe(429)
+        // Another holder of the same tenant, and one of another.
+        expect((await until(200, '/held/north/jan')).status).toBe(200)
+        expect((await until(200, '/held/south/kai')).status).toBe(200)
+      } finally {
+        first.destroy()
+      }
+    })
+  })
+
+  it('leaves each of its limits room for a largest body beside the one below it', () => {
+    const { namedAccountBytes, namedTenantBytes, namedBytes } = bodyReadLimits
+
+    expect(namedTenantBytes).toBeGreaterThanOrEqual(2 * namedAccountBytes)
+    expect(namedBytes).toBeGreaterThanOrEqual(namedTenantBytes + namedAccountBytes)
+  })
+
+  it('refuses a route that lets a holder send more than one may hold', async () => {
+    const holder = { tenant: 'north', account: 'lena' }
+
+    await expect(
+      bodyReads.read({} as Request, bodyReadLimits.namedAccountBytes + 1, holder),
+    ).rejects.toThrow(/at most/)
+  })
+
+  it('never counts a holder of a route against the tenant signed in that bears its name', async () => {
+    await within(
+      { accountBytes: 1_000, tenantBytes: 1_500, namedAccountBytes: 1_000 },
+      async () => {
+        const first = held('/held/tenant-x/203.0.113.7', 1_000)
+
+        try {
+          expect((await until(429, '/held/tenant-x/203.0.113.7')).status).toBe(429)
+          // X signed in, of the tenant "tenant-x", has the room of that tenant.
+          expect((await until(200, '/signed', 600, 'x')).status).toBe(200)
         } finally {
           first.destroy()
         }
