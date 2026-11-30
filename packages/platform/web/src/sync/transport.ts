@@ -133,8 +133,8 @@ const withoutSentence: Readonly<Record<number, { readonly nest: string; readonly
 /**
  * The sentence of a refusal: the one the server wrote, unless it is the bare
  * word of Nest for its status, or the answer of Nest for a path that has no
- * route at all ("Cannot GET /…"). Exported for a request that does not go
- * through `request`, such as an upload that reports its progress.
+ * route at all ("Cannot GET /…"). `refusalOf` builds the whole refusal with
+ * it, for a request that does not go through `request`.
  */
 export function refusalSentence(status: number, message: string): string {
   const standing = withoutSentence[status]
@@ -156,26 +156,42 @@ export function refusalSentence(status: number, message: string): string {
  * whoever listens (`onOtherAccount`), whichever request it answered.
  */
 async function refusal(response: Response): Promise<RequestRefused> {
-  // Nest puts the sentence in `message`; anything else gets the status.
-  const fallback = `Der Server hat die Anfrage abgelehnt (${response.status}).`
-  let refused: RequestRefused
+  let body: unknown
 
   try {
-    const body = (await response.json()) as { message?: unknown }
-    const message = body.message
-
-    refused = new RequestRefused(
-      response.status,
-      typeof message === 'string'
-        ? refusalSentence(response.status, message)
-        : Array.isArray(message)
-          ? message.join(' ')
-          : fallback,
-      body,
-    )
+    body = await response.json()
   } catch {
-    return new RequestRefused(response.status, fallback)
+    return refusalOf(response.status, null)
   }
+
+  return refusalOf(response.status, body)
+}
+
+/**
+ * The refusal a status and the body the server sent with it stand for, as
+ * `refusal` reads it, for a request that does not go through `request`: an
+ * upload over `XMLHttpRequest`, which says how far its body went. One that
+ * names another account is told to whoever listens (`onOtherAccount`) all the
+ * same. `null` where the body was no JSON.
+ */
+export function refusalOf(status: number, body: unknown): RequestRefused {
+  // Nest puts the sentence in `message`; anything else gets the status.
+  const fallback = `Der Server hat die Anfrage abgelehnt (${String(status)}).`
+
+  if (body === null || typeof body !== 'object') {
+    return new RequestRefused(status, fallback)
+  }
+
+  const message = (body as { message?: unknown }).message
+  const refused = new RequestRefused(
+    status,
+    typeof message === 'string'
+      ? refusalSentence(status, message)
+      : Array.isArray(message)
+        ? message.join(' ')
+        : fallback,
+    body,
+  )
 
   if (isOtherAccount(refused)) {
     for (const listener of [...otherAccountListeners]) {
@@ -222,6 +238,23 @@ let accountChanges = 0
  */
 export function accountChanged(): void {
   accountChanges += 1
+}
+
+/**
+ * Where this page stands in its changes of account (`accountChanged`), for
+ * work that does not go through `request` and runs on after it was asked for.
+ * A queue of uploads takes it when a file is queued and hands it to each
+ * upload, which sends nothing and turns its answer away once it moved
+ * (`stillTurn`): the files queued for the one before do not go up under the
+ * one now.
+ */
+export function accountTurn(): number {
+  return accountChanges
+}
+
+/** Whether the page still works for whoever it worked for at `turn` (`accountTurn`). */
+export function stillTurn(turn: number): boolean {
+  return turn === accountChanges
 }
 
 /** An answer that came after another account took the page over; no screen gets it. */

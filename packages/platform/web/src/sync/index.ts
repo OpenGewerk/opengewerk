@@ -66,16 +66,20 @@ export type {
 // tenant it works in.
 export {
   accountHeader,
+  accountTurn,
+  AnsweredForAnotherAccount,
   directWrite,
   httpTransport,
   isForbidden,
   isOtherAccount,
   isRefusedForGood,
   isUnauthenticated,
+  refusalOf,
   refusalSentence,
   request,
   requestFile,
   RequestRefused,
+  stillTurn,
   workIn,
   workingInHeaders,
 } from './transport.js'

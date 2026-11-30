@@ -141,10 +141,11 @@ export class ArticleImportsController {
   )
   async upload(
     @CurrentIdentity() identity: RequestIdentity,
+    @Param('supplierId') supplierId: string,
     @Param('sha256') sha256: string,
     @Req() request: Request,
   ) {
-    this.importerOf(identity)
+    const importer = this.importerOf(identity)
 
     const malformed = fileHashProblem(sha256)
 
@@ -152,7 +153,9 @@ export class ArticleImportsController {
       throw new BadRequestException(malformed)
     }
 
-    // Refused before a byte of the body is read.
+    // Both refused before a byte of the body is read.
+    await this.imports.refuseUnlessSupplier(importer, supplierId as SupplierId)
+
     const busy = this.busyFor(identity)
 
     if (busy) {
@@ -195,6 +198,15 @@ export class ArticleImportsController {
         }
       }
       request.once('close', closed)
+
+      // Closed already, while the route was still asking whether the supplier
+      // is the business's: `close` came before anybody listened, and nothing
+      // else would end the read and give the place back. A request that is
+      // destroyed gives no byte more, even where all of them had come in,
+      // unless something in front of the route read the body already.
+      if (request.destroyed && !Buffer.isBuffer(request.body)) {
+        reject(new Error('The sender broke off'))
+      }
     })
 
     request.setTimeout(this.readLimits.quietMs, cut)

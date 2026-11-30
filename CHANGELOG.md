@@ -192,6 +192,18 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   angemeldet wurde, während im ersten eine Änderung lief. Jetzt merkt sich `request` beim Absenden, wer angemeldet ist,
   und verwirft eine Antwort, die erst nach dem Wechsel ankommt. Warum: Der Zwischenspeicher nennt in seinen Schlüsseln
   weder Konto noch Betrieb; nur so gehört jede Antwort sicher zu dem, der gefragt hat.
+- Die Dateien eines Imports gehen nach einem Wechsel des Kontos nicht mehr unter dem neuen Konto hoch. Bisher lief die
+  Warteschlange der Uploads weiter, wenn sich auf einem geteilten Gerät in einem zweiten Tab jemand ab- und mit einem
+  anderen Konto angemeldet hatte, und jede Datei, die noch wartete, ging mit dessen Anmeldung an den Lieferanten des
+  Betriebs davor. Die Route prüfte den Lieferanten nicht, und die Datei lag danach im Dateispeicher des anderen Betriebs.
+  Jetzt merkt sich die Warteschlange beim Einreihen, für wen sie läuft, und schickt nach dem Wechsel nichts mehr; eine
+  Antwort, die erst danach ankommt, wird verworfen. Lehnt der Server einen Upload ab, weil inzwischen ein anderes Konto
+  angemeldet ist, fragt die Seite wie bei jeder anderen Anfrage neu, wer angemeldet ist. Die Route lehnt einen
+  Lieferanten, der nicht zum Betrieb gehört, mit 404 ab, bevor sie die Datei liest. Einschränkung: Eine Datei, die vor
+  dieser Fassung so in einen anderen Betrieb kam, bleibt dort liegen; sie steht in keiner Liste und wird nicht eingelesen,
+  und von einem eigenen Upload dieses Betriebs ist sie nicht zu unterscheiden. Warum: Der Upload läuft über
+  `XMLHttpRequest`, weil nur so zu sehen ist, wie weit eine Datei ist, und damit an `request` vorbei, das den Wechsel seit
+  #1151 abfängt.
 - better-auth und sein Passkey-Baustein stehen auf 1.7.29 statt 1.7.18, und `pnpm-workspace.yaml` hebt zod mit einem
   Override auf 4.6.7 (#1119, #1143). Warum: Für zod 4.6.5 gibt es die Sicherheitsmeldung GHSA-mrhx-c7xc-m3w5 (eine übergroße
   Sammlung konnte beim Prüfen den Speicher erschöpfen), und better-auth verlangt auch in 1.7.29 nur `^4.5.4`. Ob das
