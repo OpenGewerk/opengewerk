@@ -13,7 +13,7 @@ import {
 } from '@opengewerk/platform-domain'
 import type { Request } from 'express'
 
-import { bodyBytesOf } from '../api/body-bytes.js'
+import { bodyReads } from '../api/body-reads.js'
 import { AcceptsBody } from '../api/origin.js'
 import { TableRefused } from './limits.js'
 import { tableFileOf, tableFileTooLarge } from './read.js'
@@ -29,7 +29,7 @@ import { tableFileOf, tableFileTooLarge } from './read.js'
  * body is megabytes where every other is a form's worth, so it travels under
  * a type of its own: the parser in front of the routes passes it by, and it
  * is read here, by the handler, for whoever the guards let through
- * (`bodyBytesOf`).
+ * (`bodyReads`, within what the process holds at once).
  */
 
 /**
@@ -62,7 +62,7 @@ export const AcceptsTable = () =>
  * @throws UnprocessableEntityException for a file that is no table, with the sentence that says what to do
  */
 export async function uploadedTable(request: Request): Promise<TableFile> {
-  const body = await bodyBytesOf(request, tableLimits.fileBytes)
+  const body = await bodyReads.read(request, tableLimits.fileBytes)
 
   if (body === null) {
     throw new PayloadTooLargeException(tableFileTooLarge)
@@ -94,7 +94,7 @@ function nameOf(header: string): string {
  * @throws BadRequestException for a body that is no JSON
  */
 export async function tableBodyOf(request: Request): Promise<unknown> {
-  const body = await bodyBytesOf(request, largestTableBodyBytes)
+  const body = await bodyReads.read(request, largestTableBodyBytes)
 
   if (body === null) {
     throw new PayloadTooLargeException(tooMuch)

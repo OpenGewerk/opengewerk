@@ -1,0 +1,239 @@
+import { BadRequestException, HttpException, HttpStatus } from '@nestjs/common'
+import type { Request } from 'express'
+
+import { bodyBytesOf } from './body-bytes.js'
+import { identityProperty, type RequestWithIdentity } from './identity.js'
+
+/**
+ * How much of the bodies of large requests the process holds at once while it
+ * reads them, for one account, one tenant and the instance, and how long one
+ * may take: 30 seconds without a byte and four minutes in all, which is still
+ * a file of 25 MB at under 1 Mbit/s. A body is read whole into memory before
+ * anything checks it, and the budgets of the hour count it only once it is
+ * in; without this, many slow bodies at once held as many megabytes as their
+ * senders liked for as long as Node let them.
+ *
+ * An account holds less than its tenant, and the tenant has room for a full
+ * account and a largest file besides, so that one account cannot keep its
+ * colleagues out. Past its first 30 seconds a body has to keep the pace at
+ * which what it announced comes within the four minutes, or it is cut off:
+ * holding a place costs the bytes of a real file and not a byte every half
+ * minute. An account whose body was cut off or broken off waits two minutes
+ * before it reads again (as with the files of an import of the application).
+ */
+export const bodyReadLimits: Readonly<{
+  accountBytes: number
+  tenantBytes: number
+  instanceBytes: number
+  quietMs: number
+  wholeMs: number
+  waitAfterCutMs: number
+}> = {
+  accountBytes: 40_000_000,
+  tenantBytes: 65_000_000,
+  instanceBytes: 256_000_000,
+  quietMs: 30_000,
+  wholeMs: 240_000,
+  waitAfterCutMs: 120_000,
+}
+
+/** The sentence for a body refused because too much is being read already. */
+export const bodiesBusy =
+  'Gerade werden sehr viele Daten auf einmal angenommen. Bitte gleich noch einmal versuchen.'
+
+/** The sentence for an account that waits after a body of its was cut off. */
+export const bodiesWait =
+  'Die letzten Daten kamen nicht vollständig an. Bitte in ein paar Minuten noch einmal versuchen.'
+
+/** The sentence for a body cut off because it came too slowly. */
+export const bodyTooSlow = 'Die Daten kamen zu langsam an und wurden nicht angenommen.'
+
+/** The sentence for a body whose sender broke off. */
+export const bodyBrokenOff = 'Die Daten kamen nicht vollständig an und wurden nicht angenommen.'
+
+function refused(message: string): HttpException {
+  return new HttpException(
+    { statusCode: HttpStatus.TOO_MANY_REQUESTS, message },
+    HttpStatus.TOO_MANY_REQUESTS,
+  )
+}
+
+/** Bytes held, by key. */
+class Held {
+  private readonly by = new Map<string, number>()
+
+  of(key: string): number {
+    return this.by.get(key) ?? 0
+  }
+
+  add(key: string, bytes: number): void {
+    const now = this.of(key) + bytes
+
+    if (now > 0) {
+      this.by.set(key, now)
+    } else {
+      this.by.delete(key)
+    }
+  }
+}
+
+/**
+ * The reads of large bodies the process is doing now: the bytes each account,
+ * each tenant and all of them may still hold, the accounts that wait after a
+ * cut, and the time each read is given. One for the process, shared by every
+ * route that reads a large body (files, the outbox, tables, a logo), so that
+ * their bytes count together.
+ */
+class BodyReads {
+  /** `bodyReadLimits`, shorter or smaller in a test. */
+  limits = { ...bodyReadLimits }
+
+  private held = 0
+  private readonly byTenant = new Held()
+  private readonly byAccount = new Held()
+  private readonly cutAt = new Map<string, number>()
+
+  /**
+   * The body of a request up to `most` bytes, as `bodyBytesOf` reads it, or
+   * null when it is longer. It counts against what its account, its tenant and
+   * the instance may hold at once from the length it announces, or `most`
+   * where it announces none, and is refused with 429 before a byte is read
+   * when that would be more, or while its account waits after a cut. It is
+   * cut off when it stalls or takes too long, and whatever happens its bytes
+   * count no longer once the read is over.
+   *
+   * @throws HttpException 429 when too much is being read already, or the account waits
+   * @throws HttpException 408 when the body came too slowly
+   * @throws BadRequestException when its sender broke off
+   */
+  async read(request: Request, most: number): Promise<Buffer | null> {
+    // An application that still reads the body in front of the route holds
+    // it already; there is nothing left to wait for.
+    if (Buffer.isBuffer(request.body)) {
+      return bodyBytesOf(request, most)
+    }
+
+    const identity = (request as RequestWithIdentity)[identityProperty]
+    const tenant = identity?.tenantId ?? ''
+    const account = identity?.userId ?? ''
+    const said = Number(request.header('content-length') ?? '')
+    const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
+    const charge = announced ? Math.min(Math.max(said, 0), most) : most
+    const now = Date.now()
+
+    // What waited long enough goes, so that the list holds only who waits.
+    for (const [key, at] of this.cutAt) {
+      if (at + this.limits.waitAfterCutMs <= now) {
+        this.cutAt.delete(key)
+      }
+    }
+
+    if (this.cutAt.has(account)) {
+      throw refused(bodiesWait)
+    }
+
+    if (
+      this.held + charge > this.limits.instanceBytes ||
+      this.byTenant.of(tenant) + charge > this.limits.tenantBytes ||
+      this.byAccount.of(account) + charge > this.limits.accountBytes
+    ) {
+      throw refused(bodiesBusy)
+    }
+
+    this.held += charge
+    this.byTenant.add(tenant, charge)
+    this.byAccount.add(account, charge)
+
+    try {
+      return await this.timed(request, most, charge)
+    } catch (error) {
+      // Cut off or broken off: the account waits before it holds a place again.
+      this.cutAt.set(account, Date.now())
+
+      throw error
+    } finally {
+      this.held -= charge
+      this.byTenant.add(tenant, -charge)
+      this.byAccount.add(account, -charge)
+    }
+  }
+
+  /**
+   * The body, read within the time it is given; one that stalls, falls behind
+   * the pace of its `charge` or takes too long is cut off.
+   */
+  private async timed(request: Request, most: number, charge: number): Promise<Buffer | null> {
+    const { quietMs, wholeMs } = this.limits
+    const late = new Error('The body came in too slowly')
+    const cut = () => request.destroy(late)
+    const deadline = setTimeout(cut, wholeMs)
+    // Past the first `quietMs`, so much of what it announced that the rest
+    // comes within `wholeMs` at the same pace. A file sent evenly within the
+    // time stays ahead of this line all the way; a sender that holds a place
+    // with a byte now and then falls behind it at once.
+    const started = Date.now()
+    let received = 0
+    // Silence is measured on the bytes of the body, not on the socket: the
+    // framing of a chunked body (an extension that never ends) keeps a socket
+    // busy without a byte of the body.
+    let quiet = setTimeout(cut, quietMs)
+    const count = (chunk: Buffer) => {
+      received += chunk.byteLength
+      clearTimeout(quiet)
+      quiet = setTimeout(cut, quietMs)
+    }
+    const span = wholeMs - quietMs
+    const pace = setInterval(
+      () => {
+        const past = Date.now() - started - quietMs
+
+        if (past > 0 && span > 0 && received < (charge * past) / span) {
+          cut()
+        }
+      },
+      Math.max(50, Math.min(1000, quietMs / 3)),
+    )
+
+    request.on('data', count)
+    // A sender that breaks off ends the request with `close` and not always
+    // with an error.
+    let closed: () => void = () => undefined
+    const brokenOff = new Promise<never>((_, reject) => {
+      closed = () => {
+        if (!request.complete) {
+          reject(new Error('The sender broke off'))
+        }
+      }
+      request.once('close', closed)
+
+      // Closed already, before the route came to read: `close` came before
+      // anybody listened, and a request that is destroyed gives no byte more.
+      if (request.destroyed) {
+        reject(new Error('The sender broke off'))
+      }
+    })
+
+    try {
+      return await Promise.race([bodyBytesOf(request, most), brokenOff])
+    } catch (error) {
+      if (error === late) {
+        throw new HttpException(
+          { statusCode: HttpStatus.REQUEST_TIMEOUT, message: bodyTooSlow },
+          HttpStatus.REQUEST_TIMEOUT,
+        )
+      }
+
+      throw new BadRequestException(bodyBrokenOff)
+    } finally {
+      clearTimeout(deadline)
+      clearTimeout(quiet)
+      clearInterval(pace)
+      request.off('data', count)
+      request.off('close', closed)
+      brokenOff.catch(() => undefined)
+    }
+  }
+}
+
+/** The reads of large bodies of this process (`BodyReads`). */
+export const bodyReads = new BodyReads()

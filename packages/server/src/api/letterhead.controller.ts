@@ -26,7 +26,7 @@ import {
 } from '@opengewerk/domain'
 import {
   AcceptsBody,
-  bodyBytesOf,
+  bodyReads,
   Database,
   FILE_STORE,
   fileRowFor,
@@ -270,7 +270,7 @@ export class LetterheadController {
     'Das Logo wird als Bild geschickt, als PNG oder JPEG, mit dem passenden Content-Type.',
   )
   async uploadLogo(@CurrentIdentity() identity: RequestIdentity, @Req() request: Request) {
-    const body = await bodyBytesOf(request, largestLogoBytes)
+    const body = await bodyReads.read(request, largestLogoBytes)
 
     if (body === null) {
       throw new PayloadTooLargeException(

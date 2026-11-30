@@ -17,7 +17,7 @@ import { and, eq } from 'drizzle-orm'
 import type { Request } from 'express'
 
 import { RequiresPermission } from '../api/authorization.js'
-import { bodyBytesOf } from '../api/body-bytes.js'
+import { bodyReads } from '../api/body-reads.js'
 import { AcceptsBody } from '../api/origin.js'
 import { CurrentIdentity, type RequestIdentity } from '../api/identity.js'
 import type { AccessRules } from '../authentication/access.js'
@@ -97,7 +97,7 @@ function filesController(right: string): Type<unknown> {
       // list of the one before. The client names the person it waits for
       // (`workingAsHeader`), and the guard refuses it for another account
       // before this handler runs, as on every route.
-      const body = await bodyBytesOf(request, largestFileBytes)
+      const body = await bodyReads.read(request, largestFileBytes)
 
       if (body === null) {
         throw new PayloadTooLargeException(fileSizeProblem(largestFileBytes + 1) ?? undefined)

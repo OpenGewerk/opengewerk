@@ -3,7 +3,7 @@ import 'reflect-metadata'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -32,6 +32,7 @@ import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { INSTANCE_SETTINGS } from '../instance/instance.controller.js'
 import { InstanceSettingsCache } from '../instance/settings.js'
+import { bodyReadLimits, bodyReads } from '../api/body-reads.js'
 import { fileParts } from './controller.js'
 import { FileStore } from './store.js'
 import { testHeicPhoto } from './test-pictures.js'
@@ -506,5 +507,311 @@ describe('storing beyond the budget of a tenant', () => {
       await budgeted.close()
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+/**
+ * A file is read whole into memory before anything checks it, and the budgets
+ * of the hour count it only once it is in. Many slow files at once held as
+ * many megabytes as their senders liked, for as long as Node let them. What
+ * a tenant and the instance hold at once is counted now, from the length a
+ * request announces.
+ */
+describe('a large body being read', () => {
+  /** A request that announces `length` bytes, sends ten of them and holds the rest. */
+  function held(person: Person, length: number) {
+    const { port } = app.getHttpServer().address() as AddressInfo
+    const sent = httpRequest({
+      host: '127.0.0.1',
+      port,
+      method: 'PUT',
+      path: `/files/${'c'.repeat(64)}`,
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-length': String(length),
+        [testIdentityHeader]: identityOf(person),
+      },
+    })
+    const answered = new Promise<number>((resolve) => {
+      sent.on('response', (answer) => {
+        answer.resume()
+        resolve(answer.statusCode ?? 0)
+      })
+      sent.on('error', () => {
+        resolve(0)
+      })
+      sent.on('close', () => {
+        resolve(0)
+      })
+    })
+
+    sent.write(Buffer.alloc(10, 0x43))
+
+    return { sent, answered }
+  }
+
+  /**
+   * The status of uploading these bytes, tried until it is `wanted` or a
+   * second has passed. A refusal while the bytes are still going up may come
+   * as a cut connection instead of its answer; that is a try that did not get
+   * through as well.
+   */
+  async function until(wanted: number, bytes: Buffer, person: Person): Promise<number> {
+    let status = 0
+
+    for (let attempt = 0; attempt < 50 && status !== wanted; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      status = await request(app.getHttpServer())
+        .put(`/files/${hashOf(bytes)}`)
+        .set(testIdentityHeader, identityOf(person))
+        .set('Content-Type', 'application/octet-stream')
+        .send(bytes)
+        .then(
+          (answer) => answer.status,
+          () => 0,
+        )
+    }
+
+    return status
+  }
+
+  /** Runs `work` with these limits of `bodyReads`, and sets them back after. */
+  async function within(limits: Partial<typeof bodyReads.limits>, work: () => Promise<void>) {
+    const before = bodyReads.limits
+
+    bodyReads.limits = { ...before, waitAfterCutMs: 0, ...limits }
+
+    try {
+      await work()
+    } finally {
+      bodyReads.limits = before
+    }
+  }
+
+  it('is refused for a tenant that holds what it may, while another tenant is read, and the room comes back', async () => {
+    const second = Buffer.alloc(200_000, 0x44)
+
+    await within({ tenantBytes: 1_000_000, instanceBytes: 10_000_000 }, async () => {
+      const first = held('mia', 900_000)
+
+      try {
+        // Mia's 900 kB and 200 kB more are more than the tenant may hold.
+        expect(await until(429, second, 'nina')).toBe(429)
+        // Another tenant is read meanwhile.
+        await upload(Buffer.from('Eine Datei von Süd.\n'), 'text/plain', 'susi')
+      } finally {
+        first.sent.destroy()
+        await first.answered
+      }
+
+      expect(await until(200, second, 'nina')).toBe(200)
+    })
+  })
+
+  it('is refused for every tenant once the instance holds what it may', async () => {
+    const small = Buffer.alloc(200_000, 0x45)
+
+    await within({ tenantBytes: 10_000_000, instanceBytes: 1_000_000 }, async () => {
+      const first = held('mia', 900_000)
+
+      try {
+        expect(await until(429, small, 'susi')).toBe(429)
+      } finally {
+        first.sent.destroy()
+        await first.answered
+      }
+
+      expect(await until(200, small, 'susi')).toBe(200)
+    })
+  })
+
+  /**
+   * One account held the whole room of its tenant with a few connections and
+   * a byte every half minute, and kept its colleagues out.
+   */
+  it('is refused for an account that holds what it may, while a colleague is read', async () => {
+    const small = Buffer.alloc(200_000, 0x47)
+
+    await within({ accountBytes: 1_000_000, tenantBytes: 10_000_000 }, async () => {
+      const first = held('mia', 900_000)
+
+      try {
+        expect(await until(429, small, 'mia')).toBe(429)
+        expect(await until(200, small, 'nina')).toBe(200)
+      } finally {
+        first.sent.destroy()
+        await first.answered
+      }
+    })
+  })
+
+  it('is cut off when it stalls, and its room comes back', async () => {
+    const small = Buffer.alloc(200_000, 0x46)
+
+    // With a whole time this long and a thousand bytes sent the pace asks
+    // nothing for minutes: only the silence cuts it off.
+    await within({ tenantBytes: 1_000_000, quietMs: 300, wholeMs: 1_000_000_000 }, async () => {
+      const stalled = held('mia', 900_000)
+
+      stalled.sent.write(Buffer.alloc(1000, 0x43))
+
+      try {
+        // While it is held, nina is kept out; cut off after 300 ms without a
+        // byte, it gives its room back by itself.
+        expect(await until(429, small, 'nina')).toBe(429)
+        expect(await stalled.answered).toBeDefined()
+        expect(await until(200, small, 'nina')).toBe(200)
+      } finally {
+        stalled.sent.destroy()
+      }
+    })
+  })
+
+  /**
+   * Silence was measured on the socket: a chunked body whose extension never
+   * ended kept the socket busy without a byte of the body, and its place for
+   * the whole four minutes.
+   */
+  it('is cut off when only the framing of a chunked body keeps coming', async () => {
+    const small = Buffer.alloc(200_000, 0x4c)
+    // A chunked body counts with the most a file may be.
+    const limits = { tenantBytes: largestFileBytes + 100_000, quietMs: 300, wholeMs: 1_000_000_000 }
+
+    await within(limits, async () => {
+      const { port } = app.getHttpServer().address() as AddressInfo
+      const socket = connect(port, '127.0.0.1')
+      const ended = new Promise<void>((resolve) => {
+        socket.on('close', () => {
+          resolve()
+        })
+        socket.on('error', () => undefined)
+      })
+
+      socket.write(
+        `PUT /files/${'d'.repeat(64)} HTTP/1.1\r\nHost: 127.0.0.1\r\n` +
+          'Content-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n' +
+          `${testIdentityHeader}: ${identityOf('mia')}\r\n\r\n` +
+          `3e8\r\n${'x'.repeat(1000)}\r\n5;`,
+      )
+
+      // Characters of an extension that never ends: the socket stays busy,
+      // the body gets no byte more.
+      const framing = setInterval(() => {
+        socket.write('a')
+      }, 100)
+
+      try {
+        expect(await until(429, small, 'nina')).toBe(429)
+        expect(await until(200, small, 'nina')).toBe(200)
+      } finally {
+        clearInterval(framing)
+        socket.destroy()
+        await ended
+      }
+    })
+  })
+
+  it('is cut off when it keeps coming but takes longer than it is given', async () => {
+    const small = Buffer.alloc(200_000, 0x48)
+
+    await within({ tenantBytes: 1_000_000, quietMs: 60_000, wholeMs: 600 }, async () => {
+      const slow = held('mia', 900_000)
+      const drip = setInterval(() => {
+        slow.sent.write(Buffer.alloc(1, 0x43))
+      }, 100)
+
+      try {
+        expect(await until(429, small, 'nina')).toBe(429)
+        expect(await slow.answered).toBeDefined()
+        expect(await until(200, small, 'nina')).toBe(200)
+      } finally {
+        clearInterval(drip)
+        slow.sent.destroy()
+      }
+    })
+  })
+
+  /**
+   * A byte every half minute kept a place for four minutes, and two accounts
+   * kept their colleagues out of the room of their tenant.
+   */
+  it('is cut off once it falls behind the pace at which what it announced comes in time', async () => {
+    const small = Buffer.alloc(200_000, 0x4a)
+
+    await within({ tenantBytes: 1_000_000, quietMs: 300, wholeMs: 3_000 }, async () => {
+      const drip = held('mia', 900_000)
+      const bytes = setInterval(() => {
+        drip.sent.write(Buffer.alloc(1, 0x43))
+      }, 100)
+
+      try {
+        expect(await until(429, small, 'nina')).toBe(429)
+        // Never 300 ms without a byte, and far from three seconds: only the
+        // pace cuts it off.
+        expect(await until(200, small, 'nina')).toBe(200)
+      } finally {
+        clearInterval(bytes)
+        drip.sent.destroy()
+      }
+    })
+  })
+
+  it('makes an account wait whose sender broke off, and not its colleagues', async () => {
+    const small = Buffer.alloc(200_000, 0x4b)
+
+    await within({}, async () => {
+      // What earlier tests left waiting is gone before this one counts.
+      expect(await until(200, small, 'nina')).toBe(200)
+    })
+
+    await within({ waitAfterCutMs: 60_000 }, async () => {
+      const first = held('mia', 900_000)
+
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      first.sent.destroy()
+      await first.answered
+
+      expect(await until(429, small, 'mia')).toBe(429)
+      expect(await until(200, small, 'nina')).toBe(200)
+    })
+  })
+
+  it('leaves a tenant room for a largest file beside an account that holds all it may', () => {
+    expect(bodyReadLimits.tenantBytes).toBeGreaterThanOrEqual(
+      bodyReadLimits.accountBytes + largestFileBytes,
+    )
+  })
+
+  /**
+   * Cut off, a place came back at once and the same account took it again:
+   * holding the room cost nothing but a connection.
+   */
+  it('makes the account whose body was cut off wait, and not its colleagues', async () => {
+    const small = Buffer.alloc(200_000, 0x49)
+
+    await within({}, async () => {
+      // What earlier tests left waiting is gone before this one counts, so
+      // that mia's body is read and then cut off, not refused at once.
+      expect(await until(200, small, 'mia')).toBe(200)
+    })
+
+    await within({ quietMs: 300, waitAfterCutMs: 60_000 }, async () => {
+      const stalled = held('mia', 900_000)
+
+      try {
+        // Read and then cut off: the connection ends without an answer, it
+        // was no 429 at the door.
+        expect(await stalled.answered).toBe(0)
+
+        // Mia waits; her colleague does not.
+        expect(await until(429, small, 'mia')).toBe(429)
+        expect(await until(200, small, 'nina')).toBe(200)
+      } finally {
+        stalled.sent.destroy()
+      }
+
+      bodyReads.limits = { ...bodyReads.limits, waitAfterCutMs: 0 }
+      expect(await until(200, small, 'mia')).toBe(200)
+    })
   })
 })

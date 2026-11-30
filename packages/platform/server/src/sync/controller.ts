@@ -28,7 +28,7 @@ import type { Request } from 'express'
 
 import { heldForTheSession } from '../api/account-of-tab.js'
 import { AUTHORIZATION, type Authorization, RequiresPermission } from '../api/authorization.js'
-import { bodyBytesOf } from '../api/body-bytes.js'
+import { bodyReads } from '../api/body-reads.js'
 import { CurrentIdentity, type FoundIdentity, type RequestIdentity } from '../api/identity.js'
 import { largestTransmissionBytes, mostOperationsPerTransmission } from '../api/origin.js'
 import type { AccessRules } from '../authentication/access.js'
@@ -256,7 +256,7 @@ async function outboxOf(request: Request): Promise<unknown> {
     return request.body as unknown
   }
 
-  const body = await bodyBytesOf(request, largestTransmissionBytes)
+  const body = await bodyReads.read(request, largestTransmissionBytes)
 
   if (body === null) {
     throw new PayloadTooLargeException(
