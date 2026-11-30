@@ -112,7 +112,7 @@ Katalog über 2 MB ab.
   die neue Fassung beauftragen und warten, bis der Lauf durch ist und `/health` mit ihr bereit ist. Warum: Bisher
   prüften die Tests jeden Schritt des Updates nur mit Attrappen, ein echtes Update von einer erschienenen Fassung auf
   die nächste prüfte nichts. Vor einem Release geht das nicht, weil der Dienst nur ein Paket annimmt, das der Workflow
-  seines Tags signiert hat. Der erste echte Lauf kommt mit der Fassung nach 0.9.0. Hat die vorige Fassung keinen solchen
+  seines Tags signiert hat. Der erste echte Lauf ist der dieser Fassung, von 0.9.0 auf 0.10.0. Hat die vorige Fassung keinen solchen
   Dienst (vor 0.9.0) oder ist die neue nicht die neueste auf GitHub, sagt der Job das und endet grün.
 
 ### Geändert
