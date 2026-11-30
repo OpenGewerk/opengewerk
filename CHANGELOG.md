@@ -9,6 +9,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- `bodyReads.read` im Fundament nimmt einen Halter für Routen ohne Anmeldung, also Konto und Mandant unter Schlüsseln, die
+  die Route selbst wählt. Warum: Ohne ihn zählten alle Absender einer solchen Route als ein Konto, zusammen mit jedem
+  anderen, der nicht angemeldet ist, und ein abgeschnittener Absender ließ sie alle warten. Die Haustechnik braucht das
+  für die Fotos zu Meldungen von außen.
 - Ausgangsbelege verbuchen sich von selbst ins Journal (#322). Rechnung, Schlussrechnung, Sammelrechnung,
   Abschlagsrechnung, Teilrechnung und Dauerrechnung buchen beim Festschreiben, in derselben Transaktion: Forderungen an
   Erlös und Umsatzsteuer je Satz, aus dem eingefrorenen Stand des Belegs. Bei Soll-Versteuerung steht die Buchung am Tag

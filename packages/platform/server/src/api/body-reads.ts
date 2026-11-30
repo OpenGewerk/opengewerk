@@ -58,6 +58,24 @@ function refused(message: string): HttpException {
   )
 }
 
+/**
+ * Whom a read counts against: an account and its tenant. A route nobody signs
+ * in to names its own, under keys no account or tenant has (a prefix of its
+ * own), so that its senders are not one account with everybody else who is not
+ * signed in, and a sender whose body was cut off does not make all of them wait.
+ */
+export interface BodyHolder {
+  readonly tenant: string
+  readonly account: string
+}
+
+/** The account signed in and its tenant; empty keys for a request nobody signed. */
+function signedInHolder(request: Request): BodyHolder {
+  const identity = (request as RequestWithIdentity)[identityProperty]
+
+  return { tenant: identity?.tenantId ?? '', account: identity?.userId ?? '' }
+}
+
 /** Bytes held, by key. */
 class Held {
   private readonly by = new Map<string, number>()
@@ -96,7 +114,8 @@ class BodyReads {
   /**
    * The body of a request up to `most` bytes, as `bodyBytesOf` reads it, or
    * null when it is longer. It counts against what its account, its tenant and
-   * the instance may hold at once from the length it announces, or `most`
+   * the instance may hold at once (the account signed in, unless the route
+   * names a `holder`) from the length it announces, or `most`
    * where it announces none, and is refused with 429 before a byte is read
    * when that would be more, or while its account waits after a cut. It is
    * cut off when it stalls or takes too long, and whatever happens its bytes
@@ -106,16 +125,18 @@ class BodyReads {
    * @throws HttpException 408 when the body came too slowly
    * @throws BadRequestException when its sender broke off
    */
-  async read(request: Request, most: number): Promise<Buffer | null> {
+  async read(
+    request: Request,
+    most: number,
+    holder: BodyHolder = signedInHolder(request),
+  ): Promise<Buffer | null> {
     // An application that still reads the body in front of the route holds
     // it already; there is nothing left to wait for.
     if (Buffer.isBuffer(request.body)) {
       return bodyBytesOf(request, most)
     }
 
-    const identity = (request as RequestWithIdentity)[identityProperty]
-    const tenant = identity?.tenantId ?? ''
-    const account = identity?.userId ?? ''
+    const { tenant, account } = holder
     const said = Number(request.header('content-length') ?? '')
     const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
     const charge = announced ? Math.min(Math.max(said, 0), most) : most
