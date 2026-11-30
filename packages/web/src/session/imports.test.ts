@@ -1,3 +1,4 @@
+import { QueryProvider } from '@opengewerk/platform-web/session'
 import type * as Sync from '@opengewerk/platform-web/sync'
 import {
   accountTurn,
@@ -5,6 +6,9 @@ import {
   isOtherAccount,
   RequestRefused,
 } from '@opengewerk/platform-web/sync'
+import { QueryClient } from '@tanstack/react-query'
+import { render } from '@testing-library/react'
+import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { uploadImportFile } from './imports.js'
@@ -92,15 +96,22 @@ describe('a refused upload of an import', () => {
     expect((await refusedUpload()).message).toBe('Die Datei ist kein DATANORM.')
   })
 
-  // That the page then asks again who is signed in, `refusalOf` holds
-  // (`transport.test.ts`).
-  it('names another account signed in, as every request does', async () => {
+  it('names another account signed in, and the page asks again who is signed in, as for every request', async () => {
+    const client = new QueryClient()
+    const askedAgain = vi.spyOn(client, 'invalidateQueries')
+    const view = render(createElement(QueryProvider, { client }, null))
+
     answeringUploads(
       409,
       '{"code":"other_account","message":"Hier ist jemand anderes angemeldet."}',
     )
 
-    expect(isOtherAccount(await refusedUpload())).toBe(true)
+    try {
+      expect(isOtherAccount(await refusedUpload())).toBe(true)
+      expect(askedAgain).toHaveBeenCalledWith({ queryKey: ['account'] }, { cancelRefetch: false })
+    } finally {
+      view.unmount()
+    }
   })
 })
 
