@@ -418,4 +418,25 @@ describe('the way a business is taxed and set up', () => {
 
     expect(await bookingOf(invoice.id)).toBeNull()
   })
+
+  it('cancels an invoice with no booking, from before the chart, and reverses nothing', async () => {
+    const east = await business('Elektro Ostsee GmbH')
+    const invoice = await draft(east, 'final_invoice', period)
+
+    await issue(east, invoice.id).expect(201)
+    await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [
+      east.id,
+      'skr03',
+    ])
+
+    const cancellation = (
+      await http()
+        .post(`/documents/${invoice.id}/cancellation`)
+        .set('x-test-identity', east.office)
+        .expect(201)
+    ).body as DocumentRow
+
+    expect(cancellation.status).toBe('issued')
+    expect(await bookingOf(cancellation.id)).toBeNull()
+  })
 })
