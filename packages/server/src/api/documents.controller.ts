@@ -79,6 +79,8 @@ import {
   surchargeTermsOfDocument,
 } from '../service-calls/on-call.js'
 import { deductionsFor, paymentsOfADraft, showsReceivedPayments } from '../documents/deductions.js'
+import { bookDocument, reverseDocumentBooking } from '../database/document-bookings.js'
+import { BookingRefused } from '../database/journal.js'
 import { choicesOf } from '../documents/instructions.js'
 import { proposedTreatment } from '../documents/treatment.js'
 import { documentTitle } from '../documents/template.js'
@@ -1295,6 +1297,14 @@ export async function cancelInvoice(
     throw new ConflictException('Die Rechnung ist inzwischen storniert worden.')
   }
 
+  // The booking of the invoice reversed with its cancellation (#322).
+  await booked('Die Rechnung lässt sich nicht stornieren und bleibt deshalb, wie sie ist', () =>
+    reverseDocumentBooking(tx, identity.tenantId, original.id, {
+      id: issued.id,
+      documentDate: issued.documentDate,
+    }),
+  )
+
   return withIssuedTotals(tx, issued)
 }
 
@@ -1341,7 +1351,29 @@ export async function issueWith(
     content: await withStoredLogo(tx, identity.tenantId, { ...content, number }),
   })
 
+  await booked('Der Beleg lässt sich nicht verbuchen und bleibt deshalb ein Entwurf', () =>
+    bookDocument(tx, identity.tenantId, issued.id, { ...content, number }),
+  )
+
   return withIssuedTotals(tx, issued)
+}
+
+/**
+ * A booking in the transaction that issues or cancels a document (#322). A
+ * booking the rules turn away keeps the document as it was, with what stays
+ * so (`outcome`) and the sentence of the rule; that is a mistake of
+ * OpenGewerk and not of the office, and the sentence says what to report.
+ */
+async function booked(outcome: string, work: () => Promise<unknown>): Promise<void> {
+  try {
+    await work()
+  } catch (error) {
+    if (error instanceof BookingRefused) {
+      throw new ConflictException(`${outcome}: ${error.message}`)
+    }
+
+    throw error
+  }
 }
 
 /**

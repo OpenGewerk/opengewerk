@@ -114,15 +114,21 @@ export async function reverse(
   original: JournalEntry,
   chart: Chart,
   bookedOn: string,
+  /**
+   * The cancellation of the document whose booking this reverses (#322), and
+   * its date: the reversal then names that document, so it carries its date
+   * and not the one of the invoice it cancels.
+   */
+  options: { readonly documentId?: DocumentId; readonly documentDate?: string } = {},
 ): Promise<JournalEntry> {
   const text = `Storno ${String(original.year)}-${String(original.number)}: ${original.text}`
 
   return write(tx, tenantId, chart, {
     kind: 'reversal',
     bookedOn,
-    documentDate: original.documentDate,
+    documentDate: options.documentDate ?? original.documentDate,
     text: [...text].slice(0, 60).join('').trim(),
-    documentId: null,
+    documentId: options.documentId ?? null,
     reversesId: original.id,
     lines: reversalLines(original.lines),
   })
