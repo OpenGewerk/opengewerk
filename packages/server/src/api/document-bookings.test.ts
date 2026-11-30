@@ -250,6 +250,13 @@ describe('an issued invoice', () => {
     )
 
     expect(report?.tables.get('journal_entries')?.map((row) => row['id'])).toContain(booking?.id)
+    // With what it booked, and not its head alone.
+    expect(
+      report?.tables
+        .get('journal_lines')
+        ?.filter((row) => row['entry_id'] === booking?.id)
+        .map((row) => row['account']),
+    ).toEqual(['1400', '8400', '1776'])
     expect(rows[0]?.text).not.toContain('Berg')
   })
 

@@ -242,7 +242,9 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   // business's own words; one of a document names its kind and number and not
   // the customer, since a booking is never changed or removed.
   journal_entries: { about: ['customer', 'person'], columns: ['document_id', 'created_by'] },
-  journal_lines: none,
+  // What a booking of a customer's document booked, with its amounts (#322);
+  // the lines of an opening are reached from no customer.
+  journal_lines: { about: ['customer'], columns: ['entry_id'] },
   journal_periods: ofPerson('locked_by'),
   leave_entitlements: ofPerson('person_id', 'entitled_half_days', 'carried_half_days'),
   letterheads: business(

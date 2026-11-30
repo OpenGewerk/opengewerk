@@ -21,7 +21,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   eigenen Erlöskonten, der Nullsteuersatz für PV auf Erlöse 0 %. Eine Stornorechnung storniert die Buchung der Rechnung,
   mit ihrem eigenen Datum als Belegdatum. Der Buchungstext nennt Belegart und Nummer, nicht den Kunden: Eine Buchung wird
   nie geändert oder gelöscht, und ein Name darin bliebe nach der Löschung des Kunden stehen; wessen Beleg es ist, sagt der
-  Beleg, auf den sie verweist, und die Auskunft an den Kunden enthält seine Buchungen. Liegt der
+  Beleg, auf den sie verweist, und die Auskunft an den Kunden enthält seine Buchungen mit ihren Zeilen. Liegt der
   Tag in einem festgeschriebenen Monat, steht die Buchung am ersten Tag des nächsten offenen. Scheitert die Buchung, wird
   der Beleg nicht festgeschrieben, und jeder Beleg bucht höchstens einmal. Ein Betrieb ohne gewählten Kontenrahmen
   schreibt fest wie bisher. Warum: Die EÜR, die Voranmeldung und die BWA der Phase 3 rechnen aus dem Journal, und ohne
