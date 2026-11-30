@@ -54,6 +54,26 @@ import { CurrentIdentity, type RequestIdentity } from './identity.js'
 /** A file of a delivery that did not come in whole: too slow, or broken off by its sender. */
 class FileNotReceived extends HttpException {}
 
+/**
+ * How long a file of an import may take to come in: 30 seconds without a
+ * byte, and just under five minutes in all. That is a zipped catalogue of
+ * about 100 MB at 2.7 Mbit/s, or a file of 200 MB at about 5.5 Mbit/s. Node
+ * ends every request whose body is not in five minutes after its first byte
+ * (`requestTimeout`), for every route of the server alike. The route ends at
+ * a fixed time just before, by the few seconds headers, guards and the check
+ * of the supplier take as a rule, and counts the file as cut off. The sender
+ * sees a broken connection either way; that it hears why is #1156.
+ * Until #1153 the route promised ten minutes, which never held. Two files at
+ * once on the instance, and five minutes of waiting for an account whose file
+ * was cut off, so that sending slowly does not hold a place again and again.
+ */
+export const importReadLimits: Readonly<{
+  quietMs: number
+  wholeMs: number
+  atOnce: number
+  waitAfterCutMs: number
+}> = { quietMs: 30_000, wholeMs: 295_000, atOnce: 2, waitAfterCutMs: 300_000 }
+
 @Controller('suppliers/:supplierId/imports')
 export class ArticleImportsController {
   /**
@@ -73,14 +93,8 @@ export class ArticleImportsController {
    */
   private readonly cutAt = new Map<string, number>()
 
-  /**
-   * How long a file may take to come in: 30 seconds without a byte, ten
-   * minutes in all, which is still 200 MB at 2.7 Mbit/s. Two files at once on
-   * the instance, and five minutes of waiting for an account whose file was
-   * cut off, so that sending slowly does not hold a place again and again.
-   * Shorter in a test.
-   */
-  readLimits = { quietMs: 30_000, wholeMs: 600_000, atOnce: 2, waitAfterCutMs: 300_000 }
+  /** `importReadLimits`, shorter in a test. */
+  readLimits = { ...importReadLimits }
 
   /** Why a file of this person is not read now, or null when it is. */
   private busyFor(identity: RequestIdentity): string | null {

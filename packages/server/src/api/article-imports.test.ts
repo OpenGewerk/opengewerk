@@ -527,6 +527,53 @@ describe('a file of a delivery', () => {
     },
   )
 
+  // A slow line is no reason to cut a file off that keeps coming and is in
+  // within the time the route gives it (#1153).
+  it('is stored when it trickles in evenly and is whole within the time it is given', async () => {
+    const controller = app.get(ArticleImportsController)
+    const before = controller.readLimits
+    const server = app.getHttpServer() as Server
+    const bytes = new Uint8Array(100).fill(0x45)
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+
+    controller.readLimits = { quietMs: 300, wholeMs: 3_000, atOnce: 2, waitAfterCutMs: 0 }
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+
+    try {
+      const { port } = server.address() as AddressInfo
+      const even = httpRequest({
+        host: '127.0.0.1',
+        port,
+        method: 'PUT',
+        path: `/suppliers/${hansa}/imports/files/${sha256}`,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-length': String(bytes.length),
+          'x-test-identity': office,
+        },
+      })
+      const answered = new Promise<number>((resolve, reject) => {
+        even.on('response', (response) => {
+          response.resume()
+          resolve(response.statusCode ?? 0)
+        })
+        even.on('error', reject)
+      })
+
+      // Ten bytes every 100 ms: about a second in all, never 300 ms without one.
+      for (let at = 0; at < bytes.length; at += 10) {
+        even.write(Buffer.from(bytes.subarray(at, at + 10)))
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+
+      even.end()
+      expect(await answered).toBe(200)
+    } finally {
+      controller.readLimits = before
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
   it.each([
     ['cut off for stalling', false],
     ['broken off by its sender', true],
