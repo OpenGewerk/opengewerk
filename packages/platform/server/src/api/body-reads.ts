@@ -6,28 +6,42 @@ import { identityProperty, type RequestWithIdentity } from './identity.js'
 
 /**
  * How much of the bodies of large requests the process holds at once while it
- * reads them, for one tenant and for the instance, and how long one may take:
- * 30 seconds without a byte and four minutes in all, which is still a file of
- * 25 MB at under 1 Mbit/s. A body is read whole into memory before anything
- * checks it, and the budgets of the hour count it only once it is in; without
- * this, many slow bodies at once held as many megabytes as their senders
- * liked for as long as Node let them.
+ * reads them, for one account, one tenant and the instance, and how long one
+ * may take: 30 seconds without a byte and four minutes in all, which is still
+ * a file of 25 MB at under 1 Mbit/s. A body is read whole into memory before
+ * anything checks it, and the budgets of the hour count it only once it is
+ * in; without this, many slow bodies at once held as many megabytes as their
+ * senders liked for as long as Node let them.
+ *
+ * An account holds less than its tenant, so that one account cannot keep its
+ * colleagues out, and an account whose body was cut off or broken off waits
+ * two minutes before it reads again, so that holding a place costs the bytes
+ * of a real file and not a byte every half minute (as with the files of an
+ * import of the application).
  */
 export const bodyReadLimits: Readonly<{
+  accountBytes: number
   tenantBytes: number
   instanceBytes: number
   quietMs: number
   wholeMs: number
+  waitAfterCutMs: number
 }> = {
+  accountBytes: 40_000_000,
   tenantBytes: 64_000_000,
   instanceBytes: 256_000_000,
   quietMs: 30_000,
   wholeMs: 240_000,
+  waitAfterCutMs: 120_000,
 }
 
 /** The sentence for a body refused because too much is being read already. */
 export const bodiesBusy =
   'Gerade werden sehr viele Daten auf einmal angenommen. Bitte gleich noch einmal versuchen.'
+
+/** The sentence for an account that waits after a body of its was cut off. */
+export const bodiesWait =
+  'Die letzten Daten kamen nicht vollständig an. Bitte in ein paar Minuten noch einmal versuchen.'
 
 /** The sentence for a body cut off because it came too slowly. */
 export const bodyTooSlow = 'Die Daten kamen zu langsam an und wurden nicht angenommen.'
@@ -35,28 +49,58 @@ export const bodyTooSlow = 'Die Daten kamen zu langsam an und wurden nicht angen
 /** The sentence for a body whose sender broke off. */
 export const bodyBrokenOff = 'Die Daten kamen nicht vollständig an und wurden nicht angenommen.'
 
+function refused(message: string): HttpException {
+  return new HttpException(
+    { statusCode: HttpStatus.TOO_MANY_REQUESTS, message },
+    HttpStatus.TOO_MANY_REQUESTS,
+  )
+}
+
+/** Bytes held, by key. */
+class Held {
+  private readonly by = new Map<string, number>()
+
+  of(key: string): number {
+    return this.by.get(key) ?? 0
+  }
+
+  add(key: string, bytes: number): void {
+    const now = this.of(key) + bytes
+
+    if (now > 0) {
+      this.by.set(key, now)
+    } else {
+      this.by.delete(key)
+    }
+  }
+}
+
 /**
- * The reads of large bodies the process is doing now: the bytes each tenant
- * and all of them may still hold, and the time each read is given. One for
- * the process, shared by every route that reads a large body (files, the
- * outbox, tables), so that their bytes count together.
+ * The reads of large bodies the process is doing now: the bytes each account,
+ * each tenant and all of them may still hold, the accounts that wait after a
+ * cut, and the time each read is given. One for the process, shared by every
+ * route that reads a large body (files, the outbox, tables, a logo), so that
+ * their bytes count together.
  */
 class BodyReads {
   /** `bodyReadLimits`, shorter or smaller in a test. */
   limits = { ...bodyReadLimits }
 
   private held = 0
-  private readonly heldBy = new Map<string, number>()
+  private readonly byTenant = new Held()
+  private readonly byAccount = new Held()
+  private readonly cutAt = new Map<string, number>()
 
   /**
    * The body of a request up to `most` bytes, as `bodyBytesOf` reads it, or
-   * null when it is longer. It counts against what its tenant and the
-   * instance may hold at once from the length it announces, or `most` where
-   * it announces none, and is refused with 429 before a byte is read when
-   * that would be more. It is cut off when it stalls or takes too long, and
-   * whatever happens its bytes count no longer once the read is over.
+   * null when it is longer. It counts against what its account, its tenant and
+   * the instance may hold at once from the length it announces, or `most`
+   * where it announces none, and is refused with 429 before a byte is read
+   * when that would be more, or while its account waits after a cut. It is
+   * cut off when it stalls or takes too long, and whatever happens its bytes
+   * count no longer once the read is over.
    *
-   * @throws HttpException 429 when too much is being read already
+   * @throws HttpException 429 when too much is being read already, or the account waits
    * @throws HttpException 408 when the body came too slowly
    * @throws BadRequestException when its sender broke off
    */
@@ -67,37 +111,48 @@ class BodyReads {
       return bodyBytesOf(request, most)
     }
 
-    const tenant = (request as RequestWithIdentity)[identityProperty]?.tenantId ?? ''
+    const identity = (request as RequestWithIdentity)[identityProperty]
+    const tenant = identity?.tenantId ?? ''
+    const account = identity?.userId ?? ''
     const said = Number(request.header('content-length') ?? '')
     const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
     const charge = announced ? Math.min(Math.max(said, 0), most) : most
-    const ofTenant = this.heldBy.get(tenant) ?? 0
+    const now = Date.now()
+
+    // What waited long enough goes, so that the list holds only who waits.
+    for (const [key, at] of this.cutAt) {
+      if (at + this.limits.waitAfterCutMs <= now) {
+        this.cutAt.delete(key)
+      }
+    }
+
+    if (this.cutAt.has(account)) {
+      throw refused(bodiesWait)
+    }
 
     if (
       this.held + charge > this.limits.instanceBytes ||
-      ofTenant + charge > this.limits.tenantBytes
+      this.byTenant.of(tenant) + charge > this.limits.tenantBytes ||
+      this.byAccount.of(account) + charge > this.limits.accountBytes
     ) {
-      throw new HttpException(
-        { statusCode: HttpStatus.TOO_MANY_REQUESTS, message: bodiesBusy },
-        HttpStatus.TOO_MANY_REQUESTS,
-      )
+      throw refused(bodiesBusy)
     }
 
     this.held += charge
-    this.heldBy.set(tenant, ofTenant + charge)
+    this.byTenant.add(tenant, charge)
+    this.byAccount.add(account, charge)
 
     try {
       return await this.timed(request, most)
+    } catch (error) {
+      // Cut off or broken off: the account waits before it holds a place again.
+      this.cutAt.set(account, Date.now())
+
+      throw error
     } finally {
       this.held -= charge
-
-      const left = (this.heldBy.get(tenant) ?? 0) - charge
-
-      if (left > 0) {
-        this.heldBy.set(tenant, left)
-      } else {
-        this.heldBy.delete(tenant)
-      }
+      this.byTenant.add(tenant, -charge)
+      this.byAccount.add(account, -charge)
     }
   }
 

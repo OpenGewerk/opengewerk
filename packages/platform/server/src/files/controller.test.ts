@@ -575,67 +575,136 @@ describe('a large body being read', () => {
     return status
   }
 
-  it('is refused for a tenant that holds what it may, while another tenant is read, and the room comes back', async () => {
+  /** Runs `work` with these limits of `bodyReads`, and sets them back after. */
+  async function within(limits: Partial<typeof bodyReads.limits>, work: () => Promise<void>) {
     const before = bodyReads.limits
-    const second = Buffer.alloc(200_000, 0x44)
 
-    bodyReads.limits = { ...before, tenantBytes: 1_000_000, instanceBytes: 10_000_000 }
+    bodyReads.limits = { ...before, waitAfterCutMs: 0, ...limits }
 
     try {
-      const first = held('mia', 900_000)
-
-      // Mia's 900 kB and 200 kB more are more than the tenant may hold.
-      expect(await until(429, second, 'nina')).toBe(429)
-      // Another tenant is read meanwhile.
-      await upload(Buffer.from('Eine Datei von Süd.\n'), 'text/plain', 'susi')
-
-      first.sent.destroy()
-      await first.answered
-
-      expect(await until(200, second, 'nina')).toBe(200)
+      await work()
     } finally {
       bodyReads.limits = before
     }
+  }
+
+  it('is refused for a tenant that holds what it may, while another tenant is read, and the room comes back', async () => {
+    const second = Buffer.alloc(200_000, 0x44)
+
+    await within({ tenantBytes: 1_000_000, instanceBytes: 10_000_000 }, async () => {
+      const first = held('mia', 900_000)
+
+      try {
+        // Mia's 900 kB and 200 kB more are more than the tenant may hold.
+        expect(await until(429, second, 'nina')).toBe(429)
+        // Another tenant is read meanwhile.
+        await upload(Buffer.from('Eine Datei von Süd.\n'), 'text/plain', 'susi')
+      } finally {
+        first.sent.destroy()
+        await first.answered
+      }
+
+      expect(await until(200, second, 'nina')).toBe(200)
+    })
   })
 
   it('is refused for every tenant once the instance holds what it may', async () => {
-    const before = bodyReads.limits
     const small = Buffer.alloc(200_000, 0x45)
 
-    bodyReads.limits = { ...before, tenantBytes: 10_000_000, instanceBytes: 1_000_000 }
-
-    try {
+    await within({ tenantBytes: 10_000_000, instanceBytes: 1_000_000 }, async () => {
       const first = held('mia', 900_000)
 
-      expect(await until(429, small, 'susi')).toBe(429)
-
-      first.sent.destroy()
-      await first.answered
+      try {
+        expect(await until(429, small, 'susi')).toBe(429)
+      } finally {
+        first.sent.destroy()
+        await first.answered
+      }
 
       expect(await until(200, small, 'susi')).toBe(200)
-    } finally {
-      bodyReads.limits = before
-    }
+    })
+  })
+
+  /**
+   * One account held the whole room of its tenant with a few connections and
+   * a byte every half minute, and kept its colleagues out.
+   */
+  it('is refused for an account that holds what it may, while a colleague is read', async () => {
+    const small = Buffer.alloc(200_000, 0x47)
+
+    await within({ accountBytes: 1_000_000, tenantBytes: 10_000_000 }, async () => {
+      const first = held('mia', 900_000)
+
+      try {
+        expect(await until(429, small, 'mia')).toBe(429)
+        expect(await until(200, small, 'nina')).toBe(200)
+      } finally {
+        first.sent.destroy()
+        await first.answered
+      }
+    })
   })
 
   it('is cut off when it stalls, and its room comes back', async () => {
-    const before = bodyReads.limits
     const small = Buffer.alloc(200_000, 0x46)
 
-    bodyReads.limits = { ...before, tenantBytes: 1_000_000, quietMs: 300 }
-
-    try {
+    await within({ tenantBytes: 1_000_000, quietMs: 300 }, async () => {
       const stalled = held('mia', 900_000)
 
       try {
-        // Held, it would keep nina out for good; cut off after 300 ms without
-        // a byte, it gives its room back.
+        // While it is held, nina is kept out; cut off after 300 ms without a
+        // byte, it gives its room back by itself.
+        expect(await until(429, small, 'nina')).toBe(429)
+        expect(await stalled.answered).toBeDefined()
         expect(await until(200, small, 'nina')).toBe(200)
       } finally {
         stalled.sent.destroy()
       }
-    } finally {
-      bodyReads.limits = before
-    }
+    })
+  })
+
+  it('is cut off when it keeps coming but takes longer than it is given', async () => {
+    const small = Buffer.alloc(200_000, 0x48)
+
+    await within({ tenantBytes: 1_000_000, quietMs: 60_000, wholeMs: 600 }, async () => {
+      const slow = held('mia', 900_000)
+      const drip = setInterval(() => {
+        slow.sent.write(Buffer.alloc(1, 0x43))
+      }, 100)
+
+      try {
+        expect(await until(429, small, 'nina')).toBe(429)
+        expect(await slow.answered).toBeDefined()
+        expect(await until(200, small, 'nina')).toBe(200)
+      } finally {
+        clearInterval(drip)
+        slow.sent.destroy()
+      }
+    })
+  })
+
+  /**
+   * Cut off, a place came back at once and the same account took it again:
+   * holding the room cost nothing but a connection.
+   */
+  it('makes the account whose body was cut off wait, and not its colleagues', async () => {
+    const small = Buffer.alloc(200_000, 0x49)
+
+    await within({ quietMs: 300, waitAfterCutMs: 60_000 }, async () => {
+      const stalled = held('mia', 900_000)
+
+      try {
+        await stalled.answered
+
+        // Mia waits; her colleague does not.
+        expect(await until(429, small, 'mia')).toBe(429)
+        expect(await until(200, small, 'nina')).toBe(200)
+      } finally {
+        stalled.sent.destroy()
+      }
+
+      bodyReads.limits = { ...bodyReads.limits, waitAfterCutMs: 0 }
+      expect(await until(200, small, 'mia')).toBe(200)
+    })
   })
 })
