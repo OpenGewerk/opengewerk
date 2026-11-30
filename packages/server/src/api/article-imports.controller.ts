@@ -91,7 +91,9 @@ export const importReadLimits: Readonly<{
 
 /**
  * The length a file announces, or the largest a file may be where it
- * announces none: what it may grow to while it is read.
+ * announces none: what it may grow to while it is read. A request with
+ * neither `content-length` nor `transfer-encoding` has no body in HTTP/1.1
+ * (RFC 9112, 6.3), and Node reads it as empty; its zero holds nothing.
  */
 function lengthOf(request: Request): number {
   const said = Number(request.header('content-length') ?? '')

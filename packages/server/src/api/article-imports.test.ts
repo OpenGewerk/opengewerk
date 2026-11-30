@@ -595,9 +595,13 @@ describe('a file of a delivery', () => {
     } finally {
       few.destroy()
       controller.readLimits = { ...before, waitAfterCutMs: 0 }
-      await put(new TextEncoder().encode('V wieder frei nach wenigen Bytes')).expect(200)
-      controller.readLimits = before
-      await new Promise((resolve) => server.close(resolve))
+
+      try {
+        await put(new TextEncoder().encode('V wieder frei nach wenigen Bytes')).expect(200)
+      } finally {
+        controller.readLimits = before
+        await new Promise((resolve) => server.close(resolve))
+      }
     }
   })
 
@@ -892,9 +896,13 @@ describe('a file of a delivery', () => {
         await work()
       } finally {
         controller.readLimits = { ...controller.readLimits, waitAfterCutMs: 0 }
-        await put(new TextEncoder().encode('V wieder frei nach dem Tropfen')).expect(200)
-        controller.readLimits = before
-        await new Promise((resolve) => server.close(resolve))
+
+        try {
+          await put(new TextEncoder().encode('V wieder frei nach dem Tropfen')).expect(200)
+        } finally {
+          controller.readLimits = before
+          await new Promise((resolve) => server.close(resolve))
+        }
       }
     }
 
