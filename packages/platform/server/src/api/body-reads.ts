@@ -77,10 +77,12 @@ function refused(message: string): HttpException {
  * everybody else who is not signed in, and a sender whose body was cut off does
  * not make all of them wait. The route takes both from a set it checked before
  * (a tenant that exists, the address a request came from), never as a request
- * writes them. Their keys are kept apart from those of accounts signed in, so
- * that no holder a route names is ever an account or a tenant; they read at
- * most `namedAccountBytes` at a time, and all of them together hold no more
- * than `namedBytes`.
+ * writes them. The account is one sender across tenants, as an account signed
+ * in is one person in each of its tenants: what it holds and its wait after a
+ * cut count wherever it sends. Their keys are kept apart from those of
+ * accounts signed in, so that no holder a route names is ever an account or a
+ * tenant; they read at most `namedAccountBytes` at a time, and all of them
+ * together hold no more than `namedBytes`.
  */
 export interface BodyHolder {
   readonly tenant: string
