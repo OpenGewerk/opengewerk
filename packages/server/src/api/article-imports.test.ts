@@ -547,8 +547,6 @@ describe('a file of a delivery', () => {
     },
   )
 
-  // A slow line is no reason to cut a file off that keeps coming and is in
-  // within the time the route gives it (#1153).
   it('holds on the instance only the bytes it announced, so that a business announcing a few locks out no other', async () => {
     const controller = app.get(ArticleImportsController)
     const before = controller.readLimits
@@ -605,6 +603,8 @@ describe('a file of a delivery', () => {
     }
   })
 
+  // A slow line is no reason to cut a file off that keeps coming and is in
+  // within the time the route gives it (#1153).
   it('is stored when it trickles in evenly above the least rate and is whole within the time it is given', async () => {
     const controller = app.get(ArticleImportsController)
     const before = controller.readLimits
