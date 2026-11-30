@@ -246,6 +246,16 @@ function NotAllowed({ supplierId }: { readonly supplierId: string }) {
 
 // --- The files of a delivery -------------------------------------------------------------
 
+/**
+ * What a file that did not get through says when the connection broke: it
+ * broke off, or the server cut the file off for coming too slowly. Either way
+ * the server lets the account and its business send again only in a few
+ * minutes, so the sentence names the wait for both.
+ */
+export const uploadBroke =
+  'Die Datei kam nicht an: Die Verbindung brach ab, oder die Datei kam zu langsam. ' +
+  'Ein neuer Versuch geht in ein paar Minuten.'
+
 interface Chosen {
   readonly key: string
   readonly file: File
@@ -294,7 +304,14 @@ export function NewImportScreen() {
         problem:
           error instanceof AnsweredForAnotherAccount
             ? error.message
-            : saidWhy(error, 'Die Datei kam nicht an. Keine Verbindung.'),
+            : // A proxy that passes the file through may answer for the
+              // connection the route ended, with a gateway status.
+              error instanceof RequestRefused && (error.status === 502 || error.status === 504)
+              ? uploadBroke
+              : // Cut off for coming too slowly, the route ends the connection
+                // before its sentence can reach the browser (opengewerk#1156):
+                // a broken connection is the most it says.
+                saidWhy(error, uploadBroke),
       })
     }
   }
