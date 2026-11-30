@@ -12,7 +12,7 @@ import type { ArticleImport, IsoDate, SupplierId } from '@opengewerk/domain'
 import { Database, FileStore, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { holdingsOf } from '../datanorm/holdings.js'
@@ -604,7 +604,8 @@ describe('a file of a delivery', () => {
   })
 
   // A slow line is no reason to cut a file off that keeps coming and is in
-  // within the time the route gives it (#1153).
+  // within the time the route gives it (#1153), and neither is a clock of the
+  // system set forward meanwhile (#1162).
   it('is stored when it trickles in evenly above the least rate and is whole within the time it is given', async () => {
     const controller = app.get(ArticleImportsController)
     const before = controller.readLimits
@@ -620,6 +621,7 @@ describe('a file of a delivery', () => {
       leastBytesPerSecond: 5_000,
     }
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    vi.useFakeTimers({ toFake: ['Date'] })
 
     try {
       const { port } = server.address() as AddressInfo
@@ -643,15 +645,22 @@ describe('a file of a delivery', () => {
       })
 
       // A thousand bytes every 100 ms: about two seconds in all, never 300 ms
-      // without one, twice the least rate and ahead of the pace.
+      // without one, twice the least rate and ahead of the pace. Halfway the
+      // clock of the system jumps a minute ahead.
       for (let at = 0; at < bytes.length; at += 1_000) {
         even.write(Buffer.from(bytes.subarray(at, at + 1_000)))
+
+        if (at === 10_000) {
+          vi.setSystemTime(Date.now() + 60_000)
+        }
+
         await new Promise((resolve) => setTimeout(resolve, 100))
       }
 
       even.end()
       expect(await answered).toBe(200)
     } finally {
+      vi.useRealTimers()
       controller.readLimits = before
       await new Promise((resolve) => server.close(resolve))
     }
@@ -996,6 +1005,40 @@ describe('a file of a delivery', () => {
         } finally {
           clearInterval(framing)
           socket.destroy()
+        }
+      })
+    })
+
+    it('lets the business send again on time when the clock of the system is set back meanwhile (#1162)', async () => {
+      await within({ quietMs: 300, waitAfterCutMs: 800 }, async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+
+        const { port } = app.getHttpServer().address() as AddressInfo
+        const stalled = httpRequest({
+          host: '127.0.0.1',
+          port,
+          method: 'PUT',
+          path: `/suppliers/${hansa}/imports/files/${'c'.repeat(64)}`,
+          headers: {
+            'content-type': 'application/octet-stream',
+            'content-length': '1000',
+            'x-test-identity': office,
+          },
+        })
+
+        stalled.on('error', () => undefined)
+        stalled.write(Buffer.alloc(10, 0x43))
+
+        try {
+          expect(await toldToWait()).toBe(waiting)
+          // Ten minutes back, then a second of real time: the wait of 800 ms
+          // is over all the same.
+          vi.setSystemTime(Date.now() - 600_000)
+          await new Promise((resolve) => setTimeout(resolve, 1_000))
+          await put(new TextEncoder().encode('V nach der Wartezeit')).expect(200)
+        } finally {
+          vi.useRealTimers()
+          stalled.destroy()
         }
       })
     })
