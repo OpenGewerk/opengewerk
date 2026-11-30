@@ -103,6 +103,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Die Route für die Dateien eines Imports aus DATANORM sagt einer Datei nur noch die Zeit zu, die sie wirklich hat (#1153):
+  knapp fünf Minuten statt zehn. Node beendet jede Anfrage, deren Inhalt fünf Minuten nach ihrem ersten Byte nicht da
+  ist, und die zehn Minuten galten deshalb nie; ein großer Katalog brach ab und zählte als „kam nicht vollständig an“, mit
+  fünf Minuten Wartezeit danach. Knapp fünf Minuten reichen für einen gezippten Katalog von etwa 100 MB bei 2,7 Mbit/s
+  oder für 200 MB bei etwa 5,5 Mbit/s. Warum nicht länger: Die Grenze von Node gilt für jede Route des Servers, und sie
+  für einen Import anzuheben, ließe auch jede andere Anfrage, ohne Anmeldung eingeschlossen, doppelt so lange langsam
+  senden.
 - Die Vorlagen für den Proxy (`docker/proxy/apache.conf`, `docker/proxy/nginx.conf`) lassen eine Datei eines Imports aus
   DATANORM bis 200 MB durch (#1155). Bisher bekam jeder Katalog über 2 MB vom Proxy sofort 413, bevor die Anwendung ihn
   sah, weil nur `/files/` und `/sync` größer sein durften. Wer seinen Proxy nach einer der Vorlagen eingerichtet hat,
