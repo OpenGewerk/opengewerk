@@ -1156,6 +1156,13 @@
       "when": 1795873844244,
       "tag": "0164_chart_of_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 165,
+      "version": "7",
+      "when": 1795976962861,
+      "tag": "0165_journal",
+      "breakpoints": true
     }
   ]
 }

@@ -458,6 +458,22 @@ function refuseBeforeStart(chart: Chart, day: IsoDate): void {
   }
 }
 
+/**
+ * The account OpenGewerk ships under a number on a day, or undefined: before
+ * or after the years it holds the number, and for a number it ships nothing
+ * under. A booking goes on such an account or on an own account of the
+ * business (#321).
+ */
+export function shippedAccountOn(
+  chart: Chart,
+  number: string,
+  day: IsoDate,
+): ChartAccount | undefined {
+  return shipped[chart].accounts.find(
+    (account) => account.number === number && within(day, account.validFrom, account.validUntil),
+  )
+}
+
 /** Whether a day lies within a period that may be open at its end. */
 function within(day: IsoDate, from: IsoDate, until: IsoDate | null): boolean {
   return from <= day && (until === null || day <= until)

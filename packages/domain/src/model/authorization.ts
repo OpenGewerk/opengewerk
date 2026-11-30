@@ -252,6 +252,15 @@ export const permissions = [
    */
   'audit.read',
   /**
+   * The journal of the business (#321): reading the bookings, and booking an
+   * opening balance, reversing one and closing a month. Only the owner for
+   * now: the journal holds every figure of the business, and a booking
+   * cannot be taken back, only reversed. The role for bookkeeping comes with
+   * #325, the tax adviser's with #326.
+   */
+  'journal.read',
+  'journal.write',
+  /**
    * Giving somebody access to what the business holds about them (#318,
    * Art. 15 and 20 DSGVO): recording the request, drawing the ZIP with
    * everything about a customer, a contact, a lead or somebody of the staff,
@@ -346,6 +355,8 @@ export const permissionLabel: Readonly<Record<Permission, string>> = {
   'mail.read': 'E-Mail-Einstellungen ansehen',
   'mail.write': 'E-Mail-Einstellungen ändern',
   'audit.read': 'Das Änderungsprotokoll einsehen',
+  'journal.read': 'Das Journal ansehen',
+  'journal.write': 'Buchen und Monate festschreiben',
   'privacy.access': 'Auskünfte über Personen geben',
   'tenant.create': 'Weitere Betriebe anlegen',
   'push.write': 'Push-Nachrichten auf eigenen Geräten einschalten',

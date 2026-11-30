@@ -9,6 +9,20 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Das Journal der Buchhaltung unter „Buchhaltung, Journal“ (#321): doppelte Buchführung auf den Konten des Kontenrahmens,
+  je Monat mit den Zeilen jeder Buchung im Soll und im Haben. Eine Buchung wird mit ihren Zeilen geschrieben und in
+  derselben Transaktion versiegelt; dabei prüft die Datenbank, dass Soll und Haben gleich sind, und danach ändert und
+  löscht sie keine Rolle mehr, auch nicht der Eigentümer der Tabellen, ebenso wenig ein `TRUNCATE`. Eine Korrektur ist
+  ein Storno, das die Zeilen der Buchung umkehrt und auf sie verweist; die Datenbank lässt je Buchung eines zu und kein
+  Storno eines Stornos. Die Nummer einer Buchung zählt je Jahr ab 1 ohne Lücke. Der Inhaber schreibt einen Monat von
+  Hand fest, sobald er vorbei ist; danach nimmt er keine Buchung mehr an und öffnet sich nicht wieder, und eine Sperre
+  je Betrieb und Jahr hält Buchung und Festschreiben auseinander. Für den Start gibt es Eröffnungsbuchungen auf
+  Bestandskonten gegen 9000 Saldenvorträge. Sobald etwas gebucht ist, bleibt der Kontenrahmen, und ein eigenes Konto mit
+  Buchungen lässt sich nicht mehr entfernen. Nummer und Kontenrahmen eines eigenen Kontos ändert auch die Datenbank nicht mehr,
+  nur seinen Namen. Das Journal sieht und bebucht vorerst nur der Inhaber, mit den neuen
+  Rechten „Das Journal ansehen“ und „Buchen und Monate festschreiben“; eine Migration gibt sie dem Inhaber jedes
+  bestehenden Betriebs. Die Auskunft nach Art. 15 DSGVO nennt beim Festschreiben eines Monats, wann es geschah. Warum: Die Buchhaltung der Phase 3 bucht in dieses Journal, von den Belegen (#322) bis zu EÜR,
+  Voranmeldung und BWA. Jede Buchung ist damit ab dem Speichern unveränderlich, wie es Rz. 85 der GoBD verlangt.
 - Der Kontenrahmen eines Betriebs, SKR03 oder SKR04, unter „Einstellungen, Kontenrahmen“ (#320). Mitgeliefert werden nur die Konten,
   die OpenGewerk selbst bebucht, jedes mit seiner Seite im DATEV-Kontenrahmen 2026, und die Nummernbereiche beider Rahmen. Von jedem
   Konto mit Steuerautomatik (AM, AV) stehen Nummer, Steuer und Seite dabei, ohne Bezeichnung, und die Erlösbereiche sind nach dem

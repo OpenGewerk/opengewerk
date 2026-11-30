@@ -278,6 +278,44 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
     label: 'Eigenes Konto',
     fields: { chart: 'Kontenrahmen', number: 'Kontonummer', name: 'Bezeichnung' },
   },
+  // The journal (#321): a booking, its lines and a closed month.
+  journal_entries: {
+    label: 'Buchung',
+    fields: {
+      chart: 'Kontenrahmen',
+      year: 'Jahr',
+      number: 'Buchungsnummer',
+      kind: 'Art',
+      booked_on: 'Buchungsdatum',
+      document_date: 'Belegdatum',
+      text: 'Buchungstext',
+      document_id: 'Beleg',
+      reverses_id: 'Storniert die Buchung',
+      created_by: 'Gebucht von',
+      posted_at: 'Gebucht am',
+    },
+  },
+  journal_lines: {
+    label: 'Zeile einer Buchung',
+    fields: {
+      entry_id: 'Buchung',
+      position: 'Position',
+      account: 'Konto',
+      side: 'Seite',
+      amount_cents: 'Betrag',
+      tax_key: 'Steuerschlüssel',
+      own_account_id: 'Eigenes Konto',
+    },
+  },
+  journal_periods: {
+    label: 'Festgeschriebener Monat',
+    fields: {
+      year: 'Jahr',
+      month: 'Monat',
+      locked_by: 'Festgeschrieben von',
+      locked_at: 'Festgeschrieben am',
+    },
+  },
   // The protocol of the deletion concept (#317).
   erasures: {
     label: 'Löschung nach dem Löschkonzept',

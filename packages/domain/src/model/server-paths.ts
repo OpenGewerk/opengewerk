@@ -30,6 +30,8 @@ export const serverPaths = [
   'sites',
   'installations',
   'jobs',
+  // The journal of the business (#321); its screen is at /buchungen.
+  'journal',
   'tasks',
   'tenants',
   'form-records',

@@ -257,7 +257,7 @@ async function answerOf(id: string) {
   const json = JSON.parse((entries.get('daten.json') as Buffer).toString('utf8')) as {
     subject: { kind: string; name: string }
     tables: Record<string, Record<string, unknown>[]>
-    actions: { table: string; column: string }[]
+    actions: { table: string; column: string; at: string | null }[]
     accounts: { id: string; name: string | null }[]
     account?: { name: string; email: string } | null
   }
@@ -963,5 +963,31 @@ describe('the table', () => {
     ])
 
     expect(rows).toEqual([{ produced_by: 'lena' }])
+  })
+})
+
+describe('when somebody acted', () => {
+  // Last in the file: Tom's closed month stays, as it does in operation.
+  it('says when somebody of the staff closed a month of the journal, by when it was closed', async () => {
+    const file = await tomsFile()
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'tom';
+       insert into journal_periods (tenant_id, year, month) values ('${north}', 2025, 3);
+       commit;`,
+    )
+
+    const id = (await record('person', file).expect(201)).body.request.id as string
+    const { json } = await answerOf(id)
+    const closed = json.actions.filter((action) => action.table === 'journal_periods')
+    const { rows } = await admin.query<{ locked_at: Date }>(
+      'select locked_at from journal_periods where tenant_id = $1 and year = 2025 and month = 3',
+      [north],
+    )
+
+    expect(closed).toHaveLength(1)
+    expect(closed[0]?.column).toBe('locked_by')
+    expect(new Date(closed[0]?.at ?? 0).getTime()).toBe(rows[0]?.locked_at.getTime())
   })
 })

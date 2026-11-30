@@ -28,7 +28,12 @@ import {
 import { Database, isUniqueViolation, type TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, ne } from 'drizzle-orm'
 
-import { chartChoices, ownAccounts } from '../database/schema/index.js'
+import {
+  chartChoices,
+  journalEntries,
+  journalLines,
+  ownAccounts,
+} from '../database/schema/index.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
@@ -79,19 +84,36 @@ async function chosenChart(tx: TenantTransaction): Promise<Chart | null> {
 const goneSentence = 'Dieses eigene Konto gibt es nicht mehr.'
 
 /**
+ * What an own account with bookings on it answers its removal with: it stays
+ * as long as they do, and bookings are kept for ten years (§ 147 AO).
+ */
+function ownAccountBookedSentence(number: string | null): string {
+  return `Auf ${number === null ? 'das Konto' : `das Konto ${number}`} ist gebucht. Es bleibt, solange die Buchungen bleiben.`
+}
+
+/**
  * Whether the database refused a write because the chart and the own
  * accounts no longer fit: a change of the chart and a new own account met,
  * each having read the state before the other. The route's own checks cannot
  * see that, only the key between the two tables. Drizzle keeps the driver's
  * error as the cause.
  */
-function chartMovedUnder(error: unknown): boolean {
+function chartMovedUnder(error: unknown, constraint = 'own_accounts_in_chart_of_tenant'): boolean {
+  return refusedFor(error, '23503', constraint)
+}
+
+/** Whether the database refused a write with this code for this constraint. */
+function refusedFor(error: unknown, code: string, constraint: string): boolean {
   return [error, (error as { cause?: unknown } | undefined)?.cause].some((candidate) => {
     const found = candidate as { code?: unknown; constraint?: unknown } | undefined
 
-    return found?.code === '23503' && found.constraint === 'own_accounts_in_chart_of_tenant'
+    return found?.code === code && found.constraint === constraint
   })
 }
+
+/** What a chart with bookings in it answers a change with (#321). */
+const bookedSentence =
+  'Im Journal steht schon eine Buchung. Der Kontenrahmen bleibt, solange gebucht ist.'
 
 /**
  * The chart of accounts of the business and its own accounts (#320).
@@ -153,8 +175,9 @@ export class ChartController {
    * accounts in the one it has. The key from the own accounts to the choice
    * holds the same in the database; the sentence here is for the office.
    *
-   * Nothing is booked yet. The journal comes with #321, and with it the rule
-   * that a chart changes only while nothing is booked in it.
+   * And only while nothing is booked in it (#321): the bookings point at the
+   * choice with a key of their own, so a booking that comes while the chart
+   * changes refuses the change as well.
    */
   @Put()
   @RequiresPermission('settings.write')
@@ -162,6 +185,16 @@ export class ChartController {
     const chart = chartFrom(body)
 
     return this.database.forTenant(identity, async (tx) => {
+      const [booked] = await tx
+        .select({ chart: journalEntries.chart })
+        .from(journalEntries)
+        .where(ne(journalEntries.chart, chart))
+        .limit(1)
+
+      if (booked) {
+        throw new ConflictException(bookedSentence)
+      }
+
       const [kept] = await tx
         .select({ chart: ownAccounts.chart })
         .from(ownAccounts)
@@ -189,6 +222,10 @@ export class ChartController {
           .set({ chart, updatedAt: new Date() })
           .where(and(eq(chartChoices.tenantId, identity.tenantId), ne(chartChoices.chart, chart)))
       } catch (error) {
+        if (chartMovedUnder(error, 'journal_entries_in_chart_of_tenant')) {
+          throw new ConflictException(bookedSentence)
+        }
+
         throw chartMovedUnder(error)
           ? new ConflictException(
               'Gerade ist ein eigenes Konto entstanden. Solange es eigene Konten gibt, bleibt der ' +
@@ -287,15 +324,39 @@ export class ChartController {
     })
   }
 
-  /** Gone at once. Nothing books on an own account before the journal of #321. */
+  /**
+   * Gone at once, as long as nothing is booked on it. The lines of the
+   * journal hold an own account with a key (#321), so a booking that comes at
+   * the same moment keeps it as well.
+   */
   @Delete('accounts/:id')
   @RequiresPermission('settings.write')
   async remove(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
     return this.database.forTenant(identity, async (tx) => {
-      const [removed] = await tx
-        .delete(ownAccounts)
-        .where(eq(ownAccounts.id, id as OwnAccountId))
-        .returning({ id: ownAccounts.id })
+      const [line] = await tx
+        .select({ account: journalLines.account })
+        .from(journalLines)
+        .where(eq(journalLines.ownAccountId, id as OwnAccountId))
+        .limit(1)
+
+      if (line) {
+        throw new ConflictException(ownAccountBookedSentence(line.account))
+      }
+
+      let removed: { id: OwnAccountId; number: string } | undefined
+
+      try {
+        ;[removed] = await tx
+          .delete(ownAccounts)
+          .where(eq(ownAccounts.id, id as OwnAccountId))
+          .returning({ id: ownAccounts.id, number: ownAccounts.number })
+      } catch (error) {
+        if (refusedFor(error, '23001', 'journal_lines_own_account_in_tenant')) {
+          throw new ConflictException(ownAccountBookedSentence(null))
+        }
+
+        throw error
+      }
 
       if (!removed) {
         throw new NotFoundException(goneSentence)

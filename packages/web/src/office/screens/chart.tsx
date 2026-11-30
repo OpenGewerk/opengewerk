@@ -571,7 +571,7 @@ function OwnPanel({
           setRemoving(null)
         }}
       >
-        {`„${removing?.name ?? ''}“ verschwindet aus dem Kontenrahmen des Betriebs. Gebucht ist auf eigenen Konten noch nichts.`}
+        {`„${removing?.name ?? ''}“ verschwindet aus dem Kontenrahmen des Betriebs. Ist auf das Konto gebucht, bleibt es, solange die Buchungen bleiben.`}
       </Confirm>
     </>
   )

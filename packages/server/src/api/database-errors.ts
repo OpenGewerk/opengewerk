@@ -27,4 +27,10 @@ export const { answerFor, DatabaseExceptionFilter } = databaseErrors({
   // The trigger on the requests for an early start (0120, #292).
   OG014:
     'Ein Verlangen auf vorzeitigen Beginn gibt es nur bei einem Serviceeinsatz für einen Verbraucher.',
+  // The triggers of the journal (0165, #321).
+  OG016: 'Eine Buchung ändert sich nicht mehr. Eine Korrektur ist ein Storno.',
+  OG017: 'Die Buchung hält nicht zusammen.',
+  OG018: 'Der Monat ist festgeschrieben und nimmt keine Buchung mehr an.',
+  OG019: 'Ein Monat wird erst festgeschrieben, wenn er vorbei ist.',
+  OG020: 'Ein festgeschriebener Monat bleibt festgeschrieben.',
 })

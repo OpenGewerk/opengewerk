@@ -3,6 +3,7 @@ import { accountQuery } from '@opengewerk/platform-web/session'
 import { text, useRecords } from '@opengewerk/platform-web/sync'
 import { useQuery } from '@tanstack/react-query'
 import {
+  BookOpen,
   Calendar,
   CalendarClock,
   CalendarMinus,
@@ -54,6 +55,7 @@ export function useNavigation(): readonly NavigationGroup[] {
   const readsPeople = useMay('person.read')
   const readsProspects = useMay('prospect.read')
   const keepsAbsences = useMay('absence.write')
+  const readsJournal = useMay('journal.read')
   const plans = useMay('job.write')
   const requests = useOpenRequests(keepsAbsences)
   const mine = useOpenTasksOfMine()
@@ -178,6 +180,11 @@ export function useNavigation(): readonly NavigationGroup[] {
             ]
           : []),
       ],
+    },
+    // The journal of #321, the module "Finance" of the concept.
+    {
+      title: 'Buchhaltung',
+      entries: [...(readsJournal ? [{ to: '/buchungen', label: 'Journal', icon: BookOpen }] : [])],
     },
   ]
 }

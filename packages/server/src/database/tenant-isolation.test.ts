@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import type { TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import { type SQL, sql } from 'drizzle-orm'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import * as schema from './schema/index.js'
@@ -426,6 +426,15 @@ const lineKey = 'document_lines_document_in_tenant'
 
 /** The key of the photo of a defect (#311), behind the trigger that holds where the photo lies. */
 const defectPhotoKey = 'attachments_defect_in_tenant'
+
+/** The key of the own account of a line of the journal (#321), behind the trigger that sets it. */
+const journalOwnAccountKey = 'journal_lines_own_account_in_tenant'
+
+/** The key of the booking a reversal cancels (#321), behind the trigger that finds it. */
+const journalReversalKey = 'journal_entries_reverses_in_tenant'
+
+/** The key of the booking of a line of the journal (#321), behind the trigger that looks for it. */
+const journalLineEntryKey = 'journal_lines_entry_in_tenant'
 
 /**
  * The keys of the search over the catalogue (#461, ADR 0015), which the
@@ -876,7 +885,20 @@ const crossings: readonly {
     key: 'own_accounts_in_chart_of_tenant',
     write: (own, other) =>
       sql`insert into own_accounts (tenant_id, chart, number, name)
-            values (${own.tenant}, ${other.chart}, '4986', 'Arbeitskleidung')`,
+            values (${own.tenant}, ${other.chart}, '4987', 'Werkzeug')`,
+  },
+  {
+    // A booking is in the chart its own business chose (#321).
+    key: 'journal_entries_in_chart_of_tenant',
+    write: (own, other) =>
+      sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text)
+            values (${own.tenant}, ${other.chart}, 'opening', '2026-01-02', '2026-01-02', 'Kasse')`,
+  },
+  {
+    key: 'journal_entries_document_in_tenant',
+    write: (own, other) =>
+      sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text, document_id)
+            values (${own.tenant}, ${own.chart}, 'regular', '2026-01-02', '2026-01-02', 'Rechnung', ${other.document})`,
   },
   {
     key: 'letterheads_logo_in_tenant',
@@ -1407,6 +1429,9 @@ describe('a reference to a record of another business', () => {
       ...crossings.map((crossing) => crossing.key),
       lineKey,
       defectPhotoKey,
+      journalOwnAccountKey,
+      journalReversalKey,
+      journalLineEntryKey,
       ...pvLinks.map((link) => link.key),
       ...searchKeys.map((search) => search.key),
     ])
@@ -1473,6 +1498,117 @@ describe('a reference to a record of another business', () => {
     } finally {
       await client.query('rollback')
       client.release()
+    }
+  })
+
+  it('takes no line into a booking of another business, by the trigger first and the key behind it', async () => {
+    // Through the application the trigger does not see the booking of the
+    // other business and refuses the line as one that does not come with its
+    // booking (#321).
+    const line = sql`insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+          values (${own.tenant}, ${other.journalEntry}, 9, '1000', 'debit', 100)`
+    const throughTheApplication = await refusedBy(
+      database.forTenant({ tenantId: north.id }, (tx) => tx.execute(line)),
+    )
+    expect(throughTheApplication.code).toBe('OG017')
+
+    // Past the trigger, switched off for this one transaction, the key holds.
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query('alter table journal_lines disable trigger journal_lines_as_entered')
+      const pastTheTrigger = await refusedBy(
+        client.query(
+          `insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+             values ($1, $2, 9, '1000', 'debit', 100)`,
+          [own.tenant, other.journalEntry],
+        ),
+      )
+      expect(pastTheTrigger).toEqual({ code: foreignKeyViolation, constraint: journalLineEntryKey })
+    } finally {
+      await rollBackAndRelease(client)
+    }
+  })
+
+  it('refuses the reversal of a booking of another business before the key, and by the key behind that', async () => {
+    // Through the application the trigger finds no booking of the other
+    // business to reverse and refuses first (#321).
+    const reversal = sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text, reverses_id)
+          values (${own.tenant}, ${own.chart}, 'reversal', '2026-01-02', '2026-01-02', 'Storno', ${other.journalEntry})`
+    const throughTheApplication = await refusedBy(
+      database.forTenant({ tenantId: north.id }, (tx) => tx.execute(reversal)),
+    )
+    expect(throughTheApplication.code).toBe('OG017')
+
+    // Past the trigger, switched off for this one transaction, the key holds.
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query('alter table journal_entries disable trigger journal_entries_as_entered')
+      const pastTheTrigger = await refusedBy(
+        client.query(
+          `insert into journal_entries (tenant_id, chart, year, number, kind, booked_on, document_date, text, reverses_id)
+             values ($1, $2, 2026, 99, 'reversal', '2026-01-02', '2026-01-02', 'Storno', $3)`,
+          [own.tenant, own.chart, other.journalEntry],
+        ),
+      )
+      expect(pastTheTrigger).toEqual({ code: foreignKeyViolation, constraint: journalReversalKey })
+    } finally {
+      await rollBackAndRelease(client)
+    }
+  })
+
+  it('takes the own account of a line from its own business, and refuses one of another by the key behind that', async () => {
+    // Through the application the trigger sets the own account from the chart
+    // of the booking, whatever the insert says: a line on 4986 holds North's
+    // own account, though it names South's (#321).
+    const held = await database
+      .forTenant({ tenantId: north.id }, async (tx) => {
+        const entry = await tx.execute<{ id: string }>(
+          sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text)
+                values (${own.tenant}, ${own.chart}, 'regular', '2026-01-05', '2026-01-05', 'Arbeitskleidung')
+                returning id`,
+        )
+        const id = entry.rows[0]?.id
+        const line = await tx.execute<{ own_account_id: string | null }>(
+          sql`insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents, own_account_id)
+                values (${own.tenant}, ${id}, 1, '4986', 'debit', 100, ${other.ownAccount})
+                returning own_account_id`,
+        )
+
+        // Taken back: nothing of it stays.
+        throw Object.assign(new Error('rolled back'), { held: line.rows[0]?.own_account_id })
+      })
+      .catch((error: unknown) => (error as { held?: string | null }).held)
+
+    expect(held).toBe(own.ownAccount)
+
+    // Past the trigger, switched off for this one transaction, the key holds.
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query('alter table journal_lines disable trigger journal_lines_as_entered')
+      const { rows } = await client.query<{ id: string }>(
+        `insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text)
+           values ($1, $2, 'regular', '2026-01-05', '2026-01-05', 'Arbeitskleidung') returning id`,
+        [own.tenant, own.chart],
+      )
+      const pastTheTrigger = await refusedBy(
+        client.query(
+          `insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents, own_account_id)
+             values ($1, $2, 1, '4986', 'debit', 100, $3)`,
+          [own.tenant, rows[0]?.id, other.ownAccount],
+        ),
+      )
+      expect(pastTheTrigger).toEqual({
+        code: foreignKeyViolation,
+        constraint: journalOwnAccountKey,
+      })
+    } finally {
+      await rollBackAndRelease(client)
     }
   })
 
@@ -1568,6 +1704,10 @@ interface Planted {
   /** SKR03 in North, SKR04 in South (#320). */
   readonly chartChoice: string
   readonly chart: 'skr03' | 'skr04'
+  /** An own account 4986 "Arbeitskleidung" in that chart (#320). */
+  readonly ownAccount: string
+  /** An opening booking of the bank, sealed, on 1 January 2026 (#321). */
+  readonly journalEntry: string
   readonly invitation: string
   readonly task: string
   readonly mail: string
@@ -1640,6 +1780,43 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
     return id
   }
   const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+
+  /**
+   * A booking with its two lines, sealed in the one transaction the journal
+   * wants it written in (#321).
+   */
+  const booked = async (chart: string, bank: string): Promise<string> => {
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      const { rows } = await client.query<{ id: string }>(
+        `insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text)
+           values ($1, $2, 'opening', '2026-01-01', '2026-01-01', 'Saldovortrag Bank') returning id`,
+        [tenant, chart],
+      )
+      const id = rows[0]?.id
+
+      if (!id) {
+        throw new Error('No booking was planted')
+      }
+
+      await client.query(
+        `insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+           values ($1, $2, 1, $3, 'debit', 100), ($1, $2, 2, '9000', 'credit', 100)`,
+        [tenant, id, bank],
+      )
+      await client.query('update journal_entries set posted_at = now() where id = $1', [id])
+      await client.query('commit')
+
+      return id
+    } catch (error) {
+      await client.query('rollback')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
 
   const user = `${slug}-inhaber`
   await admin.query('insert into auth_users (id, name, email) values ($1, $2, $3)', [
@@ -1780,6 +1957,14 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
       slug === 'nord' ? 'skr03' : 'skr04',
     ]),
     chart: slug === 'nord' ? 'skr03' : 'skr04',
+    ownAccount: await one(
+      "insert into own_accounts (tenant_id, chart, number, name) values ($1, $2, '4986', 'Arbeitskleidung')",
+      [tenant, slug === 'nord' ? 'skr03' : 'skr04'],
+    ),
+    journalEntry: await booked(
+      slug === 'nord' ? 'skr03' : 'skr04',
+      slug === 'nord' ? '1200' : '1800',
+    ),
     tag: await one('insert into tags (tenant_id, name) values ($1, $2)', [tenant, `Tag ${slug}`]),
     siteAccess: await one(
       "insert into site_accesses (tenant_id, site_id, designation) values ($1, $2, 'Schlüsseltresor Hof')",
@@ -1921,4 +2106,21 @@ async function connectAsApplication() {
   await pool.query('select 1')
 
   return pool
+}
+
+/**
+ * Ends a probe that switched a trigger off for its own transaction. A client
+ * whose rollback failed goes back broken, so that the pool drops it instead
+ * of handing out a connection with the trigger still off.
+ */
+async function rollBackAndRelease(client: PoolClient): Promise<void> {
+  try {
+    await client.query('rollback')
+  } catch (error) {
+    client.release(error instanceof Error ? error : new Error(String(error)))
+
+    throw error
+  }
+
+  client.release()
 }
