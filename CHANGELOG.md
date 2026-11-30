@@ -9,6 +9,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- `bodyReads.read` im Fundament nimmt einen Halter für Routen ohne Anmeldung, also Konto und Mandant aus einer Menge, die
+  die Route vorher geprüft hat. Das Fundament legt diese Schlüssel in einen eigenen Namensraum, damit kein Halter je ein
+  angemeldetes Konto oder ein Mandant ist. Ein Halter hält höchstens 10 MB, die Halter eines Mandanten 20 MB und alle
+  zusammen 40 MB, so viel wie vorher alle Absender ohne Anmeldung zusammen; eine Route liest für einen Halter höchstens
+  10 MB, damit einer, der alles hält, was er darf, keinen anderen aussperrt. Wer nach einem Abbruch wartet, steht in der
+  Reihenfolge der Abbrüche in der Liste, und eine Lesung sieht nur bis zum ersten nach, der noch wartet. Warum: Ohne Halter zählten alle Absender einer solchen
+  Route als ein Konto, zusammen mit jedem anderen, der nicht angemeldet ist, und ein abgeschnittener Absender ließ sie
+  alle warten. Die Haustechnik braucht das für die Fotos zu Meldungen von außen.
 - Ausgangsbelege verbuchen sich von selbst ins Journal (#322). Rechnung, Schlussrechnung, Sammelrechnung,
   Abschlagsrechnung, Teilrechnung und Dauerrechnung buchen beim Festschreiben, in derselben Transaktion: Forderungen an
   Erlös und Umsatzsteuer je Satz, aus dem eingefrorenen Stand des Belegs. Bei Soll-Versteuerung steht die Buchung am Tag

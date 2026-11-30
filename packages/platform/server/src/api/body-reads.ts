@@ -20,11 +20,21 @@ import { identityProperty, type RequestWithIdentity } from './identity.js'
  * holding a place costs the bytes of a real file and not a byte every half
  * minute. An account whose body was cut off or broken off waits two minutes
  * before it reads again (as with the files of an import of the application).
+ *
+ * The holders that routes nobody signs in to name (`BodyHolder`) have limits
+ * of their own, in the same steps: a body of at most `namedAccountBytes`, as
+ * much for one holder, room for a second beside it in its tenant, and all of
+ * them together no more than `namedBytes`, as much as one account signed in:
+ * what everybody who was not signed in held together before a route could
+ * name a holder. So one holder that holds all it may keeps no other out.
  */
 export const bodyReadLimits: Readonly<{
   accountBytes: number
   tenantBytes: number
   instanceBytes: number
+  namedAccountBytes: number
+  namedTenantBytes: number
+  namedBytes: number
   quietMs: number
   wholeMs: number
   waitAfterCutMs: number
@@ -32,6 +42,9 @@ export const bodyReadLimits: Readonly<{
   accountBytes: 40_000_000,
   tenantBytes: 65_000_000,
   instanceBytes: 256_000_000,
+  namedAccountBytes: 10_000_000,
+  namedTenantBytes: 20_000_000,
+  namedBytes: 40_000_000,
   quietMs: 30_000,
   wholeMs: 240_000,
   waitAfterCutMs: 120_000,
@@ -56,6 +69,24 @@ function refused(message: string): HttpException {
     { statusCode: HttpStatus.TOO_MANY_REQUESTS, message },
     HttpStatus.TOO_MANY_REQUESTS,
   )
+}
+
+/**
+ * Whom a read counts against where a route nobody signs in to names it: an
+ * account and its tenant, so that its senders are not one account with
+ * everybody else who is not signed in, and a sender whose body was cut off does
+ * not make all of them wait. The route takes both from a set it checked before
+ * (a tenant that exists, the address a request came from), never as a request
+ * writes them. The account is one sender across tenants, as an account signed
+ * in is one person in each of its tenants: what it holds and its wait after a
+ * cut count wherever it sends. Their keys are kept apart from those of
+ * accounts signed in, so that no holder a route names is ever an account or a
+ * tenant; they read at most `namedAccountBytes` at a time, and all of them
+ * together hold no more than `namedBytes`.
+ */
+export interface BodyHolder {
+  readonly tenant: string
+  readonly account: string
 }
 
 /** Bytes held, by key. */
@@ -89,6 +120,8 @@ class BodyReads {
   limits = { ...bodyReadLimits }
 
   private held = 0
+  /** What the holders routes name hold, all of them together. */
+  private named = 0
   private readonly byTenant = new Held()
   private readonly byAccount = new Held()
   private readonly cutAt = new Map<string, number>()
@@ -96,36 +129,60 @@ class BodyReads {
   /**
    * The body of a request up to `most` bytes, as `bodyBytesOf` reads it, or
    * null when it is longer. It counts against what its account, its tenant and
-   * the instance may hold at once from the length it announces, or `most`
+   * the instance may hold at once (the account signed in, unless the route
+   * names a `holder`) from the length it announces, or `most`
    * where it announces none, and is refused with 429 before a byte is read
    * when that would be more, or while its account waits after a cut. It is
    * cut off when it stalls or takes too long, and whatever happens its bytes
    * count no longer once the read is over.
    *
+   * @throws Error when a route names a holder and lets it send more than `namedAccountBytes`
    * @throws HttpException 429 when too much is being read already, or the account waits
    * @throws HttpException 408 when the body came too slowly
    * @throws BadRequestException when its sender broke off
    */
-  async read(request: Request, most: number): Promise<Buffer | null> {
+  async read(request: Request, most: number, holder?: BodyHolder): Promise<Buffer | null> {
     // An application that still reads the body in front of the route holds
     // it already; there is nothing left to wait for.
     if (Buffer.isBuffer(request.body)) {
       return bodyBytesOf(request, most)
     }
 
+    // A route that lets a holder send more than one may hold is wrong, not busy.
+    if (holder !== undefined && most > this.limits.namedAccountBytes) {
+      throw new Error(
+        `A route reads at most ${String(this.limits.namedAccountBytes)} bytes for a holder it names`,
+      )
+    }
+
     const identity = (request as RequestWithIdentity)[identityProperty]
-    const tenant = identity?.tenantId ?? ''
-    const account = identity?.userId ?? ''
+    // A holder a route names and an account signed in live under keys with
+    // prefixes of their own, so that they never meet, whatever an id is like.
+    const tenant =
+      holder === undefined ? `signed:${identity?.tenantId ?? ''}` : `named:${holder.tenant}`
+    const account =
+      holder === undefined ? `signed:${identity?.userId ?? ''}` : `named:${holder.account}`
     const said = Number(request.header('content-length') ?? '')
     const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
     const charge = announced ? Math.min(Math.max(said, 0), most) : most
-    const now = Date.now()
+    const named = holder === undefined ? 0 : charge
+    const accountLimit =
+      holder === undefined ? this.limits.accountBytes : this.limits.namedAccountBytes
+    const tenantLimit =
+      holder === undefined ? this.limits.tenantBytes : this.limits.namedTenantBytes
+    // A clock that never goes back, so that the list stays in the order of the
+    // cuts when the time of the system is set back.
+    const now = performance.now()
 
-    // What waited long enough goes, so that the list holds only who waits.
+    // What waited long enough goes, so that the list holds only who waits. It
+    // is in the order of the cuts, and the first that still waits ends the
+    // look: a read does not walk all who wait.
     for (const [key, at] of this.cutAt) {
-      if (at + this.limits.waitAfterCutMs <= now) {
-        this.cutAt.delete(key)
+      if (at + this.limits.waitAfterCutMs > now) {
+        break
       }
+
+      this.cutAt.delete(key)
     }
 
     if (this.cutAt.has(account)) {
@@ -134,25 +191,31 @@ class BodyReads {
 
     if (
       this.held + charge > this.limits.instanceBytes ||
-      this.byTenant.of(tenant) + charge > this.limits.tenantBytes ||
-      this.byAccount.of(account) + charge > this.limits.accountBytes
+      this.named + named > this.limits.namedBytes ||
+      this.byTenant.of(tenant) + charge > tenantLimit ||
+      this.byAccount.of(account) + charge > accountLimit
     ) {
       throw refused(bodiesBusy)
     }
 
     this.held += charge
+    this.named += named
     this.byTenant.add(tenant, charge)
     this.byAccount.add(account, charge)
 
     try {
       return await this.timed(request, most, charge)
     } catch (error) {
-      // Cut off or broken off: the account waits before it holds a place again.
-      this.cutAt.set(account, Date.now())
+      // Cut off or broken off: the account waits before it holds a place
+      // again. Set anew at the end, so that the list stays in the order of the
+      // cuts when two reads of one account are cut off.
+      this.cutAt.delete(account)
+      this.cutAt.set(account, performance.now())
 
       throw error
     } finally {
       this.held -= charge
+      this.named -= named
       this.byTenant.add(tenant, -charge)
       this.byAccount.add(account, -charge)
     }
