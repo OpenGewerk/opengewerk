@@ -66,13 +66,25 @@ class FileNotReceived extends HttpException {}
  * Until #1153 the route promised ten minutes, which never held. Two files at
  * once on the instance, and five minutes of waiting for an account whose file
  * was cut off, so that sending slowly does not hold a place again and again.
+ *
+ * A place is one file, small or large. Past its first 30 seconds a file is in
+ * whole or comes at 10 kB/s at least, which every line does: a sender that
+ * announced a few bytes and sent one now and then held a place as long as one
+ * with a catalogue.
  */
 export const importReadLimits: Readonly<{
   quietMs: number
   wholeMs: number
   atOnce: number
   waitAfterCutMs: number
-}> = { quietMs: 30_000, wholeMs: 295_000, atOnce: 2, waitAfterCutMs: 300_000 }
+  leastBytesPerSecond: number
+}> = {
+  quietMs: 30_000,
+  wholeMs: 295_000,
+  atOnce: 2,
+  waitAfterCutMs: 300_000,
+  leastBytesPerSecond: 10_000,
+}
 
 @Controller('suppliers/:supplierId/imports')
 export class ArticleImportsController {
@@ -199,7 +211,7 @@ export class ArticleImportsController {
 
   /** The body, read within `readLimits`; one that stalls or takes too long is cut off. */
   private async bodyOf(request: Request): Promise<Buffer | null> {
-    const { quietMs, wholeMs } = this.readLimits
+    const { quietMs, wholeMs, leastBytesPerSecond } = this.readLimits
     const late = new Error('The file came in too slowly')
     const cut = () => request.destroy(late)
     const deadline = setTimeout(cut, wholeMs)
@@ -226,8 +238,10 @@ export class ArticleImportsController {
     const pace = setInterval(
       () => {
         const past = Date.now() - started - quietMs
+        const byLength = span > 0 ? (length * past) / span : 0
+        const needed = Math.min(length, Math.max(byLength, (leastBytesPerSecond * past) / 1000))
 
-        if (past > 0 && span > 0 && received < (length * past) / span) {
+        if (past > 0 && received < needed) {
           cut()
         }
       },

@@ -105,8 +105,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 - Reißt beim Hochladen einer Datei eines Imports die Verbindung ab, sagt der Bildschirm jetzt, dass die Datei auch zu
   langsam gekommen sein kann und ein neuer Versuch dann erst in ein paar Minuten geht (#1156). Bisher stand dort nur
-  „Keine Verbindung“. Warum: Schneidet die Route eine Datei ab, schließt sie die Verbindung, bevor ihr eigener Satz den
-  Browser erreicht, und wer gleich noch einmal hochlud, bekam fünf Minuten lang eine Ablehnung, ohne zu wissen, warum.
+  „Keine Verbindung“, und hinter einem Proxy, der für die geschlossene Verbindung 502 oder 504 antwortet, „Der Server hat
+  die Anfrage abgelehnt (502)“. Warum: Schneidet die Route eine Datei ab, schließt sie die Verbindung, bevor ihr eigener
+  Satz den Browser erreicht, und wer gleich noch einmal hochlud, bekam fünf Minuten lang eine Ablehnung, ohne zu wissen,
+  warum.
 - Die Route für die Dateien eines Imports aus DATANORM sagt einer Datei nur noch die Zeit zu, die sie wirklich hat (#1153):
   knapp fünf Minuten statt zehn. Node beendet jede Anfrage, deren Inhalt fünf Minuten nach ihrem ersten Byte nicht da
   ist, und die zehn Minuten galten deshalb nie; ein großer Katalog brach ab und zählte als „kam nicht vollständig an“, mit
@@ -224,7 +226,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Absender, der ab und zu ein Byte oder bei `chunked` nur Rahmenzeichen schickte, hielt so einen der zwei Plätze fast fünf
   Minuten, und andere Betriebe konnten keinen Katalog hochladen. Jetzt misst die Route die Stille an den Daten der Datei
   und verlangt nach den ersten 30 Sekunden das Tempo, mit dem die angekündigte Länge in der Zeit ankäme, wie `bodyReads`
-  im Fundament. Warum: Zwei Konten in zwei Betrieben hielten sonst den Import der ganzen Instanz fest.
+  im Fundament, und mindestens 10 kB/s, bis die Datei da ist: Ein Platz gilt für eine Datei, klein oder groß, und wer nur
+  ein paar Bytes ankündigte, hielt ihn sonst ebenso lange. Warum: Zwei Konten in zwei Betrieben hielten sonst den Import
+  der ganzen Instanz fest.
 - Große Inhalte an die Ablage (`/files/`), den Postausgang (`POST /sync`), die Tabellen des Fundaments und das Logo im
   Briefkopf werden nur noch in begrenzter Menge gleichzeitig gelesen. Bisher hielt der Prozess jeden solchen Inhalt ganz
   im Speicher, bevor er ihn prüfte, und die Budgets je Stunde zählten ihn erst danach; wer viele Uploads öffnete und das

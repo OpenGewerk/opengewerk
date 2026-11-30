@@ -303,10 +303,14 @@ export function NewImportScreen() {
         problem:
           error instanceof AnsweredForAnotherAccount
             ? error.message
-            : // Cut off for coming too slowly, the route ends the connection
-              // before its sentence can reach the browser (opengewerk#1156):
-              // a broken connection is the most it says.
-              saidWhy(error, uploadBroke),
+            : // A proxy that passes the file through may answer for the
+              // connection the route ended, with a gateway status.
+              error instanceof RequestRefused && (error.status === 502 || error.status === 504)
+              ? uploadBroke
+              : // Cut off for coming too slowly, the route ends the connection
+                // before its sentence can reach the browser (opengewerk#1156):
+                // a broken connection is the most it says.
+                saidWhy(error, uploadBroke),
       })
     }
   }

@@ -205,6 +205,9 @@ let whileSending: () => void = () => undefined
 /** Whether the connection breaks while a file is being sent, where a test says. */
 let sendingBreaks = false
 
+/** The status a proxy answers with instead, where a test says. */
+let proxyAnswers = 0
+
 /** The stand in for a browser sending a file: it records the request and says yes. */
 class FakeRequest {
   readonly upload: { onprogress: ((event: ProgressEvent) => void) | null } = { onprogress: null }
@@ -231,6 +234,14 @@ class FakeRequest {
       return
     }
 
+    if (proxyAnswers !== 0) {
+      this.status = proxyAnswers
+      this.responseText = '<html>Bad Gateway</html>'
+      setTimeout(() => this.onload?.(), 0)
+
+      return
+    }
+
     this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 2 } as ProgressEvent)
     this.status = 200
     this.responseText = '{}'
@@ -245,6 +256,7 @@ beforeEach(() => {
   page.turn = 0
   whileSending = () => undefined
   sendingBreaks = false
+  proxyAnswers = 0
   server = new TestServer()
   server.put('suppliers', {
     id: 's-1',
@@ -414,6 +426,21 @@ describe('the files of a delivery', () => {
     const person = userEvent.setup()
 
     sendingBreaks = true
+    await person.upload(
+      await screen.findByLabelText('Dateien der Lieferung', { selector: 'input' }),
+      [new File(['A;N;5700123;00;Mantelleitung'], 'DATANORM.001')],
+    )
+
+    expect(await screen.findByText(uploadBroke)).toBeTruthy()
+  })
+
+  it('say the same when a proxy answers for the broken connection with a gateway status', async () => {
+    signedInAs('office')
+    await mount('/lieferanten/s-1/import')
+
+    const person = userEvent.setup()
+
+    proxyAnswers = 502
     await person.upload(
       await screen.findByLabelText('Dateien der Lieferung', { selector: 'input' }),
       [new File(['A;N;5700123;00;Mantelleitung'], 'DATANORM.001')],

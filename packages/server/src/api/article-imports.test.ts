@@ -470,8 +470,16 @@ describe('a file of a delivery', () => {
   })
 
   it.each([
-    ['stalls', { quietMs: 300, wholeMs: 60_000, atOnce: 2, waitAfterCutMs: 0 }, 0],
-    ['trickles in too long', { quietMs: 60_000, wholeMs: 600, atOnce: 2, waitAfterCutMs: 0 }, 100],
+    [
+      'stalls',
+      { quietMs: 300, wholeMs: 60_000, atOnce: 2, waitAfterCutMs: 0, leastBytesPerSecond: 0 },
+      0,
+    ],
+    [
+      'trickles in too long',
+      { quietMs: 60_000, wholeMs: 600, atOnce: 2, waitAfterCutMs: 0, leastBytesPerSecond: 0 },
+      100,
+    ],
   ] as const)(
     'is cut off when it %s, and the next one is read again',
     async (_how, limits, every) => {
@@ -536,7 +544,13 @@ describe('a file of a delivery', () => {
     const bytes = new Uint8Array(100).fill(0x45)
     const sha256 = createHash('sha256').update(bytes).digest('hex')
 
-    controller.readLimits = { quietMs: 300, wholeMs: 3_000, atOnce: 2, waitAfterCutMs: 0 }
+    controller.readLimits = {
+      quietMs: 300,
+      wholeMs: 3_000,
+      atOnce: 2,
+      waitAfterCutMs: 0,
+      leastBytesPerSecond: 0,
+    }
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 
     try {
@@ -586,7 +600,13 @@ describe('a file of a delivery', () => {
       // Another account of the same business; `as` names everybody `test`.
       const owner = JSON.stringify({ userId: 'other', tenantId: north.id, roles: ['owner'] })
 
-      controller.readLimits = { quietMs: 300, wholeMs: 60_000, atOnce: 2, waitAfterCutMs: 60_000 }
+      controller.readLimits = {
+        quietMs: 300,
+        wholeMs: 60_000,
+        atOnce: 2,
+        waitAfterCutMs: 60_000,
+        leastBytesPerSecond: 0,
+      }
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 
       try {
@@ -835,6 +855,39 @@ describe('a file of a delivery', () => {
         // cuts it off.
         const drip = setInterval(() => {
           slow.write(Buffer.alloc(1, 0x46))
+        }, 100)
+
+        try {
+          expect(await toldToWait()).toBe(waiting)
+        } finally {
+          clearInterval(drip)
+          slow.destroy()
+        }
+      })
+    })
+
+    it('is cut off when it announced a few bytes and sends one now and then', async () => {
+      await within({ quietMs: 300, wholeMs: 60_000, leastBytesPerSecond: 1_000 }, async () => {
+        const { port } = app.getHttpServer().address() as AddressInfo
+        const slow = httpRequest({
+          host: '127.0.0.1',
+          port,
+          method: 'PUT',
+          path: `/suppliers/${hansa}/imports/files/${'a'.repeat(64)}`,
+          headers: {
+            'content-type': 'application/octet-stream',
+            'content-length': '11',
+            'x-test-identity': office,
+          },
+        })
+
+        slow.on('error', () => undefined)
+        slow.write(Buffer.alloc(1, 0x41))
+
+        // A byte every 100 ms keeps up with eleven bytes in a minute, never
+        // with the least rate: only that cuts it off.
+        const drip = setInterval(() => {
+          slow.write(Buffer.alloc(1, 0x41))
         }, 100)
 
         try {
