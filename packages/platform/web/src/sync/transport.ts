@@ -206,6 +206,51 @@ export function onOtherAccount(listener: () => void): () => void {
 /** The tenant this page works in, once the sync client for it has started. */
 let workingIn: string | null = null
 
+/**
+ * How often another account or another tenant took this page over. An answer
+ * to a request asked before the last time arrives for the one before.
+ */
+let accountChanges = 0
+
+/**
+ * Marks that another account or another tenant is signed in on this page from
+ * now on, where its cache of answers is emptied (`forgetOnAccountChange`). A
+ * request asked before is answered for the one before: `request` and
+ * `requestFile` turn that answer away. Handed on, a screen would put it into
+ * the emptied cache under a key that names no account, and a screen of the
+ * one now would read it there.
+ */
+export function accountChanged(): void {
+  accountChanges += 1
+}
+
+/** An answer that came after another account took the page over; no screen gets it. */
+export class AnsweredForAnotherAccount extends Error {
+  constructor() {
+    super('Inzwischen ist hier jemand anderes angemeldet. Die Antwort gehörte zur Anmeldung davor.')
+    this.name = 'AnsweredForAnotherAccount'
+  }
+}
+
+/** The answer, unless another account took the page over since the request was asked. */
+function stillAnswered<Answer>(askedAt: number, answer: Answer): Answer {
+  if (askedAt !== accountChanges) {
+    throw new AnsweredForAnotherAccount()
+  }
+
+  return answer
+}
+
+/**
+ * The refusal, unless another account took the page over since the request
+ * was asked: a refusal carries the sentence of the server, which may name a
+ * record of the one before. Whoever listens for another account signed in has
+ * heard it by then (`refusal`).
+ */
+function stillRefused(askedAt: number, refused: Error): Error {
+  return askedAt === accountChanges ? refused : new AnsweredForAnotherAccount()
+}
+
 /** The account this page works for, once it knows who is signed in (opengewerk#882). */
 let workingAs: string | null = null
 
@@ -275,6 +320,7 @@ export function isOtherAccount(error: unknown): boolean {
 }
 
 export async function request<Answer>(path: string, init?: RequestInit): Promise<Answer> {
+  const askedAt = accountChanges
   const response = await fetch(path, {
     // The session is a cookie. Without this it is simply not sent, and every
     // call comes back as "not signed in" while the browser holds the cookie.
@@ -296,17 +342,17 @@ export async function request<Answer>(path: string, init?: RequestInit): Promise
   })
 
   if (!response.ok) {
-    throw await refusal(response)
+    throw stillRefused(askedAt, await refusal(response))
   }
 
   if (response.status === 204) {
-    return undefined as Answer
+    return stillAnswered(askedAt, undefined as Answer)
   }
 
   // A route with nothing to say, a removal, answers 200 with no body at all.
   const body = await response.text()
 
-  return (body === '' ? undefined : JSON.parse(body)) as Answer
+  return stillAnswered(askedAt, (body === '' ? undefined : JSON.parse(body)) as Answer)
 }
 
 /** A file the server made for the page to save, and the name the server gave it. */
@@ -328,6 +374,7 @@ export async function requestFile(
   accept: string,
   method: 'GET' | 'POST' = 'GET',
 ): Promise<RequestedFile> {
+  const askedAt = accountChanges
   const response = await fetch(path, {
     method,
     credentials: 'include',
@@ -337,10 +384,12 @@ export async function requestFile(
   })
 
   if (!response.ok) {
-    throw await refusal(response)
+    throw stillRefused(askedAt, await refusal(response))
   }
 
-  return { content: await response.blob(), name: fileNameOf(response.headers) }
+  const content = await response.blob()
+
+  return stillAnswered(askedAt, { content, name: fileNameOf(response.headers) })
 }
 
 /** The name in `Content-Disposition`: the one in UTF-8 where there is one, else the plain one. */

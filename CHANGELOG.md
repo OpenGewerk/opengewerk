@@ -185,6 +185,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Eine Antwort, die erst ankommt, nachdem auf derselben Seite jemand anderes angemeldet ist, landet nicht mehr im
+  Zwischenspeicher. Bisher leerte die Seite beim Wechsel des Kontos oder Betriebs ihren Zwischenspeicher, eine Antwort auf
+  eine Änderung, die noch unterwegs war, schrieb sich danach aber hinein, und ein Bildschirm des neuen Kontos zeigte sie
+  bis zum nächsten Lesen. Das betraf ein geteiltes Gerät, auf dem in einem zweiten Tab ab- und mit einem anderen Konto
+  angemeldet wurde, während im ersten eine Änderung lief. Jetzt merkt sich `request` beim Absenden, wer angemeldet ist,
+  und verwirft eine Antwort, die erst nach dem Wechsel ankommt. Warum: Der Zwischenspeicher nennt in seinen Schlüsseln
+  weder Konto noch Betrieb; nur so gehört jede Antwort sicher zu dem, der gefragt hat.
 - better-auth und sein Passkey-Baustein stehen auf 1.7.29 statt 1.7.18, und `pnpm-workspace.yaml` hebt zod mit einem
   Override auf 4.6.7 (#1119, #1143). Warum: Für zod 4.6.5 gibt es die Sicherheitsmeldung GHSA-mrhx-c7xc-m3w5 (eine übergroße
   Sammlung konnte beim Prüfen den Speicher erschöpfen), und better-auth verlangt auch in 1.7.29 nur `^4.5.4`. Ob das
