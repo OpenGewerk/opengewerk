@@ -755,7 +755,9 @@ describe('a large body being read', () => {
       const stalled = held('mia', 900_000)
 
       try {
-        await stalled.answered
+        // Read and then cut off: the connection ends without an answer, it
+        // was no 429 at the door.
+        expect(await stalled.answered).toBe(0)
 
         // Mia waits; her colleague does not.
         expect(await until(429, small, 'mia')).toBe(429)
