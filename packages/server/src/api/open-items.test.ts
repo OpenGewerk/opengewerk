@@ -15,7 +15,7 @@ import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/te
 import { type HeldOpen, heldOpen, untilWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { openReceivables } from '../deadlines/sources.js'
-import { bookPendingPayments, receivedOf } from '../payments/payments.js'
+import { bookPendingPayments, lockedPayment, receivedOf } from '../payments/payments.js'
 import { bookPendingPaymentsEverywhere } from '../payments/pending.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
@@ -1943,6 +1943,66 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
       .set('x-test-identity', issuer)
       .send({ reversing: [payment.id] })
       .expect(403)
+  })
+})
+
+describe('cancelling a final invoice while its late payment is held', () => {
+  it('books on the payment without waiting for whoever pays back or sets off its credit', async () => {
+    const progress = await issued(north, 'progress_invoice')
+    const { payment } = await paid(north, {
+      amountCents: 60_000,
+      receivedOn: '2026-10-05',
+      shares: [{ documentId: progress.id, amountCents: 50_000 }],
+    })
+    const final = (
+      await http()
+        .post(`/documents/${progress.id}/successors`)
+        .set('x-test-identity', north.office)
+        .send({ kind: 'final_invoice' })
+        .expect(201)
+    ).body as DocumentRow
+
+    await http()
+      .patch(`/documents/${final.id}`)
+      .set('x-test-identity', north.office)
+      .send(period)
+      .expect(200)
+    await http()
+      .post(`/documents/${final.id}/lines`)
+      .set('x-test-identity', north.office)
+      .send({
+        designation: 'Messung',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+      })
+      .expect(201)
+    await http()
+      .post(`/documents/${final.id}/issue`)
+      .set('x-test-identity', north.office)
+      .send({ received: { [progress.number ?? '']: 50_000 } })
+      .expect(201)
+
+    // As paying back or setting off its credit holds the payment.
+    const refunding = hold(database, north.id, (tx) => lockedPayment(tx, payment.id))
+
+    await refunding.open
+
+    // The cancellation gives the tax of the late payment back with a booking
+    // that names the payment.
+    const cancelling = Promise.resolve(
+      http().post(`/documents/${final.id}/cancellation`).set('x-test-identity', north.office),
+    )
+    const answer = await Promise.race([
+      cancelling,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ])
+
+    expect(answer?.status).toBe(201)
+
+    refunding.release()
+    await refunding.done
+    await cancelling
   })
 })
 

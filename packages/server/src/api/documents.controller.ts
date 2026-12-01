@@ -1489,7 +1489,7 @@ async function lockAlong(
     .from(payments)
     .where(inArray(payments.id, ids as never[]))
     .orderBy(asc(payments.id))
-    .for('update', { noWait: true })
+    .for('no key update', { noWait: true })
     .catch(busy)
 }
 

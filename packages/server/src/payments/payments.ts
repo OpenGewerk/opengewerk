@@ -984,15 +984,19 @@ async function lockInvoicesOf(tx: TenantTransaction, paymentId: string): Promise
  * as credit. A reversed one too: a request sent again after a lost answer
  * finds what it wrote before the reversal; the caller refuses anything new.
  */
-async function lockedPayment(
+export async function lockedPayment(
   tx: TenantTransaction,
   paymentId: string,
 ): Promise<{ readonly payment: PaymentRow; readonly creditCents: number }> {
+  // Without the key: what changes on a payment is its reversal and the state
+  // of its booking, never its key, and a booking that names the payment,
+  // written by issuing or cancelling a final invoice after its first write,
+  // checks the key without waiting for this lock (#327).
   const [payment] = await tx
     .select()
     .from(payments)
     .where(eq(payments.id, paymentId as never))
-    .for('update')
+    .for('no key update')
 
   if (!payment) {
     throw new PaymentRefused('Diese Zahlung gibt es nicht.')
@@ -1241,11 +1245,12 @@ export async function reversePayment(
   // them. Checked without the invoice locked, a final invoice issued at the
   // same moment could take off a payment reversed under it.
   const locked = await lockInvoicesOf(tx, paymentId)
+  // Without the key, as `lockedPayment` locks it.
   const [found] = await tx
     .select()
     .from(payments)
     .where(eq(payments.id, paymentId as never))
-    .for('update')
+    .for('no key update')
 
   if (!found) {
     throw new PaymentRefused('Diese Zahlung gibt es nicht.')
@@ -1889,7 +1894,7 @@ export async function bookPendingPayments(
     .from(payments)
     .where(eq(payments.journal, 'pending'))
     .orderBy(asc(payments.receivedOn), asc(payments.createdAt))
-    .for('update')
+    .for('no key update')
 
   if (pending.length === 0) {
     return 0
