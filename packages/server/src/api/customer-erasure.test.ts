@@ -176,6 +176,11 @@ async function vossberg(): Promise<Fixture> {
                'ingrid@${family.toLowerCase()}.example', 'Ingrid ${family}', 'Ihre Prüfung', 'Hallo Frau ${family}', '${customer}'),
               ('${north}', 'customer_reminder', 'customer_reminder:e_check:${customer}:before:2018-01-01', 'Elektro Nord',
                'ingrid@${family.toLowerCase()}.example', 'Ingrid ${family}', 'Ihre Prüfung', 'Hallo Frau ${family}', null);
+     -- The mail of a task due hangs on the task alone (GHSA-vjv2-xvpr-pp34).
+     insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)
+       select '${north}', 'task_due', 'task_due:' || id || ':2019-04-02', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+              'Fällig: ${family} anrufen', 'Kunde: Ingrid ${family}', id
+         from tasks where title = '${family} anrufen';
      commit;`,
   )
   // Closed in 2019; the trigger that stamps the day a job closes knows only today.
@@ -1043,7 +1048,7 @@ describe('deleting a customer (#845)', () => {
     expect(
       (await admin.query('select recipient_address, subject, status from mail_outbox')).rows,
     ).toEqual(
-      Array.from({ length: 3 }, () => ({ recipient_address: '', subject: '', status: 'failed' })),
+      Array.from({ length: 4 }, () => ({ recipient_address: '', subject: '', status: 'failed' })),
     )
 
     // The request is done, and the chain of the log checks out.
@@ -1470,6 +1475,35 @@ describe('a request for deletion answered by erasing the customer (#845)', () =>
     await erase(customer).expect(201)
 
     expect(await taskStateOf(view.request.id)).toBe('done')
+  })
+
+  it('empties a mail its task got while it still hung on the customer (GHSA-vjv2-xvpr-pp34)', async () => {
+    const { family, customer } = await vossberg()
+    const view = (
+      await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
+    ).body as RequestView
+
+    await runDeadlinesOf({ database }, north, new Date())
+    // Written by a release before the task came off the customer, it names him.
+    await admin.query(
+      `insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)
+       select '${north}', 'task_due', 'task_due:' || d.task_id, 'Elektro Nord', 'lena@nord.example', 'Lena',
+              'Fällig: Löschanfrage beantworten', 'Kunde: Ingrid ${family}', d.task_id
+         from deadlines d where d.kind = 'privacy.erasure_request' and d.source_id = $1`,
+      [view.request.id],
+    )
+
+    await erase(customer).expect(201)
+
+    expect(
+      (
+        await admin.query(
+          `select o.subject, o.body, o.status from mail_outbox o join deadlines d on d.task_id = o.task_id
+            where d.source_id = $1`,
+          [view.request.id],
+        )
+      ).rows,
+    ).toEqual([{ subject: '', body: '', status: 'failed' }])
   })
 })
 

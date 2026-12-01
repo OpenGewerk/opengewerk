@@ -15,6 +15,7 @@ import { deadlines, jobs, mailOutbox, tasks } from '../database/schema/index.js'
 import {
   applicationDatabaseUrl,
   connect,
+  outboxInsertWaits,
   resetToMigrated,
   shipRoles,
 } from '../database/test-database.js'
@@ -559,6 +560,61 @@ describe('the actions', () => {
     ).toEqual([])
     // The task it made is there; only the message stays away.
     expect(await tasksOf()).toHaveLength(1)
+  })
+
+  it('write no message about a deadline a deletion empties while it is written (GHSA-vjv2-xvpr-pp34)', async () => {
+    const registry = deadlineRegistry([everything])
+    const job = engine({
+      registry,
+      statusHandlers: { 'probe.everything': () => Promise.resolve() },
+    })
+    const now = new Date(dueDay.getTime() + 60_000)
+
+    await aMailServer(admin, north, { from: 'rechnung@nord.example.de' })
+    await aQuote()
+    await runDeadlinesOf(job, north, dueDay)
+
+    const [raised] = await dueDeadlines(database, north, now, registry, 'mail')
+    const deleting = await admin.connect()
+
+    expect(raised).toBeDefined()
+
+    try {
+      // A deletion of the site under way: it empties what the deadline names
+      // and holds the counter of the business until it ends.
+      await deleting.query('begin')
+      await deleting.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'britta', true),
+                set_config('app.reason', 'Gelöscht', true)`,
+        [north],
+      )
+      await deleting.query(`update deadlines set source_label = 'Gelöscht' where id = $1`, [
+        raised!.deadlineId,
+      ])
+
+      const writing = deadlineDue(database, north, raised!, {
+        origin: 'https://opengewerk.example.de',
+        deadlineKinds: registry,
+      })
+
+      // It read the deadline before the deletion ended, and waits to write.
+      await outboxInsertWaits(admin)
+
+      await deleting.query('commit')
+
+      expect(await writing).toEqual([])
+    } finally {
+      // Ends the transaction also when a check above failed; after the commit
+      // it only warns.
+      await deleting.query('rollback')
+      deleting.release()
+    }
+
+    expect(
+      await database.forTenant({ tenantId: north }, (tx) =>
+        tx.select().from(mailOutbox).where(eq(mailOutbox.kind, 'deadline_due')),
+      ),
+    ).toEqual([])
   })
 
   it('roll back together when one of them fails, and try again the next time', async () => {

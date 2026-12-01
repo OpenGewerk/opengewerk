@@ -305,6 +305,13 @@ export async function emptyCustomer(
   const requestsOf = sql`(select id from early_start_requests where job_id in ${jobsOf})`
   const deadlinesOf = sql`(select id from deadlines
     where customer_id = ${k} or job_id in ${jobsOf} or document_id in ${documentsOf})`
+  const tasksOf = sql`(select id from tasks
+    where customer_id = ${k} or job_id in ${jobsOf} or site_id in ${sitesOf})`
+  // The task of a request for deletion hangs on no customer since
+  // GHSA-pp52-55hm-2pv7; a mail written for it before that names him.
+  const requestTasksOf = sql`(select d.task_id from deadlines d
+    join erasure_requests r on r.tenant_id = d.tenant_id and r.id = d.source_id
+    where d.kind = 'privacy.erasure_request' and r.customer_id = ${k} and d.task_id is not null)`
   const touched: Touched[] = []
   const take = async (table: string, query: ReturnType<typeof sql>) => {
     touched.push({ table, ids: await ids(tx, query) })
@@ -321,6 +328,9 @@ export async function emptyCustomer(
      where document_id in ${documentsOf} or job_id in ${jobsOf} or appointment_id in ${appointmentsOf}
         or early_start_request_id in ${requestsOf} or deadline_id in ${deadlinesOf}
         or customer_id = ${k}
+        -- The mail of a task due names the customer, its site or its job, and
+        -- hangs on the task alone (GHSA-vjv2-xvpr-pp34).
+        or task_id in ${tasksOf} or task_id in ${requestTasksOf}
         -- A reminder written before its customer was kept with it names the
         -- customer in its cause and nothing else (opengewerk#896).
         or (kind = 'customer_reminder' and cause like 'customer_reminder:%:' || ${k} || ':%')
@@ -435,7 +445,7 @@ export async function emptyCustomer(
   await take(
     'tasks',
     sql`update tasks set title = 'Gelöscht', notes = null, deleted_at = coalesce(deleted_at, now())
-     where customer_id = ${k} or job_id in ${jobsOf} or site_id in ${sitesOf} returning id`,
+     where id in ${tasksOf} returning id`,
   )
   await take(
     'deadlines',

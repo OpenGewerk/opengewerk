@@ -196,10 +196,28 @@ export async function emptySite(tx: TenantTransaction, siteId: string): Promise<
   const contractsOf = sql`(select id from maintenance_contracts
     where site_id = ${k} or installation_ids && coalesce((select array_agg(id) from installations
       where site_id = ${k}), '{}'::uuid[]))`
+  const tasksOf = sql`(select id from tasks where site_id = ${k} or job_id in ${jobsOf})`
+  const deadlinesOf = sql`(select id from deadlines
+    where site_id = ${k} or installation_id in ${installationsOf} or job_id in ${jobsOf}
+       or source_id in ${appliancesOf} or source_id in ${defectsOf} or source_id in ${contractsOf})`
   const touched: SiteTouched[] = []
   const take = async (table: string, query: ReturnType<typeof sql>) => {
     touched.push({ table, ids: await ids(tx, query) })
   }
+
+  // The outbox belongs to the foundation: a mail about a task or a deadline
+  // at the site names it, and is emptied; one still waiting is given up. The
+  // site outlives its customer, so both can come after he was deleted
+  // (GHSA-vjv2-xvpr-pp34). The mails of its jobs went with the customer.
+  await take(
+    'mail_outbox',
+    sql`update mail_outbox
+       set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
+           status = case when status = 'pending' then 'failed' else status end,
+           last_error = case when status = 'pending' then 'Objekt gelöscht' else last_error end
+     where task_id in ${tasksOf} or deadline_id in ${deadlinesOf}
+    returning id`,
+  )
 
   // What stays on the server goes: who saw an access, to which device it went,
   // the handovers of a PV documentation, and the sealed values.
@@ -341,14 +359,11 @@ export async function emptySite(tx: TenantTransaction, siteId: string): Promise<
   await take(
     'tasks',
     sql`update tasks set title = 'Gelöscht', notes = null, deleted_at = coalesce(deleted_at, now())
-     where site_id = ${k} or job_id in ${jobsOf} returning id`,
+     where id in ${tasksOf} returning id`,
   )
   await take(
     'deadlines',
-    sql`update deadlines set source_label = 'Gelöscht'
-     where site_id = ${k} or installation_id in ${installationsOf} or job_id in ${jobsOf}
-        or source_id in ${appliancesOf} or source_id in ${defectsOf} or source_id in ${contractsOf}
-    returning id`,
+    sql`update deadlines set source_label = 'Gelöscht' where id in ${deadlinesOf} returning id`,
   )
   await take(
     'site_tags',

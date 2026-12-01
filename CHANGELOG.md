@@ -88,6 +88,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Löschkonzept fällig sind, sieht, löscht und stellt auf automatisch ebenso nur er, und nur er
   beantwortet eine Anfrage mit dem Sperren des Kunden. Warum: Ein Monteur mit einem Auftrag beim Kunden sah in seiner App, dass der
   Kunde um die Löschung seiner Daten gebeten hat, und jeder, der Kunden lesen darf, sah es in der Kundenakte.
+- Wird ein Kunde oder ein Objekt gelöscht, bleibt im Postausgang keine Mail mehr stehen, die ihn nennt
+  (GHSA-vjv2-xvpr-pp34). Die Mail zu einer fälligen Aufgabe nennt den Kunden, sein Objekt oder seinen Auftrag, hängt aber
+  nur an der Aufgabe; die Mail zu einer Frist an einem Objekt nennt das Objekt. Beide blieben bisher stehen. Jetzt leert
+  das Löschen sie und gibt eine Mail auf, die noch auf ihren Versand wartet. Das gilt auch für die Mail zur Aufgabe einer
+  Löschanfrage, die geschrieben wurde, als die Aufgabe noch am Kunden hing. Schreibt der Mail-Lauf gerade, während
+  gelöscht wird, liest er die Aufgabe oder Frist danach noch einmal und schreibt nichts, wenn das Löschen sie geleert hat.
+  Für Löschungen von vorher holt das Update das nach (Migration 0170): Es leert die Mails zu dem, was die Löschung
+  geleert hat, und schwärzt deren Werte im Änderungsprotokoll, im Namen der Person, die gelöscht hat. Warum: Name und Aufgabe eines gelöschten Kunden standen weiter in einer Mail, die der Betrieb nicht mehr
+  braucht.
+- Einschränkung: Führt die Person, die gelöscht hat, den Betrieb nicht mehr, holt das Update ihre Löschung nicht nach,
+  denn schwärzen darf nur, wer führt (#1171).
 
 ## [0.10.0] - 2026-11-30
 

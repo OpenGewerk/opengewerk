@@ -1,0 +1,6 @@
+-- Nothing to take back.
+--
+-- 0170 empties the mails of deletions done before it and blacks out their
+-- values in the log. Neither comes back, as with the deletion itself; the
+-- version before it gets along with an empty mail as it does after a
+-- deletion.
