@@ -24,6 +24,22 @@ export function reasonOf(error: unknown, offline: string): string {
   return error instanceof RequestRefused ? error.message : offline
 }
 
+/** The payments a refused cancellation names as going back with it, if it names any. */
+function paymentsGoingBack(error: unknown): readonly string[] | undefined {
+  if (!(error instanceof RequestRefused) || error.status !== 409) {
+    return undefined
+  }
+
+  const named =
+    typeof error.body === 'object' && error.body !== null && 'reversing' in error.body
+      ? error.body.reversing
+      : undefined
+
+  return Array.isArray(named) && named.length > 0 && named.every((id) => typeof id === 'string')
+    ? (named as string[])
+    : undefined
+}
+
 /**
  * The second step of issuing, the board "Festschreiben einer Schlussrechnung".
  * Two steps because the first cannot be undone: the number is handed out, and
@@ -271,17 +287,21 @@ export function CancelPanel({
   const navigate = useNavigate()
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
+  // The payments the server named that go back with this final invoice: the
+  // next press confirms exactly these (#327).
+  const [reversing, setReversing] = useState<readonly string[] | undefined>(undefined)
 
   async function cancel() {
     setWorking(true)
     setTrouble(null)
 
     try {
-      const created = await cancelDocument(documentId)
+      const created = await cancelDocument(documentId, reversing)
 
       await client.synchronise()
       await navigate({ to: `/belege/${String(created['id'])}` })
     } catch (error) {
+      setReversing(paymentsGoingBack(error))
       setTrouble(
         reasonOf(
           error,

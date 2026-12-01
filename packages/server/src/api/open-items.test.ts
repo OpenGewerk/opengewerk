@@ -1558,6 +1558,113 @@ describe('the payments from before, at the start of the server', () => {
   })
 })
 
+describe('cancelling a final invoice whose payment paid the progress invoice it takes off', () => {
+  /** A payment on a progress invoice, its credit set off against the final invoice that takes it off. */
+  async function entangled() {
+    const of = await business('Elektro Kreuz GmbH')
+    const progress = await issued(of, 'progress_invoice')
+    const { payment } = await paid(of, {
+      amountCents: gross + 5_000,
+      shares: [{ documentId: progress.id, amountCents: gross }],
+    })
+    const final = (
+      await http()
+        .post(`/documents/${progress.id}/successors`)
+        .set('x-test-identity', of.office)
+        .send({ kind: 'final_invoice' })
+        .expect(201)
+    ).body as DocumentRow
+
+    await http()
+      .patch(`/documents/${final.id}`)
+      .set('x-test-identity', of.office)
+      .send(period)
+      .expect(200)
+    await http()
+      .post(`/documents/${final.id}/lines`)
+      .set('x-test-identity', of.office)
+      .send({
+        designation: 'Messung',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+      })
+      .expect(201)
+    await http()
+      .post(`/documents/${final.id}/issue`)
+      .set('x-test-identity', of.office)
+      .send({ received: { [progress.number ?? '']: gross } })
+      .expect(201)
+    await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: final.id, amountCents: 5_000, on: today })
+      .expect(201)
+
+    return { of, progress, final, payment }
+  }
+
+  it('takes the payment along once it is confirmed by name, and only then', async () => {
+    const { of, progress, final, payment } = await entangled()
+
+    // Neither goes back by itself: the final invoice takes off what the
+    // payment paid, and the payment is on the final invoice.
+    await http()
+      .post(`/payments/${payment.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(422)
+
+    const asked = await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({})
+      .expect(409)
+
+    expect((asked.body as { reversing: string[] }).reversing).toEqual([payment.id])
+    expect((asked.body as { message: string }).message).toContain('nur zusammen mit ihr stornieren')
+
+    // A list that names another payment confirms nothing.
+    await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({ reversing: [newId<'payment'>()] })
+      .expect(409)
+
+    await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({ reversing: [payment.id] })
+      .expect(201)
+
+    const { rows } = await admin.query<{ reversed: boolean }>(
+      'select reversed_at is not null as reversed from payments where id = $1',
+      [payment.id],
+    )
+
+    expect(rows).toEqual([{ reversed: true }])
+    // The progress invoice asks again for what the payment had paid on it.
+    expect(
+      (await openItemsOf(of)).invoices.find((item) => item.documentId === progress.id)?.openCents,
+    ).toBe(gross)
+  })
+
+  it('takes nothing along for whoever may cancel invoices but not write payments', async () => {
+    const { of, final, payment } = await entangled()
+    const issuer = JSON.stringify({
+      userId: 'ines',
+      tenantId: of.id,
+      roles: ['office'],
+      rights: ['document.read', 'document.write', 'document.issue'],
+    })
+
+    await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', issuer)
+      .send({ reversing: [payment.id] })
+      .expect(403)
+  })
+})
+
 describe('a final invoice under accrual accounting', () => {
   it('books with the work the tax of a progress payment that came after it, and reverses that payment’s booking', async () => {
     const progress = await issued(north, 'progress_invoice')

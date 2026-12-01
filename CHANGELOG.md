@@ -64,7 +64,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Einschränkung: Ein Kunde, der schon vor dem Update nach einer Löschanfrage gesperrt wurde, kann aus einer solchen
   Zahlung ein Guthaben bekommen, das keine Liste zeigt und ihn vor dem Löschen hält (#1169).
 - Einschränkung: Eine Rechnung, auf die etwas gezahlt ist, wird weiter erst storniert, wenn ihre Zahlungen storniert
-  sind. Was das Storno einer bezahlten Rechnung bis zur Rückzahlung an der Umsatzsteuer ändert (§ 17 UStG), kommt mit
+  sind. Nur eine Schlussrechnung nimmt eine Zahlung, die auch eine von ihr abgezogene Abschlagsrechnung bezahlt hat,
+  beim Storno mit, wenn das Büro das bestätigt: Diese Zahlung lässt sich erst nach der Schlussrechnung stornieren, und
+  ohne das Mitnehmen ginge keine der beiden mehr zurück. Was das Storno einer bezahlten Rechnung bis zur Rückzahlung an der Umsatzsteuer ändert (§ 17 UStG), kommt mit
   der Rechnungskorrektur (#330).
 
 ### Behoben

@@ -118,11 +118,13 @@ export function makeCollectiveInvoice(jobId: string): Promise<RecordState> {
 /**
  * Cancels an issued invoice. The answer is the cancellation invoice, already
  * issued with its number; the invoice itself is `cancelled` from then on, and
- * the next exchange brings both down.
+ * the next exchange brings both down. `reversing` confirms the payments the
+ * server named that go back with a final invoice (#327).
  */
-export function cancelDocument(id: string): Promise<RecordState> {
+export function cancelDocument(id: string, reversing?: readonly string[]): Promise<RecordState> {
   return request<RecordState>(`/documents/${encodeURIComponent(id)}/cancellation`, {
     method: 'POST',
+    ...(reversing === undefined ? {} : { body: JSON.stringify({ reversing }) }),
   })
 }
 
