@@ -53,6 +53,8 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
   customers: [
     { table: 'contacts', column: 'customer_id' },
     { table: 'customer_tags', column: 'customer_id' },
+    // The money it paid (#327), wherever it went.
+    { table: 'payments', column: 'customer_id' },
   ],
   // A supplier with its people, its own markup (#463) and its metal prices (#462).
   suppliers: [
@@ -120,7 +122,8 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
     { table: 'document_signatures', column: 'document_id' },
     { table: 'document_instruction_choices', column: 'document_id' },
     { table: 'document_sources', column: 'document_id' },
-    { table: 'payments', column: 'document_id' },
+    // What of a payment went to the invoice (#327).
+    { table: 'payment_allocations', column: 'document_id' },
   ],
 }
 
@@ -280,6 +283,7 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   // A time of the on-call plan by when it begins (#293).
   on_call_shifts: ['starts_at'],
   payments: ['received_on'],
+  payment_allocations: ['allocated_on'],
   document_files: ['purpose'],
   document_instruction_choices: ['variant'],
   // Rows with nothing of their own to be called by are named after what they belong to.

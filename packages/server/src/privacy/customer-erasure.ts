@@ -188,6 +188,19 @@ export async function customerStandings(
     (row) => row.namedDueOn as IsoDate,
   )
 
+  // A payment that left a credit the business still owes (#327).
+  const { rows: credits } = await tx.execute<{ customer_id: string }>(sql`
+    select p.customer_id
+      from payments p
+     where p.customer_id = any(${keyList}) and p.reversed_at is null
+       and p.amount_cents > coalesce(
+         (select sum(a.amount_cents) from payment_allocations a where a.payment_id = p.id), 0)`)
+  const creditsOf = grouped(
+    credits,
+    (row) => row.customer_id,
+    () => 1,
+  )
+
   const { rows: contacts } = await tx.execute<{ id: string; last_contact_on: string }>(sql`
     select c.id, greatest(
       (c.created_at at time zone 'Europe/Berlin')::date,
@@ -199,7 +212,11 @@ export async function customerStandings(
       (select max((a.ends_at at time zone 'Europe/Berlin')::date)
          from appointments a join jobs j on j.id = a.job_id
         where j.customer_id = c.id and a.deleted_at is null and a.ends_at <= now()),
-      (select max(p.last_contact_on) from prospects p where p.customer_id = c.id)
+      (select max(p.last_contact_on) from prospects p where p.customer_id = c.id),
+      (select max(p.received_on) from payments p
+        where p.customer_id = c.id and p.reversed_at is null),
+      (select max(a.allocated_on) from payment_allocations a join payments p on p.id = a.payment_id
+        where p.customer_id = c.id and p.reversed_at is null and a.kind = 'refund')
     )::text as last_contact_on
       from customers c
      where c.id = any(${keyList})`)
@@ -232,6 +249,7 @@ export async function customerStandings(
               warrantiesEndOn: warrantiesOf.get(person.id) ?? [],
               openJobs: openOf.get(person.id)?.length ?? 0,
               runningContracts: runningOf.get(person.id)?.length ?? 0,
+              openCredits: creditsOf.get(person.id)?.length ?? 0,
             },
             today,
             shippedRules,
@@ -310,7 +328,15 @@ export async function emptyCustomer(
   )
 
   // What stays on the server goes.
-  await take('payments', sql`delete from payments where document_id in ${documentsOf} returning id`)
+  // A payment that booked into the journal stays with its bookings, which are
+  // never removed and name no customer (#327); the others go.
+  const unbookedPaymentsOf = sql`(select p.id from payments p where p.customer_id = ${k}
+    and not exists (select 1 from journal_entries j where j.payment_id = p.id))`
+  await take(
+    'payment_allocations',
+    sql`delete from payment_allocations where payment_id in ${unbookedPaymentsOf} returning id`,
+  )
+  await take('payments', sql`delete from payments where id in ${unbookedPaymentsOf} returning id`)
   await take(
     'offer_declines',
     sql`delete from offer_declines where document_id in ${documentsOf} returning id`,

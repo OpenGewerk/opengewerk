@@ -14,9 +14,11 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { restrictedOut } from '../database/device-scope.js'
+import { untilWaiting } from '../database/test-locks.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { documentToCustomer } from '../notifications/notify.js'
+import { recordPayment } from '../payments/payments.js'
 import { ApiModule } from './api.module.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
 import { testIdentities as identities } from './test-identity.js'
@@ -105,6 +107,7 @@ async function vossberg(): Promise<Fixture> {
   const access = newId<'site-access'>()
   const request = newId<'early-start-request'>()
   const pdf = newId<'file'>()
+  const payment = newId<'payment'>()
 
   await admin.query(
     `begin;
@@ -153,8 +156,10 @@ async function vossberg(): Promise<Fixture> {
               (default, '${north}', '${hex('b')}', 10, 'image/jpeg');
      insert into document_files (tenant_id, document_id, purpose, file_id)
        values ('${north}', '${invoice}', 'pdf', '${pdf}');
-     insert into payments (tenant_id, document_id, amount_cents, received_on)
-       values ('${north}', '${invoice}', 2856, '2017-06-20');
+     insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+       values ('${payment}', '${north}', '${customer}', 2856, '2017-06-20', 'outside');
+     insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+       values ('${north}', '${payment}', 'invoice', '${invoice}', 2856, '2017-06-20');
      insert into attachments (id, tenant_id, customer_id, title)
        values ('${attachment}', '${north}', '${customer}', 'Foto bei ${family}');
      insert into attachment_versions (tenant_id, attachment_id, sha256, file_name, media_type, size_bytes)
@@ -290,7 +295,7 @@ beforeEach(async () => {
     `begin; set local session_replication_role = replica;
      delete from audit_redactions; delete from erasures; delete from erasure_requests;
      delete from erasure_automations; delete from mail_outbox; delete from deadlines; delete from tasks;
-     delete from payments; delete from document_files; delete from document_snapshots;
+     delete from payment_allocations; delete from payments; delete from document_files; delete from document_snapshots;
      delete from document_signatures; delete from document_lines; delete from documents;
      delete from attachment_versions; delete from attachments; delete from files;
      delete from early_start_requests; delete from job_notes; delete from appointments; delete from jobs;
@@ -659,6 +664,58 @@ describe('what is due (#845)', () => {
     expect(view.dueOn).toBe('2031-01-01')
   })
 
+  it('is no customer with a credit still owed, and a payment and its refund count as contact (#327)', async () => {
+    const { customer } = await vossberg()
+    const payment = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+       values ($1, $2, $3, 5000, '2021-03-01', 'outside')`,
+      [payment, north, customer],
+    )
+    await runDeadlinesOf({ database }, north, new Date())
+
+    expect(
+      (
+        await admin.query(
+          "select 1 from deadlines where kind = 'privacy.customer_erasure' and status = 'open' and source_id = $1",
+          [customer],
+        )
+      ).rowCount,
+    ).toBe(0)
+
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+       values ($1, $2, 'refund', 5000, '2021-04-01')`,
+      [north, payment],
+    )
+    await runDeadlinesOf({ database }, north, new Date())
+
+    const { rows } = await admin.query<{ source_label: string; due_on: string }>(
+      "select source_label, due_on::text from deadlines where kind = 'privacy.customer_erasure' and source_id = $1",
+      [customer],
+    )
+
+    expect(rows).toEqual([
+      { source_label: 'Privatkunde, letzter Kontakt 01.04.2021', due_on: '2024-04-01' },
+    ])
+
+    // A payment reversed as a mistake was no contact.
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at)
+       values ($1, $2, $3, 1000, '2021-06-01', 'outside', '2021-06-01', now())`,
+      [newId<'payment'>(), north, customer],
+    )
+    await runDeadlinesOf({ database }, north, new Date())
+
+    const { rows: still } = await admin.query<{ source_label: string }>(
+      "select source_label from deadlines where kind = 'privacy.customer_erasure' and source_id = $1",
+      [customer],
+    )
+
+    expect(still).toEqual([{ source_label: 'Privatkunde, letzter Kontakt 01.04.2021' }])
+  })
+
   it('moves with the months the business sets', async () => {
     const { customer } = await vossberg()
 
@@ -743,6 +800,7 @@ describe('deleting a customer (#845)', () => {
       'communications',
       'document_snapshots',
       'document_files',
+      'payment_allocations',
       'payments',
       'attachment_versions',
       'files',
@@ -995,5 +1053,173 @@ describe('deleting a customer (#845)', () => {
     expect(
       (await admin.query('select name from customers where id = $1', [customer])).rows,
     ).toEqual([{ name: `Ingrid ${family}` }])
+  })
+})
+
+describe('restricting a customer while a credit comes in (#327)', () => {
+  async function restrictable(): Promise<{ customer: string; request: string }> {
+    const { customer } = await vossberg()
+
+    // A document to keep, so that the answer is to restrict.
+    await admin.query(
+      `insert into documents (tenant_id, customer_id, kind, status, number, document_date)
+       values ($1, $2, 'final_invoice', 'issued', $3, $4)`,
+      [north, customer, `RE-2026-${newId<'document'>().slice(-6)}`, today],
+    )
+
+    const view = (await record(customer).expect(201)).body as RequestView
+
+    expect(view.answer).toBe('restrict')
+
+    return { customer, request: view.request.id }
+  }
+
+  it('waits for a payment that writes a credit, and then counts the credit', async () => {
+    const { customer, request } = await restrictable()
+    let release = (): void => undefined
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let opened = (): void => undefined
+    const open = new Promise<void>((resolve) => {
+      opened = resolve
+    })
+    // A payment for the customer, all of it credit, held open once written.
+    const paying = database.forTenant({ tenantId: north, userId: 'bruno' }, async (tx) => {
+      await recordPayment(
+        tx,
+        north,
+        { customerId: customer, amountCents: 1_000, receivedOn: today, shares: [] },
+        today,
+      )
+      opened()
+      await released
+    })
+
+    try {
+      await Promise.race([open, paying])
+
+      const restricting = Promise.resolve(
+        http().post(`/privacy/requests/${request}/restriction`).set('x-test-identity', owner),
+      )
+      let finished = false
+
+      void restricting.then(() => {
+        finished = true
+      })
+      await untilWaiting(admin, restricting)
+
+      // Still waiting while the payment holds the customer.
+      expect(finished).toBe(false)
+
+      release()
+      await paying
+
+      const answer = await restricting
+
+      expect(answer.status).toBe(409)
+      expect(refusal(answer)).toContain('Guthaben')
+    } finally {
+      release()
+      await paying.catch(() => undefined)
+    }
+  })
+
+  it('makes a payment wait, which then finds the customer restricted', async () => {
+    const { customer, request } = await restrictable()
+    const count = async () =>
+      (
+        await admin.query<{ payments: number }>(
+          'select count(*)::int as payments from payments where customer_id = $1',
+          [customer],
+        )
+      ).rows[0]?.payments
+    const before = await count()
+    const restricting = await admin.connect()
+
+    try {
+      // What the restriction does first: lock the customer, then answer.
+      await restricting.query('begin')
+      await restricting.query("select set_config('app.user_id', 'lena', true)")
+      await restricting.query('select 1 from customers where id = $1 for update', [customer])
+      await restricting.query(
+        "update erasure_requests set status = 'restricted', restricted_at = now() where id = $1",
+        [request],
+      )
+
+      const paying = Promise.resolve(
+        http()
+          .post('/payments')
+          .set('x-test-identity', office)
+          .send({ customerId: customer, amountCents: 1_000, receivedOn: today, shares: [] }),
+      )
+      let finished = false
+
+      void paying.then(() => {
+        finished = true
+      })
+      await untilWaiting(admin, paying)
+
+      expect(finished).toBe(false)
+
+      await restricting.query('commit')
+
+      const answer = await paying
+
+      expect(answer.status).toBe(422)
+      expect(await count()).toBe(before)
+    } finally {
+      await restricting.query('rollback').catch(() => undefined)
+      restricting.release()
+    }
+  })
+})
+
+describe('deleting a customer whose payment is booked (#327)', () => {
+  it('keeps the payment with its bookings, pointing at the emptied customer', async () => {
+    // A business of its own that keeps a journal, so the payment books.
+    const sven = person('sven', ['owner'], south)
+
+    await admin.query("insert into chart_choices (tenant_id, chart) values ($1, 'skr03')", [south])
+
+    const customer = (
+      (
+        await http()
+          .post('/customers')
+          .set('x-test-identity', sven)
+          .send({ kind: 'private', name: 'Familie Vossberg', ...invoiceable })
+          .expect(201)
+      ).body as { id: string }
+    ).id
+    const recorded = await http()
+      .post('/payments')
+      .set('x-test-identity', sven)
+      .send({ customerId: customer, amountCents: 5000, receivedOn: today, shares: [] })
+      .expect(201)
+    const paymentId = (recorded.body as { payment: { id: string } }).payment.id
+
+    // Paid back, the credit holds the customer no more.
+    await http()
+      .post(`/payments/${paymentId}/refunds`)
+      .set('x-test-identity', sven)
+      .send({ amountCents: 5000, on: today })
+      .expect(201)
+    await record(customer, {}, sven).expect(201)
+    await erase(customer, sven).expect(201)
+
+    const { rows } = await admin.query<{
+      payments: number
+      allocations: number
+      bookings: number
+      name: string
+    }>(
+      `select (select count(*)::int from payments where id = $1) as payments,
+              (select count(*)::int from payment_allocations where payment_id = $1) as allocations,
+              (select count(*)::int from journal_entries where payment_id = $1) as bookings,
+              (select name from customers where id = $2) as name`,
+      [paymentId, customer],
+    )
+
+    expect(rows).toEqual([{ payments: 1, allocations: 1, bookings: 2, name: 'Gelöschter Kunde' }])
   })
 })

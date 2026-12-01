@@ -604,7 +604,8 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
   await post(`/documents/${progress}/issue`, {})
 
   // Half of it has come in so far. The final invoice takes off that half, and
-  // not what the progress invoice billed (#189).
+  // not what the progress invoice billed (#189); it is an open item until then
+  // (#327).
   const owed = await send(base, 'GET', `/documents/${progress}/payments`)
   const paidOn = new Date(`${today}T12:00:00Z`)
 
@@ -707,6 +708,15 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
   )
 
   await post(`/documents/${maintenance.id}/issue`, {})
+
+  // The estate paid the maintenance with 50,00 € too much: the rest stands as
+  // its credit among the open items (#327).
+  const maintenanceOwed = await send(base, 'GET', `/documents/${maintenance.id}/payments`)
+
+  await post(`/documents/${maintenance.id}/payments`, {
+    amountCents: Number(maintenanceOwed['billedCents']) + 5_000,
+    receivedOn: today,
+  })
 
   // A maintenance contract out of an issued quote (#294): the emergency
   // lights of the estate twice a year at a flat price, the first maintenance

@@ -7,5 +7,6 @@ Hier stehen Angebote, Kostenvoranschläge, Auftragsbestätigungen, Rechnungen, G
 1. Einen Beleg am Auftrag oder am Kunden anlegen und Positionen eintragen, frei oder aus den Artikeln.
 2. Den Entwurf prüfen und festschreiben. Danach lässt er sich nur noch stornieren oder mit einer Gutschrift ausgleichen.
 3. Verschicken: Eine Rechnung an ein Unternehmen im Inland geht als E-Rechnung, an einen Verbraucher als PDF.
+4. Was auf eine Rechnung eingeht, an der Rechnung unter „Zahlungseingänge“ erfassen. Was über den offenen Betrag hinausgeht, wird Guthaben des Kunden; alles Weitere steht unter [Offene Posten](/offene-posten).
 
 Ein Angebot an einen Verbraucher nimmt immer die Widerrufsbelehrung, das Muster-Widerrufsformular und die Hinweise zum Erlöschen mit, und sobald es Waren liefert, auch Material zu Arbeiten, die Mitteilung zur Gewährleistung. Eine Auftragsbestätigung, vor der kein festgeschriebener Beleg eine Widerrufsbelehrung trug, etwa nach einem Kostenvoranschlag, bekommt dieselben Belehrungen vorgeschlagen. Weitere Belehrungen gehen mit, wenn sie am Beleg gewählt sind; welche vorgeschlagen werden, steht unter [Einstellungen, Belehrungen](/einstellungen/belehrungen).

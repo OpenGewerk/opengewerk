@@ -118,12 +118,23 @@ export function makeCollectiveInvoice(jobId: string): Promise<RecordState> {
 /**
  * Cancels an issued invoice. The answer is the cancellation invoice, already
  * issued with its number; the invoice itself is `cancelled` from then on, and
- * the next exchange brings both down.
+ * the next exchange brings both down. `reversing` confirms the payments the
+ * server named that go back with a final invoice (#327).
  */
-export function cancelDocument(id: string): Promise<RecordState> {
+export function cancelDocument(id: string, reversing?: GoingBack): Promise<RecordState> {
   return request<RecordState>(`/documents/${encodeURIComponent(id)}/cancellation`, {
     method: 'POST',
+    ...(reversing === undefined ? {} : { body: JSON.stringify(reversing) }),
   })
+}
+
+/**
+ * The payments a cancellation of a final invoice takes along, as the server
+ * named them, with the credit each held then: sent back, they confirm both.
+ */
+export interface GoingBack {
+  readonly reversing: readonly string[]
+  readonly credits: Readonly<Record<string, number>>
 }
 
 /**
@@ -136,11 +147,42 @@ export function deductionsOf(id: string): Promise<readonly DeductionContent[]> {
   return request<readonly DeductionContent[]>(`/documents/${encodeURIComponent(id)}/deductions`)
 }
 
+/** A payment as the card at an invoice shows it: the part of it this invoice got (#327). */
+export interface InvoicePayment {
+  /** The payment, which is reversed as a whole. */
+  readonly id: string
+  readonly allocationId: string
+  readonly amountCents: number
+  readonly receivedOn: IsoDate
+  /** The day the whole payment came in, which a set-off of its credit is not. */
+  readonly paymentReceivedOn: IsoDate
+  /** The whole payment, which may be more than this invoice got. */
+  readonly paymentCents: number
+  /** Whether it came from a credit set off later. */
+  readonly fromCredit: boolean
+  /** Where the whole payment went, which its reversal opens again. */
+  readonly spread: Spread
+}
+
+/** Where a payment went: the invoices it pays and what is left as credit. */
+export interface Spread {
+  readonly invoices: readonly {
+    readonly number: string | null
+    readonly amountCents: number
+    /** The issued final invoice that takes this one off, which keeps the payment from its reversal. */
+    readonly takenOffBy?: string | null
+  }[]
+  readonly refundedCents: number
+  readonly creditCents: number
+}
+
 /** What came in on an invoice, and what the invoice asks for, as the server holds it. */
 export interface PaymentsOf {
-  readonly payments: readonly Payment[]
+  readonly payments: readonly InvoicePayment[]
   readonly billedCents: number
   readonly receivedCents: number
+  /** The final invoice that takes this progress invoice off, or null (#327). */
+  readonly takenOffBy: string | null
 }
 
 /**
@@ -164,20 +206,17 @@ export function openAmounts(): Promise<readonly OpenAmount[]> {
   return request<readonly OpenAmount[]>('/payments/open')
 }
 
+/**
+ * Records a payment at an invoice: as far as the invoice is open it pays it,
+ * and what is more becomes the customer's credit (#327).
+ */
 export function recordPayment(
   id: string,
-  payment: { readonly amountCents: number; readonly receivedOn: IsoDate },
-): Promise<Payment> {
-  return request<Payment>(`/documents/${encodeURIComponent(id)}/payments`, {
+  payment: { readonly amountCents: number; readonly receivedOn: IsoDate; readonly key: string },
+): Promise<{ readonly payment: Payment }> {
+  return request<{ readonly payment: Payment }>(`/documents/${encodeURIComponent(id)}/payments`, {
     method: 'POST',
     body: JSON.stringify(payment),
-  })
-}
-
-/** Removes a payment recorded by mistake; a wrong one is removed and recorded again. */
-export function removePayment(id: string, paymentId: string): Promise<unknown> {
-  return request(`/documents/${encodeURIComponent(id)}/payments/${encodeURIComponent(paymentId)}`, {
-    method: 'DELETE',
   })
 }
 

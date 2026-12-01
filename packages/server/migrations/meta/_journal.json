@@ -1170,6 +1170,20 @@
       "when": 1796020157931,
       "tag": "0166_one_booking_per_document",
       "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1796079012064,
+      "tag": "0167_open_items",
+      "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "7",
+      "when": 1796079195726,
+      "tag": "0168_payments_without_document",
+      "breakpoints": true
     }
   ]
 }

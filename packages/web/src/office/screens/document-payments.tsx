@@ -8,11 +8,13 @@ import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
+import { uuidv7 } from 'uuidv7'
 
 import { useMay } from '../../app/queries.js'
-import { paymentsOf, recordPayment, removePayment } from '../../session/documents.js'
+import { type InvoicePayment, paymentsOf, recordPayment } from '../../session/documents.js'
 import { Fact, Facts } from '../layout.js'
 import { StepText } from './document-frame.js'
+import { answeredNo, paymentsChanged, ReversePaymentDialog, unclearSentence } from './open-items.js'
 
 /** What went wrong with a call about payments, in a sentence somebody can act on. */
 function reasonOf(error: unknown): string {
@@ -23,12 +25,14 @@ function reasonOf(error: unknown): string {
 
 /**
  * What came in on an issued invoice (#189), recorded by hand in the office
- * until the bank is matched in phase 3.
+ * until the bank is matched (#333). What is more than the invoice asks for
+ * becomes the customer's credit (#327), which the open items set off or pay
+ * back.
  *
- * What it is for today is the final invoice: it takes off what came in on each
- * progress invoice before it, section 14 (5) UStG, and not what they billed.
- * A payment is never changed. A wrong one is removed and recorded again, and
- * the audit log keeps both steps.
+ * The final invoice takes off what came in on each progress invoice before
+ * it, section 14 (5) UStG, and not what they billed. A payment is never
+ * changed. A wrong one is reversed as a whole and recorded again; its
+ * bookings stay in the journal with their reversals.
  *
  * Without a connection the card says so instead of showing nothing received:
  * the payments are on the server, and "nothing" would be a guess.
@@ -52,33 +56,41 @@ export function PaymentsCard({
   const [receivedOn, setReceivedOn] = useState<string>(today())
   const [problem, setProblem] = useState<string | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
+  // Drawn per payment: one sent again after a lost answer is recorded once,
+  // and a new one is drawn once it is recorded.
+  const [key, setKey] = useState(uuidv7)
+  // What was sent when no answer came, sent again exactly so.
+  const [unclear, setUnclear] = useState<{
+    readonly amountCents: number
+    readonly receivedOn: IsoDate
+  } | null>(null)
+
+  const [reversing, setReversing] = useState<InvoicePayment | null>(null)
 
   function changed() {
-    void queries.invalidateQueries({ queryKey: ['payments', documentId] })
-    // A final invoice further down the chain shows what it will take off.
-    void queries.invalidateQueries({ queryKey: ['deductions'] })
+    // The card itself, the open items, the list of documents, and what a
+    // final invoice further down the chain will take off.
+    paymentsChanged(queries)
   }
 
   const record = useMutation({
     mutationFn: (payment: { readonly amountCents: number; readonly receivedOn: IsoDate }) =>
-      recordPayment(documentId, payment),
+      recordPayment(documentId, { ...payment, key }),
     onSuccess: () => {
+      setKey(uuidv7())
+      setUnclear(null)
       setAmount('')
       setTrouble(null)
       changed()
     },
-    onError: (error) => {
-      setTrouble(reasonOf(error))
-    },
-  })
-  const remove = useMutation({
-    mutationFn: (paymentId: string) => removePayment(documentId, paymentId),
-    onSuccess: () => {
-      setTrouble(null)
-      changed()
-    },
-    onError: (error) => {
-      setTrouble(reasonOf(error))
+    onError: (error, payment) => {
+      if (answeredNo(error)) {
+        setUnclear(null)
+        setTrouble(reasonOf(error))
+      } else {
+        setUnclear(payment)
+        setTrouble(unclearSentence(error))
+      }
     },
   })
 
@@ -98,17 +110,23 @@ export function PaymentsCard({
   }
 
   const { payments, billedCents, receivedCents } = answer.data
-  const open = Math.max(billedCents - receivedCents, 0)
+  // Taken off by a final invoice, it is open no more: the final invoice asks
+  // for the rest, and the server records and reverses nothing on it (#327).
+  const takenOffBy = answer.data.takenOffBy ?? null
+  const open = takenOffBy === null ? Math.max(billedCents - receivedCents, 0) : 0
 
   function submit(event: FormEvent) {
     event.preventDefault()
 
+    if (unclear !== null) {
+      record.mutate(unclear)
+
+      return
+    }
+
     const amountCents = parseEuros(amount)
-    const found =
-      paymentProblem({ amountCents, receivedOn }, today() as IsoDate) ??
-      (amountCents !== null && amountCents > open
-        ? `So viel fordert die Rechnung nicht. Offen ist noch ${euros(open)}.`
-        : null)
+    // More than is open is no mistake: the rest becomes the customer's credit (#327).
+    const found = paymentProblem({ amountCents, receivedOn }, today() as IsoDate)
 
     setProblem(found)
 
@@ -129,30 +147,46 @@ export function PaymentsCard({
         <Facts>
           <Fact label="Gefordert">{euros(billedCents)}</Fact>
           <Fact label="Eingegangen">{euros(receivedCents)}</Fact>
-          <Fact label="Offen">
-            {open > 0 ? <span className="font-bold text-waiting">{euros(open)}</span> : euros(open)}
-          </Fact>
+          {takenOffBy === null ? (
+            <Fact label="Offen">
+              {open > 0 ? (
+                <span className="font-bold text-waiting">{euros(open)}</span>
+              ) : (
+                euros(open)
+              )}
+            </Fact>
+          ) : (
+            <Fact label="Abgezogen">{`von der Schlussrechnung ${takenOffBy}`}</Fact>
+          )}
         </Facts>
         {payments.length > 0 ? (
           <ul className="text-[13px] text-ink">
             {payments.map((payment) => (
               <li
-                key={payment.id}
+                key={payment.allocationId}
                 className="flex flex-wrap items-center gap-2.5 border-b border-row py-1.5 first:border-t"
               >
                 <span className="numeric grow">
                   {`${date(payment.receivedOn)}: ${euros(payment.amountCents)}`}
+                  {payment.fromCredit ? (
+                    <span className="block text-[12px] text-ink-faint">
+                      aus einem Guthaben verrechnet
+                    </span>
+                  ) : payment.paymentCents > payment.amountCents ? (
+                    <span className="block text-[12px] text-ink-faint">
+                      {`aus einer Zahlung über ${euros(payment.paymentCents)}`}
+                    </span>
+                  ) : null}
                 </span>
-                {mayWrite ? (
+                {mayWrite && takenOffBy === null ? (
                   <Button
                     size="small"
-                    disabled={remove.isPending}
-                    aria-label={`Eingang vom ${date(payment.receivedOn)} über ${euros(payment.amountCents)} entfernen`}
+                    aria-label={`Zahlung vom ${date(payment.paymentReceivedOn)} über ${euros(payment.paymentCents)} stornieren`}
                     onClick={() => {
-                      remove.mutate(payment.id)
+                      setReversing(payment)
                     }}
                   >
-                    Entfernen
+                    Stornieren
                   </Button>
                 ) : null}
               </li>
@@ -163,7 +197,7 @@ export function PaymentsCard({
             Auf diese Rechnung ist nichts eingegangen.
           </p>
         )}
-        {mayWrite && open > 0 ? (
+        {mayWrite && (open > 0 || unclear !== null) ? (
           <form className="flex flex-col gap-2.5" onSubmit={submit} noValidate>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field
@@ -171,6 +205,7 @@ export function PaymentsCard({
                 numeric
                 inputMode="decimal"
                 placeholder={centsAsInput(open)}
+                disabled={unclear !== null || record.isPending}
                 value={amount}
                 {...(problem === null ? {} : { problem })}
                 onChange={(event) => {
@@ -182,6 +217,7 @@ export function PaymentsCard({
                 label="Eingegangen am"
                 type="date"
                 max={today()}
+                disabled={unclear !== null || record.isPending}
                 value={receivedOn}
                 onChange={(event) => {
                   setReceivedOn(event.target.value)
@@ -190,8 +226,15 @@ export function PaymentsCard({
               />
             </div>
             <Button type="submit" tone="primary" icon={Plus} wide disabled={record.isPending}>
-              {record.isPending ? 'Einen Moment' : 'Eingang erfassen'}
+              {record.isPending
+                ? 'Einen Moment'
+                : unclear === null
+                  ? 'Eingang erfassen'
+                  : 'Noch einmal senden'}
             </Button>
+            <p className="text-[12px] leading-[1.4] text-ink-faint">
+              Was über den offenen Betrag hinausgeht, wird Guthaben des Kunden.
+            </p>
           </form>
         ) : null}
         {trouble ? (
@@ -200,6 +243,22 @@ export function PaymentsCard({
           </p>
         ) : null}
       </div>
+      {reversing ? (
+        <ReversePaymentDialog
+          payment={{
+            id: reversing.id,
+            receivedOn: reversing.paymentReceivedOn,
+            paymentCents: reversing.paymentCents,
+            spread: reversing.spread,
+          }}
+          onClose={() => {
+            setReversing(null)
+          }}
+          onDone={() => {
+            setReversing(null)
+          }}
+        />
+      ) : null}
     </Panel>
   )
 }

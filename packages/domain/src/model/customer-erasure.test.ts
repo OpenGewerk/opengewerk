@@ -20,6 +20,7 @@ const nothing: CustomerFacts = {
   documents: [],
   warrantiesEndOn: [],
   openJobs: 0,
+  openCredits: 0,
   runningContracts: 0,
 }
 
@@ -108,6 +109,15 @@ describe('what holds a customer', () => {
     expect(customerHolds({ ...nothing, runningContracts: 2 }, today, shippedRules)).toEqual([
       { kind: 'running_contract', until: null },
     ])
+  })
+
+  it('is a credit the business still owes, on no day (#327)', () => {
+    expect(customerHolds({ ...nothing, openCredits: 1 }, today, shippedRules)).toEqual([
+      { kind: 'open_credit', until: null },
+    ])
+    expect(customerHoldSentence({ kind: 'open_credit', until: null })).toBe(
+      'Der Kunde hat noch ein Guthaben, das weder verrechnet noch zurückgezahlt ist.',
+    )
   })
 
   it('reads as a sentence for the office', () => {

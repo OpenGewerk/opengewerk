@@ -117,9 +117,17 @@ export function postingOfDocument(
      * the journal, issued before the business chose its chart.
      */
     readonly outsideJournal?: readonly string[]
+    /**
+     * By number, what came in on each progress invoice by the day of the work
+     * (#327), where that is less than `received`. Under accrual accounting
+     * the tax of the whole work arises on that day; what came in after it
+     * was no payment in advance, and its tax falls due here with the work,
+     * while the bookings of those payments are reversed.
+     */
+    readonly receivedByWork?: Readonly<Record<string, BilledAmount | null>>
   },
 ): JournalEntryDraft | null {
-  const { cashAccounting, bookedOn, outsideJournal = [] } = options
+  const { cashAccounting, bookedOn, outsideJournal = [], receivedByWork = {} } = options
   const account = (purpose: AccountPurpose) => accountFor(chart, purpose, bookedOn).number
   // Debit less credit, per account, in the order the accounts first come up.
   const balance = new Map<string, number>()
@@ -185,9 +193,12 @@ export function postingOfDocument(
         continue
       }
 
+      const byWork =
+        deduction.number in receivedByWork ? receivedByWork[deduction.number] : deduction.received
+
       for (const rate of ['standard', 'reduced'] as const) {
         const billed = rateOf(deduction.billed, rate).tax
-        const received = deduction.received === null ? 0 : rateOf(deduction.received, rate).tax
+        const received = byWork === null || byWork === undefined ? 0 : rateOf(byWork, rate).tax
         const due = billed - received
         const notDue = notDueVatOf[rate]
         const nowDue = dueVatOf[rate]

@@ -55,6 +55,8 @@ import { contactMonthsOf, customerStandings } from '../privacy/customer-erasure.
 import { dueSites } from '../privacy/site-erasure.js'
 import { duePeople, dueSicknesses, dueStaffYears } from '../privacy/staff-erasure.js'
 import { tradeForms } from '../forms/registry.js'
+import { openItems } from '../payments/payments.js'
+import { todayInGermany } from '../today.js'
 
 /**
  * What a deadline of this application hangs on beside its source, as its
@@ -1070,6 +1072,37 @@ export const erasableSites: SourceQuery<DeadlineValues> = async (tx) => {
     }))
 }
 
+/**
+ * The invoices that are overdue or will be (#327): one source for each issued
+ * invoice with a due day on which something is still open, named by its
+ * number, due the day after its due day and counted from its date. Paid,
+ * cancelled or taken off by a final invoice, it drops; the open items decide
+ * that, as the list in the office shows it.
+ *
+ * It hangs on the invoice and on nothing of its customer, job or site: a task
+ * on one of those travels to the device of everybody working there, and
+ * whether an invoice is paid is for whoever may read payments.
+ */
+export const openReceivables: SourceQuery<DeadlineValues> = async (tx) => {
+  // Open is open on any day; the day only counts how long one is overdue.
+  const { invoices } = await openItems(tx, todayInGermany())
+
+  return invoices.flatMap((invoice) =>
+    invoice.dueOn === null
+      ? []
+      : [
+          {
+            sourceId: invoice.documentId,
+            sourceLabel: invoice.number ?? '',
+            anchorOn: invoice.documentDate,
+            namedDueOn: addDays(invoice.dueOn, 1),
+            naturalUserId: null,
+            values: { ...aboutNoCustomer, documentId: invoice.documentId },
+          },
+        ],
+  )
+}
+
 /** Every source there is, by the name a kind gives it. */
 export const deadlineSourceQueries: Readonly<Record<DeadlineSource, SourceQuery<DeadlineValues>>> =
   {
@@ -1092,4 +1125,5 @@ export const deadlineSourceQueries: Readonly<Record<DeadlineSource, SourceQuery<
     staff_year: erasableStaffYears,
     person: erasablePeople,
     site: erasableSites,
+    receivable: openReceivables,
   }

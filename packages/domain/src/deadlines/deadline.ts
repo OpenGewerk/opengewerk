@@ -140,6 +140,9 @@ export type DeadlineAction = (typeof deadlineActions)[number]
  *   signed protocol or its last job closed, whichever came later (#848,
  *   `siteErasureDueOn`). A maintenance contract there that has not ended
  *   lets it drop.
+ * - `receivable`: an issued invoice with a due day on which something is
+ *   still open (#327), due the day after that due day, when it is overdue.
+ *   Paid, cancelled, or taken off by a final invoice, it drops.
  *
  * The three of the staff and the sites come only once they are due: a
  * deadline years ahead for every sickness, every year and every site would
@@ -165,6 +168,7 @@ export const deadlineSources = [
   'staff_year',
   'person',
   'site',
+  'receivable',
 ] as const
 
 export type DeadlineSource = (typeof deadlineSources)[number]
@@ -509,6 +513,15 @@ export const sourceWords: Readonly<
       hint: 'Fällig dreißig Jahre nach dem letzten unterschriebenen Protokoll oder abgeschlossenen Auftrag am Objekt, je nachdem, was später kam.',
     },
     anchor: 'dem letzten Protokoll',
+  },
+  // Due the day after the due day of the invoice, without an interval (#327).
+  receivable: {
+    person: 'Der Inhaber',
+    interval: {
+      label: 'Fällig nach',
+      hint: 'Fällig am Tag nach dem Zahlungsziel der Rechnung, wenn sie überfällig ist.',
+    },
+    anchor: 'dem Zahlungsziel',
   },
 }
 

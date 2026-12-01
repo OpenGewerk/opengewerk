@@ -1,36 +1,50 @@
 import {
   Body,
   Controller,
-  Delete,
   Get,
   HttpCode,
   NotFoundException,
   Param,
   Post,
+  Query,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import type { DocumentId } from '@opengewerk/domain'
-import { Database, pick } from '@opengewerk/platform-server'
+import type { CustomerId, DocumentId } from '@opengewerk/domain'
+import { Database, isUuid, pick } from '@opengewerk/platform-server'
 
 import {
   openAmounts,
+  openItems,
   PaymentRefused,
   paymentsOf,
   recordPayment,
-  removePayment,
+  recordPaymentOn,
+  refundCredit,
+  reversePayment,
+  setOffCredit,
 } from '../payments/payments.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
+/** A refusal of the payments as the answer the form shows under its button. */
+async function refusedAsAnswer<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (error) {
+    if (error instanceof PaymentRefused) {
+      throw new UnprocessableEntityException(error.message)
+    }
+
+    throw error
+  }
+}
+
 /**
- * What came in on an invoice (#189), recorded by hand in the office.
- *
- * Three routes and no more: the payments of an invoice with what it asks for,
- * recording one, and removing one recorded by mistake. There is no change to a
- * payment; a wrong one is removed and recorded again, and the audit log keeps
- * both steps. What they are for now is the final invoice, which takes off what
- * came in on each progress invoice before it.
+ * What came in on an invoice (#189), seen from the invoice: its payments with
+ * what it asks for, and recording one there. What is more than the invoice
+ * asks for becomes the customer's credit (#327). A payment is never changed
+ * or removed; a wrong one is reversed under `payments`.
  */
 @Controller('documents/:documentId/payments')
 export class PaymentsController {
@@ -39,7 +53,9 @@ export class PaymentsController {
   @Get()
   @RequiresPermission('payment.read')
   async list(@CurrentIdentity() identity: RequestIdentity, @Param('documentId') id: string) {
-    const found = await this.database.forTenant(identity, (tx) => paymentsOf(tx, id as DocumentId))
+    const found = isUuid(id)
+      ? await this.database.forTenant(identity, (tx) => paymentsOf(tx, id as DocumentId))
+      : null
 
     if (!found) {
       // A document that takes no payments, one that is not issued, one of
@@ -52,62 +68,174 @@ export class PaymentsController {
 
   @Post()
   @RequiresPermission('payment.write')
-  async record(
+  record(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('documentId') id: string,
     @Body() body: unknown,
   ) {
-    const values = pick(body, ['amountCents', 'receivedOn'] as const)
+    if (!isUuid(id)) {
+      throw new NotFoundException()
+    }
 
-    try {
-      return await this.database.forTenant(identity, (tx) =>
-        recordPayment(
+    const values = pick(body, ['amountCents', 'receivedOn', 'key'] as const)
+
+    return refusedAsAnswer(() =>
+      this.database.forTenant(identity, (tx) =>
+        recordPaymentOn(
           tx,
           identity.tenantId,
           id as DocumentId,
-          { amountCents: values['amountCents'], receivedOn: values['receivedOn'] },
+          {
+            amountCents: values['amountCents'],
+            receivedOn: values['receivedOn'],
+            key: values['key'],
+          },
           todayInGermany(),
         ),
-      )
-    } catch (error) {
-      if (error instanceof PaymentRefused) {
-        throw new UnprocessableEntityException(error.message)
-      }
-
-      throw error
-    }
-  }
-
-  @Delete(':paymentId')
-  @RequiresPermission('payment.write')
-  @HttpCode(204)
-  async remove(
-    @CurrentIdentity() identity: RequestIdentity,
-    @Param('documentId') id: string,
-    @Param('paymentId') paymentId: string,
-  ) {
-    const removed = await this.database.forTenant(identity, (tx) =>
-      removePayment(tx, id as DocumentId, paymentId),
+      ),
     )
-
-    if (!removed) {
-      throw new NotFoundException()
-    }
   }
 }
 
 /**
- * What is still open on every issued invoice, for the list of documents in
- * the office and its chip "Offen" (#219). A list of what each asks for and
- * what came in, so the office works out the rest the way it shows it.
+ * The open items of the business (#327): what is open on every issued invoice
+ * and the credits of customers, recording a payment spread over invoices,
+ * setting a credit off, paying one back, and reversing a payment recorded by
+ * mistake. Every write books into the journal once the business keeps one.
  */
 @Controller('payments')
 export class OpenPaymentsController {
   constructor(private readonly database: Database) {}
 
+  /**
+   * What is still open on every issued invoice, for the list of documents in
+   * the office and its chip "Offen" (#219). A list of what each asks for and
+   * what came in, so the office works out the rest the way it shows it.
+   */
   @Get('open')
   @RequiresPermission('payment.read')
   open(@CurrentIdentity() identity: RequestIdentity) {
     return this.database.forTenant(identity, (tx) => openAmounts(tx))
+  }
+
+  /** The open items, of the business or of one customer. */
+  @Get('open-items')
+  @RequiresPermission('payment.read')
+  openItems(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Query('customerId') customerId: string | undefined,
+  ) {
+    if (customerId !== undefined && !isUuid(customerId)) {
+      throw new NotFoundException()
+    }
+
+    return this.database.forTenant(identity, (tx) =>
+      openItems(tx, todayInGermany(), customerId as CustomerId | undefined),
+    )
+  }
+
+  @Post()
+  @RequiresPermission('payment.write')
+  record(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
+    const values = pick(body, ['customerId', 'amountCents', 'receivedOn', 'shares', 'key'] as const)
+
+    return refusedAsAnswer(() =>
+      this.database.forTenant(identity, (tx) =>
+        recordPayment(
+          tx,
+          identity.tenantId,
+          {
+            customerId: values['customerId'],
+            amountCents: values['amountCents'],
+            receivedOn: values['receivedOn'],
+            shares: values['shares'],
+            key: values['key'],
+          },
+          todayInGermany(),
+        ),
+      ),
+    )
+  }
+
+  @Post(':paymentId/set-offs')
+  @RequiresPermission('payment.write')
+  setOff(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('paymentId') paymentId: string,
+    @Body() body: unknown,
+  ) {
+    if (!isUuid(paymentId)) {
+      throw new NotFoundException()
+    }
+
+    const values = pick(body, ['documentId', 'amountCents', 'on', 'key'] as const)
+
+    return refusedAsAnswer(() =>
+      this.database.forTenant(identity, (tx) =>
+        setOffCredit(
+          tx,
+          identity.tenantId,
+          paymentId,
+          {
+            documentId: values['documentId'],
+            amountCents: values['amountCents'],
+            on: values['on'],
+            key: values['key'],
+          },
+          todayInGermany(),
+        ),
+      ),
+    )
+  }
+
+  @Post(':paymentId/refunds')
+  @RequiresPermission('payment.write')
+  refund(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('paymentId') paymentId: string,
+    @Body() body: unknown,
+  ) {
+    if (!isUuid(paymentId)) {
+      throw new NotFoundException()
+    }
+
+    const values = pick(body, ['amountCents', 'on', 'key'] as const)
+
+    return refusedAsAnswer(() =>
+      this.database.forTenant(identity, (tx) =>
+        refundCredit(
+          tx,
+          identity.tenantId,
+          paymentId,
+          { amountCents: values['amountCents'], on: values['on'], key: values['key'] },
+          todayInGermany(),
+        ),
+      ),
+    )
+  }
+
+  @Post(':paymentId/reversal')
+  @RequiresPermission('payment.write')
+  @HttpCode(200)
+  reverse(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('paymentId') paymentId: string,
+    @Body() body: unknown,
+  ) {
+    if (!isUuid(paymentId)) {
+      throw new NotFoundException()
+    }
+
+    // The credit the person saw when they confirmed; without it, no check.
+    const values =
+      typeof body === 'object' && body !== null ? pick(body, ['creditCents'] as const) : {}
+
+    return refusedAsAnswer(() =>
+      this.database.forTenant(identity, (tx) =>
+        reversePayment(tx, identity.tenantId, paymentId, todayInGermany(), {
+          creditCents: values['creditCents'],
+        }),
+      ),
+    )
   }
 }

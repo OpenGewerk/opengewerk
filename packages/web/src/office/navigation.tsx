@@ -9,6 +9,7 @@ import {
   CalendarMinus,
   CalendarRange,
   Clock,
+  Euro,
   File,
   FileClock,
   Funnel,
@@ -56,6 +57,7 @@ export function useNavigation(): readonly NavigationGroup[] {
   const readsProspects = useMay('prospect.read')
   const keepsAbsences = useMay('absence.write')
   const readsJournal = useMay('journal.read')
+  const readsPayments = useMay('payment.read')
   const plans = useMay('job.write')
   const requests = useOpenRequests(keepsAbsences)
   const mine = useOpenTasksOfMine()
@@ -181,10 +183,13 @@ export function useNavigation(): readonly NavigationGroup[] {
           : []),
       ],
     },
-    // The journal of #321, the module "Finance" of the concept.
+    // The journal of #321 and the open items of #327, the module "Finance" of the concept.
     {
       title: 'Buchhaltung',
-      entries: [...(readsJournal ? [{ to: '/buchungen', label: 'Journal', icon: BookOpen }] : [])],
+      entries: [
+        ...(readsJournal ? [{ to: '/buchungen', label: 'Journal', icon: BookOpen }] : []),
+        ...(readsPayments ? [{ to: '/offene-posten', label: 'Offene Posten', icon: Euro }] : []),
+      ],
     },
   ]
 }

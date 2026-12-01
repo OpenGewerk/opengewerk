@@ -29,12 +29,15 @@ function useOpen(): ReadonlyMap<string, number> | null {
     retry: false,
   })
 
+  // What the cache still holds from before the right went counts no more.
+  const data = readsPayments ? answer.data : undefined
+
   return useMemo(
     () =>
-      Array.isArray(answer.data)
-        ? new Map(answer.data.map((row) => [row.documentId, row.billedCents - row.receivedCents]))
+      Array.isArray(data)
+        ? new Map(data.map((row) => [row.documentId, row.billedCents - row.receivedCents]))
         : null,
-    [answer.data],
+    [data],
   )
 }
 

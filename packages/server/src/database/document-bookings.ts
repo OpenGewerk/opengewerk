@@ -1,4 +1,5 @@
 import {
+  type BilledAmount,
   bookingDayOf,
   type Chart,
   chartStart,
@@ -8,16 +9,24 @@ import {
   type IsoDate,
   type JournalEntry,
   type JournalEntryId,
+  type JournalLine,
   postingOfDocument,
   supplyDateOf,
   type TenantId,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, eq, gte, inArray } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import { book, bookingOf, reverse } from './journal.js'
 import { parameterAt } from './parameters.js'
-import { chartChoices, documents, journalEntries, journalPeriods } from './schema/index.js'
+import {
+  chartChoices,
+  documents,
+  journalEntries,
+  journalPeriods,
+  paymentAllocations,
+  payments,
+} from './schema/index.js'
 
 /** The chart the business chose, or null before it chose one and keeps no journal yet. */
 export async function chosenChartOf(tx: TenantTransaction): Promise<Chart | null> {
@@ -126,13 +135,25 @@ export async function bookDocument(
   const cashAccounting =
     (await parameterAt(tx, 'cash_accounting.permitted', supplyDateOf(content)))?.value === 1
   const bookedOn = await firstOpenDayFrom(tx, chart, bookingDayOf(content, cashAccounting))
+  const outsideJournal = await unbookedOf(tx, content.deductions)
+  const late =
+    cashAccounting || content.kind === 'progress_invoice' || content.taxTreatment !== 'standard'
+      ? null
+      : await paidAfterTheWork(
+          tx,
+          content.deductions
+            .map((deduction) => deduction.number)
+            .filter((number) => !outsideJournal.includes(number)),
+          supplyDateOf(content),
+        )
   const draft = postingOfDocument(
     chart,
     { ...content, kind: content.kind },
     {
       cashAccounting,
       bookedOn,
-      outsideJournal: await unbookedOf(tx, content.deductions),
+      outsideJournal,
+      receivedByWork: late?.receivedByWork ?? {},
     },
   )
 
@@ -140,7 +161,182 @@ export async function bookDocument(
     return null
   }
 
-  return book(tx, { tenantId, chart, draft, documentId })
+  const entry = await book(tx, { tenantId, chart, draft, documentId })
+
+  // The payments that came in after the work moved their tax when they came
+  // (#327); this booking moves it with the work, so theirs are reversed, in
+  // the period they were booked in.
+  for (const allocation of late?.bookings ?? []) {
+    const original = await bookingOf(tx, allocation.entryId)
+
+    if (original === null || original.reversedBy !== null) {
+      continue
+    }
+
+    await reverse(
+      tx,
+      tenantId,
+      original,
+      chart,
+      await firstOpenDayFrom(tx, chart, original.bookedOn as IsoDate),
+      {
+        // Named by the final invoice, so that its cancellation finds them.
+        documentId,
+        documentDate: content.documentDate,
+        paymentId: allocation.paymentId,
+        allocationId: allocation.allocationId,
+      },
+    )
+  }
+
+  return entry
+}
+
+/**
+ * Under accrual accounting, what came in on the progress invoices a final
+ * invoice takes off by the day of its work, for those on which something
+ * came in after that day, and the bookings those later payments made (#327).
+ *
+ * A payment on a progress invoice before the work is done is a payment in
+ * advance: its tax arises when it comes in (section 13 (1) no. 1 a sentence 4
+ * UStG), and it books that tax then. One that comes after the day of the work
+ * but before the final invoice is issued pays work already done, whose tax
+ * arose on that day; booked when it came, it would land in a later VAT
+ * return. The final invoice books it with the work instead, and the booking
+ * of the payment is reversed.
+ */
+async function paidAfterTheWork(
+  tx: TenantTransaction,
+  numbers: readonly string[],
+  workDay: IsoDate,
+): Promise<{
+  readonly receivedByWork: Record<string, BilledAmount | null>
+  readonly bookings: readonly {
+    readonly entryId: JournalEntryId
+    readonly paymentId: string
+    readonly allocationId: string
+  }[]
+} | null> {
+  if (numbers.length === 0) {
+    return null
+  }
+
+  const rows = await tx
+    .select({
+      number: documents.number,
+      allocationId: paymentAllocations.id,
+      paymentId: paymentAllocations.paymentId,
+      amountCents: paymentAllocations.amountCents,
+      allocatedOn: paymentAllocations.allocatedOn,
+      split: paymentAllocations.split,
+      journal: payments.journal,
+    })
+    .from(paymentAllocations)
+    .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(
+      and(
+        inArray(documents.number, [...numbers]),
+        eq(documents.kind, 'progress_invoice'),
+        isNull(payments.reversedAt),
+      ),
+    )
+    .orderBy(asc(paymentAllocations.allocatedOn), asc(paymentAllocations.createdAt))
+  // A payment from before #327 not booked yet leaves its progress invoice as
+  // it is: what came in by the day is not known to the cent while its part is
+  // not worked out, and the run at the start books its tax once it is, so it
+  // is not moved here as well.
+  const unknown = new Set(
+    rows.filter((row) => row.split === null || row.journal === 'pending').map((row) => row.number),
+  )
+  const candidates = rows.filter(
+    (row) => (row.allocatedOn as IsoDate) > workDay && !unknown.has(row.number),
+  )
+
+  if (candidates.length === 0) {
+    return null
+  }
+
+  // An allocation whose bookings are all reversed has nothing left to move.
+  // One whose booking an earlier final invoice reversed has a booking alive
+  // again once that final invoice was cancelled: the cancellation made the
+  // tax due again with a booking of its own, which names the allocation, and
+  // this final invoice moves it with the work as the first one did.
+  const entries = await tx
+    .select({
+      id: journalEntries.id,
+      paymentId: journalEntries.paymentId,
+      allocationId: journalEntries.allocationId,
+      // Written out: an outer column in a template may come without its table.
+      reversed: sql<boolean>`exists (select 1 from journal_entries r where r.reverses_id = journal_entries.id)`,
+    })
+    .from(journalEntries)
+    .where(
+      and(
+        inArray(journalEntries.allocationId, candidates.map((row) => row.allocationId) as never[]),
+        eq(journalEntries.kind, 'regular'),
+      ),
+    )
+  const alive = new Set(
+    entries.filter((entry) => !entry.reversed).map((entry) => entry.allocationId as string),
+  )
+  const settled = new Set(
+    entries
+      .filter((entry) => entry.reversed && !alive.has(entry.allocationId as string))
+      .map((entry) => entry.allocationId as string),
+  )
+  const late = candidates.filter((row) => !settled.has(row.allocationId))
+  const lateIds = new Set<string>(late.map((row) => row.allocationId))
+  const lateNumbers = new Set(late.map((row) => row.number ?? ''))
+
+  if (lateNumbers.size === 0) {
+    return null
+  }
+
+  const receivedByWork: Record<string, BilledAmount | null> = {}
+
+  for (const number of lateNumbers) {
+    receivedByWork[number] = rows
+      .filter((row) => row.number === number && !lateIds.has(row.allocationId))
+      .reduce<BilledAmount | null>((sum, row) => {
+        const split = row.split as BilledAmount | null
+
+        return split === null ? sum : sum === null ? split : addAmounts(sum, split)
+      }, null)
+  }
+
+  return {
+    receivedByWork,
+    bookings: entries
+      .filter((entry) => !entry.reversed && lateIds.has(entry.allocationId as string))
+      .map((entry) => ({
+        entryId: entry.id as JournalEntryId,
+        paymentId: entry.paymentId as string,
+        allocationId: entry.allocationId as string,
+      })),
+  }
+}
+
+function addAmounts(left: BilledAmount, right: BilledAmount): BilledAmount {
+  const rates = [...new Set([...left.byRate, ...right.byRate].map((entry) => entry.rate))]
+
+  return {
+    netCents: left.netCents + right.netCents,
+    taxCents: left.taxCents + right.taxCents,
+    grossCents: left.grossCents + right.grossCents,
+    byRate: rates.map((rate) => {
+      const one = left.byRate.find((entry) => entry.rate === rate)
+      const other = right.byRate.find((entry) => entry.rate === rate)
+      const base = (one ?? other) as BilledAmount['byRate'][number]
+
+      return {
+        ...base,
+        netCents: (one?.netCents ?? 0) + (other?.netCents ?? 0),
+        taxCents: (one?.taxCents ?? 0) + (other?.taxCents ?? 0),
+        grossCents: (one?.grossCents ?? 0) + (other?.grossCents ?? 0),
+      }
+    }),
+  }
 }
 
 /**
@@ -173,9 +369,79 @@ export async function reverseDocumentBooking(
   const chart = entry.chart as Chart
   const from =
     cancellation.documentDate < original.bookedOn ? original.bookedOn : cancellation.documentDate
-
-  return reverse(tx, tenantId, original, chart, await firstOpenDayFrom(tx, chart, from), {
+  const bookedOn = await firstOpenDayFrom(tx, chart, from)
+  const reversal = await reverse(tx, tenantId, original, chart, bookedOn, {
     documentId: cancellation.id,
     documentDate: cancellation.documentDate,
   })
+
+  await returnLateTax(tx, tenantId, chart, cancelled, cancellation, bookedOn)
+
+  return reversal
+}
+
+/**
+ * A final invoice issued under accrual accounting moved the tax of payments
+ * that came in after the work to the work and reversed what those payments
+ * had booked (#327). Cancelled, it takes the tax of the work back; the tax of
+ * those payments falls due again, as it did when they came in, with a booking
+ * of the cancellation on its day for each of them. Their bookings cannot be
+ * booked a second time, and a reversal is not reversed.
+ *
+ * Each of those bookings names its payment and allocation, so that reversing
+ * the payment later reverses it too, and the tax goes with the money.
+ */
+async function returnLateTax(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  chart: Chart,
+  cancelled: DocumentId,
+  cancellation: { readonly id: DocumentId; readonly documentDate: IsoDate },
+  bookedOn: IsoDate,
+): Promise<void> {
+  const reversals = await tx
+    .select({
+      id: journalEntries.id,
+      paymentId: journalEntries.paymentId,
+      allocationId: journalEntries.allocationId,
+    })
+    .from(journalEntries)
+    .where(
+      and(
+        eq(journalEntries.documentId, cancelled),
+        eq(journalEntries.kind, 'reversal'),
+        isNotNull(journalEntries.allocationId),
+      ),
+    )
+    .orderBy(asc(journalEntries.year), asc(journalEntries.number))
+
+  for (const row of reversals) {
+    const booked = await bookingOf(tx, row.id as JournalEntryId)
+    // What the reversal booked, turned round: the booking of the payment again.
+    const lines: JournalLine[] = (booked?.lines ?? []).map((line) => ({
+      account: line.account,
+      side: line.side === 'debit' ? 'credit' : 'debit',
+      amountCents: line.amountCents,
+      taxKey: line.taxKey,
+    }))
+
+    if (lines.length === 0) {
+      continue
+    }
+
+    await book(tx, {
+      tenantId,
+      chart,
+      documentId: cancellation.id,
+      paymentId: row.paymentId as string,
+      allocationId: row.allocationId as string,
+      draft: {
+        kind: 'regular',
+        bookedOn,
+        documentDate: cancellation.documentDate,
+        text: 'Steuer der Abschlagszahlung wieder fällig',
+        lines,
+      },
+    })
+  }
 }

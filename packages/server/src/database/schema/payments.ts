@@ -1,43 +1,128 @@
 import { primaryId, reference, tenantIsolation } from '@opengewerk/platform-server'
 import { tenantColumn } from '@opengewerk/platform-server/schema'
 import { sql } from 'drizzle-orm'
-import { check, date, foreignKey, index, integer, pgTable, timestamp } from 'drizzle-orm/pg-core'
+import {
+  check,
+  date,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+} from 'drizzle-orm/pg-core'
 
+import { customers } from './customers.js'
 import { documents } from './documents.js'
 
 /**
- * A payment that came in on an invoice (#189), as the office records it.
+ * Money a customer paid (#189, #327), as the office records it: an amount,
+ * the day it came in and the account it came in on. Where it went is in
+ * `payment_allocations`; what no allocation takes is the customer's credit
+ * (decided by Moritz on 30.11.2026), set off against a later invoice or paid
+ * back.
  *
- * The first piece of the open items of phase 3, and built to be one: a gross
- * amount and the day it arrived, against the invoice it pays. What it is used
- * for now is the final invoice, which takes off what came in on each progress
- * invoice before it, section 14 (5) UStG, and not what they billed. When the
- * bank is matched in phase 3, the matching writes rows here as well.
+ * A payment that is booked is never removed: a payment recorded by mistake is
+ * reversed, with `reversed_on` and a reversal of each of its bookings, and
+ * the row stays. `journal` says whether it books: `booked` from the start,
+ * `outside` when it was recorded before the business kept a journal, and
+ * `pending` for a payment recorded before #327 that a run at the start of
+ * the server books.
  *
  * On the server only, like the documents' snapshots: a payment is recorded in
- * the office with a connection, and nothing on site reads it. Removed rather
- * than marked, because nothing is synced; the audit log keeps what was there.
- * A final invoice that took a payment off has it in its frozen state, so
- * removing the row afterwards changes no issued document.
+ * the office with a connection, and nothing on site reads it. When the bank is
+ * matched (#333), the matching records payments here as well. For now the
+ * bank is the only account; cash comes with the cash book (#336).
  */
 export const payments = pgTable(
   'payments',
   {
     id: primaryId<'payment'>(),
     ...tenantColumn,
-    documentId: reference<'document'>('document_id').notNull(),
+    customerId: reference<'customer'>('customer_id').notNull(),
     amountCents: integer('amount_cents').notNull(),
     receivedOn: date('received_on').notNull(),
+    account: text('account').notNull().default('bank'),
+    journal: text('journal').notNull().default('booked'),
+    reversedOn: date('reversed_on'),
+    reversedAt: timestamp('reversed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     tenantIsolation(table.tenantId),
+    unique('payments_tenant_id_key').on(table.tenantId, table.id),
+    foreignKey({
+      columns: [table.tenantId, table.customerId],
+      foreignColumns: [customers.tenantId, customers.id],
+      name: 'payments_customer_in_tenant',
+    }).onDelete('restrict'),
+    check('payments_amount_positive', sql`${table.amountCents} > 0`),
+    check('payments_account_known', sql`${table.account} in ('bank')`),
+    check('payments_journal_known', sql`${table.journal} in ('booked', 'outside', 'pending')`),
+    check(
+      'payments_reversed_together',
+      sql`(${table.reversedOn} is null) = (${table.reversedAt} is null)`,
+    ),
+    index('payments_customer_idx').on(table.tenantId, table.customerId),
+  ],
+)
+
+/**
+ * Where a payment went (#327): an amount of it on an invoice, or paid back to
+ * the customer from its credit. One payment may pay several invoices, and an
+ * invoice may be paid by several payments.
+ *
+ * `allocated_on` is the day it takes effect: the day the money came in when
+ * it is spread with the payment, the day of the setting off when a credit is
+ * set against an invoice later, the day of the transfer for a refund. `split`
+ * is the part of the invoice this amount pays, net and tax by rate, worked out
+ * so that the parts of one invoice add up to what it billed once it is paid;
+ * its booking, the EÜR and the VAT return under cash accounting go by it.
+ * Empty for a refund, and for a payment from before #327 until the server
+ * has worked it out once (migration 0167).
+ *
+ * Never changed and never removed on its own: it goes with its payment, which
+ * is reversed as a whole.
+ */
+export const paymentAllocations = pgTable(
+  'payment_allocations',
+  {
+    id: primaryId<'payment-allocation'>(),
+    ...tenantColumn,
+    paymentId: reference<'payment'>('payment_id').notNull(),
+    kind: text('kind').notNull(),
+    documentId: reference<'document'>('document_id'),
+    amountCents: integer('amount_cents').notNull(),
+    allocatedOn: date('allocated_on').notNull(),
+    split: jsonb('split'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    tenantIsolation(table.tenantId),
+    unique('payment_allocations_tenant_id_key').on(table.tenantId, table.id),
+    foreignKey({
+      columns: [table.tenantId, table.paymentId],
+      foreignColumns: [payments.tenantId, payments.id],
+      name: 'payment_allocations_payment_in_tenant',
+    }).onDelete('restrict'),
     foreignKey({
       columns: [table.tenantId, table.documentId],
       foreignColumns: [documents.tenantId, documents.id],
-      name: 'payments_document_in_tenant',
+      name: 'payment_allocations_document_in_tenant',
     }).onDelete('restrict'),
-    check('payments_amount_positive', sql`${table.amountCents} > 0`),
-    index('payments_document_idx').on(table.tenantId, table.documentId),
+    check('payment_allocations_amount_positive', sql`${table.amountCents} > 0`),
+    check('payment_allocations_kind_known', sql`${table.kind} in ('invoice', 'refund')`),
+    check(
+      'payment_allocations_invoice_names_document',
+      sql`(${table.kind} = 'invoice') = (${table.documentId} is not null)`,
+    ),
+    check(
+      'payment_allocations_refund_without_split',
+      sql`${table.kind} = 'invoice' or ${table.split} is null`,
+    ),
+    index('payment_allocations_payment_idx').on(table.tenantId, table.paymentId),
+    index('payment_allocations_document_idx').on(table.tenantId, table.documentId),
   ],
 )

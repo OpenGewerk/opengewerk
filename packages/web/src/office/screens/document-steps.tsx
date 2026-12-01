@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { documentKindLabel } from '../../app/labels.js'
 import {
   cancelDocument,
+  type GoingBack,
   issueDocument,
   makeSuccessor,
   missingFrom,
@@ -22,6 +23,25 @@ import { confirmationKey, PaymentConfirmation } from './document-payments.js'
 /** What went wrong with a call to the server, in a sentence somebody can act on. */
 export function reasonOf(error: unknown, offline: string): string {
   return error instanceof RequestRefused ? error.message : offline
+}
+
+/** The payments a refused cancellation names as going back with it, if it names any. */
+function paymentsGoingBack(error: unknown): GoingBack | undefined {
+  if (!(error instanceof RequestRefused) || error.status !== 409) {
+    return undefined
+  }
+
+  const body = typeof error.body === 'object' && error.body !== null ? error.body : {}
+  const named = 'reversing' in body ? body.reversing : undefined
+  const credits = 'credits' in body ? body.credits : undefined
+
+  return Array.isArray(named) &&
+    named.length > 0 &&
+    named.every((id) => typeof id === 'string') &&
+    typeof credits === 'object' &&
+    credits !== null
+    ? { reversing: named as string[], credits: credits as Record<string, number> }
+    : undefined
 }
 
 /**
@@ -271,17 +291,27 @@ export function CancelPanel({
   const navigate = useNavigate()
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
+  // The payments the server named that go back with this final invoice: the
+  // next press confirms exactly these (#327).
+  const [reversing, setReversing] = useState<GoingBack | undefined>(undefined)
 
   async function cancel() {
     setWorking(true)
     setTrouble(null)
 
     try {
-      const created = await cancelDocument(documentId)
+      const created = await cancelDocument(documentId, reversing)
 
       await client.synchronise()
       await navigate({ to: `/belege/${String(created['id'])}` })
     } catch (error) {
+      // A refusal that names no payments, such as one to try again, keeps
+      // what was confirmed; one that names them asks for them anew.
+      setReversing((before) =>
+        error instanceof RequestRefused && error.status === 409
+          ? (paymentsGoingBack(error) ?? before)
+          : undefined,
+      )
       setTrouble(
         reasonOf(
           error,

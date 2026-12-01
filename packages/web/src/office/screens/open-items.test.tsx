@@ -1,0 +1,843 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { InRouter } from '../../app/in-router.js'
+import type { OpenItems } from '../../session/open-items.js'
+import { aTenantChoice } from '../../session/test-tenants.js'
+import { OpenItemsCard, OpenItemsScreen } from './open-items.js'
+
+/**
+ * The open items (#327) on their screen: the open invoices with their state
+ * and the credits, a payment spread over the invoices of its customer, a
+ * credit set off and paid back, and nothing to press without the right to
+ * record payments.
+ */
+
+const customers = [
+  { id: 'c-1', name: 'Autohaus Brenner OHG', deletedAt: null },
+  { id: 'c-2', name: 'Hausverwaltung Süd GmbH', deletedAt: null },
+]
+
+vi.mock('@opengewerk/platform-web/sync', async (original) => ({
+  ...(await original<typeof import('@opengewerk/platform-web/sync')>()),
+  useRecords: () => customers,
+}))
+
+interface Call {
+  readonly path: string
+  readonly method: string
+  readonly body: unknown
+}
+
+let calls: Call[]
+let answers: Map<string, { status: number; body: unknown }>
+// Answers held back until a test lets them go.
+let held: Map<string, Promise<void>>
+
+function serverSays(method: string, path: string, body: unknown, status = 200): void {
+  answers.set(`${method} ${path}`, { status, body })
+}
+
+function signedInAs(rights?: readonly string[]) {
+  serverSays('GET', '/api/auth/get-session', {
+    user: { id: 'u-1', email: 'buero@nord.example.de', name: 'Britta Büro' },
+    session: { activeTenantId: 't-1' },
+  })
+  serverSays('GET', '/auth/tenants', [
+    aTenantChoice(['office'], rights === undefined ? {} : { rights: [...rights] }),
+  ])
+}
+
+let client: QueryClient
+
+function mount(cached?: OpenItems, what: 'screen' | 'card' = 'screen') {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  if (cached !== undefined) {
+    client.setQueryData(['open-items'], cached)
+  }
+
+  render(
+    <QueryClientProvider client={client}>
+      <InRouter>
+        {what === 'screen' ? <OpenItemsScreen /> : <OpenItemsCard customerId="c-2" />}
+      </InRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const fixed = new Date('2026-10-09T10:00:00Z')
+
+const final = {
+  documentId: 'd-240',
+  number: 'RE-2026-0240',
+  kind: 'final_invoice',
+  customerId: 'c-1',
+  customerName: 'Autohaus Brenner OHG',
+  documentDate: '2026-09-24',
+  dueOn: '2026-10-08',
+  billedCents: 1_186_826,
+  receivedCents: 500_000,
+  openCents: 686_826,
+  state: 'partly_paid',
+  overdueDays: 1,
+} as const
+
+const later = {
+  documentId: 'd-242',
+  number: 'RE-2026-0242',
+  kind: 'final_invoice',
+  customerId: 'c-1',
+  customerName: 'Autohaus Brenner OHG',
+  documentDate: '2026-10-01',
+  dueOn: '2026-10-15',
+  billedCents: 218_603,
+  receivedCents: 0,
+  openCents: 218_603,
+  state: 'open',
+  overdueDays: null,
+} as const
+
+const credit = {
+  paymentId: 'p-9',
+  customerId: 'c-2',
+  customerName: 'Hausverwaltung Süd GmbH',
+  receivedOn: '2026-09-30',
+  paymentCents: 129_470,
+  creditCents: 5_000,
+  spread: {
+    invoices: [{ number: 'RE-2026-0219', amountCents: 124_470 }],
+    refundedCents: 0,
+    creditCents: 5_000,
+  },
+} as const
+
+const items: OpenItems = { invoices: [final, later], credits: [credit], bankAccount: '1200' }
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: fixed })
+  calls = []
+  answers = new Map()
+  held = new Map()
+  serverSays('GET', '/payments/open-items', items)
+  serverSays('GET', '/payments/open-items?customerId=c-1', {
+    invoices: [later, final],
+    credits: [],
+    bankAccount: '1200',
+  })
+  serverSays('GET', '/payments/open-items?customerId=c-2', {
+    invoices: [{ ...later, documentId: 'd-231', number: 'RE-2026-0231', customerId: 'c-2' }],
+    credits: [credit],
+    bankAccount: '1200',
+  })
+  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+
+    calls.push({
+      path,
+      method,
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
+    })
+
+    // A write nobody set up is refused, so that a wrong method or path shows.
+    const answer =
+      answers.get(`${method} ${path}`) ??
+      (method === 'GET'
+        ? { status: 200, body: {} }
+        : { status: 404, body: { message: 'Nicht eingerichtet' } })
+
+    return (held.get(`${method} ${path}`) ?? Promise.resolve()).then(
+      () =>
+        new Response(JSON.stringify(answer.body), {
+          status: answer.status,
+          headers: { 'content-type': 'application/json' },
+        }),
+    )
+  })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('the open items', () => {
+  it('list the open invoices with their state and what is open, and the credits', async () => {
+    signedInAs()
+    mount()
+
+    const table = await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
+
+    expect(within(table).getByText('RE-2026-0240')).toBeDefined()
+    expect(within(table).getByText('Teilweise, überfällig seit 1 Tag')).toBeDefined()
+    expect(within(table).getByText('6.868,26')).toBeDefined()
+    expect(within(table).getByText('aus der Zahlung vom 30.09.2026')).toBeDefined()
+    expect(within(table).getByText('-50,00')).toBeDefined()
+    expect(screen.getByText('Davon überfällig').parentElement?.textContent).toMatch(/6\.868,26\s€/)
+  })
+
+  it('narrow to the overdue invoices and to the credits', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+    const table = await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
+
+    expect(within(table).getByText('RE-2026-0242')).toBeDefined()
+
+    await person.click(screen.getByRole('button', { name: 'Überfällig' }))
+
+    expect(within(table).queryByText('RE-2026-0242')).toBeNull()
+    expect(within(table).queryByText('aus der Zahlung vom 30.09.2026')).toBeNull()
+
+    await person.click(screen.getByRole('button', { name: 'Guthaben' }))
+
+    expect(within(table).queryByText('RE-2026-0240')).toBeNull()
+    expect(within(table).getByText('aus der Zahlung vom 30.09.2026')).toBeDefined()
+  })
+
+  it('record a payment on the invoice longest due first, the rest as credit', async () => {
+    signedInAs()
+    serverSays('POST', '/payments', { payment: { id: 'p-1' } }, 201)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '7000')
+
+    const share = await within(dialog).findByLabelText('Betrag für RE-2026-0240')
+
+    expect((share as HTMLInputElement).value).toBe('6.868,26')
+    expect(
+      (within(dialog).getByLabelText('Betrag für RE-2026-0242') as HTMLInputElement).value,
+    ).toBe('131,74')
+    expect(within(dialog).getByText(/Rest als Guthaben: 0,00\s€/)).toBeDefined()
+    expect(within(dialog).getByText('1200 Bank')).toBeDefined()
+
+    await person.clear(within(dialog).getByLabelText('Betrag für RE-2026-0242'))
+
+    expect(within(dialog).getByText(/Rest als Guthaben: 131,74\s€/)).toBeDefined()
+
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/payments')?.body,
+      ).toEqual({
+        customerId: 'c-1',
+        amountCents: 700_000,
+        receivedOn: '2026-10-09',
+        shares: [{ documentId: 'd-240', amountCents: 686_826 }],
+        key: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+        ),
+      })
+    })
+  })
+
+  it('refuse a payment that gives an invoice more than is open, before the server is asked', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '10000')
+
+    const share = await within(dialog).findByLabelText('Betrag für RE-2026-0242')
+
+    await person.clear(share)
+    await person.type(share, '3000')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(
+      await within(dialog).findByText(
+        /So viel fordert die Rechnung RE-2026-0242 nicht\. Offen ist noch 2\.186,03\s€\./,
+      ),
+    ).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('record nothing while the open invoices of the customer could not be read', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items?customerId=c-1', { message: 'Fehler' }, 500)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '7000')
+
+    expect(await within(dialog).findByText(/ließen sich nicht laden/)).toBeDefined()
+    expect(
+      (within(dialog).getByRole('button', { name: 'Zahlung buchen' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+    expect(within(dialog).queryByText(/Die Zahlung wird ganz sein Guthaben/)).toBeNull()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('send nothing while the invoices of the customer load again after a refusal', async () => {
+    signedInAs()
+    serverSays('POST', '/payments', { message: 'Die Rechnung ist nicht mehr offen.' }, 422)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '7000')
+    await within(dialog).findByLabelText('Betrag für RE-2026-0240')
+
+    // The list the refusal loads again stays out until the test lets it in.
+    let letIn = (): void => undefined
+
+    held.set(
+      'GET /payments/open-items?customerId=c-1',
+      new Promise<void>((resolve) => {
+        letIn = resolve
+      }),
+    )
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(await within(dialog).findByText('Die Rechnung ist nicht mehr offen.')).toBeDefined()
+    expect(
+      await within(dialog).findByText('Die offenen Rechnungen dieses Kunden werden geladen.'),
+    ).toBeDefined()
+
+    // Pressed again while the list loads, it sends nothing.
+    const book = within(dialog).getByRole('button', { name: 'Zahlung buchen' })
+
+    expect(
+      book.getAttribute('aria-disabled') === 'true' || (book as HTMLButtonElement).disabled,
+    ).toBe(true)
+    await person.click(book)
+
+    letIn()
+
+    await waitFor(() => {
+      expect(
+        within(dialog).queryByText('Die offenen Rechnungen dieses Kunden werden geladen.'),
+      ).toBeNull()
+    })
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+  })
+
+  it('send a payment again exactly as it was after its answer got lost', async () => {
+    signedInAs()
+    serverSays('POST', '/payments', { message: 'Keine Antwort' }, 502)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '7000')
+    await within(dialog).findByLabelText('Betrag für RE-2026-0240')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(
+      await within(dialog).findByText(/Ob die Anfrage angekommen ist, ist offen/),
+    ).toBeDefined()
+    expect(
+      (within(dialog).getByLabelText('Betrag für RE-2026-0240') as HTMLInputElement).disabled,
+    ).toBe(true)
+
+    serverSays('POST', '/payments', { payment: { id: 'p-1' } }, 201)
+    await person.click(within(dialog).getByRole('button', { name: 'Noch einmal senden' }))
+
+    await waitFor(() => {
+      expect(
+        calls.filter((call) => call.method === 'POST' && call.path === '/payments'),
+      ).toHaveLength(2)
+    })
+
+    const [first, second] = calls
+      .filter((call) => call.method === 'POST' && call.path === '/payments')
+      .map((call) => call.body)
+
+    expect(second).toEqual(first)
+  })
+
+  it('refuse a share that is no amount, rather than make it credit', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '100')
+
+    const share = await within(dialog).findByLabelText('Betrag für RE-2026-0240')
+
+    await person.clear(share)
+    await person.type(share, 'abc')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(
+      await within(dialog).findByText(
+        'Der Betrag für RE-2026-0240 ist kein Betrag in Euro und Cent.',
+      ),
+    ).toBeDefined()
+
+    // Less than nothing is no amount either.
+    await person.clear(share)
+    await person.type(share, '-10')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(
+      await within(dialog).findByText(
+        'Der Betrag für RE-2026-0240 ist kein Betrag in Euro und Cent.',
+      ),
+    ).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('ask again when an invoice somebody typed an amount for is no longer open', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '100')
+
+    const share = await within(dialog).findByLabelText('Betrag für RE-2026-0242')
+
+    await person.clear(share)
+    await person.type(share, '100')
+
+    // Paid elsewhere in the meantime: the list comes back without it.
+    serverSays('GET', '/payments/open-items?customerId=c-1', {
+      invoices: [final],
+      credits: [],
+      bankAccount: '1200',
+    })
+    await client.invalidateQueries()
+    await waitFor(() => {
+      expect(within(dialog).queryByLabelText('Betrag für RE-2026-0242')).toBeNull()
+    })
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(
+      await within(dialog).findByText(
+        /ist inzwischen nicht mehr offen\. Bitte die Verteilung prüfen\./,
+      ),
+    ).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('keep a refund to send again when the server turns away the second try for no reason of its own', async () => {
+    signedInAs()
+    serverSays('POST', '/payments/p-9/refunds', { message: 'Keine Antwort' }, 502)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Guthaben von Hausverwaltung Süd GmbH zurückzahlen',
+      }),
+    )
+
+    const refund = await screen.findByRole('dialog', { name: 'Guthaben zurückzahlen' })
+
+    await person.click(within(refund).getByRole('button', { name: 'Rückzahlung buchen' }))
+    expect(
+      await within(refund).findByText(/Ob die Anfrage angekommen ist, ist offen/),
+    ).toBeDefined()
+
+    // Signed out meanwhile: that says nothing about the first request.
+    serverSays('POST', '/payments/p-9/refunds', { message: 'Bitte neu anmelden.' }, 403)
+    await person.click(within(refund).getByRole('button', { name: 'Noch einmal senden' }))
+
+    expect(await within(refund).findByText(/Bitte neu anmelden\. Ob die Anfrage/)).toBeDefined()
+    expect((within(refund).getByLabelText(/Betrag in Euro/) as HTMLInputElement).disabled).toBe(
+      true,
+    )
+    expect(within(refund).getByRole('button', { name: 'Noch einmal senden' })).toBeDefined()
+  })
+
+  it('say there is no match rather than that nothing is open', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
+    await person.type(screen.getByRole('searchbox'), 'Zebra')
+
+    expect(await screen.findByText('Keine Treffer für „Zebra“.')).toBeDefined()
+  })
+
+  it('ask again when the invoice a set-off amount was typed for is no longer open', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Guthaben von Hausverwaltung Süd GmbH verrechnen',
+      }),
+    )
+
+    const setOff = await screen.findByRole('dialog', { name: 'Guthaben verrechnen' })
+
+    await within(setOff).findByText(/Danach sind von RE-2026-0231/)
+
+    const amount = within(setOff).getByLabelText(/Betrag in Euro/)
+
+    await person.clear(amount)
+    await person.type(amount, '30')
+
+    // Paid elsewhere: another invoice comes first now.
+    serverSays('GET', '/payments/open-items?customerId=c-2', {
+      invoices: [{ ...later, documentId: 'd-233', number: 'RE-2026-0233', customerId: 'c-2' }],
+      credits: [credit],
+      bankAccount: '1200',
+    })
+    await client.invalidateQueries()
+    await within(setOff).findByText(/Danach sind von RE-2026-0233/)
+    await person.click(within(setOff).getByRole('button', { name: 'Verrechnen' }))
+
+    expect(
+      await within(setOff).findByText(/für die der Betrag eingetragen war, ist nicht mehr offen/),
+    ).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('set nothing off while the invoices of the customer load again', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Guthaben von Hausverwaltung Süd GmbH verrechnen',
+      }),
+    )
+
+    const setOff = await screen.findByRole('dialog', { name: 'Guthaben verrechnen' })
+
+    await within(setOff).findByText(/Danach sind von RE-2026-0231/)
+
+    // The list loads again and stays out until the test lets it in.
+    let letIn = (): void => undefined
+
+    held.set(
+      'GET /payments/open-items?customerId=c-2',
+      new Promise<void>((resolve) => {
+        letIn = resolve
+      }),
+    )
+    void client.invalidateQueries()
+
+    const button = within(setOff).getByRole('button', { name: 'Verrechnen' })
+
+    await waitFor(() => {
+      expect((button as HTMLButtonElement).disabled).toBe(true)
+    })
+    await person.click(button)
+
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+
+    letIn()
+
+    await waitFor(() => {
+      expect((button as HTMLButtonElement).disabled).toBe(false)
+    })
+  })
+
+  it('set nothing off while the invoices could not be loaded again', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Guthaben von Hausverwaltung Süd GmbH verrechnen',
+      }),
+    )
+
+    const setOff = await screen.findByRole('dialog', { name: 'Guthaben verrechnen' })
+
+    await within(setOff).findByText(/Danach sind von RE-2026-0231/)
+
+    // The list it showed stays, but whether it still holds is unknown.
+    serverSays('GET', '/payments/open-items?customerId=c-2', { message: 'Fehler' }, 500)
+    await client.invalidateQueries()
+
+    expect(await within(setOff).findByText(/ließen sich nicht laden/)).toBeDefined()
+    expect(
+      (within(setOff).getByRole('button', { name: 'Verrechnen' }) as HTMLButtonElement).disabled,
+    ).toBe(true)
+  })
+
+  it('take an answer without its lists for no list, and record nothing on it', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items?customerId=c-1', {})
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '70')
+
+    expect(await within(dialog).findByText(/ließen sich nicht laden/)).toBeDefined()
+    expect(within(dialog).queryByText(/Die Zahlung wird ganz sein Guthaben/)).toBeNull()
+    expect(
+      (within(dialog).getByRole('button', { name: 'Zahlung buchen' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+  })
+
+  it('set a credit off against an open invoice of its customer, and pay one back', async () => {
+    signedInAs()
+    serverSays('POST', '/payments/p-9/set-offs', { id: 'a-1' }, 201)
+    serverSays('POST', '/payments/p-9/refunds', { id: 'a-2' }, 201)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Guthaben von Hausverwaltung Süd GmbH verrechnen',
+      }),
+    )
+
+    const setOff = await screen.findByRole('dialog', { name: 'Guthaben verrechnen' })
+
+    expect(
+      await within(setOff).findByText(/Danach sind von RE-2026-0231 noch 2\.136,03\s€ offen/),
+    ).toBeDefined()
+
+    await person.click(within(setOff).getByRole('button', { name: 'Verrechnen' }))
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.path === '/payments/p-9/set-offs')?.body).toEqual({
+        documentId: 'd-231',
+        amountCents: 5_000,
+        on: '2026-10-09',
+        key: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+        ),
+      })
+    })
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Guthaben von Hausverwaltung Süd GmbH zurückzahlen',
+      }),
+    )
+
+    const refund = await screen.findByRole('dialog', { name: 'Guthaben zurückzahlen' })
+
+    await person.clear(within(refund).getByLabelText(/Betrag in Euro/))
+    await person.type(within(refund).getByLabelText(/Betrag in Euro/), '60')
+    await person.click(within(refund).getByRole('button', { name: 'Rückzahlung buchen' }))
+
+    expect(await within(refund).findByText(/Das Guthaben ist 50,00\s€\./)).toBeDefined()
+    expect(calls.some((call) => call.path === '/payments/p-9/refunds')).toBe(false)
+
+    await person.clear(within(refund).getByLabelText(/Betrag in Euro/))
+    await person.type(within(refund).getByLabelText(/Betrag in Euro/), '50')
+    await person.click(within(refund).getByRole('button', { name: 'Rückzahlung buchen' }))
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.path === '/payments/p-9/refunds')?.body).toEqual({
+        amountCents: 5_000,
+        on: '2026-10-09',
+        key: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+        ),
+      })
+    })
+  })
+
+  it('send a refund again with the same key after its answer got lost, so it is recorded once', async () => {
+    signedInAs()
+    serverSays('POST', '/payments/p-9/refunds', { message: 'Keine Antwort' }, 502)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Guthaben von Hausverwaltung Süd GmbH zurückzahlen',
+      }),
+    )
+
+    const refund = await screen.findByRole('dialog', { name: 'Guthaben zurückzahlen' })
+
+    await person.click(within(refund).getByRole('button', { name: 'Rückzahlung buchen' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.path === '/payments/p-9/refunds')).toHaveLength(1)
+    })
+    expect(
+      await within(refund).findByText(/Ob die Anfrage angekommen ist, ist offen/),
+    ).toBeDefined()
+    expect((within(refund).getByLabelText(/Betrag in Euro/) as HTMLInputElement).disabled).toBe(
+      true,
+    )
+
+    serverSays('POST', '/payments/p-9/refunds', { id: 'a-2' }, 201)
+    await person.click(within(refund).getByRole('button', { name: 'Noch einmal senden' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.path === '/payments/p-9/refunds')).toHaveLength(2)
+    })
+
+    const [first, second] = calls
+      .filter((call) => call.path === '/payments/p-9/refunds')
+      .map((call) => (call.body as { key: string }).key)
+
+    expect(first).toMatch(/^[0-9a-f-]{36}$/)
+    expect(second).toBe(first)
+  })
+
+  it('reverse the payment a credit is left of, naming every invoice it went to', async () => {
+    signedInAs()
+    serverSays('POST', '/payments/p-9/reversal', { id: 'p-9', reversedOn: '2026-10-09' })
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: /Zahlung vom 30\.09\.2026 über 1\.294,70\s€ stornieren/,
+      }),
+    )
+
+    const asking = await screen.findByRole('alertdialog', { name: 'Zahlung stornieren' })
+
+    expect(
+      within(asking).getByText(/RE-2026-0219 mit 1\.244,70\s€, Guthaben 50,00\s€\./),
+    ).toBeDefined()
+    expect(calls.some((call) => call.path === '/payments/p-9/reversal')).toBe(false)
+
+    await person.click(within(asking).getByRole('button', { name: 'Stornieren' }))
+
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/payments/p-9/reversal')
+          ?.body,
+      ).toEqual({ creditCents: 5_000 })
+    })
+  })
+
+  it('say before the reversal that a final invoice keeps the payment, and send nothing', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', {
+      ...items,
+      credits: [
+        {
+          ...credit,
+          spread: {
+            ...credit.spread,
+            invoices: [
+              { number: 'RE-2026-0219', amountCents: 124_470, takenOffBy: 'RE-2026-0300' },
+            ],
+          },
+        },
+      ],
+    })
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: /Zahlung vom 30\.09\.2026 über 1\.294,70\s€ stornieren/,
+      }),
+    )
+
+    const asking = await screen.findByRole('alertdialog', { name: 'Zahlung stornieren' })
+
+    expect(
+      within(asking).getByText(
+        /Die Schlussrechnung RE-2026-0300 zieht ab, .*Erst die Schlussrechnung stornieren/,
+      ),
+    ).toBeDefined()
+
+    await person.click(within(asking).getByRole('button', { name: 'Schließen' }))
+
+    expect(calls.some((call) => call.path === '/payments/p-9/reversal')).toBe(false)
+  })
+
+  it('ask nothing of the server for whoever may not see payments', async () => {
+    signedInAs(['document.read'])
+    mount()
+
+    expect(
+      await screen.findByText('Die offenen Posten sieht, wer Zahlungen sehen darf.'),
+    ).toBeDefined()
+    expect(calls.some((call) => call.path.startsWith('/payments/'))).toBe(false)
+  })
+
+  it('show nothing the cache still holds to whoever may no longer see payments', async () => {
+    signedInAs(['document.read'])
+    mount(items)
+
+    expect(
+      await screen.findByText('Die offenen Posten sieht, wer Zahlungen sehen darf.'),
+    ).toBeDefined()
+    expect(screen.queryByText('RE-2026-0240')).toBeNull()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('offer at the customer the credit to set off and pay back, and its reversal in the list', async () => {
+    signedInAs()
+    mount(undefined, 'card')
+
+    expect(await screen.findByRole('button', { name: /verrechnen/i })).toBeDefined()
+    expect(screen.getByRole('button', { name: /zurückzahlen/i })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /stornieren/i })).toBeNull()
+  })
+
+  it('offer nothing to press to whoever may only read payments', async () => {
+    signedInAs(['payment.read'])
+    mount()
+
+    await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
+
+    expect(screen.queryByRole('button', { name: 'Zahlung erfassen' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /verrechnen/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /zurückzahlen/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /stornieren/ })).toBeNull()
+  })
+})

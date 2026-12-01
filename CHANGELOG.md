@@ -7,6 +7,76 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- Offene Posten im Büro unter „Buchhaltung“ (#327): jede festgeschriebene Rechnung, bis sie bezahlt oder storniert ist,
+  mit Fälligkeit, überfälligen Tagen und dem, was offen ist, dazu die Guthaben von Kunden. Eine Zahlung verteilt sich
+  auf die offenen Rechnungen ihres Kunden, die am längsten fällige zuerst, und was darüber hinausgeht, wird Guthaben,
+  das sich mit einer späteren Rechnung verrechnen oder zurückzahlen lässt. Die Kundenakte zeigt dieselben Posten für den
+  Kunden, mit „Verrechnen“, „Zurückzahlen“ und „Zahlung erfassen“; storniert wird eine Zahlung unter „Offene Posten“
+  oder an der Rechnung. Damit weiß OpenGewerk, was bezahlt ist, und Mahnwesen, Skonto und EÜR bauen darauf auf. Ein Kunde, der nach
+  einer Löschanfrage gesperrt ist, steht dort wie in jeder Liste nicht und bekommt kein neues Guthaben; erfasst wird
+  bei ihm höchstens, was seine Rechnungen noch fordern.
+- Zahlungen und Rückzahlungen buchen ins Journal, sobald der Betrieb seinen Kontenrahmen gewählt hat: der Betrag
+  zwischen Bank und Forderungen, und bei Ist-Versteuerung und bei Abschlagsrechnungen dazu die Umsatzsteuer, die mit
+  der Zahlung fällig wird, anteilig je Steuersatz. Eine Verrechnung bucht nur diese Steuer. So steht die
+  Umsatzsteuer in dem Monat, in dem sie entsteht. Ist die Rechnung von vor der Wahl des Kontenrahmens und hat
+  deshalb keine eigene Buchung, buchen Zahlung und Verrechnung in diesen beiden Fällen Erlös und Umsatzsteuer aus den
+  Forderungen, denn sonst stünde der Erlös nirgends.
+- Die Frist „Rechnung überfällig“ (#327): Am Tag nach dem Zahlungsziel entsteht eine Aufgabe, der Zahlung nachzugehen.
+  Die Frist entfällt, sobald die Rechnung bezahlt, storniert oder von einer Schlussrechnung abgezogen ist. Die Aufgabe
+  hängt an keinem Kunden, Auftrag oder Objekt und kommt deshalb nicht auf die Geräte der Monteure dort, nur auf das
+  Gerät dessen, der sie erledigt, und auf die Geräte im Büro. Wer sie erledigt, ist von Haus aus der Inhaber und lässt
+  sich unter „Einstellungen, Fristen“ ändern.
+- Einschränkung: Entfällt eine Frist, bleibt ihre Aufgabe offen, bis jemand sie erledigt; das gilt für jede Frist mit
+  Aufgabe, auch für „Angebot nachfassen“ (#1166).
+- Einschränkung: Eine Zahlung, die ganz Guthaben war und ganz zurückgezahlt ist, steht weder an einer Rechnung noch bei
+  einem Guthaben und lässt sich deshalb in der Oberfläche nicht stornieren; dafür braucht es eine Liste aller Zahlungen
+  (#1165).
+
+### Geändert
+
+- Eine falsch erfasste Zahlung wird storniert, an der Rechnung oder bei einem Guthaben unter „Offene Posten“; entfernen
+  lässt sie sich nicht mehr (#327). Das Storno bucht alles zurück, und die Buchungen bleiben im Journal stehen, wie
+  es die GoBD verlangen.
+- Mehr als offen ist, lässt sich an einer Rechnung jetzt erfassen (#327). Der Rest wird Guthaben des Kunden; bisher
+  lehnte OpenGewerk den Eingang ab.
+- Bei Soll-Versteuerung bucht die Schlussrechnung die Umsatzsteuer einer Abschlagszahlung, die erst nach dem Ende
+  der Arbeit eingegangen ist, mit der Arbeit und storniert die Buchung der Zahlung (#327). Die Steuer der ganzen
+  Leistung entsteht an deren Ende und gehört in diese Voranmeldung, nicht in die des Zahlungseingangs. Wird die
+  Schlussrechnung storniert, ist die Steuer der Zahlung wieder fällig; eine neue Schlussrechnung bucht sie wieder mit
+  der Arbeit, und ein späteres Storno der Zahlung nimmt sie mit zurück.
+- Zahlung, Verrechnung und Rückzahlung schickt das Formular mit einem Schlüssel (#327). Geht eine Antwort verloren und
+  dieselbe Anfrage kommt noch einmal, bucht der Server sie nicht ein zweites Mal.
+- Ein Kunde, dem der Betrieb aus einem Guthaben noch Geld schuldet, wird nicht gelöscht (#327). Solange das Guthaben
+  weder verrechnet noch zurückgezahlt ist, läuft mit ihm noch etwas; der Tag einer Zahlung und einer Rückzahlung zählt
+  als Kontakt. Beim Löschen geht eine Zahlung mit dem Kunden, wenn sie nichts gebucht hat; eine gebuchte bleibt mit
+  ihren Buchungen und zeigt auf den geleerten Kunden.
+- Die Karte an einer Abschlagsrechnung, die eine Schlussrechnung abzieht, nennt diese Schlussrechnung statt eines
+  offenen Betrags und bietet weder Erfassen noch Stornieren an (#327). Den Rest fordert die Schlussrechnung.
+- Die Zahlungen, die seit der Wahl des Kontenrahmens an Rechnungen erfasst wurden, bucht der Server beim ersten
+  Start nach dem Update einmal nach (#327). Zahlungen aus der Zeit davor bleiben außerhalb des Journals, wie die
+  Belege aus dieser Zeit. Eine Zahlung, die an einer Abschlagsrechnung erst erfasst wurde, nachdem eine festgeschriebene
+  Schlussrechnung diese schon abgezogen hatte, geht mit dem Update zuerst an die Abschlagsrechnung, soweit dort weniger
+  erfasst ist, als die Schlussrechnung als eingegangen abgezogen hat, dann an die Schlussrechnung bis zu dem, was diese
+  fordert; der Rest wird Guthaben des Kunden. Warum: Ganz an der Abschlagsrechnung hätte die Zahlung Steuer oder Erlös
+  ein zweites Mal gebucht, ganz an der Schlussrechnung hätte sie mehr sein können, als diese fordert.
+- Einschränkung: Ein Kunde, der schon vor dem Update nach einer Löschanfrage gesperrt wurde, kann aus einer solchen
+  Zahlung ein Guthaben bekommen, das keine Liste zeigt und ihn vor dem Löschen hält (#1169).
+- Einschränkung: Eine Rechnung, auf die etwas gezahlt ist, wird weiter erst storniert, wenn ihre Zahlungen storniert
+  sind. Nur eine Schlussrechnung nimmt eine Zahlung, die auch eine von ihr abgezogene Abschlagsrechnung bezahlt hat,
+  beim Storno mit, wenn das Büro das bestätigt: Diese Zahlung lässt sich erst nach der Schlussrechnung stornieren, und
+  ohne das Mitnehmen ginge keine der beiden mehr zurück. Deshalb geht das Guthaben einer solchen Zahlung mit keiner
+  anderen Schlussrechnung als der, die sie bindet, und bei zwei bindenden mit keiner; mit jeder anderen Rechnung und
+  als Rückzahlung geht es weiter. Was das Storno einer bezahlten Rechnung bis zur Rückzahlung an der Umsatzsteuer ändert (§ 17 UStG), kommt mit
+  der Rechnungskorrektur (#330).
+
+### Behoben
+
+- Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
+  während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
+  noch etwas offen ist.
+
 ## [0.10.0] - 2026-11-30
 
 Mit der zehnten Fassung beginnt Phase 3 mit der Buchhaltung. Ein Betrieb wählt unter „Einstellungen, Kontenrahmen“

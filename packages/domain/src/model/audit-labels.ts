@@ -290,6 +290,8 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       document_date: 'Belegdatum',
       text: 'Buchungstext',
       document_id: 'Beleg',
+      payment_id: 'Zahlung',
+      allocation_id: 'Zuordnung einer Zahlung',
       reverses_id: 'Storniert die Buchung',
       created_by: 'Gebucht von',
       posted_at: 'Gebucht am',
@@ -571,9 +573,28 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
     },
   },
   location_consents: { label: 'Einwilligung zum Standort', fields: { given: 'Erteilt' } },
+  payment_allocations: {
+    label: 'Zuordnung einer Zahlung',
+    fields: {
+      payment_id: 'Zahlung',
+      kind: 'Art',
+      document_id: 'Rechnung',
+      amount_cents: 'Betrag',
+      allocated_on: 'Wirksam am',
+      split: 'Anteil je Steuersatz',
+    },
+  },
   payments: {
     label: 'Zahlungseingang',
-    fields: { amount_cents: 'Betrag', received_on: 'Eingegangen am' },
+    fields: {
+      customer_id: 'Kunde',
+      amount_cents: 'Betrag',
+      received_on: 'Eingegangen am',
+      account: 'Konto',
+      journal: 'Buchung',
+      reversed_on: 'Storniert am',
+      reversed_at: 'Storniert um',
+    },
   },
   purchase_prices: {
     label: 'Einkaufspreis',

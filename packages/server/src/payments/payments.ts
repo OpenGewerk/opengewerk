@@ -1,51 +1,1444 @@
 import {
+  accountFor,
+  allocationBookingOf,
+  allocationPosting,
+  type BilledAmount,
+  type Chart,
+  creditDayProblem,
+  type CustomerId,
   currentContent,
+  type DocumentContent,
   type DocumentId,
   type IsoDate,
+  type JournalEntryId,
+  openItemOf,
+  type OpenItemState,
   type Payment,
+  type PaymentAccount,
+  type PaymentAllocation,
+  type PaymentJournal,
   paymentProblem,
+  receiptPosting,
+  receivedShare,
   receivesPayments,
+  refundPosting,
+  type Share,
+  sharesProblem,
+  splitOf,
+  supplyDateOf,
   type TenantId,
 } from '@opengewerk/domain'
-import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { createHash } from 'node:crypto'
 
-import { documents, documentSnapshots, payments } from '../database/schema/index.js'
+import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
-/** A payment that is not recorded, with the sentence saying why. */
+import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
+import { book, bookingOf, reverse } from '../database/journal.js'
+import { parameterAt } from '../database/parameters.js'
+import {
+  customers,
+  documents,
+  documentSnapshots,
+  journalEntries,
+  paymentAllocations,
+  payments,
+} from '../database/schema/index.js'
+import { customerRestricted, notRestricted } from '../privacy/customer-erasure.js'
+
+/** A payment or a use of a credit that is not recorded, with the sentence saying why. */
 export class PaymentRefused extends Error {}
 
-/** What came in on an invoice, and what that leaves open. */
-export interface PaymentsOf {
-  readonly payments: readonly Payment[]
-  /** What the invoice asks for, gross, as its frozen state says. */
-  readonly billedCents: number
-  readonly receivedCents: number
+/**
+ * The key a client gives a write of money (#327), drawn once when somebody
+ * opens the form. Sent again because an answer got lost, the write is done
+ * once: the second request answers with what the first one wrote. Without a
+ * key every request writes, as before.
+ */
+function requestKey(value: unknown, tenantId: TenantId, scope = ''): string | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+
+  if (!isUuid(value)) {
+    throw new PaymentRefused('Die Kennung des Formulars ist keine gültige Kennung.')
+  }
+
+  // The key of the row is drawn from the key of the form and the business:
+  // the same key sent by another business names another row, so that a key
+  // says nothing about whether a row of another business has it.
+  // At the card of an invoice the key is that invoice's too, so that the
+  // same key at another invoice names another row.
+  const bytes = createHash('sha256').update(`${tenantId}:${scope}:${value.toLowerCase()}`).digest()
+
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x80
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80
+
+  const hex = bytes.subarray(0, 16).toString('hex')
+
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-function asPayment(row: typeof payments.$inferSelect): Payment {
+/**
+ * What a request with this key wrote already, if it is the same payment
+ * spread the same way. The spread is that of the first request: the
+ * allocations written with the payment, in its transaction, not those a later
+ * set-off or refund added.
+ */
+async function earlierPayment(
+  tx: TenantTransaction,
+  key: string,
+  payment: {
+    readonly customerId: string
+    readonly amountCents: number
+    readonly receivedOn: IsoDate
+  },
+  sameSpread: (first: readonly AllocationRow[]) => boolean,
+): Promise<RecordedPayment | null> {
+  const [earlier] = await tx
+    .select()
+    .from(payments)
+    .where(eq(payments.id, key as never))
+
+  if (!earlier) {
+    return null
+  }
+
+  if (
+    earlier.customerId !== payment.customerId ||
+    earlier.amountCents !== payment.amountCents ||
+    earlier.receivedOn !== payment.receivedOn
+  ) {
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  // Written in the same transaction, they carry the same moment as the
+  // payment, compared in the database: a JavaScript date drops the microseconds.
+  const first = await tx
+    .select()
+    .from(paymentAllocations)
+    .where(
+      and(
+        eq(paymentAllocations.paymentId, earlier.id),
+        sql`${paymentAllocations.createdAt} = (select p.created_at from payments p where p.id = ${earlier.id})`,
+      ),
+    )
+    .orderBy(asc(paymentAllocations.id))
+
+  if (!sameSpread(first)) {
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  return { payment: asPayment(earlier), allocations: first.map(asAllocation) }
+}
+
+/** Whether the allocations a payment was written with are exactly these shares. */
+function spreadAs(shares: readonly Share[]): (first: readonly AllocationRow[]) => boolean {
+  const wanted = shares
+    .map((share) => `${share.documentId.toLowerCase()} ${String(share.amountCents)}`)
+    .sort()
+    .join(',')
+
+  return (first) =>
+    first
+      .map((allocation) => `${allocation.documentId ?? ''} ${String(allocation.amountCents)}`)
+      .sort()
+      .join(',') === wanted
+}
+
+/** What a request with this key wrote already, if it is the same allocation. */
+async function earlierAllocation(
+  tx: TenantTransaction,
+  key: string,
+  allocation: {
+    readonly paymentId: string
+    readonly kind: PaymentAllocation['kind']
+    readonly documentId: string | null
+    readonly amountCents: unknown
+    readonly allocatedOn: unknown
+  },
+): Promise<PaymentAllocation | null> {
+  const [earlier] = await tx
+    .select()
+    .from(paymentAllocations)
+    .where(eq(paymentAllocations.id, key as never))
+
+  if (!earlier) {
+    return null
+  }
+
+  if (
+    earlier.paymentId !== allocation.paymentId ||
+    earlier.kind !== allocation.kind ||
+    earlier.documentId !== allocation.documentId ||
+    earlier.amountCents !== allocation.amountCents ||
+    earlier.allocatedOn !== allocation.allocatedOn
+  ) {
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon etwas anderes erfasst worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  return asAllocation(earlier)
+}
+
+type PaymentRow = typeof payments.$inferSelect
+type AllocationRow = typeof paymentAllocations.$inferSelect
+
+function asPayment(row: PaymentRow): Payment {
   return {
     id: row.id,
-    documentId: row.documentId as DocumentId,
+    customerId: row.customerId as CustomerId,
     amountCents: row.amountCents,
     receivedOn: row.receivedOn as IsoDate,
+    account: row.account as PaymentAccount,
+    journal: row.journal as PaymentJournal,
+    reversedOn: (row.reversedOn as IsoDate | null) ?? null,
+  }
+}
+
+function asAllocation(row: AllocationRow): PaymentAllocation {
+  return {
+    id: row.id,
+    paymentId: row.paymentId,
+    kind: row.kind as PaymentAllocation['kind'],
+    documentId: (row.documentId as DocumentId | null) ?? null,
+    amountCents: row.amountCents,
+    allocatedOn: row.allocatedOn as IsoDate,
+  }
+}
+
+const format = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })
+
+function euros(cents: number): string {
+  return format.format(cents / 100)
+}
+
+// --- What an invoice is to the open items ------------------------------------
+
+/**
+ * The content of a snapshot in the shape of today, or null for one that holds
+ * no figures: a list over all invoices passes such a row over rather than
+ * failing for every other.
+ */
+function figuresOf(stored: unknown): DocumentContent | null {
+  try {
+    const content = currentContent(stored as never)
+
+    return typeof content === 'object' &&
+      content !== null &&
+      typeof (content as { billed?: unknown }).billed === 'object' &&
+      (content as { billed?: unknown }).billed !== null
+      ? content
+      : null
+  } catch {
+    return null
+  }
+}
+
+/** An issued invoice as the payments read it: what it billed, by its snapshot. */
+interface Invoice {
+  readonly id: DocumentId
+  readonly kind: DocumentContent['kind']
+  readonly number: string | null
+  readonly customerId: CustomerId
+  readonly content: DocumentContent
+}
+
+/**
+ * An issued invoice that takes payments, or the sentence why a payment cannot
+ * go to it. With `lock` the row of the document is locked for the rest of the
+ * transaction, so that two payments at the same moment are counted one after
+ * the other and a cancellation waits for them, or they for it.
+ */
+async function invoiceFor(
+  tx: TenantTransaction,
+  documentId: string,
+  { lock = false }: { readonly lock?: boolean } = {},
+): Promise<Invoice | string> {
+  const query = tx
+    .select({
+      id: documents.id,
+      kind: documents.kind,
+      status: documents.status,
+      number: documents.number,
+      customerId: documents.customerId,
+    })
+    .from(documents)
+    .where(and(eq(documents.id, documentId as DocumentId), isNull(documents.deletedAt)))
+  const [row] = lock ? await query.for('update') : await query
+
+  if (!row) {
+    return 'Diesen Beleg gibt es nicht.'
+  }
+
+  if (!receivesPayments(row.kind)) {
+    return 'Eine Zahlung geht nur an eine Rechnung, die etwas fordert.'
+  }
+
+  if (row.status !== 'issued') {
+    return row.status === 'cancelled'
+      ? `Die Rechnung ${row.number ?? ''} ist storniert, auf sie geht nichts mehr ein.`
+      : 'Eine Zahlung geht erst an eine festgeschriebene Rechnung.'
+  }
+
+  const [snapshot] = await tx
+    .select({ content: documentSnapshots.content })
+    .from(documentSnapshots)
+    .where(eq(documentSnapshots.documentId, row.id))
+
+  if (!snapshot) {
+    return `Zur Rechnung ${row.number ?? ''} ist nicht festgehalten, was sie fordert.`
+  }
+
+  return {
+    id: row.id as DocumentId,
+    kind: row.kind,
+    number: row.number,
+    customerId: row.customerId as CustomerId,
+    content: currentContent(snapshot.content),
   }
 }
 
 /**
- * The payments of one invoice, oldest first, and what the invoice asks for.
+ * The number of the issued final invoice that takes a progress invoice off,
+ * or null. What the progress invoice billed and did not receive is asked for
+ * there (section 14 (5) UStG), so it is not open on its own any more.
+ */
+export async function supersededBy(
+  tx: TenantTransaction,
+  number: string | null,
+): Promise<string | null> {
+  if (number === null) {
+    return null
+  }
+
+  const rows = await tx.execute<{ number: string | null }>(sql`
+    select f.number
+      from documents f
+      join document_snapshots s on s.document_id = f.id
+     where f.kind = 'final_invoice' and f.status = 'issued' and f.deleted_at is null
+       and s.content -> 'deductions' @> ${JSON.stringify([{ number }])}::jsonb
+     limit 1`)
+
+  return rows.rows[0]?.number ?? null
+}
+
+/**
+ * Why a payment's credit is not set off against a final invoice, or null. A
+ * final invoice that takes off a progress invoice the payment paid binds the
+ * payment: it goes back only after that final invoice, whose cancellation
+ * takes it along (#327). On any other final invoice, or bound to two, it
+ * could close a circle in which each cancellation waits for another one, so
+ * a bound payment is set off against its one final invoice only; against
+ * every other invoice, and as a refund, it goes as before.
+ */
+async function bindingProblem(
+  tx: TenantTransaction,
+  paymentId: string,
+  invoice: { readonly kind: string; readonly number: string | null },
+): Promise<string | null> {
+  if (invoice.kind !== 'final_invoice') {
+    return null
+  }
+
+  const finals = await supersedingFinals(tx)
+  const paidOn = await tx
+    .select({ kind: documents.kind, number: documents.number })
+    .from(paymentAllocations)
+    .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
+    .where(eq(paymentAllocations.paymentId, paymentId as never))
+  const binding = [
+    ...new Set(
+      paidOn.flatMap((row) => {
+        const final = row.number === null ? undefined : finals.get(row.number)
+
+        return row.kind === 'progress_invoice' && final !== undefined ? [final] : []
+      }),
+    ),
+  ].sort()
+
+  if (binding.length === 0 || (binding.length === 1 && binding[0] === invoice.number)) {
+    return null
+  }
+
+  return binding.length === 1
+    ? `Diese Zahlung bezahlte eine Abschlagsrechnung, die die Schlussrechnung ${binding[0] ?? ''} ` +
+        'abzieht. Ihr Guthaben geht deshalb mit keiner anderen Schlussrechnung, sonst ließe sich ' +
+        'keine der beiden mehr stornieren; mit einer anderen Rechnung oder als Rückzahlung schon.'
+    : `Diese Zahlung bezahlte Abschlagsrechnungen, die die Schlussrechnungen ${binding.join(', ')} ` +
+        'abziehen. Ihr Guthaben geht deshalb mit keiner Schlussrechnung, sonst ließe sich keine ' +
+        'von ihnen mehr stornieren; mit einer anderen Rechnung oder als Rückzahlung schon.'
+}
+
+/**
+ * Why a payment is not reversed while an issued final invoice takes off what
+ * it paid on a progress invoice, or null: the final invoice would then take
+ * off money that never came in. `except` passes over the final invoice whose
+ * cancellation takes the payment along.
+ */
+export async function keptByFinal(
+  tx: TenantTransaction,
+  paymentId: string,
+  except: string | null = null,
+): Promise<string | null> {
+  // A reversed payment is kept by nothing: the final invoice took off none of it.
+  const allocations = await tx
+    .select({ number: documents.number })
+    .from(paymentAllocations)
+    .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(paymentAllocations.paymentId, paymentId as never), isNull(payments.reversedAt)))
+
+  for (const allocation of allocations) {
+    const final = await supersededBy(tx, allocation.number)
+
+    if (final !== null && final !== except) {
+      return (
+        `Die Schlussrechnung ${final} zieht ab, was diese Zahlung auf die Rechnung ` +
+        `${allocation.number ?? ''} gezahlt hat. Erst die Schlussrechnung stornieren.`
+      )
+    }
+  }
+
+  return null
+}
+
+/** The numbers of every progress invoice an issued final invoice takes off. */
+async function supersededNumbers(tx: TenantTransaction): Promise<ReadonlySet<string>> {
+  return new Set((await supersedingFinals(tx)).keys())
+}
+
+/** The number of the issued final invoice by each progress invoice it takes off. */
+async function supersedingFinals(tx: TenantTransaction): Promise<ReadonlyMap<string, string>> {
+  const rows = await tx.execute<{ number: string; final: string }>(sql`
+    select distinct d ->> 'number' as number, f.number as final
+      from documents f
+      join document_snapshots s on s.document_id = f.id
+      cross join lateral jsonb_array_elements(
+        case jsonb_typeof(s.content -> 'deductions') when 'array' then s.content -> 'deductions' else '[]'::jsonb end
+      ) d
+     where f.kind = 'final_invoice' and f.status = 'issued' and f.deleted_at is null`)
+
+  return new Map(rows.rows.map((row) => [row.number, row.final]))
+}
+
+/**
+ * The allocations on an invoice that count, oldest first: those of payments
+ * that are not reversed.
+ */
+async function activeAllocationsOf(
+  tx: TenantTransaction,
+  documentId: DocumentId,
+): Promise<AllocationRow[]> {
+  const rows = await tx
+    .select({ allocation: paymentAllocations })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(paymentAllocations.documentId, documentId), isNull(payments.reversedAt)))
+    .orderBy(
+      asc(paymentAllocations.allocatedOn),
+      asc(paymentAllocations.createdAt),
+      asc(paymentAllocations.id),
+    )
+
+  return rows.map((row) => row.allocation)
+}
+
+/** What is still open on an invoice: what it billed less what its allocations pay. */
+async function openOf(tx: TenantTransaction, invoice: Invoice): Promise<number> {
+  const allocated = (await activeAllocationsOf(tx, invoice.id)).reduce(
+    (sum, row) => sum + row.amountCents,
+    0,
+  )
+
+  return Math.max(invoice.content.billed.grossCents - allocated, 0)
+}
+
+/**
+ * Works out the part of the invoice each allocation of it pays where a
+ * payment from before #327 left it empty (migration 0167), in the order they
+ * came in, and keeps it. Returns the parts of all allocations that count.
+ */
+async function settledSplits(
+  tx: TenantTransaction,
+  invoice: Invoice,
+  allocations: readonly AllocationRow[],
+): Promise<BilledAmount[]> {
+  const splits: BilledAmount[] = []
+
+  for (const allocation of allocations) {
+    if (allocation.split !== null) {
+      splits.push(allocation.split as BilledAmount)
+      continue
+    }
+
+    const split = splitOf(invoice.content.billed, splits, allocation.amountCents)
+
+    await tx
+      .update(paymentAllocations)
+      .set({ split })
+      .where(eq(paymentAllocations.id, allocation.id))
+    splits.push(split)
+  }
+
+  return splits
+}
+
+/** Whether the business was taxed on what it received on the day of the work of an invoice. */
+async function cashAccountingOf(tx: TenantTransaction, content: DocumentContent): Promise<boolean> {
+  return (await parameterAt(tx, 'cash_accounting.permitted', supplyDateOf(content)))?.value === 1
+}
+
+/** Whether an invoice has its booking in the journal (#322). */
+async function hasBooking(tx: TenantTransaction, documentId: DocumentId): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: journalEntries.id })
+    .from(journalEntries)
+    .where(and(eq(journalEntries.documentId, documentId), eq(journalEntries.kind, 'regular')))
+    .limit(1)
+
+  return row !== undefined
+}
+
+// --- Booking -----------------------------------------------------------------
+
+/** A text naming invoices by number, never the customer. */
+function invoicesText(prefix: string, numbers: readonly (string | null)[]): string {
+  const named = numbers.filter((number): number is string => number !== null && number !== '')
+
+  if (named.length === 0) {
+    return `${prefix}, Guthaben`
+  }
+
+  return named.length === 1
+    ? `${prefix} ${named[0] ?? ''}`
+    : `${prefix} ${named[0] ?? ''} und ${String(named.length - 1)} weitere`
+}
+
+/**
+ * Makes an allocation to an invoice and books what it books (#327): the part
+ * of the invoice it pays is worked out against the allocations before it,
+ * kept with it, and booked on the first open day from its own.
+ */
+async function allocate(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  chart: Chart | null,
+  payment: PaymentRow,
+  invoice: Invoice,
+  amountCents: number,
+  on: IsoDate,
+  text: string,
+  key: string | null = null,
+): Promise<AllocationRow> {
+  const before = await settledSplits(tx, invoice, await activeAllocationsOf(tx, invoice.id))
+  const split = splitOf(invoice.content.billed, before, amountCents)
+  const [row] = await tx
+    .insert(paymentAllocations)
+    .values({
+      ...(key === null ? {} : { id: key as never }),
+      tenantId,
+      paymentId: payment.id,
+      kind: 'invoice',
+      documentId: invoice.id,
+      amountCents,
+      allocatedOn: on,
+      split,
+    })
+    .onConflictDoNothing({ target: paymentAllocations.id })
+    .returning()
+
+  if (!row) {
+    // Only a key can be taken: the payment is locked, so the same request
+    // cannot write it at the same moment.
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon etwas anderes erfasst worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  if (chart !== null) {
+    await bookAllocation(tx, tenantId, chart, row, invoice, split, text)
+  }
+
+  return row
+}
+
+async function bookAllocation(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  chart: Chart,
+  allocation: AllocationRow,
+  invoice: Invoice,
+  split: BilledAmount,
+  text: string,
+): Promise<void> {
+  const booking = allocationBookingOf({
+    kind: invoice.kind,
+    taxTreatment: invoice.content.taxTreatment,
+    booked: await hasBooking(tx, invoice.id),
+    cashAccounting: await cashAccountingOf(tx, invoice.content),
+  })
+  const draft = allocationPosting(chart, {
+    booking,
+    taxTreatment: invoice.content.taxTreatment,
+    split,
+    bookedOn: await firstOpenDayFrom(tx, chart, allocation.allocatedOn as IsoDate),
+    documentDate: allocation.allocatedOn as IsoDate,
+    text,
+  })
+
+  if (draft !== null) {
+    await book(tx, {
+      tenantId,
+      chart,
+      draft,
+      paymentId: allocation.paymentId,
+      allocationId: allocation.id,
+    })
+  }
+}
+
+async function bookReceipt(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  chart: Chart,
+  payment: PaymentRow,
+  text: string,
+): Promise<void> {
+  const draft = receiptPosting(chart, {
+    bookedOn: await firstOpenDayFrom(tx, chart, payment.receivedOn as IsoDate),
+    documentDate: payment.receivedOn as IsoDate,
+    amountCents: payment.amountCents,
+    text,
+  })
+
+  await book(tx, { tenantId, chart, draft, paymentId: payment.id })
+}
+
+// --- Recording ---------------------------------------------------------------
+
+/** A payment with where it went. */
+export interface RecordedPayment {
+  readonly payment: Payment
+  readonly allocations: readonly PaymentAllocation[]
+}
+
+function supersededSentence(final: string, number: string | null, what: string): string {
+  return (
+    `Die Schlussrechnung ${final} zieht die Rechnung ${number ?? ''} ab und fordert ihren ` +
+    `Rest. ${what} geht deshalb an die Schlussrechnung.`
+  )
+}
+
+/**
+ * Records a payment of a customer and spreads it over open invoices of the
+ * same customer (#327); what is left over becomes the customer's credit.
  *
- * What it asks for comes from its snapshot, the figures that were printed:
- * the amount after deductions on a final invoice or a cumulative progress
- * invoice, and the totals on any other. Null for a document that takes no
- * payments, or one not issued yet, which has no snapshot and is not owed.
+ * Refused, with the sentence the form would show, when it is no payment the
+ * domain accepts, when an invoice takes no payment, belongs to another
+ * customer, is taken off by a final invoice, or is not open for that much.
+ * The invoices are locked in the order of their keys, so that two payments on
+ * the same invoices wait for each other in a line and never in a circle.
+ *
+ * Booked when the business keeps a journal (#321): the money bank to
+ * receivables, then what each allocation books. Recorded before the business
+ * chose its chart, it stays outside the journal, as the documents from then do.
+ */
+export async function recordPayment(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  input: {
+    readonly customerId: unknown
+    readonly amountCents: unknown
+    readonly receivedOn: unknown
+    readonly shares: unknown
+    readonly key?: unknown
+  },
+  today: IsoDate,
+  /** What else the key is the key of: the invoice at whose card it was sent. */
+  keyScope = '',
+): Promise<RecordedPayment> {
+  const key = requestKey(input.key, tenantId, keyScope)
+  const problem = paymentProblem(input, today)
+
+  if (problem !== null) {
+    throw new PaymentRefused(problem)
+  }
+
+  const amountCents = input.amountCents as number
+  const receivedOn = input.receivedOn as IsoDate
+  const sharesTrouble = sharesProblem(amountCents, input.shares)
+
+  if (sharesTrouble !== null) {
+    throw new PaymentRefused(sharesTrouble)
+  }
+
+  if (typeof input.customerId !== 'string' || input.customerId === '') {
+    throw new PaymentRefused('Zu einer Zahlung gehört der Kunde, der gezahlt hat.')
+  }
+
+  if (!isUuid(input.customerId)) {
+    throw new PaymentRefused('Diesen Kunden gibt es nicht.')
+  }
+
+  // Held while the payment is written, before any invoice, the order in which
+  // deleting a customer locks: a deletion at the same moment waits for the
+  // payment and then sees its credit, or the payment waits and finds the
+  // customer gone. A key share, so that an ordinary change to the customer
+  // does not wait for it; deleting locks the row for update, which does.
+  const [customer] = await tx
+    .select({ id: customers.id, deletedAt: customers.deletedAt })
+    .from(customers)
+    .where(eq(customers.id, input.customerId as CustomerId))
+    .for('key share')
+
+  // A customer marked deleted takes no new credit; what an issued invoice of
+  // it still asks for is paid all the same. One deleted on a request for
+  // deletion has no invoice left to pay: its documents went with it.
+  const spread = (input.shares as readonly Share[]).reduce(
+    (sum, share) => sum + share.amountCents,
+    0,
+  )
+
+  if (!customer || (customer.deletedAt !== null && spread === 0)) {
+    throw new PaymentRefused('Diesen Kunden gibt es nicht.')
+  }
+
+  if (customer.deletedAt !== null && spread < amountCents) {
+    throw new PaymentRefused(
+      'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
+    )
+  }
+
+  // Restricted on a request for deletion (Art. 18 DSGVO), it is in no list:
+  // a credit of it could be neither seen nor set off nor paid back, and it
+  // would hold the customer for ever. What its invoices ask for is paid.
+  if (spread < amountCents && (await customerRestricted(tx, customer.id))) {
+    throw new PaymentRefused(
+      'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
+    )
+  }
+
+  // In the order of the keys of the invoices, as the database orders them,
+  // so that two payments lock them in the same order.
+  const shares = (input.shares as readonly Share[])
+    .map((share) => ({ ...share, documentId: share.documentId.toLowerCase() }))
+    .sort((left, right) =>
+      left.documentId < right.documentId ? -1 : left.documentId > right.documentId ? 1 : 0,
+    )
+  const invoices: Invoice[] = []
+
+  for (const share of shares) {
+    const invoice = isUuid(share.documentId)
+      ? await invoiceFor(tx, share.documentId, { lock: true })
+      : 'Diesen Beleg gibt es nicht.'
+
+    if (typeof invoice === 'string') {
+      throw new PaymentRefused(invoice)
+    }
+
+    // Checked against the invoice as the database found it: one key may be
+    // written in more than one way.
+    if (invoices.some((before) => before.id === invoice.id)) {
+      throw new PaymentRefused('Jede Rechnung steht in der Verteilung nur einmal.')
+    }
+
+    if (invoice.customerId !== customer.id) {
+      throw new PaymentRefused(
+        `Die Rechnung ${invoice.number ?? ''} gehört zu einem anderen Kunden.`,
+      )
+    }
+
+    invoices.push(invoice)
+  }
+
+  // Sent again after a lost answer: what the first request wrote. Asked with
+  // the invoices locked, so that the same request sent while the first still
+  // ran waits for it and finds it, instead of finding the invoices paid.
+  const replay =
+    key === null
+      ? null
+      : await earlierPayment(
+          tx,
+          key,
+          { customerId: customer.id, amountCents, receivedOn },
+          spreadAs(shares),
+        )
+
+  if (replay !== null) {
+    return replay
+  }
+
+  for (const [index, share] of shares.entries()) {
+    const invoice = invoices[index] as Invoice
+    const final = await supersededBy(tx, invoice.number)
+
+    if (final !== null) {
+      throw new PaymentRefused(supersededSentence(final, invoice.number, 'Die Zahlung'))
+    }
+
+    const open = await openOf(tx, invoice)
+
+    if (share.amountCents > open) {
+      throw new PaymentRefused(
+        `So viel fordert die Rechnung ${invoice.number ?? ''} nicht mehr. Offen ist noch ` +
+          `${euros(open)}.`,
+      )
+    }
+  }
+
+  const chart = await chosenChartOf(tx)
+  const [payment] = await tx
+    .insert(payments)
+    .values({
+      ...(key === null ? {} : { id: key as never }),
+      tenantId,
+      customerId: customer.id,
+      amountCents,
+      receivedOn,
+      account: 'bank',
+      journal: chart === null ? 'outside' : 'booked',
+    })
+    .onConflictDoNothing({ target: payments.id })
+    .returning()
+
+  if (!payment) {
+    // The same request at the same moment wrote it first, or the key is taken.
+    const same =
+      key === null
+        ? null
+        : await earlierPayment(
+            tx,
+            key,
+            { customerId: customer.id, amountCents, receivedOn },
+            spreadAs(shares),
+          )
+
+    if (same !== null) {
+      return same
+    }
+
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  if (chart !== null) {
+    await bookReceipt(
+      tx,
+      tenantId,
+      chart,
+      payment,
+      invoicesText(
+        'Zahlung',
+        invoices.map((invoice) => invoice.number),
+      ),
+    )
+  }
+
+  const allocations: AllocationRow[] = []
+
+  for (const [index, share] of shares.entries()) {
+    const invoice = invoices[index] as Invoice
+
+    allocations.push(
+      await allocate(
+        tx,
+        tenantId,
+        chart,
+        payment,
+        invoice,
+        share.amountCents,
+        receivedOn,
+        `Zahlung ${invoice.number ?? ''}`,
+      ),
+    )
+  }
+
+  return { payment: asPayment(payment), allocations: allocations.map(asAllocation) }
+}
+
+/**
+ * Records a payment at one invoice, as the card at the invoice does since
+ * #189: as far as the invoice is open it pays the invoice, and what is more
+ * becomes the customer's credit (decided by Moritz on 30.11.2026).
+ */
+export async function recordPaymentOn(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  documentId: DocumentId,
+  payment: { readonly amountCents: unknown; readonly receivedOn: unknown; readonly key?: unknown },
+  today: IsoDate,
+): Promise<RecordedPayment> {
+  const problem = paymentProblem(payment, today)
+
+  if (problem !== null) {
+    throw new PaymentRefused(problem)
+  }
+
+  // Its customer first, as recording a payment and deleting a customer lock
+  // it, then the invoice, locked here already, so that the open amount read
+  // below is the one the payment is then checked against.
+  const [owner] = await tx
+    .select({ customerId: documents.customerId })
+    .from(documents)
+    .where(eq(documents.id, documentId))
+
+  if (owner) {
+    await tx
+      .select({ id: customers.id })
+      .from(customers)
+      .where(eq(customers.id, owner.customerId))
+      .for('key share')
+  }
+
+  const invoice = await invoiceFor(tx, documentId, { lock: true })
+
+  if (typeof invoice === 'string') {
+    throw new PaymentRefused(invoice)
+  }
+
+  // Sent again after a lost answer: what the first request wrote, before the
+  // part on the invoice is worked out from what is open now, which that
+  // first request made less.
+  const key = requestKey(payment.key, tenantId, invoice.id)
+  const replay =
+    key === null
+      ? null
+      : await earlierPayment(
+          tx,
+          key,
+          {
+            customerId: invoice.customerId,
+            amountCents: payment.amountCents as number,
+            receivedOn: payment.receivedOn as IsoDate,
+          },
+          // The key is this invoice's: the first request went here, or all
+          // of it became credit because the invoice asked for nothing.
+          (first) => first.every((allocation) => allocation.documentId === invoice.id),
+        )
+
+  if (replay !== null) {
+    return replay
+  }
+
+  const final = await supersededBy(tx, invoice.number)
+
+  if (final !== null) {
+    throw new PaymentRefused(supersededSentence(final, invoice.number, 'Die Zahlung'))
+  }
+
+  const onInvoice = Math.min(await openOf(tx, invoice), payment.amountCents as number)
+
+  return recordPayment(
+    tx,
+    tenantId,
+    {
+      customerId: invoice.customerId,
+      amountCents: payment.amountCents,
+      receivedOn: payment.receivedOn,
+      shares: onInvoice > 0 ? [{ documentId: invoice.id, amountCents: onInvoice }] : [],
+      key: payment.key,
+    },
+    today,
+    invoice.id,
+  )
+}
+
+/** The invoices a payment went to, by key. */
+async function invoicesOf(tx: TenantTransaction, paymentId: string): Promise<string[]> {
+  const rows = await tx
+    .selectDistinct({ id: paymentAllocations.documentId })
+    .from(paymentAllocations)
+    .where(eq(paymentAllocations.paymentId, paymentId as never))
+
+  return rows
+    .map((row) => row.id as string | null)
+    .filter((id): id is string => id !== null)
+    .sort()
+}
+
+/** Locks the invoices a payment went to, in the order of their keys, and returns them. */
+async function lockInvoicesOf(tx: TenantTransaction, paymentId: string): Promise<string[]> {
+  const ids = await invoicesOf(tx, paymentId)
+
+  if (ids.length > 0) {
+    await tx
+      .select({ id: documents.id })
+      .from(documents)
+      .where(inArray(documents.id, ids as DocumentId[]))
+      .orderBy(asc(documents.id))
+      .for('update')
+  }
+
+  return ids
+}
+
+/**
+ * A payment locked for the rest of the transaction, with what it still holds
+ * as credit. A reversed one too: a request sent again after a lost answer
+ * finds what it wrote before the reversal; the caller refuses anything new.
+ */
+export async function lockedPayment(
+  tx: TenantTransaction,
+  paymentId: string,
+): Promise<{ readonly payment: PaymentRow; readonly creditCents: number }> {
+  // Without the key: what changes on a payment is its reversal and the state
+  // of its booking, never its key, and a booking that names the payment,
+  // written by issuing or cancelling a final invoice after its first write,
+  // checks the key without waiting for this lock (#327).
+  const [payment] = await tx
+    .select()
+    .from(payments)
+    .where(eq(payments.id, paymentId as never))
+    .for('no key update')
+
+  if (!payment) {
+    throw new PaymentRefused('Diese Zahlung gibt es nicht.')
+  }
+
+  const [taken] = await tx
+    .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+    .from(paymentAllocations)
+    .where(eq(paymentAllocations.paymentId, payment.id))
+
+  return { payment, creditCents: payment.amountCents - Number(taken?.cents ?? 0) }
+}
+
+function creditSentence(creditCents: number): string {
+  return creditCents === 0
+    ? 'Aus dieser Zahlung ist kein Guthaben mehr da.'
+    : `So viel Guthaben ist aus dieser Zahlung nicht mehr da. Es sind noch ${euros(creditCents)}.`
+}
+
+/**
+ * Sets a credit off against an open invoice of the same customer (#327), on
+ * a day. Under cash accounting, and for a progress invoice, the tax on that
+ * part falls due on that day.
+ */
+export async function setOffCredit(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  paymentId: string,
+  input: {
+    readonly documentId: unknown
+    readonly amountCents: unknown
+    readonly on: unknown
+    readonly key?: unknown
+  },
+  today: IsoDate,
+): Promise<PaymentAllocation> {
+  const key = requestKey(input.key, tenantId)
+  // The invoice before the payment, the order in which every other write
+  // locks them; the other way round, issuing a final invoice at the same
+  // moment would wait for it in a circle.
+  const invoice =
+    typeof input.documentId === 'string' && isUuid(input.documentId)
+      ? await invoiceFor(tx, input.documentId, { lock: true })
+      : 'Diesen Beleg gibt es nicht.'
+  const { payment, creditCents } = await lockedPayment(tx, paymentId)
+  // Sent again after a lost answer: what the first request wrote.
+  const replay =
+    key === null
+      ? null
+      : await earlierAllocation(tx, key, {
+          paymentId: payment.id,
+          kind: 'invoice',
+          documentId: typeof invoice === 'string' ? null : invoice.id,
+          amountCents: input.amountCents,
+          allocatedOn: input.on,
+        })
+
+  if (replay !== null) {
+    return replay
+  }
+
+  if (payment.reversedAt !== null) {
+    throw new PaymentRefused('Die Zahlung ist storniert.')
+  }
+
+  const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
+
+  if (dayTrouble !== null) {
+    throw new PaymentRefused(dayTrouble)
+  }
+
+  const sharesTrouble = sharesProblem(creditCents, [
+    { documentId: input.documentId, amountCents: input.amountCents },
+  ])
+
+  if (sharesTrouble !== null) {
+    throw new PaymentRefused(
+      sharesTrouble === 'Verteilt ist mehr, als eingegangen ist.'
+        ? creditSentence(creditCents)
+        : sharesTrouble,
+    )
+  }
+
+  if (typeof invoice === 'string') {
+    throw new PaymentRefused(invoice)
+  }
+
+  if (invoice.customerId !== payment.customerId) {
+    throw new PaymentRefused(
+      `Die Rechnung ${invoice.number ?? ''} gehört zu einem anderen Kunden als das Guthaben.`,
+    )
+  }
+
+  const final = await supersededBy(tx, invoice.number)
+
+  if (final !== null) {
+    throw new PaymentRefused(supersededSentence(final, invoice.number, 'Das Guthaben'))
+  }
+
+  const binding = await bindingProblem(tx, payment.id, invoice)
+
+  if (binding !== null) {
+    throw new PaymentRefused(binding)
+  }
+
+  const open = await openOf(tx, invoice)
+  const amountCents = input.amountCents as number
+
+  if (amountCents > open) {
+    throw new PaymentRefused(
+      `So viel fordert die Rechnung ${invoice.number ?? ''} nicht mehr. Offen ist noch ${euros(open)}.`,
+    )
+  }
+
+  const row = await allocate(
+    tx,
+    tenantId,
+    await chosenChartOf(tx),
+    payment,
+    invoice,
+    amountCents,
+    input.on as IsoDate,
+    `Verrechnung Guthaben, ${invoice.number ?? ''}`,
+    key,
+  )
+
+  return asAllocation(row)
+}
+
+/**
+ * Records that a credit was paid back to the customer (#327), from the bank,
+ * on a day. OpenGewerk transfers nothing itself; this records the transfer
+ * that went out.
+ */
+export async function refundCredit(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  paymentId: string,
+  input: { readonly amountCents: unknown; readonly on: unknown; readonly key?: unknown },
+  today: IsoDate,
+): Promise<PaymentAllocation> {
+  const key = requestKey(input.key, tenantId)
+  const { payment, creditCents } = await lockedPayment(tx, paymentId)
+  // Sent again after a lost answer: what the first request wrote.
+  const replay =
+    key === null
+      ? null
+      : await earlierAllocation(tx, key, {
+          paymentId: payment.id,
+          kind: 'refund',
+          documentId: null,
+          amountCents: input.amountCents,
+          allocatedOn: input.on,
+        })
+
+  if (replay !== null) {
+    return replay
+  }
+
+  if (payment.reversedAt !== null) {
+    throw new PaymentRefused('Die Zahlung ist storniert.')
+  }
+
+  const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
+
+  if (dayTrouble !== null) {
+    throw new PaymentRefused(dayTrouble)
+  }
+
+  const amountCents = input.amountCents
+
+  if (typeof amountCents !== 'number' || !Number.isInteger(amountCents) || amountCents <= 0) {
+    throw new PaymentRefused('Der Betrag ist ein Betrag in Euro und Cent über null.')
+  }
+
+  if (amountCents > creditCents) {
+    throw new PaymentRefused(creditSentence(creditCents))
+  }
+
+  const on = input.on as IsoDate
+  const [row] = await tx
+    .insert(paymentAllocations)
+    .values({
+      ...(key === null ? {} : { id: key as never }),
+      tenantId,
+      paymentId: payment.id,
+      kind: 'refund',
+      amountCents,
+      allocatedOn: on,
+    })
+    .onConflictDoNothing({ target: paymentAllocations.id })
+    .returning()
+
+  if (!row) {
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon etwas anderes erfasst worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  const chart = await chosenChartOf(tx)
+
+  if (chart !== null) {
+    const draft = refundPosting(chart, {
+      bookedOn: await firstOpenDayFrom(tx, chart, on),
+      documentDate: on,
+      amountCents,
+      text: 'Rückzahlung Guthaben',
+    })
+
+    await book(tx, { tenantId, chart, draft, paymentId: payment.id, allocationId: row.id })
+  }
+
+  return asAllocation(row)
+}
+
+/**
+ * Reverses a payment recorded by mistake, as a whole (#327): every booking it
+ * made gets its reversal, on today or the first open day after, and never
+ * before the booking it cancels; every allocation stops counting, and the
+ * invoices are open again by that much. The payment and its allocations stay.
+ *
+ * Refused while an issued final invoice takes off what it paid on a progress
+ * invoice: that final invoice states it as received and asks for less. Given
+ * the credit the person saw when they confirmed, refused as well when it is
+ * no longer that: a set-off or refund since went to something they did not
+ * confirm reversing.
+ */
+export async function reversePayment(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  paymentId: string,
+  today: IsoDate,
+  confirmed: { readonly creditCents?: unknown } = {},
+): Promise<Payment> {
+  // Refused before anything is locked when a final invoice keeps it already:
+  // a cancellation of that final invoice holds it and would wait for the
+  // invoices this one locked first. Checked once more under the locks below.
+  const keptEarly = await keptByFinal(tx, paymentId)
+
+  if (keptEarly !== null) {
+    throw new PaymentRefused(keptEarly)
+  }
+
+  // The invoices first, in the order of their keys, then the payment: the
+  // order in which recording, setting off and issuing a final invoice lock
+  // them. Checked without the invoice locked, a final invoice issued at the
+  // same moment could take off a payment reversed under it.
+  const locked = await lockInvoicesOf(tx, paymentId)
+  // Without the key, as `lockedPayment` locks it.
+  const [found] = await tx
+    .select()
+    .from(payments)
+    .where(eq(payments.id, paymentId as never))
+    .for('no key update')
+
+  if (!found) {
+    throw new PaymentRefused('Diese Zahlung gibt es nicht.')
+  }
+
+  if (found.reversedAt !== null) {
+    throw new PaymentRefused('Die Zahlung ist schon storniert.')
+  }
+
+  // A credit set off between reading the invoices and locking the payment
+  // went to an invoice that is not locked.
+  if ((await invoicesOf(tx, found.id)).some((id) => !locked.includes(id))) {
+    throw new PaymentRefused(
+      'Die Zahlung wurde eben noch verrechnet. Bitte die Seite neu laden und noch einmal stornieren.',
+    )
+  }
+
+  if (confirmed.creditCents !== undefined) {
+    const [taken] = await tx
+      .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+      .from(paymentAllocations)
+      .where(eq(paymentAllocations.paymentId, found.id))
+
+    if (confirmed.creditCents !== found.amountCents - Number(taken?.cents ?? 0)) {
+      throw new PaymentRefused(
+        'Aus der Zahlung ist inzwischen etwas verrechnet oder zurückgezahlt worden. Bitte die Seite neu laden und noch einmal stornieren.',
+      )
+    }
+  }
+
+  const kept = await keptByFinal(tx, found.id)
+
+  if (kept !== null) {
+    throw new PaymentRefused(kept)
+  }
+
+  const entries = await tx
+    .select({
+      id: journalEntries.id,
+      chart: journalEntries.chart,
+      allocationId: journalEntries.allocationId,
+    })
+    .from(journalEntries)
+    .where(and(eq(journalEntries.paymentId, found.id as never), eq(journalEntries.kind, 'regular')))
+    .orderBy(asc(journalEntries.year), asc(journalEntries.number))
+
+  for (const entry of entries) {
+    const original = await bookingOf(tx, entry.id as JournalEntryId)
+
+    if (original === null || original.reversedBy !== null) {
+      continue
+    }
+
+    const chart = entry.chart as Chart
+    const from = today < original.bookedOn ? original.bookedOn : today
+
+    await reverse(tx, tenantId, original, chart, await firstOpenDayFrom(tx, chart, from), {
+      documentDate: today,
+      paymentId: found.id,
+      ...(entry.allocationId === null ? {} : { allocationId: entry.allocationId }),
+    })
+  }
+
+  const [reversed] = await tx
+    .update(payments)
+    .set({ reversedOn: today, reversedAt: new Date() })
+    .where(eq(payments.id, found.id))
+    .returning()
+
+  return asPayment(reversed ?? found)
+}
+
+// --- Reading -----------------------------------------------------------------
+
+/** One payment as the card at an invoice shows it: the part of it this invoice got. */
+export interface InvoicePayment {
+  /** The payment, which is reversed as a whole. */
+  readonly id: string
+  readonly allocationId: string
+  /** What of the payment went to this invoice. */
+  readonly amountCents: number
+  /** The day it took effect on this invoice. */
+  readonly receivedOn: IsoDate
+  /** The day the whole payment came in, which a set-off of its credit is not. */
+  readonly paymentReceivedOn: IsoDate
+  /** The whole payment, which may be more than this invoice got. */
+  readonly paymentCents: number
+  /** Whether it came from a credit set off later. */
+  readonly fromCredit: boolean
+  /** Where the whole payment went, which its reversal opens again. */
+  readonly spread: Spread
+}
+
+/** Where a payment went: the invoices it pays and what is left as credit. */
+export interface Spread {
+  readonly invoices: readonly {
+    readonly number: string | null
+    readonly amountCents: number
+    /** The issued final invoice that takes this one off, which keeps the payment from its reversal. */
+    readonly takenOffBy: string | null
+  }[]
+  readonly refundedCents: number
+  readonly creditCents: number
+}
+
+/** Where each of these payments went, keyed by payment. */
+async function spreadsOf(
+  tx: TenantTransaction,
+  paymentIds: readonly string[],
+): Promise<Map<string, Spread>> {
+  const spreads = new Map<string, Spread>()
+
+  if (paymentIds.length === 0) {
+    return spreads
+  }
+
+  const rows = await tx
+    .select({
+      paymentId: paymentAllocations.paymentId,
+      kind: paymentAllocations.kind,
+      amountCents: paymentAllocations.amountCents,
+      number: documents.number,
+      paymentCents: payments.amountCents,
+    })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .leftJoin(documents, eq(documents.id, paymentAllocations.documentId))
+    .where(inArray(paymentAllocations.paymentId, [...paymentIds] as never[]))
+    .orderBy(asc(paymentAllocations.allocatedOn), asc(paymentAllocations.createdAt))
+  const amounts = await tx
+    .select({ id: payments.id, cents: payments.amountCents })
+    .from(payments)
+    .where(inArray(payments.id, [...paymentIds] as never[]))
+  const finals = await supersedingFinals(tx)
+  const byPayment = new Map<string, (typeof rows)[number][]>()
+
+  for (const row of rows) {
+    const own = byPayment.get(row.paymentId as string) ?? []
+
+    own.push(row)
+    byPayment.set(row.paymentId as string, own)
+  }
+
+  for (const { id, cents } of amounts) {
+    const own = byPayment.get(id) ?? []
+    const invoices = own
+      .filter((row) => row.kind === 'invoice')
+      .map((row) => ({
+        number: row.number,
+        amountCents: row.amountCents,
+        takenOffBy: row.number === null ? null : (finals.get(row.number) ?? null),
+      }))
+    const refundedCents = own
+      .filter((row) => row.kind === 'refund')
+      .reduce((sum, row) => sum + row.amountCents, 0)
+    const taken = own.reduce((sum, row) => sum + row.amountCents, 0)
+
+    spreads.set(id, { invoices, refundedCents, creditCents: cents - taken })
+  }
+
+  return spreads
+}
+
+/** What came in on an invoice, and what that leaves open. */
+export interface PaymentsOf {
+  readonly payments: readonly InvoicePayment[]
+  /** What the invoice asks for, gross, as its frozen state says. */
+  readonly billedCents: number
+  readonly receivedCents: number
+  /**
+   * The number of the issued final invoice that takes this progress invoice
+   * off, or null: then nothing on it is open any more, and nothing on it is
+   * recorded or reversed.
+   */
+  readonly takenOffBy: string | null
+}
+
+/**
+ * The payments of one invoice, oldest first, and what the invoice asks for.
+ * Null for a document that takes no payments, or one not issued yet, which
+ * has no snapshot and is not owed.
  */
 export async function paymentsOf(
   tx: TenantTransaction,
   documentId: DocumentId,
 ): Promise<PaymentsOf | null> {
   const [document] = await tx
-    .select({ kind: documents.kind, status: documents.status })
+    .select({ kind: documents.kind, status: documents.status, number: documents.number })
     .from(documents)
     .where(eq(documents.id, documentId))
 
@@ -63,15 +1456,41 @@ export async function paymentsOf(
   }
 
   const rows = await tx
-    .select()
-    .from(payments)
-    .where(eq(payments.documentId, documentId))
-    .orderBy(asc(payments.receivedOn), asc(payments.createdAt))
+    .select({
+      allocation: paymentAllocations,
+      payment: payments,
+      // Written in the payment's transaction or after it, compared in the
+      // database: a JavaScript date drops the microseconds.
+      withPayment: sql<boolean>`${paymentAllocations.createdAt} = ${payments.createdAt}`,
+    })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(paymentAllocations.documentId, documentId), isNull(payments.reversedAt)))
+    .orderBy(asc(paymentAllocations.allocatedOn), asc(paymentAllocations.createdAt))
+
+  const spreads = await spreadsOf(
+    tx,
+    rows.map((row) => row.payment.id),
+  )
+  const nowhere: Spread = { invoices: [], refundedCents: 0, creditCents: 0 }
 
   return {
-    payments: rows.map(asPayment),
+    payments: rows.map(({ allocation, payment, withPayment }) => ({
+      id: payment.id,
+      allocationId: allocation.id,
+      amountCents: allocation.amountCents,
+      receivedOn: allocation.allocatedOn as IsoDate,
+      paymentReceivedOn: payment.receivedOn as IsoDate,
+      paymentCents: payment.amountCents,
+      // Written after the payment, not with it: set off from its credit,
+      // on the same day too.
+      fromCredit: !withPayment,
+      spread: spreads.get(payment.id) ?? nowhere,
+    })),
     billedCents: currentContent(snapshot.content).billed.grossCents,
-    receivedCents: rows.reduce((sum, row) => sum + row.amountCents, 0),
+    receivedCents: rows.reduce((sum, row) => sum + row.allocation.amountCents, 0),
+    takenOffBy:
+      document.kind === 'progress_invoice' ? await supersededBy(tx, document.number) : null,
   }
 }
 
@@ -82,166 +1501,470 @@ export interface OpenAmount {
   readonly receivedCents: number
 }
 
+/** What came in on every invoice, by invoice, the reversed payments left out. */
+async function allocatedByInvoice(tx: TenantTransaction): Promise<Map<string, number>> {
+  const rows = await tx
+    .select({
+      documentId: paymentAllocations.documentId,
+      cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)`,
+    })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(paymentAllocations.kind, 'invoice'), isNull(payments.reversedAt)))
+    .groupBy(paymentAllocations.documentId)
+
+  return new Map(rows.map((row) => [row.documentId as string, Number(row.cents)]))
+}
+
 /**
  * Every issued invoice on which less came in than it asks for (#219): what
- * "Offen" means in the list of documents. Asked of the snapshots and the
- * payments in two reads rather than one per invoice, because a list asks it
- * of all of them at once; what an invoice asks for is its frozen figure, as
- * for `paymentsOf`.
+ * "Offen" means in the list of documents. A progress invoice that a final
+ * invoice takes off is not open any more (#327).
  */
 export async function openAmounts(tx: TenantTransaction): Promise<readonly OpenAmount[]> {
   const issued = await tx
-    .select({ id: documents.id, kind: documents.kind, content: documentSnapshots.content })
+    .select({
+      id: documents.id,
+      kind: documents.kind,
+      number: documents.number,
+      content: documentSnapshots.content,
+    })
     .from(documents)
     .innerJoin(documentSnapshots, eq(documentSnapshots.documentId, documents.id))
-    .where(eq(documents.status, 'issued'))
-  const received = await tx
-    .select({
-      documentId: payments.documentId,
-      cents: sql<string>`coalesce(sum(${payments.amountCents}), 0)`,
-    })
-    .from(payments)
-    .groupBy(payments.documentId)
-  const cameIn = new Map(received.map((row) => [row.documentId, Number(row.cents)]))
+    .where(
+      and(
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+        notRestricted(sql`${documents.customerId}`),
+      ),
+    )
+  const cameIn = await allocatedByInvoice(tx)
+  const superseded = await supersededNumbers(tx)
 
   return issued
     .filter((row) => receivesPayments(row.kind))
-    .map((row) => ({
-      documentId: row.id as DocumentId,
-      billedCents: currentContent(row.content).billed.grossCents,
-      receivedCents: cameIn.get(row.id) ?? 0,
-    }))
+    .filter((row) => row.number === null || !superseded.has(row.number))
+    .flatMap((row) => {
+      const content = figuresOf(row.content)
+
+      return content === null
+        ? []
+        : [
+            {
+              documentId: row.id as DocumentId,
+              billedCents: content.billed.grossCents,
+              receivedCents: cameIn.get(row.id) ?? 0,
+            },
+          ]
+    })
     .filter((row) => row.receivedCents < row.billedCents)
 }
 
+/** An open invoice in the list of open items. */
+export interface OpenInvoice {
+  readonly documentId: DocumentId
+  readonly number: string | null
+  readonly kind: DocumentContent['kind']
+  readonly customerId: CustomerId
+  readonly customerName: string
+  readonly documentDate: IsoDate
+  readonly dueOn: IsoDate | null
+  readonly billedCents: number
+  readonly receivedCents: number
+  readonly openCents: number
+  readonly state: OpenItemState
+  readonly overdueDays: number | null
+}
+
+/** What is left of a payment as the credit of its customer. */
+export interface Credit {
+  readonly paymentId: string
+  readonly customerId: CustomerId
+  readonly customerName: string
+  readonly receivedOn: IsoDate
+  readonly paymentCents: number
+  readonly creditCents: number
+  /** Where the payment went, which its reversal opens again. */
+  readonly spread: Spread
+}
+
+export interface OpenItems {
+  readonly invoices: readonly OpenInvoice[]
+  readonly credits: readonly Credit[]
+  /** The number of the bank account a payment books on, null before the business chose its chart. */
+  readonly bankAccount: string | null
+}
+
 /**
- * Records a payment on an issued invoice.
- *
- * Refused, with the sentence the form would show, when it is no payment the
- * domain accepts, when the document takes none, and when it would bring what
- * came in above what the invoice asks for. More than that is an overpayment,
- * which belongs to the open items of phase 3; taken off a final invoice, it
- * would make the final invoice give back money nobody decided to give back.
+ * The open items of the business on a day (#327), or of one customer: every
+ * issued invoice that is still open, longest due first, and every credit
+ * that is left of a payment. Paid, cancelled and superseded invoices are not
+ * in it.
  */
-export async function recordPayment(
+export async function openItems(
   tx: TenantTransaction,
-  tenantId: TenantId,
-  documentId: DocumentId,
-  payment: { readonly amountCents: unknown; readonly receivedOn: unknown },
   today: IsoDate,
-): Promise<Payment> {
-  const problem = paymentProblem(payment, today)
-
-  if (problem !== null) {
-    throw new PaymentRefused(problem)
-  }
-
-  // The row of the document is locked for the rest of the transaction, so
-  // that two payments recorded at the same moment are counted one after the
-  // other and cannot together pass what the invoice asks for.
-  await tx.execute(sql`select 1 from documents where id = ${documentId} for update`)
-
-  const [document] = await tx
-    .select({ kind: documents.kind, status: documents.status })
-    .from(documents)
-    .where(eq(documents.id, documentId))
-
-  if (!document) {
-    throw new PaymentRefused('Diesen Beleg gibt es nicht.')
-  }
-
-  if (!receivesPayments(document.kind)) {
-    throw new PaymentRefused('Ein Eingang wird nur zu einer Rechnung erfasst, die etwas fordert.')
-  }
-
-  if (document.status !== 'issued') {
-    throw new PaymentRefused(
-      document.status === 'cancelled'
-        ? 'Die Rechnung ist storniert, auf sie geht nichts mehr ein.'
-        : 'Ein Eingang wird erst zu einer festgeschriebenen Rechnung erfasst.',
-    )
-  }
-
-  const open = await paymentsOf(tx, documentId)
-
-  if (!open) {
-    throw new PaymentRefused('Zu dieser Rechnung ist nicht festgehalten, was sie fordert.')
-  }
-
-  const amountCents = payment.amountCents as number
-
-  if (open.receivedCents + amountCents > open.billedCents) {
-    throw new PaymentRefused(
-      'So viel fordert die Rechnung nicht. Offen ist noch ' +
-        `${euros(Math.max(open.billedCents - open.receivedCents, 0))}.`,
-    )
-  }
-
-  const [row] = await tx
-    .insert(payments)
-    .values({
-      tenantId,
-      documentId,
-      amountCents,
-      receivedOn: payment.receivedOn as IsoDate,
+  customerId?: CustomerId,
+): Promise<OpenItems> {
+  const issued = await tx
+    .select({
+      id: documents.id,
+      kind: documents.kind,
+      number: documents.number,
+      customerId: documents.customerId,
+      customerName: customers.name,
+      content: documentSnapshots.content,
     })
-    .returning()
+    .from(documents)
+    .innerJoin(documentSnapshots, eq(documentSnapshots.documentId, documents.id))
+    .innerJoin(customers, eq(customers.id, documents.customerId))
+    .where(
+      and(
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+        // Restricted on a request for deletion (Art. 18 DSGVO), a customer
+        // goes from every list with all that hangs on it.
+        notRestricted(customers.id),
+        customerId === undefined ? undefined : eq(documents.customerId, customerId),
+      ),
+    )
+  const cameIn = await allocatedByInvoice(tx)
+  const superseded = await supersededNumbers(tx)
+  const invoices: OpenInvoice[] = []
 
-  if (!row) {
-    throw new Error('The payment was not written.')
+  for (const row of issued) {
+    if (!receivesPayments(row.kind)) {
+      continue
+    }
+
+    const content = figuresOf(row.content)
+
+    if (content === null) {
+      continue
+    }
+
+    const receivedCents = cameIn.get(row.id) ?? 0
+    const item = openItemOf(
+      {
+        billedCents: content.billed.grossCents,
+        allocatedCents: receivedCents,
+        dueOn: content.paymentTerm?.dueOn ?? null,
+        cancelled: false,
+        superseded: row.number !== null && superseded.has(row.number),
+      },
+      today,
+    )
+
+    if (item.openCents === 0) {
+      continue
+    }
+
+    invoices.push({
+      documentId: row.id as DocumentId,
+      number: row.number,
+      kind: row.kind,
+      customerId: row.customerId as CustomerId,
+      customerName: row.customerName,
+      documentDate: content.documentDate,
+      dueOn: content.paymentTerm?.dueOn ?? null,
+      billedCents: content.billed.grossCents,
+      receivedCents,
+      openCents: item.openCents,
+      state: item.state,
+      overdueDays: item.overdueDays,
+    })
   }
 
-  return asPayment(row)
+  invoices.sort(
+    (left, right) =>
+      (left.dueOn ?? '9999-12-31').localeCompare(right.dueOn ?? '9999-12-31') ||
+      left.documentDate.localeCompare(right.documentDate) ||
+      (left.number ?? '').localeCompare(right.number ?? ''),
+  )
+
+  const chart = await chosenChartOf(tx)
+
+  return {
+    invoices,
+    credits: await creditsOf(tx, customerId),
+    bankAccount: chart === null ? null : accountFor(chart, 'bank', today).number,
+  }
 }
 
-/** Removes a payment recorded by mistake. True when there was one to remove. */
-export async function removePayment(
-  tx: TenantTransaction,
-  documentId: DocumentId,
-  paymentId: string,
-): Promise<boolean> {
-  const removed = await tx
-    .delete(payments)
-    .where(and(eq(payments.id, paymentId as never), eq(payments.documentId, documentId)))
-    .returning({ id: payments.id })
+/** Every payment with something left as credit, oldest first. */
+async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promise<Credit[]> {
+  const rows = await tx.execute<{
+    id: string
+    customer_id: string
+    name: string
+    received_on: string
+    amount_cents: number
+    taken: string
+  }>(sql`
+    select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents,
+           coalesce((select sum(a.amount_cents) from payment_allocations a
+                      where a.payment_id = p.id), 0) as taken
+      from payments p
+      join customers c on c.id = p.customer_id
+     where p.reversed_at is null and ${notRestricted(sql`p.customer_id`)}
+       ${customerId === undefined ? sql`` : sql`and p.customer_id = ${customerId}`}
+     order by p.received_on, p.created_at`)
 
-  return removed.length > 0
+  const left = rows.rows.filter((row) => row.amount_cents - Number(row.taken) > 0)
+  const spreads = await spreadsOf(
+    tx,
+    left.map((row) => row.id),
+  )
+
+  // The credit as the spread counts it, from the same allocations, so that a
+  // set-off between the two reads shows one state, not two.
+  return left.flatMap((row) => {
+    const spread = spreads.get(row.id)
+
+    return spread === undefined || spread.creditCents <= 0
+      ? []
+      : [
+          {
+            paymentId: row.id,
+            customerId: row.customer_id as CustomerId,
+            customerName: row.name,
+            receivedOn: row.received_on as IsoDate,
+            paymentCents: row.amount_cents,
+            creditCents: spread.creditCents,
+            spread,
+          },
+        ]
+  })
+}
+
+/** What came in on one invoice, as a final invoice takes it off. */
+export interface Received {
+  readonly cents: number
+  readonly lastOn: IsoDate
+  /** The sum of the parts its allocations pay, null while one from before #327 is not worked out. */
+  readonly split: BilledAmount | null
 }
 
 /**
- * What came in on each of these invoices, the sum and the day of the last
- * payment, keyed by invoice. An invoice nothing came in on is missing.
+ * What came in on each of these invoices, keyed by invoice. An invoice
+ * nothing came in on is missing.
  */
 export async function receivedOn(
   tx: TenantTransaction,
   documentIds: readonly DocumentId[],
-): Promise<Map<string, { readonly cents: number; readonly lastOn: IsoDate }>> {
-  const found = new Map<string, { cents: number; lastOn: IsoDate }>()
+): Promise<Map<string, Received>> {
+  const found = new Map<string, Received>()
 
-  for (const documentId of documentIds) {
-    const rows = await tx
-      .select({ amountCents: payments.amountCents, receivedOn: payments.receivedOn })
-      .from(payments)
-      .where(eq(payments.documentId, documentId))
+  if (documentIds.length === 0) {
+    return found
+  }
 
-    if (rows.length === 0) {
-      continue
-    }
+  const rows = await tx
+    .select({
+      documentId: paymentAllocations.documentId,
+      amountCents: paymentAllocations.amountCents,
+      allocatedOn: paymentAllocations.allocatedOn,
+      split: paymentAllocations.split,
+    })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(
+      and(inArray(paymentAllocations.documentId, [...documentIds]), isNull(payments.reversedAt)),
+    )
 
-    found.set(documentId, {
-      cents: rows.reduce((sum, row) => sum + row.amountCents, 0),
-      lastOn: rows
-        .map((row) => row.receivedOn as IsoDate)
-        .sort()
-        .at(-1) as IsoDate,
+  for (const row of rows) {
+    const key = row.documentId as string
+    const before = found.get(key)
+    const split = row.split as BilledAmount | null
+    const summed =
+      before === undefined
+        ? split
+        : before.split === null || split === null
+          ? null
+          : addSplits(before.split, split)
+    const day = row.allocatedOn as IsoDate
+
+    found.set(key, {
+      cents: (before?.cents ?? 0) + row.amountCents,
+      lastOn: before === undefined || day > before.lastOn ? day : before.lastOn,
+      split: summed,
     })
   }
 
   return found
 }
 
-const format = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })
+function addSplits(left: BilledAmount, right: BilledAmount): BilledAmount {
+  const rates = [...new Set([...left.byRate, ...right.byRate].map((entry) => entry.rate))]
 
-function euros(cents: number): string {
-  return format.format(cents / 100)
+  return {
+    netCents: left.netCents + right.netCents,
+    taxCents: left.taxCents + right.taxCents,
+    grossCents: left.grossCents + right.grossCents,
+    byRate: rates.map((rate) => {
+      const one = left.byRate.find((entry) => entry.rate === rate)
+      const other = right.byRate.find((entry) => entry.rate === rate)
+      const base = (one ?? other) as BilledAmount['byRate'][number]
+
+      return {
+        ...base,
+        netCents: (one?.netCents ?? 0) + (other?.netCents ?? 0),
+        taxCents: (one?.taxCents ?? 0) + (other?.taxCents ?? 0),
+        grossCents: (one?.grossCents ?? 0) + (other?.grossCents ?? 0),
+      }
+    }),
+  }
+}
+
+/**
+ * What a final invoice takes off as received on a progress invoice: the sum
+ * of the parts its payments paid, so that what the final invoice books and
+ * what the payments booked add up to the cent, or, while a payment from
+ * before #327 is not worked out, the share of the sum.
+ */
+export function receivedOf(billed: BilledAmount, paid: Received | undefined): BilledAmount {
+  // Never more than the invoice asks for: what came in on it is checked
+  // against what is open, so more would be a fault, not money.
+  if (paid?.split && paid.split.grossCents <= Math.max(billed.grossCents, 0)) {
+    return paid.split
+  }
+
+  if (paid?.split) {
+    return billed
+  }
+
+  return receivedShare(billed, Math.min(paid?.cents ?? 0, Math.max(billed.grossCents, 0)))
+}
+
+// --- Payments from before #327 -----------------------------------------------
+
+/** Whether an allocation has its own booking in the journal. */
+async function allocationBooked(tx: TenantTransaction, allocationId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: journalEntries.id })
+    .from(journalEntries)
+    .where(
+      and(
+        eq(journalEntries.allocationId, allocationId as never),
+        eq(journalEntries.kind, 'regular'),
+        isNull(journalEntries.documentId),
+      ),
+    )
+    .limit(1)
+
+  return row !== undefined
+}
+
+/**
+ * Books the payments of a business that were recorded before #327 once it
+ * kept a journal (migration 0167 left them `pending`), and works out the part
+ * of its invoice each of their allocations pays. In the order they came in,
+ * each on the first open day from its own. Run once per business at the start
+ * of the server; a payment booked by an earlier run is not `pending` any more.
+ */
+export async function bookPendingPayments(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+): Promise<number> {
+  // Their invoices first, in the order of their keys, then the payments: the
+  // order in which setting off and reversing lock them. The other way round,
+  // a credit set off at the same moment would wait for it in a circle.
+  const invoiceIds = await tx
+    .selectDistinct({ id: paymentAllocations.documentId })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(payments.journal, 'pending'), isNotNull(paymentAllocations.documentId)))
+
+  if (invoiceIds.length > 0) {
+    await tx
+      .select({ id: documents.id })
+      .from(documents)
+      .where(
+        inArray(
+          documents.id,
+          invoiceIds.map((row) => row.id as DocumentId),
+        ),
+      )
+      .orderBy(asc(documents.id))
+      .for('update')
+  }
+
+  const pending = await tx
+    .select()
+    .from(payments)
+    .where(eq(payments.journal, 'pending'))
+    .orderBy(asc(payments.receivedOn), asc(payments.createdAt))
+    .for('no key update')
+
+  if (pending.length === 0) {
+    return 0
+  }
+
+  const chart = await chosenChartOf(tx)
+
+  for (const payment of pending) {
+    const allocations = await tx
+      .select()
+      .from(paymentAllocations)
+      .where(eq(paymentAllocations.paymentId, payment.id))
+    const invoices: Invoice[] = []
+
+    for (const allocation of allocations) {
+      if (allocation.documentId === null) {
+        continue
+      }
+
+      const invoice = await invoiceFor(tx, allocation.documentId, { lock: true })
+
+      if (typeof invoice !== 'string') {
+        invoices.push(invoice)
+      }
+    }
+
+    const books = chart !== null && payment.reversedAt === null
+
+    if (books && chart !== null) {
+      await bookReceipt(
+        tx,
+        tenantId,
+        chart,
+        payment,
+        invoicesText(
+          'Zahlung',
+          invoices.map((invoice) => invoice.number),
+        ),
+      )
+    }
+
+    for (const invoice of invoices) {
+      const all = await activeAllocationsOf(tx, invoice.id)
+      const splits = await settledSplits(tx, invoice, all)
+
+      if (!books || chart === null) {
+        continue
+      }
+
+      for (const [index, allocation] of all.entries()) {
+        // Booked already where a credit of it was set off before this run.
+        if (allocation.paymentId === payment.id && !(await allocationBooked(tx, allocation.id))) {
+          await bookAllocation(
+            tx,
+            tenantId,
+            chart,
+            allocation,
+            invoice,
+            splits[index] as BilledAmount,
+            `Zahlung ${invoice.number ?? ''}`,
+          )
+        }
+      }
+    }
+
+    await tx
+      .update(payments)
+      .set({ journal: books ? 'booked' : 'outside' })
+      .where(eq(payments.id, payment.id))
+  }
+
+  return pending.length
 }

@@ -33,4 +33,6 @@ export const { answerFor, DatabaseExceptionFilter } = databaseErrors({
   OG018: 'Der Monat ist festgeschrieben und nimmt keine Buchung mehr an.',
   OG019: 'Ein Monat wird erst festgeschrieben, wenn er vorbei ist.',
   OG020: 'Ein festgeschriebener Monat bleibt festgeschrieben.',
+  // The triggers on payments and their allocations (0167, #327).
+  OG021: 'Eine Zahlung ändert sich nicht. Eine falsch erfasste wird storniert.',
 })

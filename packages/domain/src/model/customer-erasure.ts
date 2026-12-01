@@ -22,11 +22,19 @@ import { type RetentionKind, retentionOf } from './retention.js'
  * - `retention`: a document of it has to be kept (#317, the package
  *   `retention`), until the last day of the longest.
  * - `warranty`: the warranty of a job of it runs (#310), until its last day.
+ * - `open_credit`: a payment of it left a credit that is neither set off nor
+ *   paid back (#327): the business still owes it money.
  *
- * The first two hold it for as long as they last, which nobody knows; the
- * other two until a day.
+ * The first two and the last hold it for as long as they last, which nobody
+ * knows; the other two until a day.
  */
-export const customerHoldKinds = ['open_job', 'running_contract', 'retention', 'warranty'] as const
+export const customerHoldKinds = [
+  'open_job',
+  'running_contract',
+  'retention',
+  'warranty',
+  'open_credit',
+] as const
 
 export type CustomerHoldKind = (typeof customerHoldKinds)[number]
 
@@ -47,6 +55,8 @@ export interface CustomerFacts {
   readonly warrantiesEndOn: readonly IsoDate[]
   readonly openJobs: number
   readonly runningContracts: number
+  /** Payments of it, not reversed, with a credit left over (#327). */
+  readonly openCredits: number
 }
 
 const invoices: ReadonlySet<DocumentKind> = new Set<DocumentKind>([
@@ -135,6 +145,10 @@ export function customerHolds(
     holds.push({ kind: 'warranty', until: warranty })
   }
 
+  if (facts.openCredits > 0) {
+    holds.push({ kind: 'open_credit', until: null })
+  }
+
   return holds
 }
 
@@ -176,6 +190,8 @@ export function customerHoldSentence(hold: CustomerHold): string {
       return `Belege sind bis ${germanDay(hold.until as IsoDate)} aufzubewahren.`
     case 'warranty':
       return `Die Gewährleistung läuft bis ${germanDay(hold.until as IsoDate)}.`
+    case 'open_credit':
+      return 'Der Kunde hat noch ein Guthaben, das weder verrechnet noch zurückgezahlt ist.'
   }
 }
 
@@ -269,7 +285,8 @@ export function answerDueOf(receivedOn: IsoDate): IsoDate {
 /**
  * How a request can be answered today: erase once nothing holds the
  * customer, restrict while only a document or a warranty does, neither while
- * a job or a contract runs, which the office ends first.
+ * a job or a contract runs or a credit is still owed, which the office ends
+ * first.
  */
 export function erasureRequestAnswer(holds: readonly CustomerHold[]): 'erase' | 'restrict' | null {
   if (holds.some((hold) => hold.until === null)) {

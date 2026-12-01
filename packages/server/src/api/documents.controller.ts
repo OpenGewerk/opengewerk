@@ -51,6 +51,7 @@ import {
 } from '@opengewerk/domain'
 import {
   Database,
+  databaseCode,
   pick,
   requireFields,
   requireSomething,
@@ -67,6 +68,7 @@ import {
   documentSnapshots,
   documentSources,
   numberRanges,
+  paymentAllocations,
   payments,
 } from '../database/schema/index.js'
 import { articlePricesOn, type PriceOfDay, pricedFromArticle } from '../documents/article-prices.js'
@@ -84,6 +86,7 @@ import { BookingRefused } from '../database/journal.js'
 import { choicesOf } from '../documents/instructions.js'
 import { proposedTreatment } from '../documents/treatment.js'
 import { documentTitle } from '../documents/template.js'
+import { keptByFinal, PaymentRefused, reversePayment } from '../payments/payments.js'
 import { RequiresPermission } from './authorization.js'
 import { requireReferences } from './references.js'
 import { eInvoiceRefusals } from './e-invoice.controller.js'
@@ -143,7 +146,7 @@ export async function contentForIssuing(
  * The body of an issuing carries, under `received`, what the screen showed as
  * received on each progress invoice, keyed by its number. A progress invoice
  * missing there is not confirmed, and neither is one whose amount differs from
- * what the payments add up to now: somebody recorded or removed a payment
+ * what the payments add up to now: somebody recorded or reversed a payment
  * after the screen was drawn, and what goes out would not be what was checked.
  */
 function unconfirmedPayments(
@@ -947,8 +950,18 @@ export class DocumentsController {
    */
   @Post(':id/cancellation')
   @RequiresPermission('document.issue')
-  async cancel(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
-    return this.database.forTenant(identity, (tx) => cancelInvoice(tx, identity, id))
+  async cancel(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const given = typeof body === 'object' && body !== null ? body : {}
+    const reversing = 'reversing' in given ? given.reversing : undefined
+    const credits = 'credits' in given ? given.credits : undefined
+
+    return this.database.forTenant(identity, (tx) =>
+      cancelInvoice(tx, identity, id, { reversing, credits }),
+    )
   }
 
   /**
@@ -1095,6 +1108,11 @@ export async function cancelInvoice(
   tx: TenantTransaction,
   identity: RequestIdentity,
   id: string,
+  /**
+   * The payments whoever cancels confirmed the cancellation takes along, and
+   * the credit each held when it was shown, by id.
+   */
+  confirmed: { readonly reversing?: unknown; readonly credits?: unknown } = {},
 ): Promise<DocumentRow> {
   // Locked before the checks below, which guard state that others write:
   // issuing a successor reads this invoice with a share lock and a
@@ -1157,21 +1175,100 @@ export async function cancelInvoice(
     )
   }
 
-  const [paid] = await tx
-    .select({ id: payments.id })
-    .from(payments)
-    .where(eq(payments.documentId, original.id))
-    .limit(1)
+  const onIt = await tx
+    .selectDistinct({
+      id: payments.id,
+      receivedOn: payments.receivedOn,
+      amountCents: payments.amountCents,
+    })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(paymentAllocations.documentId, original.id), isNull(payments.reversedAt)))
+    .orderBy(asc(payments.id))
+  // A payment that paid a progress invoice this final invoice takes off as
+  // well can go back only once the final invoice is cancelled, and the final
+  // invoice only once its payments went back (#327). The cancellation takes
+  // such a payment along, when whoever cancels confirms it by name and may
+  // write payments; every other one goes back first, as before.
+  const along = await paymentsTakenOffBy(
+    tx,
+    original,
+    onIt.map((payment) => payment.id),
+  )
+  const paid = onIt.some((payment) => !along.has(payment.id))
+  const bound = onIt.filter((payment) => along.has(payment.id))
+  let takenAlong: Awaited<ReturnType<typeof withCredits<(typeof bound)[number]>>> = []
+
+  if (!paid && bound.length > 0) {
+    if (!isAllowed(identity, 'payment.write')) {
+      throw new ForbiddenException(
+        'Mit dieser Schlussrechnung gehen Zahlungen zurück. Das darf, wer Zahlungen erfassen darf.',
+      )
+    }
+
+    // Everything the reversal below locks, locked now, before anything is
+    // written, and without waiting: the other invoices of these payments in
+    // the order of their keys, then the payments, the order in which
+    // recording, setting off and paying back lock them. Locked only in the
+    // reversal, after this final invoice, the number of the cancellation
+    // and its first write, a payment on one of them at the same moment
+    // could close a circle. Held by another, the cancellation asks to be
+    // tried again.
+    await lockAlong(tx, original.id, bound)
+
+    // Kept by another final invoice as well, a payment goes back only after
+    // that one: refused now, under the lock of its progress invoices, before
+    // this cancellation writes anything or waits for a cancellation of that
+    // final invoice, which books on the payment too.
+    for (const payment of bound) {
+      const kept = await keptByFinal(tx, payment.id, original.number)
+
+      if (kept !== null) {
+        throw new UnprocessableEntityException(kept)
+      }
+    }
+
+    // The credit each holds, read under the lock of the payment: the office
+    // confirms exactly this, and what was set off or paid back since it was
+    // asked asks again with the credit of now.
+    takenAlong = await withCredits(tx, bound)
+
+    const shownCredits =
+      typeof confirmed.credits === 'object' && confirmed.credits !== null
+        ? (confirmed.credits as Record<string, unknown>)
+        : {}
+    const named = Array.isArray(confirmed.reversing)
+      ? new Set((confirmed.reversing as unknown[]).map((each) => String(each).toLowerCase()))
+      : null
+
+    if (
+      named === null ||
+      named.size !== takenAlong.length ||
+      takenAlong.some(
+        (payment) =>
+          !named.has(payment.id.toLowerCase()) || shownCredits[payment.id] !== payment.creditCents,
+      )
+    ) {
+      throw new ConflictException({
+        message: takenAlongSentence(takenAlong),
+        reversing: takenAlong.map((payment) => payment.id),
+        credits: Object.fromEntries(takenAlong.map((payment) => [payment.id, payment.creditCents])),
+      })
+    }
+  }
 
   if (paid) {
     // Money that came in on a cancelled invoice would count nowhere: a
     // final invoice passes a cancelled progress invoice over (#189). It
     // belongs to the invoice that replaces this one, and somebody who
-    // knows moves it there, rather than the cancellation guessing.
+    // knows moves it there, rather than the cancellation guessing. What a
+    // cancellation of a paid invoice does to the tax until the money goes
+    // back (section 17 UStG) comes with the correction of invoices (#330).
     throw new ConflictException(
-      'Auf diese Rechnung sind Zahlungseingänge erfasst. Eine stornierte Rechnung zählt ' +
-        'nirgends mehr mit, deshalb die Eingänge vor dem Stornieren entfernen und an der ' +
-        'Rechnung erfassen, die diese ersetzt.',
+      'Auf diese Rechnung sind Zahlungen erfasst. Eine stornierte Rechnung zählt nirgends ' +
+        'mehr mit, deshalb die Zahlungen vor dem Stornieren stornieren und an der Rechnung ' +
+        'erfassen, die diese ersetzt. Das Storno nimmt jede Zahlung ganz zurück, auch was sie ' +
+        'an anderen Rechnungen bezahlt hat; das wird mit ihr neu erfasst.',
     )
   }
 
@@ -1305,7 +1402,143 @@ export async function cancelInvoice(
     }),
   )
 
+  // Then the payments it took along, now that it takes nothing off any more.
+  for (const payment of takenAlong) {
+    try {
+      await reversePayment(tx, identity.tenantId, payment.id, documentDate)
+    } catch (error) {
+      if (error instanceof PaymentRefused) {
+        throw new UnprocessableEntityException(error.message)
+      }
+
+      throw error
+    }
+  }
+
   return withIssuedTotals(tx, issued)
+}
+
+/**
+ * Of the payments on a final invoice, those that paid a progress invoice it
+ * takes off as well, by id. Empty for every other kind of invoice.
+ */
+async function paymentsTakenOffBy(
+  tx: TenantTransaction,
+  invoice: DocumentRow,
+  paymentIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (invoice.kind !== 'final_invoice' || paymentIds.length === 0) {
+    return new Set()
+  }
+
+  const rows = await tx.execute<{ payment_id: string }>(sql`
+    select distinct a.payment_id
+      from payment_allocations a
+      join documents p on p.id = a.document_id
+      join document_snapshots s on s.document_id = ${invoice.id}
+      cross join lateral jsonb_array_elements(
+        case jsonb_typeof(s.content -> 'deductions') when 'array' then s.content -> 'deductions' else '[]'::jsonb end
+      ) d
+     where a.payment_id in (${sql.join(
+       paymentIds.map((id) => sql`${id}`),
+       sql`, `,
+     )})
+       and p.kind = 'progress_invoice' and p.number = d ->> 'number'`)
+
+  return new Set(rows.rows.map((row) => row.payment_id))
+}
+
+/**
+ * Locks the other invoices of payments a cancellation takes along, then the
+ * payments, without waiting; held by another, it asks to be tried again.
+ */
+async function lockAlong(
+  tx: TenantTransaction,
+  invoiceId: string,
+  along: readonly { readonly id: string }[],
+): Promise<void> {
+  const ids = along.map((payment) => payment.id)
+  const busy = (error: unknown): never => {
+    throw databaseCode(error) === '55P03'
+      ? new ConflictException(
+          'Gleichzeitig wird an dieser Zahlung oder einer ihrer Rechnungen gearbeitet. Bitte ' +
+            'gleich noch einmal stornieren.',
+        )
+      : error
+  }
+  const theirs = await tx
+    .select({ id: paymentAllocations.documentId })
+    .from(paymentAllocations)
+    .where(inArray(paymentAllocations.paymentId, ids as never[]))
+  const others = [
+    ...new Set(theirs.flatMap((row) => (row.id !== null && row.id !== invoiceId ? [row.id] : []))),
+  ]
+
+  if (others.length > 0) {
+    await tx
+      .select({ id: documents.id })
+      .from(documents)
+      .where(inArray(documents.id, others as never[]))
+      .orderBy(asc(documents.id))
+      .for('update', { noWait: true })
+      .catch(busy)
+  }
+
+  await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(inArray(payments.id, ids as never[]))
+    .orderBy(asc(payments.id))
+    .for('no key update', { noWait: true })
+    .catch(busy)
+}
+
+/** The payments with the credit each still holds. */
+async function withCredits<T extends { readonly id: string; readonly amountCents: number }>(
+  tx: TenantTransaction,
+  rows: readonly T[],
+): Promise<(T & { readonly creditCents: number })[]> {
+  const result: (T & { readonly creditCents: number })[] = []
+
+  for (const row of rows) {
+    const [taken] = await tx
+      .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+      .from(paymentAllocations)
+      .where(eq(paymentAllocations.paymentId, row.id as never))
+
+    result.push({ ...row, creditCents: row.amountCents - Number(taken?.cents ?? 0) })
+  }
+
+  return result
+}
+
+const centsFormat = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })
+
+/** What the cancellation of a final invoice takes along, as the office reads it. */
+function takenAlongSentence(
+  along: readonly {
+    readonly receivedOn: string
+    readonly amountCents: number
+    readonly creditCents: number
+  }[],
+): string {
+  const each = along.map(
+    (payment) =>
+      `vom ${payment.receivedOn.split('-').reverse().join('.')} über ${centsFormat.format(payment.amountCents / 100)}` +
+      (payment.creditCents > 0
+        ? ` (davon ${centsFormat.format(payment.creditCents / 100)} Guthaben)`
+        : ''),
+  )
+  const named =
+    each.length === 1 ? (each[0] ?? '') : `${each.slice(0, -1).join(', ')} und ${each.at(-1) ?? ''}`
+
+  return along.length === 1
+    ? `Die Zahlung ${named} bezahlte auch eine Abschlagsrechnung, die diese Schlussrechnung ` +
+        'abzieht, und lässt sich deshalb nur zusammen mit ihr stornieren. Noch einmal ' +
+        '„Jetzt stornieren“ drücken, dann storniert das Storno sie mit. Danach die Zahlung neu erfassen.'
+    : `Die Zahlungen ${named} bezahlten auch eine Abschlagsrechnung, die diese Schlussrechnung ` +
+        'abzieht, und lassen sich deshalb nur zusammen mit ihr stornieren. Noch einmal ' +
+        '„Jetzt stornieren“ drücken, dann storniert das Storno sie mit. Danach die Zahlungen neu erfassen.'
 }
 
 /**

@@ -25,8 +25,10 @@ import { aTenantChoice } from '../../session/test-tenants.js'
 
 let server: TestServer
 let counter = 0
+let answers: Map<string, unknown>
 
-async function mount() {
+/** Mounts the list, with what the cache of payments held before if given. */
+async function mount(openBefore?: unknown) {
   const client = await SyncClient.start({
     store: await openLocalStore(`belege${String((counter += 1))}`),
     transport: server,
@@ -51,10 +53,14 @@ async function mount() {
     history: createMemoryHistory({ initialEntries: ['/belege'] }),
   })
 
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  if (openBefore !== undefined) {
+    queries.setQueryData(['payments', 'open'], openBefore)
+  }
+
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={queries}>
       <SyncProvider client={client}>
         <RouterProvider router={router} />
       </SyncProvider>
@@ -87,7 +93,7 @@ beforeEach(() => {
   })
 
   // The office, which reads payments, and one invoice with something open.
-  const answers = new Map<string, unknown>([
+  answers = new Map<string, unknown>([
     [
       '/api/auth/get-session',
       {
@@ -143,6 +149,16 @@ describe('the list of documents', () => {
       expect(within(table).getByRole('link', { name: 'RE-2026-0231' })).toBeDefined()
     })
     expect(within(table).queryByRole('link', { name: 'ohne Nummer' })).toBeNull()
+  })
+
+  it('offers no "Offen" from the cache to whoever may no longer read payments', async () => {
+    answers.set('/auth/tenants', [aTenantChoice(['office'], { rights: ['document.read'] })])
+    await mount([{ documentId: 'd-1', billedCents: 41_876, receivedCents: 20_000 }])
+
+    await screen.findByRole('table', { name: 'Alle Belege des Betriebs' })
+    await screen.findByRole('button', { name: 'Entwürfe' })
+
+    expect(screen.queryByRole('button', { name: 'Offen' })).toBeNull()
   })
 
   it('shows an issued document with the gross amount it froze, a draft with the one of its lines (#1035)', async () => {
