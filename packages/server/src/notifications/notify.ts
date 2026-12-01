@@ -413,12 +413,6 @@ export async function dueDeadlines(
   }))
 }
 
-/**
- * The task of a notification, if it is still open, not removed and due on the
- * day the notification is about, and its person still works in the business;
- * otherwise null. Asked by every channel, so that mail and push agree on
- * whom a task is told to and when not at all.
- */
 /** Rolls back a message whose task or deadline changed while it was written. */
 class Overtaken extends Error {}
 
@@ -460,6 +454,12 @@ async function writeUnlessOvertaken(
   }
 }
 
+/**
+ * The task of a notification, if it is still open, not removed and due on the
+ * day the notification is about, and its person still works in the business;
+ * otherwise null. Asked by every channel, so that mail and push agree on
+ * whom a task is told to and when not at all.
+ */
 export async function taskStillDue(
   tx: TenantTransaction,
   tenantId: TenantId,

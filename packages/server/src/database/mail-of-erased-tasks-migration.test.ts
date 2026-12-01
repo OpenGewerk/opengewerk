@@ -44,6 +44,13 @@ const siteMadeLater = newId<'task'>()
 const laterDeadline = newId<'deadline'>()
 // A site deleted by who leads, of a customer deleted by somebody who no
 // longer does: only the deletion of the site reaches its mails.
+// Deadlines of the deleted customer, on him, his job and his document, and
+// one made after his deletion.
+const report = newId<'document'>()
+const onCustomer = newId<'deadline'>()
+const onJob = newId<'deadline'>()
+const onDocument = newId<'deadline'>()
+const customerLater = newId<'deadline'>()
 const maraSite = newId<'site'>()
 const maraJob = newId<'job'>()
 const atMaraSite = newId<'task'>()
@@ -65,6 +72,10 @@ const ofDeletedLater = newId()
 const ofSiteUntouched = newId()
 const ofSiteMadeLater = newId()
 const ofLaterDeadline = newId()
+const ofOnCustomer = newId()
+const ofOnJob = newId()
+const ofOnDocument = newId()
+const ofCustomerLater = newId()
 const ofMaraSite = newId()
 const ofMaraJob = newId()
 const erasedMails = [
@@ -76,6 +87,9 @@ const erasedMails = [
   ofKeptSite,
   ofMaraSite,
   ofMaraJob,
+  ofOnCustomer,
+  ofOnJob,
+  ofOnDocument,
 ]
 const keptMails = [
   ofMara,
@@ -86,6 +100,7 @@ const keptMails = [
   ofSiteUntouched,
   ofSiteMadeLater,
   ofLaterDeadline,
+  ofCustomerLater,
 ]
 /** The day the deletions were done, and a day before and after it. */
 const [before, deletedAt, after] = ['2026-09-01', '2026-10-01', '2026-11-01']
@@ -164,6 +179,17 @@ beforeAll(async () => {
                '${erasedSite}', '2022-11-01', '2026-11-01', '${before}'),
               ('${laterDeadline}', '${tenant}', 'maintenance.visit', '${newId()}', 'Wartung', null,
                '${erasedSite}', '2026-11-01', '2026-12-01', '${after}');
+     insert into documents (id, tenant_id, customer_id, kind, status, document_date, subject)
+       values ('${report}', '${tenant}', '${erased}', 'time_and_material_report', 'draft', '2026-08-01', 'Gelöscht');
+     insert into deadlines (id, tenant_id, kind, source_id, source_label, customer_id, job_id, document_id, anchor_on, due_on, created_at)
+       values ('${onCustomer}', '${tenant}', 'maintenance.visit', '${newId()}', 'Gelöscht', '${erased}', null, null,
+               '2026-09-01', '2026-11-01', '${before}'),
+              ('${onJob}', '${tenant}', 'maintenance.visit', '${newId()}', 'Gelöscht', null, '${keptJob}', null,
+               '2026-09-01', '2026-11-01', '${before}'),
+              ('${onDocument}', '${tenant}', 'maintenance.visit', '${newId()}', 'Gelöscht', null, null, '${report}',
+               '2026-09-01', '2026-11-01', '${before}'),
+              ('${customerLater}', '${tenant}', 'maintenance.visit', '${newId()}', 'Wartung', '${erased}', null, null,
+               '2026-11-01', '2026-12-01', '${after}');
      insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by, created_at)
        values ('${tenant}', 'customer', '${erased}', 'Kunde', false, 12, 'lena', '${deletedAt}'),
               ('${tenant}', 'site', '${erasedSite}', 'Objekt', false, 30, 'lena', '${deletedAt}'),
@@ -189,6 +215,10 @@ beforeAll(async () => {
      ${mail(ofSiteMadeLater, 'task_id', siteMadeLater, 'Haus Berg')}
      ${mail(ofLaterDeadline, 'deadline_id', laterDeadline, 'Haus Berg')}
      ${mail(ofMaraSite, 'task_id', atMaraSite, 'Haus Kern')}
+     ${mail(ofOnCustomer, 'deadline_id', onCustomer, 'Familie Berg')}
+     ${mail(ofOnJob, 'deadline_id', onJob, 'Bad Berg')}
+     ${mail(ofOnDocument, 'deadline_id', onDocument, 'Bericht Berg')}
+     ${mail(ofCustomerLater, 'deadline_id', customerLater, 'Familie Berg')}
      ${mail(ofMaraJob, 'task_id', atMaraJob, 'Bad Kern')}
      commit;`,
   )
@@ -252,6 +282,31 @@ describe('the mails of deletions from before the correction', () => {
         last_error: 'Kunde gelöscht',
       },
       [ofKeptSite]: {
+        recipient_address: '',
+        recipient_name: null,
+        subject: '',
+        body: '',
+        status: 'failed',
+        last_error: 'Kunde gelöscht',
+      },
+      // Deadlines of the customer, written while his deletion ran.
+      [ofOnCustomer]: {
+        recipient_address: '',
+        recipient_name: null,
+        subject: '',
+        body: '',
+        status: 'failed',
+        last_error: 'Kunde gelöscht',
+      },
+      [ofOnJob]: {
+        recipient_address: '',
+        recipient_name: null,
+        subject: '',
+        body: '',
+        status: 'failed',
+        last_error: 'Kunde gelöscht',
+      },
+      [ofOnDocument]: {
         recipient_address: '',
         recipient_name: null,
         subject: '',
@@ -331,6 +386,8 @@ describe('the mails of deletions from before the correction', () => {
       [ofSiteMadeLater]: { subject: 'Fällig: Haus Berg', status: 'pending' },
       // A deadline at the deleted site made after its deletion.
       [ofLaterDeadline]: { subject: 'Fällig: Haus Berg', status: 'pending' },
+      // A deadline of the deleted customer made after his deletion.
+      [ofCustomerLater]: { subject: 'Fällig: Familie Berg', status: 'pending' },
     })
     expect(redacted.rowCount).toBe(0)
   })
