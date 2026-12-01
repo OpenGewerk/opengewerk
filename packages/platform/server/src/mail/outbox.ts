@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm'
 
 import type { TenantTransaction } from '../database/database.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import type { MailOutboxTable, OutboxMessage } from '../database/schema/mail-outbox.js'
 import type { MailDeliveryError } from './transport.js'
 
@@ -46,9 +47,23 @@ export interface MailOutboxStore<Message extends OutboxMessage = OutboxMessage> 
    * `skip locked` lets two passes run side by side without sending anything
    * twice: a row one of them holds is invisible to the other until it
    * commits, and by then it is no longer due.
+   *
+   * The write locks of the tenant come first (`holdTenantWrites`), as with
+   * every logged change: a deletion holds them while it empties the outbox,
+   * and a pass that locked a row of it before would wait for them with the
+   * deletion waiting for the row (opengewerk#1172).
    */
   claimDue(tx: TenantTransaction, now: Date, limit?: number): Promise<readonly Message[]>
-  /** The message went out. */
+  /**
+   * Holds a claimed message to the end of the transaction, if it still waits
+   * as it was claimed, and says whether it does.
+   *
+   * The message is sent in that transaction. A deletion that empties it
+   * meanwhile waits until it is out; one that emptied it after the claim
+   * leaves nothing to send (GHSA-rwx6-q8x4-7q47).
+   */
+  holdWaiting(tx: TenantTransaction, message: Pick<Message, 'id' | 'attempts'>): Promise<boolean>
+  /** The message went out, if it still waits; a deletion meanwhile stays. */
   markSent(tx: TenantTransaction, id: Message['id'], now: Date): Promise<void>
   /**
    * The message did not go out this time.
@@ -87,6 +102,8 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
 
   return {
     async claimDue(tx, now, limit = 20) {
+      await holdTenantWrites(tx)
+
       const due = await tx
         .select({ id: outbox.id })
         .from(outbox)
@@ -117,11 +134,27 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
       return claimed as unknown as readonly Message[]
     },
 
+    async holdWaiting(tx, message) {
+      const [held] = await tx
+        .select({ id: outbox.id })
+        .from(outbox)
+        .where(
+          and(
+            eq(outbox.id, message.id),
+            eq(outbox.status, 'pending'),
+            eq(outbox.attempts, message.attempts),
+          ),
+        )
+        .for('share')
+
+      return held !== undefined
+    },
+
     async markSent(tx, id, now) {
       await tx
         .update(outbox)
         .set({ status: 'sent', sentAt: now, lastError: null, updatedAt: now })
-        .where(eq(outbox.id, id))
+        .where(and(eq(outbox.id, id), eq(outbox.status, 'pending')))
     },
 
     async markFailed(tx, row, failure, now) {
@@ -136,7 +169,8 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
           nextAttemptAt: givenUp ? now : minutesAfter(now, retryDelay(row.attempts)),
           updatedAt: now,
         })
-        .where(eq(outbox.id, row.id))
+        // A deletion that gave the message up meanwhile stays.
+        .where(and(eq(outbox.id, row.id), eq(outbox.status, 'pending')))
 
       return givenUp ? 'failed' : 'retry'
     },

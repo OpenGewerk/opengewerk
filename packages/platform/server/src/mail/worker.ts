@@ -230,18 +230,34 @@ export async function runMailCycle<Message extends OutboxMessage>(
 
           if (failure === null) {
             try {
-              await transport.send(
-                outgoing(
-                  message,
-                  configuration.from,
-                  await textOf(job, message),
-                  job.attachments ? await job.attachments(message) : [],
-                ),
+              // Made before the message is held: text and files may write,
+              // and a write waits for the locks a deletion holds while that
+              // waits for the held row.
+              const mail = outgoing(
+                message,
+                configuration.from,
+                await textOf(job, message),
+                job.attachments ? await job.attachments(message) : [],
               )
-              await job.database.forTenant(actor, (tx) =>
-                job.outbox.markSent(tx, message.id, clock()),
-              )
-              report.sent += 1
+              // Sent while held as it was claimed (GHSA-rwx6-q8x4-7q47): a
+              // deletion that empties it meanwhile waits until it is out, and
+              // one that came before leaves nothing to send.
+              const went = await job.database.forTenant(actor, async (tx) => {
+                if (!(await job.outbox.holdWaiting(tx, message))) {
+                  return false
+                }
+
+                await transport.send(mail)
+
+                return true
+              })
+
+              if (went) {
+                await job.database.forTenant(actor, (tx) =>
+                  job.outbox.markSent(tx, message.id, clock()),
+                )
+                report.sent += 1
+              }
 
               continue
             } catch (error) {

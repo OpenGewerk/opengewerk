@@ -135,7 +135,7 @@ describe('a message in the outbox', () => {
     expect(claimed.map((message) => message.id)).toEqual([first.id, second.id])
   })
 
-  it('is claimed by one pass only, while the other passes it by without waiting', async () => {
+  it('is claimed by one pass only, the other waiting for its claim and finding it no longer due', async () => {
     const now = new Date()
     const message = await aMessage({ nextAttemptAt: new Date(now.getTime() - 1) })
 
@@ -158,8 +158,46 @@ describe('a message in the outbox', () => {
 
     await firstHasClaimed
 
-    // A pass that waited for the first would wait for as long as the first
-    // stays open, and a slow mail server would hold up every other pass.
+    // The claim holds the write locks of the tenant first, as every logged
+    // change does (opengewerk#1172): the second waits for the first to end.
+    const second = database.forTenant(actor(), (tx) => outbox.claimDue(tx, now))
+    const waited = await Promise.race([
+      second.then(() => 'claimed'),
+      new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 500)),
+    ])
+
+    release()
+
+    expect(waited).toBe('waiting')
+    expect((await first).map((row) => row.id)).toEqual([message.id])
+    expect(await second).toEqual([])
+  })
+
+  it('is passed by without waiting while it is being sent', async () => {
+    const now = new Date()
+    const message = await aMessage({ nextAttemptAt: new Date(now.getTime() - 1) })
+
+    let release = () => {}
+    const sent = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const sending = new Promise<boolean>((resolve) => {
+      heldOnce = () => resolve(true)
+    })
+
+    // Held as the pass holds it while the mail server takes its time.
+    const holding = database.forTenant(actor(), async (tx) => {
+      const held = await outbox.holdWaiting(tx, message)
+      heldOnce()
+      await sent
+
+      return held
+    })
+
+    await sending
+
+    // A slow mail server holds up no other pass: the held row is skipped.
     const second = database.forTenant(actor(), (tx) => outbox.claimDue(tx, now))
     const waited = await Promise.race([
       second.then((rows) => rows.map((row) => row.id)),
@@ -167,10 +205,9 @@ describe('a message in the outbox', () => {
     ])
 
     release()
-    await second
 
     expect(waited).toEqual([])
-    expect((await first).map((row) => row.id)).toEqual([message.id])
+    expect(await holding).toBe(true)
   })
 
   it('is claimed only in its own tenant', async () => {
