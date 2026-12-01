@@ -213,9 +213,10 @@ export async function customerStandings(
          from appointments a join jobs j on j.id = a.job_id
         where j.customer_id = c.id and a.deleted_at is null and a.ends_at <= now()),
       (select max(p.last_contact_on) from prospects p where p.customer_id = c.id),
-      (select max(p.received_on) from payments p where p.customer_id = c.id),
+      (select max(p.received_on) from payments p
+        where p.customer_id = c.id and p.reversed_at is null),
       (select max(a.allocated_on) from payment_allocations a join payments p on p.id = a.payment_id
-        where p.customer_id = c.id)
+        where p.customer_id = c.id and p.reversed_at is null and a.kind = 'refund')
     )::text as last_contact_on
       from customers c
      where c.id = any(${keyList})`)

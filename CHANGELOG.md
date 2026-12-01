@@ -13,13 +13,18 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   mit Fälligkeit, überfälligen Tagen und dem, was offen ist, dazu die Guthaben von Kunden. Eine Zahlung verteilt sich
   auf die offenen Rechnungen ihres Kunden, die am längsten fällige zuerst, und was darüber hinausgeht, wird Guthaben,
   das sich mit einer späteren Rechnung verrechnen oder zurückzahlen lässt. Die Kundenakte zeigt dasselbe für den
-  Kunden. Damit weiß OpenGewerk, was bezahlt ist, und Mahnwesen, Skonto und EÜR bauen darauf auf.
+  Kunden. Damit weiß OpenGewerk, was bezahlt ist, und Mahnwesen, Skonto und EÜR bauen darauf auf. Ein Kunde, der nach
+  einer Löschanfrage gesperrt ist, steht dort wie in jeder Liste nicht.
 - Zahlungen und Rückzahlungen buchen ins Journal, sobald der Betrieb seinen Kontenrahmen gewählt hat: der Betrag
   zwischen Bank und Forderungen, und bei Ist-Versteuerung und bei Abschlagsrechnungen dazu die Umsatzsteuer, die mit
   der Zahlung fällig wird, anteilig je Steuersatz. Eine Verrechnung bucht nur diese Steuer. So steht die
   Umsatzsteuer in dem Monat, in dem sie entsteht.
 - Die Frist „Rechnung überfällig“ (#327): Am Tag nach dem Zahlungsziel entsteht eine Aufgabe, der Zahlung nachzugehen.
-  Sie entfällt, sobald die Rechnung bezahlt, storniert oder von einer Schlussrechnung abgezogen ist.
+  Die Frist entfällt, sobald die Rechnung bezahlt, storniert oder von einer Schlussrechnung abgezogen ist. Die Aufgabe
+  hängt an der Rechnung und kommt nur auf die Geräte dessen, der sie erledigt, denn ob eine Rechnung bezahlt ist, sieht
+  nur, wer Zahlungen lesen darf.
+- Einschränkung: Entfällt eine Frist, bleibt ihre Aufgabe offen, bis jemand sie erledigt; das gilt für jede Frist mit
+  Aufgabe, auch für „Angebot nachfassen“ (#1166).
 
 ### Geändert
 

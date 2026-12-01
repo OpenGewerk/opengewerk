@@ -42,6 +42,7 @@ import {
   paymentAllocations,
   payments,
 } from '../database/schema/index.js'
+import { notRestricted } from '../privacy/customer-erasure.js'
 
 /** A payment or a use of a credit that is not recorded, with the sentence saying why. */
 export class PaymentRefused extends Error {}
@@ -1320,7 +1321,9 @@ export async function paymentsOf(
       receivedOn: allocation.allocatedOn as IsoDate,
       paymentReceivedOn: payment.receivedOn as IsoDate,
       paymentCents: payment.amountCents,
-      fromCredit: allocation.allocatedOn !== payment.receivedOn,
+      // Written after the payment, not with it: set off from its credit,
+      // on the same day too.
+      fromCredit: allocation.createdAt.getTime() !== payment.createdAt.getTime(),
       spread: spreads.get(payment.id) ?? nowhere,
     })),
     billedCents: currentContent(snapshot.content).billed.grossCents,
@@ -1452,6 +1455,9 @@ export async function openItems(
       and(
         eq(documents.status, 'issued'),
         isNull(documents.deletedAt),
+        // Restricted on a request for deletion (Art. 18 DSGVO), a customer
+        // goes from every list with all that hangs on it.
+        notRestricted(customers.id),
         customerId === undefined ? undefined : eq(documents.customerId, customerId),
       ),
     )
@@ -1533,7 +1539,7 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
                       where a.payment_id = p.id), 0) as taken
       from payments p
       join customers c on c.id = p.customer_id
-     where p.reversed_at is null
+     where p.reversed_at is null and ${notRestricted(sql`p.customer_id`)}
        ${customerId === undefined ? sql`` : sql`and p.customer_id = ${customerId}`}
      order by p.received_on, p.created_at`)
 

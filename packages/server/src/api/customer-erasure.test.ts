@@ -697,6 +697,21 @@ describe('what is due (#845)', () => {
     expect(rows).toEqual([
       { source_label: 'Privatkunde, letzter Kontakt 01.04.2021', due_on: '2024-04-01' },
     ])
+
+    // A payment reversed as a mistake was no contact.
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at)
+       values ($1, $2, $3, 1000, '2021-06-01', 'outside', '2021-06-01', now())`,
+      [newId<'payment'>(), north, customer],
+    )
+    await runDeadlinesOf({ database }, north, new Date())
+
+    const { rows: still } = await admin.query<{ source_label: string }>(
+      "select source_label from deadlines where kind = 'privacy.customer_erasure' and source_id = $1",
+      [customer],
+    )
+
+    expect(still).toEqual([{ source_label: 'Privatkunde, letzter Kontakt 01.04.2021' }])
   })
 
   it('moves with the months the business sets', async () => {

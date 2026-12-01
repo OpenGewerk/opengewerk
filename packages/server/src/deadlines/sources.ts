@@ -1078,23 +1078,14 @@ export const erasableSites: SourceQuery<DeadlineValues> = async (tx) => {
  * number, due the day after its due day and counted from its date. Paid,
  * cancelled or taken off by a final invoice, it drops; the open items decide
  * that, as the list in the office shows it.
+ *
+ * It hangs on the invoice and on nothing of its customer, job or site: a task
+ * on one of those travels to the device of everybody working there, and
+ * whether an invoice is paid is for whoever may read payments.
  */
 export const openReceivables: SourceQuery<DeadlineValues> = async (tx) => {
   // Open is open on any day; the day only counts how long one is overdue.
   const { invoices } = await openItems(tx, todayInGermany())
-  const ids = invoices
-    .filter((invoice) => invoice.dueOn !== null)
-    .map((invoice) => invoice.documentId)
-
-  if (ids.length === 0) {
-    return []
-  }
-
-  const places = await tx
-    .select({ id: documents.id, siteId: documents.siteId, jobId: documents.jobId })
-    .from(documents)
-    .where(inArray(documents.id, ids))
-  const placeOf = new Map(places.map((row) => [row.id as string, row]))
 
   return invoices.flatMap((invoice) =>
     invoice.dueOn === null
@@ -1106,13 +1097,7 @@ export const openReceivables: SourceQuery<DeadlineValues> = async (tx) => {
             anchorOn: invoice.documentDate,
             namedDueOn: addDays(invoice.dueOn, 1),
             naturalUserId: null,
-            values: {
-              documentId: invoice.documentId,
-              installationId: null,
-              customerId: invoice.customerId,
-              siteId: (placeOf.get(invoice.documentId)?.siteId ?? null) as SiteId | null,
-              jobId: (placeOf.get(invoice.documentId)?.jobId ?? null) as JobId | null,
-            },
+            values: { ...aboutNoCustomer, documentId: invoice.documentId },
           },
         ],
   )

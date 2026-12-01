@@ -637,6 +637,25 @@ describe('a credit', () => {
         fromCredit: true,
       }),
     ])
+
+    // Set off on the very day the payment came in, it is from the credit all the same.
+    const sameDay = await issued(north)
+    const { payment: fresh } = await paid(north, { amountCents: 2_000, shares: [] })
+
+    await http()
+      .post(`/payments/${fresh.id}/set-offs`)
+      .set('x-test-identity', north.office)
+      .send({ documentId: sameDay.id, amountCents: 2_000, on: today })
+      .expect(201)
+
+    const sameDayCard = (
+      await http()
+        .get(`/documents/${sameDay.id}/payments`)
+        .set('x-test-identity', north.office)
+        .expect(200)
+    ).body as { payments: { fromCredit: boolean }[] }
+
+    expect(sameDayCard.payments).toEqual([expect.objectContaining({ fromCredit: true })])
   })
 
   it('is not set off beyond itself, against another customer, or before its payment', async () => {
@@ -1463,6 +1482,39 @@ describe('a final invoice cancelled after it took a late payment', () => {
   })
 })
 
+describe('a customer restricted on a request for deletion', () => {
+  it('is in no list of open items, with its invoices and credits', async () => {
+    const quiet = await business('Elektro Stille GmbH', { chart: 'skr03' })
+    const invoice = await issued(quiet)
+    const { payment } = await paid(quiet, { amountCents: 3_000, shares: [] })
+
+    expect((await openItemsOf(quiet)).invoices.some((item) => item.documentId === invoice.id)).toBe(
+      true,
+    )
+
+    // As the office records the request and its answer restricts the customer.
+    const office = await admin.connect()
+
+    try {
+      await office.query('begin')
+      await office.query("select set_config('app.user_id', 'lena', true)")
+      await office.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'lena')`,
+        [quiet.id, quiet.customerId, today],
+      )
+      await office.query('commit')
+    } finally {
+      office.release()
+    }
+
+    const items = await openItemsOf(quiet)
+
+    expect(items.invoices.some((item) => item.documentId === invoice.id)).toBe(false)
+    expect(items.credits.some((credit) => credit.paymentId === payment.id)).toBe(false)
+  })
+})
+
 describe('the deadline of an open invoice', () => {
   it('is due the day after the invoice is, and drops once it is paid', async () => {
     const invoice = await issued(north)
@@ -1476,7 +1528,9 @@ describe('the deadline of an open invoice', () => {
     expect(source).toMatchObject({
       sourceLabel: invoice.number,
       namedDueOn: addDays(rows[0]?.due as IsoDate, 1),
-      values: { documentId: invoice.id, customerId: north.customerId },
+      // On the invoice and nothing of its customer, job or site: a task there
+      // would travel to every device working on them.
+      values: { documentId: invoice.id, customerId: null, siteId: null, jobId: null },
     })
 
     await paid(north, {
