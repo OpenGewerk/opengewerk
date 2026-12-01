@@ -434,8 +434,8 @@ async function writeUnlessOvertaken(
   write: (tx: TenantTransaction) => Promise<readonly { readonly id: string }[]>,
   unchanged: (tx: TenantTransaction) => Promise<boolean>,
 ): Promise<readonly string[]> {
-  try {
-    return await database.forTenant(actor, async (tx) => {
+  return unlessOvertaken(() =>
+    database.forTenant(actor, async (tx) => {
       const written = await write(tx)
 
       if (!(await unchanged(tx))) {
@@ -443,14 +443,8 @@ async function writeUnlessOvertaken(
       }
 
       return written.map((row) => row.id)
-    })
-  } catch (error) {
-    if (error instanceof Overtaken) {
-      return []
-    }
-
-    throw error
-  }
+    }),
+  )
 }
 
 /**

@@ -115,6 +115,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Mailserver dafür länger als die zwei Minuten, die eine Anweisung warten darf, bricht das Löschen ab und lässt sich
   wiederholen. Den Vermerk eines Löschens überschreibt er danach nicht mehr. Warum: Eine Mail, die während des Löschens
   entstand oder schon abgeholt war, ging mit Namen und Adresse hinaus, und der Vermerk überschrieb „Kunde gelöscht“.
+- Einschränkung: Bricht die Verbindung zur Datenbank genau ab, während eine Mail an einen Kunden hinausgeht, ist ihre
+  Zeile nicht mehr gehalten. Ein Löschen dieses Kunden im selben Moment kann dann vor dem Ende des Versands durchgehen.
 - Einschränkung: Das automatische Löschen aus dem Fristenlauf schreibt zuerst die Frist und sperrt erst dann den Kunden.
   Schreibt in diesem Moment eine Mail an ihn, können sich beide verklemmen; PostgreSQL bricht eine Seite ab, ohne dass
   etwas abfließt (#1174).
