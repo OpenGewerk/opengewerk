@@ -103,9 +103,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   braucht.
 - Einschränkung: Führt die Person, die gelöscht hat, den Betrieb nicht mehr, holt das Update ihre Löschung nicht nach,
   denn schwärzen darf nur, wer führt (#1171).
-- Eine Mail an einen Kunden entsteht nicht mehr, wenn er gelöscht oder gesperrt wird, während sie geschrieben wird, und
-  eine, die gerade hinausgeht, während er nach dem Löschkonzept gelöscht wird, bleibt danach nicht mehr mit seinen Daten
-  stehen (GHSA-rwx6-q8x4-7q47). Belege, Bestätigungen zu Terminen und Serviceaufträgen, die Anweisungen eines Serviceauftrags und
+- Eine Mail an einen Kunden entsteht nicht mehr, wenn er gesperrt oder nach dem Löschkonzept gelöscht wird, während sie
+  geschrieben wird, und eine, die niemand von Hand schickt, auch nicht, wenn er gelöscht wird. Eine schon abgeholte Mail
+  geht nicht mehr hinaus, wenn ein Löschen nach dem Löschkonzept sie vor ihrem Versand geleert hat, und der Vermerk
+  „Kunde gelöscht“ bleibt stehen (GHSA-rwx6-q8x4-7q47). Belege, Bestätigungen zu Terminen und Serviceaufträgen, die Anweisungen eines Serviceauftrags und
   ein unterschriebener Bericht prüfen nach dem Schreiben noch einmal, ob der Kunde inzwischen gelöscht oder gesperrt ist;
   ist er es, wird die Mail verworfen. Das Schreiben wartet auf ein Löschen, das gerade läuft. Ein Löschen nach dem
   Löschkonzept, das danach beginnt, leert die Mail mit; nach einem einfachen Löschen gibt der Postausgang sie beim Versand
