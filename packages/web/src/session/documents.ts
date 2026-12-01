@@ -143,6 +143,8 @@ export interface InvoicePayment {
   readonly allocationId: string
   readonly amountCents: number
   readonly receivedOn: IsoDate
+  /** The day the whole payment came in, which a set-off of its credit is not. */
+  readonly paymentReceivedOn: IsoDate
   /** The whole payment, which may be more than this invoice got. */
   readonly paymentCents: number
   /** Whether it came from a credit set off later. */

@@ -2859,6 +2859,7 @@ describe('what came in on an invoice (#189)', () => {
                   allocationId: 'a-1',
                   amountCents: receivedCents,
                   receivedOn: '2026-09-12',
+                  paymentReceivedOn: '2026-09-12',
                   paymentCents: receivedCents,
                   fromCredit: false,
                   spread: {
@@ -2932,6 +2933,50 @@ describe('what came in on an invoice (#189)', () => {
         ),
       })
     })
+  })
+
+  it('names the day the payment came in when a set-off of its credit is reversed (#327)', async () => {
+    serverSays('GET', '/documents/d-1/payments', () => ({
+      status: 200,
+      body: {
+        payments: [
+          {
+            id: 'p-1',
+            allocationId: 'a-2',
+            amountCents: 5_000,
+            receivedOn: '2026-09-20',
+            paymentReceivedOn: '2026-09-01',
+            paymentCents: 15_000,
+            fromCredit: true,
+            spread: {
+              invoices: [
+                { number: 'RE-2026-0000', amountCents: 10_000 },
+                { number: 'RE-2026-0001', amountCents: 5_000 },
+              ],
+              refundedCents: 0,
+              creditCents: 0,
+            },
+          },
+        ],
+        billedCents: 57_120,
+        receivedCents: 5_000,
+        takenOffBy: null,
+      },
+    }))
+
+    await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+    const person = userEvent.setup()
+    const card = within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
+
+    expect(card.getByText(/20\.09\.2026: 50,00\s€/)).toBeDefined()
+
+    await person.click(
+      card.getByRole('button', { name: /Zahlung vom 01\.09\.2026 über 150,00\s€ stornieren/ }),
+    )
+
+    const asking = await screen.findByRole('alertdialog', { name: 'Zahlung stornieren' })
+
+    expect(within(asking).getByText(/Zahlung vom 01\.09\.2026 über 150,00\s€/)).toBeDefined()
   })
 
   it('is sent again exactly as it was after its answer got lost (#327)', async () => {

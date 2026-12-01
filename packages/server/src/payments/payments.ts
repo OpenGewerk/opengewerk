@@ -587,12 +587,13 @@ export async function recordPayment(
   // Held while the payment is written, before any invoice, the order in which
   // deleting a customer locks: a deletion at the same moment waits for the
   // payment and then sees its credit, or the payment waits and finds the
-  // customer gone.
+  // customer gone. A key share, so that an ordinary change to the customer
+  // does not wait for it; deleting locks the row for update, which does.
   const [customer] = await tx
     .select({ id: customers.id })
     .from(customers)
     .where(and(eq(customers.id, input.customerId as CustomerId), isNull(customers.deletedAt)))
-    .for('share')
+    .for('key share')
 
   if (!customer) {
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
@@ -768,7 +769,7 @@ export async function recordPaymentOn(
       .select({ id: customers.id })
       .from(customers)
       .where(eq(customers.id, owner.customerId))
-      .for('share')
+      .for('key share')
   }
 
   const invoice = await invoiceFor(tx, documentId, { lock: true })
@@ -1195,6 +1196,8 @@ export interface InvoicePayment {
   readonly amountCents: number
   /** The day it took effect on this invoice. */
   readonly receivedOn: IsoDate
+  /** The day the whole payment came in, which a set-off of its credit is not. */
+  readonly paymentReceivedOn: IsoDate
   /** The whole payment, which may be more than this invoice got. */
   readonly paymentCents: number
   /** Whether it came from a credit set off later. */
@@ -1315,6 +1318,7 @@ export async function paymentsOf(
       allocationId: allocation.id,
       amountCents: allocation.amountCents,
       receivedOn: allocation.allocatedOn as IsoDate,
+      paymentReceivedOn: payment.receivedOn as IsoDate,
       paymentCents: payment.amountCents,
       fromCredit: allocation.allocatedOn !== payment.receivedOn,
       spread: spreads.get(payment.id) ?? nowhere,

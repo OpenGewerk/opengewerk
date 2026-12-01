@@ -181,7 +181,7 @@ export function PaymentsCard({
                 {mayWrite && takenOffBy === null ? (
                   <Button
                     size="small"
-                    aria-label={`Zahlung vom ${date(payment.receivedOn)} über ${euros(payment.paymentCents)} stornieren`}
+                    aria-label={`Zahlung vom ${date(payment.paymentReceivedOn)} über ${euros(payment.paymentCents)} stornieren`}
                     onClick={() => {
                       setReversing(payment)
                     }}
@@ -247,7 +247,7 @@ export function PaymentsCard({
         <ReversePaymentDialog
           payment={{
             id: reversing.id,
-            receivedOn: reversing.receivedOn,
+            receivedOn: reversing.paymentReceivedOn,
             paymentCents: reversing.paymentCents,
             spread: reversing.spread,
           }}

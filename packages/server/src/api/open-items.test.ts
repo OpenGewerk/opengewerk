@@ -609,6 +609,36 @@ describe('a credit', () => {
     ).toBe(false)
   })
 
+  it('shows at the invoice it went to the day it was set off and the day its payment came in', async () => {
+    const invoice = await issued(north)
+    const { payment } = await paid(north, {
+      amountCents: 5_000,
+      receivedOn: '2026-10-02',
+      shares: [],
+    })
+
+    await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', north.office)
+      .send({ documentId: invoice.id, amountCents: 5_000, on: today })
+      .expect(201)
+
+    const card = (
+      await http()
+        .get(`/documents/${invoice.id}/payments`)
+        .set('x-test-identity', north.office)
+        .expect(200)
+    ).body as { payments: { receivedOn: string; paymentReceivedOn: string; fromCredit: boolean }[] }
+
+    expect(card.payments).toEqual([
+      expect.objectContaining({
+        receivedOn: today,
+        paymentReceivedOn: '2026-10-02',
+        fromCredit: true,
+      }),
+    ])
+  })
+
   it('is not set off beyond itself, against another customer, or before its payment', async () => {
     const invoice = await issued(north)
     const others = await issued(north, 'final_invoice', north.otherCustomerId)
