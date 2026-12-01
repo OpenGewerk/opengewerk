@@ -275,6 +275,18 @@ function bound(
            and answered.status = 'dropped'
            and ${tasks.status} = 'open'
       `)
+      // A task of a request for deletion on a customer, made by the version
+      // before 0169 while the update ran, loses him here, logged, so that a
+      // device that held it lets it go (GHSA-pp52-55hm-2pv7).
+      await tx.execute(sql`
+        update ${tasks}
+           set customer_id = null
+          from ${deadlines} as asked
+         where asked.task_id = ${tasks.id}
+           and asked.tenant_id = ${tasks.tenantId}
+           and asked.kind = 'privacy.erasure_request'
+           and ${tasks.customerId} is not null
+      `)
     },
     sentences,
     ...(job.now ? { now: job.now } : {}),

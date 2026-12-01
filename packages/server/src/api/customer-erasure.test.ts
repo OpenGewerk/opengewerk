@@ -444,6 +444,35 @@ describe('a request for deletion (#845)', () => {
     expect(await taskOf(view.request.id)).toBe('done')
   })
 
+  it('takes the customer off a task the version before made during the update', async () => {
+    const { customer } = await vossberg()
+    const view = (
+      await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
+    ).body as RequestView
+
+    await runDeadlinesOf({ database }, north, new Date())
+    // As the version before 0169 makes it while the update runs: on the customer.
+    await admin.query(
+      `update tasks set customer_id = $2 where id = (select task_id from deadlines
+        where kind = 'privacy.erasure_request' and source_id = $1)`,
+      [view.request.id, customer],
+    )
+    await runDeadlinesOf({ database }, north, new Date())
+
+    const { rows } = await admin.query<{ customer_id: string | null; moves: number }>(
+      `select t.customer_id,
+              (select count(*)::int from audit_entries a
+                where a.table_name = 'tasks' and a.record_id = t.id and a.field = 'customer_id'
+                  and a.old_value is not null) as moves
+         from tasks t join deadlines d on d.task_id = t.id
+        where d.kind = 'privacy.erasure_request' and d.source_id = $1`,
+      [view.request.id],
+    )
+
+    // Off the customer, and logged as a move, so that a device lets it go.
+    expect(rows).toEqual([{ customer_id: null, moves: 1 }])
+  })
+
   it('leaves a task opened again open while its request runs', async () => {
     const { customer } = await vossberg()
     const view = (
