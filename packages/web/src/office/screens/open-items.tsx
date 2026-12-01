@@ -234,7 +234,7 @@ export function OpenItemsScreen() {
             <label htmlFor="offene-posten-suche" className="sr-only">
               Offene Posten durchsuchen
             </label>
-            {/* The phone board has no search: the list there is short enough to scroll. */}
+            {/* The phone board has no search: the list there is short enough to scroll. A search typed on a wider screen stays, so that it can be emptied. */}
             <input
               id="offene-posten-suche"
               type="search"
@@ -243,7 +243,7 @@ export function OpenItemsScreen() {
               onChange={(event) => {
                 setSearch(event.target.value)
               }}
-              className="h-8 w-[300px] max-w-full rounded-control border border-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 max-sm:hidden"
+              className={`h-8 w-[300px] max-w-full rounded-control border border-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 ${needle === '' ? 'max-sm:hidden' : ''}`}
             />
             <Chip
               pressed={filter === 'open'}

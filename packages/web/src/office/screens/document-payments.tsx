@@ -205,7 +205,7 @@ export function PaymentsCard({
                 numeric
                 inputMode="decimal"
                 placeholder={centsAsInput(open)}
-                disabled={unclear !== null}
+                disabled={unclear !== null || record.isPending}
                 value={amount}
                 {...(problem === null ? {} : { problem })}
                 onChange={(event) => {
@@ -217,7 +217,7 @@ export function PaymentsCard({
                 label="Eingegangen am"
                 type="date"
                 max={today()}
-                disabled={unclear !== null}
+                disabled={unclear !== null || record.isPending}
                 value={receivedOn}
                 onChange={(event) => {
                   setReceivedOn(event.target.value)
