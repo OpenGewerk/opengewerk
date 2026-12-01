@@ -15,7 +15,12 @@ import { aMailServer, fakeSmtpServer, testKey } from '@opengewerk/platform-serve
 
 import { mailOutbox, tasks } from '../database/schema/index.js'
 import { taskDue } from '../notifications/notify.js'
-import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  outboxInsertWaits,
+  resetToMigrated,
+} from '../database/test-database.js'
 import { maximumAttempts } from './outbox.js'
 import { saveMailServer } from './server-settings.js'
 import { type MailJob, runMailCycle } from './worker.js'
@@ -127,10 +132,6 @@ async function aTask(
   )
 
   return id
-}
-
-function pause(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds))
 }
 
 async function messages(tenantId: TenantId = north) {
@@ -246,10 +247,8 @@ describe('a task due today', () => {
         { origin: 'https://opengewerk.example.de' },
       )
 
-      // It read the task before the deletion, and waits to write.
-      expect(
-        await Promise.race([writing.then(() => 'written'), pause(500).then(() => 'waiting')]),
-      ).toBe('waiting')
+      // It read the task before the deletion ended, and waits to write.
+      await outboxInsertWaits(admin)
 
       await deleting.query('commit')
 

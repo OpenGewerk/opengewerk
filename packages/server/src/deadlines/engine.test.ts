@@ -15,6 +15,7 @@ import { deadlines, jobs, mailOutbox, tasks } from '../database/schema/index.js'
 import {
   applicationDatabaseUrl,
   connect,
+  outboxInsertWaits,
   resetToMigrated,
   shipRoles,
 } from '../database/test-database.js'
@@ -596,13 +597,8 @@ describe('the actions', () => {
         deadlineKinds: registry,
       })
 
-      // It read the deadline before the deletion, and waits to write.
-      expect(
-        await Promise.race([
-          writing.then(() => 'written'),
-          new Promise((resolve) => setTimeout(resolve, 500)).then(() => 'waiting'),
-        ]),
-      ).toBe('waiting')
+      // It read the deadline before the deletion ended, and waits to write.
+      await outboxInsertWaits(admin)
 
       await deleting.query('commit')
 
