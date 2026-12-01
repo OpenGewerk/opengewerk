@@ -240,8 +240,9 @@ export async function runMailCycle<Message extends OutboxMessage>(
                 job.attachments ? await job.attachments(message) : [],
               )
               // Sent while held as it was claimed (GHSA-rwx6-q8x4-7q47): a
-              // deletion that empties it meanwhile waits until it is out, and
-              // one that came before leaves nothing to send.
+              // deletion that empties it meanwhile waits until it is out,
+              // unless the connection to the database ends meanwhile, and one
+              // that came before leaves nothing to send.
               const went = await job.database.forTenant(actor, async (tx) => {
                 if (!(await job.outbox.holdWaiting(tx, message))) {
                   return false

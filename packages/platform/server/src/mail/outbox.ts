@@ -60,8 +60,9 @@ export interface MailOutboxStore<Message extends OutboxMessage = OutboxMessage> 
    * as it was claimed, and says whether it does.
    *
    * The message is sent in that transaction. A deletion that empties it
-   * meanwhile waits until it is out; one that emptied it after the claim
-   * leaves nothing to send (GHSA-rwx6-q8x4-7q47).
+   * meanwhile waits until it is out, unless the connection to the database
+   * ends while it is sent and lets the row go; one that emptied it after the
+   * claim leaves nothing to send (GHSA-rwx6-q8x4-7q47).
    */
   holdWaiting(tx: TenantTransaction, message: Pick<Message, 'id' | 'attempts'>): Promise<boolean>
   /**
