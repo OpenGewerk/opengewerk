@@ -195,10 +195,11 @@ export class PrivacyController {
 
   /**
    * The request that runs for a customer, for its file (#845), or null in
-   * `running`. Read with the customers.
+   * `running`. For whoever records requests: that a customer asked to be
+   * erased is not for everybody who reads customers (GHSA-pp52-55hm-2pv7).
    */
   @Get('requests')
-  @RequiresPermission('customer.read')
+  @RequiresPermission('customer.write')
   async request(
     @CurrentIdentity() identity: RequestIdentity,
     @Query('customerId') customerId: unknown,

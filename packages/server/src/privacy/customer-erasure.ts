@@ -560,7 +560,25 @@ export async function restrictCustomer(tx: TenantTransaction, requestId: string)
     .where(and(eq(erasureRequests.id, requestId as never), eq(erasureRequests.status, 'open')))
     .returning({ id: erasureRequests.id })
 
+  if (updated.length > 0) {
+    await answerRequestTask(tx, requestId)
+  }
+
   return updated.length > 0
+}
+
+/**
+ * The task "Löschanfrage beantworten" of a request, done with its answer. It
+ * hangs on no customer (GHSA-pp52-55hm-2pv7), so neither the deletion of the
+ * customer nor his restriction takes it along any more, and its deadline
+ * only drops.
+ */
+export async function answerRequestTask(tx: TenantTransaction, requestId: string): Promise<void> {
+  await tx.execute(sql`
+    update tasks set status = 'done'
+     where status = 'open'
+       and id in (select task_id from deadlines
+                   where kind = 'privacy.erasure_request' and source_id = ${requestId})`)
 }
 
 /** The customers restricted today, by key, for the pull and the mails to leave out. */

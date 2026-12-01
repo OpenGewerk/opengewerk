@@ -57,10 +57,12 @@ export function CustomerPrivacyPanel({
   const writes = useMay('customer.write')
   const { online } = useSyncStatus()
   const [recording, setRecording] = useState(false)
+  // Only for whoever records requests: that a customer asked to be erased is
+  // not for everybody who reads customers.
   const running = useQuery({
     queryKey: erasureRequestKey(customerId),
     queryFn: () => runningErasureRequest(customerId),
-    enabled: online,
+    enabled: online && writes,
   })
   const view = running.data ?? null
   const action =
@@ -79,6 +81,10 @@ export function CustomerPrivacyPanel({
         Löschanfrage erfassen
       </Button>
     ) : null
+
+  if (!writes) {
+    return null
+  }
 
   return (
     <Panel title="Datenschutz" action={action}>

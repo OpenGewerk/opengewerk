@@ -29,6 +29,7 @@ let counter = 0
 let roles: readonly ('office' | 'technician')[] = ['office']
 let running: unknown = null
 const posted: { path: string; body: unknown }[] = []
+const asked: string[] = []
 
 const view = {
   request: {
@@ -87,11 +88,14 @@ async function mount() {
 beforeEach(() => {
   server = new TestServer()
   posted.length = 0
+  asked.length = 0
   roles = ['office']
   running = null
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-04T10:00:00Z') })
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+    asked.push(path)
+
     const answer = (status: number, body: unknown) =>
       Promise.resolve(
         new Response(JSON.stringify(body), {
@@ -197,12 +201,17 @@ describe('the card "Datenschutz" (#845)', () => {
     expect(screen.queryByRole('button', { name: 'Löschanfrage erfassen' })).toBeNull()
   })
 
-  it('offers no recording to whoever may not change customers', async () => {
+  it('shows nothing of a request to whoever may not change customers, and asks for none', async () => {
     roles = ['technician']
 
     await mount()
 
-    expect(await screen.findByText('Keine Löschanfrage.')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Löschanfrage erfassen' })).toBeNull()
+    // Signed in and drawn: the rest of the file would stand by now.
+    await waitFor(() => {
+      expect(asked).toContain('/auth/tenants')
+    })
+    expect(screen.queryByText('Datenschutz')).toBeNull()
+    expect(screen.queryByText('Keine Löschanfrage.')).toBeNull()
+    expect(asked.some((path) => path.startsWith('/privacy/requests'))).toBe(false)
   })
 })

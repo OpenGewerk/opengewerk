@@ -386,6 +386,57 @@ describe('a request for deletion (#845)', () => {
     expect(rows[0]?.customer_id).toBeNull()
   })
 
+  /** The state of the task of a request for deletion, by the request. */
+  async function taskOf(request: string): Promise<string | undefined> {
+    const { rows } = await admin.query<{ status: string }>(
+      `select t.status from tasks t join deadlines d on d.task_id = t.id
+        where d.kind = 'privacy.erasure_request' and d.source_id = $1`,
+      [request],
+    )
+
+    return rows[0]?.status
+  }
+
+  it('has its task done when it is answered by restricting the customer', async () => {
+    const { customer } = await vossberg()
+
+    // A document still has to be kept, so the answer is to restrict.
+    await admin.query(
+      `insert into documents (tenant_id, customer_id, kind, status, number, document_date)
+       values ($1, $2, 'final_invoice', 'issued', 'RE-2026-0011', $3)`,
+      [north, customer, today],
+    )
+
+    const view = (
+      await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
+    ).body as RequestView
+
+    await runDeadlinesOf({ database }, north, new Date())
+
+    expect(await taskOf(view.request.id)).toBe('open')
+
+    await http()
+      .post(`/privacy/requests/${view.request.id}/restriction`)
+      .set('x-test-identity', owner)
+      .expect(201)
+
+    expect(await taskOf(view.request.id)).toBe('done')
+  })
+
+  it('shows the request that runs only to whoever records requests', async () => {
+    const { customer } = await vossberg()
+
+    await record(customer).expect(201)
+    await http()
+      .get(`/privacy/requests?customerId=${customer}`)
+      .set('x-test-identity', technician)
+      .expect(403)
+    await http()
+      .get(`/privacy/requests?customerId=${customer}`)
+      .set('x-test-identity', office)
+      .expect(200)
+  })
+
   it('moves only forwards, and is done only with the deletion of its customer', async () => {
     const { customer } = await vossberg()
     const view = (await record(customer).expect(201)).body as RequestView
@@ -1242,3 +1293,34 @@ describe('deleting a customer whose payment is booked (#327)', () => {
     expect(rows).toEqual([{ payments: 1, allocations: 1, bookings: 2, name: 'Gelöschter Kunde' }])
   })
 })
+
+describe('a request for deletion answered by erasing the customer (#845)', () => {
+  // Last in the file: the erasure blacks out values of the business, and the
+  // chain check of "deleting a customer" before it would find them without
+  // their redaction, which every test empties.
+  it('has its task done when it is answered by erasing the customer', async () => {
+    const { customer } = await vossberg()
+    const view = (
+      await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
+    ).body as RequestView
+
+    await runDeadlinesOf({ database }, north, new Date())
+
+    expect(await taskStateOf(view.request.id)).toBe('open')
+
+    await erase(customer).expect(201)
+
+    expect(await taskStateOf(view.request.id)).toBe('done')
+  })
+})
+
+/** The state of the task of a request for deletion, by the request. */
+async function taskStateOf(request: string): Promise<string | undefined> {
+  const { rows } = await admin.query<{ status: string }>(
+    `select t.status from tasks t join deadlines d on d.task_id = t.id
+      where d.kind = 'privacy.erasure_request' and d.source_id = $1`,
+    [request],
+  )
+
+  return rows[0]?.status
+}

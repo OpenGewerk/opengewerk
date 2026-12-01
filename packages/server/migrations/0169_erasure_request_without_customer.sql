@@ -13,6 +13,14 @@ ALTER TABLE "tasks" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "deadlines" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "audit_entries" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 SELECT set_config('app.reason', 'migration', true);--> statement-breakpoint
+-- A task of a request answered already is done: until now the deletion or
+-- restriction of its customer took it along, which without the customer it
+-- would no longer do, and it would come back open.
+UPDATE "tasks" t
+	SET "status" = 'done'
+	FROM "deadlines" d
+	WHERE d.tenant_id = t.tenant_id AND d.task_id = t.id
+		AND d.kind = 'privacy.erasure_request' AND d.status <> 'open' AND t.status = 'open';--> statement-breakpoint
 UPDATE "tasks" t
 	SET "customer_id" = NULL
 	FROM "deadlines" d

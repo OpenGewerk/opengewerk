@@ -34,7 +34,12 @@ import {
   erasures,
   prospects,
 } from '../database/schema/index.js'
-import { customerStandings, emptyCustomer, redactRecords } from './customer-erasure.js'
+import {
+  answerRequestTask,
+  customerStandings,
+  emptyCustomer,
+  redactRecords,
+} from './customer-erasure.js'
 import { dueSites, emptySite } from './site-erasure.js'
 import {
   duePeople,
@@ -331,6 +336,7 @@ async function eraseCustomers(
         .update(erasureRequests)
         .set({ status: 'erased', erasedAt: new Date(), updatedAt: new Date() })
         .where(eq(erasureRequests.id, standing.request.id as never))
+      await answerRequestTask(tx, standing.request.id)
     }
 
     const touched = await emptyCustomer(tx, standing.customerId)
