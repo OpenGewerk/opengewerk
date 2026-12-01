@@ -23,7 +23,6 @@ import {
   type Database,
   deadlineRemindsOn,
   deadlineSettingsOf,
-  holdTenantWrites,
   responsibleFor,
   stillOpen,
   stillWorks,
@@ -59,6 +58,7 @@ import {
   taskDueMessage,
 } from './templates.js'
 import { customerDeleted, customerErased, customerRestricted } from '../privacy/customer-erasure.js'
+import { Overtaken, unlessOvertaken } from './overtaken.js'
 
 /**
  * Something that happened and may be worth a message.
@@ -414,9 +414,6 @@ export async function dueDeadlines(
   }))
 }
 
-/** Rolls back a message whose task or deadline changed while it was written. */
-class Overtaken extends Error {}
-
 /**
  * Writes a message about a task or a deadline, read a moment before in a
  * transaction of its own, unless what it names changed since.
@@ -606,87 +603,95 @@ export async function documentToCustomer(
   const sender =
     notification.requestedBy === null ? null : await nameOf(database, notification.requestedBy)
 
-  return database.forTenant(actor, async (tx) => {
-    // The write locks of the business first: a deletion of the customer under
-    // way is waited for and seen below, one that begins later waits for this
-    // mail and empties it with the rest (GHSA-rwx6-q8x4-7q47).
-    await holdTenantWrites(tx)
-    const [document] = await tx
-      .select()
-      .from(documents)
-      .where(and(eq(documents.id, notification.documentId), isNull(documents.deletedAt)))
+  return unlessOvertaken(() =>
+    database.forTenant(actor, async (tx) => {
+      const [document] = await tx
+        .select()
+        .from(documents)
+        .where(and(eq(documents.id, notification.documentId), isNull(documents.deletedAt)))
 
-    // A customer restricted on a request for deletion gets no mail (#845),
-    // nor one erased, whoever asks. Nor does a deleted one get an invoice
-    // that went out by itself (#1065); what the office sends by hand goes as
-    // it did.
-    if (
-      !document ||
-      (await customerRestricted(tx, document.customerId)) ||
-      (await customerErased(tx, document.customerId)) ||
-      (notification.requestedBy === null && (await customerDeleted(tx, document.customerId)))
-    ) {
-      return []
-    }
+      // A customer restricted on a request for deletion gets no mail (#845),
+      // nor one erased, whoever asks. Nor does a deleted one get an invoice
+      // that went out by itself (#1065); what the office sends by hand goes as
+      // it did.
+      if (
+        !document ||
+        (await customerRestricted(tx, document.customerId)) ||
+        (await customerErased(tx, document.customerId)) ||
+        (notification.requestedBy === null && (await customerDeleted(tx, document.customerId)))
+      ) {
+        return []
+      }
 
-    const issuer = await issuerOf(tx, tenantId)
-    const signature = await signatureFor(tx, tenantId, issuer, sender)
-    let text: { readonly subject: string; readonly body: string }
+      const issuer = await issuerOf(tx, tenantId)
+      const signature = await signatureFor(tx, tenantId, issuer, sender)
+      let text: { readonly subject: string; readonly body: string }
 
-    if (document.number === null) {
-      // A report signed on site and not issued yet: read from its rows, which
-      // the signature has fixed, and named by its day and the signature.
-      const [signed] = await tx
-        .select({
-          signedAt: documentSignatures.signedAt,
-          signerName: documentSignatures.signerName,
+      if (document.number === null) {
+        // A report signed on site and not issued yet: read from its rows, which
+        // the signature has fixed, and named by its day and the signature.
+        const [signed] = await tx
+          .select({
+            signedAt: documentSignatures.signedAt,
+            signerName: documentSignatures.signerName,
+          })
+          .from(documentSignatures)
+          .where(eq(documentSignatures.documentId, document.id))
+
+        if (document.status !== 'signed' || !signed) {
+          return []
+        }
+
+        text = signedDocumentMessage({
+          content: await contentOf(tx, document, shippedRules),
+          signedOn: berlinClock(signed.signedAt).day,
+          signerName: signed.signerName,
+          issuer,
+          signature,
         })
-        .from(documentSignatures)
-        .where(eq(documentSignatures.documentId, document.id))
+      } else {
+        const content = await frozenContent(tx, document.id)
 
-      if (document.status !== 'signed' || !signed) {
-        return []
+        if (content === null) {
+          return []
+        }
+
+        text = documentMessage({ content, attachment: notification.attachment, issuer, signature })
       }
 
-      text = signedDocumentMessage({
-        content: await contentOf(tx, document, shippedRules),
-        signedOn: berlinClock(signed.signedAt).day,
-        signerName: signed.signerName,
-        issuer,
-        signature,
-      })
-    } else {
-      const content = await frozenContent(tx, document.id)
+      const written = await tx
+        .insert(mailOutbox)
+        .values({
+          tenantId,
+          kind: 'document',
+          cause: causeOf(notification),
+          documentId: notification.documentId,
+          customerId: document.customerId,
+          attachment: notification.attachment,
+          requestedBy: notification.requestedBy,
+          senderName: issuer.name,
+          replyTo: issuer.email,
+          recipientAddress: notification.to.address,
+          recipientName: notification.to.name,
+          subject: text.subject,
+          body: text.body,
+        })
+        .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
+        .returning({ id: mailOutbox.id })
 
-      if (content === null) {
-        return []
+      // Read again once written: writing waited for a deletion or restriction
+      // of the customer under way, and this sees it (GHSA-rwx6-q8x4-7q47).
+      if (
+        (await customerRestricted(tx, document.customerId)) ||
+        (await customerErased(tx, document.customerId)) ||
+        (notification.requestedBy === null && (await customerDeleted(tx, document.customerId)))
+      ) {
+        throw new Overtaken()
       }
 
-      text = documentMessage({ content, attachment: notification.attachment, issuer, signature })
-    }
-
-    const written = await tx
-      .insert(mailOutbox)
-      .values({
-        tenantId,
-        kind: 'document',
-        cause: causeOf(notification),
-        documentId: notification.documentId,
-        customerId: document.customerId,
-        attachment: notification.attachment,
-        requestedBy: notification.requestedBy,
-        senderName: issuer.name,
-        replyTo: issuer.email,
-        recipientAddress: notification.to.address,
-        recipientName: notification.to.name,
-        subject: text.subject,
-        body: text.body,
-      })
-      .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
-      .returning({ id: mailOutbox.id })
-
-    return written.map((row) => row.id)
-  })
+      return written.map((row) => row.id)
+    }),
+  )
 }
 
 /**
@@ -775,85 +780,92 @@ export async function signedDocument(
   tenantId: TenantId,
   notification: Extract<Notification, { kind: 'report_signed' }>,
 ): Promise<readonly string[]> {
-  return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
-    // The write locks of the business first: a deletion of the customer under
-    // way is waited for and seen below, one that begins later waits for this
-    // mail and empties it with the rest (GHSA-rwx6-q8x4-7q47).
-    await holdTenantWrites(tx)
-    const [document] = await tx
-      .select()
-      .from(documents)
-      .where(and(eq(documents.id, notification.documentId), isNull(documents.deletedAt)))
+  return unlessOvertaken(() =>
+    database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+      const [document] = await tx
+        .select()
+        .from(documents)
+        .where(and(eq(documents.id, notification.documentId), isNull(documents.deletedAt)))
 
-    if (!document) {
-      return []
-    }
+      if (!document) {
+        return []
+      }
 
-    const [signature] = await tx
-      .select({
-        signedAt: documentSignatures.signedAt,
-        signerName: documentSignatures.signerName,
+      const [signature] = await tx
+        .select({
+          signedAt: documentSignatures.signedAt,
+          signerName: documentSignatures.signerName,
+        })
+        .from(documentSignatures)
+        .where(eq(documentSignatures.documentId, document.id))
+
+      const [customer] = await tx
+        .select({ name: customers.name, email: customers.email })
+        .from(customers)
+        .where(eq(customers.id, document.customerId))
+
+      // A customer restricted on a request for deletion gets no mail (#845),
+      // and a deleted one none written by itself (#1065).
+      if (
+        !signature ||
+        !customer?.email ||
+        (await customerRestricted(tx, document.customerId)) ||
+        (await customerDeleted(tx, document.customerId))
+      ) {
+        return []
+      }
+
+      const content =
+        document.number !== null
+          ? await frozenContent(tx, document.id)
+          : await contentOf(tx, document, shippedRules)
+
+      if (content === null) {
+        return []
+      }
+
+      const issuer = await issuerOf(tx, tenantId)
+      // Sent because somebody signed, and by nobody in the business.
+      const text = signedDocumentMessage({
+        content,
+        signedOn: berlinClock(signature.signedAt).day,
+        signerName: signature.signerName,
+        issuer,
+        signature: await signatureFor(tx, tenantId, issuer, null),
       })
-      .from(documentSignatures)
-      .where(eq(documentSignatures.documentId, document.id))
 
-    const [customer] = await tx
-      .select({ name: customers.name, email: customers.email })
-      .from(customers)
-      .where(eq(customers.id, document.customerId))
+      const written = await tx
+        .insert(mailOutbox)
+        .values({
+          tenantId,
+          kind: 'document',
+          cause: causeOf(notification),
+          documentId: document.id,
+          customerId: document.customerId,
+          attachment: 'pdf',
+          requestedBy: null,
+          senderName: issuer.name,
+          replyTo: issuer.email,
+          recipientAddress: customer.email,
+          recipientName: customer.name,
+          subject: text.subject,
+          body: text.body,
+        })
+        .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
+        .returning({ id: mailOutbox.id })
 
-    // A customer restricted on a request for deletion gets no mail (#845),
-    // and a deleted one none written by itself (#1065).
-    if (
-      !signature ||
-      !customer?.email ||
-      (await customerRestricted(tx, document.customerId)) ||
-      (await customerDeleted(tx, document.customerId))
-    ) {
-      return []
-    }
+      // Read again once written: writing waited for a deletion or restriction
+      // of the customer under way, and this sees it (GHSA-rwx6-q8x4-7q47).
+      if (
+        (await customerRestricted(tx, document.customerId)) ||
+        (await customerDeleted(tx, document.customerId))
+      ) {
+        throw new Overtaken()
+      }
 
-    const content =
-      document.number !== null
-        ? await frozenContent(tx, document.id)
-        : await contentOf(tx, document, shippedRules)
-
-    if (content === null) {
-      return []
-    }
-
-    const issuer = await issuerOf(tx, tenantId)
-    // Sent because somebody signed, and by nobody in the business.
-    const text = signedDocumentMessage({
-      content,
-      signedOn: berlinClock(signature.signedAt).day,
-      signerName: signature.signerName,
-      issuer,
-      signature: await signatureFor(tx, tenantId, issuer, null),
-    })
-
-    const written = await tx
-      .insert(mailOutbox)
-      .values({
-        tenantId,
-        kind: 'document',
-        cause: causeOf(notification),
-        documentId: document.id,
-        customerId: document.customerId,
-        attachment: 'pdf',
-        requestedBy: null,
-        senderName: issuer.name,
-        replyTo: issuer.email,
-        recipientAddress: customer.email,
-        recipientName: customer.name,
-        subject: text.subject,
-        body: text.body,
-      })
-      .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
-      .returning({ id: mailOutbox.id })
-
-    return written.map((row) => row.id)
-  })
+      return written.map((row) => row.id)
+    }),
+  )
 }
 
 /**

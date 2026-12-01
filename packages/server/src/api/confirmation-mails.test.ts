@@ -716,6 +716,25 @@ describe('a confirmation while its customer is deleted (GHSA-rwx6-q8x4-7q47)', (
     expect(await customersOfMails('job_id', job)).toEqual([])
   })
 
+  it('of a service call is not written beside a deletion that locks the customer first', async () => {
+    const customerId = await aCustomer()
+    const job = await aJob(customerId, 'service')
+
+    // As the deletion of a customer does: the customer first, the logged
+    // change after. The mail waits for the customer, and the deletion for
+    // nothing the mail holds.
+    expect(
+      await whileDeleting(
+        admin,
+        north.id,
+        { text: 'select id from customers where id = $1 for update', values: [customerId] },
+        () => jobReceivedMail(database, north.id, { kind: 'job_received', jobId: job as JobId }),
+        { text: 'update customers set deleted_at = now() where id = $1', values: [customerId] },
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('job_id', job)).toEqual([])
+  })
+
   it('of an appointment is not written when the deletion ran while it was', async () => {
     const customerId = await aCustomer()
     const appointment = await anAppointment(await aJob(customerId))

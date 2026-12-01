@@ -7,16 +7,17 @@ import type { TenantTransaction } from './database.js'
  * tenant takes with its first row: the counter of the sync, then the chain of
  * the log, in that order (opengewerk#914).
  *
- * A transaction takes them first when it locks rows before it writes, or when
- * what it reads decides whether it writes at all:
+ * The outbox takes them first wherever it locks its own rows, to claim them
+ * and to mark them: a deletion holds them while it empties the outbox, and a
+ * pass that locked a row of it before would wait for them with the deletion
+ * waiting for the row (opengewerk#1172). No transaction locks a row of the
+ * outbox before its first logged change.
  *
- * - It then never holds a row that another transaction wants after taking the
- *   counter, while waiting for the counter itself, which would leave both
- *   waiting for each other (opengewerk#1172).
- * - What it reads after them includes what a writer of the tenant under way at
- *   that moment did, a deletion among them: it waits for that writer to end,
- *   and every statement after sees its result. A writer that begins after it
- *   waits for it in turn, and sees what it wrote.
+ * Not to be taken ahead of reads on rows another transaction may lock for
+ * update before its first logged change, as the deletion of a customer locks
+ * him: the two would then wait for each other the other way round. A mail to a
+ * customer reads again once it is written instead (`Overtaken` in the
+ * application).
  *
  * The lock is the one files take before they are named in a value
  * (`file_naming_lock`, block `attachments.sql`): exactly these two, and only
