@@ -20,7 +20,7 @@ UPDATE "tasks" t
 	SET "status" = 'done'
 	FROM "deadlines" d
 	WHERE d.tenant_id = t.tenant_id AND d.task_id = t.id
-		AND d.kind = 'privacy.erasure_request' AND d.status <> 'open' AND t.status = 'open';--> statement-breakpoint
+		AND d.kind = 'privacy.erasure_request' AND d.status = 'dropped' AND t.status = 'open';--> statement-breakpoint
 UPDATE "tasks" t
 	SET "customer_id" = NULL
 	FROM "deadlines" d

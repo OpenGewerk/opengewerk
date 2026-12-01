@@ -444,6 +444,32 @@ describe('a request for deletion (#845)', () => {
     expect(await taskOf(view.request.id)).toBe('done')
   })
 
+  it('leaves a task opened again open while its request runs', async () => {
+    const { customer } = await vossberg()
+    const view = (
+      await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
+    ).body as RequestView
+
+    await runDeadlinesOf({ database }, north, new Date())
+
+    // Ticked off by mistake: the next pass takes the deadline as done too.
+    await admin.query(
+      `update tasks set status = 'done' where id = (select task_id from deadlines
+        where kind = 'privacy.erasure_request' and source_id = $1)`,
+      [view.request.id],
+    )
+    await runDeadlinesOf({ database }, north, new Date())
+    // Opened again, while the request still waits for its answer.
+    await admin.query(
+      `update tasks set status = 'open' where id = (select task_id from deadlines
+        where kind = 'privacy.erasure_request' and source_id = $1)`,
+      [view.request.id],
+    )
+    await runDeadlinesOf({ database }, north, new Date())
+
+    expect(await taskOf(view.request.id)).toBe('open')
+  })
+
   it('tells of requests nowhere to whoever reads customers but records no requests', async () => {
     const { customer } = await vossberg()
 
@@ -479,6 +505,9 @@ describe('a request for deletion (#845)', () => {
       .expect(403)
 
     expect(JSON.stringify(refused.body)).toContain('Kunden ändern')
+
+    // Nor does she switch the kind on to go by itself.
+    await http().put('/privacy/automations/customer').set('x-test-identity', leading).expect(403)
 
     // The office, which records them, sees them.
     const office = (await http().get('/privacy').set('x-test-identity', owner).expect(200))

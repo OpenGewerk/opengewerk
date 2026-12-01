@@ -261,8 +261,10 @@ function bound(
       `)
       // A request for deletion answered: its task is done with it, also one
       // made in the pass the answer came in or left open before an update.
-      // Its deadline drops with the answer; the task hangs on no customer
-      // whose deletion or restriction would take it along (GHSA-pp52-55hm-2pv7).
+      // Its deadline drops with the answer, and only that says it is
+      // answered: one ticked off as done leaves a task opened again open.
+      // The task hangs on no customer whose deletion or restriction would
+      // take it along (GHSA-pp52-55hm-2pv7).
       await tx.execute(sql`
         update ${tasks}
            set status = 'done'
@@ -270,7 +272,7 @@ function bound(
          where answered.task_id = ${tasks.id}
            and answered.tenant_id = ${tasks.tenantId}
            and answered.kind = 'privacy.erasure_request'
-           and answered.status <> 'open'
+           and answered.status = 'dropped'
            and ${tasks.status} = 'open'
       `)
     },

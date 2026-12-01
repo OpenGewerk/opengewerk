@@ -85,7 +85,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   beim nächsten Abgleich los. Mit der Antwort auf die Anfrage ist ihre Aufgabe erledigt; bisher nahm das Löschen oder
   Sperren des Kunden sie mit. Ob für einen Kunden eine Löschanfrage läuft, zeigen Kundenakte, Übersicht „Datenschutz“
   und Liste der Fristen nur noch dem, der Kunden ändern und damit Anfragen erfassen darf; Kunden, die nach dem
-  Löschkonzept fällig sind, sieht und löscht ebenso nur er. Warum: Ein Monteur mit einem Auftrag beim Kunden sah in seiner App, dass der
+  Löschkonzept fällig sind, sieht, löscht und stellt auf automatisch ebenso nur er. Warum: Ein Monteur mit einem Auftrag beim Kunden sah in seiner App, dass der
   Kunde um die Löschung seiner Daten gebeten hat, und jeder, der Kunden lesen darf, sah es in der Kundenakte.
 
 ## [0.10.0] - 2026-11-30

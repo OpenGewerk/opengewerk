@@ -23,6 +23,7 @@ const customer = newId<'customer'>()
 const erasureTask = newId<'task'>()
 const otherTask = newId<'task'>()
 const answeredTask = newId<'task'>()
+const reopenedTask = newId<'task'>()
 
 let admin: Pool
 let folder: string
@@ -44,12 +45,15 @@ beforeAll(async () => {
      insert into tasks (id, tenant_id, title, due_on, assignee_user_id, customer_id)
        values ('${erasureTask}', '${tenant}', 'Löschanfrage beantworten: Löschanfrage vom 01.11.2026', '2026-12-01', 'lena', '${customer}'),
               ('${otherTask}', '${tenant}', 'Wartung fällig', '2026-12-01', 'lena', '${customer}'),
-              ('${answeredTask}', '${tenant}', 'Löschanfrage beantworten: Löschanfrage vom 02.10.2026', '2026-11-01', 'lena', '${customer}');
+              ('${answeredTask}', '${tenant}', 'Löschanfrage beantworten: Löschanfrage vom 02.10.2026', '2026-11-01', 'lena', '${customer}'),
+              ('${reopenedTask}', '${tenant}', 'Löschanfrage beantworten: Löschanfrage vom 05.11.2026', '2026-12-05', 'lena', '${customer}');
      insert into deadlines (tenant_id, kind, source_id, source_label, customer_id, anchor_on, due_on, task_id)
        values ('${tenant}', 'privacy.erasure_request', '${newId()}', 'Löschanfrage vom 01.11.2026', '${customer}', '2026-11-01', '2026-12-01', '${erasureTask}'),
               ('${tenant}', 'maintenance.visit', '${newId()}', 'Wartung', '${customer}', '2026-11-01', '2026-12-01', '${otherTask}');
      insert into deadlines (tenant_id, kind, source_id, source_label, customer_id, anchor_on, due_on, task_id, status, closed_at)
-       values ('${tenant}', 'privacy.erasure_request', '${newId()}', 'Löschanfrage vom 02.10.2026', '${customer}', '2026-10-02', '2026-11-02', '${answeredTask}', 'dropped', now());
+       values ('${tenant}', 'privacy.erasure_request', '${newId()}', 'Löschanfrage vom 02.10.2026', '${customer}', '2026-10-02', '2026-11-02', '${answeredTask}', 'dropped', now()),
+              -- Ticked off as done, its task opened again: the request still runs.
+              ('${tenant}', 'privacy.erasure_request', '${newId()}', 'Löschanfrage vom 05.11.2026', '${customer}', '2026-11-05', '2026-12-05', '${reopenedTask}', 'done', now());
      commit;`,
   )
 
@@ -74,9 +78,11 @@ describe('the task of a request for deletion from before the correction', () => 
       [erasureTask]: null,
       [otherTask]: customer,
       [answeredTask]: null,
+      [reopenedTask]: null,
     })
     expect(deadlines.rows).toEqual([
       { kind: 'maintenance.visit', customer_id: customer },
+      { kind: 'privacy.erasure_request', customer_id: null },
       { kind: 'privacy.erasure_request', customer_id: null },
       { kind: 'privacy.erasure_request', customer_id: null },
     ])
@@ -85,12 +91,13 @@ describe('the task of a request for deletion from before the correction', () => 
   it('is done when its request was answered already, and stays open while it runs', async () => {
     const { rows } = await admin.query<{ id: string; status: string }>(
       'select id, status from tasks where id = any($1)',
-      [[erasureTask, answeredTask]],
+      [[erasureTask, answeredTask, reopenedTask]],
     )
 
     expect(Object.fromEntries(rows.map((row) => [row.id, row.status]))).toEqual({
       [erasureTask]: 'open',
       [answeredTask]: 'done',
+      [reopenedTask]: 'open',
     })
   })
 

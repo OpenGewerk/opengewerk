@@ -273,10 +273,10 @@ describe('what is due, for whoever may not see leads', () => {
 
     expect(
       await screen.findByText(
-        'Was zum Löschen fällig ist, sieht, wer Leads oder Kunden sehen, Abwesenheiten pflegen oder Akten lesen darf.',
+        'Was zum Löschen fällig ist, sieht, wer Leads sehen, Kunden ändern, Abwesenheiten pflegen oder Akten lesen darf.',
       ),
     ).toBeTruthy()
-    expect(await screen.findByText('Löschanfragen sieht, wer Kunden sehen darf.')).toBeTruthy()
+    expect(await screen.findByText('Löschanfragen sieht, wer Kunden ändern darf.')).toBeTruthy()
     expect(screen.queryByRole('table', { name: 'Zum Löschen fällig' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Ausgewählte löschen' })).toBeNull()
   })
@@ -299,6 +299,23 @@ describe('deleting by itself', () => {
       expect(calls.some((call) => call.method === 'PUT')).toBe(true)
     })
     expect(calls.find((call) => call.method === 'PUT')?.path).toBe('/privacy/automations/prospect')
+  })
+
+  it('offers to switch on only the kinds the person may see', async () => {
+    // Leads the business, sees leads and reads customers, but may not change them.
+    serverSays('GET', '/api/auth/get-session', {
+      user: { id: 'u-1', email: 'lena@nord.example.de', name: 'Lena Leitung' },
+      session: { activeTenantId: 't-1' },
+    })
+    serverSays('GET', '/auth/tenants', [
+      aTenantChoice(['owner'], { rights: ['settings.read', 'prospect.read', 'customer.read'] }),
+    ])
+    overview(true)
+    render(inQueries(<PrivacyScreen />))
+
+    await screen.findByText('Kunden, mit denen nichts mehr läuft')
+
+    expect(screen.getAllByRole('button', { name: 'Einschalten' })).toHaveLength(1)
   })
 
   it('names who switched it on and switches it off', async () => {

@@ -390,6 +390,13 @@ export class PrivacyController {
       reason: automationReason,
     }
 
+    // Nobody switches on what she may not see, as nobody confirms it.
+    const read = erasureKindWords[kind].read
+
+    if (!isAllowed(identity, read)) {
+      throw new ForbiddenException(missingPermission(read))
+    }
+
     return this.database.forTenant(switching, async (tx) => {
       if (!(await personLeads(tx, identity.userId, today()))) {
         throw new ForbiddenException(leadersOnly)
