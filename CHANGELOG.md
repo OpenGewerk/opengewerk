@@ -113,6 +113,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   ein Löschen, das sie gerade leeren will, wartet so lange, längstens zwei Minuten, und mit ihm jede andere Änderung des
   Betriebs. Den Vermerk eines Löschens überschreibt er danach nicht mehr. Warum: Eine Mail, die während des Löschens
   entstand oder schon abgeholt war, ging mit Namen und Adresse hinaus, und der Vermerk überschrieb „Kunde gelöscht“.
+- Einschränkung: Das automatische Löschen aus dem Fristenlauf schreibt zuerst die Frist und sperrt erst dann den Kunden.
+  Schreibt in diesem Moment eine Mail an ihn, können sich beide verklemmen; PostgreSQL bricht eine Seite ab, ohne dass
+  etwas abfließt (#1174).
 
 ## [0.10.0] - 2026-11-30
 

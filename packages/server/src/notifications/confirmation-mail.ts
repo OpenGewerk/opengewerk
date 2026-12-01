@@ -30,6 +30,7 @@ import {
   sites,
   textSnippets,
 } from '../database/schema/index.js'
+import { ensureShippedInstructions } from '../documents/instructions.js'
 import { issuerOf } from '../documents/content.js'
 import { callInstructions, callOf } from '../service-calls/instructions.js'
 import { causeOf, type Notification, signatureFor } from './notify.js'
@@ -273,6 +274,13 @@ export async function jobReceivedMail(
   tenantId: TenantId,
   notification: JobReceived,
 ): Promise<readonly string[]> {
+  // The shipped instructions in a transaction of their own: made in the one
+  // of the mail, their logged change would hold the write locks of the
+  // business while the mail waits for a customer a deletion locked first.
+  await database.forTenant({ tenantId, reason: 'notification' }, (tx) =>
+    ensureShippedInstructions(tx, tenantId),
+  )
+
   return unlessOvertaken(() =>
     database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
       const call = await callOf(tx, notification.jobId as JobId)

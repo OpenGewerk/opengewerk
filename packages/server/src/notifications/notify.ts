@@ -48,6 +48,7 @@ import {
   tasks,
 } from '../database/schema/index.js'
 import { deadlineKinds } from '../deadlines/registry.js'
+import { ensureShippedInstructions } from '../documents/instructions.js'
 import { contentOf, frozenContent, issuerOf } from '../documents/content.js'
 import {
   deadlineDueMessage,
@@ -603,6 +604,13 @@ export async function documentToCustomer(
   const sender =
     notification.requestedBy === null ? null : await nameOf(database, notification.requestedBy)
 
+  // The shipped instructions in a transaction of their own: made in the one
+  // of the mail, their logged change would hold the write locks of the
+  // business while the mail waits for a customer a deletion locked first.
+  await database.forTenant({ tenantId, reason: 'notification' }, (tx) =>
+    ensureShippedInstructions(tx, tenantId),
+  )
+
   return unlessOvertaken(() =>
     database.forTenant(actor, async (tx) => {
       const [document] = await tx
@@ -780,6 +788,13 @@ export async function signedDocument(
   tenantId: TenantId,
   notification: Extract<Notification, { kind: 'report_signed' }>,
 ): Promise<readonly string[]> {
+  // The shipped instructions in a transaction of their own: made in the one
+  // of the mail, their logged change would hold the write locks of the
+  // business while the mail waits for a customer a deletion locked first.
+  await database.forTenant({ tenantId, reason: 'notification' }, (tx) =>
+    ensureShippedInstructions(tx, tenantId),
+  )
+
   return unlessOvertaken(() =>
     database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
       const [document] = await tx
