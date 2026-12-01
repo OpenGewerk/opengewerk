@@ -21,7 +21,8 @@ BEGIN
 			WHERE (SELECT count(*) FROM "payment_allocations" a WHERE a.payment_id = p.id) <> 1
 				OR NOT EXISTS (SELECT 1 FROM "payment_allocations" a
 					WHERE a.payment_id = p.id AND a.kind = 'invoice'
-						AND a.document_id = p.document_id AND a.amount_cents = p.amount_cents)
+						AND a.document_id = p.document_id AND a.amount_cents = p.amount_cents
+						AND a.allocated_on = p.received_on)
 		)
 	THEN
 		RAISE EXCEPTION 'Es gibt gebuchte, stornierte oder verteilte Zahlungen. Die Rücknahme bricht ab, damit die Bücher stimmen.';

@@ -57,11 +57,22 @@ function problemOf(error: unknown): string {
  * form sends exactly the same again, with its key (#327).
  */
 export function answeredNo(error: unknown): boolean {
-  return error instanceof RequestRefused && error.status >= 400 && error.status < 500
+  // The answers the server gives once it looked at the request: refused as
+  // it stands (400, 422) or for something not there (404). Not signed in,
+  // not allowed, another account or too many requests say nothing about
+  // whether the request before this one arrived.
+  return error instanceof RequestRefused && [400, 404, 422].includes(error.status)
 }
 
 export const lostAnswer =
-  'Die Antwort ist nicht angekommen. „Noch einmal senden“ schickt genau dasselbe noch einmal; doppelt gebucht wird dabei nichts.'
+  'Ob die Anfrage angekommen ist, ist offen. „Noch einmal senden“ schickt genau dieselbe noch einmal; doppelt gebucht wird dabei nichts.'
+
+/** What a form says when it cannot tell whether its request arrived. */
+export function unclearSentence(error: unknown): string {
+  return error instanceof RequestRefused && error.message !== ''
+    ? `${error.message} ${lostAnswer}`
+    : lostAnswer
+}
 
 function Problem({ children }: { readonly children: string | null }) {
   return children ? (
@@ -265,11 +276,13 @@ export function OpenItemsScreen() {
           </div>
           {invoices.length === 0 && credits.length === 0 ? (
             <Empty>
-              {filter === 'overdue'
-                ? 'Keine Rechnung ist überfällig.'
-                : filter === 'credits'
-                  ? 'Kein Kunde hat ein Guthaben.'
-                  : 'Nichts ist offen: jede festgeschriebene Rechnung ist bezahlt oder storniert.'}
+              {needle !== ''
+                ? `Keine Treffer für „${search.trim()}“.`
+                : filter === 'overdue'
+                  ? 'Keine Rechnung ist überfällig.'
+                  : filter === 'credits'
+                    ? 'Kein Kunde hat ein Guthaben.'
+                    : 'Nichts ist offen: jede festgeschriebene Rechnung ist bezahlt oder storniert.'}
             </Empty>
           ) : (
             <ItemsTable
@@ -582,9 +595,15 @@ export function PaymentDialog({
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const open = useQuery({
-    queryKey: [...openItemsKey, customerId],
+    // A list of its own that does not change in the background while
+    // somebody spreads the payment over it; what this dialog sends and the
+    // other dialogs do load it again.
+    queryKey: [...openItemsKey, customerId, 'form'],
     queryFn: () => openItems(customerId),
     enabled: customerId !== '',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
   })
   const options = useMemo(
     () =>
@@ -712,7 +731,7 @@ export function PaymentDialog({
         paymentsChanged(queries)
       } else {
         setUnclear(body)
-        setProblem(lostAnswer)
+        setProblem(unclearSentence(error))
       }
     }
   }
@@ -874,8 +893,11 @@ export function SetOffDialog({
 }) {
   const queries = useQueryClient()
   const open = useQuery({
-    queryKey: [...openItemsKey, credit.customerId],
+    queryKey: [...openItemsKey, credit.customerId, 'form'],
     queryFn: () => openItems(credit.customerId),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
   })
   const invoices = open.data?.invoices ?? []
   // Drawn once: a set-off sent again after a lost answer is recorded once.
@@ -884,6 +906,9 @@ export function SetOffDialog({
   const [unclear, setUnclear] = useState<Parameters<typeof setOffCredit>[1] | null>(null)
   const [chosen, setChosen] = useState('')
   const [amount, setAmount] = useState<string | null>(null)
+  // The invoice an amount was typed for: gone from the list, the amount
+  // would land on the next one.
+  const [amountFor, setAmountFor] = useState<string | null>(null)
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -907,6 +932,16 @@ export function SetOffDialog({
 
     if (unclear !== null) {
       await send(unclear)
+
+      return
+    }
+
+    if (amount !== null && amountFor !== null && amountFor !== documentId) {
+      setAmount(null)
+      setAmountFor(null)
+      setProblem(
+        'Die Rechnung, für die der Betrag eingetragen war, ist nicht mehr offen. Bitte Rechnung und Betrag prüfen.',
+      )
 
       return
     }
@@ -948,7 +983,7 @@ export function SetOffDialog({
         paymentsChanged(queries)
       } else {
         setUnclear(body)
-        setProblem(lostAnswer)
+        setProblem(unclearSentence(error))
       }
     }
   }
@@ -989,6 +1024,7 @@ export function SetOffDialog({
               value={shown}
               onChange={(event) => {
                 setAmount(event.target.value)
+                setAmountFor(documentId)
                 setProblem(null)
               }}
             />
@@ -1010,7 +1046,13 @@ export function SetOffDialog({
               }}
             />
           </div>
-          {open.data && invoices.length === 0 ? (
+          {open.isError ? (
+            <p className="m-0 text-[13px] leading-normal text-ink-muted" role="status">
+              Die offenen Rechnungen dieses Kunden ließen sich nicht laden. Bitte den Dialog
+              schließen und noch einmal öffnen.
+            </p>
+          ) : null}
+          {open.isSuccess && invoices.length === 0 ? (
             <p className="m-0 text-[13px] leading-normal text-ink-muted">
               Bei diesem Kunden ist keine Rechnung offen. Das Guthaben lässt sich zurückzahlen.
             </p>
@@ -1052,8 +1094,11 @@ export function RefundDialog({
 }) {
   const queries = useQueryClient()
   const open = useQuery({
-    queryKey: [...openItemsKey, credit.customerId],
+    queryKey: [...openItemsKey, credit.customerId, 'form'],
     queryFn: () => openItems(credit.customerId),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
   })
   // Drawn once: a refund sent again after a lost answer is recorded once.
   const [key] = useState(uuidv7)
@@ -1118,7 +1163,7 @@ export function RefundDialog({
         paymentsChanged(queries)
       } else {
         setUnclear(body)
-        setProblem(lostAnswer)
+        setProblem(unclearSentence(error))
       }
     }
   }

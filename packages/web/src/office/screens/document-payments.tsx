@@ -14,7 +14,7 @@ import { useMay } from '../../app/queries.js'
 import { type InvoicePayment, paymentsOf, recordPayment } from '../../session/documents.js'
 import { Fact, Facts } from '../layout.js'
 import { StepText } from './document-frame.js'
-import { answeredNo, lostAnswer, paymentsChanged, ReversePaymentDialog } from './open-items.js'
+import { answeredNo, paymentsChanged, ReversePaymentDialog, unclearSentence } from './open-items.js'
 
 /** What went wrong with a call about payments, in a sentence somebody can act on. */
 function reasonOf(error: unknown): string {
@@ -89,7 +89,7 @@ export function PaymentsCard({
         setTrouble(reasonOf(error))
       } else {
         setUnclear(payment)
-        setTrouble(lostAnswer)
+        setTrouble(unclearSentence(error))
       }
     },
   })

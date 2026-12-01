@@ -16,7 +16,8 @@ BEGIN
 		SELECT 1 FROM "payments" p
 		WHERE (SELECT count(*) FROM "payment_allocations" a WHERE a.payment_id = p.id) <> 1
 			OR EXISTS (SELECT 1 FROM "payment_allocations" a
-				WHERE a.payment_id = p.id AND (a.kind <> 'invoice' OR a.amount_cents <> p.amount_cents))
+				WHERE a.payment_id = p.id AND (a.kind <> 'invoice' OR a.amount_cents <> p.amount_cents
+					OR a.allocated_on <> p.received_on))
 	) THEN
 		RAISE EXCEPTION 'Es gibt Zahlungen, die nicht genau eine Rechnung bezahlen. Die Rücknahme bricht ab, damit nicht verloren geht, wohin sie gingen.';
 	END IF;

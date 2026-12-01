@@ -43,10 +43,18 @@ export interface OpenItems {
  * them. On the server only, like the payments: they are recorded in the office
  * with a connection.
  */
-export function openItems(customerId?: string): Promise<OpenItems> {
-  return request<OpenItems>(
+export async function openItems(customerId?: string): Promise<OpenItems> {
+  const answer = await request<OpenItems>(
     `/payments/open-items${customerId ? `?customerId=${encodeURIComponent(customerId)}` : ''}`,
   )
+
+  // An answer without its lists is no empty list: read as one, a payment
+  // would go wholly to the credit.
+  if (!Array.isArray(answer?.invoices) || !Array.isArray(answer.credits)) {
+    throw new Error('Die offenen Posten kamen unvollständig an.')
+  }
+
+  return answer
 }
 
 /** Records a payment of a customer, spread over its open invoices; the rest is its credit. */

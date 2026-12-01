@@ -2993,7 +2993,7 @@ describe('what came in on an invoice (#189)', () => {
     await person.type(card.getByLabelText('Betrag in Euro'), '100,50')
     await person.click(card.getByRole('button', { name: 'Eingang erfassen' }))
 
-    expect(await card.findByText(/Die Antwort ist nicht angekommen/)).toBeDefined()
+    expect(await card.findByText(/Ob die Anfrage angekommen ist, ist offen/)).toBeDefined()
     expect((card.getByLabelText('Betrag in Euro') as HTMLInputElement).disabled).toBe(true)
 
     serverSays('POST', '/documents/d-1/payments', (body) => ({
