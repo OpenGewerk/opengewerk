@@ -1560,7 +1560,11 @@ describe('the payments from before, at the start of the server', () => {
 
 describe('cancelling a final invoice whose payment paid the progress invoice it takes off', () => {
   /** The final invoice that takes a progress invoice off, issued with what came in on it. */
-  async function finalOf(of: Business, progress: DocumentRow): Promise<DocumentRow> {
+  async function finalOf(
+    of: Business,
+    progress: DocumentRow,
+    receivedCents = gross,
+  ): Promise<DocumentRow> {
     const final = (
       await http()
         .post(`/documents/${progress.id}/successors`)
@@ -1589,7 +1593,7 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
       await http()
         .post(`/documents/${final.id}/issue`)
         .set('x-test-identity', of.office)
-        .send({ received: { [progress.number ?? '']: gross } })
+        .send({ received: { [progress.number ?? '']: receivedCents } })
         .expect(201)
     ).body as DocumentRow
   }
@@ -1599,7 +1603,7 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     const of = await business('Elektro Kreuz GmbH')
     const progress = await issued(of, 'progress_invoice')
     const { payment } = await paid(of, {
-      amountCents: gross + 5_000,
+      amountCents: gross + 15_000,
       shares: [{ documentId: progress.id, amountCents: gross }],
     })
     const final = await finalOf(of, progress)
@@ -1632,17 +1636,26 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     expect((asked.body as { reversing: string[] }).reversing).toEqual([payment.id])
     expect((asked.body as { message: string }).message).toContain('nur zusammen mit ihr stornieren')
 
-    // A list that names another payment confirms nothing.
+    const credits = (asked.body as { credits: Record<string, number> }).credits
+
+    expect(credits).toEqual({ [payment.id]: 10_000 })
+
+    // A list that names another payment confirms nothing, nor one without the credit.
     await http()
       .post(`/documents/${final.id}/cancellation`)
       .set('x-test-identity', of.office)
-      .send({ reversing: [newId<'payment'>()] })
+      .send({ reversing: [newId<'payment'>()], credits })
+      .expect(409)
+    await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({ reversing: [payment.id] })
       .expect(409)
 
     await http()
       .post(`/documents/${final.id}/cancellation`)
       .set('x-test-identity', of.office)
-      .send({ reversing: [payment.id] })
+      .send({ reversing: [payment.id], credits })
       .expect(201)
 
     const { rows } = await admin.query<{ reversed: boolean }>(
@@ -1657,7 +1670,108 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     ).toBe(gross)
   })
 
-  it('sets no credit off against a second final invoice that would bind the payment as well', async () => {
+  it('refuses the payment at once while the final invoice is held, rather than wait for it', async () => {
+    const { of, final, payment } = await entangled()
+    // As a cancellation of the final invoice holds it.
+    const cancelling = hold(database, of.id, (tx) =>
+      tx.execute(sql`select 1 from documents where id = ${final.id} for update`),
+    )
+
+    await cancelling.open
+
+    const reversal = Promise.resolve(
+      http().post(`/payments/${payment.id}/reversal`).set('x-test-identity', of.office),
+    )
+    const answer = await Promise.race([
+      reversal,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ])
+
+    expect(answer?.status).toBe(422)
+
+    cancelling.release()
+    await cancelling.done
+    await reversal
+  })
+
+  it('takes nothing along a refund recorded since the office was asked', async () => {
+    const { of, final, payment } = await entangled()
+    const asked = await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({})
+      .expect(409)
+    const credits = (asked.body as { credits: Record<string, number> }).credits
+
+    await http()
+      .post(`/payments/${payment.id}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 10_000, on: today })
+      .expect(201)
+    await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({ reversing: [payment.id], credits })
+      .expect(422)
+
+    const { rows } = await admin.query<{ status: string }>(
+      'select status from documents where id = $1',
+      [final.id],
+    )
+
+    expect(rows).toEqual([{ status: 'issued' }])
+  })
+
+  it('takes nothing along while another payment is on the final invoice', async () => {
+    const { of, final, payment } = await entangled()
+
+    await paid(of, { amountCents: 1_000, shares: [{ documentId: final.id, amountCents: 1_000 }] })
+
+    const asked = await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({ reversing: [payment.id], credits: { [payment.id]: 10_000 } })
+      .expect(409)
+
+    expect((asked.body as { message: string }).message).toContain('Zahlungen erfasst')
+
+    const { rows } = await admin.query<{ status: string; reversed: boolean }>(
+      `select d.status, p.reversed_at is not null as reversed
+         from documents d, payments p where d.id = $1 and p.id = $2`,
+      [final.id, payment.id],
+    )
+
+    expect(rows).toEqual([{ status: 'issued', reversed: false }])
+  })
+
+  it('sets the credit of a payment a final invoice binds off against no other final invoice', async () => {
+    const of = await business('Elektro Kreuz Zwei GmbH')
+    const first = await issued(of, 'progress_invoice')
+    const second = await issued(of, 'progress_invoice')
+    const { payment } = await paid(of, {
+      amountCents: gross + 10_000,
+      shares: [{ documentId: first.id, amountCents: gross }],
+    })
+    const firstFinal = await finalOf(of, first)
+    const secondFinal = await finalOf(of, second, 0)
+    const refused = await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: secondFinal.id, amountCents: 5_000, on: today })
+      .expect(422)
+
+    expect((refused.body as { message: string }).message).toContain(
+      `Schlussrechnung ${firstFinal.number ?? ''} abzieht`,
+    )
+    // Against its own final invoice it goes.
+    await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: firstFinal.id, amountCents: 5_000, on: today })
+      .expect(201)
+  })
+
+  it('sets the credit of a payment two final invoices bind off against neither', async () => {
     const of = await business('Elektro Doppel GmbH')
     const first = await issued(of, 'progress_invoice')
     const second = await issued(of, 'progress_invoice')
@@ -1668,30 +1782,14 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
         { documentId: second.id, amountCents: gross },
       ],
     })
-    const firstFinal = await finalOf(of, first)
-    const secondFinal = await finalOf(of, second)
 
-    await http()
-      .post(`/payments/${payment.id}/set-offs`)
-      .set('x-test-identity', of.office)
-      .send({ documentId: firstFinal.id, amountCents: 5_000, on: today })
-      .expect(201)
-
-    const refused = await http()
-      .post(`/payments/${payment.id}/set-offs`)
-      .set('x-test-identity', of.office)
-      .send({ documentId: secondFinal.id, amountCents: 5_000, on: today })
-      .expect(422)
-
-    expect((refused.body as { message: string }).message).toContain(
-      `Schlussrechnung ${firstFinal.number ?? ''} verrechnet`,
-    )
-    // Against the first one again it goes: that binds nothing new.
-    await http()
-      .post(`/payments/${payment.id}/set-offs`)
-      .set('x-test-identity', of.office)
-      .send({ documentId: firstFinal.id, amountCents: 1_000, on: today })
-      .expect(201)
+    for (const final of [await finalOf(of, first), await finalOf(of, second)]) {
+      await http()
+        .post(`/payments/${payment.id}/set-offs`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: final.id, amountCents: 5_000, on: today })
+        .expect(422)
+    }
   })
 
   it('takes nothing along for whoever may cancel invoices but not write payments', async () => {

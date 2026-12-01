@@ -329,18 +329,20 @@ export async function supersededBy(
 }
 
 /**
- * Whether setting a payment's credit off against a final invoice would bind
- * it to a second one: the number of the other, or null. A final invoice that
- * takes off a progress invoice the payment paid binds a payment on it to
- * itself, which then goes back only with its cancellation (#327). Bound to
- * two, the cancellation of each would wait for the other.
+ * Why a payment's credit is not set off against a final invoice, or null. A
+ * final invoice that takes off a progress invoice the payment paid binds the
+ * payment: it goes back only after that final invoice, whose cancellation
+ * takes it along (#327). On any other final invoice, or bound to two, it
+ * could close a circle in which each cancellation waits for another one, so
+ * a bound payment is set off against its one final invoice only; against
+ * every other invoice, and as a refund, it goes as before.
  */
-async function boundToAnother(
+async function bindingProblem(
   tx: TenantTransaction,
   paymentId: string,
   invoice: { readonly kind: string; readonly number: string | null },
 ): Promise<string | null> {
-  if (invoice.kind !== 'final_invoice' || invoice.number === null) {
+  if (invoice.kind !== 'final_invoice') {
     return null
   }
 
@@ -350,24 +352,53 @@ async function boundToAnother(
     .from(paymentAllocations)
     .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
     .where(eq(paymentAllocations.paymentId, paymentId as never))
-  const binding = new Set(
-    paidOn.flatMap((row) => {
-      const final = row.number === null ? undefined : finals.get(row.number)
+  const binding = [
+    ...new Set(
+      paidOn.flatMap((row) => {
+        const final = row.number === null ? undefined : finals.get(row.number)
 
-      return row.kind === 'progress_invoice' && final !== undefined ? [final] : []
-    }),
-  )
-  const onFinals = new Set(
-    paidOn.flatMap((row) =>
-      row.kind === 'final_invoice' && row.number !== null ? [row.number] : [],
+        return row.kind === 'progress_invoice' && final !== undefined ? [final] : []
+      }),
     ),
-  )
+  ].sort()
 
-  if (!binding.has(invoice.number)) {
+  if (binding.length === 0 || (binding.length === 1 && binding[0] === invoice.number)) {
     return null
   }
 
-  return [...binding].find((number) => number !== invoice.number && onFinals.has(number)) ?? null
+  return binding.length === 1
+    ? `Diese Zahlung bezahlte eine Abschlagsrechnung, die die Schlussrechnung ${binding[0] ?? ''} ` +
+        'abzieht. Ihr Guthaben geht deshalb mit keiner anderen Schlussrechnung, sonst ließe sich ' +
+        'keine der beiden mehr stornieren; mit einer anderen Rechnung oder als Rückzahlung schon.'
+    : `Diese Zahlung bezahlte Abschlagsrechnungen, die die Schlussrechnungen ${binding.join(', ')} ` +
+        'abziehen. Ihr Guthaben geht deshalb mit keiner Schlussrechnung, sonst ließe sich keine ' +
+        'von ihnen mehr stornieren; mit einer anderen Rechnung oder als Rückzahlung schon.'
+}
+
+/**
+ * Why a payment is not reversed while an issued final invoice takes off what
+ * it paid on a progress invoice, or null: the final invoice would then take
+ * off money that never came in.
+ */
+async function keptByFinal(tx: TenantTransaction, paymentId: string): Promise<string | null> {
+  const allocations = await tx
+    .select({ number: documents.number })
+    .from(paymentAllocations)
+    .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
+    .where(eq(paymentAllocations.paymentId, paymentId as never))
+
+  for (const allocation of allocations) {
+    const final = await supersededBy(tx, allocation.number)
+
+    if (final !== null) {
+      return (
+        `Die Schlussrechnung ${final} zieht ab, was diese Zahlung auf die Rechnung ` +
+        `${allocation.number ?? ''} gezahlt hat. Erst die Schlussrechnung stornieren.`
+      )
+    }
+  }
+
+  return null
 }
 
 /** The numbers of every progress invoice an issued final invoice takes off. */
@@ -1054,14 +1085,10 @@ export async function setOffCredit(
     throw new PaymentRefused(supersededSentence(final, invoice.number, 'Das Guthaben'))
   }
 
-  const bound = await boundToAnother(tx, payment.id, invoice)
+  const binding = await bindingProblem(tx, payment.id, invoice)
 
-  if (bound !== null) {
-    throw new PaymentRefused(
-      `Das Guthaben ist schon mit der Schlussrechnung ${bound} verrechnet, die eine von dieser ` +
-        'Zahlung bezahlte Abschlagsrechnung abzieht. Mit einer zweiten solchen ließe sich keine ' +
-        'der beiden Schlussrechnungen mehr stornieren. Den Rest bitte zurückzahlen.',
-    )
+  if (binding !== null) {
+    throw new PaymentRefused(binding)
   }
 
   const open = await openOf(tx, invoice)
@@ -1193,6 +1220,15 @@ export async function reversePayment(
   today: IsoDate,
   confirmed: { readonly creditCents?: unknown } = {},
 ): Promise<Payment> {
+  // Refused before anything is locked when a final invoice keeps it already:
+  // a cancellation of that final invoice holds it and would wait for the
+  // invoices this one locked first. Checked once more under the locks below.
+  const keptEarly = await keptByFinal(tx, paymentId)
+
+  if (keptEarly !== null) {
+    throw new PaymentRefused(keptEarly)
+  }
+
   // The invoices first, in the order of their keys, then the payment: the
   // order in which recording, setting off and issuing a final invoice lock
   // them. Checked without the invoice locked, a final invoice issued at the
@@ -1233,21 +1269,10 @@ export async function reversePayment(
     }
   }
 
-  const allocations = await tx
-    .select({ number: documents.number })
-    .from(paymentAllocations)
-    .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
-    .where(eq(paymentAllocations.paymentId, found.id))
+  const kept = await keptByFinal(tx, found.id)
 
-  for (const allocation of allocations) {
-    const final = await supersededBy(tx, allocation.number)
-
-    if (final !== null) {
-      throw new PaymentRefused(
-        `Die Schlussrechnung ${final} zieht ab, was diese Zahlung auf die Rechnung ` +
-          `${allocation.number ?? ''} gezahlt hat. Erst die Schlussrechnung stornieren.`,
-      )
-    }
+  if (kept !== null) {
+    throw new PaymentRefused(kept)
   }
 
   const entries = await tx

@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { documentKindLabel } from '../../app/labels.js'
 import {
   cancelDocument,
+  type GoingBack,
   issueDocument,
   makeSuccessor,
   missingFrom,
@@ -25,18 +26,21 @@ export function reasonOf(error: unknown, offline: string): string {
 }
 
 /** The payments a refused cancellation names as going back with it, if it names any. */
-function paymentsGoingBack(error: unknown): readonly string[] | undefined {
+function paymentsGoingBack(error: unknown): GoingBack | undefined {
   if (!(error instanceof RequestRefused) || error.status !== 409) {
     return undefined
   }
 
-  const named =
-    typeof error.body === 'object' && error.body !== null && 'reversing' in error.body
-      ? error.body.reversing
-      : undefined
+  const body = typeof error.body === 'object' && error.body !== null ? error.body : {}
+  const named = 'reversing' in body ? body.reversing : undefined
+  const credits = 'credits' in body ? body.credits : undefined
 
-  return Array.isArray(named) && named.length > 0 && named.every((id) => typeof id === 'string')
-    ? (named as string[])
+  return Array.isArray(named) &&
+    named.length > 0 &&
+    named.every((id) => typeof id === 'string') &&
+    typeof credits === 'object' &&
+    credits !== null
+    ? { reversing: named as string[], credits: credits as Record<string, number> }
     : undefined
 }
 
@@ -289,7 +293,7 @@ export function CancelPanel({
   const [trouble, setTrouble] = useState<string | null>(null)
   // The payments the server named that go back with this final invoice: the
   // next press confirms exactly these (#327).
-  const [reversing, setReversing] = useState<readonly string[] | undefined>(undefined)
+  const [reversing, setReversing] = useState<GoingBack | undefined>(undefined)
 
   async function cancel() {
     setWorking(true)

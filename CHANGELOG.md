@@ -66,9 +66,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Einschränkung: Eine Rechnung, auf die etwas gezahlt ist, wird weiter erst storniert, wenn ihre Zahlungen storniert
   sind. Nur eine Schlussrechnung nimmt eine Zahlung, die auch eine von ihr abgezogene Abschlagsrechnung bezahlt hat,
   beim Storno mit, wenn das Büro das bestätigt: Diese Zahlung lässt sich erst nach der Schlussrechnung stornieren, und
-  ohne das Mitnehmen ginge keine der beiden mehr zurück. Deshalb lässt sich das Guthaben einer Zahlung, die
-  Abschlagsrechnungen zweier Schlussrechnungen bezahlt hat, nur mit einer der beiden verrechnen; der Rest wird
-  zurückgezahlt. Was das Storno einer bezahlten Rechnung bis zur Rückzahlung an der Umsatzsteuer ändert (§ 17 UStG), kommt mit
+  ohne das Mitnehmen ginge keine der beiden mehr zurück. Deshalb geht das Guthaben einer solchen Zahlung mit keiner
+  anderen Schlussrechnung als der, die sie bindet, und bei zwei bindenden mit keiner; mit jeder anderen Rechnung und
+  als Rückzahlung geht es weiter. Was das Storno einer bezahlten Rechnung bis zur Rückzahlung an der Umsatzsteuer ändert (§ 17 UStG), kommt mit
   der Rechnungskorrektur (#330).
 
 ### Behoben

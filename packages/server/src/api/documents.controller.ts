@@ -954,10 +954,13 @@ export class DocumentsController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
-    const reversing =
-      typeof body === 'object' && body !== null && 'reversing' in body ? body.reversing : undefined
+    const given = typeof body === 'object' && body !== null ? body : {}
+    const reversing = 'reversing' in given ? given.reversing : undefined
+    const credits = 'credits' in given ? given.credits : undefined
 
-    return this.database.forTenant(identity, (tx) => cancelInvoice(tx, identity, id, { reversing }))
+    return this.database.forTenant(identity, (tx) =>
+      cancelInvoice(tx, identity, id, { reversing, credits }),
+    )
   }
 
   /**
@@ -1104,8 +1107,11 @@ export async function cancelInvoice(
   tx: TenantTransaction,
   identity: RequestIdentity,
   id: string,
-  /** The payments whoever cancels confirmed the cancellation takes along. */
-  confirmed: { readonly reversing?: unknown } = {},
+  /**
+   * The payments whoever cancels confirmed the cancellation takes along, and
+   * the credit each held when it was shown, by id.
+   */
+  confirmed: { readonly reversing?: unknown; readonly credits?: unknown } = {},
 ): Promise<DocumentRow> {
   // Locked before the checks below, which guard state that others write:
   // issuing a successor reads this invoice with a share lock and a
@@ -1189,7 +1195,16 @@ export async function cancelInvoice(
     onIt.map((payment) => payment.id),
   )
   const paid = onIt.some((payment) => !along.has(payment.id))
-  const takenAlong = onIt.filter((payment) => along.has(payment.id))
+  const takenAlong = await withCredits(
+    tx,
+    onIt.filter((payment) => along.has(payment.id)),
+  )
+  // The credit each held when the office was asked: what is set off or paid
+  // back since then makes the reversal refuse rather than take it unseen.
+  const shownCredits =
+    typeof confirmed.credits === 'object' && confirmed.credits !== null
+      ? (confirmed.credits as Record<string, unknown>)
+      : {}
 
   if (!paid && takenAlong.length > 0) {
     if (!isAllowed(identity, 'payment.write')) {
@@ -1205,11 +1220,15 @@ export async function cancelInvoice(
     if (
       named === null ||
       named.size !== takenAlong.length ||
-      takenAlong.some((payment) => !named.has(payment.id.toLowerCase()))
+      takenAlong.some(
+        (payment) =>
+          !named.has(payment.id.toLowerCase()) || typeof shownCredits[payment.id] !== 'number',
+      )
     ) {
       throw new ConflictException({
         message: takenAlongSentence(takenAlong),
         reversing: takenAlong.map((payment) => payment.id),
+        credits: Object.fromEntries(takenAlong.map((payment) => [payment.id, payment.creditCents])),
       })
     }
   }
@@ -1362,7 +1381,9 @@ export async function cancelInvoice(
   // Then the payments it took along, now that it takes nothing off any more.
   for (const payment of takenAlong) {
     try {
-      await reversePayment(tx, identity.tenantId, payment.id, documentDate)
+      await reversePayment(tx, identity.tenantId, payment.id, documentDate, {
+        creditCents: shownCredits[payment.id],
+      })
     } catch (error) {
       if (error instanceof PaymentRefused) {
         throw new UnprocessableEntityException(error.message)
@@ -1405,15 +1426,41 @@ async function paymentsTakenOffBy(
   return new Set(rows.rows.map((row) => row.payment_id))
 }
 
+/** The payments with the credit each still holds. */
+async function withCredits<T extends { readonly id: string; readonly amountCents: number }>(
+  tx: TenantTransaction,
+  rows: readonly T[],
+): Promise<(T & { readonly creditCents: number })[]> {
+  const result: (T & { readonly creditCents: number })[] = []
+
+  for (const row of rows) {
+    const [taken] = await tx
+      .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+      .from(paymentAllocations)
+      .where(eq(paymentAllocations.paymentId, row.id as never))
+
+    result.push({ ...row, creditCents: row.amountCents - Number(taken?.cents ?? 0) })
+  }
+
+  return result
+}
+
 const centsFormat = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })
 
 /** What the cancellation of a final invoice takes along, as the office reads it. */
 function takenAlongSentence(
-  along: readonly { readonly receivedOn: string; readonly amountCents: number }[],
+  along: readonly {
+    readonly receivedOn: string
+    readonly amountCents: number
+    readonly creditCents: number
+  }[],
 ): string {
   const each = along.map(
     (payment) =>
-      `vom ${payment.receivedOn.split('-').reverse().join('.')} über ${centsFormat.format(payment.amountCents / 100)}`,
+      `vom ${payment.receivedOn.split('-').reverse().join('.')} über ${centsFormat.format(payment.amountCents / 100)}` +
+      (payment.creditCents > 0
+        ? ` (davon ${centsFormat.format(payment.creditCents / 100)} Guthaben)`
+        : ''),
   )
   const named =
     each.length === 1 ? (each[0] ?? '') : `${each.slice(0, -1).join(', ')} und ${each.at(-1) ?? ''}`

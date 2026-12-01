@@ -1958,6 +1958,7 @@ describe('cancelling an invoice', () => {
               'die diese Schlussrechnung abzieht, und lässt sich deshalb nur zusammen mit ihr ' +
               'stornieren. Noch einmal „Jetzt stornieren“ drücken, dann storniert das Storno sie mit.',
             reversing: ['p-7'],
+            credits: { 'p-7': 0 },
           },
         }
       }
@@ -1979,7 +1980,7 @@ describe('cancelling an invoice', () => {
       expect(bodies).toHaveLength(2)
     })
     expect(bodies[0]).toBeUndefined()
-    expect(bodies[1]).toEqual({ reversing: ['p-7'] })
+    expect(bodies[1]).toEqual({ reversing: ['p-7'], credits: { 'p-7': 0 } })
   })
 
   it('leaves the invoice in the books as cancelled, with nothing more to do on it', async () => {
