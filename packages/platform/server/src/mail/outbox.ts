@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, lte, ne, sql } from 'drizzle-orm'
 
 import type { TenantTransaction } from '../database/database.js'
 import { holdTenantWrites } from '../database/write-order.js'
@@ -21,10 +21,11 @@ export const maximumAttempts = 20
 /**
  * How long a claimed message is left alone before it counts as not sent.
  *
- * A message is claimed in one short transaction and sent outside of it, so
- * that no transaction stays open while a mail server takes its time. Should
- * the process die in between, the claim runs out and the message goes out on
- * the next pass. It may then arrive twice, which beats never.
+ * A message is claimed in one short transaction and sent in another that
+ * holds its one row against a deletion while the mail server takes its time
+ * (`holdWaiting`). Should the process die in between, the claim runs out and
+ * the message goes out on the next pass. It may then arrive twice, which
+ * beats never.
  */
 export const claimMinutes = 10
 
@@ -64,7 +65,9 @@ export interface MailOutboxStore<Message extends OutboxMessage = OutboxMessage> 
    */
   holdWaiting(tx: TenantTransaction, message: Pick<Message, 'id' | 'attempts'>): Promise<boolean>
   /**
-   * The message went out, if it still waits; a deletion meanwhile stays.
+   * The message went out. A deletion that emptied it meanwhile stays as the
+   * deletion left it; anything else that gave it up while it went, the mail
+   * server removed for one, gives way to what happened (GHSA-rwx6-q8x4-7q47).
    *
    * Like the claim and every mark below, it takes the write locks of the
    * tenant before the row, so that it never holds the row a deletion wants
@@ -161,7 +164,8 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
       await tx
         .update(outbox)
         .set({ status: 'sent', sentAt: now, lastError: null, updatedAt: now })
-        .where(and(eq(outbox.id, id), eq(outbox.status, 'pending')))
+        // A deletion empties the address; nothing else does.
+        .where(and(eq(outbox.id, id), ne(outbox.recipientAddress, '')))
     },
 
     async markFailed(tx, row, failure, now) {

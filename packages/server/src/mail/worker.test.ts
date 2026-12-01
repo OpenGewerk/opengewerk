@@ -739,6 +739,31 @@ describe('a message and the deletion of what it names', () => {
   })
 })
 
+describe('a message out while its mail server is removed', () => {
+  it('is marked sent, not given up with the server (GHSA-rwx6-q8x4-7q47)', async () => {
+    const id = await aWaitingMail()
+    let removal: Promise<unknown> = Promise.resolve()
+    const transport: MailTransport = {
+      send: async () => {
+        // The office removes the server while the mail goes out.
+        removal = database.forTenant({ tenantId: north, reason: 'mail' }, (tx) =>
+          outbox.giveUpPending(tx, 'Der Mailserver wurde entfernt.', morning),
+        )
+        await sessionWaitsForALock(admin, 'update "mail_outbox"%')
+      },
+      verify: () => Promise.resolve(),
+      close: () => undefined,
+    }
+
+    await runMailCycle(job(transport, morning))
+    await removal
+
+    expect(
+      (await admin.query('select status, last_error from mail_outbox where id = $1', [id])).rows,
+    ).toEqual([{ status: 'sent', last_error: null }])
+  })
+})
+
 describe('a message the server refuses while a deletion waits for it', () => {
   it('stays given up by the deletion, not waiting again (GHSA-rwx6-q8x4-7q47)', async () => {
     const id = await aWaitingMail()

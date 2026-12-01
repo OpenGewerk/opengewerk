@@ -109,8 +109,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   oder gesperrt ist: Ein Löschen, das gerade läuft, ist dann zu Ende, eines, das danach beginnt, leert die Mail mit. Was
   eine Person von Hand schickt, geht an einen gelöschten Kunden weiter, an einen nach dem Löschkonzept gelöschten aber
   nicht mehr. Der Mail-Lauf verschickt eine Mail nur, solange sie noch wartet, und hält ihre Zeile, bis sie hinaus ist;
-  ein Löschen, das sie gerade leeren will, wartet so lange, längstens zwei Minuten. Als versendet oder gescheitert
-  vermerkt er sie nur, solange sie wartet. Warum: Eine Mail, die während des Löschens
+  ein Löschen, das sie gerade leeren will, wartet so lange, längstens zwei Minuten, und mit ihm jede andere Änderung des
+  Betriebs. Den Vermerk eines Löschens überschreibt er danach nicht mehr. Warum: Eine Mail, die während des Löschens
   entstand oder schon abgeholt war, ging mit Namen und Adresse hinaus, und der Vermerk überschrieb „Kunde gelöscht“.
 
 ## [0.10.0] - 2026-11-30
