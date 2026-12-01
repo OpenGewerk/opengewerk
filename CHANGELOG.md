@@ -57,9 +57,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Die Zahlungen, die seit der Wahl des Kontenrahmens an Rechnungen erfasst wurden, bucht der Server beim ersten
   Start nach dem Update einmal nach (#327). Zahlungen aus der Zeit davor bleiben außerhalb des Journals, wie die
   Belege aus dieser Zeit. Eine Zahlung, die an einer Abschlagsrechnung erst erfasst wurde, nachdem eine festgeschriebene
-  Schlussrechnung diese schon abgezogen hatte, wird mit dem Update Guthaben des Kunden; das Büro verrechnet es mit der
-  Schlussrechnung. Warum: Die Schlussrechnung fordert diesen Rest selbst. An der Abschlagsrechnung hätte die Zahlung
-  Steuer oder Erlös ein zweites Mal gebucht, und an der Schlussrechnung hätte sie mehr sein können, als diese fordert.
+  Schlussrechnung diese schon abgezogen hatte, geht mit dem Update zuerst an die Abschlagsrechnung, soweit dort weniger
+  erfasst ist, als die Schlussrechnung als eingegangen abgezogen hat, dann an die Schlussrechnung bis zu dem, was diese
+  fordert; der Rest wird Guthaben des Kunden. Warum: Ganz an der Abschlagsrechnung hätte die Zahlung Steuer oder Erlös
+  ein zweites Mal gebucht, ganz an der Schlussrechnung hätte sie mehr sein können, als diese fordert.
+- Einschränkung: Ein Kunde, der schon vor dem Update nach einer Löschanfrage gesperrt wurde, kann aus einer solchen
+  Zahlung ein Guthaben bekommen, das keine Liste zeigt und ihn vor dem Löschen hält (#1169).
 - Einschränkung: Eine Rechnung, auf die etwas gezahlt ist, wird weiter erst storniert, wenn ihre Zahlungen storniert
   sind. Was das Storno einer bezahlten Rechnung bis zur Rückzahlung an der Umsatzsteuer ändert (§ 17 UStG), kommt mit
   der Rechnungskorrektur (#330).

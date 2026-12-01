@@ -76,28 +76,73 @@ UPDATE "payments" p
 	FROM "documents" d
 	WHERE d.tenant_id = p.tenant_id AND d.id = p.document_id;--> statement-breakpoint
 -- Where it went: the invoice it was recorded on. Except a payment recorded on
--- a progress invoice after an issued final invoice had taken that one off: it
--- goes to no invoice and is the customer's credit. The final invoice took off
--- only what had come in before it and asks for the rest itself, so on the
--- progress invoice the payment would book its tax or revenue a second time;
--- given to the final invoice it could be more than that asks, or count once
--- more what it took off. The office sets the credit off against the final
--- invoice, checked against what is open and booked as every set-off.
+-- a progress invoice after an issued final invoice had taken that one off
+-- (`late`): the final invoice took off what had come in on it by then and
+-- asks for the rest itself. Such a payment first makes up, on the progress
+-- invoice, what the final invoice took off as received there and the
+-- payments recorded before it no longer add up to, because one was removed
+-- and recorded anew; then it goes to the final invoice, up to what that asks
+-- beyond the payments recorded on it; what is left is the customer's credit.
+-- Whole on the progress invoice it would book its tax or revenue a second
+-- time, whole on the final invoice it could be more than that asks. A final
+-- invoice froze since content version 4 what it bills, since version 10 what
+-- came in on each progress invoice; before that it took off what one billed.
 INSERT INTO "payment_allocations"
 		("tenant_id", "payment_id", "kind", "document_id", "amount_cents", "allocated_on", "created_at")
-	SELECT p.tenant_id, p.id, 'invoice', p.document_id, p.amount_cents, p.received_on, p.created_at
+WITH "late" AS (
+	SELECT DISTINCT ON (p.id)
+		p.id, p.tenant_id, p.amount_cents, p.received_on, p.created_at,
+		pd.id AS progress_id, f.id AS final_id, s.created_at AS final_issued_at,
+		coalesce((d -> 'received' ->> 'grossCents')::integer, (d -> 'billed' ->> 'grossCents')::integer, 0) AS taken_off,
+		coalesce((s.content -> 'billed' ->> 'grossCents')::integer, 0) AS final_billed
 	FROM "payments" p
 	JOIN "documents" pd ON pd.tenant_id = p.tenant_id AND pd.id = p.document_id
-	WHERE NOT EXISTS (
-		SELECT 1 FROM "documents" f
-			JOIN "document_snapshots" s ON s.tenant_id = f.tenant_id AND s.document_id = f.id
-			CROSS JOIN LATERAL jsonb_array_elements(
-				CASE jsonb_typeof(s.content -> 'deductions') WHEN 'array' THEN s.content -> 'deductions' ELSE '[]'::jsonb END
-			) d
-		WHERE f.tenant_id = p.tenant_id AND f.kind = 'final_invoice' AND f.status = 'issued'
-			AND f.deleted_at IS NULL AND f.customer_id = pd.customer_id
-			AND d ->> 'number' = pd.number AND s.created_at < p.created_at
-	);--> statement-breakpoint
+	JOIN "documents" f ON f.tenant_id = p.tenant_id AND f.kind = 'final_invoice' AND f.status = 'issued'
+		AND f.deleted_at IS NULL AND f.customer_id = pd.customer_id
+	JOIN "document_snapshots" s ON s.tenant_id = f.tenant_id AND s.document_id = f.id
+		AND s.created_at < p.created_at
+	CROSS JOIN LATERAL jsonb_array_elements(
+		CASE jsonb_typeof(s.content -> 'deductions') WHEN 'array' THEN s.content -> 'deductions' ELSE '[]'::jsonb END
+	) d
+	WHERE d ->> 'number' = pd.number
+	ORDER BY p.id, s.created_at
+), "on_progress" AS (
+	SELECT l.*,
+		least(l.amount_cents, greatest(0,
+			greatest(0, l.taken_off - coalesce((
+				SELECT sum(e.amount_cents) FROM "payments" e
+				WHERE e.tenant_id = l.tenant_id AND e.document_id = l.progress_id
+					AND e.created_at < l.final_issued_at
+			), 0))
+			- coalesce(sum(l.amount_cents) OVER (
+				PARTITION BY l.tenant_id, l.final_id, l.progress_id ORDER BY l.created_at, l.id
+				ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+			), 0)
+		)) AS progress_cents
+	FROM "late" l
+), "on_final" AS (
+	SELECT o.*,
+		least(o.amount_cents - o.progress_cents, greatest(0,
+			greatest(0, o.final_billed - coalesce((
+				SELECT sum(e.amount_cents) FROM "payments" e
+				WHERE e.tenant_id = o.tenant_id AND e.document_id = o.final_id
+			), 0))
+			- coalesce(sum(o.amount_cents - o.progress_cents) OVER (
+				PARTITION BY o.tenant_id, o.final_id ORDER BY o.created_at, o.id
+				ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+			), 0)
+		)) AS final_cents
+	FROM "on_progress" o
+)
+SELECT p.tenant_id, p.id, 'invoice', p.document_id, p.amount_cents, p.received_on, p.created_at
+	FROM "payments" p
+	WHERE NOT EXISTS (SELECT 1 FROM "late" l WHERE l.id = p.id)
+UNION ALL
+SELECT o.tenant_id, o.id, 'invoice', o.progress_id, o.progress_cents, o.received_on, o.created_at
+	FROM "on_final" o WHERE o.progress_cents > 0
+UNION ALL
+SELECT o.tenant_id, o.id, 'invoice', o.final_id, o.final_cents, o.received_on, o.created_at
+	FROM "on_final" o WHERE o.final_cents > 0;--> statement-breakpoint
 SELECT set_config('app.reason', '', true);--> statement-breakpoint
 ALTER TABLE "payments" ALTER COLUMN "customer_id" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "payment_allocations" ADD CONSTRAINT "payment_allocations_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint

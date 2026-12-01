@@ -5,9 +5,10 @@
 -- a credit left over has no single invoice to go back to. The rollback stops
 -- while there is such a payment, so that no payment loses where it went.
 --
--- A payment from before #327 that 0167 made credit, because it was recorded
--- on a progress invoice a final invoice had already taken off, has no
--- allocation and stops the rollback as well.
+-- A payment from before #327 that 0167 spread over a progress invoice, its
+-- final invoice and a credit, because it was recorded on the progress invoice
+-- after the final invoice had taken that off, stops the rollback as well,
+-- unless all of it went to one of them.
 --
 -- The trigger of 0167 that keeps a payment as it was written compares no
 -- `document_id`, so it lets the column be filled in again here.
