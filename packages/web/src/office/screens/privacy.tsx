@@ -645,8 +645,10 @@ function AutomaticSection({ overview }: { readonly overview: PrivacyOverview }) 
                 <span className="text-[14px] font-semibold">{erasureKindWords[kind].title}</span>
                 <Status tone={automation ? 'done' : 'neutral'}>{automation ? 'An' : 'Aus'}</Status>
                 <div className="grow" />
-                {/* Switched only by whoever leads and may see the kind, as the server asks. */}
-                {overview.leads && rights.includes(erasureKindWords[kind].read) ? (
+                {/* Switched on only by whoever leads and may see the kind, as the server
+                    asks; switched off by whoever leads, which stops it. */}
+                {overview.leads &&
+                (automation !== undefined || rights.includes(erasureKindWords[kind].read)) ? (
                   <Button
                     size="small"
                     disabled={busy !== null}

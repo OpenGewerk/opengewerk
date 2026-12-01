@@ -318,6 +318,20 @@ describe('deleting by itself', () => {
     expect(screen.getAllByRole('button', { name: 'Einschalten' })).toHaveLength(1)
   })
 
+  it('lets whoever leads switch a kind off without the right to see it', async () => {
+    serverSays('GET', '/api/auth/get-session', {
+      user: { id: 'u-1', email: 'lena@nord.example.de', name: 'Lena Leitung' },
+      session: { activeTenantId: 't-1' },
+    })
+    serverSays('GET', '/auth/tenants', [
+      aTenantChoice(['owner'], { rights: ['settings.read', 'prospect.read', 'customer.read'] }),
+    ])
+    overview(true, [{ kind: 'customer', enabledBy: 'lena', enabledAt: '2026-11-04T09:00:00.000Z' }])
+    render(inQueries(<PrivacyScreen />))
+
+    expect(await screen.findByRole('button', { name: 'Ausschalten' })).toBeTruthy()
+  })
+
   it('names who switched it on and switches it off', async () => {
     signedInAs('owner')
     overview(true, [{ kind: 'prospect', enabledBy: 'lena', enabledAt: '2026-11-04T09:00:00.000Z' }])
