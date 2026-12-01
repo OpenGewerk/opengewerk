@@ -378,9 +378,14 @@ async function bindingProblem(
 /**
  * Why a payment is not reversed while an issued final invoice takes off what
  * it paid on a progress invoice, or null: the final invoice would then take
- * off money that never came in.
+ * off money that never came in. `except` passes over the final invoice whose
+ * cancellation takes the payment along.
  */
-async function keptByFinal(tx: TenantTransaction, paymentId: string): Promise<string | null> {
+export async function keptByFinal(
+  tx: TenantTransaction,
+  paymentId: string,
+  except: string | null = null,
+): Promise<string | null> {
   // A reversed payment is kept by nothing: the final invoice took off none of it.
   const allocations = await tx
     .select({ number: documents.number })
@@ -392,7 +397,7 @@ async function keptByFinal(tx: TenantTransaction, paymentId: string): Promise<st
   for (const allocation of allocations) {
     const final = await supersededBy(tx, allocation.number)
 
-    if (final !== null) {
+    if (final !== null && final !== except) {
       return (
         `Die Schlussrechnung ${final} zieht ab, was diese Zahlung auf die Rechnung ` +
         `${allocation.number ?? ''} gezahlt hat. Erst die Schlussrechnung stornieren.`

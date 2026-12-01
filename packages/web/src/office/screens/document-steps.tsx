@@ -305,7 +305,13 @@ export function CancelPanel({
       await client.synchronise()
       await navigate({ to: `/belege/${String(created['id'])}` })
     } catch (error) {
-      setReversing(paymentsGoingBack(error))
+      // A refusal that names no payments, such as one to try again, keeps
+      // what was confirmed; one that names them asks for them anew.
+      setReversing((before) =>
+        error instanceof RequestRefused && error.status === 409
+          ? (paymentsGoingBack(error) ?? before)
+          : undefined,
+      )
       setTrouble(
         reasonOf(
           error,

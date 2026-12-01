@@ -1963,7 +1963,13 @@ describe('cancelling an invoice', () => {
         }
       }
 
-      return { status: 409, body: { message: 'Die Rechnung ist inzwischen storniert worden.' } }
+      return {
+        status: 409,
+        body: {
+          message:
+            'Gleichzeitig wird an dieser Zahlung gearbeitet. Bitte gleich noch einmal stornieren.',
+        },
+      }
     })
 
     await mount('/belege/d-1', { documents: [invoice], document_lines: [line('l-1', 1)] })
@@ -1981,6 +1987,15 @@ describe('cancelling an invoice', () => {
     })
     expect(bodies[0]).toBeUndefined()
     expect(bodies[1]).toEqual({ reversing: ['p-7'], credits: { 'p-7': 0 } })
+
+    // Asked to try again, the next press confirms the same payments.
+    expect(await screen.findByText(/Bitte gleich noch einmal stornieren/)).toBeDefined()
+    await person.click(screen.getByRole('button', { name: 'Jetzt stornieren' }))
+
+    await waitFor(() => {
+      expect(bodies).toHaveLength(3)
+    })
+    expect(bodies[2]).toEqual({ reversing: ['p-7'], credits: { 'p-7': 0 } })
   })
 
   it('leaves the invoice in the books as cancelled, with nothing more to do on it', async () => {

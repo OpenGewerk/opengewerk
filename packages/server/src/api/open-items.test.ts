@@ -1724,6 +1724,38 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     await cancelling
   })
 
+  it('refuses at once a payment another final invoice keeps as well, without asking', async () => {
+    const of = await business('Elektro Zweimal GmbH')
+    const first = await issued(of, 'progress_invoice')
+    const second = await issued(of, 'progress_invoice')
+    const { payment } = await paid(of, {
+      amountCents: 2 * gross + 10_000,
+      shares: [
+        { documentId: first.id, amountCents: gross },
+        { documentId: second.id, amountCents: gross },
+      ],
+    })
+    const firstFinal = await finalOf(of, first)
+
+    // Bound to the first final invoice alone yet, the credit goes to it.
+    await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: firstFinal.id, amountCents: 5_000, on: today })
+      .expect(201)
+
+    const secondFinal = await finalOf(of, second)
+    const refused = await http()
+      .post(`/documents/${firstFinal.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({})
+      .expect(422)
+
+    expect((refused.body as { message: string }).message).toContain(
+      `Schlussrechnung ${secondFinal.number ?? ''} zieht ab`,
+    )
+  })
+
   it('says of a payment reversed before its final invoice that it is reversed', async () => {
     const of = await business('Elektro Zurück GmbH')
     const progress = await issued(of, 'progress_invoice')

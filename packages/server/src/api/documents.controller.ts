@@ -86,7 +86,7 @@ import { BookingRefused } from '../database/journal.js'
 import { choicesOf } from '../documents/instructions.js'
 import { proposedTreatment } from '../documents/treatment.js'
 import { documentTitle } from '../documents/template.js'
-import { PaymentRefused, reversePayment } from '../payments/payments.js'
+import { keptByFinal, PaymentRefused, reversePayment } from '../payments/payments.js'
 import { RequiresPermission } from './authorization.js'
 import { requireReferences } from './references.js'
 import { eInvoiceRefusals } from './e-invoice.controller.js'
@@ -1215,6 +1215,18 @@ export async function cancelInvoice(
     // could close a circle. Held by another, the cancellation asks to be
     // tried again.
     await lockAlong(tx, original.id, bound)
+
+    // Kept by another final invoice as well, a payment goes back only after
+    // that one: refused now, under the lock of its progress invoices, before
+    // this cancellation writes anything or waits for a cancellation of that
+    // final invoice, which books on the payment too.
+    for (const payment of bound) {
+      const kept = await keptByFinal(tx, payment.id, original.number)
+
+      if (kept !== null) {
+        throw new UnprocessableEntityException(kept)
+      }
+    }
 
     // The credit each holds, read under the lock of the payment: the office
     // confirms exactly this, and what was set off or paid back since it was
