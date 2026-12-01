@@ -111,8 +111,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   auf. Was
   eine Person von Hand schickt, geht an einen gelöschten Kunden weiter, an einen nach dem Löschkonzept gelöschten aber
   nicht mehr. Der Mail-Lauf verschickt eine Mail nur, solange sie noch wartet, und hält ihre Zeile, bis sie hinaus ist;
-  ein Löschen, das sie gerade leeren will, wartet so lange, längstens zwei Minuten, und mit ihm jede andere Änderung des
-  Betriebs. Den Vermerk eines Löschens überschreibt er danach nicht mehr. Warum: Eine Mail, die während des Löschens
+  ein Löschen, das sie gerade leeren will, wartet so lange, und mit ihm jede andere Änderung des Betriebs. Braucht der
+  Mailserver dafür länger als die zwei Minuten, die eine Anweisung warten darf, bricht das Löschen ab und lässt sich
+  wiederholen. Den Vermerk eines Löschens überschreibt er danach nicht mehr. Warum: Eine Mail, die während des Löschens
   entstand oder schon abgeholt war, ging mit Namen und Adresse hinaus, und der Vermerk überschrieb „Kunde gelöscht“.
 - Einschränkung: Das automatische Löschen aus dem Fristenlauf schreibt zuerst die Frist und sperrt erst dann den Kunden.
   Schreibt in diesem Moment eine Mail an ihn, können sich beide verklemmen; PostgreSQL bricht eine Seite ab, ohne dass
