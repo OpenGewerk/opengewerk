@@ -38,6 +38,7 @@ const atKeptJob = newId<'task'>()
 const atKeptSite = newId<'task'>()
 const untouched = newId<'task'>()
 const madeLater = newId<'task'>()
+const deletedLater = newId<'task'>()
 const siteUntouched = newId<'task'>()
 const siteMadeLater = newId<'task'>()
 const laterDeadline = newId<'deadline'>()
@@ -60,6 +61,7 @@ const ofKeptJob = newId()
 const ofKeptSite = newId()
 const ofUntouched = newId()
 const ofMadeLater = newId()
+const ofDeletedLater = newId()
 const ofSiteUntouched = newId()
 const ofSiteMadeLater = newId()
 const ofLaterDeadline = newId()
@@ -80,6 +82,7 @@ const keptMails = [
   ofKept,
   ofUntouched,
   ofMadeLater,
+  ofDeletedLater,
   ofSiteUntouched,
   ofSiteMadeLater,
   ofLaterDeadline,
@@ -146,6 +149,7 @@ beforeAll(async () => {
               -- Not emptied by any deletion, and made after one at the site.
               ('${untouched}', '${tenant}', 'Zähler ablesen', '2026-11-09', 'bruno', null, null, '${keptSite}', null, '${before}'),
               ('${madeLater}', '${tenant}', 'Gelöscht', '2026-11-10', 'bruno', null, null, '${keptSite}', '${after}', '${after}'),
+              ('${deletedLater}', '${tenant}', 'Gelöscht', '2026-11-15', 'bruno', null, null, '${keptSite}', '${after}', '${before}'),
               ('${siteUntouched}', '${tenant}', 'Zähler tauschen', '2026-11-11', 'bruno', null, null, '${erasedSite}', null, '${before}'),
               ('${siteMadeLater}', '${tenant}', 'Gelöscht', '2026-11-12', 'bruno', null, null, '${erasedSite}', '${after}', '${after}'),
               ('${atMaraSite}', '${tenant}', 'Gelöscht', '2026-11-13', 'bruno', null, null, '${maraSite}', '${deletedAt}', '${before}'),
@@ -180,6 +184,7 @@ beforeAll(async () => {
      ${mail(ofKeptSite, 'task_id', atKeptSite, 'Haus Berg')}
      ${mail(ofUntouched, 'task_id', untouched, 'Haus Berg')}
      ${mail(ofMadeLater, 'task_id', madeLater, 'Haus Berg')}
+     ${mail(ofDeletedLater, 'task_id', deletedLater, 'Haus Berg')}
      ${mail(ofSiteUntouched, 'task_id', siteUntouched, 'Haus Berg')}
      ${mail(ofSiteMadeLater, 'task_id', siteMadeLater, 'Haus Berg')}
      ${mail(ofLaterDeadline, 'deadline_id', laterDeadline, 'Haus Berg')}
@@ -317,9 +322,11 @@ describe('the mails of deletions from before the correction', () => {
       [ofMara]: { subject: 'Fällig: Familie Kern', status: 'pending' },
       [ofKept]: { subject: 'Fällig: Familie Lind', status: 'pending' },
       // A task at a site of a deleted customer that his deletion did not
-      // empty, one made after it, and the same at a deleted site.
+      // empty, one made after it, one deleted after it, and the same at a
+      // deleted site.
       [ofUntouched]: { subject: 'Fällig: Haus Berg', status: 'pending' },
       [ofMadeLater]: { subject: 'Fällig: Haus Berg', status: 'pending' },
+      [ofDeletedLater]: { subject: 'Fällig: Haus Berg', status: 'pending' },
       [ofSiteUntouched]: { subject: 'Fällig: Haus Berg', status: 'pending' },
       [ofSiteMadeLater]: { subject: 'Fällig: Haus Berg', status: 'pending' },
       // A deadline at the deleted site made after its deletion.

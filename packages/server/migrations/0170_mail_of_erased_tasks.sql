@@ -6,9 +6,9 @@
 -- are emptied, one still waiting is given up, and every value of them in the
 -- log is blacked out, as the deletion does.
 --
--- Only what a deletion emptied is taken: a task it marked as deleted, made
--- before it, and a deadline there before it. A site outlives its customer,
--- and what was made there afterwards is not his.
+-- Only what a deletion emptied is taken: a task marked as deleted by the time
+-- it was done, and a deadline there before it. A site outlives its customer,
+-- and what was made or deleted there afterwards is not his.
 --
 -- Blacking out is for whoever leads the business, and the log names who did.
 -- So every deletion is finished in the name of who did it, as the automatic
@@ -61,7 +61,7 @@ BEGIN
 			   AND (o.task_id IN (
 			         SELECT t.id FROM public.tasks t
 			          WHERE t.tenant_id = line.tenant_id
-			            AND t.deleted_at IS NOT NULL AND t.created_at <= line.created_at
+			            AND t.deleted_at <= line.created_at
 			            AND (t.customer_id = line.record_id
 			              OR t.job_id IN (SELECT j.id FROM public.jobs j
 			                               WHERE j.tenant_id = line.tenant_id AND j.customer_id = line.record_id)
@@ -80,7 +80,7 @@ BEGIN
 			   AND (o.task_id IN (
 			         SELECT t.id FROM public.tasks t
 			          WHERE t.tenant_id = line.tenant_id
-			            AND t.deleted_at IS NOT NULL AND t.created_at <= line.created_at
+			            AND t.deleted_at <= line.created_at
 			            AND (t.site_id = line.record_id
 			              OR t.job_id IN (SELECT j.id FROM public.jobs j
 			                               WHERE j.tenant_id = line.tenant_id AND j.site_id = line.record_id)))

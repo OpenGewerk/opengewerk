@@ -608,6 +608,9 @@ describe('the actions', () => {
 
       expect(await writing).toEqual([])
     } finally {
+      // Ends the transaction also when a check above failed; after the commit
+      // it only warns.
+      await deleting.query('rollback')
       deleting.release()
     }
 
