@@ -318,13 +318,32 @@ export class PrivacyController {
         throw new ForbiddenException(leadersOnly)
       }
 
+      const [asked] = await tx
+        .select({ customerId: erasureRequests.customerId })
+        .from(erasureRequests)
+        .where(eq(erasureRequests.id, id.toLowerCase() as never))
+
+      if (asked === undefined) {
+        throw new NotFoundException()
+      }
+
+      // The customer first, as deleting one locks it, then the request: a
+      // payment holds the customer while it writes a credit, so that either
+      // the restriction waits and counts the credit, or the payment waits and
+      // finds the customer restricted.
+      await tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(eq(customers.id, asked.customerId))
+        .for('update')
+
       const [row] = await tx
         .select({ customerId: erasureRequests.customerId, status: erasureRequests.status })
         .from(erasureRequests)
         .where(eq(erasureRequests.id, id.toLowerCase() as never))
         .for('update')
 
-      if (row === undefined || row.status !== 'open') {
+      if (row === undefined || row.status !== 'open' || row.customerId !== asked.customerId) {
         throw new NotFoundException()
       }
 

@@ -1175,7 +1175,8 @@ export async function cancelInvoice(
     throw new ConflictException(
       'Auf diese Rechnung sind Zahlungen erfasst. Eine stornierte Rechnung zählt nirgends ' +
         'mehr mit, deshalb die Zahlungen vor dem Stornieren stornieren und an der Rechnung ' +
-        'erfassen, die diese ersetzt.',
+        'erfassen, die diese ersetzt. Das Storno nimmt jede Zahlung ganz zurück, auch was sie ' +
+        'an anderen Rechnungen bezahlt hat; das wird mit ihr neu erfasst.',
     )
   }
 

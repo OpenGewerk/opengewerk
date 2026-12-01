@@ -14,9 +14,11 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { restrictedOut } from '../database/device-scope.js'
+import { untilWaiting } from '../database/test-locks.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { documentToCustomer } from '../notifications/notify.js'
+import { recordPayment } from '../payments/payments.js'
 import { ApiModule } from './api.module.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
 import { testIdentities as identities } from './test-identity.js'
@@ -1051,6 +1053,125 @@ describe('deleting a customer (#845)', () => {
     expect(
       (await admin.query('select name from customers where id = $1', [customer])).rows,
     ).toEqual([{ name: `Ingrid ${family}` }])
+  })
+})
+
+describe('restricting a customer while a credit comes in (#327)', () => {
+  async function restrictable(): Promise<{ customer: string; request: string }> {
+    const { customer } = await vossberg()
+
+    // A document to keep, so that the answer is to restrict.
+    await admin.query(
+      `insert into documents (tenant_id, customer_id, kind, status, number, document_date)
+       values ($1, $2, 'final_invoice', 'issued', $3, $4)`,
+      [north, customer, `RE-2026-${newId<'document'>().slice(-6)}`, today],
+    )
+
+    const view = (await record(customer).expect(201)).body as RequestView
+
+    expect(view.answer).toBe('restrict')
+
+    return { customer, request: view.request.id }
+  }
+
+  it('waits for a payment that writes a credit, and then counts the credit', async () => {
+    const { customer, request } = await restrictable()
+    let release = (): void => undefined
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let opened = (): void => undefined
+    const open = new Promise<void>((resolve) => {
+      opened = resolve
+    })
+    // A payment for the customer, all of it credit, held open once written.
+    const paying = database.forTenant({ tenantId: north, userId: 'bruno' }, async (tx) => {
+      await recordPayment(
+        tx,
+        north,
+        { customerId: customer, amountCents: 1_000, receivedOn: today, shares: [] },
+        today,
+      )
+      opened()
+      await released
+    })
+
+    try {
+      await Promise.race([open, paying])
+
+      const restricting = Promise.resolve(
+        http().post(`/privacy/requests/${request}/restriction`).set('x-test-identity', owner),
+      )
+      let finished = false
+
+      void restricting.then(() => {
+        finished = true
+      })
+      await untilWaiting(admin, restricting)
+
+      // Still waiting while the payment holds the customer.
+      expect(finished).toBe(false)
+
+      release()
+      await paying
+
+      const answer = await restricting
+
+      expect(answer.status).toBe(409)
+      expect(refusal(answer)).toContain('Guthaben')
+    } finally {
+      release()
+      await paying.catch(() => undefined)
+    }
+  })
+
+  it('makes a payment wait, which then finds the customer restricted', async () => {
+    const { customer, request } = await restrictable()
+    const count = async () =>
+      (
+        await admin.query<{ payments: number }>(
+          'select count(*)::int as payments from payments where customer_id = $1',
+          [customer],
+        )
+      ).rows[0]?.payments
+    const before = await count()
+    const restricting = await admin.connect()
+
+    try {
+      // What the restriction does first: lock the customer, then answer.
+      await restricting.query('begin')
+      await restricting.query("select set_config('app.user_id', 'lena', true)")
+      await restricting.query('select 1 from customers where id = $1 for update', [customer])
+      await restricting.query(
+        "update erasure_requests set status = 'restricted', restricted_at = now() where id = $1",
+        [request],
+      )
+
+      const paying = Promise.resolve(
+        http()
+          .post('/payments')
+          .set('x-test-identity', office)
+          .send({ customerId: customer, amountCents: 1_000, receivedOn: today, shares: [] }),
+      )
+      let finished = false
+
+      void paying.then(() => {
+        finished = true
+      })
+      await untilWaiting(admin, paying)
+
+      expect(finished).toBe(false)
+
+      await restricting.query('commit')
+
+      const answer = await paying
+
+      expect(answer.status).toBe(422)
+      expect(await count()).toBe(before)
+    } finally {
+      await restricting.query('rollback').catch(() => undefined)
+      restricting.release()
+    }
   })
 })
 

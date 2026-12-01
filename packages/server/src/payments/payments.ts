@@ -55,7 +55,7 @@ export class PaymentRefused extends Error {}
  * once: the second request answers with what the first one wrote. Without a
  * key every request writes, as before.
  */
-function requestKey(value: unknown, tenantId: TenantId): string | null {
+function requestKey(value: unknown, tenantId: TenantId, scope = ''): string | null {
   if (value === undefined || value === null) {
     return null
   }
@@ -67,7 +67,9 @@ function requestKey(value: unknown, tenantId: TenantId): string | null {
   // The key of the row is drawn from the key of the form and the business:
   // the same key sent by another business names another row, so that a key
   // says nothing about whether a row of another business has it.
-  const bytes = createHash('sha256').update(`${tenantId}:${value.toLowerCase()}`).digest()
+  // At the card of an invoice the key is that invoice's too, so that the
+  // same key at another invoice names another row.
+  const bytes = createHash('sha256').update(`${tenantId}:${scope}:${value.toLowerCase()}`).digest()
 
   bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x80
   bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80
@@ -328,8 +330,13 @@ export async function supersededBy(
 
 /** The numbers of every progress invoice an issued final invoice takes off. */
 async function supersededNumbers(tx: TenantTransaction): Promise<ReadonlySet<string>> {
-  const rows = await tx.execute<{ number: string }>(sql`
-    select distinct d ->> 'number' as number
+  return new Set((await supersedingFinals(tx)).keys())
+}
+
+/** The number of the issued final invoice by each progress invoice it takes off. */
+async function supersedingFinals(tx: TenantTransaction): Promise<ReadonlyMap<string, string>> {
+  const rows = await tx.execute<{ number: string; final: string }>(sql`
+    select distinct d ->> 'number' as number, f.number as final
       from documents f
       join document_snapshots s on s.document_id = f.id
       cross join lateral jsonb_array_elements(
@@ -337,7 +344,7 @@ async function supersededNumbers(tx: TenantTransaction): Promise<ReadonlySet<str
       ) d
      where f.kind = 'final_invoice' and f.status = 'issued' and f.deleted_at is null`)
 
-  return new Set(rows.rows.map((row) => row.number))
+  return new Map(rows.rows.map((row) => [row.number, row.final]))
 }
 
 /**
@@ -573,8 +580,10 @@ export async function recordPayment(
     readonly key?: unknown
   },
   today: IsoDate,
+  /** What else the key is the key of: the invoice at whose card it was sent. */
+  keyScope = '',
 ): Promise<RecordedPayment> {
-  const key = requestKey(input.key, tenantId)
+  const key = requestKey(input.key, tenantId, keyScope)
   const problem = paymentProblem(input, today)
 
   if (problem !== null) {
@@ -817,8 +826,7 @@ export async function recordPaymentOn(
   // Sent again after a lost answer: what the first request wrote, before the
   // part on the invoice is worked out from what is open now, which that
   // first request made less.
-  const key = requestKey(payment.key, tenantId)
-  const openNow = key === null ? 0 : await openOf(tx, invoice)
+  const key = requestKey(payment.key, tenantId, invoice.id)
   const replay =
     key === null
       ? null
@@ -830,13 +838,9 @@ export async function recordPaymentOn(
             amountCents: payment.amountCents as number,
             receivedOn: payment.receivedOn as IsoDate,
           },
-          // Written with nothing on any invoice, the first request found its
-          // invoice paid: the same request finds it so still, one for an
-          // invoice still open does not.
-          (first) =>
-            first.length > 0
-              ? first.every((allocation) => allocation.documentId === invoice.id)
-              : openNow === 0,
+          // The key is this invoice's: the first request went here, or all
+          // of it became credit because the invoice asked for nothing.
+          (first) => first.every((allocation) => allocation.documentId === invoice.id),
         )
 
   if (replay !== null) {
@@ -862,6 +866,7 @@ export async function recordPaymentOn(
       key: payment.key,
     },
     today,
+    invoice.id,
   )
 }
 
@@ -894,7 +899,11 @@ async function lockInvoicesOf(tx: TenantTransaction, paymentId: string): Promise
   return ids
 }
 
-/** A payment locked for the rest of the transaction, with what it still holds as credit. */
+/**
+ * A payment locked for the rest of the transaction, with what it still holds
+ * as credit. A reversed one too: a request sent again after a lost answer
+ * finds what it wrote before the reversal; the caller refuses anything new.
+ */
 async function lockedPayment(
   tx: TenantTransaction,
   paymentId: string,
@@ -907,10 +916,6 @@ async function lockedPayment(
 
   if (!payment) {
     throw new PaymentRefused('Diese Zahlung gibt es nicht.')
-  }
-
-  if (payment.reversedAt !== null) {
-    throw new PaymentRefused('Die Zahlung ist storniert.')
   }
 
   const [taken] = await tx
@@ -967,6 +972,10 @@ export async function setOffCredit(
 
   if (replay !== null) {
     return replay
+  }
+
+  if (payment.reversedAt !== null) {
+    throw new PaymentRefused('Die Zahlung ist storniert.')
   }
 
   const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
@@ -1055,6 +1064,10 @@ export async function refundCredit(
 
   if (replay !== null) {
     return replay
+  }
+
+  if (payment.reversedAt !== null) {
+    throw new PaymentRefused('Die Zahlung ist storniert.')
   }
 
   const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
@@ -1244,7 +1257,12 @@ export interface InvoicePayment {
 
 /** Where a payment went: the invoices it pays and what is left as credit. */
 export interface Spread {
-  readonly invoices: readonly { readonly number: string | null; readonly amountCents: number }[]
+  readonly invoices: readonly {
+    readonly number: string | null
+    readonly amountCents: number
+    /** The issued final invoice that takes this one off, which keeps the payment from its reversal. */
+    readonly takenOffBy: string | null
+  }[]
   readonly refundedCents: number
   readonly creditCents: number
 }
@@ -1277,12 +1295,25 @@ async function spreadsOf(
     .select({ id: payments.id, cents: payments.amountCents })
     .from(payments)
     .where(inArray(payments.id, [...paymentIds] as never[]))
+  const finals = await supersedingFinals(tx)
+  const byPayment = new Map<string, (typeof rows)[number][]>()
+
+  for (const row of rows) {
+    const own = byPayment.get(row.paymentId as string) ?? []
+
+    own.push(row)
+    byPayment.set(row.paymentId as string, own)
+  }
 
   for (const { id, cents } of amounts) {
-    const own = rows.filter((row) => row.paymentId === id)
+    const own = byPayment.get(id) ?? []
     const invoices = own
       .filter((row) => row.kind === 'invoice')
-      .map((row) => ({ number: row.number, amountCents: row.amountCents }))
+      .map((row) => ({
+        number: row.number,
+        amountCents: row.amountCents,
+        takenOffBy: row.number === null ? null : (finals.get(row.number) ?? null),
+      }))
     const refundedCents = own
       .filter((row) => row.kind === 'refund')
       .reduce((sum, row) => sum + row.amountCents, 0)
@@ -1336,7 +1367,13 @@ export async function paymentsOf(
   }
 
   const rows = await tx
-    .select({ allocation: paymentAllocations, payment: payments })
+    .select({
+      allocation: paymentAllocations,
+      payment: payments,
+      // Written in the payment's transaction or after it, compared in the
+      // database: a JavaScript date drops the microseconds.
+      withPayment: sql<boolean>`${paymentAllocations.createdAt} = ${payments.createdAt}`,
+    })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
     .where(and(eq(paymentAllocations.documentId, documentId), isNull(payments.reversedAt)))
@@ -1349,7 +1386,7 @@ export async function paymentsOf(
   const nowhere: Spread = { invoices: [], refundedCents: 0, creditCents: 0 }
 
   return {
-    payments: rows.map(({ allocation, payment }) => ({
+    payments: rows.map(({ allocation, payment, withPayment }) => ({
       id: payment.id,
       allocationId: allocation.id,
       amountCents: allocation.amountCents,
@@ -1358,7 +1395,7 @@ export async function paymentsOf(
       paymentCents: payment.amountCents,
       // Written after the payment, not with it: set off from its credit,
       // on the same day too.
-      fromCredit: allocation.createdAt.getTime() !== payment.createdAt.getTime(),
+      fromCredit: !withPayment,
       spread: spreads.get(payment.id) ?? nowhere,
     })),
     billedCents: currentContent(snapshot.content).billed.grossCents,
@@ -1405,7 +1442,13 @@ export async function openAmounts(tx: TenantTransaction): Promise<readonly OpenA
     })
     .from(documents)
     .innerJoin(documentSnapshots, eq(documentSnapshots.documentId, documents.id))
-    .where(and(eq(documents.status, 'issued'), isNull(documents.deletedAt)))
+    .where(
+      and(
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+        notRestricted(sql`${documents.customerId}`),
+      ),
+    )
   const cameIn = await allocatedByInvoice(tx)
   const superseded = await supersededNumbers(tx)
 
@@ -1584,15 +1627,25 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
     left.map((row) => row.id),
   )
 
-  return left.map((row) => ({
-    paymentId: row.id,
-    customerId: row.customer_id as CustomerId,
-    customerName: row.name,
-    receivedOn: row.received_on as IsoDate,
-    paymentCents: row.amount_cents,
-    creditCents: row.amount_cents - Number(row.taken),
-    spread: spreads.get(row.id) ?? { invoices: [], refundedCents: 0, creditCents: 0 },
-  }))
+  // The credit as the spread counts it, from the same allocations, so that a
+  // set-off between the two reads shows one state, not two.
+  return left.flatMap((row) => {
+    const spread = spreads.get(row.id)
+
+    return spread === undefined || spread.creditCents <= 0
+      ? []
+      : [
+          {
+            paymentId: row.id,
+            customerId: row.customer_id as CustomerId,
+            customerName: row.name,
+            receivedOn: row.received_on as IsoDate,
+            paymentCents: row.amount_cents,
+            creditCents: spread.creditCents,
+            spread,
+          },
+        ]
+  })
 }
 
 /** What came in on one invoice, as a final invoice takes it off. */

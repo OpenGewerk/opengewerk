@@ -660,6 +660,55 @@ describe('the open items', () => {
     })
   })
 
+  it('say before the reversal that a final invoice keeps the payment, and send nothing', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', {
+      ...items,
+      credits: [
+        {
+          ...credit,
+          spread: {
+            ...credit.spread,
+            invoices: [
+              { number: 'RE-2026-0219', amountCents: 124_470, takenOffBy: 'RE-2026-0300' },
+            ],
+          },
+        },
+      ],
+    })
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: /Zahlung vom 30\.09\.2026 über 1\.294,70\s€ stornieren/,
+      }),
+    )
+
+    const asking = await screen.findByRole('alertdialog', { name: 'Zahlung stornieren' })
+
+    expect(
+      within(asking).getByText(
+        /Die Schlussrechnung RE-2026-0300 zieht ab, .*Erst die Schlussrechnung stornieren/,
+      ),
+    ).toBeDefined()
+
+    await person.click(within(asking).getByRole('button', { name: 'Schließen' }))
+
+    expect(calls.some((call) => call.path === '/payments/p-9/reversal')).toBe(false)
+  })
+
+  it('ask nothing of the server for whoever may not see payments', async () => {
+    signedInAs(['document.read'])
+    mount()
+
+    expect(
+      await screen.findByText('Die offenen Posten sieht, wer Zahlungen sehen darf.'),
+    ).toBeDefined()
+    expect(calls.some((call) => call.path.startsWith('/payments/'))).toBe(false)
+  })
+
   it('offer nothing to press to whoever may only read payments', async () => {
     signedInAs(['payment.read'])
     mount()

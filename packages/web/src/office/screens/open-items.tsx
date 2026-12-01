@@ -143,8 +143,10 @@ type Asking =
  * and paying one back start here.
  */
 export function OpenItemsScreen() {
+  const mayRead = useMay('payment.read')
   const mayWrite = useMay('payment.write')
-  const items = useQuery({ queryKey: openItemsKey, queryFn: () => openItems() })
+  // Reached by its address without the right, it asks the server nothing.
+  const items = useQuery({ queryKey: openItemsKey, queryFn: () => openItems(), enabled: mayRead })
   const [filter, setFilter] = useState<Filter>('open')
   const [search, setSearch] = useState('')
   const [asking, setAsking] = useState<Asking | null>(null)
@@ -196,7 +198,10 @@ export function OpenItemsScreen() {
           ) : null
         }
       />
-      {items.isPending ? <p className="text-[13px] text-ink-muted">Wird geladen.</p> : null}
+      {!mayRead ? <Empty>Die offenen Posten sieht, wer Zahlungen sehen darf.</Empty> : null}
+      {mayRead && items.isPending ? (
+        <p className="text-[13px] text-ink-muted">Wird geladen.</p>
+      ) : null}
       {items.isError ? (
         <Empty>
           Die offenen Posten stehen auf dem Server und lassen sich ohne Verbindung nicht anzeigen.
@@ -1271,17 +1276,28 @@ export function ReversePaymentDialog({
     }
   }
 
+  // A final invoice that takes off what the payment paid keeps it: the
+  // server refuses, so the question says so before anybody confirms.
+  const kept = payment.spread.invoices.find(
+    (invoice) => invoice.takenOffBy !== undefined && invoice.takenOffBy !== null,
+  )
+
   return (
     <Confirm
       open
       title="Zahlung stornieren"
-      confirm="Stornieren"
-      tone="danger"
+      confirm={kept === undefined ? 'Stornieren' : 'Schließen'}
+      tone={kept === undefined ? 'danger' : 'primary'}
       busy={busy}
       onCancel={busy ? ignore : onClose}
-      onConfirm={() => void confirm()}
+      onConfirm={kept === undefined ? () => void confirm() : onClose}
     >
-      {problem ?? reversalSentence(payment)}
+      {problem ??
+        (kept === undefined
+          ? reversalSentence(payment)
+          : `Die Schlussrechnung ${kept.takenOffBy ?? ''} zieht ab, was diese Zahlung auf die ` +
+            `Rechnung ${kept.number ?? ''} gezahlt hat. Erst die Schlussrechnung stornieren, ` +
+            'dann die Zahlung.')}
     </Confirm>
   )
 }

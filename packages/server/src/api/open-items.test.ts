@@ -331,8 +331,8 @@ describe('a payment', () => {
 
     expect(card.payments[0]?.spread).toEqual({
       invoices: [
-        { number: first.number, amountCents: gross },
-        { number: second.number, amountCents: 50_000 },
+        { number: first.number, amountCents: gross, takenOffBy: null },
+        { number: second.number, amountCents: 50_000, takenOffBy: null },
       ],
       refundedCents: 0,
       creditCents: 300_000 - gross - 50_000,
@@ -417,9 +417,11 @@ describe('a payment', () => {
         ],
       }),
     ).toBe('Jede Rechnung steht in der Verteilung nur einmal.')
-    expect(await message({ amountCents: 1_000, receivedOn: addDays(today, 1), shares: [] })).toBe(
-      'Ein Eingang liegt nicht in der Zukunft.',
-    )
+    // Two days on from now, not from the start of the suite: a run across
+    // midnight still sends a day the server finds in the future.
+    expect(
+      await message({ amountCents: 1_000, receivedOn: addDays(todayInGermany(), 2), shares: [] }),
+    ).toBe('Ein Eingang liegt nicht in der Zukunft.')
     expect(await message({ amountCents: 1_000, customerId: newId<'customer'>(), shares: [] })).toBe(
       'Diesen Kunden gibt es nicht.',
     )
@@ -735,7 +737,11 @@ describe('a credit', () => {
       'Der Tag liegt nicht vor der Zahlung, aus der das Guthaben stammt.',
     )
     expect(
-      await message({ documentId: invoice.id, amountCents: 1_000, on: addDays(today, 1) }),
+      await message({
+        documentId: invoice.id,
+        amountCents: 1_000,
+        on: addDays(todayInGermany(), 2),
+      }),
     ).toBe('Der Tag liegt nicht in der Zukunft.')
   })
 
@@ -905,7 +911,7 @@ describe('a write of money sent again with its key', () => {
     )
   })
 
-  it('takes the key of a payment at a paid invoice for no invoice still open', async () => {
+  it('binds the key at the card to its invoice: the same key at another invoice is another payment', async () => {
     const paidUp = await issued(north)
     const stillOpen = await issued(north)
 
@@ -922,11 +928,15 @@ describe('a write of money sent again with its key', () => {
       .set('x-test-identity', north.office)
       .send(body)
       .expect(201)
-    await http()
+    const elsewhere = await http()
       .post(`/documents/${stillOpen.id}/payments`)
       .set('x-test-identity', north.office)
       .send(body)
-      .expect(422)
+      .expect(201)
+
+    expect((elsewhere.body as { payment: { id: string } }).payment.id).not.toBe(
+      (recorded.body as { payment: { id: string } }).payment.id,
+    )
 
     const again = await http()
       .post(`/documents/${paidUp.id}/payments`)
@@ -1070,6 +1080,59 @@ describe('reversing a payment', () => {
   })
 })
 
+describe('a refund sent again after its payment was reversed', () => {
+  it('answers with the refund the first request wrote', async () => {
+    const { payment } = await paid(north, { amountCents: 5_000, shares: [] })
+    const refund = { amountCents: 2_000, on: today, key: newId() }
+    const first = await http()
+      .post(`/payments/${payment.id}/refunds`)
+      .set('x-test-identity', north.office)
+      .send(refund)
+      .expect(201)
+
+    await http()
+      .post(`/payments/${payment.id}/reversal`)
+      .set('x-test-identity', north.office)
+      .send({ creditCents: 3_000 })
+      .expect(200)
+
+    const again = await http()
+      .post(`/payments/${payment.id}/refunds`)
+      .set('x-test-identity', north.office)
+      .send(refund)
+      .expect(201)
+
+    expect((again.body as { id: string }).id).toBe((first.body as { id: string }).id)
+  })
+})
+
+describe('a set-off sent again after its payment was reversed', () => {
+  it('answers with the set-off the first request wrote', async () => {
+    const invoice = await issued(north)
+    const { payment } = await paid(north, { amountCents: 5_000, shares: [] })
+    const setOff = { documentId: invoice.id, amountCents: 2_000, on: today, key: newId() }
+    const first = await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', north.office)
+      .send(setOff)
+      .expect(201)
+
+    await http()
+      .post(`/payments/${payment.id}/reversal`)
+      .set('x-test-identity', north.office)
+      .send({ creditCents: 3_000 })
+      .expect(200)
+
+    const again = await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', north.office)
+      .send(setOff)
+      .expect(201)
+
+    expect((again.body as { id: string }).id).toBe((first.body as { id: string }).id)
+  })
+})
+
 describe('reversing a payment while its credit is set off', () => {
   it('is refused once the set-off went to an invoice it had not locked', async () => {
     const first = await issued(north)
@@ -1123,9 +1186,13 @@ describe('the same payment sent again while the first still waits', () => {
       key,
     }
     // Something else holds the invoice, so that both requests wait for it.
-    const holding = hold(database, north.id, (tx) =>
-      tx.execute(sql`select 1 from documents where id = ${invoice.id} for update`),
-    )
+    let holder = 0
+    const holding = hold(database, north.id, async (tx) => {
+      await tx.execute(sql`select 1 from documents where id = ${invoice.id} for update`)
+      const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)
+
+      holder = rows[0]?.pid ?? 0
+    })
 
     await holding.open
 
@@ -1134,20 +1201,35 @@ describe('the same payment sent again while the first still waits', () => {
     await untilWaiting(admin, first)
 
     const second = Promise.resolve(pay(north, body))
+    // The sessions that wait for the hold: the first request for the invoice,
+    // the second for it or for the first. Both, or the test fails before it
+    // lets go; afterEach releases the hold then.
     const deadline = Date.now() + 2000
+    let waiting = 0
 
     while (Date.now() < deadline) {
       const { rows } = await admin.query<{ waiting: number }>(
-        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+        `with blocked as (
+           select pid, pg_blocking_pids(pid) as by
+             from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock')
+         select count(*)::int as waiting
+           from blocked w
+          where $1 = any(w.by)
+             or exists (select 1 from blocked f where f.pid = any(w.by) and $1 = any(f.by))`,
+        [holder],
       )
 
-      if ((rows[0]?.waiting ?? 0) >= 2) {
+      waiting = rows[0]?.waiting ?? 0
+
+      if (waiting >= 2) {
         break
       }
 
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
 
+    expect(waiting).toBe(2)
     holding.release()
     await holding.done
 
@@ -1523,6 +1605,16 @@ describe('a final invoice under accrual accounting', () => {
 
     expect(card.takenOffBy).toBe(named[0]?.number)
 
+    // The spread of the payment says which final invoice keeps it from its reversal.
+    const atProgress = (
+      await http()
+        .get(`/documents/${progress.id}/payments`)
+        .set('x-test-identity', north.office)
+        .expect(200)
+    ).body as { payments: { spread: { invoices: { takenOffBy: string | null }[] } }[] }
+
+    expect(atProgress.payments[0]?.spread.invoices[0]?.takenOffBy).toBe(named[0]?.number)
+
     const refused = await pay(north, {
       amountCents: 1_000,
       shares: [{ documentId: progress.id, amountCents: 1_000 }],
@@ -1688,6 +1780,8 @@ describe('a customer restricted on a request for deletion', () => {
 
     // As the office records the request and its answer restricts the customer.
     const office = await admin.connect()
+    // A connection whose transaction could not be ended leaves the pool.
+    let broken: Error | undefined
 
     try {
       await office.query('begin')
@@ -1698,14 +1792,25 @@ describe('a customer restricted on a request for deletion', () => {
         [quiet.id, quiet.customerId, today],
       )
       await office.query('commit')
+    } catch (error) {
+      await office.query('rollback').catch((failed: unknown) => {
+        broken = failed instanceof Error ? failed : new Error(String(failed))
+      })
+      throw error
     } finally {
-      office.release()
+      office.release(broken)
     }
 
     const items = await openItemsOf(quiet)
 
     expect(items.invoices.some((item) => item.documentId === invoice.id)).toBe(false)
     expect(items.credits.some((credit) => credit.paymentId === payment.id)).toBe(false)
+
+    const open = (
+      await http().get('/payments/open').set('x-test-identity', quiet.office).expect(200)
+    ).body as { documentId: string }[]
+
+    expect(open.some((item) => item.documentId === invoice.id)).toBe(false)
 
     // Nor does it get a new credit, which no list would show: not at the
     // card of an invoice, not on its own. What the invoice asks for is paid.

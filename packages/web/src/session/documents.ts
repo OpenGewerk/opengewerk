@@ -155,7 +155,12 @@ export interface InvoicePayment {
 
 /** Where a payment went: the invoices it pays and what is left as credit. */
 export interface Spread {
-  readonly invoices: readonly { readonly number: string | null; readonly amountCents: number }[]
+  readonly invoices: readonly {
+    readonly number: string | null
+    readonly amountCents: number
+    /** The issued final invoice that takes this one off, which keeps the payment from its reversal. */
+    readonly takenOffBy?: string | null
+  }[]
   readonly refundedCents: number
   readonly creditCents: number
 }
