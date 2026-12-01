@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import {
+  addDays,
   addMonths,
   berlinClock,
   type IsoDate,
@@ -362,9 +363,27 @@ describe('a request for deletion (#845)', () => {
       {
         source_label: `Löschanfrage vom ${today.slice(8, 10)}.${today.slice(5, 7)}.${today.slice(0, 4)}`,
         due_on: addMonths(today as IsoDate, 1),
-        customer_id: customer,
+        // On no customer: its task would reach the devices of whoever works
+        // for the customer (GHSA-pp52-55hm-2pv7).
+        customer_id: null,
       },
     ])
+  })
+
+  it('puts its task on no customer, so that it reaches no device of whoever works for them', async () => {
+    const { customer } = await vossberg()
+
+    // Came in 25 days ago: due within the week, so the task is made now.
+    await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
+    await runDeadlinesOf({ database }, north, new Date())
+
+    const { rows } = await admin.query<{ title: string; customer_id: string | null }>(
+      `select t.title, t.customer_id from tasks t join deadlines d on d.task_id = t.id
+        where d.kind = 'privacy.erasure_request'`,
+    )
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.customer_id).toBeNull()
   })
 
   it('moves only forwards, and is done only with the deletion of its customer', async () => {
