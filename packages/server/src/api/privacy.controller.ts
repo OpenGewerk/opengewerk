@@ -334,7 +334,7 @@ export class PrivacyController {
         throw new ConflictException(
           view?.answer === 'erase'
             ? 'Mit diesem Kunden läuft nichts mehr; er wird gelöscht, nicht gesperrt.'
-            : 'Solange ein Auftrag offen ist oder ein Wartungsvertrag läuft, wird der Kunde nicht gesperrt.',
+            : 'Solange ein Auftrag offen ist, ein Wartungsvertrag läuft oder der Kunde ein Guthaben hat, wird er nicht gesperrt.',
         )
       }
 

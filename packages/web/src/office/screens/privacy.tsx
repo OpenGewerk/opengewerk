@@ -471,7 +471,9 @@ function RequestsSection({ overview }: { readonly overview: PrivacyOverview }) {
   const waits = (view: ErasureRequestView) =>
     view.holds.some((hold) => hold.kind === 'open_job')
       ? 'Erst nach dem Auftrag'
-      : 'Erst nach dem Vertrag'
+      : view.holds.some((hold) => hold.kind === 'running_contract')
+        ? 'Erst nach dem Vertrag'
+        : 'Erst nach dem Guthaben'
   const actionOf = (view: ErasureRequestView) => {
     if (!overview.leads || view.request.status !== 'open') {
       return null

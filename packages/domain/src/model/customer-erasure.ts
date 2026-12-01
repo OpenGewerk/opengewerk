@@ -285,7 +285,8 @@ export function answerDueOf(receivedOn: IsoDate): IsoDate {
 /**
  * How a request can be answered today: erase once nothing holds the
  * customer, restrict while only a document or a warranty does, neither while
- * a job or a contract runs, which the office ends first.
+ * a job or a contract runs or a credit is still owed, which the office ends
+ * first.
  */
 export function erasureRequestAnswer(holds: readonly CustomerHold[]): 'erase' | 'restrict' | null {
   if (holds.some((hold) => hold.until === null)) {

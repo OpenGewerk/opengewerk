@@ -836,11 +836,10 @@ describe('a write of money sent again with its key', () => {
     // The answer got lost; the same form sends it again.
     const second = (await pay(north, body).expect(201)).body as typeof first
 
-    expect(first.payment.id).toBe(key)
-    expect(second.payment.id).toBe(key)
+    expect(second.payment.id).toBe(first.payment.id)
     expect(second.allocations.map((one) => one.id)).toEqual(first.allocations.map((one) => one.id))
     expect(
-      (await bookingsOfPayment(key)).filter(
+      (await bookingsOfPayment(first.payment.id)).filter(
         (entry) => entry.kind === 'regular' && entry.allocation_id === null,
       ),
     ).toHaveLength(1)
@@ -852,17 +851,17 @@ describe('a write of money sent again with its key', () => {
     )
   })
 
-  it('takes no key another business used, and shows it nothing of that payment', async () => {
+  it('takes a key another business used as one of its own, and says nothing of that payment', async () => {
     const key = newId<'payment'>()
+    const theirs = await paid(east, { amountCents: 1_000, shares: [], key })
+    const ours = (await pay(north, { amountCents: 1_000, shares: [], key }).expect(201)).body as {
+      payment: { id: string; customerId: string }
+    }
 
-    await paid(east, { amountCents: 1_000, shares: [], key })
-
-    const refused = await pay(north, { amountCents: 1_000, shares: [], key }).expect(422)
-
-    expect((refused.body as { message: string }).message).toBe(
-      'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
-    )
-    expect(JSON.stringify(refused.body)).not.toContain(east.customerId)
+    // Each business has its own payment under the key; whether the other has
+    // one is not to be told from the answer.
+    expect(ours.payment.id).not.toBe(theirs.payment.id)
+    expect(ours.payment.customerId).toBe(north.customerId)
   })
 
   it('refuses the key for the same amount spread another way', async () => {
@@ -901,8 +900,9 @@ describe('a write of money sent again with its key', () => {
       .send(body)
       .expect(201)
 
-    expect((second.body as { payment: { id: string } }).payment.id).toBe(body.key)
-    expect((first.body as { payment: { id: string } }).payment.id).toBe(body.key)
+    expect((second.body as { payment: { id: string } }).payment.id).toBe(
+      (first.body as { payment: { id: string } }).payment.id,
+    )
   })
 
   it('takes the key of a payment at a paid invoice for no invoice still open', async () => {
@@ -917,7 +917,7 @@ describe('a write of money sent again with its key', () => {
     const body = { amountCents: 1_000, receivedOn: today, key: newId() }
 
     // All of it credit: the invoice asks for nothing any more.
-    await http()
+    const recorded = await http()
       .post(`/documents/${paidUp.id}/payments`)
       .set('x-test-identity', north.office)
       .send(body)
@@ -934,7 +934,27 @@ describe('a write of money sent again with its key', () => {
       .send(body)
       .expect(201)
 
-    expect((again.body as { payment: { id: string } }).payment.id).toBe(body.key)
+    expect((again.body as { payment: { id: string } }).payment.id).toBe(
+      (recorded.body as { payment: { id: string } }).payment.id,
+    )
+  })
+
+  it('takes a payment at an invoice of a customer marked deleted, but no new credit for it', async () => {
+    const leaving = await business('Elektro Abschied GmbH', { chart: 'skr03' })
+    const invoice = await issued(leaving)
+
+    await admin.query('update customers set deleted_at = now() where id = $1', [leaving.customerId])
+
+    // What the invoice still asks for is paid all the same.
+    await http()
+      .post(`/documents/${invoice.id}/payments`)
+      .set('x-test-identity', leaving.office)
+      .send({ amountCents: 1_000, receivedOn: today })
+      .expect(201)
+
+    const refused = await pay(leaving, { amountCents: 1_000, shares: [] }).expect(422)
+
+    expect((refused.body as { message: string }).message).toBe('Diesen Kunden gibt es nicht.')
   })
 
   it('refuses a key that is none', async () => {
@@ -966,8 +986,7 @@ describe('a write of money sent again with its key', () => {
         .send(body)
         .expect(201)
 
-      expect((first.body as { id: string }).id).toBe(body.key)
-      expect((second.body as { id: string }).id).toBe(body.key)
+      expect((second.body as { id: string }).id).toBe((first.body as { id: string }).id)
     }
 
     const { rows } = await admin.query<{ n: number }>(
@@ -1117,9 +1136,11 @@ describe('the same payment sent again while the first still waits', () => {
     const answers = await Promise.all([first, second])
 
     expect(answers.map((answer) => answer.status)).toEqual([201, 201])
-    expect(
-      answers.map((answer) => (answer.body as { payment: { id: string } }).payment.id),
-    ).toEqual([key, key])
+    const [one, two] = answers.map(
+      (answer) => (answer.body as { payment: { id: string } }).payment.id,
+    )
+
+    expect(two).toBe(one)
   })
 })
 

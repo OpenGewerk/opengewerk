@@ -28,6 +28,8 @@ import {
   supplyDateOf,
   type TenantId,
 } from '@opengewerk/domain'
+import { createHash } from 'node:crypto'
+
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
@@ -53,7 +55,7 @@ export class PaymentRefused extends Error {}
  * once: the second request answers with what the first one wrote. Without a
  * key every request writes, as before.
  */
-function requestKey(value: unknown): string | null {
+function requestKey(value: unknown, tenantId: TenantId): string | null {
   if (value === undefined || value === null) {
     return null
   }
@@ -62,7 +64,17 @@ function requestKey(value: unknown): string | null {
     throw new PaymentRefused('Die Kennung des Formulars ist keine gültige Kennung.')
   }
 
-  return value.toLowerCase()
+  // The key of the row is drawn from the key of the form and the business:
+  // the same key sent by another business names another row, so that a key
+  // says nothing about whether a row of another business has it.
+  const bytes = createHash('sha256').update(`${tenantId}:${value.toLowerCase()}`).digest()
+
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x80
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80
+
+  const hex = bytes.subarray(0, 16).toString('hex')
+
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
 /**
@@ -562,7 +574,7 @@ export async function recordPayment(
   },
   today: IsoDate,
 ): Promise<RecordedPayment> {
-  const key = requestKey(input.key)
+  const key = requestKey(input.key, tenantId)
   const problem = paymentProblem(input, today)
 
   if (problem !== null) {
@@ -591,12 +603,19 @@ export async function recordPayment(
   // customer gone. A key share, so that an ordinary change to the customer
   // does not wait for it; deleting locks the row for update, which does.
   const [customer] = await tx
-    .select({ id: customers.id })
+    .select({ id: customers.id, deletedAt: customers.deletedAt })
     .from(customers)
-    .where(and(eq(customers.id, input.customerId as CustomerId), isNull(customers.deletedAt)))
+    .where(eq(customers.id, input.customerId as CustomerId))
     .for('key share')
 
-  if (!customer) {
+  // A customer marked deleted takes no new credit; what an issued invoice of
+  // it still asks for is paid all the same. One deleted on a request for
+  // deletion has no invoice left to pay: its documents went with it.
+  if (
+    !customer ||
+    (customer.deletedAt !== null &&
+      (!Array.isArray(input.shares) || (input.shares as unknown[]).length === 0))
+  ) {
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
   }
 
@@ -782,7 +801,7 @@ export async function recordPaymentOn(
   // Sent again after a lost answer: what the first request wrote, before the
   // part on the invoice is worked out from what is open now, which that
   // first request made less.
-  const key = requestKey(payment.key)
+  const key = requestKey(payment.key, tenantId)
   const openNow = key === null ? 0 : await openOf(tx, invoice)
   const replay =
     key === null
@@ -909,7 +928,7 @@ export async function setOffCredit(
   },
   today: IsoDate,
 ): Promise<PaymentAllocation> {
-  const key = requestKey(input.key)
+  const key = requestKey(input.key, tenantId)
   // The invoice before the payment, the order in which every other write
   // locks them; the other way round, issuing a final invoice at the same
   // moment would wait for it in a circle.
@@ -1004,7 +1023,7 @@ export async function refundCredit(
   input: { readonly amountCents: unknown; readonly on: unknown; readonly key?: unknown },
   today: IsoDate,
 ): Promise<PaymentAllocation> {
-  const key = requestKey(input.key)
+  const key = requestKey(input.key, tenantId)
   const { payment, creditCents } = await lockedPayment(tx, paymentId)
   // Sent again after a lost answer: what the first request wrote.
   const replay =
