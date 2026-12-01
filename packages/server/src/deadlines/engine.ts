@@ -287,6 +287,14 @@ function bound(
            and asked.kind = 'privacy.erasure_request'
            and ${tasks.customerId} is not null
       `)
+      // So does such a deadline, also one that dropped with the answer
+      // before a pass of this version took its values over.
+      await tx.execute(sql`
+        update ${deadlines}
+           set customer_id = null
+         where ${deadlines.kind} = 'privacy.erasure_request'
+           and ${deadlines.customerId} is not null
+      `)
     },
     sentences,
     ...(job.now ? { now: job.now } : {}),

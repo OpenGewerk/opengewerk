@@ -473,6 +473,35 @@ describe('a request for deletion (#845)', () => {
     expect(rows).toEqual([{ customer_id: null, moves: 1 }])
   })
 
+  it('takes the customer off a deadline of the update window that dropped with the answer', async () => {
+    const { customer } = await vossberg()
+    const view = (
+      await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
+    ).body as RequestView
+
+    await runDeadlinesOf({ database }, north, new Date())
+    // Made on the customer by the version before, and answered before a pass
+    // of this version took its values over: it drops with the customer on it.
+    await admin.query(
+      `update deadlines set customer_id = $2
+        where kind = 'privacy.erasure_request' and source_id = $1`,
+      [view.request.id, customer],
+    )
+    await admin.query(
+      "update erasure_requests set status = 'restricted', restricted_at = now() where id = $1",
+      [view.request.id],
+    )
+    await runDeadlinesOf({ database }, north, new Date())
+
+    const { rows } = await admin.query<{ status: string; customer_id: string | null }>(
+      `select status, customer_id from deadlines
+        where kind = 'privacy.erasure_request' and source_id = $1`,
+      [view.request.id],
+    )
+
+    expect(rows).toEqual([{ status: 'dropped', customer_id: null }])
+  })
+
   it('leaves a task opened again open while its request runs', async () => {
     const { customer } = await vossberg()
     const view = (
