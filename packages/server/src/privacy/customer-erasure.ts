@@ -305,6 +305,8 @@ export async function emptyCustomer(
   const requestsOf = sql`(select id from early_start_requests where job_id in ${jobsOf})`
   const deadlinesOf = sql`(select id from deadlines
     where customer_id = ${k} or job_id in ${jobsOf} or document_id in ${documentsOf})`
+  const tasksOf = sql`(select id from tasks
+    where customer_id = ${k} or job_id in ${jobsOf} or site_id in ${sitesOf})`
   const touched: Touched[] = []
   const take = async (table: string, query: ReturnType<typeof sql>) => {
     touched.push({ table, ids: await ids(tx, query) })
@@ -321,6 +323,9 @@ export async function emptyCustomer(
      where document_id in ${documentsOf} or job_id in ${jobsOf} or appointment_id in ${appointmentsOf}
         or early_start_request_id in ${requestsOf} or deadline_id in ${deadlinesOf}
         or customer_id = ${k}
+        -- The mail of a task due names the customer, its site or its job, and
+        -- hangs on the task alone (GHSA-vjv2-xvpr-pp34).
+        or task_id in ${tasksOf}
         -- A reminder written before its customer was kept with it names the
         -- customer in its cause and nothing else (opengewerk#896).
         or (kind = 'customer_reminder' and cause like 'customer_reminder:%:' || ${k} || ':%')
@@ -435,7 +440,7 @@ export async function emptyCustomer(
   await take(
     'tasks',
     sql`update tasks set title = 'Gelöscht', notes = null, deleted_at = coalesce(deleted_at, now())
-     where customer_id = ${k} or job_id in ${jobsOf} or site_id in ${sitesOf} returning id`,
+     where id in ${tasksOf} returning id`,
   )
   await take(
     'deadlines',

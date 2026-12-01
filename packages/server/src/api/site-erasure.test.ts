@@ -608,6 +608,24 @@ describe('deleting a site (#848)', () => {
     await deleteCustomer(customer)
     await pass()
 
+    // The site outlives its customer: a task there and the inspection of its
+    // cabinet still write mails that name it (GHSA-vjv2-xvpr-pp34).
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into tasks (tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${north}', 'Zähler bei ${family}', '${today}', 'bruno', '${site}');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)
+         select '${north}', 'task_due', 'task_due:' || id || ':${today}', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Fällig: Zähler bei ${family}', 'Objekt: Haus ${family}', id
+           from tasks where title = 'Zähler bei ${family}';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, deadline_id)
+         select '${north}', 'deadline_due', 'deadline_due:' || id, 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Fällig: Prüfung ${family}', 'Objekt: Haus ${family}', id
+           from deadlines where site_id = '${site}' and kind = 'installation.inspection';
+       commit;`,
+    )
+
     const answer = await eraseSites([site]).expect(201)
 
     expect(answer.body).toEqual([
@@ -621,6 +639,20 @@ describe('deleting a site (#848)', () => {
     ])
     expect((answer.body as { redactions: number }[])[0]?.redactions).toBeGreaterThan(30)
     expect(await tracesOf(family)).toEqual([])
+    // Both mails stay, empty, and go nowhere.
+    expect(
+      (
+        await admin.query(
+          `select kind, status, last_error from mail_outbox
+            where task_id in (select id from tasks where site_id = $1)
+               or deadline_id in (select id from deadlines where site_id = $1) order by kind`,
+          [site],
+        )
+      ).rows,
+    ).toEqual([
+      { kind: 'task_due', status: 'failed', last_error: 'Objekt gelöscht' },
+      { kind: 'deadline_due', status: 'failed', last_error: 'Objekt gelöscht' },
+    ])
 
     // What travels is a row emptied and marked as deleted, from the site down.
     for (const table of [

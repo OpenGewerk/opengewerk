@@ -176,6 +176,11 @@ async function vossberg(): Promise<Fixture> {
                'ingrid@${family.toLowerCase()}.example', 'Ingrid ${family}', 'Ihre Prüfung', 'Hallo Frau ${family}', '${customer}'),
               ('${north}', 'customer_reminder', 'customer_reminder:e_check:${customer}:before:2018-01-01', 'Elektro Nord',
                'ingrid@${family.toLowerCase()}.example', 'Ingrid ${family}', 'Ihre Prüfung', 'Hallo Frau ${family}', null);
+     -- The mail of a task due hangs on the task alone (GHSA-vjv2-xvpr-pp34).
+     insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)
+       select '${north}', 'task_due', 'task_due:' || id || ':2019-04-02', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+              'Fällig: ${family} anrufen', 'Kunde: Ingrid ${family}', id
+         from tasks where title = '${family} anrufen';
      commit;`,
   )
   // Closed in 2019; the trigger that stamps the day a job closes knows only today.
@@ -1043,7 +1048,7 @@ describe('deleting a customer (#845)', () => {
     expect(
       (await admin.query('select recipient_address, subject, status from mail_outbox')).rows,
     ).toEqual(
-      Array.from({ length: 3 }, () => ({ recipient_address: '', subject: '', status: 'failed' })),
+      Array.from({ length: 4 }, () => ({ recipient_address: '', subject: '', status: 'failed' })),
     )
 
     // The request is done, and the chain of the log checks out.
