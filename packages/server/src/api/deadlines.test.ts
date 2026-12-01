@@ -552,6 +552,16 @@ describe('the settings of each kind', () => {
           actions: ['erasure'],
         }),
       ),
+      // An invoice past its due day with something open (#327), for the lead of the business.
+      expect.objectContaining({
+        key: 'invoice.overdue',
+        title: 'Rechnung überfällig',
+        source: 'receivable',
+        intervalDays: null,
+        leadDays: 0,
+        responsible: 'lead',
+        actions: ['task'],
+      }),
       // The recurring inspection of the package Elektro (#301), for whoever signed the last protocol.
       expect.objectContaining({
         key: 'elektro.recurring_inspection',

@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { type HeldOpen, heldOpen, untilWaiting } from '../database/test-locks.js'
+import { runDeadlinesOf } from '../deadlines/engine.js'
 import { openReceivables } from '../deadlines/sources.js'
 import { bookPendingPayments, receivedOf } from '../payments/payments.js'
 import { bookPendingPaymentsEverywhere } from '../payments/pending.js'
@@ -1467,6 +1468,34 @@ describe('a final invoice cancelled after it took a late payment', () => {
     expect(Number(rows[0]?.balance)).toBe(0)
   })
 
+  it('moves the tax of a payment from before not yet booked only once, with the start run', async () => {
+    const river = await business('Elektro Rhein-Neckar GmbH', { chart: 'skr03' })
+    const progress = await issued(river, 'progress_invoice')
+    const legacy = newId<'payment'>()
+
+    // As migration 0167 leaves one the start run has not booked yet.
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 50000, '2026-10-05', 'pending')`,
+      [legacy, river.id, river.customerId],
+    )
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ($1, $2, 'invoice', $3, 50000, '2026-10-05')`,
+      [river.id, legacy, progress.id],
+    )
+    // A later payment on the same invoice works out the part of the one from before.
+    await paid(river, {
+      amountCents: 10_000,
+      receivedOn: '2026-10-06',
+      shares: [{ documentId: progress.id, amountCents: 10_000 }],
+    })
+    await finalAfter(river, progress, 60_000)
+    await database.forTenant({ tenantId: river.id }, (tx) => bookPendingPayments(tx, river.id))
+
+    expect(await balanceOf(river, '1766')).toBe(0)
+  })
+
   it('gives that tax back with the payment once it is reversed, to the cent', async () => {
     const middle = await business('Elektro Mitte GmbH', { chart: 'skr03' })
     const progress = await issued(middle, 'progress_invoice')
@@ -1550,5 +1579,28 @@ describe('the deadline of an open invoice', () => {
     })
 
     expect((await sources()).some((one) => one.sourceId === invoice.id)).toBe(false)
+  })
+
+  it('is in the list of deadlines only for whoever may read payments', async () => {
+    const watch = await business('Elektro Wacht GmbH', { chart: 'skr03' })
+
+    await issued(watch)
+    await runDeadlinesOf({ database }, watch.id, new Date())
+
+    const kinds = async (who: string) =>
+      (
+        (await http().get('/deadlines?status=all').set('x-test-identity', who).expect(200))
+          .body as { rows: { kind: string }[] }
+      ).rows.map((row) => row.kind)
+    // Somebody who reads deadlines and documents, but not payments.
+    const reader = JSON.stringify({
+      userId: 'gerd',
+      tenantId: watch.id,
+      roles: ['office'],
+      rights: ['deadline.read', 'document.read'],
+    })
+
+    expect(await kinds(watch.owner)).toContain('invoice.overdue')
+    expect(await kinds(reader)).not.toContain('invoice.overdue')
   })
 })

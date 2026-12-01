@@ -144,6 +144,8 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
     ...(isAllowed(identity as Pick<Identity, 'rights'>, 'privacy.access')
       ? []
       : ['privacy.access_request']),
+    // Whether an invoice is paid is for whoever may read payments (#327).
+    ...(isAllowed(identity as Pick<Identity, 'rights'>, 'payment.read') ? [] : ['invoice.overdue']),
   ],
   afterResponsible: handTaskOn,
   afterDone: async (tx, row) => {

@@ -229,6 +229,7 @@ async function paidAfterTheWork(
       amountCents: paymentAllocations.amountCents,
       allocatedOn: paymentAllocations.allocatedOn,
       split: paymentAllocations.split,
+      journal: payments.journal,
     })
     .from(paymentAllocations)
     .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
@@ -241,9 +242,13 @@ async function paidAfterTheWork(
       ),
     )
     .orderBy(asc(paymentAllocations.allocatedOn), asc(paymentAllocations.createdAt))
-  // A payment from before #327 whose part is not worked out yet leaves its
-  // progress invoice as it is: what came in by the day is not known to the cent.
-  const unknown = new Set(rows.filter((row) => row.split === null).map((row) => row.number))
+  // A payment from before #327 not booked yet leaves its progress invoice as
+  // it is: what came in by the day is not known to the cent while its part is
+  // not worked out, and the run at the start books its tax once it is, so it
+  // is not moved here as well.
+  const unknown = new Set(
+    rows.filter((row) => row.split === null || row.journal === 'pending').map((row) => row.number),
+  )
   const candidates = rows.filter(
     (row) => (row.allocatedOn as IsoDate) > workDay && !unknown.has(row.number),
   )
