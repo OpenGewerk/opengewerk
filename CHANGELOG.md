@@ -56,7 +56,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   offenen Betrags und bietet weder Erfassen noch Stornieren an (#327). Den Rest fordert die Schlussrechnung.
 - Die Zahlungen, die seit der Wahl des Kontenrahmens an Rechnungen erfasst wurden, bucht der Server beim ersten
   Start nach dem Update einmal nach (#327). Zahlungen aus der Zeit davor bleiben außerhalb des Journals, wie die
-  Belege aus dieser Zeit.
+  Belege aus dieser Zeit. Eine Zahlung, die an einer Abschlagsrechnung erst erfasst wurde, nachdem eine festgeschriebene
+  Schlussrechnung diese schon abgezogen hatte, gehört mit dem Update der Schlussrechnung. Warum: Die Schlussrechnung
+  fordert diesen Rest selbst; an der Abschlagsrechnung hätte die Zahlung Steuer oder Erlös ein zweites Mal gebucht.
 - Einschränkung: Eine Rechnung, auf die etwas gezahlt ist, wird weiter erst storniert, wenn ihre Zahlungen storniert
   sind. Was das Storno einer bezahlten Rechnung bis zur Rückzahlung an der Umsatzsteuer ändert (§ 17 UStG), kommt mit
   der Rechnungskorrektur (#330).
