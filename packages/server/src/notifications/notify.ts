@@ -419,6 +419,47 @@ export async function dueDeadlines(
  * otherwise null. Asked by every channel, so that mail and push agree on
  * whom a task is told to and when not at all.
  */
+/** Rolls back a message whose task or deadline changed while it was written. */
+class Overtaken extends Error {}
+
+/**
+ * Writes a message about a task or a deadline, read a moment before in a
+ * transaction of its own, unless what it names changed since.
+ *
+ * Writing it is logged, and a logged write waits for every other writing
+ * transaction of the business to end (the counter of the business, held until
+ * commit). A deletion of the customer or the site under way empties the task
+ * or the deadline and the outbox in such a transaction; the message read the
+ * task before it. So what it names is read again once it is written, and if a
+ * deletion or anything else changed it, the message is rolled back and written
+ * afresh with the next pass (GHSA-vjv2-xvpr-pp34). A deletion that begins
+ * after it waits for it instead, and empties it with the rest.
+ */
+async function writeUnlessOvertaken(
+  database: Database,
+  actor: { readonly tenantId: TenantId; readonly reason: string },
+  write: (tx: TenantTransaction) => Promise<readonly { readonly id: string }[]>,
+  unchanged: (tx: TenantTransaction) => Promise<boolean>,
+): Promise<readonly string[]> {
+  try {
+    return await database.forTenant(actor, async (tx) => {
+      const written = await write(tx)
+
+      if (!(await unchanged(tx))) {
+        throw new Overtaken()
+      }
+
+      return written.map((row) => row.id)
+    })
+  } catch (error) {
+    if (error instanceof Overtaken) {
+      return []
+    }
+
+    throw error
+  }
+}
+
 export async function taskStillDue(
   tx: TenantTransaction,
   tenantId: TenantId,
@@ -506,26 +547,39 @@ export async function taskDue(
     signature: found.signature,
   })
 
-  const written = await database.forTenant(actor, (tx) =>
-    tx
-      .insert(mailOutbox)
-      .values({
-        tenantId,
-        kind: 'task_due',
-        cause: causeOf(notification),
-        taskId: found.task.id,
-        senderName: found.issuer.name,
-        replyTo: found.issuer.email,
-        recipientAddress: account.email,
-        recipientName: account.name,
-        subject: text.subject,
-        body: text.body,
-      })
-      .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
-      .returning({ id: mailOutbox.id }),
-  )
+  return writeUnlessOvertaken(
+    database,
+    actor,
+    (tx) =>
+      tx
+        .insert(mailOutbox)
+        .values({
+          tenantId,
+          kind: 'task_due',
+          cause: causeOf(notification),
+          taskId: found.task.id,
+          senderName: found.issuer.name,
+          replyTo: found.issuer.email,
+          recipientAddress: account.email,
+          recipientName: account.name,
+          subject: text.subject,
+          body: text.body,
+        })
+        .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
+        .returning({ id: mailOutbox.id }),
+    async (tx) => {
+      const again = await taskStillDue(tx, tenantId, notification)
 
-  return written.map((row) => row.id)
+      return (
+        again !== null &&
+        again.title === found.task.title &&
+        again.notes === found.task.notes &&
+        again.customer === found.task.customer &&
+        again.site === found.task.site &&
+        again.job === found.task.job
+      )
+    },
+  )
 }
 
 /**
@@ -977,24 +1031,34 @@ export async function deadlineDue(
     signature: found.signature,
   })
 
-  const written = await database.forTenant(actor, (tx) =>
-    tx
-      .insert(mailOutbox)
-      .values({
-        tenantId,
-        kind: 'deadline_due',
-        cause: causeOf(notification),
-        deadlineId: found.deadline.id,
-        senderName: found.issuer.name,
-        replyTo: found.issuer.email,
-        recipientAddress: account.email,
-        recipientName: account.name,
-        subject: text.subject,
-        body: text.body,
-      })
-      .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
-      .returning({ id: mailOutbox.id }),
-  )
+  return writeUnlessOvertaken(
+    database,
+    actor,
+    (tx) =>
+      tx
+        .insert(mailOutbox)
+        .values({
+          tenantId,
+          kind: 'deadline_due',
+          cause: causeOf(notification),
+          deadlineId: found.deadline.id,
+          senderName: found.issuer.name,
+          replyTo: found.issuer.email,
+          recipientAddress: account.email,
+          recipientName: account.name,
+          subject: text.subject,
+          body: text.body,
+        })
+        .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
+        .returning({ id: mailOutbox.id }),
+    async (tx) => {
+      const again = await deadlineStillDue(tx, tenantId, notification, registry)
 
-  return written.map((row) => row.id)
+      return (
+        again !== null &&
+        again.deadline.sourceLabel === found.deadline.sourceLabel &&
+        again.customer === found.customer
+      )
+    },
+  )
 }

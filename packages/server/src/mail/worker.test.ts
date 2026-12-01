@@ -1,4 +1,4 @@
-import type { TaskId, TenantId } from '@opengewerk/domain'
+import type { IsoDate, TaskId, TenantId } from '@opengewerk/domain'
 import {
   Database,
   MailDeliveryError,
@@ -14,6 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { aMailServer, fakeSmtpServer, testKey } from '@opengewerk/platform-server/testing'
 
 import { mailOutbox, tasks } from '../database/schema/index.js'
+import { taskDue } from '../notifications/notify.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { maximumAttempts } from './outbox.js'
 import { saveMailServer } from './server-settings.js'
@@ -128,6 +129,10 @@ async function aTask(
   return id
 }
 
+function pause(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds))
+}
+
 async function messages(tenantId: TenantId = north) {
   return database.forTenant({ tenantId }, (tx) => tx.select().from(mailOutbox))
 }
@@ -214,6 +219,46 @@ describe('a task due today', () => {
     expect(row?.status).toBe('sent')
     expect(row?.sentAt?.toISOString()).toBe(morning.toISOString())
     expect(row?.cause).toMatch(/^task_due:.+:2037-09-24$/)
+  })
+
+  it('is written for no task a deletion empties while it is written (GHSA-vjv2-xvpr-pp34)', async () => {
+    const id = await aTask('britta')
+    const deleting = await admin.connect()
+
+    try {
+      // A deletion under way: it empties the task and holds the counter of
+      // the business until it ends.
+      await deleting.query('begin')
+      await deleting.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'britta', true),
+                set_config('app.reason', 'Gelöscht', true)`,
+        [north],
+      )
+      await deleting.query(
+        `update tasks set title = 'Gelöscht', deleted_at = now() where id = $1`,
+        [id],
+      )
+
+      const writing = taskDue(
+        database,
+        north,
+        { kind: 'task_due', taskId: id, dueOn: today as IsoDate },
+        { origin: 'https://opengewerk.example.de' },
+      )
+
+      // It read the task before the deletion, and waits to write.
+      expect(
+        await Promise.race([writing.then(() => 'written'), pause(500).then(() => 'waiting')]),
+      ).toBe('waiting')
+
+      await deleting.query('commit')
+
+      expect(await writing).toEqual([])
+    } finally {
+      deleting.release()
+    }
+
+    expect(await messages()).toHaveLength(0)
   })
 
   it('is written once, however often the job comes by', async () => {
