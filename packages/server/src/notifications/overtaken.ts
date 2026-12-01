@@ -7,9 +7,8 @@
  * for the write locks of the business it holds from its first logged change.
  * What is read after the write sees what that deletion did, and if it took
  * away what the mail names, the mail goes with the transaction. A deletion
- * that begins after the mail is written waits for it instead; an erasure
- * under the deletion concept empties it with the rest, and after a plain
- * deletion the outbox gives it up when it would go.
+ * that begins after the mail is written waits for it instead, and an erasure
+ * under the deletion concept empties it with the rest.
  *
  * Read again rather than lock first: a transaction that locks a row for update
  * before its first logged change, the deletion of a customer among them, would
