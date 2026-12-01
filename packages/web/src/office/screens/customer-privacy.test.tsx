@@ -14,6 +14,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useMay } from '../../app/queries.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import { SyncClient } from '../../sync/client.js'
 import { CustomerPrivacyPanel } from './customer-privacy.js'
@@ -50,6 +51,11 @@ const view = {
   dueOn: '2026-11-01',
 }
 
+/** Shows once the rights of the person are read, which the panel waits for as well. */
+function RightsRead() {
+  return useMay('customer.read') ? <p>Rechte gelesen</p> : null
+}
+
 async function mount() {
   const client = await SyncClient.start({
     store: await openLocalStore(`customer-privacy${String((counter += 1))}`),
@@ -68,7 +74,12 @@ async function mount() {
       createRoute({
         getParentRoute: () => root,
         path: '/',
-        component: () => <CustomerPrivacyPanel customerId="c-1" customerName="Ute Petersen" />,
+        component: () => (
+          <>
+            <RightsRead />
+            <CustomerPrivacyPanel customerId="c-1" customerName="Ute Petersen" />
+          </>
+        ),
       }),
     ]),
     history: createMemoryHistory({ initialEntries: ['/'] }),
@@ -206,10 +217,8 @@ describe('the card "Datenschutz" (#845)', () => {
 
     await mount()
 
-    // Signed in and drawn: the rest of the file would stand by now.
-    await waitFor(() => {
-      expect(asked).toContain('/auth/tenants')
-    })
+    // The rights are read and drawn: the panel would stand by now.
+    expect(await screen.findByText('Rechte gelesen')).toBeTruthy()
     expect(screen.queryByText('Datenschutz')).toBeNull()
     expect(screen.queryByText('Keine Löschanfrage.')).toBeNull()
     expect(asked.some((path) => path.startsWith('/privacy/requests'))).toBe(false)
