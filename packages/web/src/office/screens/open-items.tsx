@@ -154,7 +154,8 @@ export function OpenItemsScreen() {
     setAsking(null)
   }
 
-  const data = items.data
+  // What the cache still holds from before the right went shows no more.
+  const data = mayRead ? items.data : undefined
   const needle = search.trim().toLowerCase()
   const matches = (number: string | null, customerName: string) =>
     needle === '' ||
@@ -202,7 +203,7 @@ export function OpenItemsScreen() {
       {mayRead && items.isPending ? (
         <p className="text-[13px] text-ink-muted">Wird geladen.</p>
       ) : null}
-      {items.isError ? (
+      {mayRead && items.isError ? (
         <Empty>
           Die offenen Posten stehen auf dem Server und lassen sich ohne Verbindung nicht anzeigen.
         </Empty>
@@ -623,9 +624,11 @@ export function PaymentDialog({
   )
   const amountCents = parseEuros(amount)
   // Until the open invoices of the customer are read, nothing is spread: an
-  // empty list would make the whole payment a credit.
+  // empty list would make the whole payment a credit. Nor while they load
+  // again after a refusal: a request left unclear then would keep a spread
+  // the list that comes in afterwards no longer shows.
   const unread =
-    customerId === '' || open.isSuccess
+    customerId === '' || (open.isSuccess && !open.isFetching)
       ? null
       : open.isError
         ? 'Die offenen Rechnungen dieses Kunden ließen sich nicht laden. Bitte den Dialog schließen und noch einmal öffnen.'
@@ -955,6 +958,7 @@ export function SetOffDialog({
       (open.isError
         ? 'Die offenen Rechnungen dieses Kunden ließen sich nicht laden. Bitte den Dialog schließen und noch einmal öffnen.'
         : null) ??
+      (open.isFetching ? 'Die offenen Rechnungen dieses Kunden werden geladen.' : null) ??
       (invoice === undefined ? 'Bei diesem Kunden ist keine Rechnung offen.' : null) ??
       creditDayProblem(on, credit.receivedOn, today() as IsoDate) ??
       sharesProblem(credit.creditCents, [{ documentId, amountCents }]) ??
@@ -1084,7 +1088,10 @@ export function SetOffDialog({
               type="submit"
               tone="primary"
               icon={Check}
-              disabled={busy || (unclear === null && (invoice === undefined || open.isError))}
+              disabled={
+                busy ||
+                (unclear === null && (invoice === undefined || open.isError || open.isFetching))
+              }
             >
               {unclear === null ? 'Verrechnen' : 'Noch einmal senden'}
             </Button>

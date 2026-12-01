@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InRouter } from '../../app/in-router.js'
 import type { OpenItems } from '../../session/open-items.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
-import { OpenItemsScreen } from './open-items.js'
+import { OpenItemsCard, OpenItemsScreen } from './open-items.js'
 
 /**
  * The open items (#327) on their screen: the open invoices with their state
@@ -33,6 +33,8 @@ interface Call {
 
 let calls: Call[]
 let answers: Map<string, { status: number; body: unknown }>
+// Answers held back until a test lets them go.
+let held: Map<string, Promise<void>>
 
 function serverSays(method: string, path: string, body: unknown, status = 200): void {
   answers.set(`${method} ${path}`, { status, body })
@@ -50,13 +52,17 @@ function signedInAs(rights?: readonly string[]) {
 
 let client: QueryClient
 
-function mount() {
+function mount(cached?: OpenItems, what: 'screen' | 'card' = 'screen') {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  if (cached !== undefined) {
+    client.setQueryData(['open-items'], cached)
+  }
 
   render(
     <QueryClientProvider client={client}>
       <InRouter>
-        <OpenItemsScreen />
+        {what === 'screen' ? <OpenItemsScreen /> : <OpenItemsCard customerId="c-2" />}
       </InRouter>
     </QueryClientProvider>,
   )
@@ -114,6 +120,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: fixed })
   calls = []
   answers = new Map()
+  held = new Map()
   serverSays('GET', '/payments/open-items', items)
   serverSays('GET', '/payments/open-items?customerId=c-1', {
     invoices: [later, final],
@@ -141,11 +148,12 @@ beforeEach(() => {
         ? { status: 200, body: {} }
         : { status: 404, body: { message: 'Nicht eingerichtet' } })
 
-    return Promise.resolve(
-      new Response(JSON.stringify(answer.body), {
-        status: answer.status,
-        headers: { 'content-type': 'application/json' },
-      }),
+    return (held.get(`${method} ${path}`) ?? Promise.resolve()).then(
+      () =>
+        new Response(JSON.stringify(answer.body), {
+          status: answer.status,
+          headers: { 'content-type': 'application/json' },
+        }),
     )
   })
 })
@@ -282,6 +290,55 @@ describe('the open items', () => {
     ).toBe(true)
     expect(within(dialog).queryByText(/Die Zahlung wird ganz sein Guthaben/)).toBeNull()
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('send nothing while the invoices of the customer load again after a refusal', async () => {
+    signedInAs()
+    serverSays('POST', '/payments', { message: 'Die Rechnung ist nicht mehr offen.' }, 422)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '7000')
+    await within(dialog).findByLabelText('Betrag für RE-2026-0240')
+
+    // The list the refusal loads again stays out until the test lets it in.
+    let letIn = (): void => undefined
+
+    held.set(
+      'GET /payments/open-items?customerId=c-1',
+      new Promise<void>((resolve) => {
+        letIn = resolve
+      }),
+    )
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(await within(dialog).findByText('Die Rechnung ist nicht mehr offen.')).toBeDefined()
+    expect(
+      await within(dialog).findByText('Die offenen Rechnungen dieses Kunden werden geladen.'),
+    ).toBeDefined()
+
+    // Pressed again while the list loads, it sends nothing.
+    const book = within(dialog).getByRole('button', { name: 'Zahlung buchen' })
+
+    expect(
+      book.getAttribute('aria-disabled') === 'true' || (book as HTMLButtonElement).disabled,
+    ).toBe(true)
+    await person.click(book)
+
+    letIn()
+
+    await waitFor(() => {
+      expect(
+        within(dialog).queryByText('Die offenen Rechnungen dieses Kunden werden geladen.'),
+      ).toBeNull()
+    })
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
   })
 
   it('send a payment again exactly as it was after its answer got lost', async () => {
@@ -477,6 +534,49 @@ describe('the open items', () => {
       await within(setOff).findByText(/für die der Betrag eingetragen war, ist nicht mehr offen/),
     ).toBeDefined()
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('set nothing off while the invoices of the customer load again', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Guthaben von Hausverwaltung Süd GmbH verrechnen',
+      }),
+    )
+
+    const setOff = await screen.findByRole('dialog', { name: 'Guthaben verrechnen' })
+
+    await within(setOff).findByText(/Danach sind von RE-2026-0231/)
+
+    // The list loads again and stays out until the test lets it in.
+    let letIn = (): void => undefined
+
+    held.set(
+      'GET /payments/open-items?customerId=c-2',
+      new Promise<void>((resolve) => {
+        letIn = resolve
+      }),
+    )
+    void client.invalidateQueries()
+
+    const button = within(setOff).getByRole('button', { name: 'Verrechnen' })
+
+    await waitFor(() => {
+      expect((button as HTMLButtonElement).disabled).toBe(true)
+    })
+    await person.click(button)
+
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+
+    letIn()
+
+    await waitFor(() => {
+      expect((button as HTMLButtonElement).disabled).toBe(false)
+    })
   })
 
   it('set nothing off while the invoices could not be loaded again', async () => {
@@ -707,6 +807,26 @@ describe('the open items', () => {
       await screen.findByText('Die offenen Posten sieht, wer Zahlungen sehen darf.'),
     ).toBeDefined()
     expect(calls.some((call) => call.path.startsWith('/payments/'))).toBe(false)
+  })
+
+  it('show nothing the cache still holds to whoever may no longer see payments', async () => {
+    signedInAs(['document.read'])
+    mount(items)
+
+    expect(
+      await screen.findByText('Die offenen Posten sieht, wer Zahlungen sehen darf.'),
+    ).toBeDefined()
+    expect(screen.queryByText('RE-2026-0240')).toBeNull()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('offer at the customer the credit to set off and pay back, and its reversal in the list', async () => {
+    signedInAs()
+    mount(undefined, 'card')
+
+    expect(await screen.findByRole('button', { name: /verrechnen/i })).toBeDefined()
+    expect(screen.getByRole('button', { name: /zurückzahlen/i })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /stornieren/i })).toBeNull()
   })
 
   it('offer nothing to press to whoever may only read payments', async () => {

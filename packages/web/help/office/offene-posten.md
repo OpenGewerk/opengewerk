@@ -13,5 +13,6 @@ Hier steht, was Kunden dem Betrieb noch schulden: jede festgeschriebene Rechnung
 - Eine Abschlagsrechnung, die eine festgeschriebene Schlussrechnung abzieht, steht hier nicht mehr. Ihren Rest fordert die Schlussrechnung, und dorthin geht auch eine Zahlung, die danach kommt.
 - Eine Rechnung, auf der noch etwas offen ist, wird am Tag nach ihrem Zahlungsziel überfällig. Dann entsteht eine Aufgabe, der Zahlung nachzugehen; wie, steht unter [Einstellungen, Fristen](/einstellungen/fristen).
 - Hat der Betrieb seinen Kontenrahmen gewählt, wird jede Zahlung gebucht: der Betrag auf die Bank und gegen die Forderungen, ein Guthaben bleibt auf den Forderungen stehen. Bei Ist-Versteuerung und bei Abschlagsrechnungen wird mit der Zahlung die Umsatzsteuer fällig. Ein Storno bucht alles zurück, die Buchungen bleiben im Journal stehen.
+- In der Kundenakte stehen dieselben Posten für den einen Kunden, mit „Verrechnen“, „Zurückzahlen“ und „Zahlung erfassen“. Stornieren lässt sich eine Zahlung hier oder an der Rechnung.
 - Zahlungen gehen bisher nur über die Bank. Barzahlungen kommen mit dem Kassenbuch.
 - Eine Rechnung, auf die etwas gezahlt ist, lässt sich erst stornieren, wenn ihre Zahlungen storniert sind. Danach die Zahlung an der Rechnung erfassen, die sie ersetzt.

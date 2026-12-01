@@ -12,8 +12,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Offene Posten im Büro unter „Buchhaltung“ (#327): jede festgeschriebene Rechnung, bis sie bezahlt oder storniert ist,
   mit Fälligkeit, überfälligen Tagen und dem, was offen ist, dazu die Guthaben von Kunden. Eine Zahlung verteilt sich
   auf die offenen Rechnungen ihres Kunden, die am längsten fällige zuerst, und was darüber hinausgeht, wird Guthaben,
-  das sich mit einer späteren Rechnung verrechnen oder zurückzahlen lässt. Die Kundenakte zeigt dasselbe für den
-  Kunden. Damit weiß OpenGewerk, was bezahlt ist, und Mahnwesen, Skonto und EÜR bauen darauf auf. Ein Kunde, der nach
+  das sich mit einer späteren Rechnung verrechnen oder zurückzahlen lässt. Die Kundenakte zeigt dieselben Posten für den
+  Kunden, mit „Verrechnen“, „Zurückzahlen“ und „Zahlung erfassen“; storniert wird eine Zahlung unter „Offene Posten“
+  oder an der Rechnung. Damit weiß OpenGewerk, was bezahlt ist, und Mahnwesen, Skonto und EÜR bauen darauf auf. Ein Kunde, der nach
   einer Löschanfrage gesperrt ist, steht dort wie in jeder Liste nicht und bekommt kein neues Guthaben; erfasst wird
   bei ihm höchstens, was seine Rechnungen noch fordern.
 - Zahlungen und Rückzahlungen buchen ins Journal, sobald der Betrieb seinen Kontenrahmen gewählt hat: der Betrag
