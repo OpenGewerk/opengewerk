@@ -1200,7 +1200,9 @@ export async function cancelInvoice(
     onIt.filter((payment) => along.has(payment.id)),
   )
   // The credit each held when the office was asked: what is set off or paid
-  // back since then makes the reversal refuse rather than take it unseen.
+  // back since then asks again with the credit of now, and what comes in
+  // between this read and the reversal makes the reversal refuse, under the
+  // lock of the payment, rather than take it unseen.
   const shownCredits =
     typeof confirmed.credits === 'object' && confirmed.credits !== null
       ? (confirmed.credits as Record<string, unknown>)
@@ -1222,7 +1224,7 @@ export async function cancelInvoice(
       named.size !== takenAlong.length ||
       takenAlong.some(
         (payment) =>
-          !named.has(payment.id.toLowerCase()) || typeof shownCredits[payment.id] !== 'number',
+          !named.has(payment.id.toLowerCase()) || shownCredits[payment.id] !== payment.creditCents,
       )
     ) {
       throw new ConflictException({

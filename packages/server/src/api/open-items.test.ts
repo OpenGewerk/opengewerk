@@ -1708,11 +1708,57 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
       .set('x-test-identity', of.office)
       .send({ amountCents: 10_000, on: today })
       .expect(201)
-    await http()
+
+    // Asked again, with the credit of now.
+    const again = await http()
       .post(`/documents/${final.id}/cancellation`)
       .set('x-test-identity', of.office)
       .send({ reversing: [payment.id], credits })
-      .expect(422)
+      .expect(409)
+
+    expect((again.body as { credits: Record<string, number> }).credits).toEqual({
+      [payment.id]: 0,
+    })
+
+    const { rows } = await admin.query<{ status: string }>(
+      'select status from documents where id = $1',
+      [final.id],
+    )
+
+    expect(rows).toEqual([{ status: 'issued' }])
+  })
+
+  it('refuses when a refund comes in between reading the credit and reversing the payment', async () => {
+    const { of, final, payment } = await entangled()
+    // A refund that holds the payment while it is written, as paying back does.
+    const refunding = await admin.connect()
+
+    try {
+      await refunding.query('begin')
+      await refunding.query("select set_config('app.tenant_id', $1, true)", [of.id])
+      await refunding.query("select set_config('app.user_id', 'lena', true)")
+      await refunding.query('select 1 from payments where id = $1 for update', [payment.id])
+      await refunding.query(
+        `insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+           values ($1, $2, 'refund', 10000, $3)`,
+        [of.id, payment.id, today],
+      )
+
+      const cancelling = Promise.resolve(
+        http()
+          .post(`/documents/${final.id}/cancellation`)
+          .set('x-test-identity', of.office)
+          .send({ reversing: [payment.id], credits: { [payment.id]: 10_000 } }),
+      )
+
+      await untilWaiting(admin, cancelling)
+      await refunding.query('commit')
+
+      expect((await cancelling).status).toBe(422)
+    } finally {
+      await refunding.query('rollback').catch(() => undefined)
+      refunding.release()
+    }
 
     const { rows } = await admin.query<{ status: string }>(
       'select status from documents where id = $1',
