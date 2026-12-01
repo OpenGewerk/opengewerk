@@ -112,6 +112,7 @@ export async function whileDeleting<T>(
   writing: () => Promise<T>,
 ): Promise<T> {
   const deleting = await through.connect()
+  let written: Promise<{ value: T } | { error: unknown }> | null = null
 
   try {
     await deleting.query('begin')
@@ -122,7 +123,7 @@ export async function whileDeleting<T>(
     )
     await deleting.query(deletion.text, [...deletion.values])
 
-    const written = writing().then(
+    written = writing().then(
       (value) => ({ value }),
       (error: unknown) => ({ error }),
     )
@@ -138,9 +139,11 @@ export async function whileDeleting<T>(
 
     return outcome.value
   } finally {
-    // Ends the transaction also when a step above failed; after the commit it
-    // only warns.
-    await deleting.query('rollback')
+    // Ends the transaction also when a step above failed (after the commit it
+    // only warns), gives the connection back whatever the rollback says, and
+    // lets the writing end before the test does.
+    await deleting.query('rollback').catch(() => undefined)
     deleting.release()
+    await written
   }
 }
