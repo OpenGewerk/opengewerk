@@ -17,6 +17,7 @@ import {
   type TenantId,
   type TenantParameterKey,
 } from '@opengewerk/domain'
+import { holdTenantWrites } from '@opengewerk/platform-server'
 import type { Database, TenantTransaction } from '@opengewerk/platform-server'
 import { and, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm'
 
@@ -145,6 +146,10 @@ export async function appointmentConfirmationMail(
   notification: AppointmentConfirmation,
 ): Promise<readonly string[]> {
   return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+    // The write locks of the business first: a deletion of the customer under
+    // way is waited for and seen below, one that begins later waits for this
+    // mail and empties it with the rest (GHSA-rwx6-q8x4-7q47).
+    await holdTenantWrites(tx)
     const [row] = await tx
       .select({
         id: appointments.id,
@@ -262,6 +267,10 @@ export async function jobReceivedMail(
   notification: JobReceived,
 ): Promise<readonly string[]> {
   return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+    // The write locks of the business first: a deletion of the customer under
+    // way is waited for and seen below, one that begins later waits for this
+    // mail and empties it with the rest (GHSA-rwx6-q8x4-7q47).
+    await holdTenantWrites(tx)
     const call = await callOf(tx, notification.jobId as JobId)
 
     // A customer restricted on a request for deletion gets no mail (#845),

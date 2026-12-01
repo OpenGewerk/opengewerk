@@ -19,7 +19,12 @@ import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  whileDeleting,
+} from '../database/test-database.js'
 import {
   deletedCustomerMail,
   mailAttachments,
@@ -27,7 +32,7 @@ import {
   restrictedCustomerMail,
 } from '../mail/attachments.js'
 import { runMailCycle } from '../mail/worker.js'
-import { jobReceivedMail } from '../notifications/confirmation-mail.js'
+import { appointmentConfirmationMail, jobReceivedMail } from '../notifications/confirmation-mail.js'
 import { ApiModule } from './api.module.js'
 import { DocumentFiles } from './document-files.js'
 import { holdQuery } from './test-hold.js'
@@ -691,5 +696,46 @@ describe('a snippet for mails', () => {
     expect(second['message']).toBe(
       'Für „Auftragseingang“ gibt es schon einen Text. Den bestehenden bearbeiten oder entfernen.',
     )
+  })
+})
+
+describe('a confirmation while its customer is deleted (GHSA-rwx6-q8x4-7q47)', () => {
+  it('of a service call is not written when the deletion ran while it was', async () => {
+    const customerId = await aCustomer()
+    const job = await aJob(customerId, 'service')
+    const deletion = {
+      text: 'update customers set deleted_at = now() where id = $1',
+      values: [customerId],
+    }
+
+    expect(
+      await whileDeleting(admin, north.id, deletion, () =>
+        jobReceivedMail(database, north.id, { kind: 'job_received', jobId: job as JobId }),
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('job_id', job)).toEqual([])
+  })
+
+  it('of an appointment is not written when the deletion ran while it was', async () => {
+    const customerId = await aCustomer()
+    const appointment = await anAppointment(await aJob(customerId))
+    const deletion = {
+      text: 'update customers set deleted_at = now() where id = $1',
+      values: [customerId],
+    }
+
+    // Written by the pass after it raised the confirmation, which may have
+    // been before the deletion began.
+    expect(
+      await whileDeleting(admin, north.id, deletion, () =>
+        appointmentConfirmationMail(database, north.id, {
+          kind: 'appointment_confirmation',
+          appointmentId: appointment.id,
+          revision: appointment.version,
+          change: 'arranged',
+        }),
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('appointment_id', appointment.id)).toEqual([])
   })
 })

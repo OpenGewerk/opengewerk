@@ -21,6 +21,7 @@ import {
   customers,
   documents,
   erasureRequests,
+  erasures,
   jobs,
   maintenanceContracts,
 } from '../database/schema/index.js'
@@ -626,6 +627,22 @@ export async function customerRestricted(
         eq(erasureRequests.status, 'restricted'),
       ),
     )
+    .limit(1)
+
+  return found !== undefined
+}
+
+/**
+ * Whether a customer was erased (#845, #317), on request or under the deletion
+ * concept: nothing is written to him, whoever asks, unlike a customer only
+ * deleted (`customerDeleted`). Read after the write locks of the business, it
+ * includes an erasure that ran meanwhile (GHSA-rwx6-q8x4-7q47).
+ */
+export async function customerErased(tx: TenantTransaction, customerId: string): Promise<boolean> {
+  const [found] = await tx
+    .select({ id: erasures.id })
+    .from(erasures)
+    .where(and(eq(erasures.kind, 'customer'), eq(erasures.recordId, customerId)))
     .limit(1)
 
   return found !== undefined

@@ -4,6 +4,7 @@ import {
   type JobId,
   type TenantId,
 } from '@opengewerk/domain'
+import { holdTenantWrites } from '@opengewerk/platform-server'
 import type { Database, TenantTransaction } from '@opengewerk/platform-server'
 import { and, desc, eq, gte, isNull, or, sql } from 'drizzle-orm'
 
@@ -13,7 +14,7 @@ import { callOf } from '../service-calls/instructions.js'
 import { callSurchargeText } from '../service-calls/on-call.js'
 import { causeOf, nameOf, type Notification, signatureFor } from './notify.js'
 import { callInstructionsMessage } from './templates.js'
-import { customerDeleted, customerRestricted } from '../privacy/customer-erasure.js'
+import { customerDeleted, customerErased, customerRestricted } from '../privacy/customer-erasure.js'
 
 /**
  * How far back the job looks for requests signed at the door that have not
@@ -147,6 +148,10 @@ export async function signedEarlyStartMail(
   notification: Extract<Notification, { kind: 'early_start_signed' }>,
 ): Promise<readonly string[]> {
   return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+    // The write locks of the business first: a deletion of the customer under
+    // way is waited for and seen below, one that begins later waits for this
+    // mail and empties it with the rest (GHSA-rwx6-q8x4-7q47).
+    await holdTenantWrites(tx)
     const [request] = await tx
       .select({
         id: earlyStartRequests.id,
@@ -217,16 +222,21 @@ export async function callInstructionsMail(
   const senderName = await nameOf(database, notification.requestedBy)
 
   return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+    // The write locks of the business first: a deletion of the customer under
+    // way is waited for and seen below, one that begins later waits for this
+    // mail and empties it with the rest (GHSA-rwx6-q8x4-7q47).
+    await holdTenantWrites(tx)
     const call = await callOf(tx, notification.jobId)
 
-    // A customer restricted on a request for deletion gets no mail (#845).
-    // Nor does the address of a customer the job no longer belongs to: the
-    // route took it in a transaction before this one, and a job given to
-    // another customer in between sent that one's details to it.
+    // A customer restricted on a request for deletion gets no mail (#845), nor
+    // one erased. Nor does the address of a customer the job no longer
+    // belongs to: the route took it in a transaction before this one, and a
+    // job given to another customer in between sent that one's details to it.
     if (
       !call ||
       call.customerId !== notification.customerId ||
-      (await customerRestricted(tx, call.customerId))
+      (await customerRestricted(tx, call.customerId)) ||
+      (await customerErased(tx, call.customerId))
     ) {
       return []
     }

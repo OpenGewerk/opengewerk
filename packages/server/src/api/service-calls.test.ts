@@ -7,6 +7,7 @@ import { Test } from '@nestjs/testing'
 import {
   instructionSheetsFingerprint,
   type InstructionSheet,
+  type JobId,
   type TenantId,
 } from '@opengewerk/domain'
 import {
@@ -25,13 +26,19 @@ import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  whileDeleting,
+} from '../database/test-database.js'
 import {
   documentAttachments,
   reassignedCustomerMail,
   withCallInstructions,
 } from '../mail/attachments.js'
 import { runMailCycle } from '../mail/worker.js'
+import { callInstructionsMail } from '../notifications/call-mail.js'
 import { legacyInstructionsFingerprint, unsignedWording } from '../service-calls/instructions.js'
 import { ApiModule } from './api.module.js'
 import { fingerprintAsHeld } from './test-signing.js'
@@ -1138,5 +1145,65 @@ describe('the invoice made on site out of a signed report', () => {
     )
 
     expect(rows[0]?.count).toBe('1')
+  })
+})
+
+describe('the instructions while the customer is deleted (GHSA-rwx6-q8x4-7q47)', () => {
+  it('go nowhere after a request signed at the door, when the deletion ran while they were written', async () => {
+    const { customer, job } = await aCall()
+    const { fingerprint } = await instructions(job)
+
+    // What the job sent before goes out first, so that this pass is about
+    // the instructions.
+    await cycle(recording().transport)
+    await push(app, technician(), [aRequest(job, fingerprint).operation])
+    await whileDeleting(
+      admin,
+      north.id,
+      { text: 'update customers set deleted_at = now() where id = $1', values: [customer] },
+      () => cycle(recording().transport),
+    )
+
+    expect(
+      (
+        await admin.query(
+          "select id from mail_outbox where job_id = $1 and kind = 'job_instructions'",
+          [job],
+        )
+      ).rows,
+    ).toEqual([])
+  })
+
+  it('are not written for a customer erased while they were', async () => {
+    const { customer, job } = await aCall()
+    const erasure = {
+      text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+       values ($1, 'customer', $2, 'Privatkunde', false, 0, 'lena')`,
+      values: [north.id, customer],
+    }
+
+    // Written after the route took the address, which may have been before
+    // the erasure began.
+    expect(
+      await whileDeleting(admin, north.id, erasure, () =>
+        callInstructionsMail(database, north.id, {
+          kind: 'job_instructions',
+          jobId: job as JobId,
+          request: newId(),
+          customerId: customer,
+          to: { address: 'klaus.lehmann@example.com', name: 'Klaus Lehmann' },
+          requestedBy: 'britta',
+        }),
+      ),
+    ).toEqual([])
+
+    expect(
+      (
+        await admin.query(
+          "select id from mail_outbox where job_id = $1 and kind = 'job_instructions'",
+          [job],
+        )
+      ).rows,
+    ).toEqual([])
   })
 })

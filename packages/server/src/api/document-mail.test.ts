@@ -21,7 +21,12 @@ import request from 'supertest'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { aMailServer, testKey } from '@opengewerk/platform-server/testing'
 
-import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  whileDeleting,
+} from '../database/test-database.js'
 import type { IsoDate } from '@opengewerk/domain'
 import {
   documentAttachments,
@@ -629,5 +634,23 @@ describe('what cannot be sent', () => {
     } finally {
       await aMailServer(admin, south.id, { from: 'buero@sued.example.de' })
     }
+  })
+})
+
+describe('an invoice while its customer is erased (GHSA-rwx6-q8x4-7q47)', () => {
+  it('is refused when the erasure ran while it was written', async () => {
+    const customerId = await customer(person)
+    const id = await issuedInvoice(customerId)
+    const erasure = {
+      text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+       values ($1, 'customer', $2, 'Privatkunde', false, 0, 'lena')`,
+      values: [north.id, customerId],
+    }
+
+    await whileDeleting(admin, north.id, erasure, () => sending(id).expect(409))
+
+    expect(
+      (await admin.query('select id from mail_outbox where document_id = $1', [id])).rows,
+    ).toEqual([])
   })
 })

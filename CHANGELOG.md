@@ -76,6 +76,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.
+- Der Mail-Lauf und das Löschen eines Kunden oder Objekts warten nicht mehr gegenseitig aufeinander (#1172). Das
+  Abholen fälliger Mails nimmt jetzt zuerst die Schreibsperren des Betriebs, wie jede protokollierte Änderung, und erst
+  dann ihre Zeilen. Warum: Holte der Mail-Lauf gerade eine Mail ab, die das Löschen leeren wollte, brach PostgreSQL eine
+  der beiden Seiten mit einer Verklemmung ab.
 
 ### Sicherheit
 
@@ -99,6 +103,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   braucht.
 - Einschränkung: Führt die Person, die gelöscht hat, den Betrieb nicht mehr, holt das Update ihre Löschung nicht nach,
   denn schwärzen darf nur, wer führt (#1171).
+- Eine Mail an einen Kunden, die geschrieben oder verschickt wird, während er gelöscht wird, nennt ihn nicht mehr
+  (GHSA-rwx6-q8x4-7q47). Belege, Bestätigungen zu Terminen und Serviceaufträgen, die Anweisungen eines Serviceauftrags und
+  ein unterschriebener Bericht nehmen zuerst die Schreibsperren des Betriebs und prüfen erst danach, ob der Kunde gelöscht
+  oder gesperrt ist: Ein Löschen, das gerade läuft, ist dann zu Ende, eines, das danach beginnt, leert die Mail mit. Was
+  eine Person von Hand schickt, geht an einen gelöschten Kunden weiter, an einen nach dem Löschkonzept gelöschten aber
+  nicht mehr. Der Mail-Lauf verschickt eine Mail nur, solange sie noch wartet, und hält ihre Zeile, bis sie hinaus ist;
+  als versendet oder gescheitert vermerkt er sie nur, solange sie wartet. Warum: Eine Mail, die während des Löschens
+  entstand oder schon abgeholt war, ging mit Namen und Adresse hinaus, und der Vermerk überschrieb „Kunde gelöscht“.
 
 ## [0.10.0] - 2026-11-30
 

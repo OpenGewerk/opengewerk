@@ -23,10 +23,11 @@ import {
   type Database,
   deadlineRemindsOn,
   deadlineSettingsOf,
+  holdTenantWrites,
   responsibleFor,
   stillOpen,
-  type TenantTransaction,
   stillWorks,
+  type TenantTransaction,
 } from '@opengewerk/platform-server'
 import { and, eq, gte, inArray, isNull, type SQL, sql } from 'drizzle-orm'
 
@@ -57,7 +58,7 @@ import {
   signedDocumentMessage,
   taskDueMessage,
 } from './templates.js'
-import { customerDeleted, customerRestricted } from '../privacy/customer-erasure.js'
+import { customerDeleted, customerErased, customerRestricted } from '../privacy/customer-erasure.js'
 
 /**
  * Something that happened and may be worth a message.
@@ -606,17 +607,23 @@ export async function documentToCustomer(
     notification.requestedBy === null ? null : await nameOf(database, notification.requestedBy)
 
   return database.forTenant(actor, async (tx) => {
+    // The write locks of the business first: a deletion of the customer under
+    // way is waited for and seen below, one that begins later waits for this
+    // mail and empties it with the rest (GHSA-rwx6-q8x4-7q47).
+    await holdTenantWrites(tx)
     const [document] = await tx
       .select()
       .from(documents)
       .where(and(eq(documents.id, notification.documentId), isNull(documents.deletedAt)))
 
-    // A customer restricted on a request for deletion gets no mail (#845).
-    // Nor does a deleted one get an invoice that went out by itself (#1065);
-    // what the office sends by hand goes as it did.
+    // A customer restricted on a request for deletion gets no mail (#845),
+    // nor one erased, whoever asks. Nor does a deleted one get an invoice
+    // that went out by itself (#1065); what the office sends by hand goes as
+    // it did.
     if (
       !document ||
       (await customerRestricted(tx, document.customerId)) ||
+      (await customerErased(tx, document.customerId)) ||
       (notification.requestedBy === null && (await customerDeleted(tx, document.customerId)))
     ) {
       return []
@@ -769,6 +776,10 @@ export async function signedDocument(
   notification: Extract<Notification, { kind: 'report_signed' }>,
 ): Promise<readonly string[]> {
   return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+    // The write locks of the business first: a deletion of the customer under
+    // way is waited for and seen below, one that begins later waits for this
+    // mail and empties it with the rest (GHSA-rwx6-q8x4-7q47).
+    await holdTenantWrites(tx)
     const [document] = await tx
       .select()
       .from(documents)

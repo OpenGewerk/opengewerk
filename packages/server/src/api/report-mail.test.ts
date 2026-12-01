@@ -20,7 +20,12 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { aMailServer, testKey } from '@opengewerk/platform-server/testing'
 
-import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  whileDeleting,
+} from '../database/test-database.js'
 import { documentAttachments } from '../mail/attachments.js'
 import { runMailCycle } from '../mail/worker.js'
 import { ApiModule } from './api.module.js'
@@ -517,5 +522,25 @@ describe('the mail settings of the instance', () => {
     } finally {
       await silent.close()
     }
+  })
+})
+
+describe('a report signed on site while its customer is deleted (GHSA-rwx6-q8x4-7q47)', () => {
+  it('is not written when the deletion ran while it was', async () => {
+    const report = await signedReport(north)
+    const { rows } = await admin.query<{ customer_id: string }>(
+      'select customer_id from documents where id = $1',
+      [report],
+    )
+    const deletion = {
+      text: 'update customers set deleted_at = now() where id = $1',
+      values: [rows[0]?.customer_id],
+    }
+
+    await whileDeleting(admin, north.id, deletion, () => cycle(recording().transport))
+
+    expect(
+      (await admin.query('select id from mail_outbox where document_id = $1', [report])).rows,
+    ).toEqual([])
   })
 })
