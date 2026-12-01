@@ -178,8 +178,8 @@ function DueSection({ overview }: { readonly overview: PrivacyOverview }) {
     return (
       <Panel title="Zum Löschen fällig" roomy>
         <SettingsText muted>
-          Was zum Löschen fällig ist, sieht, wer Leads sehen, Kunden ändern, Abwesenheiten pflegen
-          oder Akten lesen darf.
+          Was zum Löschen fällig ist, sieht, wer Leads sehen, Kunden ändern, Objekte sehen,
+          Abwesenheiten pflegen oder Akten lesen darf.
         </SettingsText>
       </Panel>
     )

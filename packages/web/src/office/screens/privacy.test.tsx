@@ -273,7 +273,7 @@ describe('what is due, for whoever may not see leads', () => {
 
     expect(
       await screen.findByText(
-        'Was zum Löschen fällig ist, sieht, wer Leads sehen, Kunden ändern, Abwesenheiten pflegen oder Akten lesen darf.',
+        'Was zum Löschen fällig ist, sieht, wer Leads sehen, Kunden ändern, Objekte sehen, Abwesenheiten pflegen oder Akten lesen darf.',
       ),
     ).toBeTruthy()
     expect(await screen.findByText('Löschanfragen sieht, wer Kunden ändern darf.')).toBeTruthy()

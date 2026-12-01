@@ -73,7 +73,8 @@ export interface PrivacyOverview {
   readonly automations: readonly ErasureAutomation[]
   /**
    * The requests for deletion that run (#845), open and restricted, with what
-   * holds each customer; null for somebody who may not read customers.
+   * holds each customer; null for somebody who may not change customers and
+   * so records no requests (GHSA-pp52-55hm-2pv7).
    */
   readonly requests: readonly ErasureRequestView[] | null
   /** Whether the person asking leads the business, and so may delete and switch. */
@@ -300,7 +301,7 @@ export class PrivacyController {
    * first, so that a refusal is a sentence.
    */
   @Post('requests/:id/restriction')
-  @RequiresPermission('customer.read')
+  @RequiresPermission('customer.write')
   async restrict(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('id') id: string,

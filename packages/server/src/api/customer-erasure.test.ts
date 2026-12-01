@@ -535,8 +535,16 @@ describe('a request for deletion (#845)', () => {
 
     expect(JSON.stringify(refused.body)).toContain('Kunden ändern')
 
-    // Nor does she switch the kind on to go by itself.
+    // Nor does she switch the kind on to go by itself, or answer a request.
     await http().put('/privacy/automations/customer').set('x-test-identity', leading).expect(403)
+
+    const running = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
+      .body as { requests: { request: { id: string } }[] }
+
+    await http()
+      .post(`/privacy/requests/${running.requests[0]?.request.id ?? ''}/restriction`)
+      .set('x-test-identity', leading)
+      .expect(403)
 
     // The office, which records them, sees them.
     const office = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
