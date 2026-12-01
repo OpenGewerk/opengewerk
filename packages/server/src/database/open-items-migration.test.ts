@@ -14,9 +14,10 @@ import { connect, migrationsFolderUpTo, ownerDatabaseUrl, resetSchema } from './
  *
  * Before #327 the office could record a payment on a progress invoice after a
  * final invoice had taken that one off. The final invoice took off what had
- * come in until it was issued and asks for the rest itself, so such a payment
- * belongs to the final invoice; on the progress invoice it would book its tax
- * or revenue a second time.
+ * come in until it was issued and asks for the rest itself: on the progress
+ * invoice such a payment would book its tax or revenue a second time, and on
+ * the final invoice it could be more than that asks. So it becomes credit of
+ * the customer, which the office sets off against the final invoice.
  */
 
 /** The migrations up to 0166, the last of the release before #327. */
@@ -46,7 +47,7 @@ beforeAll(async () => {
      insert into tenants (id, name) values ('${tenant}', 'Elektro Nord GmbH');
      insert into customers (id, tenant_id, kind, name) values ('${customer}', '${tenant}', 'private', 'Familie Berg');
      insert into documents (id, tenant_id, customer_id, kind, status, number, document_date)
-       values ('${progress}', '${tenant}', '${customer}', 'partial_invoice', 'issued', 'AR-2026-0001', '2026-10-01'),
+       values ('${progress}', '${tenant}', '${customer}', 'progress_invoice', 'issued', 'AR-2026-0001', '2026-10-01'),
               ('${final}', '${tenant}', '${customer}', 'final_invoice', 'issued', 'RE-2026-0002', '2026-10-20');
      insert into document_snapshots (tenant_id, document_id, content, created_at)
        values ('${tenant}', '${final}', '{"deductions": [{"number": "AR-2026-0001"}]}', '2026-10-20T10:00:00Z');
@@ -74,12 +75,14 @@ describe('a payment from before #327 on a progress invoice', () => {
     expect(rows).toEqual([{ document_id: progress }])
   })
 
-  it('goes to the final invoice when it was recorded after that took the invoice off', async () => {
-    const { rows } = await admin.query<{ document_id: string; amount_cents: number }>(
-      'select document_id, amount_cents from payment_allocations where payment_id = $1',
+  it('is credit of the customer when it was recorded after the final invoice took that off', async () => {
+    const { rows } = await admin.query<{ customer_id: string; allocations: number }>(
+      `select p.customer_id,
+              (select count(*)::int from payment_allocations a where a.payment_id = p.id) as allocations
+         from payments p where p.id = $1`,
       [after],
     )
 
-    expect(rows).toEqual([{ document_id: final, amount_cents: 50_000 }])
+    expect(rows).toEqual([{ customer_id: customer, allocations: 0 }])
   })
 })

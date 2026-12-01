@@ -76,29 +76,28 @@ UPDATE "payments" p
 	FROM "documents" d
 	WHERE d.tenant_id = p.tenant_id AND d.id = p.document_id;--> statement-breakpoint
 -- Where it went: the invoice it was recorded on. Except a payment recorded on
--- a progress invoice after an issued final invoice had taken that one off:
--- the final invoice took off only what had come in before it, and asks for
--- the rest itself, so the payment goes to the final invoice, as one recorded
--- from now on does. On the progress invoice it would book its tax or revenue
--- a second time, and the final invoice would stay open for money that came in.
+-- a progress invoice after an issued final invoice had taken that one off: it
+-- goes to no invoice and is the customer's credit. The final invoice took off
+-- only what had come in before it and asks for the rest itself, so on the
+-- progress invoice the payment would book its tax or revenue a second time;
+-- given to the final invoice it could be more than that asks, or count once
+-- more what it took off. The office sets the credit off against the final
+-- invoice, checked against what is open and booked as every set-off.
 INSERT INTO "payment_allocations"
 		("tenant_id", "payment_id", "kind", "document_id", "amount_cents", "allocated_on", "created_at")
-	SELECT p.tenant_id, p.id, 'invoice',
-		coalesce((
-			SELECT f.id FROM "documents" f
-				JOIN "document_snapshots" s ON s.tenant_id = f.tenant_id AND s.document_id = f.id
-				CROSS JOIN LATERAL jsonb_array_elements(
-					CASE jsonb_typeof(s.content -> 'deductions') WHEN 'array' THEN s.content -> 'deductions' ELSE '[]'::jsonb END
-				) d
-			WHERE f.tenant_id = p.tenant_id AND f.kind = 'final_invoice' AND f.status = 'issued'
-				AND f.deleted_at IS NULL AND f.customer_id = pd.customer_id
-				AND d ->> 'number' = pd.number AND s.created_at < p.created_at
-			ORDER BY s.created_at
-			LIMIT 1
-		), p.document_id),
-		p.amount_cents, p.received_on, p.created_at
+	SELECT p.tenant_id, p.id, 'invoice', p.document_id, p.amount_cents, p.received_on, p.created_at
 	FROM "payments" p
-	JOIN "documents" pd ON pd.tenant_id = p.tenant_id AND pd.id = p.document_id;--> statement-breakpoint
+	JOIN "documents" pd ON pd.tenant_id = p.tenant_id AND pd.id = p.document_id
+	WHERE NOT EXISTS (
+		SELECT 1 FROM "documents" f
+			JOIN "document_snapshots" s ON s.tenant_id = f.tenant_id AND s.document_id = f.id
+			CROSS JOIN LATERAL jsonb_array_elements(
+				CASE jsonb_typeof(s.content -> 'deductions') WHEN 'array' THEN s.content -> 'deductions' ELSE '[]'::jsonb END
+			) d
+		WHERE f.tenant_id = p.tenant_id AND f.kind = 'final_invoice' AND f.status = 'issued'
+			AND f.deleted_at IS NULL AND f.customer_id = pd.customer_id
+			AND d ->> 'number' = pd.number AND s.created_at < p.created_at
+	);--> statement-breakpoint
 SELECT set_config('app.reason', '', true);--> statement-breakpoint
 ALTER TABLE "payments" ALTER COLUMN "customer_id" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "payment_allocations" ADD CONSTRAINT "payment_allocations_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint

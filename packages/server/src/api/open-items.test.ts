@@ -1358,6 +1358,32 @@ describe('a payment from before the open items', () => {
       ).rows,
     ).toMatchObject([{ journal: 'booked', split: { grossCents: 100_000 } }])
   })
+
+  it('is booked as money in alone when 0167 made it credit, and shows as credit', async () => {
+    const east = await business('Elektro Ost GmbH', { chart: 'skr03', cash: true })
+    const legacy = newId<'payment'>()
+
+    // As migration 0167 leaves one recorded on a progress invoice after its
+    // final invoice: no allocation, all of it credit.
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 50000, $4, 'pending')`,
+      [legacy, east.id, east.customerId, today],
+    )
+
+    expect(
+      await database.forTenant({ tenantId: east.id }, (tx) => bookPendingPayments(tx, east.id)),
+    ).toBe(1)
+    expect((await bookingsOfPayment(legacy)).map((entry) => entry.lines)).toEqual([
+      [
+        { account: '1200', side: 'debit', amount_cents: 50_000 },
+        { account: '1400', side: 'credit', amount_cents: 50_000 },
+      ],
+    ])
+    expect(
+      (await openItemsOf(east)).credits.map((credit) => [credit.paymentId, credit.creditCents]),
+    ).toEqual([[legacy, 50_000]])
+  })
 })
 
 describe('the payments from before, booked while a credit is set off', () => {
