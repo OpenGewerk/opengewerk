@@ -167,7 +167,8 @@ export async function signedEarlyStartMail(
         !request ||
         !call?.customerEmail ||
         (await customerRestricted(tx, call.customerId)) ||
-        (await customerDeleted(tx, call.customerId))
+        (await customerDeleted(tx, call.customerId)) ||
+        (await customerErased(tx, call.customerId))
       ) {
         return []
       }
@@ -206,7 +207,8 @@ export async function signedEarlyStartMail(
       // of the customer under way, and this sees it (GHSA-rwx6-q8x4-7q47).
       if (
         (await customerRestricted(tx, call.customerId)) ||
-        (await customerDeleted(tx, call.customerId))
+        (await customerDeleted(tx, call.customerId)) ||
+        (await customerErased(tx, call.customerId))
       ) {
         throw new Overtaken()
       }

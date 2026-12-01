@@ -549,4 +549,28 @@ describe('a report signed on site while its customer is deleted (GHSA-rwx6-q8x4-
       (await admin.query('select id from mail_outbox where document_id = $1', [report])).rows,
     ).toEqual([])
   })
+
+  it('is not written when an erasure under the deletion concept ran while it was', async () => {
+    const report = await signedReport(north)
+    await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+      ensureShippedInstructions(tx, north.id),
+    )
+    const { rows } = await admin.query<{ customer_id: string }>(
+      'select customer_id from documents where id = $1',
+      [report],
+    )
+    // The line of the erasure alone: it leaves deleted_at unset, and the
+    // address still stands while the mail is written.
+    const erasure = {
+      text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+       values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+      values: [north.id, rows[0]?.customer_id],
+    }
+
+    await whileDeleting(admin, north.id, erasure, () => cycle(recording().transport))
+
+    expect(
+      (await admin.query('select id from mail_outbox where document_id = $1', [report])).rows,
+    ).toEqual([])
+  })
 })

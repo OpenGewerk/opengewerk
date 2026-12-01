@@ -763,4 +763,48 @@ describe('a confirmation while its customer is deleted (GHSA-rwx6-q8x4-7q47)', (
     ).toEqual([])
     expect(await customersOfMails('appointment_id', appointment.id)).toEqual([])
   })
+
+  // An erasure under the deletion concept leaves deleted_at unset; the line
+  // of the erasure is what the mail has to see.
+  it('of a service call is not written when an erasure ran while it was', async () => {
+    const customerId = await aCustomer()
+    const job = await aJob(customerId, 'service')
+    await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+      ensureShippedInstructions(tx, north.id),
+    )
+    const erasure = {
+      text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+       values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+      values: [north.id, customerId],
+    }
+
+    expect(
+      await whileDeleting(admin, north.id, erasure, () =>
+        jobReceivedMail(database, north.id, { kind: 'job_received', jobId: job as JobId }),
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('job_id', job)).toEqual([])
+  })
+
+  it('of an appointment is not written when an erasure ran while it was', async () => {
+    const customerId = await aCustomer()
+    const appointment = await anAppointment(await aJob(customerId))
+    const erasure = {
+      text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+       values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+      values: [north.id, customerId],
+    }
+
+    expect(
+      await whileDeleting(admin, north.id, erasure, () =>
+        appointmentConfirmationMail(database, north.id, {
+          kind: 'appointment_confirmation',
+          appointmentId: appointment.id,
+          revision: appointment.version,
+          change: 'arranged',
+        }),
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('appointment_id', appointment.id)).toEqual([])
+  })
 })

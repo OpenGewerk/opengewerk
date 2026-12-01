@@ -814,12 +814,14 @@ export async function signedDocument(
         .where(eq(customers.id, document.customerId))
 
       // A customer restricted on a request for deletion gets no mail (#845),
-      // and a deleted one none written by itself (#1065).
+      // and a deleted one none written by itself (#1065), whether deleted or
+      // erased under the deletion concept, which leaves deleted_at unset.
       if (
         !signature ||
         !customer?.email ||
         (await customerRestricted(tx, document.customerId)) ||
-        (await customerDeleted(tx, document.customerId))
+        (await customerDeleted(tx, document.customerId)) ||
+        (await customerErased(tx, document.customerId))
       ) {
         return []
       }
@@ -863,11 +865,13 @@ export async function signedDocument(
         .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
         .returning({ id: mailOutbox.id })
 
-      // Read again once written: writing waited for a deletion or restriction
-      // of the customer under way, and this sees it (GHSA-rwx6-q8x4-7q47).
+      // Read again once written: writing waited for a deletion, erasure or
+      // restriction of the customer under way, and this sees it
+      // (GHSA-rwx6-q8x4-7q47).
       if (
         (await customerRestricted(tx, document.customerId)) ||
-        (await customerDeleted(tx, document.customerId))
+        (await customerDeleted(tx, document.customerId)) ||
+        (await customerErased(tx, document.customerId))
       ) {
         throw new Overtaken()
       }

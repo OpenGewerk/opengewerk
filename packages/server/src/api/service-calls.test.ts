@@ -1174,6 +1174,36 @@ describe('the instructions while the customer is deleted (GHSA-rwx6-q8x4-7q47)',
     ).toEqual([])
   })
 
+  it('go nowhere after a request signed at the door, when an erasure ran while they were written', async () => {
+    const { customer, job } = await aCall()
+    const { fingerprint } = await instructions(job)
+
+    // What the job sent before goes out first, so that this pass is about
+    // the instructions.
+    await cycle(recording().transport)
+    await push(app, technician(), [aRequest(job, fingerprint).operation])
+    await whileDeleting(
+      admin,
+      north.id,
+      {
+        // An erasure under the deletion concept leaves deleted_at unset.
+        text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+         values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+        values: [north.id, customer],
+      },
+      () => cycle(recording().transport),
+    )
+
+    expect(
+      (
+        await admin.query(
+          "select id from mail_outbox where job_id = $1 and kind = 'job_instructions'",
+          [job],
+        )
+      ).rows,
+    ).toEqual([])
+  })
+
   it('are not written for a customer erased while they were', async () => {
     const { customer, job } = await aCall()
     const erasure = {

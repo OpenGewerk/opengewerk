@@ -34,7 +34,7 @@ import { ensureShippedInstructions } from '../documents/instructions.js'
 import { issuerOf } from '../documents/content.js'
 import { callInstructions, callOf } from '../service-calls/instructions.js'
 import { causeOf, type Notification, signatureFor } from './notify.js'
-import { customerDeleted, customerRestricted } from '../privacy/customer-erasure.js'
+import { customerDeleted, customerErased, customerRestricted } from '../privacy/customer-erasure.js'
 import { Overtaken, unlessOvertaken } from './overtaken.js'
 
 /**
@@ -170,7 +170,8 @@ export async function appointmentConfirmationMail(
       if (
         !row?.customerEmail ||
         (await customerRestricted(tx, row.customerId)) ||
-        (await customerDeleted(tx, row.customerId))
+        (await customerDeleted(tx, row.customerId)) ||
+        (await customerErased(tx, row.customerId))
       ) {
         return []
       }
@@ -213,7 +214,8 @@ export async function appointmentConfirmationMail(
       // of the customer under way, and this sees it (GHSA-rwx6-q8x4-7q47).
       if (
         (await customerRestricted(tx, row.customerId)) ||
-        (await customerDeleted(tx, row.customerId))
+        (await customerDeleted(tx, row.customerId)) ||
+        (await customerErased(tx, row.customerId))
       ) {
         throw new Overtaken()
       }
@@ -290,7 +292,8 @@ export async function jobReceivedMail(
       if (
         !call?.customerEmail ||
         (await customerRestricted(tx, call.customerId)) ||
-        (await customerDeleted(tx, call.customerId))
+        (await customerDeleted(tx, call.customerId)) ||
+        (await customerErased(tx, call.customerId))
       ) {
         return []
       }
@@ -336,7 +339,8 @@ export async function jobReceivedMail(
       // of the customer under way, and this sees it (GHSA-rwx6-q8x4-7q47).
       if (
         (await customerRestricted(tx, call.customerId)) ||
-        (await customerDeleted(tx, call.customerId))
+        (await customerDeleted(tx, call.customerId)) ||
+        (await customerErased(tx, call.customerId))
       ) {
         throw new Overtaken()
       }
