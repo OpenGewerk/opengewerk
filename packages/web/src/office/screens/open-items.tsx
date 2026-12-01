@@ -425,16 +425,17 @@ function ItemsTable({
                   {`eingegangen ${euros(invoice.receivedCents)} von ${euros(invoice.billedCents)}`}
                 </span>
               ) : null}
+              {/* Below the texts, not beside the amount: a long state would squeeze them. */}
+              <span className="mt-1.5 block">
+                <StateOf invoice={invoice} />
+              </span>
             </>
           ),
           right: (
-            <span className="flex flex-col items-end gap-1">
-              <span
-                className={`numeric font-semibold ${invoice.overdueDays !== null ? 'text-conflict' : ''}`}
-              >
-                {euros(invoice.openCents)}
-              </span>
-              <StateOf invoice={invoice} />
+            <span
+              className={`numeric font-semibold ${invoice.overdueDays !== null ? 'text-conflict' : ''}`}
+            >
+              {euros(invoice.openCents)}
             </span>
           ),
         })),
