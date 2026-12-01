@@ -328,6 +328,48 @@ export async function supersededBy(
   return rows.rows[0]?.number ?? null
 }
 
+/**
+ * Whether setting a payment's credit off against a final invoice would bind
+ * it to a second one: the number of the other, or null. A final invoice that
+ * takes off a progress invoice the payment paid binds a payment on it to
+ * itself, which then goes back only with its cancellation (#327). Bound to
+ * two, the cancellation of each would wait for the other.
+ */
+async function boundToAnother(
+  tx: TenantTransaction,
+  paymentId: string,
+  invoice: { readonly kind: string; readonly number: string | null },
+): Promise<string | null> {
+  if (invoice.kind !== 'final_invoice' || invoice.number === null) {
+    return null
+  }
+
+  const finals = await supersedingFinals(tx)
+  const paidOn = await tx
+    .select({ kind: documents.kind, number: documents.number })
+    .from(paymentAllocations)
+    .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
+    .where(eq(paymentAllocations.paymentId, paymentId as never))
+  const binding = new Set(
+    paidOn.flatMap((row) => {
+      const final = row.number === null ? undefined : finals.get(row.number)
+
+      return row.kind === 'progress_invoice' && final !== undefined ? [final] : []
+    }),
+  )
+  const onFinals = new Set(
+    paidOn.flatMap((row) =>
+      row.kind === 'final_invoice' && row.number !== null ? [row.number] : [],
+    ),
+  )
+
+  if (!binding.has(invoice.number)) {
+    return null
+  }
+
+  return [...binding].find((number) => number !== invoice.number && onFinals.has(number)) ?? null
+}
+
 /** The numbers of every progress invoice an issued final invoice takes off. */
 async function supersededNumbers(tx: TenantTransaction): Promise<ReadonlySet<string>> {
   return new Set((await supersedingFinals(tx)).keys())
@@ -1010,6 +1052,16 @@ export async function setOffCredit(
 
   if (final !== null) {
     throw new PaymentRefused(supersededSentence(final, invoice.number, 'Das Guthaben'))
+  }
+
+  const bound = await boundToAnother(tx, payment.id, invoice)
+
+  if (bound !== null) {
+    throw new PaymentRefused(
+      `Das Guthaben ist schon mit der Schlussrechnung ${bound} verrechnet, die eine von dieser ` +
+        'Zahlung bezahlte Abschlagsrechnung abzieht. Mit einer zweiten solchen ließe sich keine ' +
+        'der beiden Schlussrechnungen mehr stornieren. Den Rest bitte zurückzahlen.',
+    )
   }
 
   const open = await openOf(tx, invoice)

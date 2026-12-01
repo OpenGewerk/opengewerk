@@ -1559,14 +1559,8 @@ describe('the payments from before, at the start of the server', () => {
 })
 
 describe('cancelling a final invoice whose payment paid the progress invoice it takes off', () => {
-  /** A payment on a progress invoice, its credit set off against the final invoice that takes it off. */
-  async function entangled() {
-    const of = await business('Elektro Kreuz GmbH')
-    const progress = await issued(of, 'progress_invoice')
-    const { payment } = await paid(of, {
-      amountCents: gross + 5_000,
-      shares: [{ documentId: progress.id, amountCents: gross }],
-    })
+  /** The final invoice that takes a progress invoice off, issued with what came in on it. */
+  async function finalOf(of: Business, progress: DocumentRow): Promise<DocumentRow> {
     const final = (
       await http()
         .post(`/documents/${progress.id}/successors`)
@@ -1590,11 +1584,26 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
         unitPriceCents: 10_000,
       })
       .expect(201)
-    await http()
-      .post(`/documents/${final.id}/issue`)
-      .set('x-test-identity', of.office)
-      .send({ received: { [progress.number ?? '']: gross } })
-      .expect(201)
+
+    return (
+      await http()
+        .post(`/documents/${final.id}/issue`)
+        .set('x-test-identity', of.office)
+        .send({ received: { [progress.number ?? '']: gross } })
+        .expect(201)
+    ).body as DocumentRow
+  }
+
+  /** A payment on a progress invoice, its credit set off against the final invoice that takes it off. */
+  async function entangled() {
+    const of = await business('Elektro Kreuz GmbH')
+    const progress = await issued(of, 'progress_invoice')
+    const { payment } = await paid(of, {
+      amountCents: gross + 5_000,
+      shares: [{ documentId: progress.id, amountCents: gross }],
+    })
+    const final = await finalOf(of, progress)
+
     await http()
       .post(`/payments/${payment.id}/set-offs`)
       .set('x-test-identity', of.office)
@@ -1646,6 +1655,43 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     expect(
       (await openItemsOf(of)).invoices.find((item) => item.documentId === progress.id)?.openCents,
     ).toBe(gross)
+  })
+
+  it('sets no credit off against a second final invoice that would bind the payment as well', async () => {
+    const of = await business('Elektro Doppel GmbH')
+    const first = await issued(of, 'progress_invoice')
+    const second = await issued(of, 'progress_invoice')
+    const { payment } = await paid(of, {
+      amountCents: 2 * gross + 10_000,
+      shares: [
+        { documentId: first.id, amountCents: gross },
+        { documentId: second.id, amountCents: gross },
+      ],
+    })
+    const firstFinal = await finalOf(of, first)
+    const secondFinal = await finalOf(of, second)
+
+    await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: firstFinal.id, amountCents: 5_000, on: today })
+      .expect(201)
+
+    const refused = await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: secondFinal.id, amountCents: 5_000, on: today })
+      .expect(422)
+
+    expect((refused.body as { message: string }).message).toContain(
+      `Schlussrechnung ${firstFinal.number ?? ''} verrechnet`,
+    )
+    // Against the first one again it goes: that binds nothing new.
+    await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: firstFinal.id, amountCents: 1_000, on: today })
+      .expect(201)
   })
 
   it('takes nothing along for whoever may cancel invoices but not write payments', async () => {
