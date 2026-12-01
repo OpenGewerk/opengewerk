@@ -243,7 +243,7 @@ export function OpenItemsScreen() {
               onChange={(event) => {
                 setSearch(event.target.value)
               }}
-              className={`h-8 w-[300px] max-w-full rounded-control border border-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 ${needle === '' ? 'max-sm:hidden' : ''}`}
+              className={`h-8 w-[300px] max-w-full rounded-control border border-control bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 ${needle === '' ? 'max-sm:hidden' : ''}`}
             />
             <Chip
               pressed={filter === 'open'}
@@ -343,7 +343,7 @@ function Figure({
   readonly alarm?: boolean
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-[3px] rounded-panel border border-line bg-surface px-3.5 py-2.5">
+    <div className="flex min-w-0 flex-col gap-[3px] rounded-card border border-line bg-surface px-3.5 py-2.5">
       <span className="text-[13px] text-ink-muted">{title}</span>
       <span className={`numeric text-[20px] font-semibold ${alarm ? 'text-conflict' : 'text-ink'}`}>
         {value}
@@ -837,7 +837,7 @@ export function PaymentDialog({
                             }))
                             setProblem(null)
                           }}
-                          className="numeric h-[34px] w-full rounded-control border border-strong bg-input px-2.5 text-right text-[14px] text-ink"
+                          className="numeric h-[34px] w-full rounded-control border border-control bg-input px-2.5 text-right text-[14px] text-ink"
                         />
                         <span className="text-[14px] text-ink-muted">€</span>
                       </span>

@@ -64,6 +64,8 @@ const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
   'funding_programs.evidence': null,
   'instance_settings.measures': null,
   'instance_settings.subprocessors': null,
+  // The part of an invoice an allocation of a payment pays (#327), figures and no file.
+  'payment_allocations.split': null,
   // The protocols of a handover, by their ids.
   'pv_handovers.content': null,
   // What a device wanted and the server found for a record that changed in

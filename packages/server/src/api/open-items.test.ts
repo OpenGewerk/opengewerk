@@ -459,6 +459,33 @@ describe('a payment', () => {
     expect(await balanceOf(east, '1400')).toBe(0)
   })
 
+  it('books revenue and tax from the receivables for an invoice from before the chart, under cash accounting', async () => {
+    const early = await business('Elektro Früh GmbH', { cash: true })
+    // Issued before the business kept a journal: the invoice has no booking.
+    const invoice = await issued(early)
+
+    await admin.query("insert into chart_choices (tenant_id, chart) values ($1, 'skr03')", [
+      early.id,
+    ])
+
+    const { payment, allocations } = await paid(early, {
+      amountCents: 10_000,
+      shares: [{ documentId: invoice.id, amountCents: 10_000 }],
+    })
+    const booking = (await bookingsOfPayment(payment.id)).find(
+      (entry) => entry.allocation_id === allocations[0]?.id,
+    )
+
+    expect(booking?.lines).toEqual(
+      expect.arrayContaining([
+        { account: '1400', side: 'debit', amount_cents: 10_000 },
+        { account: '8400', side: 'credit', amount_cents: 8_403 },
+        { account: '1776', side: 'credit', amount_cents: 1_597 },
+      ]),
+    )
+    expect(booking?.lines).toHaveLength(3)
+  })
+
   it('moves the tax of a progress invoice when it is paid, under accrual accounting too', async () => {
     const progress = await issued(north, 'progress_invoice')
     const { payment } = await paid(north, {

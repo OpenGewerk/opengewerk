@@ -48,6 +48,8 @@ describe('the change log in the words of the office', () => {
       'suppliers',
       'defects',
     ])
-    expect(audit.partsOf('documents').map((part) => part.table)).toContain('payments')
+    // An invoice shows what of a payment went to it, a customer the money it paid (#327).
+    expect(audit.partsOf('documents').map((part) => part.table)).toContain('payment_allocations')
+    expect(audit.partsOf('customers').map((part) => part.table)).toContain('payments')
   })
 })

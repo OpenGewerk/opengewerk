@@ -18,7 +18,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Zahlungen und Rückzahlungen buchen ins Journal, sobald der Betrieb seinen Kontenrahmen gewählt hat: der Betrag
   zwischen Bank und Forderungen, und bei Ist-Versteuerung und bei Abschlagsrechnungen dazu die Umsatzsteuer, die mit
   der Zahlung fällig wird, anteilig je Steuersatz. Eine Verrechnung bucht nur diese Steuer. So steht die
-  Umsatzsteuer in dem Monat, in dem sie entsteht.
+  Umsatzsteuer in dem Monat, in dem sie entsteht. Ist die Rechnung von vor der Wahl des Kontenrahmens und hat
+  deshalb keine eigene Buchung, buchen Zahlung und Verrechnung in diesen beiden Fällen Erlös und Umsatzsteuer aus den
+  Forderungen, denn sonst stünde der Erlös nirgends.
 - Die Frist „Rechnung überfällig“ (#327): Am Tag nach dem Zahlungsziel entsteht eine Aufgabe, der Zahlung nachzugehen.
   Die Frist entfällt, sobald die Rechnung bezahlt, storniert oder von einer Schlussrechnung abgezogen ist. Die Aufgabe
   hängt an keinem Kunden, Auftrag oder Objekt und kommt deshalb nicht auf die Geräte der Monteure dort, nur auf das

@@ -294,6 +294,7 @@ describe('the tables', () => {
       name === 'secrets' ||
       name === 'location_consents' ||
       name === 'payments' ||
+      name === 'payment_allocations' ||
       name === 'deadlines' ||
       name === 'deadline_settings' ||
       name === 'deadline_runs' ||
