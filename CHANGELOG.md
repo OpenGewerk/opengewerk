@@ -14,7 +14,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   auf die offenen Rechnungen ihres Kunden, die am längsten fällige zuerst, und was darüber hinausgeht, wird Guthaben,
   das sich mit einer späteren Rechnung verrechnen oder zurückzahlen lässt. Die Kundenakte zeigt dasselbe für den
   Kunden. Damit weiß OpenGewerk, was bezahlt ist, und Mahnwesen, Skonto und EÜR bauen darauf auf. Ein Kunde, der nach
-  einer Löschanfrage gesperrt ist, steht dort wie in jeder Liste nicht.
+  einer Löschanfrage gesperrt ist, steht dort wie in jeder Liste nicht und bekommt kein neues Guthaben; erfasst wird
+  bei ihm höchstens, was seine Rechnungen noch fordern.
 - Zahlungen und Rückzahlungen buchen ins Journal, sobald der Betrieb seinen Kontenrahmen gewählt hat: der Betrag
   zwischen Bank und Forderungen, und bei Ist-Versteuerung und bei Abschlagsrechnungen dazu die Umsatzsteuer, die mit
   der Zahlung fällig wird, anteilig je Steuersatz. Eine Verrechnung bucht nur diese Steuer. So steht die

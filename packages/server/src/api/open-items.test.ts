@@ -1706,6 +1706,28 @@ describe('a customer restricted on a request for deletion', () => {
 
     expect(items.invoices.some((item) => item.documentId === invoice.id)).toBe(false)
     expect(items.credits.some((credit) => credit.paymentId === payment.id)).toBe(false)
+
+    // Nor does it get a new credit, which no list would show: not at the
+    // card of an invoice, not on its own. What the invoice asks for is paid.
+    const beyond =
+      'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben.'
+    const atCard = await http()
+      .post(`/documents/${invoice.id}/payments`)
+      .set('x-test-identity', quiet.office)
+      .send({ amountCents: gross + 500, receivedOn: today })
+      .expect(422)
+
+    expect((atCard.body as { message: string }).message).toContain(beyond)
+
+    const alone = await pay(quiet, { amountCents: 1_000, shares: [] }).expect(422)
+
+    expect((alone.body as { message: string }).message).toContain(beyond)
+
+    await http()
+      .post(`/documents/${invoice.id}/payments`)
+      .set('x-test-identity', quiet.office)
+      .send({ amountCents: 1_000, receivedOn: today })
+      .expect(201)
   })
 })
 

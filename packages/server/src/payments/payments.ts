@@ -44,7 +44,7 @@ import {
   paymentAllocations,
   payments,
 } from '../database/schema/index.js'
-import { notRestricted } from '../privacy/customer-erasure.js'
+import { customerRestricted, notRestricted } from '../privacy/customer-erasure.js'
 
 /** A payment or a use of a credit that is not recorded, with the sentence saying why. */
 export class PaymentRefused extends Error {}
@@ -623,6 +623,15 @@ export async function recordPayment(
   if (customer.deletedAt !== null && spread < amountCents) {
     throw new PaymentRefused(
       'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
+    )
+  }
+
+  // Restricted on a request for deletion (Art. 18 DSGVO), it is in no list:
+  // a credit of it could be neither seen nor set off nor paid back, and it
+  // would hold the customer for ever. What its invoices ask for is paid.
+  if (spread < amountCents && (await customerRestricted(tx, customer.id))) {
+    throw new PaymentRefused(
+      'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
     )
   }
 
