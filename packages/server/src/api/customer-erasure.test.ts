@@ -1476,6 +1476,35 @@ describe('a request for deletion answered by erasing the customer (#845)', () =>
 
     expect(await taskStateOf(view.request.id)).toBe('done')
   })
+
+  it('empties a mail its task got while it still hung on the customer (GHSA-vjv2-xvpr-pp34)', async () => {
+    const { family, customer } = await vossberg()
+    const view = (
+      await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
+    ).body as RequestView
+
+    await runDeadlinesOf({ database }, north, new Date())
+    // Written by a release before the task came off the customer, it names him.
+    await admin.query(
+      `insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)
+       select '${north}', 'task_due', 'task_due:' || d.task_id, 'Elektro Nord', 'lena@nord.example', 'Lena',
+              'Fällig: Löschanfrage beantworten', 'Kunde: Ingrid ${family}', d.task_id
+         from deadlines d where d.kind = 'privacy.erasure_request' and d.source_id = $1`,
+      [view.request.id],
+    )
+
+    await erase(customer).expect(201)
+
+    expect(
+      (
+        await admin.query(
+          `select o.subject, o.body, o.status from mail_outbox o join deadlines d on d.task_id = o.task_id
+            where d.source_id = $1`,
+          [view.request.id],
+        )
+      ).rows,
+    ).toEqual([{ subject: '', body: '', status: 'failed' }])
+  })
 })
 
 /** The state of the task of a request for deletion, by the request. */

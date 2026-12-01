@@ -31,13 +31,16 @@ const customerTask = newId<'task'>()
 const jobTask = newId<'task'>()
 const maraTask = newId<'task'>()
 const keptTask = newId<'task'>()
+const requestTask = newId<'task'>()
+const request = newId()
 const inspection = newId<'deadline'>()
 const waiting = newId()
 const sent = newId()
 const ofTheSite = newId()
 const ofMara = newId()
 const ofKept = newId()
-const erasedMails = [waiting, sent, ofTheSite]
+const ofTheRequest = newId()
+const erasedMails = [waiting, sent, ofTheSite, ofTheRequest]
 
 let admin: Pool
 let folder: string
@@ -86,7 +89,14 @@ beforeAll(async () => {
        values ('${customerTask}', '${tenant}', 'Gelöscht', '2026-11-02', 'bruno', '${erased}', null, now()),
               ('${jobTask}', '${tenant}', 'Gelöscht', '2026-11-03', 'bruno', null, '${job}', now()),
               ('${maraTask}', '${tenant}', 'Gelöscht', '2026-11-04', 'bruno', '${leftByMara}', null, now()),
-              ('${keptTask}', '${tenant}', 'Lind anrufen', '2026-11-05', 'bruno', '${kept}', null, null);
+              ('${keptTask}', '${tenant}', 'Lind anrufen', '2026-11-05', 'bruno', '${kept}', null, null),
+              -- The task of the request, without its customer since 0169.
+              ('${requestTask}', '${tenant}', 'Löschanfrage beantworten', '2026-11-06', 'lena', null, null, null);
+     insert into erasure_requests (id, tenant_id, customer_id, received_on, channel, status, answer_due_on, erased_at, created_by)
+       values ('${request}', '${tenant}', '${erased}', '2026-10-06', 'email', 'erased', '2026-11-06', now(), 'bruno');
+     insert into deadlines (tenant_id, kind, source_id, source_label, anchor_on, due_on, task_id, status, closed_at)
+       values ('${tenant}', 'privacy.erasure_request', '${request}', 'Löschanfrage vom 06.10.2026', '2026-10-06',
+               '2026-11-06', '${requestTask}', 'dropped', now());
      insert into deadlines (id, tenant_id, kind, source_id, source_label, installation_id, site_id, anchor_on, due_on)
        values ('${inspection}', '${tenant}', 'installation.inspection', '${cabinet}', 'Gelöscht', '${cabinet}',
                '${erasedSite}', '2022-11-01', '2026-11-01');
@@ -104,6 +114,7 @@ beforeAll(async () => {
      ${mail(ofTheSite, 'deadline_id', inspection, 'Haus Berg')}
      ${mail(ofMara, 'task_id', maraTask, 'Familie Kern')}
      ${mail(ofKept, 'task_id', keptTask, 'Familie Lind')}
+     ${mail(ofTheRequest, 'task_id', requestTask, 'Familie Berg', 'sent')}
      commit;`,
   )
 
@@ -147,6 +158,14 @@ describe('the mails of deletions from before the correction', () => {
         body: '',
         status: 'failed',
         last_error: 'Objekt gelöscht',
+      },
+      [ofTheRequest]: {
+        recipient_address: '',
+        recipient_name: null,
+        subject: '',
+        body: '',
+        status: 'sent',
+        last_error: null,
       },
     })
   })

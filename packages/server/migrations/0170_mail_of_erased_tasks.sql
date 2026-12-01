@@ -18,7 +18,7 @@ DO $$
 DECLARE
 	touched constant text[] := ARRAY[
 		'mail_outbox', 'tasks', 'jobs', 'sites', 'deadlines', 'installations', 'appliances',
-		'defects', 'maintenance_contracts', 'erasures', 'memberships', 'tenant_roles',
+		'defects', 'maintenance_contracts', 'erasures', 'erasure_requests', 'memberships', 'tenant_roles',
 		'audit_entries', 'audit_redactions'];
 	reasons constant jsonb := jsonb_build_object(
 		'customer', 'Gelöscht nach dem Löschkonzept: ein Kunde, mit dem nichts mehr läuft, oder einer, der um das Löschen gebeten hat.',
@@ -49,16 +49,24 @@ BEGIN
 	LOOP
 		IF line.kind = 'customer' THEN
 			-- The mails of its deadlines, jobs and documents it emptied already.
+			-- The task of a request for deletion lost its customer with 0169; a
+			-- mail written for it before names him.
 			SELECT array_agg(o.id) INTO mails
 			  FROM public.mail_outbox o
-			 WHERE o.tenant_id = line.tenant_id AND o.task_id IN (
-			   SELECT t.id FROM public.tasks t
-			    WHERE t.tenant_id = line.tenant_id
-			      AND (t.customer_id = line.record_id
-			        OR t.job_id IN (SELECT j.id FROM public.jobs j
-			                         WHERE j.tenant_id = line.tenant_id AND j.customer_id = line.record_id)
-			        OR t.site_id IN (SELECT s.id FROM public.sites s
-			                          WHERE s.tenant_id = line.tenant_id AND s.customer_id = line.record_id)));
+			 WHERE o.tenant_id = line.tenant_id
+			   AND (o.task_id IN (
+			         SELECT t.id FROM public.tasks t
+			          WHERE t.tenant_id = line.tenant_id
+			            AND (t.customer_id = line.record_id
+			              OR t.job_id IN (SELECT j.id FROM public.jobs j
+			                               WHERE j.tenant_id = line.tenant_id AND j.customer_id = line.record_id)
+			              OR t.site_id IN (SELECT s.id FROM public.sites s
+			                                WHERE s.tenant_id = line.tenant_id AND s.customer_id = line.record_id)))
+			     OR o.task_id IN (
+			         SELECT d.task_id FROM public.deadlines d
+			           JOIN public.erasure_requests r ON r.tenant_id = d.tenant_id AND r.id = d.source_id
+			          WHERE d.tenant_id = line.tenant_id AND d.kind = 'privacy.erasure_request'
+			            AND r.customer_id = line.record_id AND d.task_id IS NOT NULL));
 		ELSE
 			-- What the deletion of a site empties: its tasks and its deadlines.
 			SELECT array_agg(o.id) INTO mails
