@@ -144,7 +144,7 @@ export async function contentForIssuing(
  * The body of an issuing carries, under `received`, what the screen showed as
  * received on each progress invoice, keyed by its number. A progress invoice
  * missing there is not confirmed, and neither is one whose amount differs from
- * what the payments add up to now: somebody recorded or removed a payment
+ * what the payments add up to now: somebody recorded or reversed a payment
  * after the screen was drawn, and what goes out would not be what was checked.
  */
 function unconfirmedPayments(
