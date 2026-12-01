@@ -31,6 +31,22 @@ const customerTask = newId<'task'>()
 const jobTask = newId<'task'>()
 const maraTask = newId<'task'>()
 const keptTask = newId<'task'>()
+// At a site of a deleted customer that is not deleted itself.
+const keptSite = newId<'site'>()
+const keptJob = newId<'job'>()
+const atKeptJob = newId<'task'>()
+const atKeptSite = newId<'task'>()
+const untouched = newId<'task'>()
+const madeLater = newId<'task'>()
+const siteUntouched = newId<'task'>()
+const siteMadeLater = newId<'task'>()
+const laterDeadline = newId<'deadline'>()
+// A site deleted by who leads, of a customer deleted by somebody who no
+// longer does: only the deletion of the site reaches its mails.
+const maraSite = newId<'site'>()
+const maraJob = newId<'job'>()
+const atMaraSite = newId<'task'>()
+const atMaraJob = newId<'task'>()
 const requestTask = newId<'task'>()
 const request = newId()
 const inspection = newId<'deadline'>()
@@ -40,7 +56,36 @@ const ofTheSite = newId()
 const ofMara = newId()
 const ofKept = newId()
 const ofTheRequest = newId()
-const erasedMails = [waiting, sent, ofTheSite, ofTheRequest]
+const ofKeptJob = newId()
+const ofKeptSite = newId()
+const ofUntouched = newId()
+const ofMadeLater = newId()
+const ofSiteUntouched = newId()
+const ofSiteMadeLater = newId()
+const ofLaterDeadline = newId()
+const ofMaraSite = newId()
+const ofMaraJob = newId()
+const erasedMails = [
+  waiting,
+  sent,
+  ofTheSite,
+  ofTheRequest,
+  ofKeptJob,
+  ofKeptSite,
+  ofMaraSite,
+  ofMaraJob,
+]
+const keptMails = [
+  ofMara,
+  ofKept,
+  ofUntouched,
+  ofMadeLater,
+  ofSiteUntouched,
+  ofSiteMadeLater,
+  ofLaterDeadline,
+]
+/** The day the deletions were done, and a day before and after it. */
+const [before, deletedAt, after] = ['2026-09-01', '2026-10-01', '2026-11-01']
 
 let admin: Pool
 let folder: string
@@ -80,30 +125,46 @@ beforeAll(async () => {
        values ('${erased}', '${tenant}', 'private', 'Gelöscht'), ('${leftByMara}', '${tenant}', 'private', 'Gelöscht'),
               ('${kept}', '${tenant}', 'private', 'Familie Lind');
      insert into sites (id, tenant_id, customer_id, designation)
-       values ('${erasedSite}', '${tenant}', '${erased}', 'Gelöscht'), ('${otherSite}', '${tenant}', '${kept}', 'Haus Lind');
+       values ('${erasedSite}', '${tenant}', '${erased}', 'Gelöscht'), ('${otherSite}', '${tenant}', '${kept}', 'Haus Lind'),
+              ('${keptSite}', '${tenant}', '${erased}', 'Haus Berg'), ('${maraSite}', '${tenant}', '${leftByMara}', 'Gelöscht');
      insert into installations (id, tenant_id, site_id, kind, designation)
        values ('${cabinet}', '${tenant}', '${erasedSite}', 'meter_cabinet', 'Gelöscht');
      insert into jobs (id, tenant_id, customer_id, site_id, kind, status, designation)
-       values ('${job}', '${tenant}', '${erased}', '${erasedSite}', 'project', 'completed', 'Gelöscht');
-     insert into tasks (id, tenant_id, title, due_on, assignee_user_id, customer_id, job_id, deleted_at)
-       values ('${customerTask}', '${tenant}', 'Gelöscht', '2026-11-02', 'bruno', '${erased}', null, now()),
-              ('${jobTask}', '${tenant}', 'Gelöscht', '2026-11-03', 'bruno', null, '${job}', now()),
-              ('${maraTask}', '${tenant}', 'Gelöscht', '2026-11-04', 'bruno', '${leftByMara}', null, now()),
-              ('${keptTask}', '${tenant}', 'Lind anrufen', '2026-11-05', 'bruno', '${kept}', null, null),
+       values ('${job}', '${tenant}', '${erased}', '${erasedSite}', 'project', 'completed', 'Gelöscht'),
+              ('${keptJob}', '${tenant}', '${erased}', '${keptSite}', 'project', 'completed', 'Gelöscht'),
+              ('${maraJob}', '${tenant}', '${leftByMara}', '${maraSite}', 'project', 'completed', 'Gelöscht');
+     insert into tasks (id, tenant_id, title, due_on, assignee_user_id, customer_id, job_id, site_id, deleted_at, created_at)
+       values ('${customerTask}', '${tenant}', 'Gelöscht', '2026-11-02', 'bruno', '${erased}', null, null, '${deletedAt}', '${before}'),
+              ('${jobTask}', '${tenant}', 'Gelöscht', '2026-11-03', 'bruno', null, '${job}', null, '${deletedAt}', '${before}'),
+              ('${maraTask}', '${tenant}', 'Gelöscht', '2026-11-04', 'bruno', '${leftByMara}', null, null, '${deletedAt}', '${before}'),
+              ('${keptTask}', '${tenant}', 'Lind anrufen', '2026-11-05', 'bruno', '${kept}', null, null, null, '${before}'),
               -- The task of the request, without its customer since 0169.
-              ('${requestTask}', '${tenant}', 'Löschanfrage beantworten', '2026-11-06', 'lena', null, null, null);
+              ('${requestTask}', '${tenant}', 'Löschanfrage beantworten', '2026-11-06', 'lena', null, null, null, null, '${before}'),
+              -- Emptied with the customer, at his job and at his site that stays.
+              ('${atKeptJob}', '${tenant}', 'Gelöscht', '2026-11-07', 'bruno', null, '${keptJob}', null, '${deletedAt}', '${before}'),
+              ('${atKeptSite}', '${tenant}', 'Gelöscht', '2026-11-08', 'bruno', null, null, '${keptSite}', '${deletedAt}', '${before}'),
+              -- Not emptied by any deletion, and made after one at the site.
+              ('${untouched}', '${tenant}', 'Zähler ablesen', '2026-11-09', 'bruno', null, null, '${keptSite}', null, '${before}'),
+              ('${madeLater}', '${tenant}', 'Gelöscht', '2026-11-10', 'bruno', null, null, '${keptSite}', '${after}', '${after}'),
+              ('${siteUntouched}', '${tenant}', 'Zähler tauschen', '2026-11-11', 'bruno', null, null, '${erasedSite}', null, '${before}'),
+              ('${siteMadeLater}', '${tenant}', 'Gelöscht', '2026-11-12', 'bruno', null, null, '${erasedSite}', '${after}', '${after}'),
+              ('${atMaraSite}', '${tenant}', 'Gelöscht', '2026-11-13', 'bruno', null, null, '${maraSite}', '${deletedAt}', '${before}'),
+              ('${atMaraJob}', '${tenant}', 'Gelöscht', '2026-11-14', 'bruno', null, '${maraJob}', null, '${deletedAt}', '${before}');
      insert into erasure_requests (id, tenant_id, customer_id, received_on, channel, status, answer_due_on, erased_at, created_by)
        values ('${request}', '${tenant}', '${erased}', '2026-10-06', 'email', 'erased', '2026-11-06', now(), 'bruno');
      insert into deadlines (tenant_id, kind, source_id, source_label, anchor_on, due_on, task_id, status, closed_at)
        values ('${tenant}', 'privacy.erasure_request', '${request}', 'Löschanfrage vom 06.10.2026', '2026-10-06',
                '2026-11-06', '${requestTask}', 'dropped', now());
-     insert into deadlines (id, tenant_id, kind, source_id, source_label, installation_id, site_id, anchor_on, due_on)
+     insert into deadlines (id, tenant_id, kind, source_id, source_label, installation_id, site_id, anchor_on, due_on, created_at)
        values ('${inspection}', '${tenant}', 'installation.inspection', '${cabinet}', 'Gelöscht', '${cabinet}',
-               '${erasedSite}', '2022-11-01', '2026-11-01');
-     insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
-       values ('${tenant}', 'customer', '${erased}', 'Kunde', false, 12, 'lena'),
-              ('${tenant}', 'site', '${erasedSite}', 'Objekt', false, 30, 'lena'),
-              ('${tenant}', 'customer', '${leftByMara}', 'Kunde', false, 12, 'mara');
+               '${erasedSite}', '2022-11-01', '2026-11-01', '${before}'),
+              ('${laterDeadline}', '${tenant}', 'maintenance.visit', '${newId()}', 'Wartung', null,
+               '${erasedSite}', '2026-11-01', '2026-12-01', '${after}');
+     insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by, created_at)
+       values ('${tenant}', 'customer', '${erased}', 'Kunde', false, 12, 'lena', '${deletedAt}'),
+              ('${tenant}', 'site', '${erasedSite}', 'Objekt', false, 30, 'lena', '${deletedAt}'),
+              ('${tenant}', 'customer', '${leftByMara}', 'Kunde', false, 12, 'mara', '${deletedAt}'),
+              ('${tenant}', 'site', '${maraSite}', 'Objekt', false, 30, 'lena', '${deletedAt}');
      commit;`,
   )
   await admin.query(
@@ -115,6 +176,15 @@ beforeAll(async () => {
      ${mail(ofMara, 'task_id', maraTask, 'Familie Kern')}
      ${mail(ofKept, 'task_id', keptTask, 'Familie Lind')}
      ${mail(ofTheRequest, 'task_id', requestTask, 'Familie Berg', 'sent')}
+     ${mail(ofKeptJob, 'task_id', atKeptJob, 'Bad Berg')}
+     ${mail(ofKeptSite, 'task_id', atKeptSite, 'Haus Berg')}
+     ${mail(ofUntouched, 'task_id', untouched, 'Haus Berg')}
+     ${mail(ofMadeLater, 'task_id', madeLater, 'Haus Berg')}
+     ${mail(ofSiteUntouched, 'task_id', siteUntouched, 'Haus Berg')}
+     ${mail(ofSiteMadeLater, 'task_id', siteMadeLater, 'Haus Berg')}
+     ${mail(ofLaterDeadline, 'deadline_id', laterDeadline, 'Haus Berg')}
+     ${mail(ofMaraSite, 'task_id', atMaraSite, 'Haus Kern')}
+     ${mail(ofMaraJob, 'task_id', atMaraJob, 'Bad Kern')}
      commit;`,
   )
 
@@ -167,6 +237,40 @@ describe('the mails of deletions from before the correction', () => {
         status: 'sent',
         last_error: null,
       },
+      // Of a customer whose site stays: found through his job and his site.
+      [ofKeptJob]: {
+        recipient_address: '',
+        recipient_name: null,
+        subject: '',
+        body: '',
+        status: 'failed',
+        last_error: 'Kunde gelöscht',
+      },
+      [ofKeptSite]: {
+        recipient_address: '',
+        recipient_name: null,
+        subject: '',
+        body: '',
+        status: 'failed',
+        last_error: 'Kunde gelöscht',
+      },
+      // Of a site only its own deletion reaches: at it and at its job.
+      [ofMaraSite]: {
+        recipient_address: '',
+        recipient_name: null,
+        subject: '',
+        body: '',
+        status: 'failed',
+        last_error: 'Objekt gelöscht',
+      },
+      [ofMaraJob]: {
+        recipient_address: '',
+        recipient_name: null,
+        subject: '',
+        body: '',
+        status: 'failed',
+        last_error: 'Objekt gelöscht',
+      },
     })
   })
 
@@ -198,21 +302,29 @@ describe('the mails of deletions from before the correction', () => {
     ])
   })
 
-  it('stay of a deletion whose person no longer leads, and of a customer nobody deleted', async () => {
+  it('stay of a deletion whose person no longer leads, of a customer nobody deleted, and of what no deletion emptied', async () => {
     const { rows } = await admin.query<{ id: string; subject: string; status: string }>(
-      'select id, subject, status from mail_outbox where id = any ($1) order by subject',
-      [[ofMara, ofKept]],
+      'select id, subject, status from mail_outbox where id = any ($1)',
+      [keptMails],
     )
     const redacted = await admin.query(
       `select 1 from audit_redactions r join audit_entries a on a.id = r.entry_id
         where a.record_id = any ($1)`,
-      [[ofMara, ofKept]],
+      [keptMails],
     )
 
-    expect(rows).toEqual([
-      { id: ofMara, subject: 'Fällig: Familie Kern', status: 'pending' },
-      { id: ofKept, subject: 'Fällig: Familie Lind', status: 'pending' },
-    ])
+    expect(Object.fromEntries(rows.map(({ id, ...rest }) => [id, rest]))).toEqual({
+      [ofMara]: { subject: 'Fällig: Familie Kern', status: 'pending' },
+      [ofKept]: { subject: 'Fällig: Familie Lind', status: 'pending' },
+      // A task at a site of a deleted customer that his deletion did not
+      // empty, one made after it, and the same at a deleted site.
+      [ofUntouched]: { subject: 'Fällig: Haus Berg', status: 'pending' },
+      [ofMadeLater]: { subject: 'Fällig: Haus Berg', status: 'pending' },
+      [ofSiteUntouched]: { subject: 'Fällig: Haus Berg', status: 'pending' },
+      [ofSiteMadeLater]: { subject: 'Fällig: Haus Berg', status: 'pending' },
+      // A deadline at the deleted site made after its deletion.
+      [ofLaterDeadline]: { subject: 'Fällig: Haus Berg', status: 'pending' },
+    })
     expect(redacted.rowCount).toBe(0)
   })
 
