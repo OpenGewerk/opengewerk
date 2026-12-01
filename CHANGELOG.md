@@ -78,7 +78,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   noch etwas offen ist.
 - Der Mail-Lauf und das Löschen eines Kunden oder Objekts warten nicht mehr gegenseitig aufeinander (#1172). Das
   Abholen fälliger Mails nimmt jetzt zuerst die Schreibsperren des Betriebs, wie jede protokollierte Änderung, und erst
-  dann ihre Zeilen. Warum: Holte der Mail-Lauf gerade eine Mail ab, die das Löschen leeren wollte, brach PostgreSQL eine
+  dann ihre Zeilen; ebenso der Vermerk, dass eine Mail hinaus ist oder gescheitert. Warum: Holte der Mail-Lauf gerade eine Mail ab, die das Löschen leeren wollte, brach PostgreSQL eine
   der beiden Seiten mit einer Verklemmung ab.
 
 ### Sicherheit
@@ -109,7 +109,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   oder gesperrt ist: Ein Löschen, das gerade läuft, ist dann zu Ende, eines, das danach beginnt, leert die Mail mit. Was
   eine Person von Hand schickt, geht an einen gelöschten Kunden weiter, an einen nach dem Löschkonzept gelöschten aber
   nicht mehr. Der Mail-Lauf verschickt eine Mail nur, solange sie noch wartet, und hält ihre Zeile, bis sie hinaus ist;
-  als versendet oder gescheitert vermerkt er sie nur, solange sie wartet. Warum: Eine Mail, die während des Löschens
+  ein Löschen, das sie gerade leeren will, wartet so lange, längstens zwei Minuten. Als versendet oder gescheitert
+  vermerkt er sie nur, solange sie wartet. Warum: Eine Mail, die während des Löschens
   entstand oder schon abgeholt war, ging mit Namen und Adresse hinaus, und der Vermerk überschrieb „Kunde gelöscht“.
 
 ## [0.10.0] - 2026-11-30

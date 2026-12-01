@@ -63,7 +63,13 @@ export interface MailOutboxStore<Message extends OutboxMessage = OutboxMessage> 
    * leaves nothing to send (GHSA-rwx6-q8x4-7q47).
    */
   holdWaiting(tx: TenantTransaction, message: Pick<Message, 'id' | 'attempts'>): Promise<boolean>
-  /** The message went out, if it still waits; a deletion meanwhile stays. */
+  /**
+   * The message went out, if it still waits; a deletion meanwhile stays.
+   *
+   * Like the claim and every mark below, it takes the write locks of the
+   * tenant before the row, so that it never holds the row a deletion wants
+   * while waiting for the locks the deletion holds (opengewerk#1172).
+   */
   markSent(tx: TenantTransaction, id: Message['id'], now: Date): Promise<void>
   /**
    * The message did not go out this time.
@@ -151,6 +157,7 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
     },
 
     async markSent(tx, id, now) {
+      await holdTenantWrites(tx)
       await tx
         .update(outbox)
         .set({ status: 'sent', sentAt: now, lastError: null, updatedAt: now })
@@ -161,6 +168,7 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
       const givenUp = failure.permanent || row.attempts >= maximumAttempts
       const reason = [failure.code, failure.message].filter(Boolean).join(': ').slice(0, 1000)
 
+      await holdTenantWrites(tx)
       await tx
         .update(outbox)
         .set({
@@ -176,6 +184,7 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
     },
 
     async giveUpPending(tx, reason, now) {
+      await holdTenantWrites(tx)
       await tx
         .update(outbox)
         .set({ status: 'failed', lastError: reason, nextAttemptAt: now, updatedAt: now })

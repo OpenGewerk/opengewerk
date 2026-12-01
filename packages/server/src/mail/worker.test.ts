@@ -623,6 +623,62 @@ describe('a message and the deletion of what it names', () => {
     }
   })
 
+  // A deletion holds the write locks of the business from its first logged
+  // change and empties the outbox after; a mark comes between the two.
+  for (const [name, mark] of [
+    [
+      'is marked sent',
+      (tx: Parameters<typeof outbox.markSent>[0], id: string) =>
+        outbox.markSent(tx, id as never, morning),
+    ],
+    [
+      'is marked failed',
+      (tx: Parameters<typeof outbox.markSent>[0], id: string) =>
+        outbox.markFailed(
+          tx,
+          { id: id as never, attempts: 1 },
+          new MailDeliveryError('Der Server antwortet nicht.', 'ECONNECTION', null),
+          morning,
+        ),
+    ],
+    [
+      'is given up with its server',
+      (tx: Parameters<typeof outbox.markSent>[0]) =>
+        outbox.giveUpPending(tx, 'Der Mailserver wurde entfernt.', morning),
+    ],
+  ] as const) {
+    it(`${name} beside a deletion, without the two waiting for each other (opengewerk#1172)`, async () => {
+      const id = await aWaitingMail()
+      const deleting = await admin.connect()
+
+      try {
+        await deleting.query('begin')
+        await deleting.query(
+          `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'britta', true),
+                  set_config('app.reason', 'Gelöscht', true)`,
+          [north],
+        )
+        await deleting.query('select public.file_naming_lock($1)', [north])
+
+        const marking = database.forTenant({ tenantId: north, reason: 'mail' }, async (tx) => {
+          await mark(tx, id)
+        })
+
+        await sessionWaitsForALock(admin)
+        await deleting.query(emptying, [id])
+        await deleting.query('commit')
+        await marking
+      } finally {
+        await deleting.query('rollback').catch(() => undefined)
+        deleting.release()
+      }
+
+      expect(
+        (await admin.query('select status, last_error from mail_outbox where id = $1', [id])).rows,
+      ).toEqual([{ status: 'failed', last_error: 'Kunde gelöscht' }])
+    })
+  }
+
   it('sends nothing a deletion emptied after the claim (GHSA-rwx6-q8x4-7q47)', async () => {
     const id = await aWaitingMail('appointment_confirmation')
     const post = recording()
