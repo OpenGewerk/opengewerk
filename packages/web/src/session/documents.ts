@@ -163,6 +163,8 @@ export interface PaymentsOf {
   readonly payments: readonly InvoicePayment[]
   readonly billedCents: number
   readonly receivedCents: number
+  /** The final invoice that takes this progress invoice off, or null (#327). */
+  readonly takenOffBy: string | null
 }
 
 /**

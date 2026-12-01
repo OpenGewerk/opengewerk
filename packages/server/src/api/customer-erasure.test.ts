@@ -662,6 +662,43 @@ describe('what is due (#845)', () => {
     expect(view.dueOn).toBe('2031-01-01')
   })
 
+  it('is no customer with a credit still owed, and a payment and its refund count as contact (#327)', async () => {
+    const { customer } = await vossberg()
+    const payment = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+       values ($1, $2, $3, 5000, '2021-03-01', 'outside')`,
+      [payment, north, customer],
+    )
+    await runDeadlinesOf({ database }, north, new Date())
+
+    expect(
+      (
+        await admin.query(
+          "select 1 from deadlines where kind = 'privacy.customer_erasure' and status = 'open' and source_id = $1",
+          [customer],
+        )
+      ).rowCount,
+    ).toBe(0)
+
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+       values ($1, $2, 'refund', 5000, '2021-04-01')`,
+      [north, payment],
+    )
+    await runDeadlinesOf({ database }, north, new Date())
+
+    const { rows } = await admin.query<{ source_label: string; due_on: string }>(
+      "select source_label, due_on::text from deadlines where kind = 'privacy.customer_erasure' and source_id = $1",
+      [customer],
+    )
+
+    expect(rows).toEqual([
+      { source_label: 'Privatkunde, letzter Kontakt 01.04.2021', due_on: '2024-04-01' },
+    ])
+  })
+
   it('moves with the months the business sets', async () => {
     const { customer } = await vossberg()
 

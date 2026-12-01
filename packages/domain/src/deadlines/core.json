@@ -115,7 +115,7 @@
       "key": "privacy.customer_erasure",
       "trade": null,
       "title": "Kunde löschen",
-      "about": "Ein Kunde ist zum Löschen fällig, wenn mit ihm nichts mehr läuft, kein offener Auftrag, kein laufender Wartungsvertrag, kein Beleg mehr aufzubewahren und keine Gewährleistung, und seit einer Zahl von Monaten kein Kontakt war; hat er um das Löschen gebeten, ohne die Monate (Löschkonzept). Er steht dann unter Einstellungen, Datenschutz, wo das Löschen bestätigt wird; steht die Art dort auf automatisch, löscht der Lauf ihn von selbst. Ein späterer Kontakt verschiebt die Frist, ein neuer Auftrag lässt sie entfallen.",
+      "about": "Ein Kunde ist zum Löschen fällig, wenn mit ihm nichts mehr läuft, kein offener Auftrag, kein laufender Wartungsvertrag, kein Beleg mehr aufzubewahren, keine Gewährleistung und kein Guthaben, das der Betrieb ihm noch schuldet, und seit einer Zahl von Monaten kein Kontakt war; hat er um das Löschen gebeten, ohne die Monate (Löschkonzept). Er steht dann unter Einstellungen, Datenschutz, wo das Löschen bestätigt wird; steht die Art dort auf automatisch, löscht der Lauf ihn von selbst. Ein späterer Kontakt verschiebt die Frist, ein neuer Auftrag lässt sie entfallen.",
       "source": "customer",
       "intervalDays": null,
       "intervalMonths": 36,

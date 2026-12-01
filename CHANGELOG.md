@@ -35,6 +35,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   auch das zurück.
 - Zahlung, Verrechnung und Rückzahlung schickt das Formular mit einem Schlüssel (#327). Geht eine Antwort verloren und
   dieselbe Anfrage kommt noch einmal, bucht der Server sie nicht ein zweites Mal.
+- Ein Kunde, dem der Betrieb aus einem Guthaben noch Geld schuldet, wird nicht gelöscht (#327). Solange das Guthaben
+  weder verrechnet noch zurückgezahlt ist, läuft mit ihm noch etwas; der Tag einer Zahlung und einer Rückzahlung zählt
+  als Kontakt.
+- Die Karte an einer Abschlagsrechnung, die eine Schlussrechnung abzieht, nennt diese Schlussrechnung statt eines
+  offenen Betrags und bietet weder Erfassen noch Stornieren an (#327). Den Rest fordert die Schlussrechnung.
 - Die Zahlungen, die seit der Wahl des Kontenrahmens an Rechnungen erfasst wurden, bucht der Server beim ersten
   Start nach dem Update einmal nach (#327). Zahlungen aus der Zeit davor bleiben außerhalb des Journals, wie die
   Belege aus dieser Zeit.

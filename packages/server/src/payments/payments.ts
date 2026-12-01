@@ -588,21 +588,6 @@ export async function recordPayment(
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
   }
 
-  // Sent again after a lost answer: what the first request wrote.
-  const replay =
-    key === null
-      ? null
-      : await earlierPayment(
-          tx,
-          key,
-          { customerId: customer.id, amountCents, receivedOn },
-          spreadAs(input.shares as readonly Share[]),
-        )
-
-  if (replay !== null) {
-    return replay
-  }
-
   // In the order of the keys of the invoices, as the database orders them,
   // so that two payments lock them in the same order.
   const shares = (input.shares as readonly Share[])
@@ -633,6 +618,28 @@ export async function recordPayment(
       )
     }
 
+    invoices.push(invoice)
+  }
+
+  // Sent again after a lost answer: what the first request wrote. Asked with
+  // the invoices locked, so that the same request sent while the first still
+  // ran waits for it and finds it, instead of finding the invoices paid.
+  const replay =
+    key === null
+      ? null
+      : await earlierPayment(
+          tx,
+          key,
+          { customerId: customer.id, amountCents, receivedOn },
+          spreadAs(shares),
+        )
+
+  if (replay !== null) {
+    return replay
+  }
+
+  for (const [index, share] of shares.entries()) {
+    const invoice = invoices[index] as Invoice
     const final = await supersededBy(tx, invoice.number)
 
     if (final !== null) {
@@ -647,8 +654,6 @@ export async function recordPayment(
           `${euros(open)}.`,
       )
     }
-
-    invoices.push(invoice)
   }
 
   const chart = await chosenChartOf(tx)
@@ -1225,6 +1230,12 @@ export interface PaymentsOf {
   /** What the invoice asks for, gross, as its frozen state says. */
   readonly billedCents: number
   readonly receivedCents: number
+  /**
+   * The number of the issued final invoice that takes this progress invoice
+   * off, or null: then nothing on it is open any more, and nothing on it is
+   * recorded or reversed.
+   */
+  readonly takenOffBy: string | null
 }
 
 /**
@@ -1237,7 +1248,7 @@ export async function paymentsOf(
   documentId: DocumentId,
 ): Promise<PaymentsOf | null> {
   const [document] = await tx
-    .select({ kind: documents.kind, status: documents.status })
+    .select({ kind: documents.kind, status: documents.status, number: documents.number })
     .from(documents)
     .where(eq(documents.id, documentId))
 
@@ -1279,6 +1290,8 @@ export async function paymentsOf(
     })),
     billedCents: currentContent(snapshot.content).billed.grossCents,
     receivedCents: rows.reduce((sum, row) => sum + row.allocation.amountCents, 0),
+    takenOffBy:
+      document.kind === 'progress_invoice' ? await supersededBy(tx, document.number) : null,
   }
 }
 

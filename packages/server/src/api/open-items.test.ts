@@ -863,6 +863,53 @@ describe('reversing a payment', () => {
   })
 })
 
+describe('the same payment sent again while the first still waits', () => {
+  it('waits for it and answers with the one payment', async () => {
+    const invoice = await issued(north)
+    const key = newId<'payment'>()
+    const body = {
+      amountCents: gross,
+      shares: [{ documentId: invoice.id, amountCents: gross }],
+      key,
+    }
+    // Something else holds the invoice, so that both requests wait for it.
+    const holding = heldOpen(database, north.id, (tx) =>
+      tx.execute(sql`select 1 from documents where id = ${invoice.id} for update`),
+    )
+
+    await holding.open
+
+    const first = Promise.resolve(pay(north, body))
+
+    await untilWaiting(admin, first)
+
+    const second = Promise.resolve(pay(north, body))
+    const deadline = Date.now() + 2000
+
+    while (Date.now() < deadline) {
+      const { rows } = await admin.query<{ waiting: number }>(
+        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+      )
+
+      if ((rows[0]?.waiting ?? 0) >= 2) {
+        break
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+
+    holding.release()
+    await holding.done
+
+    const answers = await Promise.all([first, second])
+
+    expect(answers.map((answer) => answer.status)).toEqual([201, 201])
+    expect(
+      answers.map((answer) => (answer.body as { payment: { id: string } }).payment.id),
+    ).toEqual([key, key])
+  })
+})
+
 describe('reversing a payment while a final invoice is issued', () => {
   it('waits for the invoice it went to, locked as issuing locks it, before it checks', async () => {
     const invoice = await issued(north)
@@ -1173,6 +1220,20 @@ describe('a final invoice under accrual accounting', () => {
 
     expect(items.invoices.some((item) => item.documentId === progress.id)).toBe(false)
     expect(items.invoices.some((item) => item.documentId === final.id)).toBe(true)
+
+    // The card at the progress invoice says so too, and offers nothing.
+    const card = (
+      await http()
+        .get(`/documents/${progress.id}/payments`)
+        .set('x-test-identity', north.office)
+        .expect(200)
+    ).body as { takenOffBy: string | null }
+    const { rows: named } = await admin.query<{ number: string }>(
+      'select number from documents where id = $1',
+      [final.id],
+    )
+
+    expect(card.takenOffBy).toBe(named[0]?.number)
 
     const refused = await pay(north, {
       amountCents: 1_000,

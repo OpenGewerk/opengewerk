@@ -2846,7 +2846,7 @@ describe('what came in on an invoice (#189)', () => {
     issuedAt: '2026-09-01T08:00:00.000Z',
   })
 
-  function paymentsAre(receivedCents: number) {
+  function paymentsAre(receivedCents: number, takenOffBy: string | null = null) {
     serverSays('GET', '/documents/d-1/payments', () => ({
       status: 200,
       body: {
@@ -2870,6 +2870,7 @@ describe('what came in on an invoice (#189)', () => {
               ],
         billedCents: 57_120,
         receivedCents,
+        takenOffBy,
       },
     }))
   }
@@ -2886,6 +2887,21 @@ describe('what came in on an invoice (#189)', () => {
     expect(card.getByText('Eingegangen').closest('div')?.textContent).toMatch(/300,00\s€/)
     expect(card.getByText('Offen').closest('div')?.textContent).toMatch(/271,20\s€/)
     expect(card.getByText(/12\.09\.2026: 300,00\s€/)).toBeDefined()
+  })
+
+  it('offers nothing to record or reverse once a final invoice takes it off (#327)', async () => {
+    paymentsAre(30_000, 'RE-2026-0009')
+
+    await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+
+    const card = within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
+
+    expect(card.getByText('Abgezogen').closest('div')?.textContent).toMatch(
+      /von der Schlussrechnung RE-2026-0009/,
+    )
+    expect(card.queryByText('Offen')).toBeNull()
+    expect(card.queryByRole('button', { name: 'Eingang erfassen' })).toBeNull()
+    expect(card.queryByRole('button', { name: /stornieren/ })).toBeNull()
   })
 
   it('is recorded in euros and cents, on the day it came in', async () => {

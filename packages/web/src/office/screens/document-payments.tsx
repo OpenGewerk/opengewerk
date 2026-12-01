@@ -98,7 +98,10 @@ export function PaymentsCard({
   }
 
   const { payments, billedCents, receivedCents } = answer.data
-  const open = Math.max(billedCents - receivedCents, 0)
+  // Taken off by a final invoice, it is open no more: the final invoice asks
+  // for the rest, and the server records and reverses nothing on it (#327).
+  const takenOffBy = answer.data.takenOffBy ?? null
+  const open = takenOffBy === null ? Math.max(billedCents - receivedCents, 0) : 0
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -126,9 +129,17 @@ export function PaymentsCard({
         <Facts>
           <Fact label="Gefordert">{euros(billedCents)}</Fact>
           <Fact label="Eingegangen">{euros(receivedCents)}</Fact>
-          <Fact label="Offen">
-            {open > 0 ? <span className="font-bold text-waiting">{euros(open)}</span> : euros(open)}
-          </Fact>
+          {takenOffBy === null ? (
+            <Fact label="Offen">
+              {open > 0 ? (
+                <span className="font-bold text-waiting">{euros(open)}</span>
+              ) : (
+                euros(open)
+              )}
+            </Fact>
+          ) : (
+            <Fact label="Abgezogen">{`von der Schlussrechnung ${takenOffBy}`}</Fact>
+          )}
         </Facts>
         {payments.length > 0 ? (
           <ul className="text-[13px] text-ink">
@@ -149,7 +160,7 @@ export function PaymentsCard({
                     </span>
                   ) : null}
                 </span>
-                {mayWrite ? (
+                {mayWrite && takenOffBy === null ? (
                   <Button
                     size="small"
                     aria-label={`Zahlung vom ${date(payment.receivedOn)} über ${euros(payment.paymentCents)} stornieren`}
