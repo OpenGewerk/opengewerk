@@ -650,6 +650,7 @@ describe('a message and the deletion of what it names', () => {
     it(`${name} beside a deletion, without the two waiting for each other (opengewerk#1172)`, async () => {
       const id = await aWaitingMail()
       const deleting = await admin.connect()
+      let marking: Promise<{ error: unknown } | null> | null = null
 
       try {
         await deleting.query('begin')
@@ -660,17 +661,30 @@ describe('a message and the deletion of what it names', () => {
         )
         await deleting.query('select public.file_naming_lock($1)', [north])
 
-        const marking = database.forTenant({ tenantId: north, reason: 'mail' }, async (tx) => {
-          await mark(tx, id)
-        })
+        marking = database
+          .forTenant({ tenantId: north, reason: 'mail' }, async (tx) => {
+            await mark(tx, id)
+          })
+          .then(
+            () => null,
+            (error: unknown) => ({ error }),
+          )
 
         await sessionWaitsForALock(admin)
         await deleting.query(emptying, [id])
         await deleting.query('commit')
-        await marking
+
+        const failed = await marking
+
+        if (failed) {
+          throw failed.error
+        }
       } finally {
+        // Ends the transaction and gives the connection back whatever went
+        // wrong above, and lets the mark end before the test does.
         await deleting.query('rollback').catch(() => undefined)
         deleting.release()
+        await marking
       }
 
       expect(
