@@ -1599,8 +1599,8 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
   }
 
   /** A payment on a progress invoice, its credit set off against the final invoice that takes it off. */
-  async function entangled() {
-    const of = await business('Elektro Kreuz GmbH')
+  async function entangled(setup: Parameters<typeof business>[1] = {}) {
+    const of = await business('Elektro Kreuz GmbH', setup)
     const progress = await issued(of, 'progress_invoice')
     const { payment } = await paid(of, {
       amountCents: gross + 15_000,
@@ -1927,6 +1927,44 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
         .send({ documentId: final.id, amountCents: 5_000, on: today })
         .expect(422)
     }
+  })
+
+  it('reverses every booking of the payment it takes along, in one request', async () => {
+    const { of, final, payment } = await entangled({ chart: 'skr03', cash: true })
+    const asked = await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({})
+      .expect(409)
+
+    await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({
+        reversing: [payment.id],
+        credits: (asked.body as { credits: Record<string, number> }).credits,
+      })
+      .expect(201)
+
+    const bookings = await bookingsOfPayment(payment.id)
+    const regular = bookings.filter((entry) => entry.kind === 'regular')
+    const net = new Map<string, number>()
+
+    for (const entry of bookings) {
+      for (const line of entry.lines) {
+        net.set(
+          line.account,
+          (net.get(line.account) ?? 0) +
+            (line.side === 'debit' ? line.amount_cents : -line.amount_cents),
+        )
+      }
+    }
+
+    // The money in, the tax of the progress invoice and the set-off: each
+    // with its reversal, and nothing of the payment left on any account.
+    expect(regular.length).toBeGreaterThan(1)
+    expect(bookings.filter((entry) => entry.kind === 'reversal')).toHaveLength(regular.length)
+    expect([...net.values()].every((cents) => cents === 0)).toBe(true)
   })
 
   it('takes nothing along for whoever may cancel invoices but not write payments', async () => {
