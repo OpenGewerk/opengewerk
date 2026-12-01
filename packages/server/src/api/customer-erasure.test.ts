@@ -1053,3 +1053,52 @@ describe('deleting a customer (#845)', () => {
     ).toEqual([{ name: `Ingrid ${family}` }])
   })
 })
+
+describe('deleting a customer whose payment is booked (#327)', () => {
+  it('keeps the payment with its bookings, pointing at the emptied customer', async () => {
+    // A business of its own that keeps a journal, so the payment books.
+    const sven = person('sven', ['owner'], south)
+
+    await admin.query("insert into chart_choices (tenant_id, chart) values ($1, 'skr03')", [south])
+
+    const customer = (
+      (
+        await http()
+          .post('/customers')
+          .set('x-test-identity', sven)
+          .send({ kind: 'private', name: 'Familie Vossberg', ...invoiceable })
+          .expect(201)
+      ).body as { id: string }
+    ).id
+    const recorded = await http()
+      .post('/payments')
+      .set('x-test-identity', sven)
+      .send({ customerId: customer, amountCents: 5000, receivedOn: today, shares: [] })
+      .expect(201)
+    const paymentId = (recorded.body as { payment: { id: string } }).payment.id
+
+    // Paid back, the credit holds the customer no more.
+    await http()
+      .post(`/payments/${paymentId}/refunds`)
+      .set('x-test-identity', sven)
+      .send({ amountCents: 5000, on: today })
+      .expect(201)
+    await record(customer, {}, sven).expect(201)
+    await erase(customer, sven).expect(201)
+
+    const { rows } = await admin.query<{
+      payments: number
+      allocations: number
+      bookings: number
+      name: string
+    }>(
+      `select (select count(*)::int from payments where id = $1) as payments,
+              (select count(*)::int from payment_allocations where payment_id = $1) as allocations,
+              (select count(*)::int from journal_entries where payment_id = $1) as bookings,
+              (select name from customers where id = $2) as name`,
+      [paymentId, customer],
+    )
+
+    expect(rows).toEqual([{ payments: 1, allocations: 1, bookings: 2, name: 'Gelöschter Kunde' }])
+  })
+})

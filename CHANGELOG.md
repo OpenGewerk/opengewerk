@@ -21,8 +21,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Umsatzsteuer in dem Monat, in dem sie entsteht.
 - Die Frist „Rechnung überfällig“ (#327): Am Tag nach dem Zahlungsziel entsteht eine Aufgabe, der Zahlung nachzugehen.
   Die Frist entfällt, sobald die Rechnung bezahlt, storniert oder von einer Schlussrechnung abgezogen ist. Die Aufgabe
-  hängt an der Rechnung und kommt nur auf die Geräte dessen, der sie erledigt, denn ob eine Rechnung bezahlt ist, sieht
-  nur, wer Zahlungen lesen darf.
+  hängt an keinem Kunden, Auftrag oder Objekt und kommt deshalb nicht auf die Geräte der Monteure dort, nur auf das
+  Gerät dessen, der sie erledigt, und auf die Geräte im Büro; ob eine Rechnung bezahlt ist, sieht nur, wer Zahlungen
+  lesen darf.
 - Einschränkung: Entfällt eine Frist, bleibt ihre Aufgabe offen, bis jemand sie erledigt; das gilt für jede Frist mit
   Aufgabe, auch für „Angebot nachfassen“ (#1166).
 
@@ -42,7 +43,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   dieselbe Anfrage kommt noch einmal, bucht der Server sie nicht ein zweites Mal.
 - Ein Kunde, dem der Betrieb aus einem Guthaben noch Geld schuldet, wird nicht gelöscht (#327). Solange das Guthaben
   weder verrechnet noch zurückgezahlt ist, läuft mit ihm noch etwas; der Tag einer Zahlung und einer Rückzahlung zählt
-  als Kontakt.
+  als Kontakt. Beim Löschen geht eine Zahlung mit dem Kunden, wenn sie nichts gebucht hat; eine gebuchte bleibt mit
+  ihren Buchungen und zeigt auf den geleerten Kunden.
 - Die Karte an einer Abschlagsrechnung, die eine Schlussrechnung abzieht, nennt diese Schlussrechnung statt eines
   offenen Betrags und bietet weder Erfassen noch Stornieren an (#327). Den Rest fordert die Schlussrechnung.
 - Die Zahlungen, die seit der Wahl des Kontenrahmens an Rechnungen erfasst wurden, bucht der Server beim ersten
