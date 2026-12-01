@@ -14,6 +14,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useMay } from '../../app/queries.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import { SyncClient } from '../../sync/client.js'
 import { CustomerPrivacyPanel } from './customer-privacy.js'
@@ -29,6 +30,7 @@ let counter = 0
 let roles: readonly ('office' | 'technician')[] = ['office']
 let running: unknown = null
 const posted: { path: string; body: unknown }[] = []
+const asked: string[] = []
 
 const view = {
   request: {
@@ -49,6 +51,11 @@ const view = {
   dueOn: '2026-11-01',
 }
 
+/** Shows once the rights of the person are read, which the panel waits for as well. */
+function RightsRead() {
+  return useMay('customer.read') ? <p>Rechte gelesen</p> : null
+}
+
 async function mount() {
   const client = await SyncClient.start({
     store: await openLocalStore(`customer-privacy${String((counter += 1))}`),
@@ -67,7 +74,12 @@ async function mount() {
       createRoute({
         getParentRoute: () => root,
         path: '/',
-        component: () => <CustomerPrivacyPanel customerId="c-1" customerName="Ute Petersen" />,
+        component: () => (
+          <>
+            <RightsRead />
+            <CustomerPrivacyPanel customerId="c-1" customerName="Ute Petersen" />
+          </>
+        ),
       }),
     ]),
     history: createMemoryHistory({ initialEntries: ['/'] }),
@@ -87,11 +99,14 @@ async function mount() {
 beforeEach(() => {
   server = new TestServer()
   posted.length = 0
+  asked.length = 0
   roles = ['office']
   running = null
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-04T10:00:00Z') })
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+    asked.push(path)
+
     const answer = (status: number, body: unknown) =>
       Promise.resolve(
         new Response(JSON.stringify(body), {
@@ -197,12 +212,15 @@ describe('the card "Datenschutz" (#845)', () => {
     expect(screen.queryByRole('button', { name: 'Löschanfrage erfassen' })).toBeNull()
   })
 
-  it('offers no recording to whoever may not change customers', async () => {
+  it('shows nothing of a request to whoever may not change customers, and asks for none', async () => {
     roles = ['technician']
 
     await mount()
 
-    expect(await screen.findByText('Keine Löschanfrage.')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Löschanfrage erfassen' })).toBeNull()
+    // The rights are read and drawn: the panel would stand by now.
+    expect(await screen.findByText('Rechte gelesen')).toBeTruthy()
+    expect(screen.queryByText('Datenschutz')).toBeNull()
+    expect(screen.queryByText('Keine Löschanfrage.')).toBeNull()
+    expect(asked.some((path) => path.startsWith('/privacy/requests'))).toBe(false)
   })
 })

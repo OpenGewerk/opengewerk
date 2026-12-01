@@ -77,6 +77,18 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.
 
+### Sicherheit
+
+- Die Aufgabe zu einer Löschanfrage hängt an keinem Kunden mehr und kommt nicht mehr auf die Geräte derer, die für den
+  Kunden arbeiten (GHSA-pp52-55hm-2pv7). Ihre Frist hängt wie die einer Auskunftsanfrage an niemandem, und Aufgaben,
+  die schon angelegt sind, verlieren ihren Kunden mit dem Update (Migration 0169); ein Gerät, das eine hielt, lässt sie
+  beim nächsten Abgleich los. Mit der Antwort auf die Anfrage ist ihre Aufgabe erledigt; bisher nahm das Löschen oder
+  Sperren des Kunden sie mit. Ob für einen Kunden eine Löschanfrage läuft, zeigen Kundenakte, Übersicht „Datenschutz“
+  und Liste der Fristen nur noch dem, der Kunden ändern und damit Anfragen erfassen darf; Kunden, die nach dem
+  Löschkonzept fällig sind, sieht, löscht und stellt auf automatisch ebenso nur er, und nur er
+  beantwortet eine Anfrage mit dem Sperren des Kunden. Warum: Ein Monteur mit einem Auftrag beim Kunden sah in seiner App, dass der
+  Kunde um die Löschung seiner Daten gebeten hat, und jeder, der Kunden lesen darf, sah es in der Kundenakte.
+
 ## [0.10.0] - 2026-11-30
 
 Mit der zehnten Fassung beginnt Phase 3 mit der Buchhaltung. Ein Betrieb wählt unter „Einstellungen, Kontenrahmen“

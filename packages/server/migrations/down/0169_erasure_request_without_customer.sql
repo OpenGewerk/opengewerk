@@ -1,0 +1,6 @@
+-- Nothing to take back.
+--
+-- 0169 takes the customer off the deadlines of requests for deletion and off
+-- the tasks made from them. The version before it puts the customer back on
+-- the deadlines with its next pass; the tasks keep none, which that version
+-- gets along with as it does with every task without a customer.

@@ -259,6 +259,42 @@ function bound(
            and ${deadlines.status} = 'open'
            and ${deadlines.remindedFor} = ${deadlines.dueOn}
       `)
+      // A request for deletion answered: its task is done with it, also one
+      // made in the pass the answer came in or left open before an update.
+      // Its deadline drops with the answer, and only that says it is
+      // answered: one ticked off as done leaves a task opened again open.
+      // The task hangs on no customer whose deletion or restriction would
+      // take it along (GHSA-pp52-55hm-2pv7).
+      await tx.execute(sql`
+        update ${tasks}
+           set status = 'done'
+          from ${deadlines} as answered
+         where answered.task_id = ${tasks.id}
+           and answered.tenant_id = ${tasks.tenantId}
+           and answered.kind = 'privacy.erasure_request'
+           and answered.status = 'dropped'
+           and ${tasks.status} = 'open'
+      `)
+      // A task of a request for deletion on a customer, made by the version
+      // before 0169 while the update ran, loses him here, logged, so that a
+      // device that held it lets it go (GHSA-pp52-55hm-2pv7).
+      await tx.execute(sql`
+        update ${tasks}
+           set customer_id = null
+          from ${deadlines} as asked
+         where asked.task_id = ${tasks.id}
+           and asked.tenant_id = ${tasks.tenantId}
+           and asked.kind = 'privacy.erasure_request'
+           and ${tasks.customerId} is not null
+      `)
+      // So does such a deadline, also one that dropped with the answer
+      // before a pass of this version took its values over.
+      await tx.execute(sql`
+        update ${deadlines}
+           set customer_id = null
+         where ${deadlines.kind} = 'privacy.erasure_request'
+           and ${deadlines.customerId} is not null
+      `)
     },
     sentences,
     ...(job.now ? { now: job.now } : {}),

@@ -73,7 +73,8 @@ export interface PrivacyOverview {
   readonly automations: readonly ErasureAutomation[]
   /**
    * The requests for deletion that run (#845), open and restricted, with what
-   * holds each customer; null for somebody who may not read customers.
+   * holds each customer; null for somebody who may not change customers and
+   * so records no requests (GHSA-pp52-55hm-2pv7).
    */
   readonly requests: readonly ErasureRequestView[] | null
   /** Whether the person asking leads the business, and so may delete and switch. */
@@ -126,7 +127,9 @@ export class PrivacyController {
       due: readable.length > 0 ? await dueErasuresOf(tx, day, readable) : null,
       erasures: await erasuresOf(tx),
       automations: await automationsOf(tx),
-      requests: isAllowed(identity, 'customer.read') ? await runningRequestsOf(tx, day) : null,
+      // Who asked to be erased is for whoever records requests, as in the
+      // file of a customer (GHSA-pp52-55hm-2pv7).
+      requests: isAllowed(identity, 'customer.write') ? await runningRequestsOf(tx, day) : null,
       leads: await personLeads(tx, identity.userId, day),
     }))
   }
@@ -195,10 +198,11 @@ export class PrivacyController {
 
   /**
    * The request that runs for a customer, for its file (#845), or null in
-   * `running`. Read with the customers.
+   * `running`. For whoever records requests: that a customer asked to be
+   * erased is not for everybody who reads customers (GHSA-pp52-55hm-2pv7).
    */
   @Get('requests')
-  @RequiresPermission('customer.read')
+  @RequiresPermission('customer.write')
   async request(
     @CurrentIdentity() identity: RequestIdentity,
     @Query('customerId') customerId: unknown,
@@ -297,7 +301,7 @@ export class PrivacyController {
    * first, so that a refusal is a sentence.
    */
   @Post('requests/:id/restriction')
-  @RequiresPermission('customer.read')
+  @RequiresPermission('customer.write')
   async restrict(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('id') id: string,
@@ -385,6 +389,13 @@ export class PrivacyController {
       tenantId: identity.tenantId,
       userId: identity.userId,
       reason: automationReason,
+    }
+
+    // Nobody switches on what she may not see, as nobody confirms it.
+    const read = erasureKindWords[kind].read
+
+    if (!isAllowed(identity, read)) {
+      throw new ForbiddenException(missingPermission(read))
     }
 
     return this.database.forTenant(switching, async (tx) => {

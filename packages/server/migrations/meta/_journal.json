@@ -1184,6 +1184,13 @@
       "when": 1796079195726,
       "tag": "0168_payments_without_document",
       "breakpoints": true
+    },
+    {
+      "idx": 169,
+      "version": "7",
+      "when": 1796122387436,
+      "tag": "0169_erasure_request_without_customer",
+      "breakpoints": true
     }
   ]
 }

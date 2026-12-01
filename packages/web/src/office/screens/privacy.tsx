@@ -26,6 +26,7 @@ import {
 } from '@opengewerk/platform-web'
 import { date, moment, today } from '@opengewerk/platform-web/format'
 import { SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { useRights } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -177,8 +178,8 @@ function DueSection({ overview }: { readonly overview: PrivacyOverview }) {
     return (
       <Panel title="Zum Löschen fällig" roomy>
         <SettingsText muted>
-          Was zum Löschen fällig ist, sieht, wer Leads oder Kunden sehen, Abwesenheiten pflegen oder
-          Akten lesen darf.
+          Was zum Löschen fällig ist, sieht, wer Leads sehen, Kunden ändern, Objekte sehen,
+          Abwesenheiten pflegen oder Akten lesen darf.
         </SettingsText>
       </Panel>
     )
@@ -420,7 +421,7 @@ function RequestsSection({ overview }: { readonly overview: PrivacyOverview }) {
   if (overview.requests === null) {
     return (
       <Panel title="Löschanfragen" roomy>
-        <SettingsText muted>Löschanfragen sieht, wer Kunden sehen darf.</SettingsText>
+        <SettingsText muted>Löschanfragen sieht, wer Kunden ändern darf.</SettingsText>
       </Panel>
     )
   }
@@ -610,6 +611,7 @@ function RequestsSection({ overview }: { readonly overview: PrivacyOverview }) {
 }
 
 function AutomaticSection({ overview }: { readonly overview: PrivacyOverview }) {
+  const rights = useRights()
   const queries = useQueryClient()
   const nameOf = useAuthorName()
   const [busy, setBusy] = useState<ErasureKind | null>(null)
@@ -643,7 +645,10 @@ function AutomaticSection({ overview }: { readonly overview: PrivacyOverview }) 
                 <span className="text-[14px] font-semibold">{erasureKindWords[kind].title}</span>
                 <Status tone={automation ? 'done' : 'neutral'}>{automation ? 'An' : 'Aus'}</Status>
                 <div className="grow" />
-                {overview.leads ? (
+                {/* Switched on only by whoever leads and may see the kind, as the server
+                    asks; switched off by whoever leads, which stops it. */}
+                {overview.leads &&
+                (automation !== undefined || rights.includes(erasureKindWords[kind].read)) ? (
                   <Button
                     size="small"
                     disabled={busy !== null}

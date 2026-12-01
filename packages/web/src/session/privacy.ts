@@ -26,7 +26,7 @@ export interface PrivacyOverview {
   readonly due: readonly DueErasure[] | null
   readonly erasures: readonly Erasure[]
   readonly automations: readonly ErasureAutomation[]
-  /** The requests for deletion that run; null for somebody who may not read customers. */
+  /** The requests for deletion that run; null for somebody who may not change customers. */
   readonly requests: readonly ErasureRequestView[] | null
   /** Whether the person asking leads the business, and so may delete and switch. */
   readonly leads: boolean

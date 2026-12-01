@@ -930,15 +930,16 @@ export const erasableCustomers: SourceQuery<DeadlineValues> = async (tx) => {
 
 /**
  * The requests for deletion not answered yet (#845), each due a month after
- * it came in (Art. 12 (3) DSGVO). Named by the day it came in; the deadline
- * hangs on the customer, so that its task opens the customer's file. The
- * answer lets it drop.
+ * it came in (Art. 12 (3) DSGVO). Named by the day it came in, and hung on no
+ * customer, like a request for access: a task on a customer reaches the
+ * devices of whoever works for that customer, and that somebody asked to be
+ * erased is for whoever answers it, on the screen "Datenschutz"
+ * (GHSA-pp52-55hm-2pv7). The answer lets it drop.
  */
 export const openErasureRequests: SourceQuery<DeadlineValues> = async (tx) => {
   const rows = await tx
     .select({
       id: erasureRequests.id,
-      customerId: erasureRequests.customerId,
       receivedOn: erasureRequests.receivedOn,
       answerDueOn: erasureRequests.answerDueOn,
     })
@@ -951,13 +952,7 @@ export const openErasureRequests: SourceQuery<DeadlineValues> = async (tx) => {
     anchorOn: row.receivedOn as IsoDate,
     namedDueOn: row.answerDueOn as IsoDate,
     naturalUserId: null,
-    values: {
-      documentId: null,
-      installationId: null,
-      customerId: row.customerId as CustomerId,
-      siteId: null,
-      jobId: null,
-    },
+    values: aboutNoCustomer,
   }))
 }
 
