@@ -27,6 +27,7 @@ import {
   resetToMigrated,
   whileDeleting,
 } from '../database/test-database.js'
+import { ensureShippedInstructions } from '../documents/instructions.js'
 import type { IsoDate } from '@opengewerk/domain'
 import {
   documentAttachments,
@@ -641,6 +642,11 @@ describe('an invoice while its customer is erased (GHSA-rwx6-q8x4-7q47)', () => 
   it('is refused when the erasure ran while it was written', async () => {
     const customerId = await customer(person)
     const id = await issuedInvoice(customerId)
+    // The shipped instructions are there before the deletion begins, as
+    // in any business somebody looked at them in: the test is about the mail.
+    await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+      ensureShippedInstructions(tx, north.id),
+    )
     const erasure = {
       text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
        values ($1, 'customer', $2, 'Privatkunde', false, 0, 'lena')`,

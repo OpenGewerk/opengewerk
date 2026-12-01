@@ -25,6 +25,7 @@ import {
   resetToMigrated,
   whileDeleting,
 } from '../database/test-database.js'
+import { ensureShippedInstructions } from '../documents/instructions.js'
 import {
   deletedCustomerMail,
   mailAttachments,
@@ -703,6 +704,11 @@ describe('a confirmation while its customer is deleted (GHSA-rwx6-q8x4-7q47)', (
   it('of a service call is not written when the deletion ran while it was', async () => {
     const customerId = await aCustomer()
     const job = await aJob(customerId, 'service')
+    // The shipped instructions are there before the deletion begins, as
+    // in any business somebody looked at them in: the test is about the mail.
+    await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+      ensureShippedInstructions(tx, north.id),
+    )
     const deletion = {
       text: 'update customers set deleted_at = now() where id = $1',
       values: [customerId],

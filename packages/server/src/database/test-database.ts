@@ -102,8 +102,10 @@ export async function outboxInsertWaits(through: Pool): Promise<void> {
 /**
  * Runs `deletion` in a transaction held open, as a deletion holds the write
  * locks of the business from its first logged change, runs `writing` beside
- * it and ends the deletion once `writing` waits for a lock
- * (GHSA-rwx6-q8x4-7q47). `after`, when given, runs once `writing` waits and
+ * it and ends the deletion once the mail it writes waits for a lock with its
+ * insert (GHSA-rwx6-q8x4-7q47): it read before the deletion ended, and what
+ * it reads after the insert is the deletion's result. Any other wait, for the
+ * shipped instructions made first for one, does not count. `after`, when given, runs once `writing` waits and
  * before the end: a deletion that locked the customer first and writes only
  * then. Returns what `writing` came to.
  */
@@ -131,7 +133,7 @@ export async function whileDeleting<T>(
       (error: unknown) => ({ error }),
     )
 
-    await sessionWaitsForALock(through)
+    await outboxInsertWaits(through)
 
     if (after) {
       await deleting.query(after.text, [...after.values])

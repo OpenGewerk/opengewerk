@@ -26,6 +26,7 @@ import {
   resetToMigrated,
   whileDeleting,
 } from '../database/test-database.js'
+import { ensureShippedInstructions } from '../documents/instructions.js'
 import { documentAttachments } from '../mail/attachments.js'
 import { runMailCycle } from '../mail/worker.js'
 import { ApiModule } from './api.module.js'
@@ -528,6 +529,11 @@ describe('the mail settings of the instance', () => {
 describe('a report signed on site while its customer is deleted (GHSA-rwx6-q8x4-7q47)', () => {
   it('is not written when the deletion ran while it was', async () => {
     const report = await signedReport(north)
+    // The shipped instructions are there before the deletion begins, as
+    // in any business somebody looked at them in: the test is about the mail.
+    await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+      ensureShippedInstructions(tx, north.id),
+    )
     const { rows } = await admin.query<{ customer_id: string }>(
       'select customer_id from documents where id = $1',
       [report],
