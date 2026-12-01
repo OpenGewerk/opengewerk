@@ -99,6 +99,11 @@ const credit = {
   receivedOn: '2026-09-30',
   paymentCents: 129_470,
   creditCents: 5_000,
+  spread: {
+    invoices: [{ number: 'RE-2026-0219', amountCents: 124_470 }],
+    refundedCents: 0,
+    creditCents: 5_000,
+  },
 } as const
 
 const items: OpenItems = { invoices: [final, later], credits: [credit], bankAccount: '1200' }
@@ -303,6 +308,35 @@ describe('the open items', () => {
     })
   })
 
+  it('reverse the payment a credit is left of, naming every invoice it went to', async () => {
+    signedInAs()
+    serverSays('POST', '/payments/p-9/reversal', { id: 'p-9', reversedOn: '2026-10-09' })
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: /Zahlung vom 30\.09\.2026 über 1\.294,70\s€ stornieren/,
+      }),
+    )
+
+    const asking = await screen.findByRole('alertdialog', { name: 'Zahlung stornieren' })
+
+    expect(
+      within(asking).getByText(/RE-2026-0219 mit 1\.244,70\s€, Guthaben 50,00\s€\./),
+    ).toBeDefined()
+    expect(calls.some((call) => call.path === '/payments/p-9/reversal')).toBe(false)
+
+    await person.click(within(asking).getByRole('button', { name: 'Stornieren' }))
+
+    await waitFor(() => {
+      expect(
+        calls.some((call) => call.method === 'POST' && call.path === '/payments/p-9/reversal'),
+      ).toBe(true)
+    })
+  })
+
   it('offer nothing to press to whoever may only read payments', async () => {
     signedInAs(['payment.read'])
     mount()
@@ -312,5 +346,6 @@ describe('the open items', () => {
     expect(screen.queryByRole('button', { name: 'Zahlung erfassen' })).toBeNull()
     expect(screen.queryByRole('button', { name: /verrechnen/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /zurückzahlen/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /stornieren/ })).toBeNull()
   })
 })

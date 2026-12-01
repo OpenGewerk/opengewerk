@@ -15,6 +15,12 @@ describe('a payment as it is typed (#189)', () => {
   it('is whole cents over nothing on a day that has been', () => {
     expect(paymentProblem({ amountCents: 238_000, receivedOn: '2026-09-24' }, today)).toBeNull()
     expect(paymentProblem({ amountCents: 1, receivedOn: '2026-01-02' }, today)).toBeNull()
+    expect(
+      paymentProblem({ amountCents: 2_147_483_647, receivedOn: '2026-01-02' }, today),
+    ).toBeNull()
+    expect(paymentProblem({ amountCents: 2_147_483_648, receivedOn: '2026-01-02' }, today)).toBe(
+      'Ein Betrag geht bis 21.474.836,47 €.',
+    )
   })
 
   it('is refused for an amount of nothing, below it, or in fractions of a cent', () => {

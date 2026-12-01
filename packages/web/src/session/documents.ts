@@ -147,6 +147,15 @@ export interface InvoicePayment {
   readonly paymentCents: number
   /** Whether it came from a credit set off later. */
   readonly fromCredit: boolean
+  /** Where the whole payment went, which its reversal opens again. */
+  readonly spread: Spread
+}
+
+/** Where a payment went: the invoices it pays and what is left as credit. */
+export interface Spread {
+  readonly invoices: readonly { readonly number: string | null; readonly amountCents: number }[]
+  readonly refundedCents: number
+  readonly creditCents: number
 }
 
 /** What came in on an invoice, and what the invoice asks for, as the server holds it. */

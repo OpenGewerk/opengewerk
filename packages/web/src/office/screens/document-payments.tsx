@@ -39,12 +39,9 @@ function reasonOf(error: unknown): string {
 export function PaymentsCard({
   documentId,
   kind,
-  number,
 }: {
   readonly documentId: string
   readonly kind: DocumentKind
-  /** The number of the invoice, which the reversal names. */
-  readonly number: string | null
 }) {
   const mayRead = useMay('payment.read')
   const mayWrite = useMay('payment.write')
@@ -212,7 +209,7 @@ export function PaymentsCard({
             id: reversing.id,
             receivedOn: reversing.receivedOn,
             paymentCents: reversing.paymentCents,
-            numbers: number ?? 'diese Rechnung',
+            spread: reversing.spread,
           }}
           onClose={() => {
             setReversing(null)

@@ -39,6 +39,7 @@ import {
   reversePayment,
   setOffCredit,
 } from '../../session/open-items.js'
+import type { Spread } from '../../session/documents.js'
 import { Fact, Facts } from '../layout.js'
 
 const openItemsKey = ['open-items'] as const
@@ -109,6 +110,7 @@ type Asking =
   | { readonly kind: 'payment'; readonly customerId: string | null }
   | { readonly kind: 'set-off'; readonly credit: Credit }
   | { readonly kind: 'refund'; readonly credit: Credit }
+  | { readonly kind: 'reverse'; readonly credit: Credit }
 
 /**
  * The open items of the business (#327): every issued invoice until it is
@@ -178,7 +180,19 @@ export function OpenItemsScreen() {
       ) : null}
       {data ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-3">
+          {/* On a phone the three figures are a short list, as the board draws them. */}
+          <div className="sm:hidden">
+            <Facts>
+              <Fact label="Offen">{euros(openCents)}</Fact>
+              <Fact label="Überfällig">
+                <span className={overdue.length > 0 ? 'font-bold text-conflict' : ''}>
+                  {euros(overdue.reduce((sum, invoice) => sum + invoice.openCents, 0))}
+                </span>
+              </Fact>
+              <Fact label="Guthaben">{euros(creditCents)}</Fact>
+            </Facts>
+          </div>
+          <div className="grid gap-3 max-sm:hidden sm:grid-cols-3">
             <Figure title="Offen" value={euros(openCents)} sub={rechnungen(data.invoices.length)} />
             <Figure
               title="Davon überfällig"
@@ -196,6 +210,7 @@ export function OpenItemsScreen() {
             <label htmlFor="offene-posten-suche" className="sr-only">
               Offene Posten durchsuchen
             </label>
+            {/* The phone board has no search: the list there is short enough to scroll. */}
             <input
               id="offene-posten-suche"
               type="search"
@@ -204,7 +219,7 @@ export function OpenItemsScreen() {
               onChange={(event) => {
                 setSearch(event.target.value)
               }}
-              className="h-8 w-[300px] max-w-full rounded-control border border-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10"
+              className="h-8 w-[300px] max-w-full rounded-control border border-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 max-sm:hidden"
             />
             <Chip
               pressed={filter === 'open'}
@@ -254,6 +269,9 @@ export function OpenItemsScreen() {
               onRefund={(credit) => {
                 setAsking({ kind: 'refund', credit })
               }}
+              onReverse={(credit) => {
+                setAsking({ kind: 'reverse', credit })
+              }}
             />
           )}
         </>
@@ -266,6 +284,18 @@ export function OpenItemsScreen() {
       ) : null}
       {asking?.kind === 'refund' ? (
         <RefundDialog credit={asking.credit} onClose={close} onDone={close} />
+      ) : null}
+      {asking?.kind === 'reverse' ? (
+        <ReversePaymentDialog
+          payment={{
+            id: asking.credit.paymentId,
+            receivedOn: asking.credit.receivedOn,
+            paymentCents: asking.credit.paymentCents,
+            spread: asking.credit.spread,
+          }}
+          onClose={close}
+          onDone={close}
+        />
       ) : null}
     </Screen>
   )
@@ -306,10 +336,13 @@ function CreditActions({
   credit,
   onSetOff,
   onRefund,
+  onReverse,
 }: {
   readonly credit: Credit
   readonly onSetOff: (credit: Credit) => void
   readonly onRefund: (credit: Credit) => void
+  /** Reversing the payment the credit is left of, where the screen offers it. */
+  readonly onReverse?: (credit: Credit) => void
 }) {
   return (
     <span className="inline-flex flex-wrap justify-end gap-1.5">
@@ -331,6 +364,17 @@ function CreditActions({
       >
         Zurückzahlen
       </Button>
+      {onReverse ? (
+        <Button
+          size="small"
+          aria-label={`Zahlung vom ${date(credit.receivedOn)} über ${euros(credit.paymentCents)} stornieren`}
+          onClick={() => {
+            onReverse(credit)
+          }}
+        >
+          Stornieren
+        </Button>
+      ) : null}
     </span>
   )
 }
@@ -341,12 +385,14 @@ function ItemsTable({
   mayWrite,
   onSetOff,
   onRefund,
+  onReverse,
 }: {
   readonly invoices: readonly OpenInvoice[]
   readonly credits: readonly Credit[]
   readonly mayWrite: boolean
   readonly onSetOff: (credit: Credit) => void
   readonly onRefund: (credit: Credit) => void
+  readonly onReverse: (credit: Credit) => void
 }) {
   const invoiceLink = (invoice: OpenInvoice) => (
     <Link to={`/belege/${invoice.documentId}`} className="text-ink no-underline">
@@ -372,6 +418,12 @@ function ItemsTable({
               <span className="block">
                 {invoice.dueOn ? `Fällig ${date(invoice.dueOn)}` : 'Ohne Fälligkeit'}
               </span>
+              {/* What came in, where something did: the table says it in two columns. */}
+              {invoice.receivedCents > 0 ? (
+                <span className="block">
+                  {`eingegangen ${euros(invoice.receivedCents)} von ${euros(invoice.billedCents)}`}
+                </span>
+              ) : null}
             </>
           ),
           right: (
@@ -393,7 +445,16 @@ function ItemsTable({
             <span className="numeric font-semibold text-done">{euros(-credit.creditCents)}</span>
           ),
           ...(mayWrite
-            ? { actions: <CreditActions credit={credit} onSetOff={onSetOff} onRefund={onRefund} /> }
+            ? {
+                actions: (
+                  <CreditActions
+                    credit={credit}
+                    onSetOff={onSetOff}
+                    onRefund={onRefund}
+                    onReverse={onReverse}
+                  />
+                ),
+              }
             : {}),
         })),
       ]}
@@ -465,7 +526,12 @@ function ItemsTable({
             </Cell>
             <Cell className="text-right">
               {mayWrite ? (
-                <CreditActions credit={credit} onSetOff={onSetOff} onRefund={onRefund} />
+                <CreditActions
+                  credit={credit}
+                  onSetOff={onSetOff}
+                  onRefund={onRefund}
+                  onReverse={onReverse}
+                />
               ) : null}
             </Cell>
           </tr>
@@ -961,7 +1027,7 @@ export function ReversePaymentDialog({
     readonly id: string
     readonly receivedOn: IsoDate
     readonly paymentCents: number
-    readonly numbers: string
+    readonly spread: Spread
   }
   readonly onClose: () => void
   readonly onDone: () => void
@@ -994,11 +1060,36 @@ export function ReversePaymentDialog({
       onCancel={busy ? ignore : onClose}
       onConfirm={() => void confirm()}
     >
-      {problem ??
-        `Zahlung vom ${date(payment.receivedOn)} über ${euros(payment.paymentCents)}, zugeordnet zu ${payment.numbers}. ` +
-          'Das Storno bucht die Zahlung zurück und hebt jede Zuordnung auf; die Rechnung ist danach wieder um diesen ' +
-          'Betrag offen. Die Buchungen bleiben im Journal stehen.'}
+      {problem ?? reversalSentence(payment)}
     </Confirm>
+  )
+}
+
+/** What reversing a payment opens again, in the words of the board "Zahlung stornieren". */
+function reversalSentence(payment: {
+  readonly receivedOn: IsoDate
+  readonly paymentCents: number
+  readonly spread: Spread
+}): string {
+  const { invoices, refundedCents, creditCents } = payment.spread
+  const went = [
+    ...invoices.map(
+      (invoice) => `${invoice.number ?? 'Rechnung ohne Nummer'} mit ${euros(invoice.amountCents)}`,
+    ),
+    ...(refundedCents > 0 ? [`zurückgezahlt ${euros(refundedCents)}`] : []),
+    ...(creditCents > 0 ? [`Guthaben ${euros(creditCents)}`] : []),
+  ]
+  const opened =
+    invoices.length === 0
+      ? 'Das Guthaben entfällt.'
+      : invoices.length === 1
+        ? 'Die Rechnung ist danach wieder um ihren Betrag offen.'
+        : 'Jede dieser Rechnungen ist danach wieder um ihren Betrag offen.'
+
+  return (
+    `Zahlung vom ${date(payment.receivedOn)} über ${euros(payment.paymentCents)}: ${went.join(', ')}. ` +
+    `Das Storno bucht die Zahlung mit allem zurück, was aus ihr gebucht ist. ${opened} ` +
+    'Die Buchungen bleiben im Journal stehen.'
   )
 }
 

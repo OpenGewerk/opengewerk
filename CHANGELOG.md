@@ -23,8 +23,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
-- Eine falsch erfasste Zahlung wird an der Rechnung storniert, entfernen lässt sie sich nicht mehr (#327). Das Storno
-  bucht alles zurück, und die Buchungen bleiben im Journal stehen, wie es die GoBD verlangen.
+- Eine falsch erfasste Zahlung wird storniert, an der Rechnung oder bei einem Guthaben unter „Offene Posten“; entfernen
+  lässt sie sich nicht mehr (#327). Das Storno bucht alles zurück, und die Buchungen bleiben im Journal stehen, wie
+  es die GoBD verlangen.
 - Mehr als offen ist, lässt sich an einer Rechnung jetzt erfassen (#327). Der Rest wird Guthaben des Kunden; bisher
   lehnte OpenGewerk den Eingang ab.
 - Bei Soll-Versteuerung bucht die Schlussrechnung die Umsatzsteuer einer Abschlagszahlung, die erst nach dem Ende

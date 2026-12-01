@@ -13,16 +13,25 @@ const reason = 'payment.pending'
  */
 export async function bookPendingPaymentsEverywhere(
   database: Database,
+  failed: (tenantId: TenantId, error: unknown) => void = (tenantId, error) => {
+    console.error(`Die Zahlungen des Betriebs ${tenantId} ließen sich nicht nachbuchen.`, error)
+  },
 ): Promise<ReadonlyMap<TenantId, number>> {
   const booked = new Map<TenantId, number>()
 
   for (const tenantId of await everyTenant(database)) {
-    const count = await database.forTenant({ tenantId, reason }, (tx) =>
-      bookPendingPayments(tx, tenantId),
-    )
+    try {
+      const count = await database.forTenant({ tenantId, reason }, (tx) =>
+        bookPendingPayments(tx, tenantId),
+      )
 
-    if (count > 0) {
-      booked.set(tenantId, count)
+      if (count > 0) {
+        booked.set(tenantId, count)
+      }
+    } catch (error) {
+      // Said and passed over: the next business goes on, this one is tried
+      // again at the next start.
+      failed(tenantId, error)
     }
   }
 

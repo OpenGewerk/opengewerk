@@ -81,9 +81,14 @@ function isDay(value: unknown): value is IsoDate {
   )
 }
 
+/** The most one amount may be: what the database keeps in a column of whole cents. */
+export const largestPaymentCents = 2_147_483_647
+
 function isCents(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0
 }
+
+const tooLarge = 'Ein Betrag geht bis 21.474.836,47 €.'
 
 /**
  * What is wrong with a payment as somebody typed it, as a sentence, or null.
@@ -102,6 +107,10 @@ export function paymentProblem(
 
   if (!isCents(amountCents)) {
     return 'Der Betrag ist ein Betrag in Euro und Cent über null.'
+  }
+
+  if (amountCents > largestPaymentCents) {
+    return tooLarge
   }
 
   if (!isDay(receivedOn)) {

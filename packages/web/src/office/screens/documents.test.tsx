@@ -2861,6 +2861,11 @@ describe('what came in on an invoice (#189)', () => {
                   receivedOn: '2026-09-12',
                   paymentCents: receivedCents,
                   fromCredit: false,
+                  spread: {
+                    invoices: [{ number: 'RE-2026-0001', amountCents: receivedCents }],
+                    refundedCents: 0,
+                    creditCents: 0,
+                  },
                 },
               ],
         billedCents: 57_120,
@@ -2949,7 +2954,7 @@ describe('what came in on an invoice (#189)', () => {
 
     const asking = await screen.findByRole('alertdialog', { name: 'Zahlung stornieren' })
 
-    expect(within(asking).getByText(/zugeordnet zu RE-2026-0001/)).toBeDefined()
+    expect(within(asking).getByText(/RE-2026-0001 mit 300,00\s€\./)).toBeDefined()
     expect(calls.some((call) => call.path === '/payments/p-1/reversal')).toBe(false)
 
     await person.click(within(asking).getByRole('button', { name: 'Stornieren' }))

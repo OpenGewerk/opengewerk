@@ -871,7 +871,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
           <>
             {eInvoice}
             {status === 'issued' && receivesPayments(kind) ? (
-              <PaymentsCard documentId={documentId} kind={kind} number={number} />
+              <PaymentsCard documentId={documentId} kind={kind} />
             ) : null}
             {mail}
             {kind === 'quote' && status === 'issued' && !declined ? (

@@ -12,8 +12,10 @@ import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { heldOpen, untilWaiting } from '../database/test-locks.js'
 import { openReceivables } from '../deadlines/sources.js'
 import { bookPendingPayments } from '../payments/payments.js'
+import { bookPendingPaymentsEverywhere } from '../payments/pending.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -298,6 +300,24 @@ describe('a payment', () => {
       300_000 - gross - 50_000,
     )
 
+    // The card at either invoice knows where the whole payment went, which
+    // its reversal opens again.
+    const card = (
+      await http()
+        .get(`/documents/${first.id}/payments`)
+        .set('x-test-identity', north.office)
+        .expect(200)
+    ).body as { payments: { spread: { invoices: unknown[]; creditCents: number } }[] }
+
+    expect(card.payments[0]?.spread).toEqual({
+      invoices: [
+        { number: first.number, amountCents: gross },
+        { number: second.number, amountCents: 50_000 },
+      ],
+      refundedCents: 0,
+      creditCents: 300_000 - gross - 50_000,
+    })
+
     // Under accrual accounting the invoices booked their tax with the work:
     // the payment books the money, the whole of it, credit included.
     expect(await bookingsOfPayment(payment.id)).toMatchObject([
@@ -382,6 +402,10 @@ describe('a payment', () => {
     )
     expect(await message({ amountCents: 1_000, customerId: newId<'customer'>(), shares: [] })).toBe(
       'Diesen Kunden gibt es nicht.',
+    )
+    // One digit too many is a sentence, not an error of the database.
+    expect(await message({ amountCents: 3_000_000_000, shares: [] })).toBe(
+      'Ein Betrag geht bis 21.474.836,47 €.',
     )
   })
 
@@ -659,6 +683,40 @@ describe('reversing a payment', () => {
   })
 })
 
+describe('reversing a payment while a final invoice is issued', () => {
+  it('waits for the invoice it went to, locked as issuing locks it, before it checks', async () => {
+    const invoice = await issued(north)
+    const { payment } = await paid(north, {
+      amountCents: 1_000,
+      shares: [{ documentId: invoice.id, amountCents: 1_000 }],
+    })
+    // What issuing a final invoice holds on the invoices it takes off.
+    const issuing = heldOpen(database, north.id, (tx) =>
+      tx.execute(sql`select 1 from documents where id = ${invoice.id} for no key update`),
+    )
+
+    await issuing.open
+
+    const reversing = Promise.resolve(
+      http().post(`/payments/${payment.id}/reversal`).set('x-test-identity', north.office),
+    )
+    let finished = false
+
+    void reversing.then(() => {
+      finished = true
+    })
+    await untilWaiting(admin, reversing)
+
+    // Still waiting while the invoice is held: without its lock it would be done.
+    expect(finished).toBe(false)
+
+    issuing.release()
+    await issuing.done
+
+    expect((await reversing).status).toBe(200)
+  })
+})
+
 describe('a payment from before the open items', () => {
   it('is booked once, with the part of its invoice worked out', async () => {
     const west = await business('Elektro West GmbH', { chart: 'skr03', cash: true })
@@ -702,6 +760,67 @@ describe('a payment from before the open items', () => {
         )
       ).rows,
     ).toMatchObject([{ journal: 'booked', split: { grossCents: 100_000 } }])
+  })
+})
+
+describe('the payments from before, at the start of the server', () => {
+  it('are booked in every business, and one that fails keeps the next from nothing', async () => {
+    const broken = await business('Elektro Kaputt GmbH', { chart: 'skr03' })
+    const fine = await business('Elektro Heil GmbH', { chart: 'skr03', cash: true })
+    const document = newId<'document'>()
+    const brokenPayment = newId<'payment'>()
+    const finePayment = newId<'payment'>()
+    const invoice = await issued(fine)
+
+    // An issued invoice whose snapshot holds no figures, which no route writes.
+    await admin.query(
+      `insert into documents (id, tenant_id, customer_id, kind, status, document_date)
+         values ($1, $2, $3, 'final_invoice', 'draft', '2026-09-18')`,
+      [document, broken.id, broken.customerId],
+    )
+    await admin.query(
+      `update documents set status = 'issued', number = 'RE-2026-9999', issued_at = now() where id = $1`,
+      [document],
+    )
+    await admin.query(
+      `insert into document_snapshots (tenant_id, document_id, content) values ($1, $2, '{}')`,
+      [broken.id, document],
+    )
+
+    for (const [tenant, customerId, payment, documentId] of [
+      [broken.id, broken.customerId, brokenPayment, document],
+      [fine.id, fine.customerId, finePayment, invoice.id],
+    ] as const) {
+      await admin.query(
+        `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+           values ($1, $2, $3, 1000, $4, 'pending')`,
+        [payment, tenant, customerId, today],
+      )
+      await admin.query(
+        `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+           values ($1, $2, 'invoice', $3, 1000, $4)`,
+        [tenant, payment, documentId, today],
+      )
+    }
+
+    const failed: string[] = []
+    const booked = await bookPendingPaymentsEverywhere(database, (tenantId) => {
+      failed.push(tenantId)
+    })
+
+    expect(failed).toEqual([broken.id])
+    expect(booked.get(fine.id)).toBe(1)
+    expect(
+      (
+        await admin.query<{ id: string; journal: string }>(
+          'select id, journal from payments where id = any($1) order by journal',
+          [[brokenPayment, finePayment]],
+        )
+      ).rows,
+    ).toEqual([
+      { id: finePayment, journal: 'booked' },
+      { id: brokenPayment, journal: 'pending' },
+    ])
   })
 })
 
@@ -772,6 +891,73 @@ describe('a final invoice under accrual accounting', () => {
     expect((refused.body as { message: string }).message).toContain(
       'Die Zahlung geht deshalb an die Schlussrechnung.',
     )
+  })
+})
+
+describe('a final invoice cancelled after it took a late payment', () => {
+  /** The final invoice after a progress invoice, with the work of the progress invoice's period. */
+  async function finalAfter(of: Business, progress: DocumentRow, received: number) {
+    const final = (
+      await http()
+        .post(`/documents/${progress.id}/successors`)
+        .set('x-test-identity', of.office)
+        .send({ kind: 'final_invoice' })
+        .expect(201)
+    ).body as DocumentRow
+
+    await http()
+      .patch(`/documents/${final.id}`)
+      .set('x-test-identity', of.office)
+      .send(period)
+      .expect(200)
+    await http()
+      .post(`/documents/${final.id}/lines`)
+      .set('x-test-identity', of.office)
+      .send({
+        designation: 'Messung',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+      })
+      .expect(201)
+    await http()
+      .post(`/documents/${final.id}/issue`)
+      .set('x-test-identity', of.office)
+      .send({ received: { [progress.number ?? '']: received } })
+      .expect(201)
+
+    return final
+  }
+
+  it('gives the tax of that payment back to it, and a new final invoice does not move it twice', async () => {
+    const south = await business('Elektro Süd GmbH', { chart: 'skr03' })
+    const progress = await issued(south, 'progress_invoice')
+
+    await paid(south, {
+      amountCents: 50_000,
+      receivedOn: '2026-10-05',
+      shares: [{ documentId: progress.id, amountCents: 50_000 }],
+    })
+
+    const paidOnly = await balanceOf(south, '1766')
+
+    expect(paidOnly).toBe(-33_193 + 7_983)
+
+    const first = await finalAfter(south, progress, 50_000)
+
+    expect(await balanceOf(south, '1766')).toBe(0)
+
+    await http()
+      .post(`/documents/${first.id}/cancellation`)
+      .set('x-test-identity', south.office)
+      .expect(201)
+
+    expect(await balanceOf(south, '1766')).toBe(paidOnly)
+
+    await finalAfter(south, progress, 50_000)
+
+    expect(await balanceOf(south, '1766')).toBe(0)
+    expect(await balanceOf(south, '1776')).toBe(-33_193 - 1_900)
   })
 })
 

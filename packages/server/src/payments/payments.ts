@@ -589,6 +589,35 @@ export async function recordPaymentOn(
   )
 }
 
+/** The invoices a payment went to, by key. */
+async function invoicesOf(tx: TenantTransaction, paymentId: string): Promise<string[]> {
+  const rows = await tx
+    .selectDistinct({ id: paymentAllocations.documentId })
+    .from(paymentAllocations)
+    .where(eq(paymentAllocations.paymentId, paymentId as never))
+
+  return rows
+    .map((row) => row.id as string | null)
+    .filter((id): id is string => id !== null)
+    .sort()
+}
+
+/** Locks the invoices a payment went to, in the order of their keys, and returns them. */
+async function lockInvoicesOf(tx: TenantTransaction, paymentId: string): Promise<string[]> {
+  const ids = await invoicesOf(tx, paymentId)
+
+  if (ids.length > 0) {
+    await tx
+      .select({ id: documents.id })
+      .from(documents)
+      .where(inArray(documents.id, ids as DocumentId[]))
+      .orderBy(asc(documents.id))
+      .for('update')
+  }
+
+  return ids
+}
+
 /** A payment locked for the rest of the transaction, with what it still holds as credit. */
 async function lockedPayment(
   tx: TenantTransaction,
@@ -634,6 +663,13 @@ export async function setOffCredit(
   input: { readonly documentId: unknown; readonly amountCents: unknown; readonly on: unknown },
   today: IsoDate,
 ): Promise<PaymentAllocation> {
+  // The invoice before the payment, the order in which every other write
+  // locks them; the other way round, issuing a final invoice at the same
+  // moment would wait for it in a circle.
+  const invoice =
+    typeof input.documentId === 'string' && isUuid(input.documentId)
+      ? await invoiceFor(tx, input.documentId, { lock: true })
+      : 'Diesen Beleg gibt es nicht.'
   const { payment, creditCents } = await lockedPayment(tx, paymentId)
   const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
 
@@ -652,10 +688,6 @@ export async function setOffCredit(
         : sharesTrouble,
     )
   }
-
-  const invoice = isUuid(input.documentId as string)
-    ? await invoiceFor(tx, input.documentId as string, { lock: true })
-    : 'Diesen Beleg gibt es nicht.'
 
   if (typeof invoice === 'string') {
     throw new PaymentRefused(invoice)
@@ -766,6 +798,11 @@ export async function reversePayment(
   paymentId: string,
   today: IsoDate,
 ): Promise<Payment> {
+  // The invoices first, in the order of their keys, then the payment: the
+  // order in which recording, setting off and issuing a final invoice lock
+  // them. Checked without the invoice locked, a final invoice issued at the
+  // same moment could take off a payment reversed under it.
+  const locked = await lockInvoicesOf(tx, paymentId)
   const [found] = await tx
     .select()
     .from(payments)
@@ -778,6 +815,14 @@ export async function reversePayment(
 
   if (found.reversedAt !== null) {
     throw new PaymentRefused('Die Zahlung ist schon storniert.')
+  }
+
+  // A credit set off between reading the invoices and locking the payment
+  // went to an invoice that is not locked.
+  if ((await invoicesOf(tx, found.id)).some((id) => !locked.includes(id))) {
+    throw new PaymentRefused(
+      'Die Zahlung wurde eben noch verrechnet. Bitte die Seite neu laden und noch einmal stornieren.',
+    )
   }
 
   const allocations = await tx
@@ -848,6 +893,60 @@ export interface InvoicePayment {
   readonly paymentCents: number
   /** Whether it came from a credit set off later. */
   readonly fromCredit: boolean
+  /** Where the whole payment went, which its reversal opens again. */
+  readonly spread: Spread
+}
+
+/** Where a payment went: the invoices it pays and what is left as credit. */
+export interface Spread {
+  readonly invoices: readonly { readonly number: string | null; readonly amountCents: number }[]
+  readonly refundedCents: number
+  readonly creditCents: number
+}
+
+/** Where each of these payments went, keyed by payment. */
+async function spreadsOf(
+  tx: TenantTransaction,
+  paymentIds: readonly string[],
+): Promise<Map<string, Spread>> {
+  const spreads = new Map<string, Spread>()
+
+  if (paymentIds.length === 0) {
+    return spreads
+  }
+
+  const rows = await tx
+    .select({
+      paymentId: paymentAllocations.paymentId,
+      kind: paymentAllocations.kind,
+      amountCents: paymentAllocations.amountCents,
+      number: documents.number,
+      paymentCents: payments.amountCents,
+    })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .leftJoin(documents, eq(documents.id, paymentAllocations.documentId))
+    .where(inArray(paymentAllocations.paymentId, [...paymentIds] as never[]))
+    .orderBy(asc(paymentAllocations.allocatedOn), asc(paymentAllocations.createdAt))
+  const amounts = await tx
+    .select({ id: payments.id, cents: payments.amountCents })
+    .from(payments)
+    .where(inArray(payments.id, [...paymentIds] as never[]))
+
+  for (const { id, cents } of amounts) {
+    const own = rows.filter((row) => row.paymentId === id)
+    const invoices = own
+      .filter((row) => row.kind === 'invoice')
+      .map((row) => ({ number: row.number, amountCents: row.amountCents }))
+    const refundedCents = own
+      .filter((row) => row.kind === 'refund')
+      .reduce((sum, row) => sum + row.amountCents, 0)
+    const taken = own.reduce((sum, row) => sum + row.amountCents, 0)
+
+    spreads.set(id, { invoices, refundedCents, creditCents: cents - taken })
+  }
+
+  return spreads
 }
 
 /** What came in on an invoice, and what that leaves open. */
@@ -892,6 +991,12 @@ export async function paymentsOf(
     .where(and(eq(paymentAllocations.documentId, documentId), isNull(payments.reversedAt)))
     .orderBy(asc(paymentAllocations.allocatedOn), asc(paymentAllocations.createdAt))
 
+  const spreads = await spreadsOf(
+    tx,
+    rows.map((row) => row.payment.id),
+  )
+  const nowhere: Spread = { invoices: [], refundedCents: 0, creditCents: 0 }
+
   return {
     payments: rows.map(({ allocation, payment }) => ({
       id: payment.id,
@@ -900,6 +1005,7 @@ export async function paymentsOf(
       receivedOn: allocation.allocatedOn as IsoDate,
       paymentCents: payment.amountCents,
       fromCredit: allocation.allocatedOn !== payment.receivedOn,
+      spread: spreads.get(payment.id) ?? nowhere,
     })),
     billedCents: currentContent(snapshot.content).billed.grossCents,
     receivedCents: rows.reduce((sum, row) => sum + row.allocation.amountCents, 0),
@@ -990,6 +1096,8 @@ export interface Credit {
   readonly receivedOn: IsoDate
   readonly paymentCents: number
   readonly creditCents: number
+  /** Where the payment went, which its reversal opens again. */
+  readonly spread: Spread
 }
 
 export interface OpenItems {
@@ -1111,16 +1219,21 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
        ${customerId === undefined ? sql`` : sql`and p.customer_id = ${customerId}`}
      order by p.received_on, p.created_at`)
 
-  return rows.rows
-    .map((row) => ({
-      paymentId: row.id,
-      customerId: row.customer_id as CustomerId,
-      customerName: row.name,
-      receivedOn: row.received_on as IsoDate,
-      paymentCents: row.amount_cents,
-      creditCents: row.amount_cents - Number(row.taken),
-    }))
-    .filter((credit) => credit.creditCents > 0)
+  const left = rows.rows.filter((row) => row.amount_cents - Number(row.taken) > 0)
+  const spreads = await spreadsOf(
+    tx,
+    left.map((row) => row.id),
+  )
+
+  return left.map((row) => ({
+    paymentId: row.id,
+    customerId: row.customer_id as CustomerId,
+    customerName: row.name,
+    receivedOn: row.received_on as IsoDate,
+    paymentCents: row.amount_cents,
+    creditCents: row.amount_cents - Number(row.taken),
+    spread: spreads.get(row.id) ?? { invoices: [], refundedCents: 0, creditCents: 0 },
+  }))
 }
 
 /** What came in on one invoice, as a final invoice takes it off. */

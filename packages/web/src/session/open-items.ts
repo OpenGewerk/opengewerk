@@ -1,6 +1,8 @@
 import type { DocumentKind, IsoDate, OpenItemState, Payment, Share } from '@opengewerk/domain'
 import { request } from '@opengewerk/platform-web/sync'
 
+import type { Spread } from './documents.js'
+
 /** An open invoice in the list of open items (#327). */
 export interface OpenInvoice {
   readonly documentId: string
@@ -25,6 +27,8 @@ export interface Credit {
   readonly receivedOn: IsoDate
   readonly paymentCents: number
   readonly creditCents: number
+  /** Where the payment went, which its reversal opens again. */
+  readonly spread: Spread
 }
 
 export interface OpenItems {
