@@ -103,15 +103,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   braucht.
 - Einschränkung: Führt die Person, die gelöscht hat, den Betrieb nicht mehr, holt das Update ihre Löschung nicht nach,
   denn schwärzen darf nur, wer führt (#1171).
-- Eine Mail an einen Kunden, die geschrieben oder verschickt wird, während er gelöscht wird, nennt ihn nicht mehr
-  (GHSA-rwx6-q8x4-7q47). Belege, Bestätigungen zu Terminen und Serviceaufträgen, die Anweisungen eines Serviceauftrags und
+- Eine Mail an einen Kunden entsteht nicht mehr, wenn er gelöscht oder gesperrt wird, während sie geschrieben wird, und
+  eine, die gerade hinausgeht, während er nach dem Löschkonzept gelöscht wird, bleibt danach nicht mehr mit seinen Daten
+  stehen (GHSA-rwx6-q8x4-7q47). Belege, Bestätigungen zu Terminen und Serviceaufträgen, die Anweisungen eines Serviceauftrags und
   ein unterschriebener Bericht prüfen nach dem Schreiben noch einmal, ob der Kunde inzwischen gelöscht oder gesperrt ist;
   ist er es, wird die Mail verworfen. Das Schreiben wartet auf ein Löschen, das gerade läuft. Ein Löschen nach dem
   Löschkonzept, das danach beginnt, leert die Mail mit; nach einem einfachen Löschen gibt der Postausgang sie beim Versand
-  auf. Was
-  eine Person von Hand schickt, geht an einen gelöschten Kunden weiter, an einen nach dem Löschkonzept gelöschten aber
+  auf. Was eine Person von Hand schickt, geht an einen gelöschten Kunden weiter, an einen nach dem Löschkonzept gelöschten aber
   nicht mehr. Der Mail-Lauf verschickt eine Mail nur, solange sie noch wartet, und hält ihre Zeile, bis sie hinaus ist;
-  ein Löschen, das sie gerade leeren will, wartet so lange, und mit ihm jede andere Änderung des Betriebs. Braucht der
+  ein Löschen nach dem Löschkonzept, das sie gerade leeren will, wartet so lange, und mit ihm jede andere Änderung des Betriebs. Braucht der
   Mailserver dafür länger als die zwei Minuten, die eine Anweisung warten darf, bricht das Löschen ab und lässt sich
   wiederholen. Den Vermerk eines Löschens überschreibt er danach nicht mehr. Warum: Eine Mail, die während des Löschens
   entstand oder schon abgeholt war, ging mit Namen und Adresse hinaus, und der Vermerk überschrieb „Kunde gelöscht“.
