@@ -381,11 +381,13 @@ async function bindingProblem(
  * off money that never came in.
  */
 async function keptByFinal(tx: TenantTransaction, paymentId: string): Promise<string | null> {
+  // A reversed payment is kept by nothing: the final invoice took off none of it.
   const allocations = await tx
     .select({ number: documents.number })
     .from(paymentAllocations)
     .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
-    .where(eq(paymentAllocations.paymentId, paymentId as never))
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(paymentAllocations.paymentId, paymentId as never), isNull(payments.reversedAt)))
 
   for (const allocation of allocations) {
     const final = await supersededBy(tx, allocation.number)

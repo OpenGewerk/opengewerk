@@ -51,6 +51,7 @@ import {
 } from '@opengewerk/domain'
 import {
   Database,
+  databaseCode,
   pick,
   requireFields,
   requireSomething,
@@ -1232,6 +1233,40 @@ export async function cancelInvoice(
         reversing: takenAlong.map((payment) => payment.id),
         credits: Object.fromEntries(takenAlong.map((payment) => [payment.id, payment.creditCents])),
       })
+    }
+
+    // The other invoices of these payments, locked now and without waiting.
+    // Their reversal below would lock them after this final invoice and the
+    // number of the cancellation, against the order in which recording and
+    // issuing lock them; waiting there could close a circle with one of
+    // those. Held by another, the cancellation asks to be tried again.
+    const theirs = await tx
+      .select({ id: paymentAllocations.documentId })
+      .from(paymentAllocations)
+      .where(
+        inArray(paymentAllocations.paymentId, takenAlong.map((payment) => payment.id) as never[]),
+      )
+    const others = [
+      ...new Set(
+        theirs.flatMap((row) => (row.id !== null && row.id !== original.id ? [row.id] : [])),
+      ),
+    ]
+
+    if (others.length > 0) {
+      await tx
+        .select({ id: documents.id })
+        .from(documents)
+        .where(inArray(documents.id, others as never[]))
+        .orderBy(asc(documents.id))
+        .for('update', { noWait: true })
+        .catch((error: unknown) => {
+          throw databaseCode(error) === '55P03'
+            ? new ConflictException(
+                'Gleichzeitig wird an einer Rechnung dieser Zahlung gearbeitet. Bitte gleich ' +
+                  'noch einmal stornieren.',
+              )
+            : error
+        })
     }
   }
 

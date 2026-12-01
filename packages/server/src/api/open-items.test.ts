@@ -1694,6 +1694,58 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     await reversal
   })
 
+  it('asks to try again rather than wait when another invoice of the payment is held', async () => {
+    const { of, progress, final, payment } = await entangled()
+    // As recording a payment or issuing holds the progress invoice.
+    const recording = hold(database, of.id, (tx) =>
+      tx.execute(sql`select 1 from documents where id = ${progress.id} for update`),
+    )
+
+    await recording.open
+
+    const cancelling = Promise.resolve(
+      http()
+        .post(`/documents/${final.id}/cancellation`)
+        .set('x-test-identity', of.office)
+        .send({ reversing: [payment.id], credits: { [payment.id]: 10_000 } }),
+    )
+    const answer = await Promise.race([
+      cancelling,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ])
+
+    expect(answer?.status).toBe(409)
+    expect((answer?.body as { message?: string } | undefined)?.message).toContain(
+      'noch einmal stornieren',
+    )
+
+    recording.release()
+    await recording.done
+    await cancelling
+  })
+
+  it('says of a payment reversed before its final invoice that it is reversed', async () => {
+    const of = await business('Elektro Zurück GmbH')
+    const progress = await issued(of, 'progress_invoice')
+    const { payment } = await paid(of, {
+      amountCents: gross,
+      shares: [{ documentId: progress.id, amountCents: gross }],
+    })
+
+    await http()
+      .post(`/payments/${payment.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+    await finalOf(of, progress, 0)
+
+    const again = await http()
+      .post(`/payments/${payment.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(422)
+
+    expect((again.body as { message: string }).message).toBe('Die Zahlung ist schon storniert.')
+  })
+
   it('takes nothing along a refund recorded since the office was asked', async () => {
     const { of, final, payment } = await entangled()
     const asked = await http()
