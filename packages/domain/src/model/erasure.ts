@@ -61,9 +61,12 @@ export const erasureKindWords: Readonly<Record<ErasureKind, ErasureKindWords>> =
     title: 'Leads, die nie Kunde wurden',
     reason: 'Gelöscht nach dem Löschkonzept: ein Lead, der nie Kunde wurde.',
   },
+  // Whether a customer asked to be erased shows in what falls due ("auf
+  // Löschanfrage vom ..."), and that is for whoever records the requests
+  // (GHSA-pp52-55hm-2pv7); deleting a customer changes him besides.
   customer: {
     deadline: 'privacy.customer_erasure',
-    read: 'customer.read',
+    read: 'customer.write',
     one: 'Kunde',
     title: 'Kunden, mit denen nichts mehr läuft',
     reason:

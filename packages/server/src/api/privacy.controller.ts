@@ -126,7 +126,9 @@ export class PrivacyController {
       due: readable.length > 0 ? await dueErasuresOf(tx, day, readable) : null,
       erasures: await erasuresOf(tx),
       automations: await automationsOf(tx),
-      requests: isAllowed(identity, 'customer.read') ? await runningRequestsOf(tx, day) : null,
+      // Who asked to be erased is for whoever records requests, as in the
+      // file of a customer (GHSA-pp52-55hm-2pv7).
+      requests: isAllowed(identity, 'customer.write') ? await runningRequestsOf(tx, day) : null,
       leads: await personLeads(tx, identity.userId, day),
     }))
   }

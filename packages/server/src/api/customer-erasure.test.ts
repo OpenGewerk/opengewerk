@@ -423,6 +423,70 @@ describe('a request for deletion (#845)', () => {
     expect(await taskOf(view.request.id)).toBe('done')
   })
 
+  it('has its task done by the next pass when the answer came without it', async () => {
+    const { customer } = await vossberg()
+    const view = (
+      await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
+    ).body as RequestView
+
+    await runDeadlinesOf({ database }, north, new Date())
+
+    expect(await taskOf(view.request.id)).toBe('open')
+
+    // Answered while the task was not yet at its deadline, in the same pass
+    // or before an update: only the request says so.
+    await admin.query(
+      "update erasure_requests set status = 'restricted', restricted_at = now() where id = $1",
+      [view.request.id],
+    )
+    await runDeadlinesOf({ database }, north, new Date())
+
+    expect(await taskOf(view.request.id)).toBe('done')
+  })
+
+  it('tells of requests nowhere to whoever reads customers but records no requests', async () => {
+    const { customer } = await vossberg()
+
+    await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
+    await runDeadlinesOf({ database }, north, new Date())
+
+    const reader = JSON.stringify({
+      userId: 'gerd',
+      tenantId: north,
+      roles: ['office'],
+      rights: ['customer.read', 'settings.read', 'deadline.read'],
+    })
+    const overview = await http().get('/privacy').set('x-test-identity', reader).expect(200)
+    const kinds = (
+      (await http().get('/deadlines?status=all').set('x-test-identity', reader).expect(200))
+        .body as { rows: { kind: string }[] }
+    ).rows.map((row) => row.kind)
+
+    expect((overview.body as { requests: unknown }).requests).toBeNull()
+    expect(kinds).not.toContain('privacy.erasure_request')
+    // Whoever leads the business, but here without the right to change
+    // customers: no customer of hers is due to go, since that names requests.
+    const leading = JSON.stringify({
+      userId: 'lena',
+      tenantId: north,
+      roles: ['owner'],
+      rights: ['customer.read', 'settings.read', 'deadline.read'],
+    })
+    const refused = await http()
+      .post('/privacy/erasures')
+      .set('x-test-identity', leading)
+      .send({ kind: 'customer', ids: [customer] })
+      .expect(403)
+
+    expect(JSON.stringify(refused.body)).toContain('Kunden ändern')
+
+    // The office, which records them, sees them.
+    const office = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
+      .body as { requests: unknown[] }
+
+    expect(office.requests).toHaveLength(1)
+  })
+
   it('shows the request that runs only to whoever records requests', async () => {
     const { customer } = await vossberg()
 

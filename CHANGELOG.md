@@ -83,8 +83,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Kunden arbeiten (GHSA-pp52-55hm-2pv7). Ihre Frist hängt wie die einer Auskunftsanfrage an niemandem, und Aufgaben,
   die schon angelegt sind, verlieren ihren Kunden mit dem Update (Migration 0169); ein Gerät, das eine hielt, lässt sie
   beim nächsten Abgleich los. Mit der Antwort auf die Anfrage ist ihre Aufgabe erledigt; bisher nahm das Löschen oder
-  Sperren des Kunden sie mit. Ob für einen Kunden eine Löschanfrage läuft, zeigt die Kundenakte nur noch dem, der Kunden
-  ändern und damit Anfragen erfassen darf. Warum: Ein Monteur mit einem Auftrag beim Kunden sah in seiner App, dass der
+  Sperren des Kunden sie mit. Ob für einen Kunden eine Löschanfrage läuft, zeigen Kundenakte, Übersicht „Datenschutz“
+  und Liste der Fristen nur noch dem, der Kunden ändern und damit Anfragen erfassen darf; Kunden, die nach dem
+  Löschkonzept fällig sind, sieht und löscht ebenso nur er. Warum: Ein Monteur mit einem Auftrag beim Kunden sah in seiner App, dass der
   Kunde um die Löschung seiner Daten gebeten hat, und jeder, der Kunden lesen darf, sah es in der Kundenakte.
 
 ## [0.10.0] - 2026-11-30
