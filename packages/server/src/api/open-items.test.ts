@@ -686,6 +686,26 @@ describe('a credit', () => {
     expect(sameDayCard.payments).toEqual([expect.objectContaining({ fromCredit: true })])
   })
 
+  it('is not set off beyond what the invoice still asks for', async () => {
+    const invoice = await issued(north)
+
+    await paid(north, {
+      amountCents: gross - 500,
+      shares: [{ documentId: invoice.id, amountCents: gross - 500 }],
+    })
+
+    const { payment } = await paid(north, { amountCents: 10_000, shares: [] })
+    const refused = await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', north.office)
+      .send({ documentId: invoice.id, amountCents: 1_000, on: today })
+      .expect(422)
+
+    expect((refused.body as { message: string }).message).toContain(
+      `So viel fordert die Rechnung ${invoice.number ?? ''} nicht mehr.`,
+    )
+  })
+
   it('is not set off beyond itself, against another customer, or before its payment', async () => {
     const invoice = await issued(north)
     const others = await issued(north, 'final_invoice', north.otherCustomerId)
@@ -996,6 +1016,63 @@ describe('reversing a payment', () => {
     expect(items.invoices.find((item) => item.documentId === invoice.id)?.openCents).toBe(gross)
     expect(items.credits.some((credit) => credit.paymentId === payment.id)).toBe(false)
     expect(await balanceOf(east, '1766')).toBeLessThan(0)
+
+    // What was its credit is gone with it: nothing is set off or paid back from it.
+    for (const [path, body] of [
+      ['set-offs', { documentId: invoice.id, amountCents: 1_000, on: today }],
+      ['refunds', { amountCents: 1_000, on: today }],
+    ] as const) {
+      const refused = await http()
+        .post(`/payments/${payment.id}/${path}`)
+        .set('x-test-identity', east.office)
+        .send(body)
+        .expect(422)
+
+      expect((refused.body as { message: string }).message).toBe('Die Zahlung ist storniert.')
+    }
+  })
+})
+
+describe('reversing a payment while its credit is set off', () => {
+  it('is refused once the set-off went to an invoice it had not locked', async () => {
+    const first = await issued(north)
+    const second = await issued(north)
+    const { payment } = await paid(north, {
+      amountCents: 10_000,
+      shares: [{ documentId: first.id, amountCents: 4_000 }],
+    })
+    // A set-off at the same moment: it holds the other invoice and the payment.
+    const settingOff = await admin.connect()
+
+    try {
+      await settingOff.query('begin')
+      await settingOff.query("select set_config('app.tenant_id', $1, true)", [north.id])
+      await settingOff.query("select set_config('app.user_id', 'lena', true)")
+      await settingOff.query('select 1 from documents where id = $1 for update', [second.id])
+      await settingOff.query('select 1 from payments where id = $1 for update', [payment.id])
+
+      const reversing = Promise.resolve(
+        http().post(`/payments/${payment.id}/reversal`).set('x-test-identity', north.office),
+      )
+
+      await untilWaiting(admin, reversing)
+      await settingOff.query(
+        `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ($1, $2, 'invoice', $3, 1000, $4)`,
+        [north.id, payment.id, second.id, today],
+      )
+      await settingOff.query('commit')
+
+      const answer = await reversing
+
+      expect(answer.status).toBe(422)
+      expect((answer.body as { message: string }).message).toContain(
+        'Die Zahlung wurde eben noch verrechnet.',
+      )
+    } finally {
+      await settingOff.query('rollback').catch(() => undefined)
+      settingOff.release()
+    }
   })
 })
 
@@ -1091,7 +1168,7 @@ describe('reversing a payment while a final invoice is issued', () => {
     })
     // What issuing a final invoice holds on the invoices it takes off.
     const issuing = hold(database, north.id, (tx) =>
-      tx.execute(sql`select 1 from documents where id = ${invoice.id} for no key update`),
+      tx.execute(sql`select 1 from documents where id = ${invoice.id} for share`),
     )
 
     await issuing.open
@@ -1414,6 +1491,17 @@ describe('a final invoice under accrual accounting', () => {
 
     expect((refused.body as { message: string }).message).toContain(
       'Die Zahlung geht deshalb an die Schlussrechnung.',
+    )
+
+    const { payment: credit } = await paid(north, { amountCents: 1_000, shares: [] })
+    const setOff = await http()
+      .post(`/payments/${credit.id}/set-offs`)
+      .set('x-test-identity', north.office)
+      .send({ documentId: progress.id, amountCents: 1_000, on: today })
+      .expect(422)
+
+    expect((setOff.body as { message: string }).message).toContain(
+      'Das Guthaben geht deshalb an die Schlussrechnung.',
     )
   })
 })
