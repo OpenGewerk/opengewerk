@@ -1196,26 +1196,35 @@ export async function cancelInvoice(
     onIt.map((payment) => payment.id),
   )
   const paid = onIt.some((payment) => !along.has(payment.id))
-  const takenAlong = await withCredits(
-    tx,
-    onIt.filter((payment) => along.has(payment.id)),
-  )
-  // The credit each held when the office was asked: what is set off or paid
-  // back since then asks again with the credit of now, and what comes in
-  // between this read and the reversal makes the reversal refuse, under the
-  // lock of the payment, rather than take it unseen.
-  const shownCredits =
-    typeof confirmed.credits === 'object' && confirmed.credits !== null
-      ? (confirmed.credits as Record<string, unknown>)
-      : {}
+  const bound = onIt.filter((payment) => along.has(payment.id))
+  let takenAlong: Awaited<ReturnType<typeof withCredits<(typeof bound)[number]>>> = []
 
-  if (!paid && takenAlong.length > 0) {
+  if (!paid && bound.length > 0) {
     if (!isAllowed(identity, 'payment.write')) {
       throw new ForbiddenException(
         'Mit dieser Schlussrechnung gehen Zahlungen zurück. Das darf, wer Zahlungen erfassen darf.',
       )
     }
 
+    // Everything the reversal below locks, locked now, before anything is
+    // written, and without waiting: the other invoices of these payments in
+    // the order of their keys, then the payments, the order in which
+    // recording, setting off and paying back lock them. Locked only in the
+    // reversal, after this final invoice, the number of the cancellation
+    // and its first write, a payment on one of them at the same moment
+    // could close a circle. Held by another, the cancellation asks to be
+    // tried again.
+    await lockAlong(tx, original.id, bound)
+
+    // The credit each holds, read under the lock of the payment: the office
+    // confirms exactly this, and what was set off or paid back since it was
+    // asked asks again with the credit of now.
+    takenAlong = await withCredits(tx, bound)
+
+    const shownCredits =
+      typeof confirmed.credits === 'object' && confirmed.credits !== null
+        ? (confirmed.credits as Record<string, unknown>)
+        : {}
     const named = Array.isArray(confirmed.reversing)
       ? new Set((confirmed.reversing as unknown[]).map((each) => String(each).toLowerCase()))
       : null
@@ -1233,40 +1242,6 @@ export async function cancelInvoice(
         reversing: takenAlong.map((payment) => payment.id),
         credits: Object.fromEntries(takenAlong.map((payment) => [payment.id, payment.creditCents])),
       })
-    }
-
-    // The other invoices of these payments, locked now and without waiting.
-    // Their reversal below would lock them after this final invoice and the
-    // number of the cancellation, against the order in which recording and
-    // issuing lock them; waiting there could close a circle with one of
-    // those. Held by another, the cancellation asks to be tried again.
-    const theirs = await tx
-      .select({ id: paymentAllocations.documentId })
-      .from(paymentAllocations)
-      .where(
-        inArray(paymentAllocations.paymentId, takenAlong.map((payment) => payment.id) as never[]),
-      )
-    const others = [
-      ...new Set(
-        theirs.flatMap((row) => (row.id !== null && row.id !== original.id ? [row.id] : [])),
-      ),
-    ]
-
-    if (others.length > 0) {
-      await tx
-        .select({ id: documents.id })
-        .from(documents)
-        .where(inArray(documents.id, others as never[]))
-        .orderBy(asc(documents.id))
-        .for('update', { noWait: true })
-        .catch((error: unknown) => {
-          throw databaseCode(error) === '55P03'
-            ? new ConflictException(
-                'Gleichzeitig wird an einer Rechnung dieser Zahlung gearbeitet. Bitte gleich ' +
-                  'noch einmal stornieren.',
-              )
-            : error
-        })
     }
   }
 
@@ -1418,9 +1393,7 @@ export async function cancelInvoice(
   // Then the payments it took along, now that it takes nothing off any more.
   for (const payment of takenAlong) {
     try {
-      await reversePayment(tx, identity.tenantId, payment.id, documentDate, {
-        creditCents: shownCredits[payment.id],
-      })
+      await reversePayment(tx, identity.tenantId, payment.id, documentDate)
     } catch (error) {
       if (error instanceof PaymentRefused) {
         throw new UnprocessableEntityException(error.message)
@@ -1461,6 +1434,51 @@ async function paymentsTakenOffBy(
        and p.kind = 'progress_invoice' and p.number = d ->> 'number'`)
 
   return new Set(rows.rows.map((row) => row.payment_id))
+}
+
+/**
+ * Locks the other invoices of payments a cancellation takes along, then the
+ * payments, without waiting; held by another, it asks to be tried again.
+ */
+async function lockAlong(
+  tx: TenantTransaction,
+  invoiceId: string,
+  along: readonly { readonly id: string }[],
+): Promise<void> {
+  const ids = along.map((payment) => payment.id)
+  const busy = (error: unknown): never => {
+    throw databaseCode(error) === '55P03'
+      ? new ConflictException(
+          'Gleichzeitig wird an dieser Zahlung oder einer ihrer Rechnungen gearbeitet. Bitte ' +
+            'gleich noch einmal stornieren.',
+        )
+      : error
+  }
+  const theirs = await tx
+    .select({ id: paymentAllocations.documentId })
+    .from(paymentAllocations)
+    .where(inArray(paymentAllocations.paymentId, ids as never[]))
+  const others = [
+    ...new Set(theirs.flatMap((row) => (row.id !== null && row.id !== invoiceId ? [row.id] : []))),
+  ]
+
+  if (others.length > 0) {
+    await tx
+      .select({ id: documents.id })
+      .from(documents)
+      .where(inArray(documents.id, others as never[]))
+      .orderBy(asc(documents.id))
+      .for('update', { noWait: true })
+      .catch(busy)
+  }
+
+  await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(inArray(payments.id, ids as never[]))
+    .orderBy(asc(payments.id))
+    .for('update', { noWait: true })
+    .catch(busy)
 }
 
 /** The payments with the credit each still holds. */

@@ -1780,7 +1780,7 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     expect(rows).toEqual([{ status: 'issued' }])
   })
 
-  it('refuses when a refund comes in between reading the credit and reversing the payment', async () => {
+  it('asks to try again rather than wait while a refund holds the payment', async () => {
     const { of, final, payment } = await entangled()
     // A refund that holds the payment while it is written, as paying back does.
     const refunding = await admin.connect()
@@ -1802,11 +1802,18 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
           .set('x-test-identity', of.office)
           .send({ reversing: [payment.id], credits: { [payment.id]: 10_000 } }),
       )
+      const answer = await Promise.race([
+        cancelling,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+      ])
 
-      await untilWaiting(admin, cancelling)
+      expect(answer?.status).toBe(409)
+      expect((answer?.body as { message?: string } | undefined)?.message).toContain(
+        'noch einmal stornieren',
+      )
+
       await refunding.query('commit')
-
-      expect((await cancelling).status).toBe(422)
+      await cancelling
     } finally {
       await refunding.query('rollback').catch(() => undefined)
       refunding.release()
