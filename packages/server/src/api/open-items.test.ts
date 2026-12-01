@@ -955,6 +955,24 @@ describe('a write of money sent again with its key', () => {
     const refused = await pay(leaving, { amountCents: 1_000, shares: [] }).expect(422)
 
     expect((refused.body as { message: string }).message).toBe('Diesen Kunden gibt es nicht.')
+
+    // Nor what goes beyond the invoice, at the card or spread over it.
+    const beyond = 'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben.'
+    const atCard = await http()
+      .post(`/documents/${invoice.id}/payments`)
+      .set('x-test-identity', leaving.office)
+      .send({ amountCents: gross + 500, receivedOn: today })
+      .expect(422)
+
+    expect((atCard.body as { message: string }).message).toContain(beyond)
+
+    const spread = await pay(leaving, {
+      amountCents: 9_000,
+      shares: [{ documentId: invoice.id, amountCents: 1 }],
+    }).expect(422)
+
+    expect((spread.body as { message: string }).message).toContain(beyond)
+    expect((await openItemsOf(leaving)).credits).toEqual([])
   })
 
   it('refuses a key that is none', async () => {

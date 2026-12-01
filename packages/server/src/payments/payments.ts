@@ -611,12 +611,19 @@ export async function recordPayment(
   // A customer marked deleted takes no new credit; what an issued invoice of
   // it still asks for is paid all the same. One deleted on a request for
   // deletion has no invoice left to pay: its documents went with it.
-  if (
-    !customer ||
-    (customer.deletedAt !== null &&
-      (!Array.isArray(input.shares) || (input.shares as unknown[]).length === 0))
-  ) {
+  const spread = (input.shares as readonly Share[]).reduce(
+    (sum, share) => sum + share.amountCents,
+    0,
+  )
+
+  if (!customer || (customer.deletedAt !== null && spread === 0)) {
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
+  }
+
+  if (customer.deletedAt !== null && spread < amountCents) {
+    throw new PaymentRefused(
+      'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
+    )
   }
 
   // In the order of the keys of the invoices, as the database orders them,
