@@ -105,9 +105,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   denn schwärzen darf nur, wer führt (#1171).
 - Eine Mail an einen Kunden, die geschrieben oder verschickt wird, während er gelöscht wird, nennt ihn nicht mehr
   (GHSA-rwx6-q8x4-7q47). Belege, Bestätigungen zu Terminen und Serviceaufträgen, die Anweisungen eines Serviceauftrags und
-  ein unterschriebener Bericht prüfen nach dem Schreiben noch einmal, ob der Kunde gelöscht oder gesperrt ist, und
-  schreiben sonst nichts: Das Schreiben wartet auf ein Löschen, das gerade läuft, und ein Löschen, das danach beginnt,
-  leert die Mail mit. Was
+  ein unterschriebener Bericht prüfen nach dem Schreiben noch einmal, ob der Kunde inzwischen gelöscht oder gesperrt ist;
+  ist er es, wird die Mail verworfen. Das Schreiben wartet auf ein Löschen, das gerade läuft, und ein Löschen, das danach
+  beginnt, leert die Mail mit. Was
   eine Person von Hand schickt, geht an einen gelöschten Kunden weiter, an einen nach dem Löschkonzept gelöschten aber
   nicht mehr. Der Mail-Lauf verschickt eine Mail nur, solange sie noch wartet, und hält ihre Zeile, bis sie hinaus ist;
   ein Löschen, das sie gerade leeren will, wartet so lange, längstens zwei Minuten, und mit ihm jede andere Änderung des
