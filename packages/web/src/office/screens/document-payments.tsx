@@ -8,6 +8,7 @@ import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
+import { uuidv7 } from 'uuidv7'
 
 import { useMay } from '../../app/queries.js'
 import { type InvoicePayment, paymentsOf, recordPayment } from '../../session/documents.js'
@@ -55,6 +56,9 @@ export function PaymentsCard({
   const [receivedOn, setReceivedOn] = useState<string>(today())
   const [problem, setProblem] = useState<string | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
+  // Drawn per payment: one sent again after a lost answer is recorded once,
+  // and a new one is drawn once it is recorded.
+  const [key, setKey] = useState(uuidv7)
 
   const [reversing, setReversing] = useState<InvoicePayment | null>(null)
 
@@ -66,8 +70,9 @@ export function PaymentsCard({
 
   const record = useMutation({
     mutationFn: (payment: { readonly amountCents: number; readonly receivedOn: IsoDate }) =>
-      recordPayment(documentId, payment),
+      recordPayment(documentId, { ...payment, key }),
     onSuccess: () => {
+      setKey(uuidv7())
       setAmount('')
       setTrouble(null)
       changed()

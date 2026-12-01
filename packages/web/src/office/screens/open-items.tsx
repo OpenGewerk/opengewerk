@@ -27,6 +27,7 @@ import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-quer
 import { Link } from '@tanstack/react-router'
 import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useMemo, useState } from 'react'
+import { uuidv7 } from 'uuidv7'
 
 import { useMay } from '../../app/queries.js'
 import {
@@ -416,7 +417,7 @@ function ItemsTable({
             <>
               {`${documentKindLabel[invoice.kind]}, ${invoice.customerName}`}
               <span className="block">
-                {invoice.dueOn ? `Fällig ${date(invoice.dueOn)}` : 'Ohne Fälligkeit'}
+                {`vom ${date(invoice.documentDate)}, ${invoice.dueOn ? `fällig ${date(invoice.dueOn)}` : 'ohne Fälligkeit'}`}
               </span>
               {/* What came in, where something did: the table says it in two columns. */}
               {invoice.receivedCents > 0 ? (
@@ -558,6 +559,8 @@ export function PaymentDialog({
   const queries = useQueryClient()
   const customers = useRecords('customers')
   const [customerId, setCustomerId] = useState(preset ?? '')
+  // Drawn once: a payment sent again after a lost answer is recorded once.
+  const [key] = useState(uuidv7)
   const [amount, setAmount] = useState('')
   const [receivedOn, setReceivedOn] = useState<string>(() => today())
   const [typed, setTyped] = useState<Readonly<Record<string, string>>>({})
@@ -580,6 +583,14 @@ export function PaymentDialog({
     [customers],
   )
   const amountCents = parseEuros(amount)
+  // Until the open invoices of the customer are read, nothing is spread: an
+  // empty list would make the whole payment a credit.
+  const unread =
+    customerId === '' || open.isSuccess
+      ? null
+      : open.isError
+        ? 'Die offenen Rechnungen dieses Kunden ließen sich nicht laden. Bitte den Dialog schließen und noch einmal öffnen.'
+        : 'Die offenen Rechnungen dieses Kunden werden geladen.'
   const invoices = open.data?.invoices ?? []
   const suggested = suggestedShares(amountCents ?? 0, invoices)
   // A typed amount wins over the suggestion; an empty field is nothing.
@@ -601,6 +612,7 @@ export function PaymentDialog({
 
     const found =
       (customerId === '' ? 'Bitte den Kunden wählen, der gezahlt hat.' : null) ??
+      unread ??
       paymentProblem({ amountCents, receivedOn }, today() as IsoDate) ??
       sharesProblem(amountCents ?? 0, shares) ??
       invoices
@@ -620,7 +632,13 @@ export function PaymentDialog({
     setBusy(true)
 
     try {
-      await recordPayment({ customerId, amountCents, receivedOn: receivedOn as IsoDate, shares })
+      await recordPayment({
+        customerId,
+        amountCents,
+        receivedOn: receivedOn as IsoDate,
+        shares,
+        key,
+      })
       paymentsChanged(queries)
       onDone()
     } catch (error) {
@@ -676,7 +694,12 @@ export function PaymentDialog({
           <Facts>
             <Fact label="Konto">{bankOf(open.data)}</Fact>
           </Facts>
-          {customerId !== '' && open.data && invoices.length === 0 ? (
+          {unread !== null ? (
+            <p className="m-0 text-[13px] text-ink-muted" role="status">
+              {unread}
+            </p>
+          ) : null}
+          {customerId !== '' && open.isSuccess && invoices.length === 0 ? (
             <p className="m-0 text-[13px] text-ink-muted">
               Bei diesem Kunden ist keine Rechnung offen. Die Zahlung wird ganz sein Guthaben.
             </p>
@@ -751,7 +774,7 @@ export function PaymentDialog({
             <Button onClick={onClose} disabled={busy}>
               Abbrechen
             </Button>
-            <Button type="submit" tone="primary" icon={Check} disabled={busy}>
+            <Button type="submit" tone="primary" icon={Check} disabled={busy || unread !== null}>
               Zahlung buchen
             </Button>
           </DialogActions>
@@ -777,6 +800,8 @@ export function SetOffDialog({
     queryFn: () => openItems(credit.customerId),
   })
   const invoices = open.data?.invoices ?? []
+  // Drawn once: a set-off sent again after a lost answer is recorded once.
+  const [key] = useState(uuidv7)
   const [chosen, setChosen] = useState('')
   const [amount, setAmount] = useState<string | null>(null)
   const [on, setOn] = useState<string>(() => today())
@@ -811,7 +836,7 @@ export function SetOffDialog({
     setBusy(true)
 
     try {
-      await setOffCredit(credit.paymentId, { documentId, amountCents, on: on as IsoDate })
+      await setOffCredit(credit.paymentId, { documentId, amountCents, on: on as IsoDate, key })
       paymentsChanged(queries)
       onDone()
     } catch (error) {
@@ -920,6 +945,8 @@ export function RefundDialog({
     queryKey: [...openItemsKey, credit.customerId],
     queryFn: () => openItems(credit.customerId),
   })
+  // Drawn once: a refund sent again after a lost answer is recorded once.
+  const [key] = useState(uuidv7)
   const [amount, setAmount] = useState(() => centsAsInput(credit.creditCents))
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
@@ -947,7 +974,7 @@ export function RefundDialog({
     setBusy(true)
 
     try {
-      await refundCredit(credit.paymentId, { amountCents, on: on as IsoDate })
+      await refundCredit(credit.paymentId, { amountCents, on: on as IsoDate, key })
       paymentsChanged(queries)
       onDone()
     } catch (error) {

@@ -77,7 +77,7 @@ export class PaymentsController {
       throw new NotFoundException()
     }
 
-    const values = pick(body, ['amountCents', 'receivedOn'] as const)
+    const values = pick(body, ['amountCents', 'receivedOn', 'key'] as const)
 
     return refusedAsAnswer(() =>
       this.database.forTenant(identity, (tx) =>
@@ -85,7 +85,11 @@ export class PaymentsController {
           tx,
           identity.tenantId,
           id as DocumentId,
-          { amountCents: values['amountCents'], receivedOn: values['receivedOn'] },
+          {
+            amountCents: values['amountCents'],
+            receivedOn: values['receivedOn'],
+            key: values['key'],
+          },
           todayInGermany(),
         ),
       ),
@@ -133,7 +137,7 @@ export class OpenPaymentsController {
   @Post()
   @RequiresPermission('payment.write')
   record(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
-    const values = pick(body, ['customerId', 'amountCents', 'receivedOn', 'shares'] as const)
+    const values = pick(body, ['customerId', 'amountCents', 'receivedOn', 'shares', 'key'] as const)
 
     return refusedAsAnswer(() =>
       this.database.forTenant(identity, (tx) =>
@@ -145,6 +149,7 @@ export class OpenPaymentsController {
             amountCents: values['amountCents'],
             receivedOn: values['receivedOn'],
             shares: values['shares'],
+            key: values['key'],
           },
           todayInGermany(),
         ),
@@ -163,7 +168,7 @@ export class OpenPaymentsController {
       throw new NotFoundException()
     }
 
-    const values = pick(body, ['documentId', 'amountCents', 'on'] as const)
+    const values = pick(body, ['documentId', 'amountCents', 'on', 'key'] as const)
 
     return refusedAsAnswer(() =>
       this.database.forTenant(identity, (tx) =>
@@ -175,6 +180,7 @@ export class OpenPaymentsController {
             documentId: values['documentId'],
             amountCents: values['amountCents'],
             on: values['on'],
+            key: values['key'],
           },
           todayInGermany(),
         ),
@@ -193,7 +199,7 @@ export class OpenPaymentsController {
       throw new NotFoundException()
     }
 
-    const values = pick(body, ['amountCents', 'on'] as const)
+    const values = pick(body, ['amountCents', 'on', 'key'] as const)
 
     return refusedAsAnswer(() =>
       this.database.forTenant(identity, (tx) =>
@@ -201,7 +207,7 @@ export class OpenPaymentsController {
           tx,
           identity.tenantId,
           paymentId,
-          { amountCents: values['amountCents'], on: values['on'] },
+          { amountCents: values['amountCents'], on: values['on'], key: values['key'] },
           todayInGermany(),
         ),
       ),

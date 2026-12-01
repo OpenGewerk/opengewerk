@@ -97,7 +97,10 @@ ALTER TABLE "documents" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "payment_allocations" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "payments" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE UNIQUE INDEX "journal_entries_payment" ON "journal_entries" USING btree ("tenant_id","payment_id") WHERE "journal_entries"."payment_id" is not null and "journal_entries"."allocation_id" is null and "journal_entries"."kind" = 'regular';--> statement-breakpoint
-CREATE UNIQUE INDEX "journal_entries_allocation" ON "journal_entries" USING btree ("tenant_id","allocation_id") WHERE "journal_entries"."allocation_id" is not null and "journal_entries"."kind" = 'regular';--> statement-breakpoint
+CREATE UNIQUE INDEX "journal_entries_allocation" ON "journal_entries" USING btree ("tenant_id","allocation_id") WHERE "journal_entries"."allocation_id" is not null and "journal_entries"."document_id" is null and "journal_entries"."kind" = 'regular';--> statement-breakpoint
+CREATE UNIQUE INDEX "journal_entries_returned" ON "journal_entries" USING btree ("tenant_id","document_id","allocation_id") WHERE "journal_entries"."document_id" is not null and "journal_entries"."allocation_id" is not null and "journal_entries"."kind" = 'regular';--> statement-breakpoint
+DROP INDEX "journal_entries_document";--> statement-breakpoint
+CREATE UNIQUE INDEX "journal_entries_document" ON "journal_entries" USING btree ("tenant_id","document_id") WHERE "journal_entries"."document_id" is not null and "journal_entries"."allocation_id" is null and "journal_entries"."kind" = 'regular';--> statement-breakpoint
 CREATE INDEX "journal_entries_payment_idx" ON "journal_entries" USING btree ("tenant_id","payment_id");--> statement-breakpoint
 CREATE INDEX "payments_customer_idx" ON "payments" USING btree ("tenant_id","customer_id");--> statement-breakpoint
 ALTER TABLE "journal_entries" ADD CONSTRAINT "journal_entries_allocation_with_payment" CHECK ("journal_entries"."allocation_id" is null or "journal_entries"."payment_id" is not null);--> statement-breakpoint

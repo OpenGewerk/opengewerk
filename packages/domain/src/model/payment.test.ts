@@ -70,6 +70,13 @@ describe('a payment spread over invoices (#327)', () => {
         { documentId: 'a', amountCents: 100 },
       ]),
     ).toBe('Jede Rechnung steht in der Verteilung nur einmal.')
+    // A key in capitals is the same key.
+    expect(
+      sharesProblem(10_000, [
+        { documentId: '0199e3a1-7c2b-7d4e-9f00-aabbccddeeff', amountCents: 100 },
+        { documentId: '0199E3A1-7C2B-7D4E-9F00-AABBCCDDEEFF', amountCents: 100 },
+      ]),
+    ).toBe('Jede Rechnung steht in der Verteilung nur einmal.')
     expect(
       sharesProblem(10_000, [
         { documentId: 'a', amountCents: 5_000 },

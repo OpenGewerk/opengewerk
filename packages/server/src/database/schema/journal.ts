@@ -81,7 +81,9 @@ export const journalEntries = pgTable(
     // One booking per document (#322): issued once, booked once.
     uniqueIndex('journal_entries_document')
       .on(table.tenantId, table.documentId)
-      .where(sql`${table.documentId} is not null and ${table.kind} = 'regular'`),
+      .where(
+        sql`${table.documentId} is not null and ${table.allocationId} is null and ${table.kind} = 'regular'`,
+      ),
     // One booking of the money that came in per payment, one per allocation
     // (#327); each is reversed with the payment.
     uniqueIndex('journal_entries_payment')
@@ -91,7 +93,16 @@ export const journalEntries = pgTable(
       ),
     uniqueIndex('journal_entries_allocation')
       .on(table.tenantId, table.allocationId)
-      .where(sql`${table.allocationId} is not null and ${table.kind} = 'regular'`),
+      .where(
+        sql`${table.allocationId} is not null and ${table.documentId} is null and ${table.kind} = 'regular'`,
+      ),
+    // The tax of an allocation made due again by the cancellation of a final
+    // invoice (#327): once per cancellation, and reversed with the payment.
+    uniqueIndex('journal_entries_returned')
+      .on(table.tenantId, table.documentId, table.allocationId)
+      .where(
+        sql`${table.documentId} is not null and ${table.allocationId} is not null and ${table.kind} = 'regular'`,
+      ),
     index('journal_entries_booked_idx').on(table.tenantId, table.bookedOn),
     index('journal_entries_payment_idx').on(table.tenantId, table.paymentId),
     foreignKey({

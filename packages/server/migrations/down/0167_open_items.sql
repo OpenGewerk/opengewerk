@@ -4,8 +4,10 @@
 -- rollback has given it again. What the payments booked into the journal
 -- cannot be taken back: a booking is never removed (§ 147 AO). So the
 -- rollback stops while a booking names a payment, and while a payment is
--- reversed, which the table before 0167 cannot say. A rollback of a business
--- that has booked payments is for a test database.
+-- reversed, which the table before 0167 cannot say, and while a payment does
+-- not go whole to the one invoice it names, which the table before 0167 would
+-- show as paid in full. A rollback of a business that has booked payments is
+-- for a test database.
 --
 -- Run as the superuser, like every rollback. The audit log keeps its entries
 -- about the allocations, the same choice as in every earlier rollback.
@@ -13,6 +15,13 @@ DO $$
 BEGIN
 	IF EXISTS (SELECT 1 FROM "journal_entries" WHERE "payment_id" IS NOT NULL)
 		OR EXISTS (SELECT 1 FROM "payments" WHERE "reversed_at" IS NOT NULL OR "document_id" IS NULL)
+		OR EXISTS (
+			SELECT 1 FROM "payments" p
+			WHERE (SELECT count(*) FROM "payment_allocations" a WHERE a.payment_id = p.id) <> 1
+				OR NOT EXISTS (SELECT 1 FROM "payment_allocations" a
+					WHERE a.payment_id = p.id AND a.kind = 'invoice'
+						AND a.document_id = p.document_id AND a.amount_cents = p.amount_cents)
+		)
 	THEN
 		RAISE EXCEPTION 'Es gibt gebuchte, stornierte oder verteilte Zahlungen. Die Rücknahme bricht ab, damit die Bücher stimmen.';
 	END IF;
@@ -22,6 +31,7 @@ DROP TRIGGER IF EXISTS "payments_stay_fixed" ON "payments";--> statement-breakpo
 DROP FUNCTION IF EXISTS "payment_stays_fixed"();--> statement-breakpoint
 DROP INDEX IF EXISTS "journal_entries_payment";--> statement-breakpoint
 DROP INDEX IF EXISTS "journal_entries_allocation";--> statement-breakpoint
+DROP INDEX IF EXISTS "journal_entries_returned";--> statement-breakpoint
 DROP INDEX IF EXISTS "journal_entries_payment_idx";--> statement-breakpoint
 ALTER TABLE "journal_entries" DROP CONSTRAINT IF EXISTS "journal_entries_allocation_with_payment";--> statement-breakpoint
 ALTER TABLE "journal_entries" DROP CONSTRAINT IF EXISTS "journal_entries_payment_in_tenant";--> statement-breakpoint
@@ -94,6 +104,9 @@ END;
 $$;--> statement-breakpoint
 ALTER TABLE "journal_entries" DROP COLUMN IF EXISTS "payment_id";--> statement-breakpoint
 ALTER TABLE "journal_entries" DROP COLUMN IF EXISTS "allocation_id";--> statement-breakpoint
+-- The one booking per document of 0166; dropping the column took the narrower one of 0167.
+DROP INDEX IF EXISTS "journal_entries_document";--> statement-breakpoint
+CREATE UNIQUE INDEX "journal_entries_document" ON "journal_entries" USING btree ("tenant_id","document_id") WHERE "journal_entries"."document_id" is not null and "journal_entries"."kind" = 'regular';--> statement-breakpoint
 REVOKE UPDATE ("journal", "reversed_on", "reversed_at") ON "payments" FROM "opengewerk_app";--> statement-breakpoint
 DROP INDEX IF EXISTS "payments_customer_idx";--> statement-breakpoint
 ALTER TABLE "payments" DROP CONSTRAINT IF EXISTS "payments_customer_in_tenant";--> statement-breakpoint

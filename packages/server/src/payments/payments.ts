@@ -29,7 +29,7 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
 import { book, bookingOf, reverse } from '../database/journal.js'
@@ -45,6 +45,98 @@ import {
 
 /** A payment or a use of a credit that is not recorded, with the sentence saying why. */
 export class PaymentRefused extends Error {}
+
+/**
+ * The key a client gives a write of money (#327), drawn once when somebody
+ * opens the form. Sent again because an answer got lost, the write is done
+ * once: the second request answers with what the first one wrote. Without a
+ * key every request writes, as before.
+ */
+function requestKey(value: unknown): string | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+
+  if (!isUuid(value)) {
+    throw new PaymentRefused('Die Kennung des Formulars ist keine gültige Kennung.')
+  }
+
+  return value.toLowerCase()
+}
+
+/** What a request with this key wrote already, if it is the same payment. */
+async function earlierPayment(
+  tx: TenantTransaction,
+  key: string,
+  payment: {
+    readonly customerId: string
+    readonly amountCents: number
+    readonly receivedOn: IsoDate
+  },
+): Promise<RecordedPayment | null> {
+  const [earlier] = await tx
+    .select()
+    .from(payments)
+    .where(eq(payments.id, key as never))
+
+  if (!earlier) {
+    return null
+  }
+
+  if (
+    earlier.customerId !== payment.customerId ||
+    earlier.amountCents !== payment.amountCents ||
+    earlier.receivedOn !== payment.receivedOn
+  ) {
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  const allocations = await tx
+    .select()
+    .from(paymentAllocations)
+    .where(eq(paymentAllocations.paymentId, earlier.id))
+    .orderBy(asc(paymentAllocations.createdAt), asc(paymentAllocations.id))
+
+  return { payment: asPayment(earlier), allocations: allocations.map(asAllocation) }
+}
+
+/** What a request with this key wrote already, if it is the same allocation. */
+async function earlierAllocation(
+  tx: TenantTransaction,
+  key: string,
+  allocation: {
+    readonly paymentId: string
+    readonly kind: PaymentAllocation['kind']
+    readonly documentId: string | null
+    readonly amountCents: unknown
+    readonly allocatedOn: unknown
+  },
+): Promise<PaymentAllocation | null> {
+  const [earlier] = await tx
+    .select()
+    .from(paymentAllocations)
+    .where(eq(paymentAllocations.id, key as never))
+
+  if (!earlier) {
+    return null
+  }
+
+  if (
+    earlier.paymentId !== allocation.paymentId ||
+    earlier.kind !== allocation.kind ||
+    earlier.documentId !== allocation.documentId ||
+    earlier.amountCents !== allocation.amountCents ||
+    earlier.allocatedOn !== allocation.allocatedOn
+  ) {
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon etwas anderes erfasst worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  return asAllocation(earlier)
+}
 
 type PaymentRow = typeof payments.$inferSelect
 type AllocationRow = typeof paymentAllocations.$inferSelect
@@ -302,12 +394,14 @@ async function allocate(
   amountCents: number,
   on: IsoDate,
   text: string,
+  key: string | null = null,
 ): Promise<AllocationRow> {
   const before = await settledSplits(tx, invoice, await activeAllocationsOf(tx, invoice.id))
   const split = splitOf(invoice.content.billed, before, amountCents)
   const [row] = await tx
     .insert(paymentAllocations)
     .values({
+      ...(key === null ? {} : { id: key as never }),
       tenantId,
       paymentId: payment.id,
       kind: 'invoice',
@@ -316,10 +410,15 @@ async function allocate(
       allocatedOn: on,
       split,
     })
+    .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
 
   if (!row) {
-    throw new Error('The allocation was not written.')
+    // Only a key can be taken: the payment is locked, so the same request
+    // cannot write it at the same moment.
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon etwas anderes erfasst worden. Bitte die Seite neu laden.',
+    )
   }
 
   if (chart !== null) {
@@ -418,9 +517,11 @@ export async function recordPayment(
     readonly amountCents: unknown
     readonly receivedOn: unknown
     readonly shares: unknown
+    readonly key?: unknown
   },
   today: IsoDate,
 ): Promise<RecordedPayment> {
+  const key = requestKey(input.key)
   const problem = paymentProblem(input, today)
 
   if (problem !== null) {
@@ -452,9 +553,23 @@ export async function recordPayment(
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
   }
 
-  const shares = [...(input.shares as readonly Share[])].sort((left, right) =>
-    left.documentId.localeCompare(right.documentId),
-  )
+  // Sent again after a lost answer: what the first request wrote.
+  const replay =
+    key === null
+      ? null
+      : await earlierPayment(tx, key, { customerId: customer.id, amountCents, receivedOn })
+
+  if (replay !== null) {
+    return replay
+  }
+
+  // In the order of the keys of the invoices, as the database orders them,
+  // so that two payments lock them in the same order.
+  const shares = (input.shares as readonly Share[])
+    .map((share) => ({ ...share, documentId: share.documentId.toLowerCase() }))
+    .sort((left, right) =>
+      left.documentId < right.documentId ? -1 : left.documentId > right.documentId ? 1 : 0,
+    )
   const invoices: Invoice[] = []
 
   for (const share of shares) {
@@ -464,6 +579,12 @@ export async function recordPayment(
 
     if (typeof invoice === 'string') {
       throw new PaymentRefused(invoice)
+    }
+
+    // Checked against the invoice as the database found it: one key may be
+    // written in more than one way.
+    if (invoices.some((before) => before.id === invoice.id)) {
+      throw new PaymentRefused('Jede Rechnung steht in der Verteilung nur einmal.')
     }
 
     if (invoice.customerId !== customer.id) {
@@ -494,6 +615,7 @@ export async function recordPayment(
   const [payment] = await tx
     .insert(payments)
     .values({
+      ...(key === null ? {} : { id: key as never }),
       tenantId,
       customerId: customer.id,
       amountCents,
@@ -501,10 +623,23 @@ export async function recordPayment(
       account: 'bank',
       journal: chart === null ? 'outside' : 'booked',
     })
+    .onConflictDoNothing({ target: payments.id })
     .returning()
 
   if (!payment) {
-    throw new Error('The payment was not written.')
+    // The same request at the same moment wrote it first, or the key is taken.
+    const same =
+      key === null
+        ? null
+        : await earlierPayment(tx, key, { customerId: customer.id, amountCents, receivedOn })
+
+    if (same !== null) {
+      return same
+    }
+
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
+    )
   }
 
   if (chart !== null) {
@@ -551,7 +686,7 @@ export async function recordPaymentOn(
   tx: TenantTransaction,
   tenantId: TenantId,
   documentId: DocumentId,
-  payment: { readonly amountCents: unknown; readonly receivedOn: unknown },
+  payment: { readonly amountCents: unknown; readonly receivedOn: unknown; readonly key?: unknown },
   today: IsoDate,
 ): Promise<RecordedPayment> {
   const problem = paymentProblem(payment, today)
@@ -584,6 +719,7 @@ export async function recordPaymentOn(
       amountCents: payment.amountCents,
       receivedOn: payment.receivedOn,
       shares: onInvoice > 0 ? [{ documentId: invoice.id, amountCents: onInvoice }] : [],
+      key: payment.key,
     },
     today,
   )
@@ -660,9 +796,15 @@ export async function setOffCredit(
   tx: TenantTransaction,
   tenantId: TenantId,
   paymentId: string,
-  input: { readonly documentId: unknown; readonly amountCents: unknown; readonly on: unknown },
+  input: {
+    readonly documentId: unknown
+    readonly amountCents: unknown
+    readonly on: unknown
+    readonly key?: unknown
+  },
   today: IsoDate,
 ): Promise<PaymentAllocation> {
+  const key = requestKey(input.key)
   // The invoice before the payment, the order in which every other write
   // locks them; the other way round, issuing a final invoice at the same
   // moment would wait for it in a circle.
@@ -671,6 +813,22 @@ export async function setOffCredit(
       ? await invoiceFor(tx, input.documentId, { lock: true })
       : 'Diesen Beleg gibt es nicht.'
   const { payment, creditCents } = await lockedPayment(tx, paymentId)
+  // Sent again after a lost answer: what the first request wrote.
+  const replay =
+    key === null
+      ? null
+      : await earlierAllocation(tx, key, {
+          paymentId: payment.id,
+          kind: 'invoice',
+          documentId: typeof invoice === 'string' ? null : invoice.id,
+          amountCents: input.amountCents,
+          allocatedOn: input.on,
+        })
+
+  if (replay !== null) {
+    return replay
+  }
+
   const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
 
   if (dayTrouble !== null) {
@@ -723,6 +881,7 @@ export async function setOffCredit(
     amountCents,
     input.on as IsoDate,
     `Verrechnung Guthaben, ${invoice.number ?? ''}`,
+    key,
   )
 
   return asAllocation(row)
@@ -737,10 +896,27 @@ export async function refundCredit(
   tx: TenantTransaction,
   tenantId: TenantId,
   paymentId: string,
-  input: { readonly amountCents: unknown; readonly on: unknown },
+  input: { readonly amountCents: unknown; readonly on: unknown; readonly key?: unknown },
   today: IsoDate,
 ): Promise<PaymentAllocation> {
+  const key = requestKey(input.key)
   const { payment, creditCents } = await lockedPayment(tx, paymentId)
+  // Sent again after a lost answer: what the first request wrote.
+  const replay =
+    key === null
+      ? null
+      : await earlierAllocation(tx, key, {
+          paymentId: payment.id,
+          kind: 'refund',
+          documentId: null,
+          amountCents: input.amountCents,
+          allocatedOn: input.on,
+        })
+
+  if (replay !== null) {
+    return replay
+  }
+
   const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
 
   if (dayTrouble !== null) {
@@ -760,11 +936,21 @@ export async function refundCredit(
   const on = input.on as IsoDate
   const [row] = await tx
     .insert(paymentAllocations)
-    .values({ tenantId, paymentId: payment.id, kind: 'refund', amountCents, allocatedOn: on })
+    .values({
+      ...(key === null ? {} : { id: key as never }),
+      tenantId,
+      paymentId: payment.id,
+      kind: 'refund',
+      amountCents,
+      allocatedOn: on,
+    })
+    .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
 
   if (!row) {
-    throw new Error('The refund was not written.')
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon etwas anderes erfasst worden. Bitte die Seite neu laden.',
+    )
   }
 
   const chart = await chosenChartOf(tx)
@@ -1322,8 +1508,14 @@ function addSplits(left: BilledAmount, right: BilledAmount): BilledAmount {
  * before #327 is not worked out, the share of the sum.
  */
 export function receivedOf(billed: BilledAmount, paid: Received | undefined): BilledAmount {
-  if (paid?.split) {
+  // Never more than the invoice asks for: what came in on it is checked
+  // against what is open, so more would be a fault, not money.
+  if (paid?.split && paid.split.grossCents <= Math.max(billed.grossCents, 0)) {
     return paid.split
+  }
+
+  if (paid?.split) {
+    return billed
   }
 
   return receivedShare(billed, Math.min(paid?.cents ?? 0, Math.max(billed.grossCents, 0)))
@@ -1342,6 +1534,29 @@ export async function bookPendingPayments(
   tx: TenantTransaction,
   tenantId: TenantId,
 ): Promise<number> {
+  // Their invoices first, in the order of their keys, then the payments: the
+  // order in which setting off and reversing lock them. The other way round,
+  // a credit set off at the same moment would wait for it in a circle.
+  const invoiceIds = await tx
+    .selectDistinct({ id: paymentAllocations.documentId })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(payments.journal, 'pending'), isNotNull(paymentAllocations.documentId)))
+
+  if (invoiceIds.length > 0) {
+    await tx
+      .select({ id: documents.id })
+      .from(documents)
+      .where(
+        inArray(
+          documents.id,
+          invoiceIds.map((row) => row.id as DocumentId),
+        ),
+      )
+      .orderBy(asc(documents.id))
+      .for('update')
+  }
+
   const pending = await tx
     .select()
     .from(payments)

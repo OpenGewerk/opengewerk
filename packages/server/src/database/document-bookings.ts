@@ -372,9 +372,12 @@ export async function reverseDocumentBooking(
  * A final invoice issued under accrual accounting moved the tax of payments
  * that came in after the work to the work and reversed what those payments
  * had booked (#327). Cancelled, it takes the tax of the work back; the tax of
- * those payments falls due again, as it did when they came in, with one
- * booking of the cancellation on its day. Their bookings cannot be booked a
- * second time, and a reversal is not reversed.
+ * those payments falls due again, as it did when they came in, with a booking
+ * of the cancellation on its day for each of them. Their bookings cannot be
+ * booked a second time, and a reversal is not reversed.
+ *
+ * Each of those bookings names its payment and allocation, so that reversing
+ * the payment later reverses it too, and the tax goes with the money.
  */
 async function returnLateTax(
   tx: TenantTransaction,
@@ -385,7 +388,11 @@ async function returnLateTax(
   bookedOn: IsoDate,
 ): Promise<void> {
   const reversals = await tx
-    .select({ id: journalEntries.id })
+    .select({
+      id: journalEntries.id,
+      paymentId: journalEntries.paymentId,
+      allocationId: journalEntries.allocationId,
+    })
     .from(journalEntries)
     .where(
       and(
@@ -394,47 +401,35 @@ async function returnLateTax(
         isNotNull(journalEntries.allocationId),
       ),
     )
-
-  if (reversals.length === 0) {
-    return
-  }
-
-  // Debit less credit per account of what those reversals booked, turned round.
-  const balance = new Map<string, number>()
+    .orderBy(asc(journalEntries.year), asc(journalEntries.number))
 
   for (const row of reversals) {
     const booked = await bookingOf(tx, row.id as JournalEntryId)
-
-    for (const line of booked?.lines ?? []) {
-      const cents = line.side === 'debit' ? -line.amountCents : line.amountCents
-
-      balance.set(line.account, (balance.get(line.account) ?? 0) + cents)
-    }
-  }
-
-  const lines: JournalLine[] = [...balance.entries()]
-    .filter(([, cents]) => cents !== 0)
-    .map(([account, cents]) => ({
-      account,
-      side: cents > 0 ? 'debit' : 'credit',
-      amountCents: Math.abs(cents),
-      taxKey: null,
+    // What the reversal booked, turned round: the booking of the payment again.
+    const lines: JournalLine[] = (booked?.lines ?? []).map((line) => ({
+      account: line.account,
+      side: line.side === 'debit' ? 'credit' : 'debit',
+      amountCents: line.amountCents,
+      taxKey: line.taxKey,
     }))
 
-  if (lines.length === 0) {
-    return
-  }
+    if (lines.length === 0) {
+      continue
+    }
 
-  await book(tx, {
-    tenantId,
-    chart,
-    documentId: cancellation.id,
-    draft: {
-      kind: 'regular',
-      bookedOn,
-      documentDate: cancellation.documentDate,
-      text: 'Steuer der Abschlagszahlungen wieder fällig',
-      lines,
-    },
-  })
+    await book(tx, {
+      tenantId,
+      chart,
+      documentId: cancellation.id,
+      paymentId: row.paymentId as string,
+      allocationId: row.allocationId as string,
+      draft: {
+        kind: 'regular',
+        bookedOn,
+        documentDate: cancellation.documentDate,
+        text: 'Steuer der Abschlagszahlung wieder fällig',
+        lines,
+      },
+    })
+  }
 }

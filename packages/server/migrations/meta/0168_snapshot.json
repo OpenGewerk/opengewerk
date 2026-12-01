@@ -13956,7 +13956,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"journal_entries\".\"document_id\" is not null and \"journal_entries\".\"kind\" = 'regular'",
+          "where": "\"journal_entries\".\"document_id\" is not null and \"journal_entries\".\"allocation_id\" is null and \"journal_entries\".\"kind\" = 'regular'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -14000,7 +14000,35 @@
             }
           ],
           "isUnique": true,
-          "where": "\"journal_entries\".\"allocation_id\" is not null and \"journal_entries\".\"kind\" = 'regular'",
+          "where": "\"journal_entries\".\"allocation_id\" is not null and \"journal_entries\".\"document_id\" is null and \"journal_entries\".\"kind\" = 'regular'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "journal_entries_returned": {
+          "name": "journal_entries_returned",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "allocation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"journal_entries\".\"document_id\" is not null and \"journal_entries\".\"allocation_id\" is not null and \"journal_entries\".\"kind\" = 'regular'",
           "concurrently": false,
           "method": "btree",
           "with": {}

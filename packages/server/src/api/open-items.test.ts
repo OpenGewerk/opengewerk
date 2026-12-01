@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { heldOpen, untilWaiting } from '../database/test-locks.js'
 import { openReceivables } from '../deadlines/sources.js'
-import { bookPendingPayments } from '../payments/payments.js'
+import { bookPendingPayments, receivedOf } from '../payments/payments.js'
 import { bookPendingPaymentsEverywhere } from '../payments/pending.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
@@ -174,6 +174,7 @@ function pay(
     receivedOn?: string
     shares: { documentId: string; amountCents: number }[]
     customerId?: string
+    key?: string
   },
 ) {
   return http()
@@ -653,6 +654,145 @@ describe('a credit', () => {
   })
 })
 
+describe('an invoice named twice in a spread', () => {
+  it('is refused in capitals too, and nothing is written', async () => {
+    const invoice = await issued(north)
+    const refused = await pay(north, {
+      amountCents: 2 * gross,
+      shares: [
+        { documentId: invoice.id, amountCents: gross },
+        { documentId: invoice.id.toUpperCase(), amountCents: gross },
+      ],
+    }).expect(422)
+
+    expect((refused.body as { message: string }).message).toBe(
+      'Jede Rechnung steht in der Verteilung nur einmal.',
+    )
+
+    const { rows } = await admin.query<{ n: number }>(
+      'select count(*)::int as n from payment_allocations where document_id = $1',
+      [invoice.id],
+    )
+
+    expect(rows).toEqual([{ n: 0 }])
+  })
+})
+
+describe('what came in on an invoice', () => {
+  it('is never more than the invoice asks for, whatever its parts add up to', () => {
+    const billed = {
+      netCents: 10_000,
+      taxCents: 1_900,
+      grossCents: 11_900,
+      byRate: [{ rate: 19, netCents: 10_000, taxCents: 1_900, grossCents: 11_900 }],
+    } as unknown as Parameters<typeof receivedOf>[0]
+    const twice = {
+      ...billed,
+      grossCents: 23_800,
+    } as Parameters<typeof receivedOf>[0]
+
+    expect(receivedOf(billed, { cents: 23_800, split: twice, lastOn: today })).toEqual(billed)
+    expect(receivedOf(billed, { cents: 11_900, split: billed, lastOn: today })).toEqual(billed)
+  })
+})
+
+describe('a write of money sent again with its key', () => {
+  it('records a payment once and answers with it, and refuses the key for another payment', async () => {
+    const invoice = await issued(north)
+    const key = newId<'payment'>()
+    const body = {
+      amountCents: gross,
+      shares: [{ documentId: invoice.id, amountCents: gross }],
+      key,
+    }
+    const first = (await pay(north, body).expect(201)).body as {
+      payment: { id: string }
+      allocations: { id: string }[]
+    }
+    // The answer got lost; the same form sends it again.
+    const second = (await pay(north, body).expect(201)).body as typeof first
+
+    expect(first.payment.id).toBe(key)
+    expect(second.payment.id).toBe(key)
+    expect(second.allocations.map((one) => one.id)).toEqual(first.allocations.map((one) => one.id))
+    expect(
+      (await bookingsOfPayment(key)).filter(
+        (entry) => entry.kind === 'regular' && entry.allocation_id === null,
+      ),
+    ).toHaveLength(1)
+
+    const other = await pay(north, { ...body, amountCents: gross + 100 }).expect(422)
+
+    expect((other.body as { message: string }).message).toBe(
+      'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
+    )
+  })
+
+  it('takes no key another business used, and shows it nothing of that payment', async () => {
+    const key = newId<'payment'>()
+
+    await paid(east, { amountCents: 1_000, shares: [], key })
+
+    const refused = await pay(north, { amountCents: 1_000, shares: [], key }).expect(422)
+
+    expect((refused.body as { message: string }).message).toBe(
+      'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
+    )
+    expect(JSON.stringify(refused.body)).not.toContain(east.customerId)
+  })
+
+  it('refuses a key that is none', async () => {
+    const refused = await pay(north, { amountCents: 1_000, shares: [], key: 'nochmal' }).expect(422)
+
+    expect((refused.body as { message: string }).message).toBe(
+      'Die Kennung des Formulars ist keine gültige Kennung.',
+    )
+  })
+
+  it('sets a credit off and pays one back once each', async () => {
+    const invoice = await issued(north)
+    const { payment } = await paid(north, { amountCents: 20_000, shares: [] })
+    const setOff = { documentId: invoice.id, amountCents: 12_000, on: today, key: newId() }
+    const refund = { amountCents: 8_000, on: today, key: newId() }
+
+    for (const [path, body] of [
+      ['set-offs', setOff],
+      ['refunds', refund],
+    ] as const) {
+      const first = await http()
+        .post(`/payments/${payment.id}/${path}`)
+        .set('x-test-identity', north.office)
+        .send(body)
+        .expect(201)
+      const second = await http()
+        .post(`/payments/${payment.id}/${path}`)
+        .set('x-test-identity', north.office)
+        .send(body)
+        .expect(201)
+
+      expect((first.body as { id: string }).id).toBe(body.key)
+      expect((second.body as { id: string }).id).toBe(body.key)
+    }
+
+    const { rows } = await admin.query<{ n: number }>(
+      'select count(*)::int as n from payment_allocations where payment_id = $1',
+      [payment.id],
+    )
+
+    expect(rows).toEqual([{ n: 2 }])
+
+    const other = await http()
+      .post(`/payments/${payment.id}/refunds`)
+      .set('x-test-identity', north.office)
+      .send({ ...refund, amountCents: 7_000 })
+      .expect(422)
+
+    expect((other.body as { message: string }).message).toBe(
+      'Aus diesem Formular ist schon etwas anderes erfasst worden. Bitte die Seite neu laden.',
+    )
+  })
+})
+
 describe('reversing a payment', () => {
   it('reverses each of its bookings, opens its invoices again and takes its credit', async () => {
     const invoice = await issued(east)
@@ -760,6 +900,51 @@ describe('a payment from before the open items', () => {
         )
       ).rows,
     ).toMatchObject([{ journal: 'booked', split: { grossCents: 100_000 } }])
+  })
+})
+
+describe('the payments from before, booked while a credit is set off', () => {
+  it('lock their invoices before themselves, as setting off does', async () => {
+    const rhine = await business('Elektro Rhein GmbH', { chart: 'skr03', cash: true })
+    const invoice = await issued(rhine)
+    const legacy = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 100000, $4, 'pending')`,
+      [legacy, rhine.id, rhine.customerId, today],
+    )
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ($1, $2, 'invoice', $3, 100000, $4)`,
+      [rhine.id, legacy, invoice.id, today],
+    )
+
+    // What setting a credit off holds first: the invoice.
+    const settingOff = heldOpen(database, rhine.id, (tx) =>
+      tx.execute(sql`select 1 from documents where id = ${invoice.id} for update`),
+    )
+
+    await settingOff.open
+
+    const booking = database.forTenant({ tenantId: rhine.id }, (tx) =>
+      bookPendingPayments(tx, rhine.id),
+    )
+
+    await untilWaiting(admin, booking)
+
+    // Waiting for the invoice, it holds no payment yet, so setting off can
+    // take the payment next instead of waiting in a circle.
+    const free = await admin.query('select id from payments where id = $1 for update nowait', [
+      legacy,
+    ])
+
+    expect(free.rows).toHaveLength(1)
+
+    settingOff.release()
+    await settingOff.done
+
+    expect(await booking).toBe(1)
   })
 })
 
@@ -958,6 +1143,31 @@ describe('a final invoice cancelled after it took a late payment', () => {
 
     expect(await balanceOf(south, '1766')).toBe(0)
     expect(await balanceOf(south, '1776')).toBe(-33_193 - 1_900)
+  })
+
+  it('gives that tax back with the payment once it is reversed, to the cent', async () => {
+    const middle = await business('Elektro Mitte GmbH', { chart: 'skr03' })
+    const progress = await issued(middle, 'progress_invoice')
+    const { payment } = await paid(middle, {
+      amountCents: 50_000,
+      receivedOn: '2026-10-05',
+      shares: [{ documentId: progress.id, amountCents: 50_000 }],
+    })
+    const first = await finalAfter(middle, progress, 50_000)
+
+    await http()
+      .post(`/documents/${first.id}/cancellation`)
+      .set('x-test-identity', middle.office)
+      .expect(201)
+    await http()
+      .post(`/payments/${payment.id}/reversal`)
+      .set('x-test-identity', middle.office)
+      .expect(200)
+
+    // As if the payment had never come: the whole tax of the progress invoice
+    // is not due, and none of it is.
+    expect(await balanceOf(middle, '1766')).toBe(-33_193)
+    expect(await balanceOf(middle, '1776')).toBe(0)
   })
 })
 

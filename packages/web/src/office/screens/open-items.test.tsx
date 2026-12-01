@@ -220,6 +220,9 @@ describe('the open items', () => {
         amountCents: 700_000,
         receivedOn: '2026-10-09',
         shares: [{ documentId: 'd-240', amountCents: 686_826 }],
+        key: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+        ),
       })
     })
   })
@@ -251,6 +254,29 @@ describe('the open items', () => {
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
+  it('record nothing while the open invoices of the customer could not be read', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items?customerId=c-1', { message: 'Fehler' }, 500)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '7000')
+
+    expect(await within(dialog).findByText(/ließen sich nicht laden/)).toBeDefined()
+    expect(
+      (within(dialog).getByRole('button', { name: 'Zahlung buchen' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+    expect(within(dialog).queryByText(/Die Zahlung wird ganz sein Guthaben/)).toBeNull()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
   it('set a credit off against an open invoice of its customer, and pay one back', async () => {
     signedInAs()
     serverSays('POST', '/payments/p-9/set-offs', { id: 'a-1' }, 201)
@@ -278,6 +304,9 @@ describe('the open items', () => {
         documentId: 'd-231',
         amountCents: 5_000,
         on: '2026-10-09',
+        key: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+        ),
       })
     })
 
@@ -304,8 +333,44 @@ describe('the open items', () => {
       expect(calls.find((call) => call.path === '/payments/p-9/refunds')?.body).toEqual({
         amountCents: 5_000,
         on: '2026-10-09',
+        key: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+        ),
       })
     })
+  })
+
+  it('send a refund again with the same key after its answer got lost, so it is recorded once', async () => {
+    signedInAs()
+    serverSays('POST', '/payments/p-9/refunds', { message: 'Keine Antwort' }, 502)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Guthaben von Hausverwaltung Süd GmbH zurückzahlen',
+      }),
+    )
+
+    const refund = await screen.findByRole('dialog', { name: 'Guthaben zurückzahlen' })
+
+    await person.click(within(refund).getByRole('button', { name: 'Rückzahlung buchen' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.path === '/payments/p-9/refunds')).toHaveLength(1)
+    })
+    serverSays('POST', '/payments/p-9/refunds', { id: 'a-2' }, 201)
+    await person.click(within(refund).getByRole('button', { name: 'Rückzahlung buchen' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.path === '/payments/p-9/refunds')).toHaveLength(2)
+    })
+
+    const [first, second] = calls
+      .filter((call) => call.path === '/payments/p-9/refunds')
+      .map((call) => (call.body as { key: string }).key)
+
+    expect(first).toMatch(/^[0-9a-f-]{36}$/)
+    expect(second).toBe(first)
   })
 
   it('reverse the payment a credit is left of, naming every invoice it went to', async () => {

@@ -55,6 +55,8 @@ export function recordPayment(payment: {
   readonly amountCents: number
   readonly receivedOn: IsoDate
   readonly shares: readonly Share[]
+  /** Drawn once per form: sent again after a lost answer, it records once. */
+  readonly key: string
 }): Promise<{ readonly payment: Payment }> {
   return request<{ readonly payment: Payment }>('/payments', {
     method: 'POST',
@@ -65,7 +67,12 @@ export function recordPayment(payment: {
 /** Sets a credit off against an open invoice of the same customer. */
 export function setOffCredit(
   paymentId: string,
-  setOff: { readonly documentId: string; readonly amountCents: number; readonly on: IsoDate },
+  setOff: {
+    readonly documentId: string
+    readonly amountCents: number
+    readonly on: IsoDate
+    readonly key: string
+  },
 ): Promise<unknown> {
   return request(`/payments/${encodeURIComponent(paymentId)}/set-offs`, {
     method: 'POST',
@@ -76,7 +83,7 @@ export function setOffCredit(
 /** Records that a credit was paid back from the bank. */
 export function refundCredit(
   paymentId: string,
-  refund: { readonly amountCents: number; readonly on: IsoDate },
+  refund: { readonly amountCents: number; readonly on: IsoDate; readonly key: string },
 ): Promise<unknown> {
   return request(`/payments/${encodeURIComponent(paymentId)}/refunds`, {
     method: 'POST',

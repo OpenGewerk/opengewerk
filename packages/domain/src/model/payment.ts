@@ -155,11 +155,12 @@ export function sharesProblem(amountCents: number, shares: unknown): string | nu
       return 'Jeder Betrag einer Rechnung ist ein Betrag in Euro und Cent über null.'
     }
 
-    if (seen.has(documentId)) {
+    // A key is the same key in capitals.
+    if (seen.has(documentId.toLowerCase())) {
       return 'Jede Rechnung steht in der Verteilung nur einmal.'
     }
 
-    seen.add(documentId)
+    seen.add(documentId.toLowerCase())
     total += part
   }
 

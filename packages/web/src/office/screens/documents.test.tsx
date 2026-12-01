@@ -2908,7 +2908,13 @@ describe('what came in on an invoice (#189)', () => {
       expect(
         calls.find((call) => call.method === 'POST' && call.path === '/documents/d-1/payments')
           ?.body,
-      ).toEqual({ amountCents: 10_050, receivedOn: '2026-09-15' })
+      ).toEqual({
+        amountCents: 10_050,
+        receivedOn: '2026-09-15',
+        key: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+        ),
+      })
     })
   })
 

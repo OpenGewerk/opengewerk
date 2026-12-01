@@ -192,7 +192,7 @@ export function openAmounts(): Promise<readonly OpenAmount[]> {
  */
 export function recordPayment(
   id: string,
-  payment: { readonly amountCents: number; readonly receivedOn: IsoDate },
+  payment: { readonly amountCents: number; readonly receivedOn: IsoDate; readonly key: string },
 ): Promise<{ readonly payment: Payment }> {
   return request<{ readonly payment: Payment }>(`/documents/${encodeURIComponent(id)}/payments`, {
     method: 'POST',

@@ -30,7 +30,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   lehnte OpenGewerk den Eingang ab.
 - Bei Soll-Versteuerung bucht die Schlussrechnung die Umsatzsteuer einer Abschlagszahlung, die erst nach dem Ende
   der Arbeit eingegangen ist, mit der Arbeit und storniert die Buchung der Zahlung (#327). Die Steuer der ganzen
-  Leistung entsteht an deren Ende und gehört in diese Voranmeldung, nicht in die des Zahlungseingangs.
+  Leistung entsteht an deren Ende und gehört in diese Voranmeldung, nicht in die des Zahlungseingangs. Wird die
+  Schlussrechnung storniert, ist die Steuer der Zahlung wieder fällig, und ein späteres Storno der Zahlung nimmt
+  auch das zurück.
+- Zahlung, Verrechnung und Rückzahlung schickt das Formular mit einem Schlüssel (#327). Geht eine Antwort verloren und
+  dieselbe Anfrage kommt noch einmal, bucht der Server sie nicht ein zweites Mal.
 - Die Zahlungen, die seit der Wahl des Kontenrahmens an Rechnungen erfasst wurden, bucht der Server beim ersten
   Start nach dem Update einmal nach (#327). Zahlungen aus der Zeit davor bleiben außerhalb des Journals, wie die
   Belege aus dieser Zeit.
