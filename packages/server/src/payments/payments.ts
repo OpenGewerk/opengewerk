@@ -64,7 +64,12 @@ function requestKey(value: unknown): string | null {
   return value.toLowerCase()
 }
 
-/** What a request with this key wrote already, if it is the same payment. */
+/**
+ * What a request with this key wrote already, if it is the same payment
+ * spread the same way. The spread is that of the first request: the
+ * allocations written with the payment, in its transaction, not those a later
+ * set-off or refund added.
+ */
 async function earlierPayment(
   tx: TenantTransaction,
   key: string,
@@ -73,6 +78,7 @@ async function earlierPayment(
     readonly amountCents: number
     readonly receivedOn: IsoDate
   },
+  sameSpread: (first: readonly AllocationRow[]) => boolean,
 ): Promise<RecordedPayment | null> {
   const [earlier] = await tx
     .select()
@@ -93,13 +99,40 @@ async function earlierPayment(
     )
   }
 
-  const allocations = await tx
+  // Written in the same transaction, they carry the same moment as the
+  // payment, compared in the database: a JavaScript date drops the microseconds.
+  const first = await tx
     .select()
     .from(paymentAllocations)
-    .where(eq(paymentAllocations.paymentId, earlier.id))
-    .orderBy(asc(paymentAllocations.createdAt), asc(paymentAllocations.id))
+    .where(
+      and(
+        eq(paymentAllocations.paymentId, earlier.id),
+        sql`${paymentAllocations.createdAt} = (select p.created_at from payments p where p.id = ${earlier.id})`,
+      ),
+    )
+    .orderBy(asc(paymentAllocations.id))
 
-  return { payment: asPayment(earlier), allocations: allocations.map(asAllocation) }
+  if (!sameSpread(first)) {
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  return { payment: asPayment(earlier), allocations: first.map(asAllocation) }
+}
+
+/** Whether the allocations a payment was written with are exactly these shares. */
+function spreadAs(shares: readonly Share[]): (first: readonly AllocationRow[]) => boolean {
+  const wanted = shares
+    .map((share) => `${share.documentId.toLowerCase()} ${String(share.amountCents)}`)
+    .sort()
+    .join(',')
+
+  return (first) =>
+    first
+      .map((allocation) => `${allocation.documentId ?? ''} ${String(allocation.amountCents)}`)
+      .sort()
+      .join(',') === wanted
 }
 
 /** What a request with this key wrote already, if it is the same allocation. */
@@ -281,7 +314,9 @@ async function supersededNumbers(tx: TenantTransaction): Promise<ReadonlySet<str
     select distinct d ->> 'number' as number
       from documents f
       join document_snapshots s on s.document_id = f.id
-      cross join lateral jsonb_array_elements(coalesce(s.content -> 'deductions', '[]'::jsonb)) d
+      cross join lateral jsonb_array_elements(
+        case jsonb_typeof(s.content -> 'deductions') when 'array' then s.content -> 'deductions' else '[]'::jsonb end
+      ) d
      where f.kind = 'final_invoice' and f.status = 'issued' and f.deleted_at is null`)
 
   return new Set(rows.rows.map((row) => row.number))
@@ -557,7 +592,12 @@ export async function recordPayment(
   const replay =
     key === null
       ? null
-      : await earlierPayment(tx, key, { customerId: customer.id, amountCents, receivedOn })
+      : await earlierPayment(
+          tx,
+          key,
+          { customerId: customer.id, amountCents, receivedOn },
+          spreadAs(input.shares as readonly Share[]),
+        )
 
   if (replay !== null) {
     return replay
@@ -631,7 +671,12 @@ export async function recordPayment(
     const same =
       key === null
         ? null
-        : await earlierPayment(tx, key, { customerId: customer.id, amountCents, receivedOn })
+        : await earlierPayment(
+            tx,
+            key,
+            { customerId: customer.id, amountCents, receivedOn },
+            spreadAs(shares),
+          )
 
     if (same !== null) {
       return same
@@ -701,6 +746,28 @@ export async function recordPaymentOn(
 
   if (typeof invoice === 'string') {
     throw new PaymentRefused(invoice)
+  }
+
+  // Sent again after a lost answer: what the first request wrote, before the
+  // part on the invoice is worked out from what is open now, which that
+  // first request made less.
+  const key = requestKey(payment.key)
+  const replay =
+    key === null
+      ? null
+      : await earlierPayment(
+          tx,
+          key,
+          {
+            customerId: invoice.customerId,
+            amountCents: payment.amountCents as number,
+            receivedOn: payment.receivedOn as IsoDate,
+          },
+          (first) => first.every((allocation) => allocation.documentId === invoice.id),
+        )
+
+  if (replay !== null) {
+    return replay
   }
 
   const final = await supersededBy(tx, invoice.number)
@@ -976,13 +1043,17 @@ export async function refundCredit(
  * invoices are open again by that much. The payment and its allocations stay.
  *
  * Refused while an issued final invoice takes off what it paid on a progress
- * invoice: that final invoice states it as received and asks for less.
+ * invoice: that final invoice states it as received and asks for less. Given
+ * the credit the person saw when they confirmed, refused as well when it is
+ * no longer that: a set-off or refund since went to something they did not
+ * confirm reversing.
  */
 export async function reversePayment(
   tx: TenantTransaction,
   tenantId: TenantId,
   paymentId: string,
   today: IsoDate,
+  confirmed: { readonly creditCents?: unknown } = {},
 ): Promise<Payment> {
   // The invoices first, in the order of their keys, then the payment: the
   // order in which recording, setting off and issuing a final invoice lock
@@ -1009,6 +1080,19 @@ export async function reversePayment(
     throw new PaymentRefused(
       'Die Zahlung wurde eben noch verrechnet. Bitte die Seite neu laden und noch einmal stornieren.',
     )
+  }
+
+  if (confirmed.creditCents !== undefined) {
+    const [taken] = await tx
+      .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+      .from(paymentAllocations)
+      .where(eq(paymentAllocations.paymentId, found.id))
+
+    if (confirmed.creditCents !== found.amountCents - Number(taken?.cents ?? 0)) {
+      throw new PaymentRefused(
+        'Aus der Zahlung ist inzwischen etwas verrechnet oder zurückgezahlt worden. Bitte die Seite neu laden und noch einmal stornieren.',
+      )
+    }
   }
 
   const allocations = await tx
@@ -1523,6 +1607,23 @@ export function receivedOf(billed: BilledAmount, paid: Received | undefined): Bi
 
 // --- Payments from before #327 -----------------------------------------------
 
+/** Whether an allocation has its own booking in the journal. */
+async function allocationBooked(tx: TenantTransaction, allocationId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: journalEntries.id })
+    .from(journalEntries)
+    .where(
+      and(
+        eq(journalEntries.allocationId, allocationId as never),
+        eq(journalEntries.kind, 'regular'),
+        isNull(journalEntries.documentId),
+      ),
+    )
+    .limit(1)
+
+  return row !== undefined
+}
+
 /**
  * Books the payments of a business that were recorded before #327 once it
  * kept a journal (migration 0167 left them `pending`), and works out the part
@@ -1613,7 +1714,8 @@ export async function bookPendingPayments(
       }
 
       for (const [index, allocation] of all.entries()) {
-        if (allocation.paymentId === payment.id) {
+        // Booked already where a credit of it was set off before this run.
+        if (allocation.paymentId === payment.id && !(await allocationBooked(tx, allocation.id))) {
           await bookAllocation(
             tx,
             tenantId,

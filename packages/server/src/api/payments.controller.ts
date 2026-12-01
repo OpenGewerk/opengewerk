@@ -217,14 +217,24 @@ export class OpenPaymentsController {
   @Post(':paymentId/reversal')
   @RequiresPermission('payment.write')
   @HttpCode(200)
-  reverse(@CurrentIdentity() identity: RequestIdentity, @Param('paymentId') paymentId: string) {
+  reverse(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('paymentId') paymentId: string,
+    @Body() body: unknown,
+  ) {
     if (!isUuid(paymentId)) {
       throw new NotFoundException()
     }
 
+    // The credit the person saw when they confirmed; without it, no check.
+    const values =
+      typeof body === 'object' && body !== null ? pick(body, ['creditCents'] as const) : {}
+
     return refusedAsAnswer(() =>
       this.database.forTenant(identity, (tx) =>
-        reversePayment(tx, identity.tenantId, paymentId, todayInGermany()),
+        reversePayment(tx, identity.tenantId, paymentId, todayInGermany(), {
+          creditCents: values['creditCents'],
+        }),
       ),
     )
   }

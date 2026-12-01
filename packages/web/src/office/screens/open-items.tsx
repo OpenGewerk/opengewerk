@@ -51,6 +51,18 @@ function problemOf(error: unknown): string {
     : 'Das hat nicht geklappt.'
 }
 
+/**
+ * Whether the server answered no, so that nothing was written. Anything else,
+ * no connection or an error on the way, leaves open whether it was: then the
+ * form sends exactly the same again, with its key (#327).
+ */
+function answeredNo(error: unknown): boolean {
+  return error instanceof RequestRefused && error.status >= 400 && error.status < 500
+}
+
+const lostAnswer =
+  'Die Antwort ist nicht angekommen. „Noch einmal senden“ schickt genau dasselbe noch einmal; doppelt gebucht wird dabei nichts.'
+
 function Problem({ children }: { readonly children: string | null }) {
   return children ? (
     <p role="alert" className="m-0 text-body font-semibold text-conflict">
@@ -562,6 +574,8 @@ export function PaymentDialog({
   const [customerId, setCustomerId] = useState(preset ?? '')
   // Drawn once: a payment sent again after a lost answer is recorded once.
   const [key] = useState(uuidv7)
+  // What was sent when no answer came, sent again exactly so.
+  const [unclear, setUnclear] = useState<Parameters<typeof recordPayment>[0] | null>(null)
   const [amount, setAmount] = useState('')
   const [receivedOn, setReceivedOn] = useState<string>(() => today())
   const [typed, setTyped] = useState<Readonly<Record<string, string>>>({})
@@ -611,9 +625,24 @@ export function PaymentDialog({
   async function save(event: FormEvent) {
     event.preventDefault()
 
+    if (unclear !== null) {
+      await send(unclear)
+
+      return
+    }
+
+    // An amount that is none is no empty field: it would go to the credit unseen.
+    const wrong = invoices.find((invoice) => {
+      const typedPart = typed[invoice.documentId]
+
+      return typedPart !== undefined && typedPart.trim() !== '' && parseEuros(typedPart) === null
+    })
     const found =
       (customerId === '' ? 'Bitte den Kunden wählen, der gezahlt hat.' : null) ??
       unread ??
+      (wrong
+        ? `Der Betrag für ${wrong.number ?? 'die Rechnung'} ist kein Betrag in Euro und Cent.`
+        : null) ??
       paymentProblem({ amountCents, receivedOn }, today() as IsoDate) ??
       sharesProblem(amountCents ?? 0, shares) ??
       invoices
@@ -630,22 +659,27 @@ export function PaymentDialog({
       return
     }
 
+    await send({ customerId, amountCents, receivedOn: receivedOn as IsoDate, shares, key })
+  }
+
+  async function send(body: Parameters<typeof recordPayment>[0]) {
     setBusy(true)
 
     try {
-      await recordPayment({
-        customerId,
-        amountCents,
-        receivedOn: receivedOn as IsoDate,
-        shares,
-        key,
-      })
+      await recordPayment(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
-      setProblem(problemOf(error))
       setBusy(false)
-      paymentsChanged(queries)
+
+      if (answeredNo(error)) {
+        setUnclear(null)
+        setProblem(problemOf(error))
+        paymentsChanged(queries)
+      } else {
+        setUnclear(body)
+        setProblem(lostAnswer)
+      }
     }
   }
 
@@ -658,6 +692,7 @@ export function PaymentDialog({
               label="Kunde"
               required
               starred
+              disabled={unclear !== null}
               value={customerId}
               options={[{ value: '', label: 'Bitte wählen' }, ...options]}
               onChange={(value) => {
@@ -672,6 +707,7 @@ export function PaymentDialog({
               starred
               numeric
               inputMode="decimal"
+              disabled={unclear !== null}
               value={amount}
               onChange={(event) => {
                 setAmount(event.target.value)
@@ -685,6 +721,7 @@ export function PaymentDialog({
               required
               starred
               max={today()}
+              disabled={unclear !== null}
               value={receivedOn}
               onChange={(event) => {
                 setReceivedOn(event.target.value)
@@ -738,6 +775,7 @@ export function PaymentDialog({
                         <input
                           id={`anteil-${invoice.documentId}`}
                           inputMode="decimal"
+                          disabled={unclear !== null}
                           value={partOf(invoice.documentId)}
                           onChange={(event) => {
                             setTyped((before) => ({
@@ -775,8 +813,13 @@ export function PaymentDialog({
             <Button onClick={onClose} disabled={busy}>
               Abbrechen
             </Button>
-            <Button type="submit" tone="primary" icon={Check} disabled={busy || unread !== null}>
-              Zahlung buchen
+            <Button
+              type="submit"
+              tone="primary"
+              icon={Check}
+              disabled={busy || (unclear === null && unread !== null)}
+            >
+              {unclear === null ? 'Zahlung buchen' : 'Noch einmal senden'}
             </Button>
           </DialogActions>
         </fieldset>
@@ -803,6 +846,8 @@ export function SetOffDialog({
   const invoices = open.data?.invoices ?? []
   // Drawn once: a set-off sent again after a lost answer is recorded once.
   const [key] = useState(uuidv7)
+  // What was sent when no answer came, sent again exactly so.
+  const [unclear, setUnclear] = useState<Parameters<typeof setOffCredit>[1] | null>(null)
   const [chosen, setChosen] = useState('')
   const [amount, setAmount] = useState<string | null>(null)
   const [on, setOn] = useState<string>(() => today())
@@ -815,6 +860,12 @@ export function SetOffDialog({
 
   async function save(event: FormEvent) {
     event.preventDefault()
+
+    if (unclear !== null) {
+      await send(unclear)
+
+      return
+    }
 
     const found =
       (invoice === undefined ? 'Bei diesem Kunden ist keine Rechnung offen.' : null) ??
@@ -834,16 +885,27 @@ export function SetOffDialog({
       return
     }
 
+    await send({ documentId, amountCents, on: on as IsoDate, key })
+  }
+
+  async function send(body: Parameters<typeof setOffCredit>[1]) {
     setBusy(true)
 
     try {
-      await setOffCredit(credit.paymentId, { documentId, amountCents, on: on as IsoDate, key })
+      await setOffCredit(credit.paymentId, body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
-      setProblem(problemOf(error))
       setBusy(false)
-      paymentsChanged(queries)
+
+      if (answeredNo(error)) {
+        setUnclear(null)
+        setProblem(problemOf(error))
+        paymentsChanged(queries)
+      } else {
+        setUnclear(body)
+        setProblem(lostAnswer)
+      }
     }
   }
 
@@ -861,6 +923,7 @@ export function SetOffDialog({
               label="Rechnung"
               required
               starred
+              disabled={unclear !== null}
               value={documentId}
               options={invoices.map((each) => ({
                 value: each.documentId,
@@ -878,6 +941,7 @@ export function SetOffDialog({
               starred
               numeric
               inputMode="decimal"
+              disabled={unclear !== null}
               value={shown}
               onChange={(event) => {
                 setAmount(event.target.value)
@@ -894,6 +958,7 @@ export function SetOffDialog({
               min={credit.receivedOn}
               max={today()}
               hint="Nicht vor der Zahlung und nicht in der Zukunft."
+              disabled={unclear !== null}
               value={on}
               onChange={(event) => {
                 setOn(event.target.value)
@@ -920,9 +985,9 @@ export function SetOffDialog({
               type="submit"
               tone="primary"
               icon={Check}
-              disabled={busy || invoice === undefined}
+              disabled={busy || (unclear === null && invoice === undefined)}
             >
-              Verrechnen
+              {unclear === null ? 'Verrechnen' : 'Noch einmal senden'}
             </Button>
           </DialogActions>
         </fieldset>
@@ -948,6 +1013,8 @@ export function RefundDialog({
   })
   // Drawn once: a refund sent again after a lost answer is recorded once.
   const [key] = useState(uuidv7)
+  // What was sent when no answer came, sent again exactly so.
+  const [unclear, setUnclear] = useState<Parameters<typeof refundCredit>[1] | null>(null)
   const [amount, setAmount] = useState(() => centsAsInput(credit.creditCents))
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
@@ -955,6 +1022,12 @@ export function RefundDialog({
 
   async function save(event: FormEvent) {
     event.preventDefault()
+
+    if (unclear !== null) {
+      await send(unclear)
+
+      return
+    }
 
     const amountCents = parseEuros(amount)
     const found =
@@ -972,16 +1045,27 @@ export function RefundDialog({
       return
     }
 
+    await send({ amountCents, on: on as IsoDate, key })
+  }
+
+  async function send(body: Parameters<typeof refundCredit>[1]) {
     setBusy(true)
 
     try {
-      await refundCredit(credit.paymentId, { amountCents, on: on as IsoDate, key })
+      await refundCredit(credit.paymentId, body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
-      setProblem(problemOf(error))
       setBusy(false)
-      paymentsChanged(queries)
+
+      if (answeredNo(error)) {
+        setUnclear(null)
+        setProblem(problemOf(error))
+        paymentsChanged(queries)
+      } else {
+        setUnclear(body)
+        setProblem(lostAnswer)
+      }
     }
   }
 
@@ -999,6 +1083,7 @@ export function RefundDialog({
               starred
               numeric
               inputMode="decimal"
+              disabled={unclear !== null}
               value={amount}
               onChange={(event) => {
                 setAmount(event.target.value)
@@ -1012,6 +1097,7 @@ export function RefundDialog({
               starred
               min={credit.receivedOn}
               max={today()}
+              disabled={unclear !== null}
               value={on}
               onChange={(event) => {
                 setOn(event.target.value)
@@ -1032,7 +1118,7 @@ export function RefundDialog({
               Abbrechen
             </Button>
             <Button type="submit" tone="primary" icon={Check} disabled={busy}>
-              Rückzahlung buchen
+              {unclear === null ? 'Rückzahlung buchen' : 'Noch einmal senden'}
             </Button>
           </DialogActions>
         </fieldset>
@@ -1068,7 +1154,7 @@ export function ReversePaymentDialog({
     setBusy(true)
 
     try {
-      await reversePayment(payment.id)
+      await reversePayment(payment.id, { creditCents: payment.spread.creditCents })
       paymentsChanged(queries)
       onDone()
     } catch (error) {

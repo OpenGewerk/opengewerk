@@ -91,9 +91,17 @@ export function refundCredit(
   })
 }
 
-/** Reverses a payment recorded by mistake, as a whole. */
-export function reversePayment(paymentId: string): Promise<Payment> {
+/**
+ * Reverses a payment recorded by mistake, as a whole. With the credit the
+ * person saw when they confirmed, so that a set-off or refund since then is
+ * not reversed unseen.
+ */
+export function reversePayment(
+  paymentId: string,
+  confirmed: { readonly creditCents: number },
+): Promise<Payment> {
   return request<Payment>(`/payments/${encodeURIComponent(paymentId)}/reversal`, {
     method: 'POST',
+    body: JSON.stringify(confirmed),
   })
 }

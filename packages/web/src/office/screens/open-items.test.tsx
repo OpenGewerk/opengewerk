@@ -277,6 +277,70 @@ describe('the open items', () => {
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
+  it('send a payment again exactly as it was after its answer got lost', async () => {
+    signedInAs()
+    serverSays('POST', '/payments', { message: 'Keine Antwort' }, 502)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '7000')
+    await within(dialog).findByLabelText('Betrag für RE-2026-0240')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(await within(dialog).findByText(/Die Antwort ist nicht angekommen/)).toBeDefined()
+    expect(
+      (within(dialog).getByLabelText('Betrag für RE-2026-0240') as HTMLInputElement).disabled,
+    ).toBe(true)
+
+    serverSays('POST', '/payments', { payment: { id: 'p-1' } }, 201)
+    await person.click(within(dialog).getByRole('button', { name: 'Noch einmal senden' }))
+
+    await waitFor(() => {
+      expect(
+        calls.filter((call) => call.method === 'POST' && call.path === '/payments'),
+      ).toHaveLength(2)
+    })
+
+    const [first, second] = calls
+      .filter((call) => call.method === 'POST' && call.path === '/payments')
+      .map((call) => call.body)
+
+    expect(second).toEqual(first)
+  })
+
+  it('refuse a share that is no amount, rather than make it credit', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '100')
+
+    const share = await within(dialog).findByLabelText('Betrag für RE-2026-0240')
+
+    await person.clear(share)
+    await person.type(share, 'abc')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(
+      await within(dialog).findByText(
+        'Der Betrag für RE-2026-0240 ist kein Betrag in Euro und Cent.',
+      ),
+    ).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
   it('set a credit off against an open invoice of its customer, and pay one back', async () => {
     signedInAs()
     serverSays('POST', '/payments/p-9/set-offs', { id: 'a-1' }, 201)
@@ -359,8 +423,13 @@ describe('the open items', () => {
     await waitFor(() => {
       expect(calls.filter((call) => call.path === '/payments/p-9/refunds')).toHaveLength(1)
     })
+    expect(await within(refund).findByText(/Die Antwort ist nicht angekommen/)).toBeDefined()
+    expect((within(refund).getByLabelText(/Betrag in Euro/) as HTMLInputElement).disabled).toBe(
+      true,
+    )
+
     serverSays('POST', '/payments/p-9/refunds', { id: 'a-2' }, 201)
-    await person.click(within(refund).getByRole('button', { name: 'Rückzahlung buchen' }))
+    await person.click(within(refund).getByRole('button', { name: 'Noch einmal senden' }))
     await waitFor(() => {
       expect(calls.filter((call) => call.path === '/payments/p-9/refunds')).toHaveLength(2)
     })
@@ -397,8 +466,9 @@ describe('the open items', () => {
 
     await waitFor(() => {
       expect(
-        calls.some((call) => call.method === 'POST' && call.path === '/payments/p-9/reversal'),
-      ).toBe(true)
+        calls.find((call) => call.method === 'POST' && call.path === '/payments/p-9/reversal')
+          ?.body,
+      ).toEqual({ creditCents: 5_000 })
     })
   })
 

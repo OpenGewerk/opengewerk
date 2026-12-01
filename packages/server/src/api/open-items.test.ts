@@ -741,6 +741,46 @@ describe('a write of money sent again with its key', () => {
     expect(JSON.stringify(refused.body)).not.toContain(east.customerId)
   })
 
+  it('refuses the key for the same amount spread another way', async () => {
+    const first = await issued(north)
+    const second = await issued(north)
+    const key = newId<'payment'>()
+
+    await paid(north, {
+      amountCents: 1_000,
+      shares: [{ documentId: first.id, amountCents: 1_000 }],
+      key,
+    })
+
+    const other = await pay(north, {
+      amountCents: 1_000,
+      shares: [{ documentId: second.id, amountCents: 1_000 }],
+      key,
+    }).expect(422)
+
+    expect((other.body as { message: string }).message).toBe(
+      'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
+    )
+  })
+
+  it('records a payment at an invoice once, though the invoice is paid by then', async () => {
+    const invoice = await issued(north)
+    const body = { amountCents: gross, receivedOn: today, key: newId() }
+    const first = await http()
+      .post(`/documents/${invoice.id}/payments`)
+      .set('x-test-identity', north.office)
+      .send(body)
+      .expect(201)
+    const second = await http()
+      .post(`/documents/${invoice.id}/payments`)
+      .set('x-test-identity', north.office)
+      .send(body)
+      .expect(201)
+
+    expect((second.body as { payment: { id: string } }).payment.id).toBe(body.key)
+    expect((first.body as { payment: { id: string } }).payment.id).toBe(body.key)
+  })
+
   it('refuses a key that is none', async () => {
     const refused = await pay(north, { amountCents: 1_000, shares: [], key: 'nochmal' }).expect(422)
 
@@ -945,6 +985,72 @@ describe('the payments from before, booked while a credit is set off', () => {
     await settingOff.done
 
     expect(await booking).toBe(1)
+  })
+})
+
+describe('a payment from before with a credit set off before it was booked', () => {
+  it('is booked once, and the set-off is not booked a second time', async () => {
+    const river = await business('Elektro Neckar GmbH', { chart: 'skr03', cash: true })
+    const invoice = await issued(river)
+    const later = await issued(river)
+    const legacy = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 150000, $4, 'pending')`,
+      [legacy, river.id, river.customerId, today],
+    )
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ($1, $2, 'invoice', $3, 100000, $4)`,
+      [river.id, legacy, invoice.id, today],
+    )
+    await http()
+      .post(`/payments/${legacy}/set-offs`)
+      .set('x-test-identity', river.office)
+      .send({ documentId: later.id, amountCents: 50_000, on: today })
+      .expect(201)
+
+    expect(
+      await database.forTenant({ tenantId: river.id }, (tx) => bookPendingPayments(tx, river.id)),
+    ).toBe(1)
+
+    const { rows } = await admin.query<{ n: number }>(
+      `select count(*)::int as n from journal_entries e join payment_allocations a on a.id = e.allocation_id
+        where a.payment_id = $1 and a.document_id = $2 and e.kind = 'regular'`,
+      [legacy, later.id],
+    )
+
+    expect(rows).toEqual([{ n: 1 }])
+  })
+})
+
+describe('reversing a payment the person saw with more credit', () => {
+  it('is refused once part of the credit went somewhere since', async () => {
+    const invoice = await issued(north)
+    const { payment } = await paid(north, { amountCents: 20_000, shares: [] })
+
+    await http()
+      .post(`/payments/${payment.id}/set-offs`)
+      .set('x-test-identity', north.office)
+      .send({ documentId: invoice.id, amountCents: 5_000, on: today })
+      .expect(201)
+
+    const stale = await http()
+      .post(`/payments/${payment.id}/reversal`)
+      .set('x-test-identity', north.office)
+      .send({ creditCents: 20_000 })
+      .expect(422)
+
+    expect((stale.body as { message: string }).message).toBe(
+      'Aus der Zahlung ist inzwischen etwas verrechnet oder zurückgezahlt worden. Bitte die Seite neu laden und noch einmal stornieren.',
+    )
+
+    await http()
+      .post(`/payments/${payment.id}/reversal`)
+      .set('x-test-identity', north.office)
+      .send({ creditCents: 15_000 })
+      .expect(200)
   })
 })
 
