@@ -26,6 +26,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   lesen darf.
 - Einschränkung: Entfällt eine Frist, bleibt ihre Aufgabe offen, bis jemand sie erledigt; das gilt für jede Frist mit
   Aufgabe, auch für „Angebot nachfassen“ (#1166).
+- Einschränkung: Eine Zahlung, die ganz Guthaben war und ganz zurückgezahlt ist, steht weder an einer Rechnung noch bei
+  einem Guthaben und lässt sich deshalb in der Oberfläche nicht stornieren; dafür braucht es eine Liste aller Zahlungen
+  (#1165).
 
 ### Geändert
 
