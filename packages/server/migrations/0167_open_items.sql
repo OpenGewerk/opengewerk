@@ -173,6 +173,26 @@ END;
 $$;--> statement-breakpoint
 CREATE TRIGGER "payment_allocations_stay_fixed" BEFORE UPDATE ON "payment_allocations"
 	FOR EACH ROW EXECUTE FUNCTION "payment_allocation_stays_fixed"();--> statement-breakpoint
+-- An allocation goes only with a payment that booked nothing, as when its
+-- customer is deleted: one of a payment with bookings would leave its invoice
+-- open again while the money stays booked. Not every allocation has a booking
+-- of its own (under accrual accounting an invoice books its tax itself), so
+-- the bookings of the payment decide.
+CREATE FUNCTION "payment_allocation_goes_unbooked"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	IF EXISTS (SELECT 1 FROM "journal_entries" WHERE "payment_id" = old.payment_id) THEN
+		RAISE EXCEPTION 'Eine Zahlung ändert sich nicht. Eine falsch erfasste wird storniert.'
+			USING ERRCODE = 'OG021';
+	END IF;
+
+	RETURN old;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "payment_allocations_go_unbooked" BEFORE DELETE ON "payment_allocations"
+	FOR EACH ROW EXECUTE FUNCTION "payment_allocation_goes_unbooked"();--> statement-breakpoint
 
 -- The seal of a booking as in 0165, with the payment and the allocation among
 -- what never changes.

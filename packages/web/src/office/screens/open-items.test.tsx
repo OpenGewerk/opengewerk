@@ -48,8 +48,10 @@ function signedInAs(rights?: readonly string[]) {
   ])
 }
 
+let client: QueryClient
+
 function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
   render(
     <QueryClientProvider client={client}>
@@ -336,6 +338,55 @@ describe('the open items', () => {
     expect(
       await within(dialog).findByText(
         'Der Betrag für RE-2026-0240 ist kein Betrag in Euro und Cent.',
+      ),
+    ).toBeDefined()
+
+    // Less than nothing is no amount either.
+    await person.clear(share)
+    await person.type(share, '-10')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(
+      await within(dialog).findByText(
+        'Der Betrag für RE-2026-0240 ist kein Betrag in Euro und Cent.',
+      ),
+    ).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('ask again when an invoice somebody typed an amount for is no longer open', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '100')
+
+    const share = await within(dialog).findByLabelText('Betrag für RE-2026-0242')
+
+    await person.clear(share)
+    await person.type(share, '100')
+
+    // Paid elsewhere in the meantime: the list comes back without it.
+    serverSays('GET', '/payments/open-items?customerId=c-1', {
+      invoices: [final],
+      credits: [],
+      bankAccount: '1200',
+    })
+    await client.invalidateQueries()
+    await waitFor(() => {
+      expect(within(dialog).queryByLabelText('Betrag für RE-2026-0242')).toBeNull()
+    })
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(
+      await within(dialog).findByText(
+        /ist inzwischen nicht mehr offen\. Bitte die Verteilung prüfen\./,
       ),
     ).toBeDefined()
     expect(calls.some((call) => call.method === 'POST')).toBe(false)

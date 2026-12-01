@@ -9,7 +9,8 @@
 -- show as paid in full. A rollback of a business that has booked payments is
 -- for a test database.
 --
--- Run as the superuser, like every rollback. The audit log keeps its entries
+-- Run as the superuser with the application stopped, like every rollback, so
+-- that nothing is written between the check and the drop. The audit log keeps its entries
 -- about the allocations, the same choice as in every earlier rollback.
 DO $$
 BEGIN
@@ -38,6 +39,7 @@ ALTER TABLE "journal_entries" DROP CONSTRAINT IF EXISTS "journal_entries_payment
 ALTER TABLE "journal_entries" DROP CONSTRAINT IF EXISTS "journal_entries_allocation_in_tenant";--> statement-breakpoint
 DROP TABLE IF EXISTS "payment_allocations";--> statement-breakpoint
 DROP FUNCTION IF EXISTS "payment_allocation_stays_fixed"();--> statement-breakpoint
+DROP FUNCTION IF EXISTS "payment_allocation_goes_unbooked"();--> statement-breakpoint
 -- The seal of 0165, which knows neither column. The column is dropped after
 -- it, since the seal of 0167 names it.
 CREATE OR REPLACE FUNCTION "journal_entry_sealed_once"() RETURNS trigger

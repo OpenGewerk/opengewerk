@@ -14,7 +14,7 @@ import { useMay } from '../../app/queries.js'
 import { type InvoicePayment, paymentsOf, recordPayment } from '../../session/documents.js'
 import { Fact, Facts } from '../layout.js'
 import { StepText } from './document-frame.js'
-import { paymentsChanged, ReversePaymentDialog } from './open-items.js'
+import { answeredNo, lostAnswer, paymentsChanged, ReversePaymentDialog } from './open-items.js'
 
 /** What went wrong with a call about payments, in a sentence somebody can act on. */
 function reasonOf(error: unknown): string {
@@ -59,6 +59,11 @@ export function PaymentsCard({
   // Drawn per payment: one sent again after a lost answer is recorded once,
   // and a new one is drawn once it is recorded.
   const [key, setKey] = useState(uuidv7)
+  // What was sent when no answer came, sent again exactly so.
+  const [unclear, setUnclear] = useState<{
+    readonly amountCents: number
+    readonly receivedOn: IsoDate
+  } | null>(null)
 
   const [reversing, setReversing] = useState<InvoicePayment | null>(null)
 
@@ -73,12 +78,19 @@ export function PaymentsCard({
       recordPayment(documentId, { ...payment, key }),
     onSuccess: () => {
       setKey(uuidv7())
+      setUnclear(null)
       setAmount('')
       setTrouble(null)
       changed()
     },
-    onError: (error) => {
-      setTrouble(reasonOf(error))
+    onError: (error, payment) => {
+      if (answeredNo(error)) {
+        setUnclear(null)
+        setTrouble(reasonOf(error))
+      } else {
+        setUnclear(payment)
+        setTrouble(lostAnswer)
+      }
     },
   })
 
@@ -105,6 +117,12 @@ export function PaymentsCard({
 
   function submit(event: FormEvent) {
     event.preventDefault()
+
+    if (unclear !== null) {
+      record.mutate(unclear)
+
+      return
+    }
 
     const amountCents = parseEuros(amount)
     // More than is open is no mistake: the rest becomes the customer's credit (#327).
@@ -179,7 +197,7 @@ export function PaymentsCard({
             Auf diese Rechnung ist nichts eingegangen.
           </p>
         )}
-        {mayWrite && open > 0 ? (
+        {mayWrite && (open > 0 || unclear !== null) ? (
           <form className="flex flex-col gap-2.5" onSubmit={submit} noValidate>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field
@@ -187,6 +205,7 @@ export function PaymentsCard({
                 numeric
                 inputMode="decimal"
                 placeholder={centsAsInput(open)}
+                disabled={unclear !== null}
                 value={amount}
                 {...(problem === null ? {} : { problem })}
                 onChange={(event) => {
@@ -198,6 +217,7 @@ export function PaymentsCard({
                 label="Eingegangen am"
                 type="date"
                 max={today()}
+                disabled={unclear !== null}
                 value={receivedOn}
                 onChange={(event) => {
                   setReceivedOn(event.target.value)
@@ -206,7 +226,11 @@ export function PaymentsCard({
               />
             </div>
             <Button type="submit" tone="primary" icon={Plus} wide disabled={record.isPending}>
-              {record.isPending ? 'Einen Moment' : 'Eingang erfassen'}
+              {record.isPending
+                ? 'Einen Moment'
+                : unclear === null
+                  ? 'Eingang erfassen'
+                  : 'Noch einmal senden'}
             </Button>
             <p className="text-[12px] leading-[1.4] text-ink-faint">
               Was über den offenen Betrag hinausgeht, wird Guthaben des Kunden.

@@ -214,7 +214,12 @@ function figuresOf(stored: unknown): DocumentContent | null {
   try {
     const content = currentContent(stored as never)
 
-    return typeof content === 'object' && content !== null && 'billed' in content ? content : null
+    return typeof content === 'object' &&
+      content !== null &&
+      typeof (content as { billed?: unknown }).billed === 'object' &&
+      (content as { billed?: unknown }).billed !== null
+      ? content
+      : null
   } catch {
     return null
   }
@@ -579,10 +584,15 @@ export async function recordPayment(
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
   }
 
+  // Held while the payment is written, before any invoice, the order in which
+  // deleting a customer locks: a deletion at the same moment waits for the
+  // payment and then sees its credit, or the payment waits and finds the
+  // customer gone.
   const [customer] = await tx
     .select({ id: customers.id })
     .from(customers)
     .where(and(eq(customers.id, input.customerId as CustomerId), isNull(customers.deletedAt)))
+    .for('share')
 
   if (!customer) {
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
@@ -745,8 +755,22 @@ export async function recordPaymentOn(
     throw new PaymentRefused(problem)
   }
 
-  // Locked here already, so that the open amount read below is the one the
-  // payment is then checked against.
+  // Its customer first, as recording a payment and deleting a customer lock
+  // it, then the invoice, locked here already, so that the open amount read
+  // below is the one the payment is then checked against.
+  const [owner] = await tx
+    .select({ customerId: documents.customerId })
+    .from(documents)
+    .where(eq(documents.id, documentId))
+
+  if (owner) {
+    await tx
+      .select({ id: customers.id })
+      .from(customers)
+      .where(eq(customers.id, owner.customerId))
+      .for('share')
+  }
+
   const invoice = await invoiceFor(tx, documentId, { lock: true })
 
   if (typeof invoice === 'string') {
@@ -757,6 +781,7 @@ export async function recordPaymentOn(
   // part on the invoice is worked out from what is open now, which that
   // first request made less.
   const key = requestKey(payment.key)
+  const openNow = key === null ? 0 : await openOf(tx, invoice)
   const replay =
     key === null
       ? null
@@ -768,7 +793,13 @@ export async function recordPaymentOn(
             amountCents: payment.amountCents as number,
             receivedOn: payment.receivedOn as IsoDate,
           },
-          (first) => first.every((allocation) => allocation.documentId === invoice.id),
+          // Written with nothing on any invoice, the first request found its
+          // invoice paid: the same request finds it so still, one for an
+          // invoice still open does not.
+          (first) =>
+            first.length > 0
+              ? first.every((allocation) => allocation.documentId === invoice.id)
+              : openNow === 0,
         )
 
   if (replay !== null) {

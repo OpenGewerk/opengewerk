@@ -2934,6 +2934,42 @@ describe('what came in on an invoice (#189)', () => {
     })
   })
 
+  it('is sent again exactly as it was after its answer got lost (#327)', async () => {
+    paymentsAre(30_000)
+    serverSays('POST', '/documents/d-1/payments', () => ({
+      status: 502,
+      body: { message: 'Keine Antwort' },
+    }))
+
+    await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+    const person = userEvent.setup()
+    const card = within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
+
+    await person.type(card.getByLabelText('Betrag in Euro'), '100,50')
+    await person.click(card.getByRole('button', { name: 'Eingang erfassen' }))
+
+    expect(await card.findByText(/Die Antwort ist nicht angekommen/)).toBeDefined()
+    expect((card.getByLabelText('Betrag in Euro') as HTMLInputElement).disabled).toBe(true)
+
+    serverSays('POST', '/documents/d-1/payments', (body) => ({
+      status: 201,
+      body: { payment: { id: 'p-2', customerId: 'c-1', ...(body as object) } },
+    }))
+    await person.click(card.getByRole('button', { name: 'Noch einmal senden' }))
+
+    await waitFor(() => {
+      expect(
+        calls.filter((call) => call.method === 'POST' && call.path === '/documents/d-1/payments'),
+      ).toHaveLength(2)
+    })
+
+    const [first, second] = calls
+      .filter((call) => call.method === 'POST' && call.path === '/documents/d-1/payments')
+      .map((call) => call.body)
+
+    expect(second).toEqual(first)
+  })
+
   it('is sent above what is open, and the rest becomes the customer’s credit (#327)', async () => {
     paymentsAre(30_000)
     serverSays('POST', '/documents/d-1/payments', (body) => ({

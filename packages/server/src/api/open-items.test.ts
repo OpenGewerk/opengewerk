@@ -9,10 +9,10 @@ import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-
 import { type SQL, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
-import { heldOpen, untilWaiting } from '../database/test-locks.js'
+import { type HeldOpen, heldOpen, untilWaiting } from '../database/test-locks.js'
 import { openReceivables } from '../deadlines/sources.js'
 import { bookPendingPayments, receivedOf } from '../payments/payments.js'
 import { bookPendingPaymentsEverywhere } from '../payments/pending.js'
@@ -260,6 +260,24 @@ beforeAll(async () => {
   // Accrual accounting in the north, cash accounting in the east, both SKR03.
   north = await business('Elektro Nord GmbH', { chart: 'skr03' })
   east = await business('Elektro Ost GmbH', { chart: 'skr03', cash: true })
+})
+
+/** Every transaction a test holds open, let go after it, even when it failed. */
+const holding: HeldOpen<unknown>[] = []
+
+function hold<T>(...args: Parameters<typeof heldOpen<T>>): HeldOpen<T> {
+  const held = heldOpen(...args)
+
+  holding.push(held)
+
+  return held
+}
+
+afterEach(async () => {
+  for (const held of holding.splice(0)) {
+    held.release()
+    await held.done.catch(() => undefined)
+  }
 })
 
 afterAll(async () => {
@@ -548,6 +566,15 @@ describe('a payment as it was written', () => {
         ),
       ),
     ).toBe('42501')
+    // Its allocation books nothing of its own here, the payment does.
+    expect(
+      await refused(
+        asApplication(
+          (id) => sql`delete from payment_allocations where id = ${id}`,
+          allocations[0]?.id,
+        ),
+      ),
+    ).toBe('OG021')
   })
 })
 
@@ -781,6 +808,38 @@ describe('a write of money sent again with its key', () => {
     expect((first.body as { payment: { id: string } }).payment.id).toBe(body.key)
   })
 
+  it('takes the key of a payment at a paid invoice for no invoice still open', async () => {
+    const paidUp = await issued(north)
+    const stillOpen = await issued(north)
+
+    await paid(north, {
+      amountCents: gross,
+      shares: [{ documentId: paidUp.id, amountCents: gross }],
+    })
+
+    const body = { amountCents: 1_000, receivedOn: today, key: newId() }
+
+    // All of it credit: the invoice asks for nothing any more.
+    await http()
+      .post(`/documents/${paidUp.id}/payments`)
+      .set('x-test-identity', north.office)
+      .send(body)
+      .expect(201)
+    await http()
+      .post(`/documents/${stillOpen.id}/payments`)
+      .set('x-test-identity', north.office)
+      .send(body)
+      .expect(422)
+
+    const again = await http()
+      .post(`/documents/${paidUp.id}/payments`)
+      .set('x-test-identity', north.office)
+      .send(body)
+      .expect(201)
+
+    expect((again.body as { payment: { id: string } }).payment.id).toBe(body.key)
+  })
+
   it('refuses a key that is none', async () => {
     const refused = await pay(north, { amountCents: 1_000, shares: [], key: 'nochmal' }).expect(422)
 
@@ -873,7 +932,7 @@ describe('the same payment sent again while the first still waits', () => {
       key,
     }
     // Something else holds the invoice, so that both requests wait for it.
-    const holding = heldOpen(database, north.id, (tx) =>
+    const holding = hold(database, north.id, (tx) =>
       tx.execute(sql`select 1 from documents where id = ${invoice.id} for update`),
     )
 
@@ -910,6 +969,42 @@ describe('the same payment sent again while the first still waits', () => {
   })
 })
 
+describe('a payment while its customer is being deleted', () => {
+  it('waits for the customer, locked as deleting locks it, and then finds it gone', async () => {
+    const reed = await business('Elektro Ried GmbH')
+    const deleting = await admin.connect()
+
+    try {
+      // What deleting a customer does first: lock it, then mark it.
+      await deleting.query('begin')
+      await deleting.query('select 1 from customers where id = $1 for update', [reed.customerId])
+      await deleting.query('update customers set deleted_at = now() where id = $1', [
+        reed.customerId,
+      ])
+
+      const paying = Promise.resolve(pay(reed, { amountCents: 1_000, shares: [] }))
+      let finished = false
+
+      void paying.then(() => {
+        finished = true
+      })
+      await untilWaiting(admin, paying)
+
+      expect(finished).toBe(false)
+
+      await deleting.query('commit')
+
+      const answer = await paying
+
+      expect(answer.status).toBe(422)
+      expect((answer.body as { message: string }).message).toBe('Diesen Kunden gibt es nicht.')
+    } finally {
+      await deleting.query('rollback').catch(() => undefined)
+      deleting.release()
+    }
+  })
+})
+
 describe('reversing a payment while a final invoice is issued', () => {
   it('waits for the invoice it went to, locked as issuing locks it, before it checks', async () => {
     const invoice = await issued(north)
@@ -918,7 +1013,7 @@ describe('reversing a payment while a final invoice is issued', () => {
       shares: [{ documentId: invoice.id, amountCents: 1_000 }],
     })
     // What issuing a final invoice holds on the invoices it takes off.
-    const issuing = heldOpen(database, north.id, (tx) =>
+    const issuing = hold(database, north.id, (tx) =>
       tx.execute(sql`select 1 from documents where id = ${invoice.id} for no key update`),
     )
 
@@ -1008,7 +1103,7 @@ describe('the payments from before, booked while a credit is set off', () => {
     )
 
     // What setting a credit off holds first: the invoice.
-    const settingOff = heldOpen(database, rhine.id, (tx) =>
+    const settingOff = hold(database, rhine.id, (tx) =>
       tx.execute(sql`select 1 from documents where id = ${invoice.id} for update`),
     )
 

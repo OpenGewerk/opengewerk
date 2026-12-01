@@ -8,7 +8,8 @@
 -- The trigger of 0167 that keeps a payment as it was written compares no
 -- `document_id`, so it lets the column be filled in again here.
 --
--- Run as the superuser, like every rollback.
+-- Run as the superuser with the application stopped, like every rollback, so
+-- that nothing is written between the check and the change.
 DO $$
 BEGIN
 	IF EXISTS (

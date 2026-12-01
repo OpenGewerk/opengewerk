@@ -56,11 +56,11 @@ function problemOf(error: unknown): string {
  * no connection or an error on the way, leaves open whether it was: then the
  * form sends exactly the same again, with its key (#327).
  */
-function answeredNo(error: unknown): boolean {
+export function answeredNo(error: unknown): boolean {
   return error instanceof RequestRefused && error.status >= 400 && error.status < 500
 }
 
-const lostAnswer =
+export const lostAnswer =
   'Die Antwort ist nicht angekommen. „Noch einmal senden“ schickt genau dasselbe noch einmal; doppelt gebucht wird dabei nichts.'
 
 function Problem({ children }: { readonly children: string | null }) {
@@ -622,6 +622,16 @@ export function PaymentDialog({
   const allocated = shares.reduce((sum, share) => sum + share.amountCents, 0)
   const rest = (amountCents ?? 0) - allocated
 
+  // Closed while it is open whether the last request arrived: the lists
+  // load again and show whether it did.
+  function close() {
+    if (unclear !== null) {
+      paymentsChanged(queries)
+    }
+
+    onClose()
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault()
 
@@ -631,11 +641,35 @@ export function PaymentDialog({
       return
     }
 
-    // An amount that is none is no empty field: it would go to the credit unseen.
+    // An invoice somebody typed an amount for that is no longer open, paid at
+    // the same moment elsewhere: its amount would go to the credit unseen.
+    const gone = Object.entries(typed).filter(
+      ([documentId, part]) =>
+        (parseEuros(part) ?? 1) !== 0 &&
+        !invoices.some((invoice) => invoice.documentId === documentId),
+    )
+
+    if (gone.length > 0) {
+      setTyped((before) =>
+        Object.fromEntries(
+          Object.entries(before).filter(([documentId]) =>
+            invoices.some((invoice) => invoice.documentId === documentId),
+          ),
+        ),
+      )
+      setProblem(
+        'Eine Rechnung, für die ein Betrag eingetragen war, ist inzwischen nicht mehr offen. Bitte die Verteilung prüfen.',
+      )
+
+      return
+    }
+
+    // An amount that is none, or less than nothing, is no empty field: it
+    // would go to the credit unseen.
     const wrong = invoices.find((invoice) => {
       const typedPart = typed[invoice.documentId]
 
-      return typedPart !== undefined && typedPart.trim() !== '' && parseEuros(typedPart) === null
+      return typedPart !== undefined && typedPart.trim() !== '' && (parseEuros(typedPart) ?? -1) < 0
     })
     const found =
       (customerId === '' ? 'Bitte den Kunden wählen, der gezahlt hat.' : null) ??
@@ -684,7 +718,7 @@ export function PaymentDialog({
   }
 
   return (
-    <Dialog title="Zahlung erfassen" onClose={busy ? ignore : onClose} width={640}>
+    <Dialog title="Zahlung erfassen" onClose={busy ? ignore : close} width={640}>
       <form onSubmit={(event) => void save(event)} noValidate>
         <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px_150px]">
@@ -810,7 +844,7 @@ export function PaymentDialog({
           </p>
           <Problem>{problem}</Problem>
           <DialogActions>
-            <Button onClick={onClose} disabled={busy}>
+            <Button onClick={close} disabled={busy}>
               Abbrechen
             </Button>
             <Button
@@ -857,6 +891,16 @@ export function SetOffDialog({
   const invoice = invoices.find((each) => each.documentId === documentId)
   const shown = amount ?? centsAsInput(Math.min(credit.creditCents, invoice?.openCents ?? 0))
   const amountCents = parseEuros(shown)
+
+  // Closed while it is open whether the last request arrived: the lists
+  // load again and show whether it did.
+  function close() {
+    if (unclear !== null) {
+      paymentsChanged(queries)
+    }
+
+    onClose()
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -912,7 +956,7 @@ export function SetOffDialog({
   const left = invoice && amountCents !== null ? Math.max(invoice.openCents - amountCents, 0) : null
 
   return (
-    <Dialog title="Guthaben verrechnen" onClose={busy ? ignore : onClose} width={520}>
+    <Dialog title="Guthaben verrechnen" onClose={busy ? ignore : close} width={520}>
       <form onSubmit={(event) => void save(event)} noValidate>
         <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <p className="m-0 text-[14px]">
@@ -978,7 +1022,7 @@ export function SetOffDialog({
           ) : null}
           <Problem>{problem}</Problem>
           <DialogActions>
-            <Button onClick={onClose} disabled={busy}>
+            <Button onClick={close} disabled={busy}>
               Abbrechen
             </Button>
             <Button
@@ -1019,6 +1063,16 @@ export function RefundDialog({
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  // Closed while it is open whether the last request arrived: the lists
+  // load again and show whether it did.
+  function close() {
+    if (unclear !== null) {
+      paymentsChanged(queries)
+    }
+
+    onClose()
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -1070,7 +1124,7 @@ export function RefundDialog({
   }
 
   return (
-    <Dialog title="Guthaben zurückzahlen" onClose={busy ? ignore : onClose} width={520}>
+    <Dialog title="Guthaben zurückzahlen" onClose={busy ? ignore : close} width={520}>
       <form onSubmit={(event) => void save(event)} noValidate>
         <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <p className="m-0 text-[14px]">
@@ -1114,7 +1168,7 @@ export function RefundDialog({
           </p>
           <Problem>{problem}</Problem>
           <DialogActions>
-            <Button onClick={onClose} disabled={busy}>
+            <Button onClick={close} disabled={busy}>
               Abbrechen
             </Button>
             <Button type="submit" tone="primary" icon={Check} disabled={busy}>
