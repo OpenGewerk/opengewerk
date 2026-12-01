@@ -1425,11 +1425,11 @@ describe('a final invoice cancelled after it took a late payment', () => {
     return final
   }
 
-  it('gives the tax of that payment back to it, and a new final invoice does not move it twice', async () => {
+  it('gives the tax of that payment back to it, and a new final invoice moves it with the work again', async () => {
     const south = await business('Elektro Süd GmbH', { chart: 'skr03' })
     const progress = await issued(south, 'progress_invoice')
 
-    await paid(south, {
+    const { allocations } = await paid(south, {
       amountCents: 50_000,
       receivedOn: '2026-10-05',
       shares: [{ documentId: progress.id, amountCents: 50_000 }],
@@ -1454,6 +1454,17 @@ describe('a final invoice cancelled after it took a late payment', () => {
 
     expect(await balanceOf(south, '1766')).toBe(0)
     expect(await balanceOf(south, '1776')).toBe(-33_193 - 1_900)
+
+    // What the payment booked is all reversed: the new final invoice has its
+    // tax with the work, and none of it stays in the month of the cancellation.
+    const { rows } = await admin.query<{ balance: string }>(
+      `select coalesce(sum(case l.side when 'debit' then l.amount_cents else -l.amount_cents end), 0) as balance
+         from journal_lines l join journal_entries e on e.id = l.entry_id
+        where e.allocation_id = $1 and l.account = '1776'`,
+      [allocations[0]?.id],
+    )
+
+    expect(Number(rows[0]?.balance)).toBe(0)
   })
 
   it('gives that tax back with the payment once it is reversed, to the cent', async () => {

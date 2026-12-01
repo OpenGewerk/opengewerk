@@ -22,8 +22,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Die Frist „Rechnung überfällig“ (#327): Am Tag nach dem Zahlungsziel entsteht eine Aufgabe, der Zahlung nachzugehen.
   Die Frist entfällt, sobald die Rechnung bezahlt, storniert oder von einer Schlussrechnung abgezogen ist. Die Aufgabe
   hängt an keinem Kunden, Auftrag oder Objekt und kommt deshalb nicht auf die Geräte der Monteure dort, nur auf das
-  Gerät dessen, der sie erledigt, und auf die Geräte im Büro; ob eine Rechnung bezahlt ist, sieht nur, wer Zahlungen
-  lesen darf.
+  Gerät dessen, der sie erledigt, und auf die Geräte im Büro. Wer sie erledigt, ist von Haus aus der Inhaber und lässt
+  sich unter „Einstellungen, Fristen“ ändern.
 - Einschränkung: Entfällt eine Frist, bleibt ihre Aufgabe offen, bis jemand sie erledigt; das gilt für jede Frist mit
   Aufgabe, auch für „Angebot nachfassen“ (#1166).
 - Einschränkung: Eine Zahlung, die ganz Guthaben war und ganz zurückgezahlt ist, steht weder an einer Rechnung noch bei
@@ -40,8 +40,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Bei Soll-Versteuerung bucht die Schlussrechnung die Umsatzsteuer einer Abschlagszahlung, die erst nach dem Ende
   der Arbeit eingegangen ist, mit der Arbeit und storniert die Buchung der Zahlung (#327). Die Steuer der ganzen
   Leistung entsteht an deren Ende und gehört in diese Voranmeldung, nicht in die des Zahlungseingangs. Wird die
-  Schlussrechnung storniert, ist die Steuer der Zahlung wieder fällig, und ein späteres Storno der Zahlung nimmt
-  auch das zurück.
+  Schlussrechnung storniert, ist die Steuer der Zahlung wieder fällig; eine neue Schlussrechnung bucht sie wieder mit
+  der Arbeit, und ein späteres Storno der Zahlung nimmt sie mit zurück.
 - Zahlung, Verrechnung und Rückzahlung schickt das Formular mit einem Schlüssel (#327). Geht eine Antwort verloren und
   dieselbe Anfrage kommt noch einmal, bucht der Server sie nicht ein zweites Mal.
 - Ein Kunde, dem der Betrieb aus einem Guthaben noch Geld schuldet, wird nicht gelöscht (#327). Solange das Guthaben

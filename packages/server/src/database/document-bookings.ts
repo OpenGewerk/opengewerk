@@ -252,9 +252,11 @@ async function paidAfterTheWork(
     return null
   }
 
-  // A booking an earlier final invoice reversed already counts with the work:
-  // that final invoice was cancelled, and its cancellation made the tax due
-  // again with a booking of its own. Moving it once more would count it twice.
+  // An allocation whose bookings are all reversed has nothing left to move.
+  // One whose booking an earlier final invoice reversed has a booking alive
+  // again once that final invoice was cancelled: the cancellation made the
+  // tax due again with a booking of its own, which names the allocation, and
+  // this final invoice moves it with the work as the first one did.
   const entries = await tx
     .select({
       id: journalEntries.id,
@@ -270,8 +272,13 @@ async function paidAfterTheWork(
         eq(journalEntries.kind, 'regular'),
       ),
     )
+  const alive = new Set(
+    entries.filter((entry) => !entry.reversed).map((entry) => entry.allocationId as string),
+  )
   const settled = new Set(
-    entries.filter((entry) => entry.reversed).map((entry) => entry.allocationId as string),
+    entries
+      .filter((entry) => entry.reversed && !alive.has(entry.allocationId as string))
+      .map((entry) => entry.allocationId as string),
   )
   const late = candidates.filter((row) => !settled.has(row.allocationId))
   const lateIds = new Set<string>(late.map((row) => row.allocationId))
