@@ -947,6 +947,9 @@ export function SetOffDialog({
     }
 
     const found =
+      (open.isError
+        ? 'Die offenen Rechnungen dieses Kunden ließen sich nicht laden. Bitte den Dialog schließen und noch einmal öffnen.'
+        : null) ??
       (invoice === undefined ? 'Bei diesem Kunden ist keine Rechnung offen.' : null) ??
       creditDayProblem(on, credit.receivedOn, today() as IsoDate) ??
       sharesProblem(credit.creditCents, [{ documentId, amountCents }]) ??
@@ -1057,6 +1060,11 @@ export function SetOffDialog({
               Bei diesem Kunden ist keine Rechnung offen. Das Guthaben lässt sich zurückzahlen.
             </p>
           ) : null}
+          {invoices.length > 0 && invoice === undefined ? (
+            <p className="m-0 text-[13px] leading-normal text-ink-muted" role="status">
+              Die gewählte Rechnung ist nicht mehr offen. Bitte eine andere wählen.
+            </p>
+          ) : null}
           {invoice && left !== null ? (
             <p className="m-0 text-[13px] leading-normal text-ink-muted">
               {`Danach sind von ${invoice.number ?? 'der Rechnung'} noch ${euros(left)} offen. Bei Ist-Versteuerung wird die Umsatzsteuer auf diesen Teil an diesem Tag fällig.`}
@@ -1071,7 +1079,7 @@ export function SetOffDialog({
               type="submit"
               tone="primary"
               icon={Check}
-              disabled={busy || (unclear === null && invoice === undefined)}
+              disabled={busy || (unclear === null && (invoice === undefined || open.isError))}
             >
               {unclear === null ? 'Verrechnen' : 'Noch einmal senden'}
             </Button>

@@ -134,7 +134,12 @@ beforeEach(() => {
       body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
     })
 
-    const answer = answers.get(`${method} ${path}`) ?? { status: 200, body: {} }
+    // A write nobody set up is refused, so that a wrong method or path shows.
+    const answer =
+      answers.get(`${method} ${path}`) ??
+      (method === 'GET'
+        ? { status: 200, body: {} }
+        : { status: 404, body: { message: 'Nicht eingerichtet' } })
 
     return Promise.resolve(
       new Response(JSON.stringify(answer.body), {
@@ -472,6 +477,32 @@ describe('the open items', () => {
       await within(setOff).findByText(/für die der Betrag eingetragen war, ist nicht mehr offen/),
     ).toBeDefined()
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('set nothing off while the invoices could not be loaded again', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Guthaben von Hausverwaltung Süd GmbH verrechnen',
+      }),
+    )
+
+    const setOff = await screen.findByRole('dialog', { name: 'Guthaben verrechnen' })
+
+    await within(setOff).findByText(/Danach sind von RE-2026-0231/)
+
+    // The list it showed stays, but whether it still holds is unknown.
+    serverSays('GET', '/payments/open-items?customerId=c-2', { message: 'Fehler' }, 500)
+    await client.invalidateQueries()
+
+    expect(await within(setOff).findByText(/ließen sich nicht laden/)).toBeDefined()
+    expect(
+      (within(setOff).getByRole('button', { name: 'Verrechnen' }) as HTMLButtonElement).disabled,
+    ).toBe(true)
   })
 
   it('take an answer without its lists for no list, and record nothing on it', async () => {

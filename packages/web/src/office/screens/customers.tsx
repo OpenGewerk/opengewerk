@@ -749,7 +749,7 @@ function CustomerRecord({
         }
         side={
           <>
-            {customerId ? <OpenItemsCard customerId={customerId} /> : null}
+            {customerId ? <OpenItemsCard key={customerId} customerId={customerId} /> : null}
             {facts}
             {contacts}
             {customerId ? <ContractsCard filter={{ customerId }} /> : null}
