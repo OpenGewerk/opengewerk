@@ -158,17 +158,24 @@ describe('a message in the outbox', () => {
       return rows
     })
 
-    await firstHasClaimed
+    // A first claim that fails says so instead of leaving the test waiting.
+    await Promise.race([firstHasClaimed, first])
 
     // The claim holds the write locks of the tenant first, as every logged
     // change does (opengewerk#1172): the second waits for the first to end.
     const second = database.forTenant(actor(), (tx) => outbox.claimDue(tx, now))
-    const waited = await Promise.race([
-      second.then(() => 'claimed'),
-      new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 500)),
-    ])
+    let waited: string
 
-    release()
+    try {
+      waited = await Promise.race([
+        second.then(() => 'claimed'),
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 500)),
+      ])
+    } finally {
+      // Both transactions end, whatever the second did.
+      release()
+      await Promise.allSettled([first, second])
+    }
 
     expect(waited).toBe('waiting')
     expect((await first).map((row) => row.id)).toEqual([message.id])
@@ -197,16 +204,23 @@ describe('a message in the outbox', () => {
       return held
     })
 
-    await sending
+    // Holding that fails says so instead of leaving the test waiting.
+    await Promise.race([sending, holding])
 
     // A slow mail server holds up no other pass: the held row is skipped.
     const second = database.forTenant(actor(), (tx) => outbox.claimDue(tx, now))
-    const waited = await Promise.race([
-      second.then((rows) => rows.map((row) => row.id)),
-      new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
-    ])
+    let waited: readonly string[] | 'waiting'
 
-    release()
+    try {
+      waited = await Promise.race([
+        second.then((rows) => rows.map((row) => row.id)),
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+      ])
+    } finally {
+      // Both transactions end, whatever the second did.
+      release()
+      await Promise.allSettled([holding, second])
+    }
 
     expect(waited).toEqual([])
     expect(await holding).toBe(true)

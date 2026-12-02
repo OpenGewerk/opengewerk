@@ -76,8 +76,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.
-- Der Mail-Lauf und das Löschen eines Kunden oder Objekts warten nicht mehr gegenseitig aufeinander (#1172). Das
-  Abholen fälliger Mails nimmt jetzt zuerst die Schreibsperren des Betriebs, wie jede protokollierte Änderung, und erst
+- Das Abholen fälliger Mails und der Vermerk, wie ihr Versand ausging, verklemmen sich nicht mehr mit dem Löschen eines
+  Kunden oder Objekts (#1172). Das Abholen nimmt jetzt zuerst die Schreibsperren des Betriebs, wie jede protokollierte Änderung, und erst
   dann ihre Zeilen; ebenso der Vermerk, dass eine Mail hinaus ist oder gescheitert. Warum: Holte der Mail-Lauf gerade eine Mail ab, die das Löschen leeren wollte, brach PostgreSQL eine
   der beiden Seiten mit einer Verklemmung ab.
 - Ein Fehler beim Versand gilt nur noch für den Versuch, zu dem er gehört. Ein Lauf darf eine Mail wieder abholen,
