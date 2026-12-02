@@ -1,4 +1,5 @@
 import type { Id, TenantId } from '@opengewerk/platform-domain'
+import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -627,10 +628,14 @@ describe('a message about an invitation', () => {
       }))
       await standingInLine(admin, 1)
 
-      // The claim of the attempt runs out meanwhile, and the next pass takes it.
-      const claimed = await database.forTenant(actor, (tx) =>
-        outbox.claimDue(tx, new Date(Date.now() + 60 * 60_000)),
-      )
+      // The claim of the attempt runs out meanwhile, and the next pass takes
+      // it; were the link to hold the write locks, it would wait for them,
+      // and this test would stop instead of waiting for good.
+      const claimed = await database.forTenant(actor, async (tx) => {
+        await tx.execute(sql`set local lock_timeout = '5s'`)
+
+        return outbox.claimDue(tx, new Date(Date.now() + 60 * 60_000))
+      })
 
       expect(claimed.map((row) => row.id)).toEqual([message.id])
       await office.query('commit')
