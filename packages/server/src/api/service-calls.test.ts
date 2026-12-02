@@ -39,6 +39,7 @@ import {
 } from '../mail/attachments.js'
 import { runMailCycle } from '../mail/worker.js'
 import { callInstructionsMail } from '../notifications/call-mail.js'
+import { restrictedCustomerRefusal } from '../privacy/customer-erasure.js'
 import { legacyInstructionsFingerprint, unsignedWording } from '../service-calls/instructions.js'
 import { ApiModule } from './api.module.js'
 import { fingerprintAsHeld } from './test-signing.js'
@@ -844,6 +845,40 @@ describe('the instructions by mail', () => {
       .set('x-test-identity', office())
       .send({})
       .expect(422)
+  })
+
+  it('are refused with the reason while the customer is restricted', async () => {
+    const { customer, job } = await aCall()
+    const recorded = await http()
+      .post('/privacy/requests')
+      .set('x-test-identity', office())
+      .send({
+        customerId: customer,
+        receivedOn: new Date().toISOString().slice(0, 10),
+        channel: 'email',
+      })
+      .expect(201)
+
+    await admin.query(
+      `update erasure_requests set status = 'restricted', restricted_at = now() where id = $1`,
+      [(recorded.body as { request: { id: string } }).request.id],
+    )
+
+    const refused = await http()
+      .post(`/jobs/${job}/instructions/mail`)
+      .set('x-test-identity', office())
+      .send({})
+      .expect(409)
+
+    expect((refused.body as { message: string }).message).toBe(restrictedCustomerRefusal)
+    expect(
+      (
+        await admin.query(
+          "select id from mail_outbox where job_id = $1 and kind = 'job_instructions'",
+          [job],
+        )
+      ).rows,
+    ).toEqual([])
   })
 })
 

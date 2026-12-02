@@ -39,6 +39,7 @@ import {
 } from '../mail/attachments.js'
 import type { OutboxRow } from '../mail/outbox.js'
 import { runMailCycle } from '../mail/worker.js'
+import { erasedCustomerRefusal, restrictedCustomerRefusal } from '../privacy/customer-erasure.js'
 import { ApiModule } from './api.module.js'
 import { DocumentFiles } from './document-files.js'
 import type { DocumentMail } from './document-mail.controller.js'
@@ -370,6 +371,26 @@ describe('an issued invoice', () => {
     expect(message?.lastError).toContain(restrictedCustomerMail)
   })
 
+  it('is refused with the reason while its customer is restricted', async () => {
+    const customerId = await customer(person)
+    const id = await issuedInvoice(customerId)
+    const recorded = await http()
+      .post('/privacy/requests')
+      .set('x-test-identity', office())
+      .send({ customerId, receivedOn: new Date().toISOString().slice(0, 10), channel: 'email' })
+      .expect(201)
+
+    await admin.query(
+      `update erasure_requests set status = 'restricted', restricted_at = now() where id = $1`,
+      [(recorded.body as { request: { id: string } }).request.id],
+    )
+
+    const refused = await sending(id).expect(409)
+
+    expect((refused.body as { message: string }).message).toBe(restrictedCustomerRefusal)
+    expect(await messagesOf(id)).toEqual([])
+  })
+
   /**
    * Deleted after the message was written (#1055): deleting a customer asks
    * nothing about its documents, so an invoice may still wait for it. It is
@@ -664,7 +685,10 @@ describe('an invoice while its customer is erased (GHSA-rwx6-q8x4-7q47)', () => 
       values: [north.id, customerId],
     }
 
-    await whileDeleting(admin, north.id, erasure, () => sending(id).expect(409))
+    const refused = await whileDeleting(admin, north.id, erasure, () => sending(id).expect(409))
+
+    // The office is told why, not only that it failed.
+    expect((refused.body as { message: string }).message).toBe(erasedCustomerRefusal)
 
     expect(
       (await admin.query('select id from mail_outbox where document_id = $1', [id])).rows,

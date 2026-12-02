@@ -114,7 +114,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   ein unterschriebener Bericht prüfen nach dem Schreiben noch einmal, ob der Kunde inzwischen gelöscht oder gesperrt ist;
   ist er es, wird die Mail verworfen. Das Schreiben wartet auf ein Löschen, das gerade läuft. Ein Löschen nach dem
   Löschkonzept, das danach beginnt, leert die Mail mit. Was eine Person von Hand schickt, geht an einen gelöschten Kunden
-  weiter, an einen nach dem Löschkonzept gelöschten aber nicht mehr. Der Mail-Lauf verschickt eine Mail nur, solange sie noch wartet, und hält ihre Zeile, bis sie hinaus ist;
+  weiter, an einen nach dem Löschkonzept gelöschten aber nicht mehr. Wird so eine Mail abgewiesen, nennt die Antwort jetzt den Grund, gelöscht oder eingeschränkt, statt nur zu melden, dass sie sich nicht anlegen ließ. Der Mail-Lauf verschickt eine Mail nur, solange sie noch wartet, und hält ihre Zeile, bis sie hinaus ist;
   ein Löschen nach dem Löschkonzept, das sie gerade leeren will, wartet so lange, und mit ihm jede andere Änderung des Betriebs. Braucht der
   Mailserver dafür länger als die zwei Minuten, die eine Anweisung warten darf, bricht das Löschen ab und lässt sich
   wiederholen. Den Vermerk eines Löschens überschreibt er danach nicht mehr. Weil das Halten der Zeile zwischen der

@@ -648,6 +648,33 @@ export async function customerErased(tx: TenantTransaction, customerId: string):
   return found !== undefined
 }
 
+/** What the office reads when a mail it sent by hand went to a customer erased meanwhile. */
+export const erasedCustomerRefusal = 'Der Kunde wurde gelöscht. An ihn geht keine E-Mail mehr.'
+
+/** What the office reads when a mail it sent by hand went to a customer restricted. */
+export const restrictedCustomerRefusal =
+  'Der Kunde ist auf einen Antrag auf Löschung eingeschränkt. Solange geht an ihn keine E-Mail.'
+
+/**
+ * Why a mail the office sent by hand was not written: its customer was erased
+ * or restricted by the time it was to be written. Null when neither holds, and
+ * the route names a reason of its own.
+ */
+export async function whyNoMailTo(
+  tx: TenantTransaction,
+  customerId: string,
+): Promise<string | null> {
+  if (await customerErased(tx, customerId)) {
+    return erasedCustomerRefusal
+  }
+
+  if (await customerRestricted(tx, customerId)) {
+    return restrictedCustomerRefusal
+  }
+
+  return null
+}
+
 /**
  * Whether a customer is deleted (#1065). What the business writes to a
  * customer by itself, a confirmation, a recurring invoice, a signed report,
