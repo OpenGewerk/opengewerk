@@ -776,25 +776,28 @@ async function shippedInstructionsFor(
   tenantId: TenantId,
   documentId: DocumentId,
   toItsCustomer = false,
-): Promise<void> {
-  await database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+): Promise<boolean> {
+  return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
     const [document] = await tx
       .select({ number: documents.number, status: documents.status, email: customers.email })
       .from(documents)
       .leftJoin(customers, eq(customers.id, documents.customerId))
       .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
 
+    // A report for a customer without an address gets no mail, and the pass
+    // looks at it again every minute until the office sends it by hand. Its
+    // mail waits for the next pass even should an address come meanwhile:
+    // it would make the instructions itself.
+    if (toItsCustomer && document && !document.email) {
+      return false
+    }
+
     // Only a signed one goes out without its number; a draft gets no mail.
-    // Nor does a report for a customer without an address, which the pass
-    // looks at again every minute until the office sends it by hand.
-    if (
-      document &&
-      document.number === null &&
-      document.status === 'signed' &&
-      (!toItsCustomer || Boolean(document.email))
-    ) {
+    if (document && document.number === null && document.status === 'signed') {
       await ensureShippedInstructions(tx, tenantId)
     }
+
+    return true
   })
 }
 
@@ -811,7 +814,9 @@ export async function signedDocument(
   tenantId: TenantId,
   notification: Extract<Notification, { kind: 'report_signed' }>,
 ): Promise<readonly string[]> {
-  await shippedInstructionsFor(database, tenantId, notification.documentId, true)
+  if (!(await shippedInstructionsFor(database, tenantId, notification.documentId, true))) {
+    return []
+  }
 
   return unlessOvertaken(() =>
     database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
