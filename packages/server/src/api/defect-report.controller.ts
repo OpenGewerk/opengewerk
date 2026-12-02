@@ -142,7 +142,9 @@ export async function warrantyWindow(
  * the business: every defect not removed, with its installation, origin,
  * customer's deadline and warranty, each step with who took it and when, the
  * customer's signature of an acceptance and the photos. Printed on every
- * request and kept nowhere.
+ * request and kept nowhere. What the access may not see elsewhere stays out:
+ * customer and site without their rights, installation, acceptance and
+ * warranty without `installation.read`, the photos without `attachment.read`.
  */
 @Controller('jobs/:jobId')
 export class DefectReportController {

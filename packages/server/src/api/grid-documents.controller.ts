@@ -388,10 +388,12 @@ async function papersOf(
  * Marktstammdatenregister (#306): "Anmeldung", "Fertigmeldung" with the signed
  * commissioning protocols behind it, and "Ausfüllhilfe".
  *
- * Under the installation and its rights: whoever may see it prints them, and
- * reads the name of its grid operator, without the right to the list of grid
- * operators. The application and the completion need a grid operator to go
- * to; the help for the register does not, it names none then.
+ * Under the installation and its rights: whoever may see it reads the name
+ * of its grid operator, without the right to the list of grid operators. The
+ * papers name the operator of the installation and its site as well, and
+ * print only for an access that may see customers and sites too. The
+ * application and the completion need a grid operator to go to; the help for
+ * the register does not, it names none then.
  */
 @Controller('installations/:installationId')
 export class GridDocumentsController {
