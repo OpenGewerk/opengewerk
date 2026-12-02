@@ -499,6 +499,59 @@ describe('a device', () => {
     })
   }
 
+  // Deleting a person holds the devices of the person before its first
+  // logged change (`holdPerson`) and takes the write locks after.
+  for (const [name, takeOff] of [
+    [
+      'taken off by its person',
+      (id: string) => http().delete(`/push/subscriptions/${id}`).set(testIdentityHeader, as('mia')),
+    ],
+    ['handed on to another', (_: string, body: object) => subscribe('lena', body)],
+  ] as const) {
+    it(`${name} goes after the deletion of its person that holds it first, without the two waiting for each other`, async () => {
+      const { body } = subscription()
+      const id = ((await subscribe('mia', body)).body as { id: string }).id
+      const person = await admin.connect()
+      let answer: Promise<{ readonly status: number } | { readonly failed: unknown }> | null = null
+
+      try {
+        await person.query('begin')
+        await person.query(
+          `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                  set_config('app.reason', 'Person gelöscht', true)`,
+          [north.id],
+        )
+        await person.query('select 1 from push_subscriptions where id = $1 for no key update', [id])
+
+        answer = (async () => {
+          try {
+            return await takeOff(id, body)
+          } catch (error) {
+            return { failed: error }
+          }
+        })()
+
+        await standingInLine(admin, 1)
+        await person.query('select public.file_naming_lock($1)', [north.id])
+        await person.query('commit')
+
+        const taken = await answer
+
+        if ('failed' in taken) {
+          throw taken.failed
+        }
+
+        expect(taken.status).toBe(200)
+      } finally {
+        await person.query('rollback').catch(() => undefined)
+        person.release()
+        await answer
+      }
+
+      expect((await overview('mia')).devices).toEqual([])
+    })
+  }
+
   // A change of roles locks the memberships of the tenant before it writes;
   // the key of a new device checks the membership of its person.
   it('is taken beside a change of roles that locks the memberships first, without the two waiting for each other', async () => {

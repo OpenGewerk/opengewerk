@@ -168,9 +168,15 @@ export function pushStore<const Entry extends string, const Occasion extends str
   const { pushSubscriptions, pushOptOuts, pushOutbox } = tables as unknown as Tables
 
   async function forget(tx: TenantTransaction, subscriptionId: PushDevice['id']) {
-    // The messages of the device go with it, through the key, before the
-    // deletion is logged: the write locks of the tenant come first, as with
-    // every pass over the outbox, or the two wait for each other.
+    // The device first, as the deletion of a person holds it before its first
+    // logged change (`holdPerson`). Then the write locks of the tenant: the
+    // messages of the device go with it, through the key, before the deletion
+    // is logged, and a pass over them holds the locks first (opengewerk#1176).
+    await tx
+      .select({ id: pushSubscriptions.id })
+      .from(pushSubscriptions)
+      .where(eq(pushSubscriptions.id, subscriptionId))
+      .for('no key update')
     await holdTenantWrites(tx)
     await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.id, subscriptionId))
   }

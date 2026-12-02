@@ -83,7 +83,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Push-Nachrichten verklemmen sich nicht mehr mit dem Entfernen eines Geräts (#1176). Abholen, Aufgeben und die
   Vermerke des Push-Laufs nehmen zuerst die Schreibsperren des Betriebs, ebenso das Entfernen eines Geräts, das seine
   wartenden Nachrichten mitnimmt, ob über den Lauf, das Abmelden oder das Weitergeben eines Browsers, und das Schreiben
-  einer Nachricht. Die geht nur noch an Geräte, die es dann noch gibt; bisher scheiterte sie am Schlüssel, wenn eines
+  einer Nachricht. Das Entfernen sperrt davor nur die Zeile des Geräts, wie es das Löschen einer Person tut. Die geht nur noch an Geräte, die es dann noch gibt; bisher scheiterte sie am Schlüssel, wenn eines
   dazwischen entfernt wurde. Ist keine Nachricht fällig oder zu spät, nehmen Abholen und Aufgeben keine Sperre. Warum:
   Der Push-Lauf sperrte zuerst seine Nachrichten und wollte danach die Schreibsperren. Ein Entfernen, das die
   Schreibsperren schon hielt, etwa beim Löschen einer Person, wollte danach über den Schlüssel dieselben Nachrichten,

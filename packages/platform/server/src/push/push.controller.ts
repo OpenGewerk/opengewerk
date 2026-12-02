@@ -289,6 +289,19 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
             ),
           )
           .for('key share')
+        // The rows handed on before the write locks too, as the deletion of a
+        // person holds them before its first logged change (`holdPerson`).
+        await tx
+          .select({ id: pushSubscriptions.id })
+          .from(pushSubscriptions)
+          .where(
+            and(
+              eq(pushSubscriptions.endpoint, endpoint),
+              ne(pushSubscriptions.userId, identity.userId),
+            ),
+          )
+          .orderBy(asc(pushSubscriptions.id))
+          .for('no key update')
         await holdTenantWrites(tx)
         await tx
           .delete(pushSubscriptions)
@@ -342,8 +355,20 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
     ): Promise<{ readonly id: PushSubscriptionId }> {
       const { pushSubscriptions } = this.tables
       const [removed] = await this.database.forTenant(identity, async (tx) => {
-        // Its messages go with it: the write locks of the tenant first, as
-        // in every pass over them (opengewerk#1176).
+        // The device first, as the deletion of a person holds it before its
+        // first logged change (`holdPerson`); then the write locks of the
+        // tenant, since its messages go with it, as in every pass over them
+        // (opengewerk#1176).
+        await tx
+          .select({ id: pushSubscriptions.id })
+          .from(pushSubscriptions)
+          .where(
+            and(
+              eq(pushSubscriptions.id, id as PushSubscriptionId),
+              eq(pushSubscriptions.userId, identity.userId),
+            ),
+          )
+          .for('no key update')
         await holdTenantWrites(tx)
 
         return tx

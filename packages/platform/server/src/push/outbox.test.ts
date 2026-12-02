@@ -587,6 +587,43 @@ describe('a device taken off while the pass is at its messages (opengewerk#1176)
     expect(await messages()).toEqual([])
   })
 
+  // Deleting a person holds the devices of the person before its first
+  // logged change (`holdPerson`), and takes the write locks of the tenant after.
+  it('is taken off beside the deletion of its person that holds it first, without the two waiting for each other', async () => {
+    const { device } = await aWaitingMessage()
+    const change = await aChange()
+    let taking: Promise<{ error: unknown } | null> | null = null
+
+    try {
+      await change.query('select 1 from push_subscriptions where id = $1 for no key update', [
+        device.id,
+      ])
+
+      taking = database
+        .forTenant({ tenantId: north.id, reason: 'push' }, (tx) => store.forget(tx, device.id))
+        .then(
+          () => null,
+          (error: unknown) => ({ error }),
+        )
+
+      await standingInLine(admin, 1)
+      await change.query('select public.file_naming_lock($1)', [north.id])
+      await change.query('commit')
+
+      const failed = await taking
+
+      if (failed) {
+        throw failed.error
+      }
+    } finally {
+      await change.query('rollback').catch(() => undefined)
+      change.release()
+      await taking
+    }
+
+    expect(await messages()).toEqual([])
+  })
+
   // The pass the other way round: it holds the write locks first, as every
   // pass does now, and comes to the row after the device is being taken off.
   it('goes after a mark that holds the write locks, without the two waiting for each other', async () => {
