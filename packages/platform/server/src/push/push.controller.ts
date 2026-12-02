@@ -357,7 +357,7 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
         // first logged change (`holdPerson`); then the write locks of the
         // tenant, since its messages go with it, as in every pass over them
         // (opengewerk#1176).
-        await tx
+        const [held] = await tx
           .select({ id: pushSubscriptions.id })
           .from(pushSubscriptions)
           .where(
@@ -367,6 +367,12 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
             ),
           )
           .for('no key update')
+
+        // None of this person's by that name: nothing to wait for.
+        if (held === undefined) {
+          return []
+        }
+
         await holdTenantWrites(tx)
 
         return tx

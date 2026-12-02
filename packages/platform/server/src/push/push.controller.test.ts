@@ -599,6 +599,35 @@ describe('a device', () => {
     expect((await overview('mia')).devices).toHaveLength(1)
   })
 
+  it('answers 404 for a device that is not there without waiting for a logged change of the tenant', async () => {
+    const change = await admin.connect()
+    let answer: Promise<number | 'waiting'> | null = null
+
+    try {
+      await change.query('begin')
+      await change.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                set_config('app.reason', 'Lange Änderung', true)`,
+        [north.id],
+      )
+      await change.query('select public.file_naming_lock($1)', [north.id])
+
+      answer = Promise.race([
+        http()
+          .delete(`/push/subscriptions/${newId()}`)
+          .set(testIdentityHeader, as('mia'))
+          .then((response) => response.status),
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+      ])
+
+      expect(await answer).toBe(404)
+    } finally {
+      await change.query('rollback').catch(() => undefined)
+      change.release()
+      await answer
+    }
+  })
+
   // A change of roles locks the memberships of the tenant before it writes;
   // the key of a new device checks the membership of its person.
   it('is taken beside a change of roles that locks the memberships first, without the two waiting for each other', async () => {
