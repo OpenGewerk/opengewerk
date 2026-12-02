@@ -778,10 +778,14 @@ describe('a message the server refuses while a deletion waits for it', () => {
     async (_, refusal) => {
       const id = await aWaitingMail()
       let deletion: Promise<unknown> = Promise.resolve()
+      let waited: Promise<unknown> = Promise.resolve()
       const transport: MailTransport = {
         send: async () => {
           deletion = admin.query(emptying, [id])
-          await sessionWaitsForALock(admin, 'update mail_outbox%')
+          // Kept outside the send: a deletion that does not wait would fail
+          // the send here, and the pass take that for the refusal below.
+          waited = sessionWaitsForALock(admin, 'update mail_outbox%')
+          await waited.catch(() => undefined)
 
           throw refusal
         },
@@ -797,6 +801,8 @@ describe('a message the server refuses while a deletion waits for it', () => {
           failed: 0,
         })
         await deletion
+        // The deletion waited for the message while it was being sent.
+        await waited
 
         expect(warned.mock.calls.flat().join(' ')).not.toContain('nicht mehr versucht')
       } finally {
