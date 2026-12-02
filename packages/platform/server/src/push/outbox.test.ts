@@ -618,6 +618,47 @@ describe('a message that did not go out', () => {
 
     expect(await failed(soon, 2, { reason: 'Dienst weg', permanent: false }, now)).toBe('failed')
   })
+
+  // Each condition by itself: a row no longer waiting, and one claimed again.
+  it.each([
+    ['no longer waiting', "update push_outbox set status = 'sent' where id = $1"],
+    ['claimed again', 'update push_outbox set attempts = attempts + 1 where id = $1'],
+  ])('is not marked failed by an attempt once it is %s', async (_, change) => {
+    const row = await aMessage()
+
+    await admin.query(change, [row.id])
+
+    expect(
+      await database.forTenant({ tenantId: north.id }, (tx) =>
+        store.markFailed(
+          tx,
+          row,
+          { reason: 'Der Push-Dienst antwortete mit 503.', permanent: false, afterSeconds: null },
+          new Date(),
+        ),
+      ),
+    ).toBe('overtaken')
+  })
+
+  it('is given up on when the push service names a wait past any date, not breaking the pass', async () => {
+    const row = await aMessage()
+
+    expect(
+      await database.forTenant({ tenantId: north.id }, (tx) =>
+        store.markFailed(
+          tx,
+          row,
+          {
+            reason: 'Der Push-Dienst antwortete mit 503.',
+            permanent: false,
+            afterSeconds: Number.MAX_SAFE_INTEGER,
+          },
+          new Date(),
+        ),
+      ),
+    ).toBe('failed')
+    expect((await messages()).find((message) => message.id === row.id)?.status).toBe('failed')
+  })
 })
 
 describe('a device', () => {

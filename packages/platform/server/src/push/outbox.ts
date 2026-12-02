@@ -430,8 +430,11 @@ export function pushStore<const Entry extends string, const Occasion extends str
         ? Math.max(failure.afterSeconds / 60, pushRetryMinutes[index] ?? 60)
         : (pushRetryMinutes[index] ?? 60)
       const next = minutesAfter(now, waited)
+      // Not before it runs out, and not at all where the wait a push service
+      // names reaches past any date (GHSA-v35c-q5rf-w293): such a date is
+      // invalid and compares as neither before nor after.
       const givenUp =
-        failure.permanent || row.attempts >= pushMaximumAttempts || next >= row.expiresAt
+        failure.permanent || row.attempts >= pushMaximumAttempts || !(next < row.expiresAt)
 
       await holdTenantWrites(tx)
       // Only for the attempt that failed: one claimed after it, once its
