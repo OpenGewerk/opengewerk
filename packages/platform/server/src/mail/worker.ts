@@ -233,6 +233,9 @@ export async function runMailCycle<Message extends OutboxMessage>(
           let failure: MailDeliveryError | null = serverDown
 
           if (failure === null) {
+            let holding = false
+            let asked = false
+
             try {
               // Made before the message is held: text and files may write,
               // and a write waits for the locks a deletion holds while that
@@ -248,12 +251,15 @@ export async function runMailCycle<Message extends OutboxMessage>(
               // unless the connection to the database ends meanwhile, and one
               // that came before leaves nothing to send.
               let delivered = false
+
+              holding = true
               const went = await job.database
                 .forTenant(actor, async (tx) => {
                   if (!(await job.outbox.holdWaiting(tx, message))) {
                     return false
                   }
 
+                  asked = true
                   await transport.send(mail)
                   delivered = true
 
@@ -290,6 +296,16 @@ export async function runMailCycle<Message extends OutboxMessage>(
 
               continue
             } catch (error) {
+              // The database failed while the message was held, before the
+              // server was asked: nothing was tried, and the claim runs out
+              // for a later pass without counting as a failed delivery.
+              if (holding && !asked) {
+                console.warn(
+                  `Eine E-Mail ließ sich nicht zum Versand halten und geht in ${String(claimMinutes)} Minuten noch einmal: ${String(error)}`,
+                )
+                continue
+              }
+
               failure = asFailure(error)
 
               // A sender the server turns away turns away every message of

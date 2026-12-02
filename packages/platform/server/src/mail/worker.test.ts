@@ -12,7 +12,7 @@ import { probeMailOutbox, probeSecrets } from '../database/probe-schema.js'
 import { SecretKey } from '../secrets/key.js'
 import { secretStore } from '../secrets/store.js'
 import { invitationLinkPlaceholder, invitationLinks } from './invitation-link.js'
-import { mailOutboxStore } from './outbox.js'
+import { claimMinutes, mailOutboxStore, maximumAttempts } from './outbox.js'
 import { mailServers } from './server-settings.js'
 import { aMailServer, testKey } from './test-mail-server.js'
 import { fakeSmtpServer } from './test-smtp.js'
@@ -400,6 +400,56 @@ describe('a message whose transaction ends badly after the server took it', () =
     })
     expect((await messages())[0]?.status).toBe('sent')
     expect(await runMailCycle(job(transport, minutesLater(now, 30)))).toMatchObject({ sent: 0 })
+    expect(post.sent).toHaveLength(1)
+  })
+})
+
+describe('a message whose hold fails before the server is asked', () => {
+  it('is not given up, not even on its last attempt, and goes once the database answers again', async () => {
+    const post = recording()
+    const now = soon()
+
+    await database.forTenant({ tenantId: north.id, reason: 'mail' }, (tx) =>
+      tx.insert(probeMailOutbox).values({
+        tenantId: north.id,
+        kind: 'parcel_waiting',
+        cause: 'parcel:P-0099',
+        parcelNumber: 'P-0099',
+        senderName: 'Empfang',
+        recipientAddress: 'p-0099@empfaenger.example.de',
+        subject: 'Ein Paket wartet',
+        body: 'Am Empfang wartet das Paket P-0099.',
+        attempts: maximumAttempts - 1,
+      }),
+    )
+
+    let failed = false
+    const holding: typeof outbox = {
+      ...outbox,
+      holdWaiting: (tx, message) => {
+        if (!failed) {
+          failed = true
+
+          return Promise.reject(new Error('Connection terminated unexpectedly'))
+        }
+
+        return outbox.holdWaiting(tx, message)
+      },
+    }
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+    expect(await runMailCycle(job(post.transport, now, { outbox: holding }))).toMatchObject({
+      sent: 0,
+      retried: 0,
+      failed: 0,
+    })
+    expect((await messages())[0]?.status).toBe('pending')
+    // Once the claim ran out, a later pass sends it.
+    expect(
+      await runMailCycle(
+        job(post.transport, minutesLater(now, claimMinutes + 1), { outbox: holding }),
+      ),
+    ).toMatchObject({ sent: 1 })
     expect(post.sent).toHaveLength(1)
   })
 })
