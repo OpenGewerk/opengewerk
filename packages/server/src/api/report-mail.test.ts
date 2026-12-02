@@ -497,6 +497,70 @@ describe('a report signed on site', () => {
   })
 })
 
+describe('a report signed on site whose customer gets an address meanwhile', () => {
+  // The address comes the moment the preparation found none: the mail of
+  // this pass would make the instructions itself, in its own transaction.
+  it('waits for the next pass, making no instructions', async () => {
+    const id = await signedReport(north, null)
+    const { rows } = await admin.query<{ customer_id: string }>(
+      'select customer_id from documents where id = $1',
+      [id],
+    )
+    const customerId = rows[0]?.customer_id
+    let calls = 0
+    const entering = new Proxy(database, {
+      get(target, property, receiver) {
+        if (property !== 'forTenant') {
+          return Reflect.get(target, property, receiver) as unknown
+        }
+
+        return async (...given: Parameters<typeof database.forTenant>) => {
+          const result: unknown = await target.forTenant(...given)
+
+          calls += 1
+
+          if (calls === 1) {
+            await admin.query("update customers set email = 'berg@example.org' where id = $1", [
+              customerId,
+            ])
+          }
+
+          return result
+        }
+      },
+    })
+
+    await admin.query('delete from instructions where tenant_id = $1', [north.id])
+
+    try {
+      expect(
+        await signedDocument(entering, north.id, {
+          kind: 'report_signed',
+          documentId: id as never,
+        }),
+      ).toEqual([])
+      expect(
+        (
+          await admin.query<{ n: number }>(
+            'select count(*)::int as n from instructions where tenant_id = $1',
+            [north.id],
+          )
+        ).rows,
+      ).toEqual([{ n: 0 }])
+    } finally {
+      // The other tests find them as a business does that looked once.
+      await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+        ensureShippedInstructions(tx, north.id),
+      )
+    }
+
+    // The next pass sends it.
+    expect(
+      await signedDocument(database, north.id, { kind: 'report_signed', documentId: id as never }),
+    ).toHaveLength(1)
+  })
+})
+
 describe('a delivery note signed on site (#299)', () => {
   it('goes to the customer, naming who received the goods, with its PDF', async () => {
     const note = await signedDeliveryNote(north)
