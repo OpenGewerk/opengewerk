@@ -538,6 +538,29 @@ describe('the report of the defects of a job (#311)', () => {
       .expect(404)
   })
 
+  it('prints no photo for an access that may not read files', async () => {
+    printed.length = 0
+    await http()
+      .get(`/jobs/${job}/defect-report`)
+      .set(
+        'x-test-identity',
+        JSON.stringify({
+          userId: 'gerd',
+          tenantId: north.id,
+          roles: ['office'],
+          rights: ['job.read'],
+        }),
+      )
+      .buffer(true)
+      .parse(binary)
+      .expect(200)
+
+    const html = printed.map((job) => job.html).join('')
+
+    expect(html).toContain('Typenschild fehlt.')
+    expect(html).not.toContain('data:image/')
+  })
+
   it('reads only the photos within the bound of a page, and says how many more there are (#940)', async () => {
     const defect = aDefect({ description: 'Leitung in der Garage beschädigt.' })
     // The photo past the bound names a file whose bytes are in no store: a

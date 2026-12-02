@@ -17,6 +17,7 @@ import {
   defectStatusLabel,
   defectWarranty,
   defectWarrantyText,
+  isAllowed,
   type IsoDate,
   type JobId,
   readFormValues,
@@ -222,8 +223,10 @@ export class DefectReportController {
                   rows.map((row) => row.acceptanceRecordId).filter((id) => id !== null),
                 ),
               )
+      // The photos are files: none for an access that may not read them,
+      // as with the photos of a protocol.
       const photos =
-        ids.length === 0
+        ids.length === 0 || !isAllowed(identity, 'attachment.read')
           ? []
           : await tx
               .select({
