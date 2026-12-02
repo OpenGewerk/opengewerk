@@ -289,17 +289,15 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
             ),
           )
           .for('key share')
-        // The rows handed on before the write locks too, as the deletion of a
-        // person holds them before its first logged change (`holdPerson`).
+        // The rows of the browser before the write locks too, as the deletion
+        // of a person holds them before its first logged change
+        // (`holdPerson`) and taking a device off holds its own: the rows
+        // handed on, and the row of this person, which the insert below
+        // writes again.
         await tx
           .select({ id: pushSubscriptions.id })
           .from(pushSubscriptions)
-          .where(
-            and(
-              eq(pushSubscriptions.endpoint, endpoint),
-              ne(pushSubscriptions.userId, identity.userId),
-            ),
-          )
+          .where(eq(pushSubscriptions.endpoint, endpoint))
           .orderBy(asc(pushSubscriptions.id))
           .for('no key update')
         await holdTenantWrites(tx)

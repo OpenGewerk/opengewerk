@@ -552,6 +552,53 @@ describe('a device', () => {
     })
   }
 
+  // Taking a device off holds its row before the write locks; signing the
+  // same browser up again holds it in the same order.
+  it('is signed up again by its person beside taking it off, without the two waiting for each other', async () => {
+    const { body } = subscription()
+    const id = ((await subscribe('mia', body)).body as { id: string }).id
+    const off = await admin.connect()
+    let answer: Promise<{ readonly status: number } | { readonly failed: unknown }> | null = null
+
+    try {
+      await off.query('begin')
+      await off.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'mia', true),
+                set_config('app.reason', 'Gerät abgemeldet', true)`,
+        [north.id],
+      )
+      // As the route does: the row of the device first.
+      await off.query('select 1 from push_subscriptions where id = $1 for no key update', [id])
+
+      answer = (async () => {
+        try {
+          return await subscribe('mia', body)
+        } catch (error) {
+          return { failed: error }
+        }
+      })()
+
+      await standingInLine(admin, 1)
+      await off.query('select public.file_naming_lock($1)', [north.id])
+      await off.query('delete from push_subscriptions where id = $1', [id])
+      await off.query('commit')
+
+      const signed = await answer
+
+      if ('failed' in signed) {
+        throw signed.failed
+      }
+
+      expect(signed.status).toBe(200)
+    } finally {
+      await off.query('rollback').catch(() => undefined)
+      off.release()
+      await answer
+    }
+
+    expect((await overview('mia')).devices).toHaveLength(1)
+  })
+
   // A change of roles locks the memberships of the tenant before it writes;
   // the key of a new device checks the membership of its person.
   it('is taken beside a change of roles that locks the memberships first, without the two waiting for each other', async () => {
