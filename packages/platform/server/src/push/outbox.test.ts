@@ -256,7 +256,7 @@ describe('a message waiting', () => {
   it('is looked for without waiting for a logged change of the tenant while none is due', async () => {
     await aDevice('lena')
     // Due from now on, and the claim asks as things stood a minute ago.
-    await store.write(database, north.id, aDraft(), new Date())
+    expect(await store.write(database, north.id, aDraft(), new Date())).toHaveLength(1)
     const now = new Date(Date.now() - minutes(1))
 
     let release = () => {}
@@ -297,7 +297,8 @@ describe('a message waiting', () => {
 
   it('is not given up on as too late without waiting for a logged change while none is', async () => {
     await aDevice('lena')
-    await store.write(database, north.id, aDraft(), new Date())
+    // Good for an hour: there, and not late.
+    expect(await store.write(database, north.id, aDraft(), new Date())).toHaveLength(1)
 
     let release = () => {}
     const ended = new Promise<void>((resolve) => {
