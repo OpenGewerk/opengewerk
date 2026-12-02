@@ -1,4 +1,5 @@
 import type { TenantId } from '@opengewerk/platform-domain'
+import { eq } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -238,6 +239,61 @@ describe('a message waiting', () => {
       [due, device.id],
     ])
     expect(claimed[0]?.message.attempts).toBe(1)
+  })
+
+  it('is not claimed by its name once a pass claimed it', async () => {
+    await aDevice('lena')
+    const [id] = await store.write(database, north.id, aDraft(), new Date())
+    // A pass took it a moment before the route that wrote it asks.
+    const passed = await database.forTenant({ tenantId: north.id }, (tx) =>
+      store.claimDue(tx, new Date(Date.now() + 1_000)),
+    )
+
+    expect(passed.map((entry) => entry.message.id)).toEqual([id])
+    expect(
+      await database.forTenant({ tenantId: north.id }, (tx) =>
+        store.claimDue(tx, new Date(), id ? [id] : []),
+      ),
+    ).toEqual([])
+  })
+
+  it('goes to the entry its device has as it is written, not as it was read', async () => {
+    const device = await aDevice('lena', { entry: 'front' })
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A logged change that holds the write locks of the tenant, and signs the
+    // browser up again for the office before it ends.
+    const changing = database.forTenant({ tenantId: north.id }, async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+      await tx
+        .update(pushSubscriptions)
+        .set({ entry: 'back' })
+        .where(eq(pushSubscriptions.id, device.id))
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    const writing = store.write(database, north.id, aDraft(), new Date())
+
+    try {
+      await standingInLine(admin, 1)
+    } finally {
+      release()
+      await Promise.allSettled([changing, writing])
+    }
+
+    expect(await writing).toHaveLength(1)
+    expect((await messages()).map((row) => row.url)).toEqual(['/buero'])
   })
 
   it('is claimed at once when it is named, whatever the clock says', async () => {

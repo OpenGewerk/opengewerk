@@ -221,8 +221,10 @@ export function pushStore<const Entry extends string, const Occasion extends str
         // gets nothing.
         await holdTenantWrites(tx)
 
+        // With the entry each has now: signed up again meanwhile, a device
+        // may open the application elsewhere.
         const still = await tx
-          .select({ id: pushSubscriptions.id })
+          .select({ id: pushSubscriptions.id, entry: pushSubscriptions.entry })
           .from(pushSubscriptions)
           .where(
             inArray(
@@ -230,8 +232,8 @@ export function pushStore<const Entry extends string, const Occasion extends str
               live.map((device) => device.id),
             ),
           )
-        const kept = new Set(still.map((device) => device.id))
-        const reached = live.filter((device) => kept.has(device.id))
+        const entries = new Map(still.map((device) => [device.id, device.entry]))
+        const reached = live.filter((device) => entries.has(device.id))
 
         if (reached.length === 0) {
           return []
@@ -247,7 +249,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
               subscriptionId: device.id,
               title: draft.text.title,
               body: draft.text.body,
-              url: urls[device.entry] ?? '/',
+              url: urls[entries.get(device.id) ?? device.entry] ?? '/',
               expiresAt: draft.expiresAt,
             })),
           )
@@ -298,9 +300,11 @@ export function pushStore<const Entry extends string, const Occasion extends str
           eq(pushOutbox.status, 'pending'),
           gt(pushOutbox.expiresAt, at),
           // Messages just written are due whatever the clock of the database
-          // put into `next_attempt_at`, which runs apart from this one.
+          // put into `next_attempt_at`, which runs apart from this one, as
+          // long as no pass claimed them meanwhile: the claim of one that
+          // did is not taken from it.
           only
-            ? inArray(pushOutbox.id, only as PushRow['id'][])
+            ? and(inArray(pushOutbox.id, only as PushRow['id'][]), eq(pushOutbox.attempts, 0))
             : lte(pushOutbox.nextAttemptAt, at),
         )
       // Nothing due waits for nothing; else the write locks of the tenant
