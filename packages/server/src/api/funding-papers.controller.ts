@@ -488,8 +488,9 @@ async function gather(
 /**
  * The papers of a funding programme at an installation (#307), as one PDF:
  * the list of proofs first, then what OpenGewerk lays in, in the order the
- * list says. With the right to the programmes, which the owner and the office
- * have: the papers lay in invoices.
+ * list says. With the right to the programmes and to see installations,
+ * which the owner and the office have; photos only for an access that may
+ * read files, invoices only for one that may read documents.
  */
 @Controller('installations/:installationId/funding')
 export class FundingPapersController {
