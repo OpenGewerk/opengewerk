@@ -286,7 +286,7 @@ export async function runMailCycle<Message extends OutboxMessage>(
               `Eine E-Mail an ${message.recipientAddress} ließ sich nicht zustellen und wird ` +
                 `nicht mehr versucht: ${reported.message}`,
             )
-          } else {
+          } else if (outcome === 'retry') {
             report.retried += 1
           }
         }

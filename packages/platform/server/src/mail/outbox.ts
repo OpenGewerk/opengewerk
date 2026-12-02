@@ -81,14 +81,16 @@ export interface MailOutboxStore<Message extends OutboxMessage = OutboxMessage> 
    * It waits and is tried again, unless the answer was one that will not
    * change or it has been tried often enough. Either way the row stays, with
    * what went wrong, so that a message nobody received is a message somebody
-   * can find.
+   * can find. `overtaken` when the row is no longer this attempt's: a
+   * deletion gave it up, or another pass claimed it again once its claim ran
+   * out. Nothing is written then, and the pass counts and says nothing.
    */
   markFailed(
     tx: TenantTransaction,
     row: Pick<Message, 'id' | 'attempts'>,
     failure: MailDeliveryError,
     now: Date,
-  ): Promise<'retry' | 'failed'>
+  ): Promise<'retry' | 'failed' | 'overtaken'>
   /**
    * Gives up on every message of this tenant that is still waiting, with the
    * reason. For a tenant that removed its mail server: what was waiting would
@@ -112,6 +114,18 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
 
   return {
     async claimDue(tx, now, limit = 20) {
+      // Nothing due waits for nothing: the locks below wait for every logged
+      // change of the tenant, a long one too.
+      const [anyDue] = await tx
+        .select({ id: outbox.id })
+        .from(outbox)
+        .where(and(eq(outbox.status, 'pending'), lte(outbox.nextAttemptAt, now)))
+        .limit(1)
+
+      if (anyDue === undefined) {
+        return []
+      }
+
       await holdTenantWrites(tx)
 
       const due = await tx
@@ -174,7 +188,7 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
       const reason = [failure.code, failure.message].filter(Boolean).join(': ').slice(0, 1000)
 
       await holdTenantWrites(tx)
-      await tx
+      const written = await tx
         .update(outbox)
         .set({
           status: givenUp ? 'failed' : 'pending',
@@ -192,6 +206,11 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
             eq(outbox.attempts, row.attempts),
           ),
         )
+        .returning({ id: outbox.id })
+
+      if (written.length === 0) {
+        return 'overtaken'
+      }
 
       return givenUp ? 'failed' : 'retry'
     },

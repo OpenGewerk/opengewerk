@@ -10,7 +10,7 @@ import {
 } from '@opengewerk/platform-server'
 import { eq } from 'drizzle-orm'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { aMailServer, fakeSmtpServer, testKey } from '@opengewerk/platform-server/testing'
 
 import { mailOutbox, tasks } from '../database/schema/index.js'
@@ -767,25 +767,44 @@ describe('a message out while its mail server is removed', () => {
 })
 
 describe('a message the server refuses while a deletion waits for it', () => {
-  it('stays given up by the deletion, not waiting again (GHSA-rwx6-q8x4-7q47)', async () => {
-    const id = await aWaitingMail()
-    let deletion: Promise<unknown> = Promise.resolve()
-    const transport: MailTransport = {
-      send: async () => {
-        deletion = admin.query(emptying, [id])
-        await sessionWaitsForALock(admin, 'update mail_outbox%')
+  // Once to be tried again, once for good: either way the deletion's mark
+  // stays, and the pass neither counts the message nor names its address.
+  it.each([
+    ['for now', new MailDeliveryError('Der Server antwortet nicht.', 'ECONNECTION', null)],
+    ['for good', new MailDeliveryError('Postfach unbekannt', 'EENVELOPE', 550)],
+  ])(
+    '%s stays given up by the deletion, not waiting again (GHSA-rwx6-q8x4-7q47)',
+    async (_, refusal) => {
+      const id = await aWaitingMail()
+      let deletion: Promise<unknown> = Promise.resolve()
+      const transport: MailTransport = {
+        send: async () => {
+          deletion = admin.query(emptying, [id])
+          await sessionWaitsForALock(admin, 'update mail_outbox%')
 
-        throw new MailDeliveryError('Der Server antwortet nicht.', 'ECONNECTION', null)
-      },
-      verify: () => Promise.resolve(),
-      close: () => undefined,
-    }
+          throw refusal
+        },
+        verify: () => Promise.resolve(),
+        close: () => undefined,
+      }
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 
-    await runMailCycle(job(transport, morning))
-    await deletion
+      try {
+        expect(await runMailCycle(job(transport, morning))).toMatchObject({
+          sent: 0,
+          retried: 0,
+          failed: 0,
+        })
+        await deletion
 
-    expect(
-      (await admin.query('select status, last_error from mail_outbox where id = $1', [id])).rows,
-    ).toEqual([{ status: 'failed', last_error: 'Kunde gelöscht' }])
-  })
+        expect(warned.mock.calls.flat().join(' ')).not.toContain('nicht mehr versucht')
+      } finally {
+        warned.mockRestore()
+      }
+
+      expect(
+        (await admin.query('select status, last_error from mail_outbox where id = $1', [id])).rows,
+      ).toEqual([{ status: 'failed', last_error: 'Kunde gelöscht' }])
+    },
+  )
 })

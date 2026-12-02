@@ -78,11 +78,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   noch etwas offen ist.
 - Das Abholen fälliger Mails und der Vermerk, wie ihr Versand ausging, verklemmen sich nicht mehr mit dem Löschen eines
   Kunden oder Objekts (#1172). Das Abholen nimmt jetzt zuerst die Schreibsperren des Betriebs, wie jede protokollierte Änderung, und erst
-  dann ihre Zeilen; ebenso der Vermerk, dass eine Mail hinaus ist oder gescheitert. Warum: Holte der Mail-Lauf gerade eine Mail ab, die das Löschen leeren wollte, brach PostgreSQL eine
+  dann ihre Zeilen; ebenso der Vermerk, dass eine Mail hinaus ist oder gescheitert. Ist keine Mail fällig, nimmt das Abholen keine Sperre und wartet auf keine andere Änderung. Warum: Holte der Mail-Lauf gerade eine Mail ab, die das Löschen leeren wollte, brach PostgreSQL eine
   der beiden Seiten mit einer Verklemmung ab.
 - Ein Fehler beim Versand gilt nur noch für den Versuch, zu dem er gehört. Ein Lauf darf eine Mail wieder abholen,
   wenn die zehn Minuten vorbei sind, für die ein anderer sie beansprucht hat; meldete der erste seinen Fehler erst
-  danach, gab er die Mail auf oder verschob sie, obwohl der neue Versuch sie gerade verschicken wollte. Warum: Eine
+  danach, gab er die Mail auf oder verschob sie, obwohl der neue Versuch sie gerade verschicken wollte. Ein solcher Fehler zählt im Lauf nicht mehr mit und landet nicht im Log, auch nicht mit der Adresse eines Kunden, die ein Löschen inzwischen geleert hat. Warum: Eine
   Mail ging dann nicht hinaus, weil ein überholter Versuch gescheitert war.
 
 ### Sicherheit

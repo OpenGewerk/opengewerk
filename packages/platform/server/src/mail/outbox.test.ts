@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type ProbeFoundation, probeFoundation } from '../authentication/probe-application.js'
 import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import { probeMailOutbox } from '../database/probe-schema.js'
 import {
   claimMinutes,
@@ -182,6 +183,48 @@ describe('a message in the outbox', () => {
     expect(await second).toEqual([])
   })
 
+  it('is looked for without waiting for a logged change of the tenant while none is due', async () => {
+    const now = new Date()
+    // Due only in a minute, and nothing else waits.
+    await aMessage({ nextAttemptAt: new Date(now.getTime() + 60_000) })
+
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A long logged change, a catalog taken over perhaps: it holds the write
+    // locks of the tenant until it ends.
+    const changing = database.forTenant(actor(), async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    const claim = database.forTenant(actor(), (tx) => outbox.claimDue(tx, now))
+    let waited: readonly string[] | 'waiting'
+
+    try {
+      waited = await Promise.race([
+        claim.then((rows) => rows.map((row) => row.id)),
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+      ])
+    } finally {
+      // Both transactions end, whatever the claim did.
+      release()
+      await Promise.allSettled([changing, claim])
+    }
+
+    expect(waited).toEqual([])
+  })
+
   it('is passed by without waiting while it is being sent', async () => {
     const now = new Date()
     const message = await aMessage({ nextAttemptAt: new Date(now.getTime() - 1) })
@@ -319,10 +362,11 @@ describe('a message that did not go out', () => {
     const refused = new MailDeliveryError('Postfach unbekannt', 'EENVELOPE', 550)
     const before = await stateOf(message.id)
 
-    await database.forTenant(actor(), (tx) =>
-      outbox.markFailed(tx, { id: message.id, attempts: 4 }, refused, new Date()),
-    )
-
+    expect(
+      await database.forTenant(actor(), (tx) =>
+        outbox.markFailed(tx, { id: message.id, attempts: 4 }, refused, new Date()),
+      ),
+    ).toBe('overtaken')
     expect(await stateOf(message.id)).toEqual(before)
   })
 
