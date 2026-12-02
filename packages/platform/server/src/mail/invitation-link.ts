@@ -1,5 +1,5 @@
 import { invitationPath } from '@opengewerk/platform-domain'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, type SQL } from 'drizzle-orm'
 
 import { stillOpen } from '../authentication/administration.js'
 import { mintToken } from '../authentication/invitation.js'
@@ -15,9 +15,14 @@ import { MailDeliveryError } from './transport.js'
  */
 export const invitationLinkPlaceholder = '{{link}}'
 
-/** Where the link of an invitation comes from, made as its message goes out. */
+/**
+ * Where the link of an invitation comes from, made as its message goes out.
+ * `waiting`, when given, has to hold for the link to be made: the job hands
+ * in that the message still waits as this attempt claimed it.
+ */
 export type InvitationLinkSource = (
   message: Pick<OutboxMessage, 'tenantId' | 'invitationId'>,
+  waiting?: SQL,
 ) => Promise<string>
 
 /**
@@ -28,13 +33,15 @@ export type InvitationLinkSource = (
  * message go out and the job fail before it could say so, the next attempt
  * makes another token, and only the newest link works. The person then has
  * two mails and one working link, which is the price of never having a
- * working link in the database.
+ * working link in the database. An attempt overtaken by a later one, after
+ * its claim ran out, makes none: the token is replaced only while `waiting`
+ * holds, and the attempt that sends the message made its own.
  *
  * An invitation that is no longer open, called back, used or run out, gives
  * no link, and the message is given up on with the reason.
  */
 export function invitationLinks(database: Database, origin: string): InvitationLinkSource {
-  return async (message) => {
+  return async (message, waiting) => {
     if (message.invitationId === null) {
       throw new MailDeliveryError('Der Nachricht fehlt die Einladung.', 'EINVITATION', null)
     }
@@ -46,7 +53,7 @@ export function invitationLinks(database: Database, origin: string): InvitationL
       tx
         .update(invitations)
         .set({ tokenHash: hash, updatedAt: new Date() })
-        .where(and(eq(invitations.id, invitationId), stillOpen()))
+        .where(and(eq(invitations.id, invitationId), stillOpen(), waiting))
         .returning({ id: invitations.id }),
     )
 

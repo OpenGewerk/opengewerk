@@ -144,7 +144,12 @@ async function textOf<Message extends OutboxMessage>(
     )
   }
 
-  return message.body.replace(invitationLinkPlaceholder, await job.invitationLinks(message))
+  // Made only while the message waits as this attempt claimed it: one that
+  // was overtaken would replace the link of the message that went out.
+  return message.body.replace(
+    invitationLinkPlaceholder,
+    await job.invitationLinks(message, job.outbox.stillWaiting(message)),
+  )
 }
 
 function asFailure(error: unknown): MailDeliveryError {

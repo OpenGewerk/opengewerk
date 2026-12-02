@@ -456,6 +456,57 @@ describe('a message about an invitation', () => {
     expect((await messages())[0]?.body).toContain(invitationLinkPlaceholder)
   })
 
+  it('asks for its link only while the message waits as this attempt claimed it', async () => {
+    await aMessageAbout(await anInvitation())
+    const post = recording()
+    const made = invitationLinks(database, origin)
+    const conditions: unknown[] = []
+
+    await runMailCycle(
+      job(post.transport, soon(), {
+        invitationLinks: (message, waiting) => {
+          conditions.push(waiting)
+
+          return made(message, waiting)
+        },
+      }),
+    )
+
+    expect(post.calls()).toBe(1)
+    expect(conditions).toHaveLength(1)
+    expect(conditions[0]).toBeDefined()
+  })
+
+  it('keeps the link of the attempt that went out from one overtaken that comes late', async () => {
+    const invitationId = await anInvitation()
+    await aMessageAbout(invitationId)
+    const [message] = await database.forTenant({ tenantId: north.id, reason: 'mail' }, (tx) =>
+      outbox.claimDue(tx, soon()),
+    )
+
+    if (!message) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    const links = invitationLinks(database, origin)
+    const tokenHash = async () =>
+      (
+        await admin.query<{ token_hash: string }>(
+          'select token_hash from invitations where id = $1',
+          [invitationId],
+        )
+      ).rows[0]?.token_hash
+    // The attempt that goes out makes its link.
+    const link = await links(message, outbox.stillWaiting(message))
+    const token = /\/einladung\/([A-Za-z0-9_-]{43})$/.exec(link)?.[1] ?? ''
+
+    // One claimed before it, overtaken once its claim ran out, makes none.
+    await expect(
+      links(message, outbox.stillWaiting({ id: message.id, attempts: message.attempts - 1 })),
+    ).rejects.toThrow(MailDeliveryError)
+    expect(await tokenHash()).toBe(hashToken(token))
+  })
+
   it('is given up on when the invitation is no longer open', async () => {
     await aMessageAbout(await anInvitation({ revoked: true }))
     const post = recording()
