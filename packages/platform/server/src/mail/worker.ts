@@ -247,15 +247,28 @@ export async function runMailCycle<Message extends OutboxMessage>(
               // deletion that empties it meanwhile waits until it is out,
               // unless the connection to the database ends meanwhile, and one
               // that came before leaves nothing to send.
-              const went = await job.database.forTenant(actor, async (tx) => {
-                if (!(await job.outbox.holdWaiting(tx, message))) {
-                  return false
-                }
+              let delivered = false
+              const went = await job.database
+                .forTenant(actor, async (tx) => {
+                  if (!(await job.outbox.holdWaiting(tx, message))) {
+                    return false
+                  }
 
-                await transport.send(mail)
+                  await transport.send(mail)
+                  delivered = true
 
-                return true
-              })
+                  return true
+                })
+                // The server took it: an end of the transaction that fails
+                // after that, with the connection to the database lost, does
+                // not make it a failure to be tried again.
+                .catch((error: unknown) => {
+                  if (delivered) {
+                    return true
+                  }
+
+                  throw error
+                })
 
               if (went) {
                 await job.database.forTenant(actor, (tx) =>

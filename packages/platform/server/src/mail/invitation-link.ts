@@ -82,7 +82,7 @@ export function invitationLinks(database: Database, origin: string): InvitationL
 
     if (updated === null) {
       throw new MailDeliveryError(
-        'Ein späterer Versuch hat die Nachricht übernommen.',
+        'Die Nachricht wartet nicht mehr auf diesen Versuch.',
         'EOVERTAKEN',
         null,
       )

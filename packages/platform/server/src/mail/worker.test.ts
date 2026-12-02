@@ -358,6 +358,51 @@ describe('a mail server that does not answer', () => {
   })
 })
 
+describe('a message whose transaction ends badly after the server took it', () => {
+  it('stays sent and goes out once, with the connection to the database lost at the end', async () => {
+    waiting.set(north.id, ['P-0042'])
+    const post = recording()
+    let took = false
+    let lost = false
+    const transport: MailTransport = {
+      ...post.transport,
+      send: async (mail) => {
+        await post.transport.send(mail)
+        took = true
+      },
+    }
+    // The end of the transaction that held the message fails once the server
+    // took it, as when the connection to the database is lost.
+    const ending = new Proxy(database, {
+      get(target, property, receiver) {
+        if (property !== 'forTenant') {
+          return Reflect.get(target, property, receiver) as unknown
+        }
+
+        return async (...given: Parameters<typeof database.forTenant>) => {
+          const result: unknown = await target.forTenant(...given)
+
+          if (took && !lost) {
+            lost = true
+            throw new Error('Connection terminated unexpectedly')
+          }
+
+          return result
+        }
+      },
+    })
+    const now = soon()
+
+    expect(await runMailCycle(job(transport, now, { database: ending }))).toMatchObject({
+      sent: 1,
+      retried: 0,
+    })
+    expect((await messages())[0]?.status).toBe('sent')
+    expect(await runMailCycle(job(transport, minutesLater(now, 30)))).toMatchObject({ sent: 0 })
+    expect(post.sent).toHaveLength(1)
+  })
+})
+
 describe('a message the server refuses for good', () => {
   it('is not tried again, and stays with the reason', async () => {
     waiting.set(north.id, ['P-0042'])
@@ -633,9 +678,11 @@ describe('a message about an invitation', () => {
       ).catch((error: unknown) => ({ failed: error }))
       await standingInLine(admin, 1)
 
-      await deletion.query("update mail_outbox set recipient_address = '' where id = $1", [
-        message.id,
-      ])
+      // As an erasure leaves it: emptied and given up.
+      await deletion.query(
+        "update mail_outbox set recipient_address = '', status = 'failed', last_error = 'Kunde gelöscht' where id = $1",
+        [message.id],
+      )
       await deletion.query('commit')
     } finally {
       await deletion.query('rollback').catch(() => undefined)
@@ -643,11 +690,8 @@ describe('a message about an invitation', () => {
       await making
     }
 
-    const made = await making
-
-    if (typeof made !== 'string') {
-      throw made?.failed
-    }
+    // Given up meanwhile: no link, and no deadlock either.
+    expect(await making).toMatchObject({ failed: { code: 'EOVERTAKEN' } })
   })
 
   it('is given up on when the invitation is no longer open', async () => {
