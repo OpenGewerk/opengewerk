@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { request as httpRequest, type Server } from 'node:http'
+import { type ClientRequest, request as httpRequest, type Server } from 'node:http'
 import { type AddressInfo, connect as openSocket } from 'node:net'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { tmpdir } from 'node:os'
@@ -95,17 +95,48 @@ function put(
 /**
  * Waits until the controller reads the file a test holds open (opengewerk#1179).
  * Sent at once after it, a second file could otherwise take the place of the
- * business first, and the held file would be the one refused.
+ * business first, and the held file would be the one refused. Should the held
+ * file be answered before it is read, its status says why.
  */
-async function whileReading(controller: ArticleImportsController) {
+async function whileReading(controller: ArticleImportsController, answered: Promise<number>) {
   const reading = controller as unknown as { held: number }
+  let status: number | null = null
 
-  await vi.waitFor(
-    () => {
-      expect(reading.held).toBeGreaterThan(0)
+  void answered.then(
+    (code) => {
+      status = code
     },
-    { timeout: 10_000, interval: 10 },
+    () => undefined,
   )
+
+  for (const until = Date.now() + 10_000; reading.held === 0;) {
+    if (status !== null) {
+      throw new Error(`The held file was answered with ${String(status)} before it was read.`)
+    }
+
+    if (Date.now() > until) {
+      throw new Error('The held file was not read within ten seconds.')
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+/** The status the server answers a request with that a test sends by hand. */
+function answerOf(sent: ClientRequest): Promise<number> {
+  const answered = new Promise<number>((resolve, reject) => {
+    sent.on('response', (response) => {
+      response.resume()
+      resolve(response.statusCode ?? 0)
+    })
+    sent.on('error', reject)
+  })
+
+  // A test that fails before it waits for the answer ends the request in its
+  // clean-up; the failure it tells is its own, not this one.
+  void answered.catch(() => undefined)
+
+  return answered
 }
 
 async function upload(bytes: Uint8Array, who = office): Promise<string> {
@@ -429,18 +460,12 @@ describe('a file of a delivery', () => {
           'x-test-identity': office,
         },
       })
-      const answered = new Promise<number>((resolve, reject) => {
-        first.on('response', (response) => {
-          response.resume()
-          resolve(response.statusCode ?? 0)
-        })
-        first.on('error', reject)
-      })
+      const answered = answerOf(first)
 
       first.write(Buffer.from(bytes.subarray(0, 1000)))
 
       // Once the first is being read, a second is refused.
-      await whileReading(app.get(ArticleImportsController))
+      await whileReading(app.get(ArticleImportsController), answered)
       await put(new TextEncoder().encode('V neben dem ersten')).expect(429)
 
       // Another business is not locked out by it; with the instance holding
@@ -582,12 +607,13 @@ describe('a file of a delivery', () => {
       },
     })
 
-    few.on('error', () => undefined)
+    const fewAnswered = answerOf(few)
+
     few.write(Buffer.alloc(1, 0x42))
 
     try {
       // Once it is read, its own business is refused a second file.
-      await whileReading(controller)
+      await whileReading(controller, fewAnswered)
       await put(new TextEncoder().encode('V neben wenigen Bytes')).expect(429)
 
       await put(
