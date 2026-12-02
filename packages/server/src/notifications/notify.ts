@@ -829,7 +829,8 @@ export async function signedDocument(
 
       // A customer restricted on a request for deletion gets no mail (#845),
       // and a deleted one none written by itself (#1065), whether deleted or
-      // erased under the deletion concept, which leaves deleted_at unset.
+      // erased under the deletion concept; an erasure writes its line before
+      // it empties the customer, and the line is what is asked here.
       if (
         !signature ||
         !customer?.email ||

@@ -804,8 +804,8 @@ describe('a confirmation while its customer is deleted (GHSA-rwx6-q8x4-7q47)', (
     expect(await customersOfMails('appointment_id', appointment.id)).toEqual([])
   })
 
-  // An erasure under the deletion concept leaves deleted_at unset; the line
-  // of the erasure is what the mail has to see.
+  // The line of the erasure alone, without the emptying that sets deleted_at
+  // after it: the line is what the mail has to see.
   it('of a service call is not written when an erasure ran while it was', async () => {
     const customerId = await aCustomer()
     const job = await aJob(customerId, 'service')

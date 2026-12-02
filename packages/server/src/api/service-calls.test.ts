@@ -1221,7 +1221,8 @@ describe('the instructions while the customer is deleted (GHSA-rwx6-q8x4-7q47)',
       admin,
       north.id,
       {
-        // An erasure under the deletion concept leaves deleted_at unset.
+        // The line of the erasure alone, without the emptying that sets
+        // deleted_at after it.
         text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
          values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
         values: [north.id, customer],

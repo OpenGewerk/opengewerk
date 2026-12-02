@@ -559,8 +559,8 @@ describe('a report signed on site while its customer is deleted (GHSA-rwx6-q8x4-
       'select customer_id from documents where id = $1',
       [report],
     )
-    // The line of the erasure alone: it leaves deleted_at unset, and the
-    // address still stands while the mail is written.
+    // The line of the erasure alone, without the emptying that sets
+    // deleted_at after it: the address still stands while the mail is written.
     const erasure = {
       text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
        values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
