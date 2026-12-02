@@ -780,7 +780,7 @@ async function shippedInstructionsFor(
     const [document] = await tx
       .select({ number: documents.number })
       .from(documents)
-      .where(eq(documents.id, documentId))
+      .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
 
     if (document && document.number === null) {
       await ensureShippedInstructions(tx, tenantId)

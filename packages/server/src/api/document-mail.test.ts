@@ -39,6 +39,7 @@ import {
 } from '../mail/attachments.js'
 import type { OutboxRow } from '../mail/outbox.js'
 import { runMailCycle } from '../mail/worker.js'
+import { documentToCustomer } from '../notifications/notify.js'
 import { erasedCustomerRefusal, restrictedCustomerRefusal } from '../privacy/customer-erasure.js'
 import { ApiModule } from './api.module.js'
 import { DocumentFiles } from './document-files.js'
@@ -369,6 +370,49 @@ describe('an issued invoice', () => {
 
     expect(message?.status).toBe('failed')
     expect(message?.lastError).toContain(restrictedCustomerMail)
+  })
+
+  it('makes no shipped instructions for a document deleted meanwhile', async () => {
+    const created = await http()
+      .post('/documents')
+      .set('x-test-identity', office())
+      .send({
+        customerId: await customer(business),
+        kind: 'final_invoice',
+        documentDate: '2026-09-18',
+      })
+      .expect(201)
+    const id = (created.body as { id: string }).id
+    // A draft, deleted after the wish to send it: nothing goes out, and
+    // nothing is made for it either.
+    await admin.query('update documents set deleted_at = now() where id = $1', [id])
+    await admin.query('delete from instructions where tenant_id = $1', [north.id])
+
+    try {
+      expect(
+        await documentToCustomer(database, north.id, {
+          kind: 'document',
+          documentId: id as never,
+          request: 'deleted-meanwhile',
+          to: { address: 'kunde@example.de', name: null },
+          attachment: 'pdf',
+          requestedBy: null,
+        }),
+      ).toEqual([])
+      expect(
+        (
+          await admin.query<{ n: number }>(
+            'select count(*)::int as n from instructions where tenant_id = $1',
+            [north.id],
+          )
+        ).rows,
+      ).toEqual([{ n: 0 }])
+    } finally {
+      // The other tests find them as a business does that looked once.
+      await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+        ensureShippedInstructions(tx, north.id),
+      )
+    }
   })
 
   it('goes without the shipped instructions being made, read from what it froze', async () => {
