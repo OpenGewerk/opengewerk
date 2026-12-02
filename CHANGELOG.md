@@ -80,13 +80,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
-- Die Förderunterlagen einer Anlage legen nur noch bei, was der Zugang selbst lesen darf (GHSA-xcrg-3hmf-jfwm). Sie
-  verlangen neben „Förderprogramme ansehen“ jetzt auch „Anlagen ansehen“, weil sie Angaben und Protokolle der Anlage
-  drucken. Fotos liegen nur mit „Dateien ansehen“ bei, Rechnungen nur mit „Belege ansehen“; fehlt ein Recht, sagt das
-  Deckblatt an dieser Stelle, welches. Ebenso druckt der Mängelbericht die Fotos der Mängel nur für einen Zugang, der
-  Dateien ansehen darf, und Anlage, Abnahme und Gewährleistung nur für einen, der Anlagen ansehen darf. Die mitgelieferten Rollen betrifft das nicht: Wer bei ihnen Förderprogramme ansehen oder einen
-  Mängelbericht holen darf, darf auch das andere. Warum: Mit einer eigenen Rolle, die nur Förderprogramme ansehen durfte,
-  ließen sich über die Unterlagen Anlage, Fotos und Rechnungen lesen, die dieser Zugang sonst nirgends sah, und mit einer, die nur Aufträge ansehen durfte, die Fotos der Mängel und Angaben der Anlage.
+- Förderunterlagen, Unterlagen für den Netzbetreiber, Aufforderung zur Abnahme und Mängelbericht drucken nur noch, was
+  der Zugang selbst lesen darf (GHSA-xcrg-3hmf-jfwm). Die Förderunterlagen verlangen neben „Förderprogramme ansehen“
+  jetzt „Anlagen ansehen“, „Kunden ansehen“ und „Objekte ansehen“, weil sie Anlage, Protokolle, Betreiber und Objekt
+  drucken. Fotos liegen nur mit „Dateien ansehen“ bei, Rechnungen nur mit „Belege ansehen“; fehlt eins der beiden
+  Rechte, sagt das Deckblatt an dieser Stelle, welches. Anmeldung, Fertigmeldung und die Ausfüllhilfe für das
+  Marktstammdatenregister verlangen zusätzlich „Kunden ansehen“ und „Objekte ansehen“, die Aufforderung zur Abnahme
+  „Kunden ansehen“, und das Objekt nennt sie nur mit „Objekte ansehen“. Der Mängelbericht druckt Kunde und Objekt nur mit
+  den Rechten dazu, die Fotos der Mängel nur mit „Dateien ansehen“ und Anlage, Abnahme und Gewährleistung nur mit
+  „Anlagen ansehen“. Die mitgelieferten Rollen betrifft das nicht, sie haben diese Rechte immer zusammen. Warum: Mit einer
+  eigenen Rolle ließen sich über diese Papiere Kunden, Objekte, Anlagen, Fotos und Rechnungen lesen, die dieser Zugang
+  sonst nirgends sah.
 - Die Aufgabe zu einer Löschanfrage hängt an keinem Kunden mehr und kommt nicht mehr auf die Geräte derer, die für den
   Kunden arbeiten (GHSA-pp52-55hm-2pv7). Ihre Frist hängt wie die einer Auskunftsanfrage an niemandem, und Aufgaben,
   die schon angelegt sind, verlieren ihren Kunden mit dem Update (Migration 0169); ein Gerät, das eine hielt, lässt sie
