@@ -37,8 +37,10 @@ export type InvitationLinkSource = (
  * working link in the database. An attempt overtaken by a later one, after
  * its claim ran out, makes none: the token is replaced only while `hold`
  * finds the message as the attempt claimed it, and the attempt that sends
- * the message made its own. The write locks of the tenant come first. A
- * claim takes them as well, so that none comes between the question and the
+ * the message made its own. The invitation first, as every other writer of
+ * it locks it before its first logged change: calling it back, inviting the
+ * address again, taking it up. Then the write locks of the tenant, which a
+ * claim takes as well, so that none comes between the question and the
  * write, which would leave the token to the attempt it overtook; and they
  * come before every lock on the outbox, since the token is a logged change.
  *
@@ -58,6 +60,11 @@ export function invitationLinks(database: Database, origin: string): InvitationL
       { tenantId: message.tenantId, reason: 'mail' },
       async (tx) => {
         if (hold) {
+          await tx
+            .select({ id: invitations.id })
+            .from(invitations)
+            .where(eq(invitations.id, invitationId))
+            .for('no key update')
           await holdTenantWrites(tx)
 
           if (!(await hold(tx))) {

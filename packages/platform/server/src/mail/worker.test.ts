@@ -510,10 +510,10 @@ describe('a message about an invitation', () => {
     expect(await tokenHash()).toBe(hashToken(token))
   })
 
-  // A claim takes the write locks of the tenant as well: none comes between
-  // the question and the write, which would leave the token to the attempt
-  // it overtook.
-  it('makes the link while it holds the message, so that a later claim waits for it', async () => {
+  // The question comes after the wait for the invitation: a claim made
+  // meanwhile leaves this attempt no link to make, which would take the token
+  // from the attempt that overtook it.
+  it('makes no link once a later claim took the message while it waited for the invitation', async () => {
     const invitationId = await anInvitation()
     await aMessageAbout(invitationId)
     const actor = { tenantId: north.id, reason: 'mail' }
@@ -527,7 +527,6 @@ describe('a message about an invitation', () => {
     // Somebody holds the invitation a moment, the office changing it perhaps.
     const office = await admin.connect()
     let making: Promise<string | { readonly failed: unknown }> | null = null
-    let claiming: Promise<readonly { readonly id: string }[]> | null = null
 
     try {
       await office.query('begin')
@@ -538,33 +537,70 @@ describe('a message about an invitation', () => {
       }))
       await standingInLine(admin, 1)
 
-      // The claim of the attempt runs out meanwhile, and the next pass looks.
-      claiming = database.forTenant(actor, (tx) =>
+      // The claim of the attempt runs out meanwhile, and the next pass takes it.
+      const claimed = await database.forTenant(actor, (tx) =>
         outbox.claimDue(tx, new Date(Date.now() + 60 * 60_000)),
       )
-      await standingInLine(admin, 2)
+
+      expect(claimed.map((row) => row.id)).toEqual([message.id])
       await office.query('commit')
     } finally {
       await office.query('rollback').catch(() => undefined)
       office.release()
-      await Promise.allSettled([making, claiming])
+      await making
     }
 
-    const link = await making
+    expect(await making).toMatchObject({ failed: { code: 'EOVERTAKEN' } })
 
-    if (typeof link !== 'string') {
-      throw link?.failed
-    }
-
-    const token = /\/einladung\/([A-Za-z0-9_-]{43})$/.exec(link)?.[1] ?? ''
-
-    expect((await claiming)?.map((row) => row.id)).toEqual([message.id])
     const { rows } = await admin.query<{ token_hash: string }>(
       'select token_hash from invitations where id = $1',
       [invitationId],
     )
 
-    expect(rows[0]?.token_hash).toBe(hashToken(token))
+    expect(rows[0]?.token_hash).toBe(`unused-token-${invitationId}`)
+  })
+
+  // Calling an invitation back, inviting the address again and taking it up
+  // change the invitation as their first logged change: the row first, the
+  // write locks after, in the trigger.
+  it('makes no link beside calling the invitation back, without the two waiting for each other', async () => {
+    const invitationId = await anInvitation()
+    await aMessageAbout(invitationId)
+    const [message] = await database.forTenant({ tenantId: north.id, reason: 'mail' }, (tx) =>
+      outbox.claimDue(tx, soon()),
+    )
+
+    if (!message) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    const back = await admin.connect()
+    let making: Promise<string | { readonly failed: unknown }> | null = null
+
+    try {
+      await back.query('begin')
+      await back.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                set_config('app.reason', 'Einladung zurückgezogen', true)`,
+        [north.id],
+      )
+      // As the update of the route does: the row first.
+      await back.query('select 1 from invitations where id = $1 for no key update', [invitationId])
+
+      making = invitationLinks(database, origin)(message, (tx) =>
+        outbox.holdWaiting(tx, message),
+      ).catch((error: unknown) => ({ failed: error }))
+      await standingInLine(admin, 1)
+
+      await back.query('update invitations set revoked_at = now() where id = $1', [invitationId])
+      await back.query('commit')
+    } finally {
+      await back.query('rollback').catch(() => undefined)
+      back.release()
+      await making
+    }
+
+    expect(await making).toMatchObject({ failed: { code: 'EINVITATION' } })
   })
 
   // A deletion takes the write locks of the tenant before it empties the
