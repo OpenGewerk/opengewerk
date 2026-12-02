@@ -173,11 +173,17 @@ export function pushStore<const Entry extends string, const Occasion extends str
     // logged change (`holdPerson`). Then the write locks of the tenant: the
     // messages of the device go with it, through the key, before the deletion
     // is logged, and a pass over them holds the locks first (opengewerk#1176).
-    await tx
+    const [held] = await tx
       .select({ id: pushSubscriptions.id })
       .from(pushSubscriptions)
       .where(eq(pushSubscriptions.id, subscriptionId))
       .for('no key update')
+
+    // Taken off already, by another pass perhaps: nothing to wait for.
+    if (held === undefined) {
+      return
+    }
+
     await holdTenantWrites(tx)
     await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.id, subscriptionId))
   }

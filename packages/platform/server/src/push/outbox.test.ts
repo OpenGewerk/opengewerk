@@ -253,6 +253,46 @@ describe('a message waiting', () => {
     expect(claimed.map((entry) => entry.message.id)).toEqual([first])
   })
 
+  it('taken off a second time waits for no logged change of the tenant', async () => {
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A long logged change: it holds the write locks of the tenant until it ends.
+    const changing = database.forTenant({ tenantId: north.id }, async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    // A device another pass took off before.
+    const forgetting = database.forTenant({ tenantId: north.id }, (tx) =>
+      store.forget(tx, newId() as PushRow['subscriptionId']),
+    )
+    let waited: 'done' | 'waiting'
+
+    try {
+      waited = await Promise.race([
+        forgetting.then(() => 'done' as const),
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+      ])
+    } finally {
+      // Both transactions end, whatever the other did.
+      release()
+      await Promise.allSettled([changing, forgetting])
+    }
+
+    expect(waited).toBe('done')
+  })
+
   it('is looked for without waiting for a logged change of the tenant while none is due', async () => {
     await aDevice('lena')
     // Due from now on, and the claim asks as things stood a minute ago.
