@@ -608,9 +608,10 @@ describe('a message and the deletion of what it names', () => {
       )
       await deleting.query('select public.file_naming_lock($1)', [north])
 
-      const claiming = database.forTenant({ tenantId: north, reason: 'mail' }, (tx) =>
-        outbox.claimDue(tx, morning),
-      )
+      // A claim that fails says so here, not after the test.
+      const claiming = database
+        .forTenant({ tenantId: north, reason: 'mail' }, (tx) => outbox.claimDue(tx, morning))
+        .catch((error: unknown) => ({ failed: error }))
 
       await sessionWaitsForALock(admin)
       await deleting.query(emptying, [id])
@@ -618,7 +619,7 @@ describe('a message and the deletion of what it names', () => {
 
       expect(await claiming).toEqual([])
     } finally {
-      await deleting.query('rollback')
+      await deleting.query('rollback').catch(() => undefined)
       deleting.release()
     }
   })
@@ -805,6 +806,7 @@ describe('a message the server refuses while a deletion waits for it', () => {
         await waited
 
         expect(warned.mock.calls.flat().join(' ')).not.toContain('nicht mehr versucht')
+        expect(warned.mock.calls.flat().join(' ')).not.toContain('britta@example.de')
       } finally {
         warned.mockRestore()
       }
