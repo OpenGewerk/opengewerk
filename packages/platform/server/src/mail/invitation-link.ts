@@ -1,5 +1,5 @@
 import { invitationPath } from '@opengewerk/platform-domain'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 import { stillOpen } from '../authentication/administration.js'
 import { mintToken } from '../authentication/invitation.js'
@@ -72,11 +72,15 @@ export function invitationLinks(database: Database, origin: string): InvitationL
           }
         }
 
-        return tx
-          .update(invitations)
-          .set({ tokenHash: hash, updatedAt: new Date() })
-          .where(and(eq(invitations.id, invitationId), stillOpen()))
-          .returning({ id: invitations.id })
+        return (
+          tx
+            .update(invitations)
+            .set({ tokenHash: hash, updatedAt: new Date() })
+            // Open as of now, after the waits for the locks, not as of the
+            // start of the transaction.
+            .where(and(eq(invitations.id, invitationId), stillOpen(sql`clock_timestamp()`)))
+            .returning({ id: invitations.id })
+        )
       },
     )
 

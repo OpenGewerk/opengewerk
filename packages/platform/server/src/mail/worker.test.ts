@@ -655,6 +655,47 @@ describe('a message about an invitation', () => {
     expect(rows[0]?.token_hash).toBe(`unused-token-${invitationId}`)
   })
 
+  // Open as of the moment it is written, after the waits, not as of the
+  // start of its transaction.
+  it('makes no link for an invitation that runs out while it waits for it', async () => {
+    const invitationId = await anInvitation()
+    await aMessageAbout(invitationId)
+    const [message] = await database.forTenant({ tenantId: north.id, reason: 'mail' }, (tx) =>
+      outbox.claimDue(tx, soon()),
+    )
+
+    if (!message) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    await admin.query(
+      "update invitations set expires_at = clock_timestamp() + interval '2 seconds' where id = $1",
+      [invitationId],
+    )
+
+    const office = await admin.connect()
+    let making: Promise<string | { readonly failed: unknown }> | null = null
+
+    try {
+      await office.query('begin')
+      await office.query('select 1 from invitations where id = $1 for update', [invitationId])
+
+      making = invitationLinks(database, origin)(message, (tx) =>
+        outbox.holdWaiting(tx, message),
+      ).catch((error: unknown) => ({ failed: error }))
+      await standingInLine(admin, 1)
+      // The invitation runs out while the link waits for it.
+      await new Promise((resolve) => setTimeout(resolve, 2_500))
+      await office.query('commit')
+    } finally {
+      await office.query('rollback').catch(() => undefined)
+      office.release()
+      await making
+    }
+
+    expect(await making).toMatchObject({ failed: { code: 'EINVITATION' } })
+  })
+
   // Calling an invitation back, inviting the address again and taking it up
   // change the invitation as their first logged change: the row first, the
   // write locks after, in the trigger.
