@@ -117,8 +117,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   weiter, an einen nach dem Löschkonzept gelöschten aber nicht mehr. Der Mail-Lauf verschickt eine Mail nur, solange sie noch wartet, und hält ihre Zeile, bis sie hinaus ist;
   ein Löschen nach dem Löschkonzept, das sie gerade leeren will, wartet so lange, und mit ihm jede andere Änderung des Betriebs. Braucht der
   Mailserver dafür länger als die zwei Minuten, die eine Anweisung warten darf, bricht das Löschen ab und lässt sich
-  wiederholen. Den Vermerk eines Löschens überschreibt er danach nicht mehr. Warum: Eine Mail, die während des Löschens
-  entstand oder schon abgeholt war, ging mit Namen und Adresse hinaus, und der Vermerk überschrieb „Kunde gelöscht“.
+  wiederholen. Den Vermerk eines Löschens überschreibt er danach nicht mehr. Weil das Halten der Zeile zwischen der
+  letzten Frage nach dem Übergang nach § 27 Abs. 38 UStG und dem Mailserver liegt, schaut diese Frage jetzt 27 statt
+  20 Minuten voraus: In den letzten 27 Minuten des Übergangs geht eine Rechnung, die als PDF ohne E-Rechnung gehen
+  sollte, nicht mehr hinaus. Warum: Eine Mail, die während des Löschens entstand oder schon abgeholt war, ging mit
+  Namen und Adresse hinaus, und der Vermerk überschrieb „Kunde gelöscht“.
 - Einschränkung: Bricht die Verbindung zur Datenbank genau ab, während eine Mail an einen Kunden hinausgeht, ist ihre
   Zeile nicht mehr gehalten. Ein Löschen dieses Kunden im selben Moment kann dann vor dem Ende des Versands durchgehen.
 - Einschränkung: Das automatische Löschen aus dem Fristenlauf schreibt zuerst die Frist und sperrt erst dann den Kunden.

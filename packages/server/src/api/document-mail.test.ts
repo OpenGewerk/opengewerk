@@ -509,31 +509,42 @@ describe('an invoice to a business after the transition has ended', () => {
     ).resolves.toBeUndefined()
   })
 
-  it('stays unsent when it would reach the mail server only after the transition ended (#1018)', async () => {
-    // A quarter of an hour before midnight on the last day, within the twenty
-    // minutes the outbox looks ahead: asked for, it may go as a PDF, but the
-    // outbox gives it up, since it could arrive after midnight.
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T23:45:00+01:00') })
+  it.each([
+    // A quarter of an hour before midnight on the last day.
+    ['23:45'],
+    // Twenty-six minutes before: past the twenty the outbox looked ahead
+    // before the hold of the message lay on its way (GHSA-rwx6-q8x4-7q47).
+    ['23:34'],
+  ])(
+    'stays unsent at %s when it would reach the mail server only after the transition ended (#1018)',
+    async (at) => {
+      // Within the twenty-seven minutes the outbox looks ahead: asked for, it
+      // may go as a PDF, but the outbox gives it up, since it could arrive after
+      // midnight.
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(`2026-12-31T${at}:00+01:00`) })
 
-    const asked = await issuedInvoice(await customer(lacking), north, december)
+      const asked = await issuedInvoice(await customer(lacking), north, december)
 
-    expect(((await sending(asked).expect(202)).body as DocumentMail).attachment).toBe('pdf')
+      expect(((await sending(asked).expect(202)).body as DocumentMail).attachment).toBe('pdf')
 
-    const post = recording()
+      const post = recording()
 
-    expect(await cycle(post.transport)).toMatchObject({ sent: 0 })
-    expect(post.sent).toEqual([])
+      expect(await cycle(post.transport)).toMatchObject({ sent: 0 })
+      expect(post.sent).toEqual([])
 
-    // Given up for good, not tried again for two days, and told that the
-    // transition ends at midnight, not that it ended.
-    const [message] = await messagesOf(asked)
+      // Given up for good, not tried again for two days, and told that the
+      // transition ends at midnight, not that it ended.
+      const [message] = await messagesOf(asked)
 
-    expect(message?.status).toBe('failed')
-    expect(message?.lastError).toContain(closingTransitionMail)
-    // The office reads the way out that there is: what an issued invoice froze
-    // does not change, so it is cancelled and written anew.
-    expect(closingTransitionMail).toContain('stornieren und mit den fehlenden Angaben neu stellen')
-  })
+      expect(message?.status).toBe('failed')
+      expect(message?.lastError).toContain(closingTransitionMail)
+      // The office reads the way out that there is: what an issued invoice froze
+      // does not change, so it is cancelled and written anew.
+      expect(closingTransitionMail).toContain(
+        'stornieren und mit den fehlenden Angaben neu stellen',
+      )
+    },
+  )
 
   it('stays unsent when making its file takes it past the end of the transition (#1018)', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T23:30:00+01:00') })

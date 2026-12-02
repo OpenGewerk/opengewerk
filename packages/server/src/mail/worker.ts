@@ -103,8 +103,8 @@ async function attachmentsOf(job: MailJob, row: OutboxRow): Promise<readonly Mai
 
   const files = await job.attachments(row)
 
-  // Making the file can take a while; from here the message goes straight to
-  // the mail server.
+  // Making the file can take a while; from here the message goes to the mail
+  // server, held on the way (`transmittingAhead` counts that too).
   await askTransition()
 
   return files
