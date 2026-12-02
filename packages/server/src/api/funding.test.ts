@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { PDFDocument } from '@cantoo/pdf-lib'
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { TenantId } from '@opengewerk/domain'
+import { missingPermission, type TenantId } from '@opengewerk/domain'
 import {
   Database,
   FileStore,
@@ -586,6 +586,47 @@ describe('the papers of a funding programme at an installation (#307)', () => {
     } finally {
       await http().delete(`/funding-programs/${lean}`).set('x-test-identity', office()).expect(200)
     }
+  })
+
+  /** An access of its own, with these rights and no others. */
+  function access(...rights: string[]): string {
+    return JSON.stringify({ userId: 'gerd', tenantId: north.id, roles: ['office'], rights })
+  }
+
+  it('are refused to an access that may not see installations', async () => {
+    const answer = await http()
+      .get(`/installations/${wallbox}/funding/${program}`)
+      .set('x-test-identity', access('funding_program.read'))
+      .expect(403)
+
+    expect(refusal(answer)).toBe(missingPermission('installation.read'))
+  })
+
+  it('lay in no photo and no invoice for an access that may read neither files nor documents', async () => {
+    const png = Uint8Array.from(
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+    )
+
+    await filed('Wallbox von vorn', png, 'image/png')
+
+    const { pages, printed } = await papers(
+      `/installations/${wallbox}/funding/${program}`,
+      access('funding_program.read', 'installation.read'),
+    )
+    const cover = printed[0]?.html ?? ''
+
+    expect(cover).toContain(
+      'Foto der Wallbox mit Typenschild</td><td class="state missing">fehlt</td><td class="said">Dateien ansehen darf dieser Zugang nicht, Fotos liegen deshalb nicht bei',
+    )
+    expect(cover).toContain(
+      'Rechnung mit einzeln ausgewiesenen Positionen</td><td class="state missing">fehlt</td><td class="said">Belege ansehen darf dieser Zugang nicht, Rechnungen liegen deshalb nicht bei',
+    )
+    expect(printed.some((job) => job.html.includes('data:image/'))).toBe(false)
+    // The pages printed and nothing behind them: no invoice.
+    expect(pages).toBe(printed.length)
   })
 
   it('are put together by the owner and the office, not by a technician', async () => {
