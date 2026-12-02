@@ -634,9 +634,11 @@ describe('a message and the deletion of what it names', () => {
     [
       'is marked failed',
       (tx: Parameters<typeof outbox.markSent>[0], id: string) =>
+        // The attempt the row has: what keeps the deletion's mark is its
+        // status, not an attempt claimed after this one.
         outbox.markFailed(
           tx,
-          { id: id as never, attempts: 1 },
+          { id: id as never, attempts: 0 },
           new MailDeliveryError('Der Server antwortet nicht.', 'ECONNECTION', null),
           morning,
         ),

@@ -182,8 +182,16 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
           nextAttemptAt: givenUp ? now : minutesAfter(now, retryDelay(row.attempts)),
           updatedAt: now,
         })
-        // A deletion that gave the message up meanwhile stays.
-        .where(and(eq(outbox.id, row.id), eq(outbox.status, 'pending')))
+        // A deletion that gave the message up meanwhile stays, and so does an
+        // attempt claimed after this one once its claim ran out: a failure
+        // that comes late is only that of its own attempt.
+        .where(
+          and(
+            eq(outbox.id, row.id),
+            eq(outbox.status, 'pending'),
+            eq(outbox.attempts, row.attempts),
+          ),
+        )
 
       return givenUp ? 'failed' : 'retry'
     },

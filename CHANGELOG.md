@@ -80,6 +80,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Abholen fälliger Mails nimmt jetzt zuerst die Schreibsperren des Betriebs, wie jede protokollierte Änderung, und erst
   dann ihre Zeilen; ebenso der Vermerk, dass eine Mail hinaus ist oder gescheitert. Warum: Holte der Mail-Lauf gerade eine Mail ab, die das Löschen leeren wollte, brach PostgreSQL eine
   der beiden Seiten mit einer Verklemmung ab.
+- Ein Fehler beim Versand gilt nur noch für den Versuch, zu dem er gehört. Ein Lauf darf eine Mail wieder abholen,
+  wenn die zehn Minuten vorbei sind, für die ein anderer sie beansprucht hat; meldete der erste seinen Fehler erst
+  danach, gab er die Mail auf oder verschob sie, obwohl der neue Versuch sie gerade verschicken wollte. Warum: Eine
+  Mail ging dann nicht hinaus, weil ein überholter Versuch gescheitert war.
 
 ### Sicherheit
 

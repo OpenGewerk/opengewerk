@@ -42,6 +42,7 @@ async function aMessage(
     readonly cause?: string
     readonly nextAttemptAt?: Date
     readonly parcelNumber?: string
+    readonly attempts?: number
   } = {},
 ) {
   const tenantId = over.tenantId ?? north.id
@@ -59,6 +60,7 @@ async function aMessage(
         subject: 'Ein Paket wartet',
         body: 'Am Empfang wartet ein Paket.',
         ...(over.nextAttemptAt ? { nextAttemptAt: over.nextAttemptAt } : {}),
+        ...(over.attempts === undefined ? {} : { attempts: over.attempts }),
       })
       .returning(),
   )
@@ -243,7 +245,7 @@ describe('a message that did not go out', () => {
   })
 
   it('is tried again after its wait, with the reason it failed', async () => {
-    const message = await aMessage()
+    const message = await aMessage({ attempts: 3 })
     const now = new Date()
     const failure = new MailDeliveryError('Verbindung abgebrochen', 'ECONNECTION', null)
 
@@ -260,7 +262,7 @@ describe('a message that did not go out', () => {
   })
 
   it('is given up on after an answer that will not change, and stays with it', async () => {
-    const message = await aMessage()
+    const message = await aMessage({ attempts: 1 })
     const now = new Date()
     const refused = new MailDeliveryError('Postfach unbekannt', 'EENVELOPE', 550)
 
@@ -276,21 +278,42 @@ describe('a message that did not go out', () => {
   })
 
   it('is given up on after the last attempt', async () => {
-    const message = await aMessage()
+    const message = await aMessage({ attempts: maximumAttempts - 1 })
     const failure = new MailDeliveryError('Zeit abgelaufen', 'ETIMEDOUT', null)
 
     const before = await database.forTenant(actor(), (tx) =>
       outbox.markFailed(tx, { id: message.id, attempts: maximumAttempts - 1 }, failure, new Date()),
     )
+    const waiting = await stateOf(message.id)
+    await admin.query('update mail_outbox set attempts = $2 where id = $1', [
+      message.id,
+      maximumAttempts,
+    ])
     const last = await database.forTenant(actor(), (tx) =>
       outbox.markFailed(tx, { id: message.id, attempts: maximumAttempts }, failure, new Date()),
     )
 
     expect([before, last]).toEqual(['retry', 'failed'])
+    expect(waiting?.status).toBe('pending')
+    expect((await stateOf(message.id))?.status).toBe('failed')
+  })
+
+  it('keeps a later attempt as it is when the failure of an earlier one comes late', async () => {
+    // Claimed a fifth time once the claim of the fourth ran out, while the
+    // fourth was still under way.
+    const message = await aMessage({ attempts: 5 })
+    const refused = new MailDeliveryError('Postfach unbekannt', 'EENVELOPE', 550)
+    const before = await stateOf(message.id)
+
+    await database.forTenant(actor(), (tx) =>
+      outbox.markFailed(tx, { id: message.id, attempts: 4 }, refused, new Date()),
+    )
+
+    expect(await stateOf(message.id)).toEqual(before)
   })
 
   it('keeps no more of a reason than fits', async () => {
-    const message = await aMessage()
+    const message = await aMessage({ attempts: 1 })
     const failure = new MailDeliveryError('x'.repeat(2_000), null, null)
 
     await database.forTenant(actor(), (tx) =>
