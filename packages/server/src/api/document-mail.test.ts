@@ -371,6 +371,31 @@ describe('an issued invoice', () => {
     expect(message?.lastError).toContain(restrictedCustomerMail)
   })
 
+  it('goes without the shipped instructions being made, read from what it froze', async () => {
+    const id = await issuedInvoice(await customer(business))
+    // A business whose instructions are not there: the mail of an issued
+    // document does not need them, and does not wait on making them.
+    await admin.query('delete from instructions where tenant_id = $1', [north.id])
+
+    try {
+      await sending(id).expect(202)
+
+      expect(
+        (
+          await admin.query<{ n: number }>(
+            'select count(*)::int as n from instructions where tenant_id = $1',
+            [north.id],
+          )
+        ).rows,
+      ).toEqual([{ n: 0 }])
+    } finally {
+      // The other tests find them as a business does that looked once.
+      await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+        ensureShippedInstructions(tx, north.id),
+      )
+    }
+  })
+
   it('is refused with the reason while its customer is restricted', async () => {
     const customerId = await customer(person)
     const id = await issuedInvoice(customerId)

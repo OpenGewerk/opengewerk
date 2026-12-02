@@ -598,12 +598,7 @@ export async function documentToCustomer(
   const sender =
     notification.requestedBy === null ? null : await nameOf(database, notification.requestedBy)
 
-  // The shipped instructions in a transaction of their own: made in the one
-  // of the mail, their logged change would hold the write locks of the
-  // business while the mail waits for a customer a deletion locked first.
-  await database.forTenant({ tenantId, reason: 'notification' }, (tx) =>
-    ensureShippedInstructions(tx, tenantId),
-  )
+  await shippedInstructionsFor(database, tenantId, notification.documentId)
 
   return unlessOvertaken(() =>
     database.forTenant(actor, async (tx) => {
@@ -770,6 +765,30 @@ export async function signedDocuments(
 }
 
 /**
+ * The shipped instructions a document read from its rows asks for, in a
+ * transaction of their own: made in the one of the mail, their logged change
+ * would hold the write locks of the business while the mail waits for a
+ * customer a deletion locked first. A document with its number is read from
+ * what it froze and asks for none, so its mail does not wait on them either.
+ */
+async function shippedInstructionsFor(
+  database: Database,
+  tenantId: TenantId,
+  documentId: DocumentId,
+): Promise<void> {
+  await database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+    const [document] = await tx
+      .select({ number: documents.number })
+      .from(documents)
+      .where(eq(documents.id, documentId))
+
+    if (document && document.number === null) {
+      await ensureShippedInstructions(tx, tenantId)
+    }
+  })
+}
+
+/**
  * A signed report or delivery note on its way to its customer.
  *
  * To the address the customer has now, and to nobody when there is none: the
@@ -782,12 +801,7 @@ export async function signedDocument(
   tenantId: TenantId,
   notification: Extract<Notification, { kind: 'report_signed' }>,
 ): Promise<readonly string[]> {
-  // The shipped instructions in a transaction of their own: made in the one
-  // of the mail, their logged change would hold the write locks of the
-  // business while the mail waits for a customer a deletion locked first.
-  await database.forTenant({ tenantId, reason: 'notification' }, (tx) =>
-    ensureShippedInstructions(tx, tenantId),
-  )
+  await shippedInstructionsFor(database, tenantId, notification.documentId)
 
   return unlessOvertaken(() =>
     database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
