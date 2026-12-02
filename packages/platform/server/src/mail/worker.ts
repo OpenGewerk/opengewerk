@@ -7,7 +7,7 @@ import type { SecretKey } from '../secrets/key.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 import type { MailConfiguration } from './configuration.js'
 import { type InvitationLinkSource, invitationLinkPlaceholder } from './invitation-link.js'
-import type { MailOutboxStore } from './outbox.js'
+import { claimMinutes, type MailOutboxStore } from './outbox.js'
 import type { MailServers } from './server-settings.js'
 import {
   type MailAttachment,
@@ -272,8 +272,9 @@ export async function runMailCycle<Message extends OutboxMessage>(
 
               if (went) {
                 // Taken by the server: a mark that fails is tried once more
-                // and never becomes a failed delivery, which would send the
-                // message again.
+                // and never becomes a failed delivery, which would put the
+                // message back at once. Should both fail, the claim runs out
+                // and the next pass sends it again after `claimMinutes`.
                 const mark = () =>
                   job.database.forTenant(actor, (tx) => job.outbox.markSent(tx, message, clock()))
 
@@ -281,7 +282,7 @@ export async function runMailCycle<Message extends OutboxMessage>(
                   .catch(mark)
                   .catch((error: unknown) => {
                     console.warn(
-                      `Eine versendete E-Mail ließ sich nicht als versendet vermerken: ${String(error)}`,
+                      `Eine versendete E-Mail ließ sich nicht als versendet vermerken und geht in ${String(claimMinutes)} Minuten noch einmal hinaus: ${String(error)}`,
                     )
                   })
                 report.sent += 1
