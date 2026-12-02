@@ -262,7 +262,52 @@ describe('a device', () => {
     const [message] = await messages()
 
     expect(message?.status).toBe('pending')
-    expect(message?.nextAttemptAt.getTime()).toBeGreaterThan(time.getTime())
+    // The first retry waits a minute (`pushRetryMinutes`).
+    expect(message?.nextAttemptAt).toEqual(new Date(time.getTime() + minutes(1)))
+  })
+
+  it('is not sent once it ran out while the pass worked on another', async () => {
+    await aDevice('lena')
+    await aDevice('lena')
+    const service = recordingPost()
+    waiting.set('lena', ['P-0042'])
+    let time = new Date(Date.now() + 1_000)
+    // The first answer takes longer than the messages live.
+    const slow: typeof service = {
+      ...service,
+      post: (...posted) => {
+        time = new Date(time.getTime() + minutes(61))
+
+        return service.post(...posted)
+      },
+    }
+
+    expect(await runPushCycle(job(slow, { now: () => time }))).toMatchObject({ sent: 1 })
+    expect(service.posted).toHaveLength(1)
+  })
+
+  it('goes with the time to live it has left as it goes, not as the pass began', async () => {
+    await aDevice('lena')
+    await aDevice('lena')
+    const service = recordingPost()
+    waiting.set('lena', ['P-0042'])
+    let time = new Date(Date.now() + 1_000)
+    // Each answer takes two minutes.
+    const slow: typeof service = {
+      ...service,
+      post: (...posted) => {
+        time = new Date(time.getTime() + minutes(2))
+
+        return service.post(...posted)
+      },
+    }
+
+    expect(await runPushCycle(job(slow, { now: () => time }))).toMatchObject({ sent: 2 })
+
+    const [first, second] = service.posted.map((posted) => Number(posted.headers['TTL']))
+
+    // The second went two minutes after the first, with two minutes less to live.
+    expect((first ?? 0) - (second ?? 0)).toBe(120)
   })
 
   it('whose push service refuses the message gets it never again', async () => {

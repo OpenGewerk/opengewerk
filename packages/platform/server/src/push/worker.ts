@@ -81,13 +81,22 @@ export async function sendDuePush(
   })
 
   for (const { message, subscription } of claimed) {
+    // The time to live from the moment it goes, after whatever the pass waited
+    // for before; one that ran out meanwhile is left to `giveUpLate`.
+    const sending = clock()
+    const ttl = (message.expiresAt.getTime() - sending.getTime()) / 1000
+
+    if (ttl <= 0) {
+      continue
+    }
+
     const outcome = await deliver(
       job.post,
       subscription,
       { title: message.title, body: message.body, url: message.url, tag: message.cause },
       job.vapid,
-      now,
-      (message.expiresAt.getTime() - now.getTime()) / 1000,
+      sending,
+      ttl,
     )
 
     // The answer counts from when it came: a wait for a lock or for the
