@@ -201,11 +201,33 @@ export function pushStore<const Entry extends string, const Occasion extends str
       }
 
       const urls = draft.urls as Readonly<Record<string, string>>
-      const written = await database.forTenant(actor, (tx) =>
-        tx
+      const written = await database.forTenant(actor, async (tx) => {
+        // The write locks of the tenant first: the key of each message waits
+        // for a device being taken off, and taking one off holds the locks
+        // before it (opengewerk#1176). A device taken off since it was read
+        // gets nothing.
+        await holdTenantWrites(tx)
+
+        const still = await tx
+          .select({ id: pushSubscriptions.id })
+          .from(pushSubscriptions)
+          .where(
+            inArray(
+              pushSubscriptions.id,
+              live.map((device) => device.id),
+            ),
+          )
+        const kept = new Set(still.map((device) => device.id))
+        const reached = live.filter((device) => kept.has(device.id))
+
+        if (reached.length === 0) {
+          return []
+        }
+
+        return tx
           .insert(pushOutbox)
           .values(
-            live.map((device) => ({
+            reached.map((device) => ({
               tenantId,
               kind: draft.kind,
               cause: draft.cause,
@@ -219,8 +241,8 @@ export function pushStore<const Entry extends string, const Occasion extends str
           .onConflictDoNothing({
             target: [pushOutbox.tenantId, pushOutbox.cause, pushOutbox.subscriptionId],
           })
-          .returning({ id: pushOutbox.id }),
-      )
+          .returning({ id: pushOutbox.id })
+      })
 
       return written.map((row) => row.id)
     },

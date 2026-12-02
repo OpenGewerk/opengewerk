@@ -501,6 +501,41 @@ describe('a device taken off while the pass is at its messages (opengewerk#1176)
     })
   }
 
+  // Written while the device is taken off: the key of the message would wait
+  // for the device, and taking it off holds the write locks first.
+  it('gets no message written meanwhile, without the two waiting for each other', async () => {
+    const device = await aDevice('lena')
+    const change = await aChange()
+    let writing: Promise<readonly string[] | { readonly failed: unknown }> | null = null
+
+    try {
+      await change.query('select public.file_naming_lock($1)', [north.id])
+
+      writing = store.write(database, north.id, aDraft(), new Date()).then(
+        (ids) => ids,
+        (error: unknown) => ({ failed: error }),
+      )
+
+      await standingInLine(admin, 1)
+      await change.query('delete from push_subscriptions where id = $1', [device.id])
+      await change.query('commit')
+
+      const written = await writing
+
+      if ('failed' in written) {
+        throw written.failed
+      }
+
+      expect(written).toEqual([])
+    } finally {
+      await change.query('rollback').catch(() => undefined)
+      change.release()
+      await writing
+    }
+
+    expect(await messages()).toEqual([])
+  })
+
   // The pass the other way round: it holds the write locks first, as every
   // pass does now, and comes to the row after the device is being taken off.
   it('goes after a mark that holds the write locks, without the two waiting for each other', async () => {
