@@ -725,6 +725,9 @@ describe('a confirmation while its customer is deleted (GHSA-rwx6-q8x4-7q47)', (
   it('of a service call is not written beside a deletion that locks the customer first', async () => {
     const customerId = await aCustomer()
     const job = await aJob(customerId, 'service')
+    // A business whose shipped instructions are not there yet, whatever the
+    // tests before did: the mail makes them, in a transaction of its own.
+    await admin.query('delete from instructions where tenant_id = $1', [north.id])
 
     // As the deletion of a customer does: the customer first, the logged
     // change after. The mail waits for the customer, and the deletion for
@@ -739,6 +742,14 @@ describe('a confirmation while its customer is deleted (GHSA-rwx6-q8x4-7q47)', (
       ),
     ).toEqual([])
     expect(await customersOfMails('job_id', job)).toEqual([])
+    expect(
+      (
+        await admin.query<{ n: number }>(
+          'select count(*)::int as n from instructions where tenant_id = $1',
+          [north.id],
+        )
+      ).rows[0]?.n,
+    ).toBeGreaterThan(0)
   })
 
   it('of an appointment is not written when the deletion ran while it was', async () => {
