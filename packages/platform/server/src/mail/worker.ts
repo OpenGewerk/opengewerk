@@ -271,9 +271,19 @@ export async function runMailCycle<Message extends OutboxMessage>(
                 })
 
               if (went) {
-                await job.database.forTenant(actor, (tx) =>
-                  job.outbox.markSent(tx, message, clock()),
-                )
+                // Taken by the server: a mark that fails is tried once more
+                // and never becomes a failed delivery, which would send the
+                // message again.
+                const mark = () =>
+                  job.database.forTenant(actor, (tx) => job.outbox.markSent(tx, message, clock()))
+
+                await mark()
+                  .catch(mark)
+                  .catch((error: unknown) => {
+                    console.warn(
+                      `Eine versendete E-Mail ließ sich nicht als versendet vermerken: ${String(error)}`,
+                    )
+                  })
                 report.sent += 1
               }
 

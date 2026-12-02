@@ -403,6 +403,51 @@ describe('a message whose transaction ends badly after the server took it', () =
   })
 })
 
+describe('a message whose mark fails once after the server took it', () => {
+  it('stays sent and goes out once', async () => {
+    waiting.set(north.id, ['P-0042'])
+    const post = recording()
+    let took = false
+    let failed = false
+    const transport: MailTransport = {
+      ...post.transport,
+      send: async (mail) => {
+        await post.transport.send(mail)
+        took = true
+      },
+    }
+    // The first transaction after the server took the message is its mark,
+    // and it fails once, as a lost connection would.
+    const marking = new Proxy(database, {
+      get(target, property, receiver) {
+        if (property !== 'forTenant') {
+          return Reflect.get(target, property, receiver) as unknown
+        }
+
+        return async (...given: Parameters<typeof database.forTenant>) => {
+          if (took && !failed) {
+            failed = true
+            throw new Error('Connection terminated unexpectedly')
+          }
+
+          const result: unknown = await target.forTenant(...given)
+
+          return result
+        }
+      },
+    })
+    const now = soon()
+
+    expect(await runMailCycle(job(transport, now, { database: marking }))).toMatchObject({
+      sent: 1,
+      retried: 0,
+    })
+    expect((await messages())[0]?.status).toBe('sent')
+    expect(await runMailCycle(job(transport, minutesLater(now, 30)))).toMatchObject({ sent: 0 })
+    expect(post.sent).toHaveLength(1)
+  })
+})
+
 describe('a message the server refuses for good', () => {
   it('is not tried again, and stays with the reason', async () => {
     waiting.set(north.id, ['P-0042'])
