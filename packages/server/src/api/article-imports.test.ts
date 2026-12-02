@@ -109,7 +109,11 @@ async function whileReading(controller: ArticleImportsController, answered: Prom
     () => undefined,
   )
 
-  for (const until = Date.now() + 10_000; reading.held === 0;) {
+  // The field the controller keeps its bytes in: a test that no longer finds
+  // it would wait for nothing and let the race back in.
+  expect(typeof reading.held).toBe('number')
+
+  for (const until = Date.now() + 10_000; !(reading.held > 0);) {
     if (status !== null) {
       throw new Error(`The held file was answered with ${String(status)} before it was read.`)
     }
