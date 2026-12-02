@@ -96,6 +96,10 @@ export async function sendDuePush(
       continue
     }
 
+    // The answer counts from when it came: a wait for a lock or for the
+    // service before it would bring the next attempt forward. One moment for
+    // the wait a date in `Retry-After` names and for the mark that adds it.
+    let answeredAt: Date | null = null
     const outcome = await deliver(
       job.post,
       subscription,
@@ -103,12 +107,9 @@ export async function sendDuePush(
       job.vapid,
       sending,
       ttl,
-      clock,
+      () => (answeredAt ??= clock()),
     )
-
-    // The answer counts from when it came: a wait for a lock or for the
-    // service before it would bring the next attempt forward.
-    const answered = clock()
+    const answered = answeredAt ?? clock()
 
     switch (outcome.kind) {
       case 'sent':

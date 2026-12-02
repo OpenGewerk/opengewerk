@@ -286,7 +286,7 @@ describe('a device', () => {
     expect(service.posted).toHaveLength(1)
   })
 
-  it('waits until the date its push service names, counted from the answer', async () => {
+  it('waits until the date its push service names, to the millisecond, from the moment of the answer', async () => {
     await aDevice('lena')
     const service = recordingPost()
     const start = new Date(Math.ceil(Date.now() / 1_000) * 1_000 + 1_000)
@@ -294,17 +294,29 @@ describe('a device', () => {
     service.answer({ status: 503, retryAfter: named.toUTCString() })
     waiting.set('lena', ['P-0042'])
     let time = start
-    // The answer comes three minutes into the pass.
+    let answered = false
+    // The answer comes three minutes and 600 milliseconds into the pass, and
+    // the clock goes on after it with every look.
     const late: typeof service = {
       ...service,
       post: (...posted) => {
-        time = new Date(start.getTime() + minutes(3))
+        time = new Date(start.getTime() + minutes(3) + 600)
+        answered = true
 
         return service.post(...posted)
       },
     }
+    const clock = () => {
+      const at = time
 
-    expect(await runPushCycle(job(late, { now: () => time }))).toMatchObject({ retried: 1 })
+      if (answered) {
+        time = new Date(time.getTime() + 250)
+      }
+
+      return at
+    }
+
+    expect(await runPushCycle(job(late, { now: clock }))).toMatchObject({ retried: 1 })
     expect((await messages())[0]?.nextAttemptAt).toEqual(named)
   })
 
