@@ -103,6 +103,7 @@ export async function sendDuePush(
       job.vapid,
       sending,
       ttl,
+      clock,
     )
 
     // The answer counts from when it came: a wait for a lock or for the
@@ -138,7 +139,7 @@ export async function sendDuePush(
         if (result === 'failed') {
           report.failed += 1
           console.warn(`Eine Push-Nachricht wird nicht mehr versucht: ${outcome.reason}`)
-        } else {
+        } else if (result === 'retry') {
           report.retried += 1
         }
 

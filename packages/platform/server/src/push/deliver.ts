@@ -54,6 +54,9 @@ export async function deliver(
   vapid: VapidKeys,
   now: Date,
   ttlSeconds: number,
+  // When the answer came: a date in `Retry-After` counts from there, as the
+  // next attempt does.
+  answered: () => Date = () => now,
 ): Promise<Delivered> {
   const body = encryptMessage(Buffer.from(JSON.stringify(message)), device)
   let answer
@@ -101,7 +104,7 @@ export async function deliver(
     return {
       kind: 'retry',
       reason: `Der Push-Dienst antwortete mit ${String(status)}.`,
-      afterSeconds: secondsOf(answer.retryAfter, now),
+      afterSeconds: secondsOf(answer.retryAfter, answered()),
     }
   }
 

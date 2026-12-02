@@ -286,6 +286,28 @@ describe('a device', () => {
     expect(service.posted).toHaveLength(1)
   })
 
+  it('waits until the date its push service names, counted from the answer', async () => {
+    await aDevice('lena')
+    const service = recordingPost()
+    const start = new Date(Math.ceil(Date.now() / 1_000) * 1_000 + 1_000)
+    const named = new Date(start.getTime() + minutes(10))
+    service.answer({ status: 503, retryAfter: named.toUTCString() })
+    waiting.set('lena', ['P-0042'])
+    let time = start
+    // The answer comes three minutes into the pass.
+    const late: typeof service = {
+      ...service,
+      post: (...posted) => {
+        time = new Date(start.getTime() + minutes(3))
+
+        return service.post(...posted)
+      },
+    }
+
+    expect(await runPushCycle(job(late, { now: () => time }))).toMatchObject({ retried: 1 })
+    expect((await messages())[0]?.nextAttemptAt).toEqual(named)
+  })
+
   it('is not sent to a browser handed on while the pass worked on another', async () => {
     await aDevice('lena')
     await aDevice('lena')
