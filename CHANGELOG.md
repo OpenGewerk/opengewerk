@@ -80,16 +80,18 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Kunden oder Objekts (#1172). Das Abholen nimmt jetzt zuerst die Schreibsperren des Betriebs, wie jede protokollierte Änderung, und erst
   dann ihre Zeilen; ebenso der Vermerk, dass eine Mail hinaus ist oder gescheitert. Ist keine Mail fällig, nimmt das Abholen keine Sperre und wartet auf keine andere Änderung. Warum: Holte der Mail-Lauf gerade eine Mail ab, die das Löschen leeren wollte, brach PostgreSQL eine
   der beiden Seiten mit einer Verklemmung ab.
-- Push-Nachrichten verklemmen sich nicht mehr mit dem Abmelden oder Weitergeben eines Geräts (#1176). Abholen,
-  Aufgeben und die Vermerke des Push-Laufs nehmen zuerst die Schreibsperren des Betriebs, ebenso das Entfernen eines
-  Geräts, das seine wartenden Nachrichten mitnimmt, und das Schreiben einer Nachricht. Die geht nur noch an Geräte, die
-  es dann noch gibt; bisher scheiterte sie am Schlüssel, wenn eines dazwischen entfernt wurde. Ist keine Nachricht
-  fällig oder zu spät, nehmen Abholen und Aufgeben keine Sperre. Warum:
-  Das Entfernen sperrte über den Schlüssel zuerst die Nachrichten des Geräts und wollte danach die Schreibsperren, der
-  Push-Lauf machte es umgekehrt, und PostgreSQL brach eine der beiden Seiten ab.
+- Push-Nachrichten verklemmen sich nicht mehr mit dem Entfernen eines Geräts (#1176). Abholen, Aufgeben und die
+  Vermerke des Push-Laufs nehmen zuerst die Schreibsperren des Betriebs, ebenso das Entfernen eines Geräts, das seine
+  wartenden Nachrichten mitnimmt, ob über den Lauf, das Abmelden oder das Weitergeben eines Browsers, und das Schreiben
+  einer Nachricht. Die geht nur noch an Geräte, die es dann noch gibt; bisher scheiterte sie am Schlüssel, wenn eines
+  dazwischen entfernt wurde. Ist keine Nachricht fällig oder zu spät, nehmen Abholen und Aufgeben keine Sperre. Warum:
+  Der Push-Lauf sperrte zuerst seine Nachrichten und wollte danach die Schreibsperren. Ein Entfernen, das die
+  Schreibsperren schon hielt, etwa beim Löschen einer Person, wollte danach über den Schlüssel dieselben Nachrichten,
+  und PostgreSQL brach eine der beiden Seiten ab. Abmelden, Weitergeben und Schreiben nehmen die Sperren jetzt ebenfalls
+  zuerst, sonst stießen sie umgekehrt mit dem Lauf zusammen.
 - Ein Fehler beim Versand gilt nur noch für den Versuch, zu dem er gehört. Ein Lauf darf eine Mail wieder abholen,
   wenn die zehn Minuten vorbei sind, für die ein anderer sie beansprucht hat; meldete der erste seinen Fehler erst
-  danach, gab er die Mail auf oder verschob sie, obwohl der neue Versuch sie gerade verschicken wollte. Ein solcher Fehler zählt im Lauf nicht mehr mit und landet nicht im Log, auch nicht mit der Adresse eines Kunden, die ein Löschen inzwischen geleert hat. Warum: Eine
+  danach, gab er die Mail auf oder verschob sie, obwohl der neue Versuch sie gerade verschicken wollte. Ein solcher Fehler zählt im Lauf nicht mehr mit und landet nicht im Log, auch nicht mit der Adresse eines Kunden, die ein Löschen inzwischen geleert hat. Ein überholter Versuch macht auch keinen neuen Link für eine Einladung: Er verschickt nichts, und der Link der Mail, die hinaus ist, bleibt gültig. Warum: Eine
   Mail ging dann nicht hinaus, weil ein überholter Versuch gescheitert war.
 
 ### Sicherheit
