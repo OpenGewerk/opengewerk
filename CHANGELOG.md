@@ -70,6 +70,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   anderen Schlussrechnung als der, die sie bindet, und bei zwei bindenden mit keiner; mit jeder anderen Rechnung und
   als Rückzahlung geht es weiter. Was das Storno einer bezahlten Rechnung bis zur Rückzahlung an der Umsatzsteuer ändert (§ 17 UStG), kommt mit
   der Rechnungskorrektur (#330).
+- Das Review der Organisation steht auf `5d6e762` von OpenGewerk/.github (OpenGewerk/.github#66, OpenGewerk/.github#70, OpenGewerk/.github#71, OpenGewerk/.github#58, OpenGewerk/.github#61, OpenGewerk/.github#65). Seine Befunde stehen jetzt als Threads an den Zeilen des Pull Requests, und der nächste Lauf schließt sie selbst, sobald sie behoben sind. Es misst den Pull Request an seiner Beschreibung und den Issues, die er schließt (nicht an Issues, die jemand von außerhalb der Organisation geschrieben hat oder die in einem fremden Repository liegen; die nennt der Bericht nur), lässt vorher semgrep und gitleaks über die geänderten Dateien laufen und arbeitet nach der Methodik von Strix: Beweis vor Befund, ein Abschluss für jeden Kandidaten, Severity erst danach. Das Ergebnis ist die Prüfung `PR-Security-Review`; ohne API-Guthaben endet sie neutral statt rot. Der Aufruf gibt dafür `checks: write`, `issues: read` und `contents: write` frei; schreiben darf nur der Job, der veröffentlicht, um die Threads früherer Läufe zu schließen. Warum: Seit dem 17.11.2026 startete die Shell des Reviews nicht mehr, weil `ubuntu-latest` auf Ubuntu 26.04 wechselte, und jedes Review lief nur lesend; Befunde ließen sich bisher nur im Bericht verfolgen.
 
 ### Behoben
 
@@ -93,6 +94,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   wenn die zehn Minuten vorbei sind, für die ein anderer sie beansprucht hat; meldete der erste seinen Fehler erst
   danach, gab er die Mail auf oder verschob sie, obwohl der neue Versuch sie gerade verschicken wollte. Ein solcher Fehler zählt im Lauf nicht mehr mit und landet nicht im Log, auch nicht mit der Adresse eines Kunden, die ein Löschen inzwischen geleert hat. Ein überholter Versuch macht auch keinen neuen Link für eine Einladung: Er verschickt nichts, und der Link der Mail, die hinaus ist, bleibt gültig. Der Link entsteht dafür unter den Schreibsperren des Betriebs, die auch das Abholen nimmt, sodass kein späterer Versuch zwischen Prüfung und Schreiben kommt. Ebenso vermerkt ein Versuch nur sich selbst als versendet: Hat ein späterer die Mail übernommen, weil der Anspruch abgelaufen war, schickt dieser sie noch einmal, bei einer Einladung mit seinem eigenen, gültigen Link. Warum: Eine
   Mail ging dann nicht hinaus, weil ein überholter Versuch gescheitert war.
+- Zwei Testdateien scheitern nicht mehr gelegentlich (#1178, #1179). Der Test, der einen Serviceeinsatz samt neuem
+  Kunden und Termin anlegt, darf zwanzig Sekunden statt fünf brauchen; brach er ab, ging sein Termin erst im nächsten
+  Test hinaus, und der sah einen Termin, wo keiner hingehörte. Die beiden Tests der Grenze für Dateien eines Imports
+  warten, bis die zurückgehaltene Datei wirklich gelesen wird, statt gleichzeitig eine zweite zu schicken, die ihr den
+  Platz wegnehmen konnte. Warum: Beide wurden ohne eine Änderung am Code rot; Bildschirm und Grenze arbeiten richtig.
 
 ### Sicherheit
 

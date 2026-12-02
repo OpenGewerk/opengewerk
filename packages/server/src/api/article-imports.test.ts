@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { request as httpRequest, type Server } from 'node:http'
+import { type ClientRequest, request as httpRequest, type Server } from 'node:http'
 import { type AddressInfo, connect as openSocket } from 'node:net'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { tmpdir } from 'node:os'
@@ -90,6 +90,73 @@ function put(
     .set('x-test-identity', who)
     .set('Content-Type', 'application/octet-stream')
     .send(Buffer.from(bytes))
+}
+
+/**
+ * Waits until the controller reads the file a test holds open (opengewerk#1179).
+ * Sent at once after it, a second file could otherwise take the place of the
+ * business first, and the held file would be the one refused. Should the held
+ * file be answered before it is read, its status says why.
+ */
+async function whileReading(controller: ArticleImportsController, answered: Promise<number>) {
+  const reading = controller as unknown as { held: number }
+  let status: number | null = null
+
+  let failure: unknown = null
+
+  void answered.then(
+    (code) => {
+      status = code
+    },
+    (error: unknown) => {
+      failure = error ?? 'no reason'
+    },
+  )
+
+  // The field the controller keeps its bytes in: a test that no longer finds
+  // it would wait for nothing and let the race back in.
+  expect(typeof reading.held).toBe('number')
+
+  for (const until = Date.now() + 10_000; !(reading.held > 0);) {
+    if (status !== null) {
+      throw new Error(`The held file was answered with ${String(status)} before it was read.`)
+    }
+
+    if (failure !== null) {
+      throw new Error('The held file failed before it was read.', { cause: failure })
+    }
+
+    if (Date.now() > until) {
+      throw new Error('The held file was not read within ten seconds.')
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+/**
+ * Before a limit test sends: bytes still held are the rest of a test that
+ * failed before, and are told as such instead of a failure that follows.
+ */
+function nothingHeld(controller: ArticleImportsController) {
+  expect((controller as unknown as { held: number }).held, 'bytes held from a test before').toBe(0)
+}
+
+/** The status the server answers a request with that a test sends by hand. */
+function answerOf(sent: ClientRequest): Promise<number> {
+  const answered = new Promise<number>((resolve, reject) => {
+    sent.on('response', (response) => {
+      response.resume()
+      resolve(response.statusCode ?? 0)
+    })
+    sent.on('error', reject)
+  })
+
+  // A test that fails before it waits for the answer ends the request in its
+  // clean-up; the failure it tells is its own, not this one.
+  void answered.catch(() => undefined)
+
+  return answered
 }
 
 async function upload(bytes: Uint8Array, who = office): Promise<string> {
@@ -395,6 +462,7 @@ describe('a file of a delivery', () => {
   it('is read one at a time for each business, and a second one meanwhile is refused before its body is read', async () => {
     const server = app.getHttpServer() as Server
 
+    nothingHeld(app.get(ArticleImportsController))
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 
     try {
@@ -413,26 +481,13 @@ describe('a file of a delivery', () => {
           'x-test-identity': office,
         },
       })
-      const answered = new Promise<number>((resolve, reject) => {
-        first.on('response', (response) => {
-          response.resume()
-          resolve(response.statusCode ?? 0)
-        })
-        first.on('error', reject)
-      })
+      const answered = answerOf(first)
 
       first.write(Buffer.from(bytes.subarray(0, 1000)))
 
-      // Until the first is being read, a second goes through; once it is, a
-      // second is refused.
-      let second = 0
-
-      for (let attempt = 0; attempt < 100 && second !== 429; attempt += 1) {
-        second = (await put(new TextEncoder().encode(`V ${String(attempt)}`))).status
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      }
-
-      expect(second).toBe(429)
+      // Once the first is being read, a second is refused.
+      await whileReading(app.get(ArticleImportsController), answered)
+      await put(new TextEncoder().encode('V neben dem ersten')).expect(429)
 
       // Another business is not locked out by it; with the instance holding
       // no more than the first one announced, it would be.
@@ -465,6 +520,10 @@ describe('a file of a delivery', () => {
       // And the next one after it is read again.
       await put(new TextEncoder().encode('V nach dem ersten')).expect(200)
     } finally {
+      // A test that failed above leaves the first open: it ends here, so
+      // that the failure is told instead of a timeout. Its place on the
+      // instance comes back only once the read notices, after the test.
+      server.closeAllConnections()
       await new Promise((resolve) => server.close(resolve))
     }
   })
@@ -549,6 +608,9 @@ describe('a file of a delivery', () => {
 
   it('holds on the instance only the bytes it announced, so that a business announcing a few locks out no other', async () => {
     const controller = app.get(ArticleImportsController)
+
+    nothingHeld(controller)
+
     const before = controller.readLimits
     const server = app.getHttpServer() as Server
 
@@ -570,19 +632,14 @@ describe('a file of a delivery', () => {
       },
     })
 
-    few.on('error', () => undefined)
+    const fewAnswered = answerOf(few)
+
     few.write(Buffer.alloc(1, 0x42))
 
     try {
-      // Held once its own business is refused a second file.
-      let second = 0
-
-      for (let attempt = 0; attempt < 100 && second !== 429; attempt += 1) {
-        second = (await put(new TextEncoder().encode(`V neben wenigen ${String(attempt)}`))).status
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      }
-
-      expect(second).toBe(429)
+      // Once it is read, its own business is refused a second file.
+      await whileReading(controller, fewAnswered)
+      await put(new TextEncoder().encode('V neben wenigen Bytes')).expect(429)
 
       await put(
         new TextEncoder().encode('V eines anderen Betriebs neben wenigen Bytes'),
