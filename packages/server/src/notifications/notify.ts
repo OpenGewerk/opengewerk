@@ -778,11 +778,12 @@ async function shippedInstructionsFor(
 ): Promise<void> {
   await database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
     const [document] = await tx
-      .select({ number: documents.number })
+      .select({ number: documents.number, status: documents.status })
       .from(documents)
       .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
 
-    if (document && document.number === null) {
+    // Only a signed one goes out without its number; a draft gets no mail.
+    if (document && document.number === null && document.status === 'signed') {
       await ensureShippedInstructions(tx, tenantId)
     }
   })

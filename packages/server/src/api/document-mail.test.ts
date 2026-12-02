@@ -372,7 +372,10 @@ describe('an issued invoice', () => {
     expect(message?.lastError).toContain(restrictedCustomerMail)
   })
 
-  it('makes no shipped instructions for a document deleted meanwhile', async () => {
+  it.each([
+    ['deleted meanwhile', true],
+    ['not signed', false],
+  ])('makes no shipped instructions for a draft %s', async (_, deleted) => {
     const created = await http()
       .post('/documents')
       .set('x-test-identity', office())
@@ -383,9 +386,11 @@ describe('an issued invoice', () => {
       })
       .expect(201)
     const id = (created.body as { id: string }).id
-    // A draft, deleted after the wish to send it: nothing goes out, and
-    // nothing is made for it either.
-    await admin.query('update documents set deleted_at = now() where id = $1', [id])
+    // A draft, deleted after the wish to send it or never signed: nothing
+    // goes out, and nothing is made for it either.
+    if (deleted) {
+      await admin.query('update documents set deleted_at = now() where id = $1', [id])
+    }
     await admin.query('delete from instructions where tenant_id = $1', [north.id])
 
     try {
