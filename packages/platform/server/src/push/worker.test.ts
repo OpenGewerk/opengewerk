@@ -240,6 +240,31 @@ describe('a device', () => {
     })
   })
 
+  it('is tried again counted from the answer of its push service, not from the start of the pass', async () => {
+    await aDevice('lena')
+    const service = recordingPost()
+    service.answer({ status: 503, retryAfter: null })
+    waiting.set('lena', ['P-0042'])
+    const start = new Date(Date.now() + 1_000)
+    let time = start
+    // The answer comes five minutes into the pass.
+    const late: typeof service = {
+      ...service,
+      post: (...posted) => {
+        time = new Date(start.getTime() + minutes(5))
+
+        return service.post(...posted)
+      },
+    }
+
+    expect(await runPushCycle(job(late, { now: () => time }))).toMatchObject({ retried: 1 })
+
+    const [message] = await messages()
+
+    expect(message?.status).toBe('pending')
+    expect(message?.nextAttemptAt.getTime()).toBeGreaterThan(time.getTime())
+  })
+
   it('whose push service refuses the message gets it never again', async () => {
     await aDevice('lena')
     const service = recordingPost()

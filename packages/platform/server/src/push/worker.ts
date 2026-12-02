@@ -90,9 +90,13 @@ export async function sendDuePush(
       (message.expiresAt.getTime() - now.getTime()) / 1000,
     )
 
+    // The answer counts from when it came: a wait for a lock or for the
+    // service before it would bring the next attempt forward.
+    const answered = clock()
+
     switch (outcome.kind) {
       case 'sent':
-        await job.database.forTenant(actor, (tx) => job.store.markSent(tx, message.id, now))
+        await job.database.forTenant(actor, (tx) => job.store.markSent(tx, message.id, answered))
         report.sent += 1
         break
       case 'gone':
@@ -112,7 +116,7 @@ export async function sendDuePush(
               permanent: outcome.kind === 'refused',
               afterSeconds: outcome.kind === 'retry' ? outcome.afterSeconds : null,
             },
-            now,
+            answered,
           ),
         )
 
