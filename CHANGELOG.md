@@ -84,7 +84,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Aufgeben und die Vermerke des Push-Laufs nehmen zuerst die Schreibsperren des Betriebs, ebenso das Entfernen eines
   Geräts, das seine wartenden Nachrichten mitnimmt, und das Schreiben einer Nachricht. Die geht nur noch an Geräte, die
   es dann noch gibt; bisher scheiterte sie am Schlüssel, wenn eines dazwischen entfernt wurde. Ist keine Nachricht
-  fällig, nimmt das Abholen keine Sperre. Warum:
+  fällig oder zu spät, nehmen Abholen und Aufgeben keine Sperre. Warum:
   Das Entfernen sperrte über den Schlüssel zuerst die Nachrichten des Geräts und wollte danach die Schreibsperren, der
   Push-Lauf machte es umgekehrt, und PostgreSQL brach eine der beiden Seiten ab.
 - Ein Fehler beim Versand gilt nur noch für den Versuch, zu dem er gehört. Ein Lauf darf eine Mail wieder abholen,

@@ -295,6 +295,49 @@ describe('a message waiting', () => {
     expect(waited).toEqual([])
   })
 
+  it('is not given up on as too late without waiting for a logged change while none is', async () => {
+    await aDevice('lena')
+    await store.write(database, north.id, aDraft(), new Date())
+
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A long logged change: it holds the write locks of the tenant until it ends.
+    const changing = database.forTenant({ tenantId: north.id }, async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    // The message is good for an hour: nothing is late now.
+    const giving = database.forTenant({ tenantId: north.id }, (tx) =>
+      store.giveUpLate(tx, new Date()),
+    )
+    let waited: number | 'waiting'
+
+    try {
+      waited = await Promise.race([
+        giving,
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+      ])
+    } finally {
+      // Both transactions end, whatever giving up did.
+      release()
+      await Promise.allSettled([changing, giving])
+    }
+
+    expect(waited).toBe(0)
+  })
+
   it('is given up on once it would come too late, and stays with why', async () => {
     await aDevice('lena')
     const now = new Date()
@@ -432,12 +475,19 @@ describe('a device taken off while the pass is at its messages (opengewerk#1176)
   async function aChange() {
     const change = await admin.connect()
 
-    await change.query('begin')
-    await change.query(
-      `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
-              set_config('app.reason', 'Gerät abgemeldet', true)`,
-      [north.id],
-    )
+    try {
+      await change.query('begin')
+      await change.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                set_config('app.reason', 'Gerät abgemeldet', true)`,
+        [north.id],
+      )
+    } catch (error) {
+      // Handed on only once it is ready; else the connection goes back here.
+      await change.query('rollback').catch(() => undefined)
+      change.release()
+      throw error
+    }
 
     return change
   }

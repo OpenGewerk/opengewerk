@@ -342,6 +342,18 @@ export function pushStore<const Entry extends string, const Occasion extends str
     },
 
     async giveUpLate(tx, now) {
+      const isLate = and(eq(pushOutbox.status, 'pending'), lte(pushOutbox.expiresAt, now))
+      // Nothing late waits for nothing, as with a claim.
+      const [anyLate] = await tx
+        .select({ id: pushOutbox.id })
+        .from(pushOutbox)
+        .where(isLate)
+        .limit(1)
+
+      if (anyLate === undefined) {
+        return 0
+      }
+
       await holdTenantWrites(tx)
       const given = await tx
         .update(pushOutbox)
@@ -350,7 +362,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
           lastError: 'Nicht rechtzeitig zugestellt, die Nachricht wäre zu spät gekommen.',
           updatedAt: now,
         })
-        .where(and(eq(pushOutbox.status, 'pending'), lte(pushOutbox.expiresAt, now)))
+        .where(isLate)
         .returning({ id: pushOutbox.id })
 
       return given.length
