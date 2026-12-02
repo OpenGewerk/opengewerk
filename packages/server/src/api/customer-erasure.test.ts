@@ -23,6 +23,7 @@ import { recordPayment } from '../payments/payments.js'
 import { ApiModule } from './api.module.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
 import { testIdentities as identities } from './test-identity.js'
+import { inTheMorningOf } from '../deadlines/test-clock.js'
 
 /**
  * Customers under the deletion concept (#845): a request for deletion from
@@ -47,7 +48,14 @@ const owner = person('lena', ['owner'])
 const office = person('bruno', ['office'])
 const technician = person('tom', ['technician'])
 
-const today = berlinClock(new Date()).day
+// The day each test begins on: one taken once for the whole file went stale
+// past midnight, while the deadlines ran on the clock of the moment
+// (opengewerk#1182).
+let today = berlinClock(new Date()).day
+
+beforeEach(() => {
+  today = berlinClock(new Date()).day
+})
 
 function http() {
   return request(app.getHttpServer())
@@ -354,7 +362,7 @@ describe('a request for deletion (#845)', () => {
     const { customer } = await vossberg()
 
     await record(customer, { receivedOn: today })
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const { rows } = await admin.query<{
       source_label: string
@@ -380,7 +388,7 @@ describe('a request for deletion (#845)', () => {
 
     // Came in 25 days ago: due within the week, so the task is made now.
     await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const { rows } = await admin.query<{ title: string; customer_id: string | null }>(
       `select t.title, t.customer_id from tasks t join deadlines d on d.task_id = t.id
@@ -416,7 +424,7 @@ describe('a request for deletion (#845)', () => {
       await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
     ).body as RequestView
 
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     expect(await taskOf(view.request.id)).toBe('open')
 
@@ -434,7 +442,7 @@ describe('a request for deletion (#845)', () => {
       await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
     ).body as RequestView
 
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     expect(await taskOf(view.request.id)).toBe('open')
 
@@ -444,7 +452,7 @@ describe('a request for deletion (#845)', () => {
       "update erasure_requests set status = 'restricted', restricted_at = now() where id = $1",
       [view.request.id],
     )
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     expect(await taskOf(view.request.id)).toBe('done')
   })
@@ -455,14 +463,14 @@ describe('a request for deletion (#845)', () => {
       await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
     ).body as RequestView
 
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
     // As the version before 0169 makes it while the update runs: on the customer.
     await admin.query(
       `update tasks set customer_id = $2 where id = (select task_id from deadlines
         where kind = 'privacy.erasure_request' and source_id = $1)`,
       [view.request.id, customer],
     )
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const { rows } = await admin.query<{ customer_id: string | null; moves: number }>(
       `select t.customer_id,
@@ -484,7 +492,7 @@ describe('a request for deletion (#845)', () => {
       await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
     ).body as RequestView
 
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
     // Made on the customer by the version before, and answered before a pass
     // of this version took its values over: it drops with the customer on it.
     await admin.query(
@@ -496,7 +504,7 @@ describe('a request for deletion (#845)', () => {
       "update erasure_requests set status = 'restricted', restricted_at = now() where id = $1",
       [view.request.id],
     )
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const { rows } = await admin.query<{ status: string; customer_id: string | null }>(
       `select status, customer_id from deadlines
@@ -513,7 +521,7 @@ describe('a request for deletion (#845)', () => {
       await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
     ).body as RequestView
 
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     // Ticked off by mistake: the next pass takes the deadline as done too.
     await admin.query(
@@ -521,14 +529,14 @@ describe('a request for deletion (#845)', () => {
         where kind = 'privacy.erasure_request' and source_id = $1)`,
       [view.request.id],
     )
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
     // Opened again, while the request still waits for its answer.
     await admin.query(
       `update tasks set status = 'open' where id = (select task_id from deadlines
         where kind = 'privacy.erasure_request' and source_id = $1)`,
       [view.request.id],
     )
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     expect(await taskOf(view.request.id)).toBe('open')
   })
@@ -537,7 +545,7 @@ describe('a request for deletion (#845)', () => {
     const { customer } = await vossberg()
 
     await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const reader = JSON.stringify({
       userId: 'gerd',
@@ -841,7 +849,7 @@ describe('what is due (#845)', () => {
   it('is a customer with whom nothing runs, three years after its last contact', async () => {
     const { customer, family } = await vossberg()
 
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const { rows } = await admin.query<{ source_label: string; due_on: string }>(
       "select source_label, due_on::text from deadlines where kind = 'privacy.customer_erasure' and source_id = $1",
@@ -864,7 +872,7 @@ describe('what is due (#845)', () => {
     const { customer, job } = await vossberg()
 
     await admin.query("update jobs set status = 'active' where id = $1", [job])
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     expect(
       (
@@ -880,7 +888,7 @@ describe('what is due (#845)', () => {
        values ($1, $2, 'quote', 'issued', 'AN-2024-0001', '2024-05-01')`,
       [north, customer],
     )
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     // Not before the day: the list of deadlines holds no customer years ahead.
     expect(
@@ -907,7 +915,7 @@ describe('what is due (#845)', () => {
        values ($1, $2, $3, 5000, '2021-03-01', 'outside')`,
       [payment, north, customer],
     )
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     expect(
       (
@@ -923,7 +931,7 @@ describe('what is due (#845)', () => {
        values ($1, $2, 'refund', 5000, '2021-04-01')`,
       [north, payment],
     )
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const { rows } = await admin.query<{ source_label: string; due_on: string }>(
       "select source_label, due_on::text from deadlines where kind = 'privacy.customer_erasure' and source_id = $1",
@@ -940,7 +948,7 @@ describe('what is due (#845)', () => {
        values ($1, $2, $3, 1000, '2021-06-01', 'outside', '2021-06-01', now())`,
       [newId<'payment'>(), north, customer],
     )
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const { rows: still } = await admin.query<{ source_label: string }>(
       "select source_label from deadlines where kind = 'privacy.customer_erasure' and source_id = $1",
@@ -958,7 +966,7 @@ describe('what is due (#845)', () => {
        values ($1, 'privacy.customer_erasure', 12)`,
       [north],
     )
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const { rows } = await admin.query<{ due_on: string }>(
       "select due_on::text from deadlines where kind = 'privacy.customer_erasure' and source_id = $1",
@@ -1468,7 +1476,7 @@ describe('a request for deletion answered by erasing the customer (#845)', () =>
       await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
     ).body as RequestView
 
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     expect(await taskStateOf(view.request.id)).toBe('open')
 
@@ -1483,7 +1491,7 @@ describe('a request for deletion answered by erasing the customer (#845)', () =>
       await record(customer, { receivedOn: addDays(today as IsoDate, -25) }).expect(201)
     ).body as RequestView
 
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
     // Written by a release before the task came off the customer, it names him.
     await admin.query(
       `insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)

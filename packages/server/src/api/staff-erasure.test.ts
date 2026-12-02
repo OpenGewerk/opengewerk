@@ -24,6 +24,7 @@ import { dueStaffYears, holdStaffYear, staffYearKey } from '../privacy/staff-era
 import { ApiModule } from './api.module.js'
 import { type HeldQuery, holdQuery, waitingFor } from './test-hold.js'
 import { testIdentities as identities } from './test-identity.js'
+import { inTheMorningOf } from '../deadlines/test-clock.js'
 
 /**
  * The staff under the deletion concept (#846, decided on 04.11.2026): a
@@ -246,7 +247,7 @@ async function dueFor(who: string): Promise<Due[] | null> {
 }
 
 async function pass() {
-  await runDeadlinesOf({ database }, north, new Date())
+  await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 }
 
 /** A pass at night: the deadlines follow their sources, and nothing is done about them yet. */
@@ -2471,7 +2472,7 @@ describe('the file of somebody who left', () => {
        commit;`,
     )
     // What a deadline does waits for the morning of its day: the pass runs at noon.
-    await runDeadlinesOf({ database }, north, new Date(`${berlinClock(new Date()).day}T10:00:00Z`))
+    await runDeadlinesOf({ database }, north, inTheMorningOf())
 
     expect(
       await count(`select count(*) as n from absences where id = $1`, [dennis.dueSickness]),

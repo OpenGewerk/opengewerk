@@ -25,6 +25,7 @@ import {
 import { previewSession } from './preview-identity.js'
 import { openPreview } from './preview-server.js'
 import { plantSampleData } from './sample-data.js'
+import { inTheMorningOf } from '../deadlines/test-clock.js'
 
 /**
  * The preview lets every request through as the owner of a sample business.
@@ -341,7 +342,7 @@ describe('the sample data', () => {
 
   it('makes a deadline of the next inspection the recurring one names (#301)', async () => {
     // As the preview does when it starts, after the sample data.
-    await runDeadlinesOf({ database }, tenant.id, new Date())
+    await runDeadlinesOf({ database }, tenant.id, inTheMorningOf())
 
     // The sample data signs the recurring inspection 35 days back, and it
     // names its next one 48 months after.
@@ -363,7 +364,7 @@ describe('the sample data', () => {
   })
 
   it('proposes the file and the year of Dennis Kraft for deletion, as the boards "Datenschutz" draw them (#1033)', async () => {
-    await runDeadlinesOf({ database }, tenant.id, new Date())
+    await runDeadlinesOf({ database }, tenant.id, inTheMorningOf())
 
     const privacy = await read<{ due: { kind: string; name: string }[] | null }>('/privacy')
 
