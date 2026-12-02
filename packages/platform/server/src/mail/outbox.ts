@@ -45,14 +45,15 @@ export interface MailOutboxStore<Message extends OutboxMessage = OutboxMessage> 
   /**
    * Takes the messages that are due and marks them as being sent.
    *
-   * `skip locked` lets two passes run side by side without sending anything
-   * twice: a row one of them holds is invisible to the other until it
-   * commits, and by then it is no longer due.
-   *
    * The write locks of the tenant come first (`holdTenantWrites`), as with
    * every logged change: a deletion holds them while it empties the outbox,
    * and a pass that locked a row of it before would wait for them with the
-   * deletion waiting for the row (opengewerk#1172).
+   * deletion waiting for the row (opengewerk#1172). Two passes that claim at
+   * once therefore wait for each other, and the second finds nothing due
+   * once the first has claimed. Nothing due takes no lock at all.
+   *
+   * `skip locked` lets a pass go past a row that is being sent: it is held
+   * (`holdWaiting`) until it is out, and a pass does not wait for that.
    */
   claimDue(tx: TenantTransaction, now: Date, limit?: number): Promise<readonly Message[]>
   /**
