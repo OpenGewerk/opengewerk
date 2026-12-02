@@ -601,7 +601,7 @@ describe('a device', () => {
 
   it('answers 404 for a device that is not there without waiting for a logged change of the tenant', async () => {
     const change = await admin.connect()
-    let answer: Promise<number | 'waiting'> | null = null
+    let answer: Promise<number> | null = null
 
     try {
       await change.query('begin')
@@ -612,19 +612,22 @@ describe('a device', () => {
       )
       await change.query('select public.file_naming_lock($1)', [north.id])
 
-      answer = Promise.race([
-        http()
-          .delete(`/push/subscriptions/${newId()}`)
-          .set(testIdentityHeader, as('mia'))
-          .then((response) => response.status),
-        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
-      ])
+      answer = http()
+        .delete(`/push/subscriptions/${newId()}`)
+        .set(testIdentityHeader, as('mia'))
+        .then((response) => response.status)
 
-      expect(await answer).toBe(404)
+      expect(
+        await Promise.race([
+          answer,
+          new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+        ]),
+      ).toBe(404)
     } finally {
       await change.query('rollback').catch(() => undefined)
       change.release()
-      await answer
+      // The request ends too, whatever the race said.
+      await answer?.catch(() => undefined)
     }
   })
 
