@@ -1239,6 +1239,47 @@ describe('the instructions while the customer is deleted (GHSA-rwx6-q8x4-7q47)',
     ).toEqual([])
   })
 
+  it('are not written for a customer restricted while they were', async () => {
+    const { customer, job } = await aCall()
+    const recorded = await http()
+      .post('/privacy/requests')
+      .set('x-test-identity', office())
+      .send({
+        customerId: customer,
+        receivedOn: new Date().toISOString().slice(0, 10),
+        channel: 'email',
+      })
+      .expect(201)
+    // A logged change, as the restriction is: it holds the write locks of the
+    // business, the mail waits for them and reads again once it has them.
+    const restriction = {
+      text: `update erasure_requests set status = 'restricted', restricted_at = now() where id = $1`,
+      values: [(recorded.body as { request: { id: string } }).request.id],
+    }
+
+    expect(
+      await whileDeleting(admin, north.id, restriction, () =>
+        callInstructionsMail(database, north.id, {
+          kind: 'job_instructions',
+          jobId: job as JobId,
+          request: newId(),
+          customerId: customer,
+          to: { address: 'klaus.lehmann@example.com', name: 'Klaus Lehmann' },
+          requestedBy: 'britta',
+        }),
+      ),
+    ).toEqual([])
+
+    expect(
+      (
+        await admin.query(
+          "select id from mail_outbox where job_id = $1 and kind = 'job_instructions'",
+          [job],
+        )
+      ).rows,
+    ).toEqual([])
+  })
+
   it('are not written for a customer erased while they were', async () => {
     const { customer, job } = await aCall()
     const erasure = {
