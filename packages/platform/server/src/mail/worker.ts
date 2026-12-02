@@ -218,8 +218,7 @@ export async function runMailCycle<Message extends OutboxMessage>(
       // moment the database wrote it, a little after `now`, and would
       // otherwise wait for the next pass.
       const actor = { tenantId, reason: 'mail' }
-      const due = clock()
-      const claimed = await job.database.forTenant(actor, (tx) => job.outbox.claimDue(tx, due))
+      const claimed = await job.database.forTenant(actor, (tx) => job.outbox.claimDue(tx, clock))
 
       if (claimed.length === 0) {
         continue

@@ -62,20 +62,22 @@ function empty(): { -readonly [Key in keyof PushReport]: PushReport[Key] } {
 /**
  * Sends what is due in one tenant, or only the messages named, and writes
  * down what became of each: sent, tried again later, given up, or the device
- * taken off because its subscription is gone.
+ * taken off because its subscription is gone. `clock` is asked again for the
+ * claim, after it waited for the write locks of the tenant.
  */
 export async function sendDuePush(
   job: PushSending,
   tenantId: TenantId,
-  now: Date,
+  clock: () => Date,
   only?: readonly string[],
 ): Promise<PushReport> {
   const report = empty()
   const actor = { tenantId, reason: 'push' }
+  const now = clock()
   const claimed = await job.database.forTenant(actor, async (tx) => {
     report.failed += await job.store.giveUpLate(tx, now)
 
-    return job.store.claimDue(tx, now, only)
+    return job.store.claimDue(tx, clock, only)
   })
 
   for (const { message, subscription } of claimed) {
@@ -161,7 +163,7 @@ export async function runPushCycle<Entry extends string, Occasion extends string
       // The clock asked again: a message raised a moment ago carries the
       // moment the database wrote it, a little after `now`, and would
       // otherwise wait for the next pass.
-      const sent = await sendDuePush(job, tenantId, clock())
+      const sent = await sendDuePush(job, tenantId, clock)
 
       total.sent += sent.sent
       total.retried += sent.retried

@@ -54,8 +54,17 @@ export interface MailOutboxStore<Message extends OutboxMessage = OutboxMessage> 
    *
    * `skip locked` lets a pass go past a row that is being sent: it is held
    * (`holdWaiting`) until it is out, and a pass does not wait for that.
+   *
+   * `now` may be a clock, asked again once the locks are held: a long change
+   * of the tenant can hold them a while, and a claim counted from before the
+   * wait could have run out by the time it is written, so that the next pass
+   * takes the message again the moment this one commits.
    */
-  claimDue(tx: TenantTransaction, now: Date, limit?: number): Promise<readonly Message[]>
+  claimDue(
+    tx: TenantTransaction,
+    now: Date | (() => Date),
+    limit?: number,
+  ): Promise<readonly Message[]>
   /**
    * Holds a claimed message to the end of the transaction, if it still waits
    * as it was claimed, and says whether it does.
@@ -129,12 +138,14 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
 
   return {
     async claimDue(tx, now, limit = 20) {
+      const clock = typeof now === 'function' ? now : () => now
+      const isDue = (at: Date) => and(eq(outbox.status, 'pending'), lte(outbox.nextAttemptAt, at))
       // Nothing due waits for nothing: the locks below wait for every logged
       // change of the tenant, a long one too.
       const [anyDue] = await tx
         .select({ id: outbox.id })
         .from(outbox)
-        .where(and(eq(outbox.status, 'pending'), lte(outbox.nextAttemptAt, now)))
+        .where(isDue(clock()))
         .limit(1)
 
       if (anyDue === undefined) {
@@ -143,10 +154,12 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
 
       await holdTenantWrites(tx)
 
+      // The time after the wait, for what is due and for the claim.
+      const at = clock()
       const due = await tx
         .select({ id: outbox.id })
         .from(outbox)
-        .where(and(eq(outbox.status, 'pending'), lte(outbox.nextAttemptAt, now)))
+        .where(isDue(at))
         .orderBy(asc(outbox.nextAttemptAt), asc(outbox.createdAt))
         .limit(limit)
         .for('update', { skipLocked: true })
@@ -159,8 +172,8 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
         .update(outbox)
         .set({
           attempts: sql`${outbox.attempts} + 1`,
-          nextAttemptAt: minutesAfter(now, claimMinutes),
-          updatedAt: now,
+          nextAttemptAt: minutesAfter(at, claimMinutes),
+          updatedAt: at,
         })
         .where(
           inArray(

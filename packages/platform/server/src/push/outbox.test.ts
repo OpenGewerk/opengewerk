@@ -295,6 +295,54 @@ describe('a message waiting', () => {
     expect(waited).toEqual([])
   })
 
+  it('counts its claim from after it waited for the write locks of the tenant', async () => {
+    await aDevice('lena')
+    const start = new Date(Date.now() + 1_000)
+    const [id] = await store.write(
+      database,
+      north.id,
+      aDraft({ expiresAt: new Date(start.getTime() + minutes(60)) }),
+      start,
+    )
+    let time = start
+
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A long logged change: it holds the write locks of the tenant until it ends.
+    const changing = database.forTenant({ tenantId: north.id }, async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    const claim = database.forTenant({ tenantId: north.id }, (tx) => store.claimDue(tx, () => time))
+
+    try {
+      await standingInLine(admin, 1)
+      // The claim waited longer than a claim lasts.
+      time = new Date(start.getTime() + minutes(15))
+    } finally {
+      // Both transactions end, whatever the claim did.
+      release()
+      await Promise.allSettled([changing, claim])
+    }
+
+    const claimed = await claim
+
+    expect(claimed.map((entry) => entry.message.id)).toEqual([id])
+    expect(claimed[0]?.message.nextAttemptAt.getTime()).toBeGreaterThan(time.getTime())
+  })
+
   it('is not given up on as too late without waiting for a logged change while none is', async () => {
     await aDevice('lena')
     // Good for an hour: there, and not late.

@@ -474,7 +474,7 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
           store: this.rules.store,
         },
         identity.tenantId,
-        now,
+        () => new Date(),
         written,
       )
 

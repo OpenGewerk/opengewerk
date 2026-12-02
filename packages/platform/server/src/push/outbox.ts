@@ -130,11 +130,12 @@ export interface PushStore<Entry extends string = string, Occasion extends strin
    * Takes the messages that are due and not expired and marks them as being
    * sent, `skip locked` as for mail, so that two passes side by side send
    * nothing twice. `only` narrows it to messages just written, for a test
-   * message a route sends at once.
+   * message a route sends at once. `now` may be a clock, asked again once
+   * the write locks are held, as for mail.
    */
   claimDue(
     tx: TenantTransaction,
-    now: Date,
+    now: Date | (() => Date),
     only?: readonly string[],
     limit?: number,
   ): Promise<readonly ClaimedPush[]>
@@ -285,16 +286,24 @@ export function pushStore<const Entry extends string, const Occasion extends str
     forget,
 
     async claimDue(tx, now, only, limit = 50) {
-      const isDue = and(
-        eq(pushOutbox.status, 'pending'),
-        gt(pushOutbox.expiresAt, now),
-        // Messages just written are due whatever the clock of the database
-        // put into `next_attempt_at`, which runs apart from this one.
-        only ? inArray(pushOutbox.id, only as PushRow['id'][]) : lte(pushOutbox.nextAttemptAt, now),
-      )
+      const clock = typeof now === 'function' ? now : () => now
+      const isDue = (at: Date) =>
+        and(
+          eq(pushOutbox.status, 'pending'),
+          gt(pushOutbox.expiresAt, at),
+          // Messages just written are due whatever the clock of the database
+          // put into `next_attempt_at`, which runs apart from this one.
+          only
+            ? inArray(pushOutbox.id, only as PushRow['id'][])
+            : lte(pushOutbox.nextAttemptAt, at),
+        )
       // Nothing due waits for nothing; else the write locks of the tenant
       // come before the rows, as with every logged change (opengewerk#1176).
-      const [anyDue] = await tx.select({ id: pushOutbox.id }).from(pushOutbox).where(isDue).limit(1)
+      const [anyDue] = await tx
+        .select({ id: pushOutbox.id })
+        .from(pushOutbox)
+        .where(isDue(clock()))
+        .limit(1)
 
       if (anyDue === undefined) {
         return []
@@ -302,10 +311,13 @@ export function pushStore<const Entry extends string, const Occasion extends str
 
       await holdTenantWrites(tx)
 
+      // The time after the wait, for what is due and for the claim: one
+      // counted from before it could have run out as it is written.
+      const at = clock()
       const due = await tx
         .select({ id: pushOutbox.id })
         .from(pushOutbox)
-        .where(isDue)
+        .where(isDue(at))
         .orderBy(asc(pushOutbox.nextAttemptAt), asc(pushOutbox.createdAt))
         .limit(limit)
         .for('update', { skipLocked: true })
@@ -318,8 +330,8 @@ export function pushStore<const Entry extends string, const Occasion extends str
         .update(pushOutbox)
         .set({
           attempts: sql`${pushOutbox.attempts} + 1`,
-          nextAttemptAt: minutesAfter(now, pushClaimMinutes),
-          updatedAt: now,
+          nextAttemptAt: minutesAfter(at, pushClaimMinutes),
+          updatedAt: at,
         })
         .where(
           inArray(

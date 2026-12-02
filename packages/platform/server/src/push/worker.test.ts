@@ -297,7 +297,7 @@ describe('sending at once', () => {
     const report = await sendDuePush(
       { database, vapid, post: service.post, store },
       north.id,
-      now,
+      () => now,
       named ? [named] : [],
     )
 

@@ -223,6 +223,48 @@ describe('a message in the outbox', () => {
     expect(waited).toEqual([])
   })
 
+  it('counts its claim from after it waited for the write locks of the tenant', async () => {
+    const start = new Date()
+    const message = await aMessage({ nextAttemptAt: new Date(start.getTime() - 1) })
+    let time = start
+
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A long logged change: it holds the write locks of the tenant until it ends.
+    const changing = database.forTenant(actor(), async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    const claim = database.forTenant(actor(), (tx) => outbox.claimDue(tx, () => time))
+
+    try {
+      await standingInLine(admin, 1)
+      // The claim waited longer than a claim lasts.
+      time = new Date(start.getTime() + (claimMinutes + 5) * 60_000)
+    } finally {
+      // Both transactions end, whatever the claim did.
+      release()
+      await Promise.allSettled([changing, claim])
+    }
+
+    const [claimed] = await claim
+
+    expect(claimed?.id).toBe(message.id)
+    expect(claimed?.nextAttemptAt).toEqual(new Date(time.getTime() + claimMinutes * 60_000))
+  })
+
   it('is passed by without waiting while it is being sent', async () => {
     const now = new Date()
     const message = await aMessage({ nextAttemptAt: new Date(now.getTime() - 1) })
