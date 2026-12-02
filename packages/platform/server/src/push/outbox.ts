@@ -161,7 +161,7 @@ export interface PushStore<Entry extends string = string, Occasion extends strin
     row: Pick<PushRow, 'id' | 'attempts' | 'expiresAt'>,
     failure: PushFailure,
     now: Date,
-  ): Promise<'retry' | 'failed'>
+  ): Promise<'retry' | 'failed' | 'overtaken'>
 }
 
 /**
@@ -434,7 +434,9 @@ export function pushStore<const Entry extends string, const Occasion extends str
         failure.permanent || row.attempts >= pushMaximumAttempts || next >= row.expiresAt
 
       await holdTenantWrites(tx)
-      await tx
+      // Only for the attempt that failed: one claimed after it, once its
+      // claim ran out, may have sent the message meanwhile.
+      const marked = await tx
         .update(pushOutbox)
         .set({
           status: givenUp ? 'failed' : 'pending',
@@ -442,7 +444,18 @@ export function pushStore<const Entry extends string, const Occasion extends str
           nextAttemptAt: givenUp ? now : next,
           updatedAt: now,
         })
-        .where(eq(pushOutbox.id, row.id))
+        .where(
+          and(
+            eq(pushOutbox.id, row.id),
+            eq(pushOutbox.status, 'pending'),
+            eq(pushOutbox.attempts, row.attempts),
+          ),
+        )
+        .returning({ id: pushOutbox.id })
+
+      if (marked.length === 0) {
+        return 'overtaken'
+      }
 
       return givenUp ? 'failed' : 'retry'
     },

@@ -241,6 +241,44 @@ describe('a message waiting', () => {
     expect(claimed[0]?.message.attempts).toBe(1)
   })
 
+  it('is not put back by the failure of an attempt a later one overtook', async () => {
+    await aDevice('lena')
+    const [id] = await store.write(
+      database,
+      north.id,
+      aDraft({ expiresAt: new Date(Date.now() + minutes(60)) }),
+      new Date(),
+    )
+    const [first] = await database.forTenant({ tenantId: north.id }, (tx) =>
+      store.claimDue(tx, new Date(Date.now() + 1_000)),
+    )
+    // Its claim runs out, and the next pass claims and sends it.
+    const [second] = await database.forTenant({ tenantId: north.id }, (tx) =>
+      store.claimDue(tx, new Date(Date.now() + minutes(15))),
+    )
+
+    if (!first || !second) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    expect(second.message.id).toBe(id)
+    await database.forTenant({ tenantId: north.id }, (tx) =>
+      store.markSent(tx, second.message.id, new Date()),
+    )
+
+    expect(
+      await database.forTenant({ tenantId: north.id }, (tx) =>
+        store.markFailed(
+          tx,
+          first.message,
+          { reason: 'Der Push-Dienst antwortete mit 503.', permanent: false, afterSeconds: null },
+          new Date(),
+        ),
+      ),
+    ).toBe('overtaken')
+    expect((await messages()).find((row) => row.id === id)?.status).toBe('sent')
+  })
+
   it('is not claimed by its name once a pass claimed it', async () => {
     await aDevice('lena')
     const [id] = await store.write(database, north.id, aDraft(), new Date())
@@ -530,7 +568,7 @@ describe('a message that did not go out', () => {
     return row
   }
 
-  function failed(
+  async function failed(
     row: Awaited<ReturnType<typeof aMessage>>,
     attempts: number,
     failure: {
@@ -540,6 +578,12 @@ describe('a message that did not go out', () => {
     },
     now: Date,
   ) {
+    // The message as this attempt claimed it: the mark is for that one only.
+    await admin.query("update push_outbox set attempts = $2, status = 'pending' where id = $1", [
+      row.id,
+      attempts,
+    ])
+
     return database.forTenant({ tenantId: north.id }, (tx) =>
       store.markFailed(tx, { ...row, attempts }, failure, now),
     )
