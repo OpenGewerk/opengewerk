@@ -81,18 +81,18 @@ export async function sendDuePush(
   })
 
   for (const { message, subscription } of claimed) {
+    // The browser may be somebody else's by now: a device taken off or handed
+    // on while the pass worked on another message took this one with it.
+    if (!(await job.database.forTenant(actor, (tx) => job.store.stillWaiting(tx, message)))) {
+      continue
+    }
+
     // The time to live from the moment it goes, after whatever the pass waited
     // for before; one that ran out meanwhile is left to `giveUpLate`.
     const sending = clock()
     const ttl = (message.expiresAt.getTime() - sending.getTime()) / 1000
 
     if (ttl <= 0) {
-      continue
-    }
-
-    // The browser may be somebody else's by now: a device taken off or handed
-    // on while the pass worked on another message took this one with it.
-    if (!(await job.database.forTenant(actor, (tx) => job.store.stillWaiting(tx, message)))) {
       continue
     }
 
