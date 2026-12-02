@@ -23,6 +23,7 @@ import type { AccessRules } from '../authentication/access.js'
 import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { type PushTables, pushTestKind } from '../database/schema/push.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import { PUSH, type PushContext } from './context.js'
 import { type PushStore, type PushText, signedIn } from './outbox.js'
 import { endpointReachable } from './post.js'
@@ -271,7 +272,10 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
         // A browser somebody else signed up before is handed on, and nothing of
         // theirs goes along: their row goes, and with it, through the key,
         // every message still waiting for them. The new person gets a row of
-        // their own; the same person again keeps theirs.
+        // their own; the same person again keeps theirs. The write locks of
+        // the tenant come first: the messages go before the deletion is
+        // logged, and a pass over them holds the locks first (opengewerk#1176).
+        await holdTenantWrites(tx)
         await tx
           .delete(pushSubscriptions)
           .where(
@@ -323,8 +327,12 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
       @Param('id') id: string,
     ): Promise<{ readonly id: PushSubscriptionId }> {
       const { pushSubscriptions } = this.tables
-      const [removed] = await this.database.forTenant(identity, (tx) =>
-        tx
+      const [removed] = await this.database.forTenant(identity, async (tx) => {
+        // Its messages go with it: the write locks of the tenant first, as
+        // in every pass over them (opengewerk#1176).
+        await holdTenantWrites(tx)
+
+        return tx
           .delete(pushSubscriptions)
           .where(
             and(
@@ -332,8 +340,8 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
               eq(pushSubscriptions.userId, identity.userId),
             ),
           )
-          .returning({ id: pushSubscriptions.id }),
-      )
+          .returning({ id: pushSubscriptions.id })
+      })
 
       if (!removed) {
         throw new NotFoundException()

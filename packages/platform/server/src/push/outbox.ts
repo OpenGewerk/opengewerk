@@ -4,6 +4,7 @@ import { and, asc, eq, gt, inArray, isNotNull, lte, sql } from 'drizzle-orm'
 import type { Database, TenantTransaction } from '../database/database.js'
 import { authSessions } from '../database/schema/authentication.js'
 import { type PushTables, pushTestKind } from '../database/schema/push.js'
+import { holdTenantWrites } from '../database/write-order.js'
 
 /**
  * How long a message waits after each failed attempt, in minutes. Shorter than
@@ -167,6 +168,10 @@ export function pushStore<const Entry extends string, const Occasion extends str
   const { pushSubscriptions, pushOptOuts, pushOutbox } = tables as unknown as Tables
 
   async function forget(tx: TenantTransaction, subscriptionId: PushDevice['id']) {
+    // The messages of the device go with it, through the key, before the
+    // deletion is logged: the write locks of the tenant come first, as with
+    // every pass over the outbox, or the two wait for each other.
+    await holdTenantWrites(tx)
     await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.id, subscriptionId))
   }
 
@@ -252,20 +257,27 @@ export function pushStore<const Entry extends string, const Occasion extends str
     forget,
 
     async claimDue(tx, now, only, limit = 50) {
+      const isDue = and(
+        eq(pushOutbox.status, 'pending'),
+        gt(pushOutbox.expiresAt, now),
+        // Messages just written are due whatever the clock of the database
+        // put into `next_attempt_at`, which runs apart from this one.
+        only ? inArray(pushOutbox.id, only as PushRow['id'][]) : lte(pushOutbox.nextAttemptAt, now),
+      )
+      // Nothing due waits for nothing; else the write locks of the tenant
+      // come before the rows, as with every logged change (opengewerk#1176).
+      const [anyDue] = await tx.select({ id: pushOutbox.id }).from(pushOutbox).where(isDue).limit(1)
+
+      if (anyDue === undefined) {
+        return []
+      }
+
+      await holdTenantWrites(tx)
+
       const due = await tx
         .select({ id: pushOutbox.id })
         .from(pushOutbox)
-        .where(
-          and(
-            eq(pushOutbox.status, 'pending'),
-            gt(pushOutbox.expiresAt, now),
-            // Messages just written are due whatever the clock of the database
-            // put into `next_attempt_at`, which runs apart from this one.
-            only
-              ? inArray(pushOutbox.id, only as PushRow['id'][])
-              : lte(pushOutbox.nextAttemptAt, now),
-          ),
-        )
+        .where(isDue)
         .orderBy(asc(pushOutbox.nextAttemptAt), asc(pushOutbox.createdAt))
         .limit(limit)
         .for('update', { skipLocked: true })
@@ -308,6 +320,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
     },
 
     async giveUpLate(tx, now) {
+      await holdTenantWrites(tx)
       const given = await tx
         .update(pushOutbox)
         .set({
@@ -322,6 +335,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
     },
 
     async markSent(tx, id, now) {
+      await holdTenantWrites(tx)
       await tx
         .update(pushOutbox)
         .set({ status: 'sent', sentAt: now, lastError: null, updatedAt: now })
@@ -337,6 +351,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
       const givenUp =
         failure.permanent || row.attempts >= pushMaximumAttempts || next >= row.expiresAt
 
+      await holdTenantWrites(tx)
       await tx
         .update(pushOutbox)
         .set({
