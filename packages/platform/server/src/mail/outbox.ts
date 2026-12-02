@@ -77,12 +77,19 @@ export interface MailOutboxStore<Message extends OutboxMessage = OutboxMessage> 
    * The message went out. A deletion that emptied it meanwhile stays as the
    * deletion left it; anything else that gave it up while it went, the mail
    * server removed for one, gives way to what happened (GHSA-rwx6-q8x4-7q47).
+   * Only for the attempt that sent it: one claimed after it, once its claim
+   * ran out, made a link of its own for an invitation and sends again, so
+   * that the link that works arrives, if twice.
    *
    * Like the claim and every mark below, it takes the write locks of the
    * tenant before the row, so that it never holds the row a deletion wants
    * while waiting for the locks the deletion holds (opengewerk#1172).
    */
-  markSent(tx: TenantTransaction, id: Message['id'], now: Date): Promise<void>
+  markSent(
+    tx: TenantTransaction,
+    message: Pick<Message, 'id' | 'attempts'>,
+    now: Date,
+  ): Promise<void>
   /**
    * The message did not go out this time.
    *
@@ -190,13 +197,20 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
       return held !== undefined
     },
 
-    async markSent(tx, id, now) {
+    async markSent(tx, message, now) {
       await holdTenantWrites(tx)
       await tx
         .update(outbox)
         .set({ status: 'sent', sentAt: now, lastError: null, updatedAt: now })
-        // A deletion empties the address; nothing else does.
-        .where(and(eq(outbox.id, id), ne(outbox.recipientAddress, '')))
+        // A deletion empties the address; nothing else does. An attempt
+        // claimed after this one keeps the row: it sends what it made.
+        .where(
+          and(
+            eq(outbox.id, message.id),
+            ne(outbox.recipientAddress, ''),
+            eq(outbox.attempts, message.attempts),
+          ),
+        )
     },
 
     async markFailed(tx, row, failure, now) {

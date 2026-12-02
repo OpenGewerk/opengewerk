@@ -283,13 +283,26 @@ describe('a message in the outbox', () => {
       message.id,
     ])
 
-    await database.forTenant(actor(), (tx) => outbox.markSent(tx, message.id, now))
+    await database.forTenant(actor(), (tx) => outbox.markSent(tx, message, now))
 
     expect(await stateOf(message.id)).toMatchObject({
       status: 'sent',
       last_error: null,
       sent_at: now,
     })
+  })
+
+  it('is not marked sent by an attempt claimed before the one it waits for', async () => {
+    // Claimed a fifth time once the claim of the fourth ran out, after the
+    // fourth had sent: the fifth made a link of its own and sends again.
+    const message = await aMessage({ attempts: 5 })
+    const before = await stateOf(message.id)
+
+    await database.forTenant(actor(), (tx) =>
+      outbox.markSent(tx, { id: message.id, attempts: 4 }, new Date()),
+    )
+
+    expect(await stateOf(message.id)).toEqual(before)
   })
 })
 
@@ -386,7 +399,7 @@ describe('the messages of a tenant that removed its mail server', () => {
     const sent = await aMessage()
     const elsewhere = await aMessage({ tenantId: south.id })
     const now = new Date()
-    await database.forTenant(actor(), (tx) => outbox.markSent(tx, sent.id, now))
+    await database.forTenant(actor(), (tx) => outbox.markSent(tx, sent, now))
 
     await database.forTenant(actor(), (tx) =>
       outbox.giveUpPending(tx, 'Der Mailserver wurde entfernt.', now),

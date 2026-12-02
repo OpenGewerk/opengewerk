@@ -260,7 +260,7 @@ export async function runMailCycle<Message extends OutboxMessage>(
 
               if (went) {
                 await job.database.forTenant(actor, (tx) =>
-                  job.outbox.markSent(tx, message.id, clock()),
+                  job.outbox.markSent(tx, message, clock()),
                 )
                 report.sent += 1
               }

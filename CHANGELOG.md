@@ -91,7 +91,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   zuerst, sonst stießen sie umgekehrt mit dem Lauf zusammen.
 - Ein Fehler beim Versand gilt nur noch für den Versuch, zu dem er gehört. Ein Lauf darf eine Mail wieder abholen,
   wenn die zehn Minuten vorbei sind, für die ein anderer sie beansprucht hat; meldete der erste seinen Fehler erst
-  danach, gab er die Mail auf oder verschob sie, obwohl der neue Versuch sie gerade verschicken wollte. Ein solcher Fehler zählt im Lauf nicht mehr mit und landet nicht im Log, auch nicht mit der Adresse eines Kunden, die ein Löschen inzwischen geleert hat. Ein überholter Versuch macht auch keinen neuen Link für eine Einladung: Er verschickt nichts, und der Link der Mail, die hinaus ist, bleibt gültig. Warum: Eine
+  danach, gab er die Mail auf oder verschob sie, obwohl der neue Versuch sie gerade verschicken wollte. Ein solcher Fehler zählt im Lauf nicht mehr mit und landet nicht im Log, auch nicht mit der Adresse eines Kunden, die ein Löschen inzwischen geleert hat. Ein überholter Versuch macht auch keinen neuen Link für eine Einladung: Er verschickt nichts, und der Link der Mail, die hinaus ist, bleibt gültig. Ebenso vermerkt ein Versuch nur sich selbst als versendet: Hat ein späterer die Mail übernommen, weil der Anspruch abgelaufen war, schickt dieser sie noch einmal, bei einer Einladung mit seinem eigenen, gültigen Link. Warum: Eine
   Mail ging dann nicht hinaus, weil ein überholter Versuch gescheitert war.
 
 ### Sicherheit

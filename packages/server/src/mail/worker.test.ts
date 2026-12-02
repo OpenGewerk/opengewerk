@@ -629,7 +629,8 @@ describe('a message and the deletion of what it names', () => {
     [
       'is marked sent',
       (tx: Parameters<typeof outbox.markSent>[0], id: string) =>
-        outbox.markSent(tx, id as never, morning),
+        // The attempt the row has, as below.
+        outbox.markSent(tx, { id: id as never, attempts: 0 }, morning),
     ],
     [
       'is marked failed',
