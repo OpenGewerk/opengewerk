@@ -181,6 +181,10 @@ function aWeekdayBack(): IsoDate {
 const callDay = aWeekdayBack()
 
 describe('a call taken on the phone (#292)', () => {
+  // Types every field of a new customer and takes close to five seconds on a
+  // busy runner, the default limit (opengewerk#1178). A test cut off there
+  // still sends its appointment, after the next test has begun and stubbed
+  // `fetch` anew, and that one then sees an appointment nobody asked it for.
   it('becomes customer, site, service call and appointment in one go', async () => {
     const { router } = await mount('/auftraege/service')
 
@@ -242,7 +246,7 @@ describe('a call taken on the phone (#292)', () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe(`/auftraege/${String(job?.['id'])}`)
     })
-  })
+  }, 20_000)
 
   it('finds a customer who is there already and goes to one of its sites', async () => {
     await mount('/auftraege/service')
