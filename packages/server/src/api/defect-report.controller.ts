@@ -204,15 +204,18 @@ export class DefectReportController {
       const installationIds = [
         ...new Set(rows.map((row) => row.installationId).filter((id) => id !== null)),
       ]
+      // The installation, its acceptance and its warranty are what an access
+      // that may see installations sees: none of them for one that may not.
+      const seesInstallations = isAllowed(identity, 'installation.read')
       const named =
-        installationIds.length === 0
+        installationIds.length === 0 || !seesInstallations
           ? []
           : await tx
               .select({ id: installations.id, designation: installations.designation })
               .from(installations)
               .where(inArray(installations.id, installationIds))
       const acceptances =
-        ids.length === 0
+        ids.length === 0 || !seesInstallations
           ? []
           : await tx
               .select({ id: formRecords.id, performedOn: formRecords.performedOn })
@@ -250,7 +253,7 @@ export class DefectReportController {
               .orderBy(asc(attachments.createdAt), desc(attachmentVersions.createdAt))
       const windows = new Map<string, WarrantyWindow | null>()
 
-      for (const row of rows) {
+      for (const row of seesInstallations ? rows : []) {
         const key = `${String(row.installationId)}`
 
         if (!windows.has(key)) {

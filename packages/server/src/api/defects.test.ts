@@ -538,7 +538,7 @@ describe('the report of the defects of a job (#311)', () => {
       .expect(404)
   })
 
-  it('prints no photo for an access that may not read files', async () => {
+  it('prints no photo, installation, acceptance or warranty for an access that may only read jobs', async () => {
     printed.length = 0
     await http()
       .get(`/jobs/${job}/defect-report`)
@@ -559,6 +559,11 @@ describe('the report of the defects of a job (#311)', () => {
 
     expect(html).toContain('Typenschild fehlt.')
     expect(html).not.toContain('data:image/')
+    // What an access that may see installations sees.
+    expect(html).not.toContain('<th>Anlage</th>')
+    expect(html).not.toContain('Vorbehalt der Abnahme')
+    expect(html).not.toContain('aus der Abnahme')
+    expect(html).not.toContain('Gewährleistung bis')
   })
 
   it('reads only the photos within the bound of a page, and says how many more there are (#940)', async () => {

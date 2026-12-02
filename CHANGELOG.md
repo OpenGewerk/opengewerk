@@ -84,9 +84,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   verlangen neben „Förderprogramme ansehen“ jetzt auch „Anlagen ansehen“, weil sie Angaben und Protokolle der Anlage
   drucken. Fotos liegen nur mit „Dateien ansehen“ bei, Rechnungen nur mit „Belege ansehen“; fehlt ein Recht, sagt das
   Deckblatt an dieser Stelle, welches. Ebenso druckt der Mängelbericht die Fotos der Mängel nur für einen Zugang, der
-  Dateien ansehen darf. Die mitgelieferten Rollen betrifft das nicht: Wer bei ihnen Förderprogramme ansehen oder einen
+  Dateien ansehen darf, und Anlage, Abnahme und Gewährleistung nur für einen, der Anlagen ansehen darf. Die mitgelieferten Rollen betrifft das nicht: Wer bei ihnen Förderprogramme ansehen oder einen
   Mängelbericht holen darf, darf auch das andere. Warum: Mit einer eigenen Rolle, die nur Förderprogramme ansehen durfte,
-  ließen sich über die Unterlagen Anlage, Fotos und Rechnungen lesen, die dieser Zugang sonst nirgends sah, und mit einer, die nur Aufträge ansehen durfte, die Fotos der Mängel.
+  ließen sich über die Unterlagen Anlage, Fotos und Rechnungen lesen, die dieser Zugang sonst nirgends sah, und mit einer, die nur Aufträge ansehen durfte, die Fotos der Mängel und Angaben der Anlage.
 - Die Aufgabe zu einer Löschanfrage hängt an keinem Kunden mehr und kommt nicht mehr auf die Geräte derer, die für den
   Kunden arbeiten (GHSA-pp52-55hm-2pv7). Ihre Frist hängt wie die einer Auskunftsanfrage an niemandem, und Aufgaben,
   die schon angelegt sind, verlieren ihren Kunden mit dem Update (Migration 0169); ein Gerät, das eine hielt, lässt sie
