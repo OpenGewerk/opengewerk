@@ -474,6 +474,9 @@ describe('a file of a delivery', () => {
       // And the next one after it is read again.
       await put(new TextEncoder().encode('V nach dem ersten')).expect(200)
     } finally {
+      // A test that failed above leaves the first open: it ends here, and
+      // with it its read, so that the failure is told instead of a timeout.
+      server.closeAllConnections()
       await new Promise((resolve) => server.close(resolve))
     }
   })
