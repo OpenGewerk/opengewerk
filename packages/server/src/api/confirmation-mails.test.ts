@@ -764,6 +764,35 @@ describe('a confirmation while its customer is deleted (GHSA-rwx6-q8x4-7q47)', (
     expect(await customersOfMails('appointment_id', appointment.id)).toEqual([])
   })
 
+  it('of an appointment is not written beside an erasure that locks the customer first', async () => {
+    const customerId = await aCustomer()
+    const appointment = await anAppointment(await aJob(customerId))
+
+    // As `eraseCustomers` does: the customer first, the line of the erasure
+    // after. The mail waits for the customer, and the erasure for nothing the
+    // mail holds.
+    expect(
+      await whileDeleting(
+        admin,
+        north.id,
+        { text: 'select id from customers where id = $1 for update', values: [customerId] },
+        () =>
+          appointmentConfirmationMail(database, north.id, {
+            kind: 'appointment_confirmation',
+            appointmentId: appointment.id,
+            revision: appointment.version,
+            change: 'arranged',
+          }),
+        {
+          text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+           values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+          values: [north.id, customerId],
+        },
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('appointment_id', appointment.id)).toEqual([])
+  })
+
   // An erasure under the deletion concept leaves deleted_at unset; the line
   // of the erasure is what the mail has to see.
   it('of a service call is not written when an erasure ran while it was', async () => {

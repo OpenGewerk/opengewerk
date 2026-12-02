@@ -38,7 +38,7 @@ import {
   withCallInstructions,
 } from '../mail/attachments.js'
 import { runMailCycle } from '../mail/worker.js'
-import { callInstructionsMail } from '../notifications/call-mail.js'
+import { callInstructionsMail, signedEarlyStartMail } from '../notifications/call-mail.js'
 import { restrictedCustomerRefusal } from '../privacy/customer-erasure.js'
 import { legacyInstructionsFingerprint, unsignedWording } from '../service-calls/instructions.js'
 import { ApiModule } from './api.module.js'
@@ -1228,6 +1228,91 @@ describe('the instructions while the customer is deleted (GHSA-rwx6-q8x4-7q47)',
       },
       () => cycle(recording().transport),
     )
+
+    expect(
+      (
+        await admin.query(
+          "select id from mail_outbox where job_id = $1 and kind = 'job_instructions'",
+          [job],
+        )
+      ).rows,
+    ).toEqual([])
+  })
+
+  it('are not written beside an erasure that locks the customer first', async () => {
+    const { customer, job } = await aCall()
+
+    // As `eraseCustomers` does: the customer first, the line of the erasure
+    // after. The mail waits for the customer, and the erasure for nothing the
+    // mail holds.
+    expect(
+      await whileDeleting(
+        admin,
+        north.id,
+        { text: 'select id from customers where id = $1 for update', values: [customer] },
+        () =>
+          callInstructionsMail(database, north.id, {
+            kind: 'job_instructions',
+            jobId: job as JobId,
+            request: newId(),
+            customerId: customer,
+            to: { address: 'klaus.lehmann@example.com', name: 'Klaus Lehmann' },
+            requestedBy: 'britta',
+          }),
+        {
+          text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+           values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+          values: [north.id, customer],
+        },
+      ),
+    ).toEqual([])
+
+    expect(
+      (
+        await admin.query(
+          "select id from mail_outbox where job_id = $1 and kind = 'job_instructions'",
+          [job],
+        )
+      ).rows,
+    ).toEqual([])
+  })
+
+  it('go nowhere after a request signed at the door, beside an erasure that locks the customer first', async () => {
+    const { customer, job } = await aCall()
+    const { fingerprint } = await instructions(job)
+
+    // What the job sent before goes out first, so that only the request is
+    // left; its mail is written below, by its writer alone.
+    await cycle(recording().transport)
+    await push(app, technician(), [aRequest(job, fingerprint).operation])
+    const [request] = (
+      await admin.query<{ id: string }>('select id from early_start_requests where job_id = $1', [
+        job,
+      ])
+    ).rows
+
+    expect(request).toBeDefined()
+
+    // As `eraseCustomers` does: the customer first, the line of the erasure
+    // after. The mail waits for the customer, and the erasure for nothing the
+    // mail holds.
+    expect(
+      await whileDeleting(
+        admin,
+        north.id,
+        { text: 'select id from customers where id = $1 for update', values: [customer] },
+        () =>
+          signedEarlyStartMail(database, north.id, {
+            kind: 'early_start_signed',
+            requestId: request?.id ?? '',
+          }),
+        {
+          text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+           values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+          values: [north.id, customer],
+        },
+      ),
+    ).toEqual([])
 
     expect(
       (
