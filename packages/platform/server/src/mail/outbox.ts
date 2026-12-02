@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lte, ne, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, lte, ne, sql } from 'drizzle-orm'
 
 import type { TenantTransaction } from '../database/database.js'
 import { holdTenantWrites } from '../database/write-order.js'
@@ -75,13 +75,6 @@ export interface MailOutboxStore<Message extends OutboxMessage = OutboxMessage> 
    * claim leaves nothing to send (GHSA-rwx6-q8x4-7q47).
    */
   holdWaiting(tx: TenantTransaction, message: Pick<Message, 'id' | 'attempts'>): Promise<boolean>
-  /**
-   * A condition that holds while a message still waits as this attempt
-   * claimed it, for a statement that writes for the message alone, the link
-   * of an invitation for one. It locks nothing: what the text writes comes
-   * before the message is held.
-   */
-  stillWaiting(message: Pick<Message, 'id' | 'attempts'>): SQL
   /**
    * The message went out. A deletion that emptied it meanwhile stays as the
    * deletion left it; anything else that gave it up while it went, the mail
@@ -184,14 +177,6 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
         .returning()
 
       return claimed as unknown as readonly Message[]
-    },
-
-    stillWaiting(message) {
-      return sql`exists (select 1 from ${outbox} where ${and(
-        eq(outbox.id, message.id),
-        eq(outbox.status, 'pending'),
-        eq(outbox.attempts, message.attempts),
-      )})`
     },
 
     async holdWaiting(tx, message) {

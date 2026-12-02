@@ -144,11 +144,11 @@ async function textOf<Message extends OutboxMessage>(
     )
   }
 
-  // Made only while the message waits as this attempt claimed it: one that
-  // was overtaken would replace the link of the message that went out.
+  // Made only while the message is held as this attempt claimed it: one
+  // that was overtaken would replace the link of the message that went out.
   return message.body.replace(
     invitationLinkPlaceholder,
-    await job.invitationLinks(message, job.outbox.stillWaiting(message)),
+    await job.invitationLinks(message, (tx) => job.outbox.holdWaiting(tx, message)),
   )
 }
 

@@ -1,11 +1,12 @@
 import { invitationPath } from '@opengewerk/platform-domain'
-import { and, eq, type SQL } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 
 import { stillOpen } from '../authentication/administration.js'
 import { mintToken } from '../authentication/invitation.js'
-import type { Database } from '../database/database.js'
+import type { Database, TenantTransaction } from '../database/database.js'
 import type { OutboxMessage } from '../database/schema/mail-outbox.js'
 import { invitations } from '../database/schema/memberships.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import { MailDeliveryError } from './transport.js'
 
 /**
@@ -17,12 +18,12 @@ export const invitationLinkPlaceholder = '{{link}}'
 
 /**
  * Where the link of an invitation comes from, made as its message goes out.
- * `waiting`, when given, has to hold for the link to be made: the job hands
- * in that the message still waits as this attempt claimed it.
+ * `hold`, when given, has to hold the message for the link to be made: the
+ * job hands in that it still waits as this attempt claimed it.
  */
 export type InvitationLinkSource = (
   message: Pick<OutboxMessage, 'tenantId' | 'invitationId'>,
-  waiting?: SQL,
+  hold?: (tx: TenantTransaction) => Promise<boolean>,
 ) => Promise<string>
 
 /**
@@ -34,14 +35,18 @@ export type InvitationLinkSource = (
  * makes another token, and only the newest link works. The person then has
  * two mails and one working link, which is the price of never having a
  * working link in the database. An attempt overtaken by a later one, after
- * its claim ran out, makes none: the token is replaced only while `waiting`
- * holds, and the attempt that sends the message made its own.
+ * its claim ran out, makes none: the token is replaced only while `hold`
+ * finds the message as the attempt claimed it, and the attempt that sends
+ * the message made its own. The write locks of the tenant come first. A
+ * claim takes them as well, so that none comes between the question and the
+ * write, which would leave the token to the attempt it overtook; and they
+ * come before every lock on the outbox, since the token is a logged change.
  *
  * An invitation that is no longer open, called back, used or run out, gives
  * no link, and the message is given up on with the reason.
  */
 export function invitationLinks(database: Database, origin: string): InvitationLinkSource {
-  return async (message, waiting) => {
+  return async (message, hold) => {
     if (message.invitationId === null) {
       throw new MailDeliveryError('Der Nachricht fehlt die Einladung.', 'EINVITATION', null)
     }
@@ -49,13 +54,32 @@ export function invitationLinks(database: Database, origin: string): InvitationL
     const invitationId = message.invitationId
     const { token, hash } = mintToken()
 
-    const updated = await database.forTenant({ tenantId: message.tenantId, reason: 'mail' }, (tx) =>
-      tx
-        .update(invitations)
-        .set({ tokenHash: hash, updatedAt: new Date() })
-        .where(and(eq(invitations.id, invitationId), stillOpen(), waiting))
-        .returning({ id: invitations.id }),
+    const updated = await database.forTenant(
+      { tenantId: message.tenantId, reason: 'mail' },
+      async (tx) => {
+        if (hold) {
+          await holdTenantWrites(tx)
+
+          if (!(await hold(tx))) {
+            return null
+          }
+        }
+
+        return tx
+          .update(invitations)
+          .set({ tokenHash: hash, updatedAt: new Date() })
+          .where(and(eq(invitations.id, invitationId), stillOpen()))
+          .returning({ id: invitations.id })
+      },
     )
+
+    if (updated === null) {
+      throw new MailDeliveryError(
+        'Ein späterer Versuch hat die Nachricht übernommen.',
+        'EOVERTAKEN',
+        null,
+      )
+    }
 
     if (updated.length === 0) {
       throw new MailDeliveryError(

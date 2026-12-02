@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { hashToken } from '../authentication/invitation.js'
 import { type ProbeFoundation, probeFoundation } from '../authentication/probe-application.js'
+import { standingInLine } from '../database/test-database.js'
 import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { probeMailOutbox, probeSecrets } from '../database/probe-schema.js'
@@ -497,14 +498,120 @@ describe('a message about an invitation', () => {
         )
       ).rows[0]?.token_hash
     // The attempt that goes out makes its link.
-    const link = await links(message, outbox.stillWaiting(message))
+    const link = await links(message, (tx) => outbox.holdWaiting(tx, message))
     const token = /\/einladung\/([A-Za-z0-9_-]{43})$/.exec(link)?.[1] ?? ''
 
     // One claimed before it, overtaken once its claim ran out, makes none.
     await expect(
-      links(message, outbox.stillWaiting({ id: message.id, attempts: message.attempts - 1 })),
+      links(message, (tx) =>
+        outbox.holdWaiting(tx, { id: message.id, attempts: message.attempts - 1 }),
+      ),
     ).rejects.toThrow(MailDeliveryError)
     expect(await tokenHash()).toBe(hashToken(token))
+  })
+
+  // A claim takes the write locks of the tenant as well: none comes between
+  // the question and the write, which would leave the token to the attempt
+  // it overtook.
+  it('makes the link while it holds the message, so that a later claim waits for it', async () => {
+    const invitationId = await anInvitation()
+    await aMessageAbout(invitationId)
+    const actor = { tenantId: north.id, reason: 'mail' }
+    const [message] = await database.forTenant(actor, (tx) => outbox.claimDue(tx, soon()))
+
+    if (!message) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    const links = invitationLinks(database, origin)
+    // Somebody holds the invitation a moment, the office changing it perhaps.
+    const office = await admin.connect()
+    let making: Promise<string | { readonly failed: unknown }> | null = null
+    let claiming: Promise<readonly { readonly id: string }[]> | null = null
+
+    try {
+      await office.query('begin')
+      await office.query('select 1 from invitations where id = $1 for update', [invitationId])
+
+      making = links(message, (tx) => outbox.holdWaiting(tx, message)).catch((error: unknown) => ({
+        failed: error,
+      }))
+      await standingInLine(admin, 1)
+
+      // The claim of the attempt runs out meanwhile, and the next pass looks.
+      claiming = database.forTenant(actor, (tx) =>
+        outbox.claimDue(tx, new Date(Date.now() + 60 * 60_000)),
+      )
+      await standingInLine(admin, 2)
+      await office.query('commit')
+    } finally {
+      await office.query('rollback').catch(() => undefined)
+      office.release()
+      await Promise.allSettled([making, claiming])
+    }
+
+    const link = await making
+
+    if (typeof link !== 'string') {
+      throw link?.failed
+    }
+
+    const token = /\/einladung\/([A-Za-z0-9_-]{43})$/.exec(link)?.[1] ?? ''
+
+    expect((await claiming)?.map((row) => row.id)).toEqual([message.id])
+    const { rows } = await admin.query<{ token_hash: string }>(
+      'select token_hash from invitations where id = $1',
+      [invitationId],
+    )
+
+    expect(rows[0]?.token_hash).toBe(hashToken(token))
+  })
+
+  // A deletion takes the write locks of the tenant before it empties the
+  // outbox; the link takes them before it holds the message.
+  it('makes the link beside a deletion that empties the message, without the two waiting for each other', async () => {
+    const invitationId = await anInvitation()
+    await aMessageAbout(invitationId)
+    const [message] = await database.forTenant({ tenantId: north.id, reason: 'mail' }, (tx) =>
+      outbox.claimDue(tx, soon()),
+    )
+
+    if (!message) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    const deletion = await admin.connect()
+    let making: Promise<string | { readonly failed: unknown }> | null = null
+
+    try {
+      await deletion.query('begin')
+      await deletion.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                set_config('app.reason', 'Kunde gelöscht', true)`,
+        [north.id],
+      )
+      await deletion.query('select public.file_naming_lock($1)', [north.id])
+
+      making = invitationLinks(database, origin)(message, (tx) =>
+        outbox.holdWaiting(tx, message),
+      ).catch((error: unknown) => ({ failed: error }))
+      await standingInLine(admin, 1)
+
+      await deletion.query("update mail_outbox set recipient_address = '' where id = $1", [
+        message.id,
+      ])
+      await deletion.query('commit')
+    } finally {
+      await deletion.query('rollback').catch(() => undefined)
+      deletion.release()
+      await making
+    }
+
+    const made = await making
+
+    if (typeof made !== 'string') {
+      throw made?.failed
+    }
   })
 
   it('is given up on when the invitation is no longer open', async () => {
