@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type ProbeFoundation, probeFoundation } from '../authentication/probe-application.js'
 import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
+import { standingInLine } from '../database/test-database.js'
 import { holdTenantWrites } from '../database/write-order.js'
 import { probeMailOutbox } from '../database/probe-schema.js'
 import {
@@ -165,20 +166,17 @@ describe('a message in the outbox', () => {
     // The claim holds the write locks of the tenant first, as every logged
     // change does (opengewerk#1172): the second waits for the first to end.
     const second = database.forTenant(actor(), (tx) => outbox.claimDue(tx, now))
-    let waited: string
 
     try {
-      waited = await Promise.race([
-        second.then(() => 'claimed'),
-        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 500)),
-      ])
+      // Let go only once PostgreSQL says the second waits for a lock: one that
+      // had not reached the database yet would pass a timer all the same.
+      await standingInLine(admin, 1)
     } finally {
       // Both transactions end, whatever the second did.
       release()
       await Promise.allSettled([first, second])
     }
 
-    expect(waited).toBe('waiting')
     expect((await first).map((row) => row.id)).toEqual([message.id])
     expect(await second).toEqual([])
   })
