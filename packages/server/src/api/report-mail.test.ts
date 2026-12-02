@@ -465,6 +465,36 @@ describe('a report signed on site', () => {
     expect(post.sent[0]?.to.address).toBe('erika.berg@example.org')
     expect(post.sent[0]?.attachments[0]?.filename).toBe('Regiebericht unterschrieben.pdf')
   })
+
+  // The pass looks at it every minute until the office sends it by hand, and
+  // without an address nothing goes out to make them for.
+  it('makes no shipped instructions while its customer has no address', async () => {
+    const id = await signedReport(north, null)
+
+    await admin.query('delete from instructions where tenant_id = $1', [north.id])
+
+    try {
+      expect(
+        await signedDocument(database, north.id, {
+          kind: 'report_signed',
+          documentId: id as never,
+        }),
+      ).toEqual([])
+      expect(
+        (
+          await admin.query<{ n: number }>(
+            'select count(*)::int as n from instructions where tenant_id = $1',
+            [north.id],
+          )
+        ).rows,
+      ).toEqual([{ n: 0 }])
+    } finally {
+      // The other tests find them as a business does that looked once.
+      await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+        ensureShippedInstructions(tx, north.id),
+      )
+    }
+  })
 })
 
 describe('a delivery note signed on site (#299)', () => {
