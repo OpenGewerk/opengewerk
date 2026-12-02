@@ -127,6 +127,11 @@ export interface PushStore<Entry extends string = string, Occasion extends strin
   /** Takes a device off, and its messages with it. */
   forget(tx: TenantTransaction, subscriptionId: PushDevice['id']): Promise<void>
   /**
+   * Whether a claimed message still waits as this attempt claimed it: a
+   * device taken off or handed on to somebody else took it with it.
+   */
+  stillWaiting(tx: TenantTransaction, message: Pick<PushRow, 'id' | 'attempts'>): Promise<boolean>
+  /**
    * Takes the messages that are due and not expired and marks them as being
    * sent, `skip locked` as for mail, so that two passes side by side send
    * nothing twice. `only` narrows it to messages just written, for a test
@@ -292,6 +297,21 @@ export function pushStore<const Entry extends string, const Occasion extends str
     },
 
     forget,
+
+    async stillWaiting(tx, message) {
+      const [still] = await tx
+        .select({ id: pushOutbox.id })
+        .from(pushOutbox)
+        .where(
+          and(
+            eq(pushOutbox.id, message.id),
+            eq(pushOutbox.status, 'pending'),
+            eq(pushOutbox.attempts, message.attempts),
+          ),
+        )
+
+      return still !== undefined
+    },
 
     async claimDue(tx, now, only, limit = 50) {
       const clock = typeof now === 'function' ? now : () => now

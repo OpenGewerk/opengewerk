@@ -44,7 +44,7 @@ export interface PushReport {
 /** What sending needs of a store, the same whatever an application's entries and occasions are. */
 export type DeliveringStore = Pick<
   PushStore,
-  'claimDue' | 'giveUpLate' | 'markSent' | 'markFailed' | 'forget'
+  'claimDue' | 'giveUpLate' | 'markSent' | 'markFailed' | 'forget' | 'stillWaiting'
 >
 
 /** What sending needs: the database, the key and the way out, and the store. */
@@ -87,6 +87,12 @@ export async function sendDuePush(
     const ttl = (message.expiresAt.getTime() - sending.getTime()) / 1000
 
     if (ttl <= 0) {
+      continue
+    }
+
+    // The browser may be somebody else's by now: a device taken off or handed
+    // on while the pass worked on another message took this one with it.
+    if (!(await job.database.forTenant(actor, (tx) => job.store.stillWaiting(tx, message)))) {
       continue
     }
 

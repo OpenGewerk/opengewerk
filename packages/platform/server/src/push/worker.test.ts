@@ -286,6 +286,32 @@ describe('a device', () => {
     expect(service.posted).toHaveLength(1)
   })
 
+  it('is not sent to a browser handed on while the pass worked on another', async () => {
+    await aDevice('lena')
+    await aDevice('lena')
+    const service = recordingPost()
+    waiting.set('lena', ['P-0042'])
+    // While the first goes, the other browser is handed on or taken off: its
+    // row goes, and its message with it.
+    const handing: typeof service = {
+      ...service,
+      post: async (endpoint, headers, body) => {
+        if (service.posted.length === 0) {
+          const other = (await devices()).find((device) => device.endpoint !== endpoint)
+
+          if (other) {
+            await database.forTenant({ tenantId: north.id }, (tx) => store.forget(tx, other.id))
+          }
+        }
+
+        return service.post(endpoint, headers, body)
+      },
+    }
+
+    expect(await runPushCycle(job(handing))).toMatchObject({ sent: 1 })
+    expect(service.posted).toHaveLength(1)
+  })
+
   it('goes with the time to live it has left as it goes, not as the pass began', async () => {
     await aDevice('lena')
     await aDevice('lena')
