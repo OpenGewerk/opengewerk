@@ -499,6 +499,50 @@ describe('a device', () => {
     })
   }
 
+  // A change of roles locks the memberships of the tenant before it writes;
+  // the key of a new device checks the membership of its person.
+  it('is taken beside a change of roles that locks the memberships first, without the two waiting for each other', async () => {
+    const { body } = subscription('https://fcm.googleapis.com/fcm/send/rollen:abc')
+    const roles = await admin.connect()
+    let answer: Promise<{ readonly status: number } | { readonly failed: unknown }> | null = null
+
+    try {
+      await roles.query('begin')
+      await roles.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                set_config('app.reason', 'Rollen', true)`,
+        [north.id],
+      )
+      await roles.query('select 1 from memberships where tenant_id = $1 for update', [north.id])
+
+      answer = (async () => {
+        try {
+          return await subscribe('lena', body)
+        } catch (error) {
+          return { failed: error }
+        }
+      })()
+
+      await standingInLine(admin, 1)
+      await roles.query('select public.file_naming_lock($1)', [north.id])
+      await roles.query('commit')
+
+      const taken = await answer
+
+      if ('failed' in taken) {
+        throw taken.failed
+      }
+
+      expect(taken.status).toBe(200)
+    } finally {
+      // Ends the transaction and gives the connection back whatever went
+      // wrong above, and lets the request end before the test does.
+      await roles.query('rollback').catch(() => undefined)
+      roles.release()
+      await answer
+    }
+  })
+
   it('is not listed once its session has ended', async () => {
     await subscribe('lena', subscription().body)
     await admin.query("delete from auth_sessions where id = 'session-lena'")

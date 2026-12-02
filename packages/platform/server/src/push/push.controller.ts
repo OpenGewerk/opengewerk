@@ -22,6 +22,7 @@ import { CurrentIdentity, type RequestIdentity } from '../api/identity.js'
 import type { AccessRules } from '../authentication/access.js'
 import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
+import { memberships } from '../database/schema/memberships.js'
 import { type PushTables, pushTestKind } from '../database/schema/push.js'
 import { holdTenantWrites } from '../database/write-order.js'
 import { PUSH, type PushContext } from './context.js'
@@ -275,6 +276,19 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
         // their own; the same person again keeps theirs. The write locks of
         // the tenant come first: the messages go before the deletion is
         // logged, and a pass over them holds the locks first (opengewerk#1176).
+        // Before them the membership the key of the new row checks: a change
+        // of roles locks the memberships before it writes, and the two would
+        // wait for each other with the write locks taken first.
+        await tx
+          .select({ userId: memberships.userId })
+          .from(memberships)
+          .where(
+            and(
+              eq(memberships.tenantId, identity.tenantId),
+              eq(memberships.userId, identity.userId),
+            ),
+          )
+          .for('key share')
         await holdTenantWrites(tx)
         await tx
           .delete(pushSubscriptions)
