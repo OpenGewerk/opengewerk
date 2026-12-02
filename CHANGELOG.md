@@ -77,6 +77,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.
+- Zwei Testdateien scheitern nicht mehr gelegentlich (#1178, #1179). Der Test, der einen Serviceeinsatz samt neuem
+  Kunden und Termin anlegt, darf zwanzig Sekunden statt fünf brauchen; brach er ab, ging sein Termin erst im nächsten
+  Test hinaus, und der sah einen Termin, wo keiner hingehörte. Die beiden Tests der Grenze für Dateien eines Imports
+  warten, bis die zurückgehaltene Datei wirklich gelesen wird, statt gleichzeitig eine zweite zu schicken, die ihr den
+  Platz wegnehmen konnte. Warum: Beide wurden ohne eine Änderung am Code rot; Bildschirm und Grenze arbeiten richtig.
 
 ### Sicherheit
 

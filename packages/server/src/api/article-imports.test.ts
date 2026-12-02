@@ -92,6 +92,22 @@ function put(
     .send(Buffer.from(bytes))
 }
 
+/**
+ * Waits until the controller reads the file a test holds open (opengewerk#1179).
+ * Sent at once after it, a second file could otherwise take the place of the
+ * business first, and the held file would be the one refused.
+ */
+async function whileReading(controller: ArticleImportsController) {
+  const reading = controller as unknown as { held: number }
+
+  await vi.waitFor(
+    () => {
+      expect(reading.held).toBeGreaterThan(0)
+    },
+    { timeout: 10_000, interval: 10 },
+  )
+}
+
 async function upload(bytes: Uint8Array, who = office): Promise<string> {
   const answer = await put(bytes, who).expect(200)
 
@@ -423,16 +439,9 @@ describe('a file of a delivery', () => {
 
       first.write(Buffer.from(bytes.subarray(0, 1000)))
 
-      // Until the first is being read, a second goes through; once it is, a
-      // second is refused.
-      let second = 0
-
-      for (let attempt = 0; attempt < 100 && second !== 429; attempt += 1) {
-        second = (await put(new TextEncoder().encode(`V ${String(attempt)}`))).status
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      }
-
-      expect(second).toBe(429)
+      // Once the first is being read, a second is refused.
+      await whileReading(app.get(ArticleImportsController))
+      await put(new TextEncoder().encode('V neben dem ersten')).expect(429)
 
       // Another business is not locked out by it; with the instance holding
       // no more than the first one announced, it would be.
@@ -574,15 +583,9 @@ describe('a file of a delivery', () => {
     few.write(Buffer.alloc(1, 0x42))
 
     try {
-      // Held once its own business is refused a second file.
-      let second = 0
-
-      for (let attempt = 0; attempt < 100 && second !== 429; attempt += 1) {
-        second = (await put(new TextEncoder().encode(`V neben wenigen ${String(attempt)}`))).status
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      }
-
-      expect(second).toBe(429)
+      // Once it is read, its own business is refused a second file.
+      await whileReading(controller)
+      await put(new TextEncoder().encode('V neben wenigen Bytes')).expect(429)
 
       await put(
         new TextEncoder().encode('V eines anderen Betriebs neben wenigen Bytes'),
