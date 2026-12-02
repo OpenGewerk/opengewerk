@@ -126,6 +126,14 @@ async function whileReading(controller: ArticleImportsController, answered: Prom
   }
 }
 
+/**
+ * Before a limit test sends: bytes still held are the rest of a test that
+ * failed before, and are told as such instead of a failure that follows.
+ */
+function nothingHeld(controller: ArticleImportsController) {
+  expect((controller as unknown as { held: number }).held, 'bytes held from a test before').toBe(0)
+}
+
 /** The status the server answers a request with that a test sends by hand. */
 function answerOf(sent: ClientRequest): Promise<number> {
   const answered = new Promise<number>((resolve, reject) => {
@@ -446,6 +454,7 @@ describe('a file of a delivery', () => {
   it('is read one at a time for each business, and a second one meanwhile is refused before its body is read', async () => {
     const server = app.getHttpServer() as Server
 
+    nothingHeld(app.get(ArticleImportsController))
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 
     try {
@@ -503,8 +512,9 @@ describe('a file of a delivery', () => {
       // And the next one after it is read again.
       await put(new TextEncoder().encode('V nach dem ersten')).expect(200)
     } finally {
-      // A test that failed above leaves the first open: it ends here, and
-      // with it its read, so that the failure is told instead of a timeout.
+      // A test that failed above leaves the first open: it ends here, so
+      // that the failure is told instead of a timeout. Its place on the
+      // instance comes back only once the read notices, after the test.
       server.closeAllConnections()
       await new Promise((resolve) => server.close(resolve))
     }
@@ -590,6 +600,9 @@ describe('a file of a delivery', () => {
 
   it('holds on the instance only the bytes it announced, so that a business announcing a few locks out no other', async () => {
     const controller = app.get(ArticleImportsController)
+
+    nothingHeld(controller)
+
     const before = controller.readLimits
     const server = app.getHttpServer() as Server
 
