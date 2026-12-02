@@ -24,14 +24,17 @@ permissions: {}
 jobs:
   security-review:
     name: Security-Review
-    uses: OpenGewerk/.github/.github/workflows/security-review.yml@fa57df6d93926007fa9ebe03f68faa0cae771f4c # main
+    uses: OpenGewerk/.github/.github/workflows/security-review.yml@1cbebb2c8120e7bf8e2c1b06a75e759a8f6e5b73 # main
     # The test database of this repository, as its tests expect it. The
     # review starts a PostgreSQL of its own for it, inside its sandbox.
     with:
       database: postgres://opengewerk:opengewerk@127.0.0.1:5433/opengewerk_test
+    # checks for the check run with the result, issues for the issues a pull
+    # request closes, which the review measures it against.
     permissions:
+      checks: write
       contents: read
       id-token: write
+      issues: read
       pull-requests: write
       security-events: write
-      statuses: write
