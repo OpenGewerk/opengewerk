@@ -247,7 +247,7 @@ async function dueFor(who: string): Promise<Due[] | null> {
 }
 
 async function pass() {
-  await runDeadlinesOf({ database }, north, inTheMorningOf(today))
+  await noonPass()
 }
 
 /** A pass at night: the deadlines follow their sources, and nothing is done about them yet. */
@@ -257,7 +257,7 @@ async function nightPass() {
 
 /** A pass at noon, after the morning: what a deadline does is done. */
 function noonPass() {
-  return runDeadlinesOf({ database }, north, new Date(`${today}T10:00:00Z`))
+  return runDeadlinesOf({ database }, north, inTheMorningOf(today))
 }
 
 /** Switches a kind of erasure to go by itself, in the name of whoever leads. */
@@ -2472,7 +2472,7 @@ describe('the file of somebody who left', () => {
        commit;`,
     )
     // What a deadline does waits for the morning of its day: the pass runs at noon.
-    await runDeadlinesOf({ database }, north, inTheMorningOf())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     expect(
       await count(`select count(*) as n from absences where id = $1`, [dennis.dueSickness]),

@@ -1251,7 +1251,7 @@ describe('deleting a customer (#845)', () => {
 
     await http().put('/privacy/automations/customer').set('x-test-identity', owner).expect(200)
     // What a deadline does waits for the morning of its day: the pass runs at noon.
-    await runDeadlinesOf({ database }, north, new Date(`${today}T10:00:00Z`))
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const { rows } = await admin.query<{ automatic: boolean; created_by: string }>(
       "select automatic, created_by from erasures where kind = 'customer' and record_id = $1",
