@@ -178,8 +178,15 @@ export class DefectReportController {
         throw new NotFoundException()
       }
 
-      const [customer] = await tx.select().from(customers).where(eq(customers.id, job.customerId))
-      const [site] = job.siteId ? await tx.select().from(sites).where(eq(sites.id, job.siteId)) : []
+      // The customer and the site as an access that may see them sees them,
+      // as the sync gives them: neither for one that may not.
+      const [customer] = isAllowed(identity, 'customer.read')
+        ? await tx.select().from(customers).where(eq(customers.id, job.customerId))
+        : []
+      const [site] =
+        job.siteId && isAllowed(identity, 'site.read')
+          ? await tx.select().from(sites).where(eq(sites.id, job.siteId))
+          : []
       const [letterhead] = await tx
         .select()
         .from(letterheads)
@@ -268,7 +275,7 @@ export class DefectReportController {
           phone: letterhead?.phone ?? null,
           email: letterhead?.email ?? null,
         },
-        customer: customer?.name ?? '',
+        customer: customer?.name ?? null,
         job: { designation: job.designation, number: job.number },
         site: site
           ? [site.designation, ...addressLines(site, 'DE')].filter(present).join(', ')
@@ -317,8 +324,15 @@ export class DefectReportController {
             ),
           ),
           steps: [
-            acceptedOn
-              ? { label: defectStatusLabel.reported, who: 'aus der Abnahme', at: day(acceptedOn) }
+            // From an acceptance as its row says, which the device of a job
+            // holds as well; the day of the acceptance is the day it was
+            // reported.
+            row.acceptanceRecordId !== null
+              ? {
+                  label: defectStatusLabel.reported,
+                  who: 'aus der Abnahme',
+                  at: day(acceptedOn ?? reportedOn),
+                }
               : {
                   label: defectStatusLabel.reported,
                   who: nameOf(row.createdBy),
