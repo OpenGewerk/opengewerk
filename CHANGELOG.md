@@ -131,6 +131,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   20 Minuten voraus: In den letzten 27 Minuten des Übergangs geht eine Rechnung, die als PDF ohne E-Rechnung gehen
   sollte, nicht mehr hinaus. Warum: Eine Mail, die während des Löschens entstand oder schon abgeholt war, ging mit
   Namen und Adresse hinaus, und der Vermerk überschrieb „Kunde gelöscht“.
+- Einschränkung: Laufen zwei Prozesse den Mail- oder den Push-Lauf zugleich, was eine Instanz von sich aus nicht tut,
+  kann ein Vermerk am Ende falsch stehen. Eine Mail, die der erste zugestellt hat, steht als gescheitert da, wenn der
+  zweite sie nach Ablauf des Anspruchs übernommen hat und endgültig scheitert; bei Push kann der Fehler eines
+  überholten Versuchs den Vermerk eines späteren überschreiben.
 - Einschränkung: Bricht die Verbindung zur Datenbank genau ab, während eine Mail an einen Kunden hinausgeht, ist ihre
   Zeile nicht mehr gehalten. Ein Löschen dieses Kunden im selben Moment kann dann vor dem Ende des Versands durchgehen.
 - Einschränkung: Das automatische Löschen aus dem Fristenlauf schreibt zuerst die Frist und sperrt erst dann den Kunden.

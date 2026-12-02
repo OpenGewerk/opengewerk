@@ -610,7 +610,8 @@ describe('a report signed on site while its customer is deleted (GHSA-rwx6-q8x4-
                     request: `by-hand-${report}`,
                     to: { address: 'berg@example.org', name: 'Erika Berg' },
                     attachment: 'pdf',
-                    requestedBy: null,
+                    // Somebody of the office, as `as` names them.
+                    requestedBy: 'test',
                   }),
             {
               text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
