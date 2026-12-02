@@ -102,11 +102,15 @@ async function whileReading(controller: ArticleImportsController, answered: Prom
   const reading = controller as unknown as { held: number }
   let status: number | null = null
 
+  let failure: unknown = null
+
   void answered.then(
     (code) => {
       status = code
     },
-    () => undefined,
+    (error: unknown) => {
+      failure = error ?? 'no reason'
+    },
   )
 
   // The field the controller keeps its bytes in: a test that no longer finds
@@ -116,6 +120,10 @@ async function whileReading(controller: ArticleImportsController, answered: Prom
   for (const until = Date.now() + 10_000; !(reading.held > 0);) {
     if (status !== null) {
       throw new Error(`The held file was answered with ${String(status)} before it was read.`)
+    }
+
+    if (failure !== null) {
+      throw new Error('The held file failed before it was read.', { cause: failure })
     }
 
     if (Date.now() > until) {
