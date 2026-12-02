@@ -593,13 +593,17 @@ describe('the papers of a funding programme at an installation (#307)', () => {
     return JSON.stringify({ userId: 'gerd', tenantId: north.id, roles: ['office'], rights })
   }
 
-  it('are refused to an access that may not see installations', async () => {
+  it.each([
+    ['installations', ['funding_program.read', 'customer.read', 'site.read'], 'installation.read'],
+    ['customers', ['funding_program.read', 'installation.read', 'site.read'], 'customer.read'],
+    ['sites', ['funding_program.read', 'installation.read', 'customer.read'], 'site.read'],
+  ] as const)('are refused to an access that may not see %s', async (_, rights, missing) => {
     const answer = await http()
       .get(`/installations/${wallbox}/funding/${program}`)
-      .set('x-test-identity', access('funding_program.read'))
+      .set('x-test-identity', access(...rights))
       .expect(403)
 
-    expect(refusal(answer)).toBe(missingPermission('installation.read'))
+    expect(refusal(answer)).toBe(missingPermission(missing))
   })
 
   it('lay in no photo and no invoice for an access that may read neither files nor documents', async () => {
@@ -614,7 +618,7 @@ describe('the papers of a funding programme at an installation (#307)', () => {
 
     const { pages, printed } = await papers(
       `/installations/${wallbox}/funding/${program}`,
-      access('funding_program.read', 'installation.read'),
+      access('funding_program.read', 'installation.read', 'customer.read', 'site.read'),
     )
     const cover = printed[0]?.html ?? ''
 

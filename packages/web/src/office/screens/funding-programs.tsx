@@ -622,8 +622,8 @@ const link =
  * The card "Förderunterlagen" of a PV system, a battery or a wallbox (#307),
  * as the board "Wallbox" draws it: a programme for its kind and the PDF the
  * server puts together. With the right to the programmes; the server asks
- * for the right to see installations too, and lays in photos and invoices
- * only for an access that may read files and documents.
+ * for the rights to see installations, customers and sites too, and lays in
+ * photos and invoices only for an access that may read files and documents.
  */
 export function FundingSection({
   installationId,

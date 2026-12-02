@@ -508,11 +508,14 @@ export class FundingPapersController {
     @Param('programId') programId: string,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
-    // The papers print the installation and its protocols, which only an
-    // access that may see installations sees; its photos and invoices only
-    // one that may read files and documents.
-    if (!isAllowed(identity, 'installation.read')) {
-      throw new ForbiddenException(missingPermission('installation.read'))
+    // The papers print the installation and its protocols, its operator and
+    // the site it stands at: only for an access that may see installations,
+    // customers and sites. Its photos and invoices only for one that may read
+    // files and documents.
+    for (const permission of ['installation.read', 'customer.read', 'site.read'] as const) {
+      if (!isAllowed(identity, permission)) {
+        throw new ForbiddenException(missingPermission(permission))
+      }
     }
 
     const on = todayInGermany()
