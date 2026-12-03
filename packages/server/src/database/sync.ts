@@ -73,6 +73,7 @@ import { formRecordConflictMarks } from './form-record-rights.js'
 import { assignNumber } from './number-ranges.js'
 import { ruleRefusal } from './record-rules.js'
 import { type DeviceScope, narrowedTo, restrictedOnDevices, restrictedOut } from './device-scope.js'
+import { readRights } from './read-rights.js'
 import { missingReference } from './references.js'
 import * as schema from './schema/index.js'
 
@@ -133,7 +134,7 @@ const earlyStart: Check = async ({ tx, operation, values, sees, sender }) => {
   // A job out of sight is left to the check of the references, which answers
   // it as one that is not there (GHSA-2g8f-93q4-fqj4): read here first, the
   // answer told whether it exists and whether it is a call of a consumer.
-  if (!(await jobInSight(tx, values['jobId'], await referenceSight(tx, sees, sender.userId)))) {
+  if (!(await jobInSight(tx, values['jobId'], await referenceSight(tx, sees, sender)))) {
     return null
   }
 
@@ -154,6 +155,29 @@ type Sees = (entity: string, recordId: string) => SQL | undefined
 const sights = new WeakMap<Sees, Promise<Sees>>()
 
 /**
+ * What the window after a job a person left keeps in sight: what a device
+ * records against on site. Never what a right keeps from the person: each
+ * only with the right the ordinary routes ask to read it (`readRights`).
+ */
+const keptAfterLeaving: readonly string[] = [
+  'jobs',
+  'customers',
+  'sites',
+  'installations',
+  'appliances',
+  'distribution_boards',
+  'board_sections',
+  'circuits',
+  'equipment',
+  'inverters',
+  'pv_strings',
+  'pv_modules',
+  'defects',
+  'documents',
+  'attachments',
+]
+
+/**
  * The sight of the checks that ask about what a record names
  * (GHSA-2g8f-93q4-fqj4), wider than the pull in two ways.
  *
@@ -162,8 +186,9 @@ const sights = new WeakMap<Sees, Promise<Sees>>()
  * their sites, the files on them. What the device recorded while it held such
  * a job, a time, a note, a protocol or a request signed at the door, happened
  * then and arrives, as it did before the check asked about sight. Narrowed as
- * the pull narrows the jobs of a device, restricted customers left out;
- * somebody who never was on a job gets the answer of one that is not there.
+ * the pull narrows the jobs of a device, restricted customers left out, and
+ * only what the person may read; somebody who never was on a job gets the
+ * answer of one that is not there.
  *
  * The customer, the site and the installation of every job in it are in it
  * beside the job, though the device does not hold them. A job taken on call
@@ -176,21 +201,23 @@ const sights = new WeakMap<Sees, Promise<Sees>>()
  * made; a job it made is in sight by its first entry in the log, which names
  * its person.
  */
-function referenceSight(tx: TenantTransaction, sees: Sees, userId: string): Promise<Sees> {
+function referenceSight(tx: TenantTransaction, sees: Sees, sender: FoundIdentity): Promise<Sees> {
   const known = sights.get(sees)
 
   if (known) {
     return known
   }
 
-  const sight = widened(tx, sees, userId)
+  const sight = widened(tx, sees, sender)
 
   sights.set(sees, sight)
 
   return sight
 }
 
-async function widened(tx: TenantTransaction, sees: Sees, userId: string): Promise<Sees> {
+async function widened(tx: TenantTransaction, sees: Sees, sender: FoundIdentity): Promise<Sees> {
+  const { userId } = sender
+
   // Whoever sees every job has nothing to widen.
   if (sees('jobs', '00000000-0000-0000-0000-000000000000') === undefined) {
     return sees
@@ -212,7 +239,14 @@ async function widened(tx: TenantTransaction, sees: Sees, userId: string): Promi
 
   const seen: Sees = (entity, recordId) => {
     const own = sees(entity, recordId)
-    const kept = restricted === null ? undefined : narrowedTo(lately, entity)
+    const right = readRights[entity]
+    const kept =
+      restricted === null ||
+      !keptAfterLeaving.includes(entity) ||
+      !right ||
+      !isAllowed(sender, right)
+        ? undefined
+        : narrowedTo(lately, entity)
 
     if (own === undefined || restricted === null || kept === undefined) {
       return own
@@ -459,7 +493,7 @@ const signedPhotos: Check = async ({ tx, tenantId, operation, values, current, s
     return null
   }
 
-  const sight = await referenceSight(tx, sees, sender.userId)
+  const sight = await referenceSight(tx, sees, sender)
 
   // The trigger of migration 0144 finds a name in the values as they are
   // written: the id in small letters and spelt out, as every screen writes
@@ -568,7 +602,7 @@ const signedFacts: Check = async ({ tx, tenantId, operation, values, current, se
     return null
   }
 
-  const sight = await referenceSight(tx, sees, sender.userId)
+  const sight = await referenceSight(tx, sees, sender)
 
   await tx.execute(sql`select public.file_naming_lock(${tenantId})`)
 
@@ -719,7 +753,7 @@ const references: Check = async ({ tx, operation, table, values, current, sees, 
           table,
           values,
           operation.kind === 'create',
-          await referenceSight(tx, sees, sender.userId),
+          await referenceSight(tx, sees, sender),
         )
 
   if (missing) {

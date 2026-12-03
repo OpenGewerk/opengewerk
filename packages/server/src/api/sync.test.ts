@@ -2587,6 +2587,24 @@ describe('what a device gets back', () => {
       ['applied', null, []],
     ])
 
+    // Never what a right keeps from the person: without the right to read
+    // files, the photo of the office is one that is not there.
+    const withoutFiles = JSON.stringify({
+      userId: technician,
+      tenantId: north.id,
+      roles: [],
+      rights: [...permissionsOfRoles(['technician'])].filter(
+        (right) => right !== 'attachment.read',
+      ),
+    })
+    const acceptance = recorded(lately)[3]
+
+    expect(
+      (await transmit(app, withoutFiles, acceptance ? [acceptance] : [])).receipts.map(
+        ({ outcome, reason, fields }) => [outcome, reason, fields],
+      ),
+    ).toEqual([['conflict', 'record_missing', ['values']]])
+
     // Taken off longer ago than a closed job stays on a device: out of sight.
     await admin.query(
       'update job_assignments set deleted_at = now() - make_interval(days => $2) where id = $1',
