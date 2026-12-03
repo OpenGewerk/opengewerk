@@ -309,6 +309,59 @@ describe('a draft through the sync', () => {
     ).toEqual([{ customer_id: customerId }])
   })
 
+  // An article is found in the whole catalogue at the route, while a device
+  // holds only the frequent ones, for room and not for a right: a line names
+  // one it does not hold, when it is made and when it is changed
+  // (GHSA-2g8f-93q4-fqj4).
+  it('takes a line with an article from the whole catalogue, made and changed', async () => {
+    const own = await draft(max, 'Entwurf mit Katalogartikel')
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into articles (tenant_id, number, designation, unit)
+       values ($1, '7311', 'Schuko-Steckdose, reinweiß', 'piece'), ($1, '7312', 'Schuko-Steckdose, schwarz', 'piece')
+       returning id`,
+      [north.id],
+    )
+    const [white, black] = rows.map((row) => row.id)
+    const lineId = newId<'document-line'>()
+    const made = {
+      id: newId<'operation'>(),
+      entity: 'document_lines',
+      recordId: lineId,
+      kind: 'create',
+      baseVersion: null,
+      patches: [
+        { field: 'documentId', from: null, to: own.id },
+        { field: 'kind', from: null, to: 'item' },
+        { field: 'position', from: null, to: 1 },
+        { field: 'designation', from: null, to: 'Schuko-Steckdose' },
+        { field: 'quantityMilli', from: null, to: 1000 },
+        { field: 'unit', from: null, to: 'piece' },
+        { field: 'unitPriceCents', from: null, to: 0 },
+        { field: 'articleId', from: null, to: white },
+      ],
+      recordedAt: new Date().toISOString(),
+    }
+    const changed = {
+      id: newId<'operation'>(),
+      entity: 'document_lines',
+      recordId: lineId,
+      kind: 'update',
+      baseVersion: null,
+      patches: [{ field: 'articleId', from: white, to: black }],
+      recordedAt: new Date().toISOString(),
+    }
+
+    expect((await push([made], max)).receipts?.map((receipt) => receipt.outcome)).toEqual([
+      'applied',
+    ])
+    expect((await push([changed], max)).receipts?.map((receipt) => receipt.outcome)).toEqual([
+      'applied',
+    ])
+    expect(
+      (await admin.query('select article_id from document_lines where id = $1', [lineId])).rows,
+    ).toEqual([{ article_id: black }])
+  })
+
   it('is deleted from the device of whoever made it, and of somebody else only with the right', async () => {
     const own = newId<'document'>()
 

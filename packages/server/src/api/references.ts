@@ -20,7 +20,8 @@ export async function requireReferences(
   values: Readonly<Record<string, unknown>>,
   creating: boolean,
 ): Promise<void> {
-  const missing = await missingReference(tx, table, values, creating)
+  // A route asks the rights of its person, not the sight of a device.
+  const missing = await missingReference(tx, table, values, creating, null)
 
   if (missing) {
     throw new UnprocessableEntityException(missingReferenceText(missing))

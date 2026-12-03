@@ -2281,6 +2281,36 @@ describe('what a device gets back', () => {
       (await admin.query('select count(*)::int as n from job_notes where job_id = $1', [foreign]))
         .rows,
     ).toEqual([{ n: 0 }])
+
+    // A request for an early start is asked about its job only once the
+    // person sees it, so its answer says no more either.
+    const request = (jobId: string) =>
+      change({
+        entity: 'early_start_requests',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'jobId', from: null, to: jobId },
+          { field: 'signerName', from: null, to: 'Klaus Lehmann' },
+          { field: 'signedAt', from: null, to: '2026-12-03T10:00:00.000Z' },
+          { field: 'deviceInfo', from: null, to: 'Firefox auf Android' },
+          { field: 'path', from: null, to: 'M100,300L200,120L300,280L400,100' },
+          { field: 'contentFingerprint', from: null, to: 'a'.repeat(64) },
+        ],
+      })
+    const requested = async (jobId: string) =>
+      (
+        (await push(who, 'telefon-monteur', [request(jobId)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await requested(foreign)).toEqual(await requested(newId()))
+    expect(await requested(foreign)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['jobId'] },
+    ])
   })
 
   // A device without the right to see customers that sends a change to a

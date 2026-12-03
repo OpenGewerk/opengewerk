@@ -44,7 +44,7 @@ import {
 } from '@opengewerk/platform-server'
 
 import { ServiceUnavailableException } from '@nestjs/common'
-import { and, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, eq, getTableColumns, inArray, isNotNull, type SQL, sql } from 'drizzle-orm'
 import type { PgColumn } from 'drizzle-orm/pg-core'
 
 import type { FoundIdentity } from '../api/identity.js'
@@ -123,8 +123,15 @@ const signature: Check = async ({ tx, operation, values }) => {
  * report: signed under the instructions this server shows for its job, or
  * refused as a conflict.
  */
-const earlyStart: Check = async ({ tx, operation, values }) => {
+const earlyStart: Check = async ({ tx, operation, values, sees }) => {
   if (operation.kind !== 'create' || operation.entity !== 'early_start_requests') {
+    return null
+  }
+
+  // A job out of sight is left to the check of the references, which answers
+  // it as one that is not there (GHSA-2g8f-93q4-fqj4): read here first, the
+  // answer told whether it exists and whether it is a call of a consumer.
+  if (!(await jobInSight(tx, values['jobId'], sees))) {
     return null
   }
 
@@ -137,6 +144,30 @@ const earlyStart: Check = async ({ tx, operation, values }) => {
   wordingsLetThrough.set(operation, wording)
 
   return null
+}
+
+/** Whether a job a record names is one the person sees, or no job at all to ask about. */
+async function jobInSight(
+  tx: TenantTransaction,
+  jobId: unknown,
+  sees: (entity: string, recordId: string) => SQL | undefined,
+): Promise<boolean> {
+  if (typeof jobId !== 'string' || !isUuid(jobId)) {
+    return true
+  }
+
+  const kept = sees('jobs', jobId)
+
+  if (kept === undefined) {
+    return true
+  }
+
+  const found = await tx
+    .select({ id: schema.jobs.id })
+    .from(schema.jobs)
+    .where(and(eq(schema.jobs.id, jobId as never), kept))
+
+  return found.length > 0
 }
 
 /**
@@ -163,33 +194,6 @@ const onCall: Check = async ({ tx, operation, values, sender }) => {
   const refusal = await onCallRefusal(tx, sender.userId, values)
 
   return refusal ? { kind: 'conflict', reason: refusal.reason, fields: refusal.fields } : null
-}
-
-/**
- * Whoever takes a call on call (#293) is on the job they made, as whoever is
- * sent out to one is: their device holds it then, and what they write under
- * it in a later transmission is measured against what the device is given
- * (GHSA-2g8f-93q4-fqj4). Only for a job made with the right of whoever is on
- * call alone (`onCall`); the office assigns its jobs as before.
- */
-async function assignTheCallTaker(
-  tx: TenantTransaction,
-  tenantId: TenantId,
-  operation: Operation,
-  sender: FoundIdentity,
-): Promise<void> {
-  if (
-    operation.entity !== 'jobs' ||
-    operation.kind !== 'create' ||
-    isAllowed(sender, 'job.write')
-  ) {
-    return
-  }
-
-  await tx
-    .insert(schema.jobAssignments)
-    .values({ tenantId, jobId: operation.recordId as never, userId: sender.userId })
-    .onConflictDoNothing()
 }
 
 /**
@@ -1255,10 +1259,8 @@ export const sync = serverSync<FoundIdentity>({
         ),
       ),
     ),
-  afterWrite: async ({ tx, tenantId, operation, values, current, sender }) => {
-    await afterSurchargeWrite(tx, operation, values, current)
-    await assignTheCallTaker(tx, tenantId, operation, sender)
-  },
+  afterWrite: async ({ tx, operation, values, current }) =>
+    await afterSurchargeWrite(tx, operation, values, current),
   beforeOperations: async ({ tx, operations, sender }) => {
     // Whether the person writes without the right to see customers, for the
     // mark a protocol takes at its write (`written_without_customers`). Said

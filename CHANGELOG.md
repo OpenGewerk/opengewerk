@@ -117,13 +117,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 - Ein Gerät hängt, was es anlegt oder ändert, nur noch an Datensätze, die der Abgleich der Person gibt
   (GHSA-2g8f-93q4-fqj4): Eine Notiz, eine Zeit, eine Aufgabe oder ein Protokoll an einem Auftrag, einem Kunden oder
-  einer Anlage außer Sicht bekommt dieselbe Antwort wie an einem, den es nicht gibt, und wird nicht geschrieben. Was
-  dieselbe Übertragung angelegt hat, gilt dabei als sichtbar. Ausgenommen sind Kunde und Objekt eines Einsatzes aus
-  der Bereitschaft und eines Entwurfs, die das Gerät nicht hält, und das Zeigen eines Zugangswerts, das ankommen muss,
-  auch wenn der Auftrag inzwischen abgeschlossen ist. Wer einen Einsatz aus der Bereitschaft anlegt, ist ihm jetzt
-  zugeordnet, damit sein Gerät ihn hält und Bericht, Zeiten und Notizen dazu auch später ankommen. Warum: Der Server
-  fragte nur, ob es den Datensatz im Betrieb gibt.
-  Ein Monteur konnte so an einen fremden Auftrag schreiben und an der Antwort ablesen, ob es eine Kennung gibt.
+  einer Anlage außer Sicht bekommt dieselbe Antwort wie an einem, den es nicht gibt, und wird nicht geschrieben; ebenso
+  eine Anfrage auf frühen Beginn. Was dieselbe Übertragung oder die Person selbst angelegt hat, gilt dabei als sichtbar.
+  Ausgenommen sind ein Artikel aus dem ganzen Katalog, den ein Gerät nur aus Platzgründen nicht hält, das Zeigen eines
+  Zugangswerts, das ankommen muss, auch wenn der Auftrag inzwischen abgeschlossen ist, und beim Anlegen der Kunde eines
+  Einsatzes aus der Bereitschaft und Kunde und Objekt eines Entwurfs. Warum: Der Server fragte nur, ob es den Datensatz
+  im Betrieb gibt. Ein Monteur konnte so an einen fremden Auftrag schreiben und an der Antwort ablesen, ob es eine
+  Kennung gibt.
 - Das Löschen nach dem Löschkonzept leert jetzt auch die Konflikte aus dem Abgleich zu den Datensätzen, die es leert
   (GHSA-6c73-4mm5-wv3m). Das gilt für Kunden, Objekte und die Daten von Beschäftigten, für offene wie entschiedene
   Konflikte. Sie bleiben ohne Felder und Werte stehen, so wie ein Gerät einen Konflikt über einen Datensatz bekommt, den

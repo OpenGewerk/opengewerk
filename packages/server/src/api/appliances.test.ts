@@ -280,8 +280,9 @@ describe('an appliance of the register', () => {
     // register is part of the installations of a site, and so is their right.
     const technician = shippedRoles.find((role) => role.key === 'technician')
     const rights = permissionCatalogue.sumOf(technician ? [technician] : []).rights
+    // Whoever made the site, so that it is in the sight of the device.
     const who = (held: readonly string[]) =>
-      JSON.stringify({ userId: 'lena', tenantId: north.id, roles: [], rights: held })
+      JSON.stringify({ userId: 'test', tenantId: north.id, roles: [], rights: held })
 
     const refused = await push(
       app,

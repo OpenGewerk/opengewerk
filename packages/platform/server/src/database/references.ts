@@ -91,13 +91,19 @@ export interface ReferenceWords {
   readonly mayNameDeleted?: Readonly<Record<string, readonly string[]>>
   /**
    * The references that may name a record out of the sight of whoever writes,
-   * per table and by field, where a narrowing is asked at all (the sync), in
-   * a record being made and never in a change: for a record that is made for
-   * one the device does not hold, and for a trace of what happened on a device
-   * that held the record then, which has to arrive though the record went out
-   * of its sight before the next exchange.
+   * per table and by field, where a narrowing is asked at all (the sync): for
+   * a trace of what happened on a device that held the record then, which has
+   * to arrive though the record went out of its sight before the next
+   * exchange, and for a record whose narrowing is one of room rather than of
+   * a right.
    */
   readonly mayNameOutOfSight?: Readonly<Record<string, readonly string[]>>
+  /**
+   * The same, only in a record being made; a change never moves a record to
+   * one out of sight. For a record that is made for one the device does not
+   * hold.
+   */
+  readonly mayNameOutOfSightWhenMade?: Readonly<Record<string, readonly string[]>>
   /** What a record of each table is called in a sentence, with its article. */
   readonly called: Readonly<Record<string, string>>
   /** How the sentence names the tenant it did not find the record in. */
@@ -134,7 +140,8 @@ export interface ReferenceChecks {
     table: PgTable,
     values: Readonly<Record<string, unknown>>,
     creating: boolean,
-    sees?: (entity: string, recordId: string) => SQL | undefined,
+    /** What the person sees, or null where the caller asks rights instead (a route). */
+    sees: ((entity: string, recordId: string) => SQL | undefined) | null,
   ): Promise<MissingReference | null>
   /** The sentence a route refuses a missing reference with. */
   missingReferenceText(missing: MissingReference): string
@@ -143,11 +150,15 @@ export interface ReferenceChecks {
 export function referenceChecks(words: ReferenceWords): ReferenceChecks {
   const mayNameDeleted = words.mayNameDeleted ?? {}
   const mayNameOutOfSight = words.mayNameOutOfSight ?? {}
+  const mayNameOutOfSightWhenMade = words.mayNameOutOfSightWhenMade ?? {}
 
   return {
     async missingReference(tx, table, values, creating, sees) {
       const deletedToo = mayNameDeleted[getTableName(table)] ?? []
-      const outOfSightToo = mayNameOutOfSight[getTableName(table)] ?? []
+      const outOfSightToo = [
+        ...(mayNameOutOfSight[getTableName(table)] ?? []),
+        ...(creating ? (mayNameOutOfSightWhenMade[getTableName(table)] ?? []) : []),
+      ]
 
       for (const { field, target, required } of referencesOf(table)) {
         const value = values[field]
@@ -161,8 +172,8 @@ export function referenceChecks(words: ReferenceWords): ReferenceChecks {
         }
 
         const kept =
-          isUuid(value) && !(creating && outOfSightToo.includes(field))
-            ? sees?.(getTableName(target), value)
+          isUuid(value) && sees !== null && !outOfSightToo.includes(field)
+            ? sees(getTableName(target), value)
             : undefined
 
         if (

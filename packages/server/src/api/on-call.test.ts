@@ -477,9 +477,10 @@ describe('a service call made on call', () => {
     expect(rows).toEqual([{ kind: 'service', emergency_at: new Date(at) }])
   })
 
-  // Whoever takes the call is on the job, so that the device holds it and
-  // what is written under it later lands (GHSA-2g8f-93q4-fqj4).
-  it('puts the technician on the job they took on call, and takes what they write under it later', async () => {
+  // The device holds the job its person took on call, as one they made, and
+  // what they write under it in a later transmission lands, measured against
+  // what the device is given (GHSA-2g8f-93q4-fqj4).
+  it('takes what the technician writes later under the job they took on call', async () => {
     const call = aCall({ emergencyAt: hoursAgo(1) })
 
     expect((await push(app, max(), [call.operation])).receipts.map((r) => r.outcome)).toEqual([
@@ -495,14 +496,6 @@ describe('a service call made on call', () => {
     ])
 
     expect(note.receipts.map((receipt) => receipt.outcome)).toEqual(['applied'])
-    expect(
-      (
-        await admin.query(
-          'select user_id from job_assignments where job_id = $1 and deleted_at is null',
-          [call.id],
-        )
-      ).rows,
-    ).toEqual([{ user_id: 'max' }])
   })
 
   it('is refused as a conflict outside every time of the plan of that person', async () => {
@@ -627,21 +620,10 @@ describe('a service call made on call', () => {
     expect(rows).toEqual([{ emergency_at: new Date(inTheDay) }])
   })
 
-  it('is made by the office at any time, without a time of the plan, and assigns nobody', async () => {
-    const call = aCall({ emergencyAt: inTheDay })
-    // Somebody of the business with the rights of the office, who could be on a job.
-    const lenaInTheOffice = JSON.stringify({
-      userId: 'lena',
-      tenantId: north.id,
-      roles: ['office'],
-    })
-    const sent = await push(app, lenaInTheOffice, [call.operation])
+  it('is made by the office at any time, without a time of the plan', async () => {
+    const sent = await push(app, office(), [aCall({ emergencyAt: inTheDay }).operation])
 
     expect(sent.receipts.map((receipt) => receipt.outcome)).toEqual(['applied'])
-    // The office sends somebody out as before; it is not on the job itself.
-    expect(
-      (await admin.query('select user_id from job_assignments where job_id = $1', [call.id])).rows,
-    ).toEqual([])
   })
 })
 
