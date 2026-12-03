@@ -33,6 +33,7 @@ import {
   scopedEntities,
   sitesWithOpenJobs,
 } from '../database/device-scope.js'
+import { formRecordRights, readableFormRecords } from '../database/form-record-rights.js'
 import {
   siteAccessDeliveries,
   contacts,
@@ -485,6 +486,20 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
           return scoped === undefined ? contactsOf.only : and(scoped, contactsOf.only)
         }
 
+        // A protocol goes as the prints show it (GHSA-cf5m-c47g-5jrv): an
+        // acceptance of a job alone only with the right to see jobs, one that
+        // names the customer only with the right to see customers. A conflict
+        // about one is narrowed alike and comes without its values.
+        if (entity === 'form_records') {
+          const readable = readableFormRecords(identity)
+
+          return readable === undefined
+            ? scoped
+            : scoped === undefined
+              ? readable
+              : and(scoped, readable)
+        }
+
         return scoped
       }
 
@@ -512,7 +527,9 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
               entity,
               entity === 'on_call_shifts'
                 ? narrowedWithErasedYears(scope ? scope.value : 'all', erasedYears)
-                : narrowedWith(scope ? scope.value : 'all', restricted),
+                : entity === 'form_records' && formRecordRights(identity) !== ''
+                  ? `${narrowedWith(scope ? scope.value : 'all', restricted)}:${formRecordRights(identity)}`
+                  : narrowedWith(scope ? scope.value : 'all', restricted),
             ]),
           ),
           // Changes with the sites of the open jobs, so that a closed job takes

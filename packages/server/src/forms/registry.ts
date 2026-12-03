@@ -9,6 +9,8 @@ import { elektroForms, elektroRules } from '@opengewerk/gewerk-elektro'
  * acceptance of #310, then one package so far. The forms a
  * business writes itself are rows in `form_definitions`, not here.
  */
-export const tradeForms: FormRegistry = formRegistry([...coreForms, ...elektroForms])
+export const tradeFormDefinitions = [...coreForms, ...elektroForms]
+
+export const tradeForms: FormRegistry = formRegistry(tradeFormDefinitions)
 
 export const tradeRules: RuleSet = elektroRules
