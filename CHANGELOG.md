@@ -125,7 +125,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   dieser Seite unterschrieben ist, nur an einen mit „Kunden ansehen“. Ein Gerät, dem eines der beiden Rechte genommen
   wird, wirft die Protokolle weg und holt sie neu, ebenso, wenn ein Protokoll in seinem Bereich erst später den Kunden
   nennt oder ihn nicht mehr nennt. Wer den Betreiber ohne „Kunden ansehen“ selbst einträgt, behält das Protokoll, bis
-  jemand anders es ändert oder er selbst mit dem Recht.
+  jemand anders es ändert oder er selbst mit dem Recht oder auf anderem Weg als dem Abgleich.
   Was ein Konflikt über ein Protokoll vom Gerät hält, misst der Server beim Ablegen des Konflikts an
   derselben Regel, und die Liste der Konflikte geht nach dieser Messung; ein Konflikt von vorher gilt als einer, der den
   Kunden und einen Auftrag nennt. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich verlangte nur „Anlagen ansehen“, und
