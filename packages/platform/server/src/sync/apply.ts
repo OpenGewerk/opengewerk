@@ -1096,15 +1096,20 @@ function holdsValuesOfTheServer(conflict: SyncConflictRow): boolean {
  * conflict all the same: an update sent for the attendance of a colleague,
  * whose record a pull keeps from whoever reads only their own, came back with
  * what it holds. A record marked as deleted is seen; a record of an entity
- * nothing knows is not.
+ * nothing knows is not. Asked per conflict: each gets its record as one
+ * query read it, in the fields it is about.
  */
 async function seenRecords(
   tx: TenantTransaction,
   conflicts: readonly SyncConflictRow[],
   tableFor: (entity: string) => PgTable | null,
   narrow: (entity: string) => SQL | undefined,
-): Promise<Map<string, RecordState>> {
+): Promise<(conflict: SyncConflictRow) => RecordState | undefined> {
   const seen = new Map<string, RecordState>()
+  const selectionOf = (conflict: SyncConflictRow, columns: Record<string, PgColumn>) =>
+    [...new Set(Object.keys(conflict.found))]
+      .filter((field) => field !== 'id' && Object.hasOwn(columns, field))
+      .sort()
 
   for (const entity of new Set(conflicts.map((conflict) => conflict.entity))) {
     const table = tableFor(entity)
@@ -1118,15 +1123,14 @@ async function seenRecords(
     // out is what the record holds in them. A protocol may hold a megabyte,
     // and the whole rows of 200 conflicts were read for a few fields each.
     // Asked once per set of fields, so that one conflict about the values
-    // does not read the values of every other record; a record that two
-    // conflicts ask about with different fields gets both.
+    // does not read the values of every other record. Each conflict takes
+    // its record from the query of its own fields, so that no two of them
+    // come from two moments.
     const columns = getTableColumns(table) as Record<string, PgColumn>
     const bySelection = new Map<string, { fields: string[]; ids: string[] }>()
 
     for (const conflict of conflicts.filter((one) => one.entity === entity)) {
-      const fields = [...new Set(Object.keys(conflict.found))]
-        .filter((field) => field !== 'id' && Object.hasOwn(columns, field))
-        .sort()
+      const fields = selectionOf(conflict, columns)
       const key = fields.join(',')
       const group = bySelection.get(key) ?? { fields, ids: [] }
 
@@ -1134,7 +1138,7 @@ async function seenRecords(
       bySelection.set(key, group)
     }
 
-    for (const { fields, ids } of bySelection.values()) {
+    for (const [selection, { fields, ids }] of bySelection) {
       const rows = await tx
         .select(
           Object.fromEntries([
@@ -1146,14 +1150,23 @@ async function seenRecords(
         .where(and(inArray(id, ids), narrow(entity)))
 
       for (const row of rows as Record<string, unknown>[]) {
-        const key = `${entity}:${String(row['id'])}`
-
-        seen.set(key, { ...seen.get(key), ...toRecordState(table, row) })
+        seen.set(`${entity}:${String(row['id'])}:${selection}`, toRecordState(table, row))
       }
     }
   }
 
-  return seen
+  return (conflict) => {
+    const table = tableFor(conflict.entity)
+
+    return table
+      ? seen.get(
+          `${conflict.entity}:${conflict.recordId}:${selectionOf(
+            conflict,
+            getTableColumns(table) as Record<string, PgColumn>,
+          ).join(',')}`,
+        )
+      : undefined
+  }
 }
 
 /**
@@ -1241,13 +1254,10 @@ export async function openConflicts(
     .orderBy(asc(syncConflicts.recordedAt))
     .limit(most)
   const narrowed = open.length === 0 ? null : await narrowing()
-  const seen =
-    narrowed === null
-      ? new Map<string, RecordState>()
-      : await seenRecords(tx, open, tableFor, narrowed)
+  const seen = narrowed === null ? () => undefined : await seenRecords(tx, open, tableFor, narrowed)
 
   return open.map((conflict) => {
-    const current = seen.get(`${conflict.entity}:${conflict.recordId}`)
+    const current = seen(conflict)
     const keptShown =
       narrowed?.shown === undefined ||
       narrowed.shown(
