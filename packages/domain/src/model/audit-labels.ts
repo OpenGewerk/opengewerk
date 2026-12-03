@@ -225,6 +225,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       performed_on: 'Geprüft am',
       values: 'Werte',
       appliance_facts: 'Angaben des Geräts beim Unterschreiben',
+      written_without_customers: 'Ohne „Kunden ansehen“ geschrieben',
     },
   },
   // The register of appliances of a site (#303).

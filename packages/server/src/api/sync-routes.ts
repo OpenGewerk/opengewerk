@@ -33,6 +33,7 @@ import {
   scopedEntities,
   sitesWithOpenJobs,
 } from '../database/device-scope.js'
+import { formRecordsNarrowedBy, readableFormRecords } from '../database/form-record-rights.js'
 import {
   siteAccessDeliveries,
   contacts,
@@ -397,7 +398,7 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
       documents: { fieldValues: longestFormValues },
       form_records: { values: longestFormValues },
     },
-    async scope({ tx, identity, query }) {
+    async scope({ tx, identity, query, rowsOnly }) {
       // The working time of the others only for whoever may read it (#76), and
       // only their part of the business for whoever may not hold all of it
       // (#140): the jobs they are on, with what hangs on them.
@@ -431,12 +432,27 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
       // narrowed alike in both parts at the exchange of either
       // (opengewerk#907).
       const restricted = await restrictedOnDevices(tx)
-      // The years of the staff deleted for good (#846), which a device drops.
-      const erasedYears = await staffYearsErased(tx)
+      // The years of the staff deleted for good (#846), which a device drops,
+      // for what the answer of a pull names alone (`rowsOnly`).
+      const erasedYears = rowsOnly === true ? 0 : await staffYearsErased(tx)
       // What the ordinary routes would not let the person read (`readRights`).
       const unreadable = Object.entries(readRights).flatMap(([entity, right]) =>
         isAllowed(identity, right) ? [] : [entity],
       )
+      // The protocols kept from the person within their part of the business
+      // (GHSA-cf5m-c47g-5jrv), where they may read protocols at all, for the
+      // answer of a pull alone.
+      const formRecordsKept =
+        rowsOnly === true || unreadable.includes('form_records')
+          ? null
+          : await formRecordsNarrowedBy(
+              tx,
+              identity,
+              and(
+                scope ? narrowedTo(scope, 'form_records') : undefined,
+                restrictedOut(restricted, 'form_records'),
+              ),
+            )
       // A contact goes with the right on what it is the contact of, as at
       // its routes: those of the suppliers with `supplier.read`, the others
       // with `customer.read`.
@@ -485,6 +501,20 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
           return scoped === undefined ? contactsOf.only : and(scoped, contactsOf.only)
         }
 
+        // A protocol goes as the prints show it (GHSA-cf5m-c47g-5jrv): an
+        // acceptance of a job alone only with the right to see jobs, one that
+        // names the customer only with the right to see customers. A conflict
+        // about one is narrowed alike and comes without its values.
+        if (entity === 'form_records') {
+          const readable = readableFormRecords(identity)
+
+          return readable === undefined
+            ? scoped
+            : scoped === undefined
+              ? readable
+              : and(scoped, readable)
+        }
+
         return scoped
       }
 
@@ -494,6 +524,35 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
           const away = restrictedOut(restricted, entity)
 
           return away === undefined ? narrowed : narrowed === undefined ? away : and(narrowed, away)
+        },
+        // What a conflict about a protocol keeps of the device, measured as
+        // a protocol is, for both rights: the device may have sent it while
+        // the person still had them, with the operator in it or the work of
+        // the job, and the protocol is in sight again once it names nobody, or
+        // was never there (GHSA-cf5m-c47g-5jrv). Against every form that takes
+        // the customer or the job, since a draft may have gone to another form
+        // since. Without the right to see jobs, nothing of a protocol out of
+        // sight that the device did not put at an installation or an
+        // appliance: an acceptance hangs on a job, whatever its values say.
+        // Measured as the conflict was written (`formRecordConflictMarks`),
+        // so that the list reads no value; one from before the marks counts
+        // as naming both. Nothing at all where the person may not read
+        // protocols (`readRights`), as a pull hands them none.
+        conflictShown(entity, kept, inSight) {
+          const values = [kept.wanted, kept.seen]
+          const atAnInstallation = values.some(
+            (one) =>
+              (one['installationId'] !== undefined && one['installationId'] !== null) ||
+              (one['applianceId'] !== undefined && one['applianceId'] !== null),
+          )
+          const names = (mark: string) => kept.marks === null || kept.marks.includes(mark)
+
+          return (
+            entity !== 'form_records' ||
+            (!unreadable.includes('form_records') &&
+              (isAllowed(identity, 'customer.read') || !names('customer')) &&
+              (isAllowed(identity, 'job.read') || ((inSight || atAnInstallation) && !names('job'))))
+          )
         },
         // What the answer was narrowed to, per entity whose rows depend on who
         // asks. The store on a device belongs to the business, not to a person,
@@ -512,7 +571,9 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
               entity,
               entity === 'on_call_shifts'
                 ? narrowedWithErasedYears(scope ? scope.value : 'all', erasedYears)
-                : narrowedWith(scope ? scope.value : 'all', restricted),
+                : entity === 'form_records' && formRecordsKept !== null
+                  ? `${narrowedWith(scope ? scope.value : 'all', restricted)}:${formRecordsKept}`
+                  : narrowedWith(scope ? scope.value : 'all', restricted),
             ]),
           ),
           // Changes with the sites of the open jobs, so that a closed job takes

@@ -43,6 +43,11 @@ export interface FormRecord extends Synced {
    * `readApplianceFacts`. Null for a draft and for every other protocol.
    */
   readonly applianceFacts: string | null
+  /**
+   * Whether whoever wrote it last did so without the right to see customers:
+   * set by the database at every write, never by a device.
+   */
+  readonly writtenWithoutCustomers: boolean
 }
 
 /**

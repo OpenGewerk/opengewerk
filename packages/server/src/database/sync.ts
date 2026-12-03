@@ -68,6 +68,7 @@ import { reportFieldsProblem } from '../forms/report-fields.js'
 import { followUpRefusal } from '../jobs/follow-up.js'
 import { revealRefusal } from '../secrets/reveal.js'
 import { assigneeRefusal } from '../tasks/assignee.js'
+import { formRecordConflictMarks } from './form-record-rights.js'
 import { assignNumber } from './number-ranges.js'
 import { ruleRefusal } from './record-rules.js'
 import { missingReference } from './references.js'
@@ -1229,8 +1230,17 @@ export const sync = serverSync<FoundIdentity>({
     ),
   afterWrite: async ({ tx, operation, values, current }) =>
     await afterSurchargeWrite(tx, operation, values, current),
-  beforeOperations: async ({ tx, operations }) => await lockDocumentsOf(tx, operations),
+  beforeOperations: async ({ tx, operations, sender }) => {
+    // Whether the person writes without the right to see customers, for the
+    // mark a protocol takes at its write (`written_without_customers`). Said
+    // for every transmission and only for its transaction.
+    await tx.execute(
+      sql`select set_config('app.sees_customers', ${isAllowed(sender, 'customer.read') ? 'on' : 'off'}, true)`,
+    )
+    await lockDocumentsOf(tx, operations)
+  },
   afterOperations: async ({ tx }) => await refreshTouchedDrafts(tx),
+  conflictMarks: formRecordConflictMarks,
 })
 
 export const { changesSince } = sync

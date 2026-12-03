@@ -9,6 +9,7 @@ import {
 import { tenantColumn } from '@opengewerk/platform-server/schema'
 import { sql } from 'drizzle-orm'
 import {
+  boolean,
   check,
   date,
   foreignKey,
@@ -64,6 +65,15 @@ export const formRecords = pgTable(
      * signature, whatever was sent.
      */
     applianceFacts: text('appliance_facts'),
+    /**
+     * Whether whoever wrote the protocol last did so without the right to see
+     * customers (GHSA-cf5m-c47g-5jrv). The database sets it at every write,
+     * from what the sync says of the person whose transmission it is
+     * (`app.sees_customers`), and false for every other write. A protocol
+     * that names the customer stays in the sight of a person without that
+     * right only while it holds what they wrote themselves without it.
+     */
+    writtenWithoutCustomers: boolean('written_without_customers').notNull().default(false),
     ...timestamps,
     ...syncColumns,
   },

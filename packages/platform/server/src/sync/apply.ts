@@ -7,6 +7,7 @@ import {
   type OperationReceipt,
   type RecordState,
   type SyncRules,
+  type SyncValue,
   type TenantId,
 } from '@opengewerk/platform-domain'
 import {
@@ -155,6 +156,16 @@ export interface SyncApplication<Sender> {
    * like any other error.
    */
   readonly afterOperations?: (context: SyncTransmissionContext<Sender>) => Promise<void> | void
+  /**
+   * What the application notes about what a conflict keeps of the device,
+   * measured once as the conflict is written and kept with it (`keptMarks`),
+   * for whatever its narrowing later asks of those values
+   * (`ConflictNarrowing.shown`). The list of the conflicts then reads no value
+   * again: a device may keep a megabyte in a conflict, and asking up to 200
+   * of them anew at every call held the process for seconds. The work falls
+   * to the transmission that sent the values, under its limits.
+   */
+  readonly conflictMarks?: (entity: string, kept: KeptOfTheDevice) => readonly string[]
 }
 
 /** A transmission as a whole, before its first operation or after its last. */
@@ -237,6 +248,19 @@ export interface ServerSync<Sender> {
     tenantId: TenantId,
     operations: readonly Operation[],
     sender: Sender,
+    /**
+     * What the person may see of an entity, as a pull narrows it for them
+     * (`PullScope.narrow`). A change or a deletion of a record outside it is
+     * answered as one of a record that is not there (GHSA-qg23-8ww6-j93h):
+     * not applied, without a value of the server in its conflict, and the
+     * same whatever the device thought the record held. Otherwise a device
+     * could write a record it may not read, and learn from the answer
+     * whether a value it guessed is the one there. Asked once the
+     * transmission holds its lock, so that it says what holds when the
+     * operations are applied, not before the transmission waited.
+     */
+    narrow?: () =>
+      Promise<(entity: string) => SQL | undefined> | ((entity: string) => SQL | undefined),
   ): Promise<readonly OperationReceipt[]>
   /**
    * What has happened since the device last asked.
@@ -319,6 +343,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     tx: TenantTransaction,
     operation: Operation,
     current: RecordState | null,
+    sees: Sees,
   ): Promise<RecordState | null> {
     const inherited = rules.policyFor(operation.entity)?.gateFrom
     const reference = parentReference(operation, current)
@@ -341,7 +366,14 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       throw new Error(`The table ${inherited.entity} has no id to find a record by`)
     }
 
-    const found = await tx.select().from(table).where(eq(id, reference)).for('no key update')
+    // As the person may see it (GHSA-284x-98pp-pwh3): a parent out of sight
+    // is one that is not there, and nothing is made under it.
+    const kept = sees(inherited.entity, reference)
+    const found = await tx
+      .select()
+      .from(table)
+      .where(kept === undefined ? eq(id, reference) : and(eq(id, reference), kept))
+      .for('no key update')
 
     return found[0] ? toRecordState(table, found[0] as Record<string, unknown>) : null
   }
@@ -470,6 +502,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     tx: TenantTransaction,
     entity: string,
     recordId: string,
+    kept?: SQL,
   ): Promise<number | undefined> {
     const table = tableFor(entity)
     const columns = table ? (getTableColumns(table) as Record<string, PgColumn>) : {}
@@ -480,7 +513,10 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       return undefined
     }
 
-    const [row] = await tx.select({ version }).from(table).where(eq(id, recordId))
+    const [row] = await tx
+      .select({ version })
+      .from(table)
+      .where(kept === undefined ? eq(id, recordId) : and(eq(id, recordId), kept))
 
     return typeof row?.version === 'number' ? row.version : undefined
   }
@@ -491,6 +527,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     sent: Operation,
     sender: Sender,
     locking: Locking,
+    sees: Sees,
   ): Promise<OperationReceipt> {
     // One at a time for one operation, until the transaction ends. The
     // question below was asked without it: a device that sent its queue again
@@ -528,10 +565,17 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // device that lost the connection after the server committed sends its
       // queue again, and that is the ordinary case, not the exception. For one
       // applied, the version its record has now, which holds it
-      // (opengewerk#959), of the record it was applied to then.
+      // (opengewerk#959), of the record it was applied to then; none for a
+      // record the person no longer sees (GHSA-qg23-8ww6-j93h), whose
+      // version would say that somebody else changed it.
       const version =
         already.outcome === 'applied'
-          ? await versionNow(tx, already.entity, already.recordId)
+          ? await versionNow(
+              tx,
+              already.entity,
+              already.recordId,
+              sees(already.entity, already.recordId),
+            )
           : undefined
 
       return {
@@ -546,7 +590,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     const table = tableFor(sent.entity)
 
     if (!table) {
-      return await record(tx, tenantId, sent, {
+      return await record(application.conflictMarks, tx, tenantId, sent, {
         outcome: 'conflict',
         reason: 'unknown_entity',
         fields: [],
@@ -595,7 +639,19 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // the merge tell "never existed" apart from "deleted since". The merge
       // refuses the deleted row itself; leaving it out of the query would hide
       // it.
-      const found = await tx.select().from(table).where(eq(id, operation.recordId))
+      //
+      // A record the person may not see is one that is not there for a change
+      // or a deletion (`narrow`), read in the same statement as the record, so
+      // that what is decided on is what the person saw; a create keeps finding
+      // it, which is what makes a repeated create a skip.
+      const kept =
+        operation.kind === 'create' ? undefined : sees(operation.entity, operation.recordId)
+      const found = await tx
+        .select()
+        .from(table)
+        .where(
+          kept === undefined ? eq(id, operation.recordId) : and(eq(id, operation.recordId), kept),
+        )
       const current = found[0] ? toRecordState(table, found[0] as Record<string, unknown>) : null
       const parent = parentReference(operation, current)
 
@@ -603,16 +659,17 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // lock of the first is held, and waiting for the second as well could
       // wait in a circle with a transmission that holds the second and wants
       // the first. The transmission goes back to the device, which sends it
-      // again (CodeRabbit on #1074).
+      // again (CodeRabbit on #1074). A record gone out of sight since the
+      // first try has no parent to compare; it is one that is not there.
       if (attempt === 1) {
         firstParent = parent
-      } else if (parent !== firstParent) {
+      } else if (current !== null && parent !== firstParent) {
         throw new Error(
           `The record ${operation.recordId} went to another parent while it was being written`,
         )
       }
 
-      const parentRecord = await parentFor(tx, operation, current)
+      const parentRecord = await parentFor(tx, operation, current, sees)
 
       // The lock of the parent may have been waited for, and under read
       // committed the record, read before it, is then older than the parent
@@ -630,7 +687,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       const decision = rules.decideMerge(operation, current, parentRecord)
 
       if (decision.outcome === 'skip') {
-        return await record(tx, tenantId, operation, {
+        return await record(application.conflictMarks, tx, tenantId, operation, {
           outcome: 'skipped',
           reason: decision.reason,
           fields: [],
@@ -638,7 +695,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       }
 
       if (decision.outcome === 'conflict') {
-        return await record(tx, tenantId, operation, {
+        return await record(application.conflictMarks, tx, tenantId, operation, {
           outcome: 'conflict',
           reason: decision.reason,
           fields: decision.fields,
@@ -705,11 +762,16 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
           await db.insert(table).values({ ...complete, id: operation.recordId, tenantId } as never)
         } else {
           const decidedOn = current?.['version']
+          // Still in sight as well (`narrow`): an assignment taken away after
+          // the read leaves the version as it was, and the write would land on
+          // a record the person no longer sees. It is then read again, and is
+          // one that is not there.
           const unchanged = and(
             eq(id, operation.recordId),
             columns['version'] && typeof decidedOn === 'number'
               ? eq(columns['version'], decidedOn)
               : undefined,
+            kept,
           )
           const written = await db
             .update(table)
@@ -759,7 +821,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       }
 
       if (tried.kind === 'refused') {
-        return await record(tx, tenantId, operation, {
+        return await record(application.conflictMarks, tx, tenantId, operation, {
           outcome: 'conflict',
           reason: tried.reason,
           fields: tried.fields,
@@ -771,7 +833,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         await application.afterWrite({ ...tried.context, tx, values: tried.complete })
       }
 
-      return await record(tx, tenantId, operation, {
+      return await record(application.conflictMarks, tx, tenantId, operation, {
         outcome: 'applied',
         reason: null,
         fields: [],
@@ -786,7 +848,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
   return {
     tableFor,
 
-    async applyOperations(tx, tenantId, operations, sender) {
+    async applyOperations(tx, tenantId, operations, sender, narrowing) {
       const receipts: OperationReceipt[] = []
       const ordered = inOutboxOrder(operations)
 
@@ -813,9 +875,36 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         await application.beforeOperations({ tx, tenantId, operations: ordered, sender })
       }
 
+      // What the person may see, asked now that the transmission holds its
+      // lock: an assignment taken away while it waited holds already. What a
+      // record holds is asked again where it is written, in the condition of
+      // the write; what the person is assigned to holds as it stood here for
+      // the whole transmission, as the rights of a route hold as its request
+      // came in. Taking the counter of the tenant before asking would turn the
+      // order of opengewerk#934 around: a writer locks its row first and the
+      // counter after it.
+      const narrow = narrowing ? await narrowing() : undefined
+      // What this transmission made itself is in sight within it, for a change
+      // or a line that follows in the same queue: the narrowing was worked out
+      // before, and may name the records it holds by key. A create sent again
+      // made nothing now; its record is seen as any other.
+      const made = new Set<string>()
+      const sees: Sees = (entity, recordId) =>
+        made.has(`${entity}:${recordId.toLowerCase()}`) ? undefined : narrow?.(entity)
+
       for (const operation of ordered) {
         try {
-          receipts.push(await applyOne(tx, tenantId, operation, sender, locking))
+          const receipt = await applyOne(tx, tenantId, operation, sender, locking, sees)
+
+          if (
+            operation.kind === 'create' &&
+            receipt.outcome === 'applied' &&
+            receipt.reason !== 'already_seen'
+          ) {
+            made.add(`${operation.entity}:${operation.recordId.toLowerCase()}`)
+          }
+
+          receipts.push(receipt)
         } catch (error) {
           // Whatever stops one operation still stops the transmission. Which
           // one it was travels with it, so that the answer can say.
@@ -909,6 +998,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
  * needs to decide it.
  */
 async function record(
+  marksOf: ((entity: string, kept: KeptOfTheDevice) => readonly string[]) | undefined,
   tx: TenantTransaction,
   tenantId: TenantId,
   operation: Operation,
@@ -924,6 +1014,8 @@ async function record(
   if (result.outcome === 'conflict') {
     const interesting =
       result.fields.length > 0 ? result.fields : operation.patches.map((p) => p.field)
+    const wanted = Object.fromEntries(operation.patches.map((patch) => [patch.field, patch.to]))
+    const seen = Object.fromEntries(operation.patches.map((patch) => [patch.field, patch.from]))
 
     await tx.insert(syncConflicts).values({
       tenantId,
@@ -932,8 +1024,9 @@ async function record(
       recordId: operation.recordId,
       reason: result.reason as never,
       fields: result.fields,
-      wanted: Object.fromEntries(operation.patches.map((patch) => [patch.field, patch.to])),
-      seen: Object.fromEntries(operation.patches.map((patch) => [patch.field, patch.from])),
+      wanted,
+      seen,
+      keptMarks: marksOf ? marksOf(operation.entity, { wanted, seen }) : null,
       // Only the fields in question. The rest of the record is on the device
       // already, and a conflict list that repeats it buries the three values
       // somebody actually has to look at. Never the stamp, which no answer
@@ -1007,22 +1100,27 @@ function holdsValuesOfTheServer(conflict: SyncConflictRow): boolean {
 }
 
 /**
- * The records among those of the conflicts that the person asking sees,
- * asked in the transaction of the request, so under its row level security,
- * and narrowed as a pull would narrow them for the person (`narrow`). A
- * record a pull would not hand them was told by its conflict all the same:
- * an update sent for the attendance of a colleague, whose record a pull
- * keeps from whoever reads only their own, came back with what it holds. A
- * record marked as deleted is seen; a record of an entity nothing knows is
- * not.
+ * The records among those of the conflicts that the person asking sees, as
+ * they are now, by entity and id: asked in the transaction of the request, so
+ * under its row level security, and narrowed as a pull would narrow them for
+ * the person (`narrow`). A record a pull would not hand them was told by its
+ * conflict all the same: an update sent for the attendance of a colleague,
+ * whose record a pull keeps from whoever reads only their own, came back with
+ * what it holds. A record marked as deleted is seen; a record of an entity
+ * nothing knows is not. Asked per conflict: each gets its record as one
+ * query read it, in the fields it is about.
  */
 async function seenRecords(
   tx: TenantTransaction,
   conflicts: readonly SyncConflictRow[],
   tableFor: (entity: string) => PgTable | null,
   narrow: (entity: string) => SQL | undefined,
-): Promise<Set<string>> {
-  const seen = new Set<string>()
+): Promise<(conflict: SyncConflictRow) => RecordState | undefined> {
+  const seen = new Map<string, RecordState>()
+  const selectionOf = (conflict: SyncConflictRow, columns: Record<string, PgColumn>) =>
+    [...new Set(Object.keys(conflict.found))]
+      .filter((field) => field !== 'id' && Object.hasOwn(columns, field))
+      .sort()
 
   for (const entity of new Set(conflicts.map((conflict) => conflict.entity))) {
     const table = tableFor(entity)
@@ -1032,24 +1130,91 @@ async function seenRecords(
       continue
     }
 
-    const ids = conflicts
-      .filter((conflict) => conflict.entity === entity)
-      .map((conflict) => conflict.recordId)
-    const rows = await tx
-      .select({ id })
-      .from(table)
-      .where(and(inArray(id, ids), narrow(entity)))
+    // The id and the fields each conflict is about, and no more: what goes
+    // out is what the record holds in them. A protocol may hold a megabyte,
+    // and the whole rows of 200 conflicts were read for a few fields each.
+    // Asked once per set of fields, so that one conflict about the values
+    // does not read the values of every other record. Each conflict takes
+    // its record from the query of its own fields, so that no two of them
+    // come from two moments.
+    const columns = getTableColumns(table) as Record<string, PgColumn>
+    const bySelection = new Map<string, { fields: string[]; ids: string[] }>()
 
-    for (const row of rows) {
-      seen.add(`${entity}:${String(row.id)}`)
+    for (const conflict of conflicts.filter((one) => one.entity === entity)) {
+      const fields = selectionOf(conflict, columns)
+      const key = fields.join(',')
+      const group = bySelection.get(key) ?? { fields, ids: [] }
+
+      group.ids.push(conflict.recordId)
+      bySelection.set(key, group)
+    }
+
+    for (const [selection, { fields, ids }] of bySelection) {
+      const rows = await tx
+        .select(
+          Object.fromEntries([
+            ['id', id],
+            ...fields.map((field) => [field, columns[field] as PgColumn] as const),
+          ]) as Record<string, PgColumn>,
+        )
+        .from(table)
+        .where(and(inArray(id, ids), narrow(entity)))
+
+      for (const row of rows as Record<string, unknown>[]) {
+        seen.set(`${entity}:${String(row['id'])}:${selection}`, toRecordState(table, row))
+      }
     }
   }
 
-  return seen
+  return (conflict) => {
+    const table = tableFor(conflict.entity)
+
+    return table
+      ? seen.get(
+          `${conflict.entity}:${conflict.recordId}:${selectionOf(
+            conflict,
+            getTableColumns(table) as Record<string, PgColumn>,
+          ).join(',')}`,
+        )
+      : undefined
+  }
 }
+
+/**
+ * Whether a record of an entity is in the sight of whoever sent the
+ * transmission: the condition its row has to meet, or nothing where every row
+ * is.
+ */
+type Sees = (entity: string, recordId: string) => SQL | undefined
 
 /** The most open conflicts one answer lists, the oldest first. */
 export const mostOpenConflicts = 200
+
+/** What a conflict keeps of the device: what it wanted to write and what it had seen. */
+export interface KeptOfTheDevice {
+  readonly wanted: Readonly<Record<string, SyncValue>>
+  readonly seen: Readonly<Record<string, SyncValue>>
+}
+
+/**
+ * What a conflict keeps of the device, with what the application noted about
+ * it as it was written (`conflictMarks`): null where it noted nothing, for a
+ * conflict from before the marks as well.
+ */
+export interface KeptAndMarked extends KeptOfTheDevice {
+  readonly marks: readonly string[] | null
+}
+
+/**
+ * How the conflicts are narrowed for the person: as a pull would narrow the
+ * records (`PullScope.narrow`), and, where whether the person sees a record
+ * depends on what it holds, whether what a conflict keeps of the device may
+ * go out with it (`shown`). The device may have sent it while the person saw
+ * more than now, such as a value they had the right to see then.
+ */
+export type ConflictNarrowing = ((entity: string) => SQL | undefined) & {
+  readonly shown?: (entity: string, kept: KeptAndMarked, inSight: boolean) => boolean
+}
 
 /**
  * The conflicts one device and the person on it still have to decide, oldest
@@ -1071,6 +1236,14 @@ export const mostOpenConflicts = 200
  * sees it, the conflict comes without fields and values, so that it can be
  * closed and says no more than that it is there. A conflict without a value
  * of the server keeps what the person put in.
+ *
+ * What the server holds goes out as it is now, never as the conflict found
+ * it: whether the person sees a record can depend on what it holds, and what
+ * it held when the conflict came may be just what kept it from them then. A
+ * record kept from somebody for a value it held when their device met it
+ * showed that value in the list once it held it no longer. What the conflict
+ * keeps of the device goes out only where the narrowing lets it (`shown`);
+ * otherwise the conflict comes without fields and values.
  */
 
 export async function openConflicts(
@@ -1079,10 +1252,7 @@ export async function openConflicts(
   tableFor: (entity: string) => PgTable | null,
   most = mostOpenConflicts,
   /** How a pull is narrowed for the person, asked only when there is a conflict to list. */
-  narrowing: () =>
-    Promise<(entity: string) => SQL | undefined> | ((entity: string) => SQL | undefined) = () =>
-    () =>
-      undefined,
+  narrowing: () => Promise<ConflictNarrowing> | ConflictNarrowing = () => () => undefined,
 ): Promise<SyncConflictRow[]> {
   // The oldest first and no more than `most`: each carries the values of the
   // fields it is about, and a device with thousands of them got them all in
@@ -1094,20 +1264,45 @@ export async function openConflicts(
     .where(and(isNull(syncConflicts.resolvedAt), ownedBy(owner)))
     .orderBy(asc(syncConflicts.recordedAt))
     .limit(most)
-  const seen =
-    open.length === 0 ? new Set<string>() : await seenRecords(tx, open, tableFor, await narrowing())
+  const narrowed = open.length === 0 ? null : await narrowing()
+  const seen = narrowed === null ? () => undefined : await seenRecords(tx, open, tableFor, narrowed)
 
-  return open.map((conflict) =>
-    holdsValuesOfTheServer(conflict) && !seen.has(`${conflict.entity}:${conflict.recordId}`)
-      ? { ...conflict, fields: [], wanted: {}, seen: {}, found: {} }
-      : // Without the stamp also where a conflict written before kept it (`record`).
-        {
-          ...conflict,
-          found: Object.fromEntries(
-            Object.entries(conflict.found).filter(([field]) => !leftOnTheServer.includes(field)),
-          ),
-        },
-  )
+  return open.map((conflict) => {
+    const current = seen(conflict)
+    const keptShown =
+      narrowed?.shown === undefined ||
+      narrowed.shown(
+        conflict.entity,
+        { wanted: conflict.wanted, seen: conflict.seen, marks: conflict.keptMarks ?? null },
+        current !== undefined,
+      )
+
+    if (current === undefined) {
+      return holdsValuesOfTheServer(conflict) || !keptShown
+        ? { ...conflict, fields: [], wanted: {}, seen: {}, found: {} }
+        : // Without the stamp also where a conflict written before kept it (`record`).
+          {
+            ...conflict,
+            found: Object.fromEntries(
+              Object.entries(conflict.found).filter(([field]) => !leftOnTheServer.includes(field)),
+            ),
+          }
+    }
+
+    if (!keptShown) {
+      return { ...conflict, fields: [], wanted: {}, seen: {}, found: {} }
+    }
+
+    // The fields it is about, with what the record holds now.
+    return {
+      ...conflict,
+      found: Object.fromEntries(
+        Object.keys(conflict.found)
+          .filter((field) => !leftOnTheServer.includes(field))
+          .map((field) => [field, current[field] ?? null]),
+      ),
+    }
+  })
 }
 
 /**

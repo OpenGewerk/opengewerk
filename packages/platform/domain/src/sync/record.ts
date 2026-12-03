@@ -76,6 +76,12 @@ export interface SyncConflict {
   readonly wanted: Readonly<Record<string, SyncValue>>
   /** What it thought was there, and what actually was. */
   readonly seen: Readonly<Record<string, SyncValue>>
+  /**
+   * What the application noted about `wanted` and `seen` as the conflict was
+   * written, so that the list goes by it without reading them again. Null for
+   * a conflict from before, and where the application notes nothing.
+   */
+  readonly keptMarks: readonly string[] | null
   readonly found: Readonly<Record<string, SyncValue>>
   readonly deviceId: DeviceId
   /**

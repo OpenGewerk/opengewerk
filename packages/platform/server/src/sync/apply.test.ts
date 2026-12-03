@@ -34,6 +34,7 @@ import {
   probeSyncRules,
   shelves,
 } from './probe-sync.js'
+import { syncConflicts } from '../database/schema/sync.js'
 import { syncTables } from './tables.js'
 
 /**
@@ -165,6 +166,21 @@ const sync = serverSync<Courier>({
     closedShelf,
     privateText,
     shelfAlong,
+    // A line of 4711 pieces takes itself out of sight as it is checked, after
+    // it was read and before it is written, for the test of what a push does
+    // with a record that leaves the sight of the person meanwhile.
+    async ({ tx, operation }) => {
+      if (
+        operation.entity === 'letter_lines' &&
+        operation.patches.some((patch) => patch.field === 'quantity' && patch.to === 4711)
+      ) {
+        // Through a sequence, which a try taken back does not take back, as it
+        // does not a change another transaction committed.
+        await tx.execute(sql`select nextval('probe_out_of_sight')`)
+      }
+
+      return null
+    },
   ],
   complete: ({ operation, values, current, sender }) => {
     if (operation.entity === 'letter_seals') {
@@ -441,6 +457,450 @@ describe('applying what a device queued up', () => {
 
     expect(hidden).toMatchObject({ recordId: noteId, fields: [], wanted: {}, seen: {}, found: {} })
     expect(shown).toMatchObject({ recordId: noteId, found: { text: 'Zähler ablesen' } })
+  })
+
+  // A change or a deletion of a record the person may not see is answered as
+  // one of a record that is not there (GHSA-qg23-8ww6-j93h): not applied,
+  // nothing of the server in its conflict, and the same answer whatever the
+  // device thought the record held.
+  it('answers a change to a record kept from the person as one to a record that is not there', async () => {
+    const noteId = newId<'note'>()
+    const unknown = newId<'note'>()
+    const keptWhileNamed = (entity: string) =>
+      entity === 'notes' ? sql`${notes.text} not like '%Schlüssel%'` : undefined
+    const sendNarrowed = (operations: readonly Operation[]) =>
+      inTenant(north.id, (tx) =>
+        sync.applyOperations(tx, north.id, operations, courier, () => keptWhileNamed),
+      )
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        patches: [{ field: 'text', to: 'Schlüssel unter der Matte' }],
+      }),
+    ])
+
+    const guessed = await sendNarrowed([
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        kind: 'update',
+        patches: [
+          { field: 'text', from: 'Schlüssel unter der Matte', to: 'Schlüssel unter der Matte' },
+        ],
+      }),
+    ])
+    const wrong = await sendNarrowed([
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        kind: 'update',
+        patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler fehlt' }],
+      }),
+    ])
+    const gone = await sendNarrowed([
+      operation({ entity: 'notes', recordId: noteId, kind: 'delete' }),
+    ])
+    const never = await sendNarrowed([
+      operation({
+        entity: 'notes',
+        recordId: unknown,
+        kind: 'update',
+        patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler fehlt' }],
+      }),
+    ])
+    const missing = { outcome: 'conflict', reason: 'record_missing', fields: [] }
+
+    expect(
+      [...guessed, ...wrong, ...gone, ...never].map((receipt) => outcomes([receipt])[0]),
+    ).toEqual([missing, missing, missing, missing])
+
+    const [note] = await inTenant(north.id, (tx) =>
+      tx.select().from(notes).where(eq(notes.id, noteId)),
+    )
+
+    expect(note).toMatchObject({ text: 'Schlüssel unter der Matte', version: 1, deletedAt: null })
+
+    const kept = await inTenant(north.id, (tx) =>
+      tx.select().from(syncConflicts).where(eq(syncConflicts.recordId, noteId)),
+    )
+
+    expect(kept).toHaveLength(3)
+    expect(JSON.stringify(kept.map((conflict) => conflict.found))).not.toContain('Schlüssel')
+
+    // A record in sight takes the change as before.
+    const inSight = newId<'note'>()
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: inSight,
+        patches: [{ field: 'text', to: 'Zähler ablesen' }],
+      }),
+    ])
+
+    expect(
+      outcomes(
+        await sendNarrowed([
+          operation({
+            entity: 'notes',
+            recordId: inSight,
+            kind: 'update',
+            patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler abgelesen' }],
+          }),
+        ]),
+      ),
+    ).toEqual([{ outcome: 'applied', reason: null, fields: [] }])
+  })
+
+  // A line is made under a letter only while the person sees the letter: one
+  // out of sight is one that is not there, and the answer is the same as for
+  // a letter that never was (GHSA-284x-98pp-pwh3).
+  it('makes no line under a letter out of sight, and answers it as under one that is not there', async () => {
+    const letterId = newId<'letter'>()
+    const lettersAway = () => (entity: string) =>
+      entity === 'letters' ? sql`${letters.subject} <> 'Geheim'` : undefined
+    const lineUnder = (letter: string) =>
+      inTenant(north.id, (tx) =>
+        sync.applyOperations(
+          tx,
+          north.id,
+          [
+            operation({
+              entity: 'letter_lines',
+              recordId: newId<'letter-line'>(),
+              patches: [
+                { field: 'letterId', to: letter },
+                { field: 'quantity', to: 1 },
+              ],
+            }),
+          ],
+          courier,
+          lettersAway,
+        ),
+      )
+
+    await send(north.id, [
+      operation({
+        entity: 'letters',
+        recordId: letterId,
+        patches: [{ field: 'subject', to: 'Geheim' }],
+      }),
+    ])
+
+    const hidden = await lineUnder(letterId)
+    const never = await lineUnder(newId<'letter'>())
+
+    expect(outcomes(hidden)).toEqual(outcomes(never))
+    expect(outcomes(hidden)).toMatchObject([{ outcome: 'conflict', reason: 'record_missing' }])
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx.select().from(letterLines).where(eq(letterLines.letterId, letterId)),
+      ),
+    ).toEqual([])
+  })
+
+  // What a transmission made itself is in sight within it, though the
+  // narrowing worked out before does not name it: a letter it made takes a
+  // line, and a note it made takes a change, in the same queue.
+  it('lets a transmission change and fill what it made itself, out of sight or not', async () => {
+    const letterId = newId<'letter'>()
+    const noteId = newId<'note'>()
+    const nothingNew = () => (entity: string) =>
+      entity === 'letters' || entity === 'notes' ? sql`false` : undefined
+
+    const answer = await inTenant(north.id, (tx) =>
+      sync.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'letters',
+            recordId: letterId,
+            patches: [{ field: 'subject', to: 'Angebot' }],
+          }),
+          operation({
+            entity: 'letter_lines',
+            recordId: newId<'letter-line'>(),
+            patches: [
+              { field: 'letterId', to: letterId },
+              { field: 'quantity', to: 2 },
+            ],
+          }),
+          operation({
+            entity: 'notes',
+            recordId: noteId,
+            patches: [{ field: 'text', to: 'Zähler ablesen' }],
+          }),
+          operation({
+            entity: 'notes',
+            recordId: noteId,
+            kind: 'update',
+            patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler abgelesen' }],
+          }),
+        ],
+        courier,
+        nothingNew,
+      ),
+    )
+
+    expect(outcomes(answer).map(({ outcome }) => outcome)).toEqual([
+      'applied',
+      'applied',
+      'applied',
+      'applied',
+    ])
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx.select({ text: notes.text }).from(notes).where(eq(notes.id, noteId)),
+      ),
+    ).toEqual([{ text: 'Zähler abgelesen' }])
+  })
+
+  // An operation sent again is answered by its receipt, with the version its
+  // record has now; once the person no longer sees the record, without it,
+  // since that version would tell of changes by somebody else.
+  it('answers an operation sent again without the version of a record out of sight', async () => {
+    const noteId = newId<'note'>()
+    const made = operation({
+      entity: 'notes',
+      recordId: noteId,
+      patches: [{ field: 'text', to: 'Zähler ablesen' }],
+    })
+    const outOfSight = () => (entity: string) => (entity === 'notes' ? sql`false` : undefined)
+
+    await send(north.id, [made])
+    await inTenant(north.id, (tx) =>
+      tx.update(notes).set({ text: 'Zähler abgelesen' }).where(eq(notes.id, noteId)),
+    )
+
+    const inSight = await inTenant(north.id, (tx) =>
+      sync.applyOperations(tx, north.id, [made], courier),
+    )
+    const hidden = await inTenant(north.id, (tx) =>
+      sync.applyOperations(tx, north.id, [made], courier, outOfSight),
+    )
+
+    expect(inSight.map(({ reason, version }) => ({ reason, version }))).toEqual([
+      { reason: 'already_seen', version: 2 },
+    ])
+    expect(hidden.map(({ reason, version }) => ({ reason, version }))).toEqual([
+      { reason: 'already_seen', version: undefined },
+    ])
+  })
+
+  // A create sent again made nothing in this transmission: a change behind it
+  // in the same queue sees the record as any other, and one out of sight is
+  // answered as missing.
+  it('sees a record as any other behind its create sent again', async () => {
+    const noteId = newId<'note'>()
+    const made = operation({
+      entity: 'notes',
+      recordId: noteId,
+      patches: [{ field: 'text', to: 'Zähler ablesen' }],
+    })
+    const outOfSight = () => (entity: string) => (entity === 'notes' ? sql`false` : undefined)
+
+    await inTenant(north.id, (tx) => sync.applyOperations(tx, north.id, [made], courier))
+
+    const again = await inTenant(north.id, (tx) =>
+      sync.applyOperations(
+        tx,
+        north.id,
+        [
+          made,
+          operation({
+            entity: 'notes',
+            recordId: noteId,
+            kind: 'update',
+            patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler abgelesen' }],
+          }),
+        ],
+        courier,
+        outOfSight,
+      ),
+    )
+
+    expect(outcomes(again).map(({ outcome, reason }) => [outcome, reason])).toEqual([
+      ['applied', 'already_seen'],
+      ['conflict', 'record_missing'],
+    ])
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx.select({ text: notes.text }).from(notes).where(eq(notes.id, noteId)),
+      ),
+    ).toEqual([{ text: 'Zähler ablesen' }])
+  })
+
+  // A line goes out of sight between the read and the write, as when an
+  // assignment is taken away meanwhile and the line keeps its version. The
+  // write finds it no longer in sight, reads it again, and answers it as one
+  // that is not there, as for a line that never was, also though its letter
+  // can no longer be compared.
+  it('reads a record again that goes out of sight between reading and writing, and answers it as one that is not there', async () => {
+    const letterId = newId<'letter'>()
+    const lineId = newId<'letter-line'>()
+    const outOfSight = () => (entity: string) =>
+      entity === 'letter_lines' ? sql`not (select is_called from probe_out_of_sight)` : undefined
+    const changing = (recordId: string) =>
+      inTenant(north.id, (tx) =>
+        sync.applyOperations(
+          tx,
+          north.id,
+          [
+            operation({
+              entity: 'letter_lines',
+              recordId,
+              kind: 'update',
+              patches: [{ field: 'quantity', from: 3, to: 4711 }],
+            }),
+          ],
+          courier,
+          outOfSight,
+        ),
+      )
+
+    await send(north.id, [
+      operation({
+        entity: 'letters',
+        recordId: letterId,
+        patches: [{ field: 'subject', to: 'Angebot' }],
+      }),
+      operation({
+        entity: 'letter_lines',
+        recordId: lineId,
+        patches: [
+          { field: 'letterId', to: letterId },
+          { field: 'quantity', to: 3 },
+        ],
+      }),
+    ])
+    await admin.query(
+      'create sequence probe_out_of_sight; grant usage, select on sequence probe_out_of_sight to public',
+    )
+
+    try {
+      const goneMeanwhile = await changing(lineId)
+
+      // The check ran on the row, so the line went out of sight in between.
+      expect(
+        (
+          await admin.query<{ called: boolean }>(
+            'select is_called as called from probe_out_of_sight',
+          )
+        ).rows,
+      ).toEqual([{ called: true }])
+
+      const never = await changing(newId<'letter-line'>())
+
+      expect(outcomes(goneMeanwhile)).toEqual(outcomes(never))
+      expect(outcomes(goneMeanwhile)).toMatchObject([
+        { outcome: 'conflict', reason: 'record_missing' },
+      ])
+    } finally {
+      await admin.query('drop sequence probe_out_of_sight')
+    }
+
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx
+          .select({ quantity: letterLines.quantity })
+          .from(letterLines)
+          .where(eq(letterLines.id, lineId)),
+      ),
+    ).toEqual([{ quantity: 3 }])
+  })
+
+  // Whether a person sees a record can depend on what it holds: a note that
+  // holds a word is kept from them here. What the conflict found is just what
+  // kept the note from them then, and the list shows what it holds now.
+  // The list reads each record only in the fields its conflicts are about,
+  // one set of fields at a time: two conflicts about different fields of the
+  // same record each show what it holds in theirs.
+  it('shows each conflict what a record holds in its own fields, though another asks for others', async () => {
+    const noteId = newId<'note'>()
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        patches: [
+          { field: 'text', to: 'Zähler ablesen' },
+          { field: 'tags', to: '["keller"]' },
+        ],
+      }),
+    ])
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        kind: 'update',
+        patches: [{ field: 'text', from: 'Zähler prüfen', to: 'Zähler fehlt' }],
+      }),
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        kind: 'update',
+        patches: [{ field: 'tags', from: '["dach"]', to: '["garage"]' }],
+      }),
+    ])
+
+    const listed = (
+      await inTenant(north.id, (tx) => openConflicts(tx, olgaOn('probe-phone'), tablesOfTheSync))
+    ).filter((conflict) => conflict.recordId === noteId)
+
+    expect(listed.map(({ found }) => found)).toEqual([
+      { text: 'Zähler ablesen' },
+      { tags: '["keller"]' },
+    ])
+  })
+
+  it('shows what a record holds now, never the value its conflict found', async () => {
+    const noteId = newId<'note'>()
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        patches: [{ field: 'text', to: 'Schlüssel unter der Matte' }],
+      }),
+    ])
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        kind: 'update',
+        patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler fehlt' }],
+      }),
+    ])
+
+    const keptWhileNamed = () => (entity: string) =>
+      entity === 'notes' ? sql`${notes.text} not like '%Schlüssel%'` : undefined
+    const listed = async () =>
+      (
+        await inTenant(north.id, (tx) =>
+          openConflicts(tx, olgaOn('probe-phone'), tablesOfTheSync, undefined, keptWhileNamed),
+        )
+      ).filter((conflict) => conflict.recordId === noteId)
+
+    expect(
+      (await listed()).map(({ fields, wanted, seen, found }) => ({ fields, wanted, seen, found })),
+    ).toEqual([{ fields: [], wanted: {}, seen: {}, found: {} }])
+
+    await inTenant(north.id, (tx) =>
+      tx.update(notes).set({ text: 'Zähler abgelesen' }).where(eq(notes.id, noteId)),
+    )
+
+    const [shown] = await listed()
+
+    expect(shown).toMatchObject({
+      fields: ['text'],
+      wanted: { text: 'Zähler fehlt' },
+      seen: { text: 'Zähler ablesen' },
+      found: { text: 'Zähler abgelesen' },
+    })
+    expect(JSON.stringify(shown)).not.toContain('Schlüssel')
   })
 
   it('lists the oldest open conflicts of a device up to the limit, and the next ones after', async () => {

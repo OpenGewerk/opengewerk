@@ -125,6 +125,25 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   erneut, und ihr Konflikt kommt ohne Werte an. Warum: Ein Konflikt hält, was ein Gerät schreiben
   wollte, was es gesehen hatte und was der Server hatte, etwa Name und Anschrift eines Kunden. Das Löschen ließ diese
   Werte stehen, und die Liste der Konflikte gab sie weiter heraus.
+- Der Abgleich gibt ein Protokoll so heraus, wie die Drucke es zeigen (GHSA-cf5m-c47g-5jrv): eine Abnahme ohne Anlage nur
+  an einen Zugang mit „Aufträge ansehen“, ein Protokoll, das den Kunden als Betreiber oder Auftraggeber nennt oder von
+  dieser Seite unterschrieben ist, nur an einen mit „Kunden ansehen“. Ein Gerät, dem eines der beiden Rechte genommen
+  wird, wirft die Protokolle weg und holt sie neu, ebenso, wenn ein Protokoll in seinem Bereich erst später den Kunden
+  nennt oder ihn nicht mehr nennt. Wer den Betreiber ohne „Kunden ansehen“ selbst einträgt, behält das Protokoll, bis
+  jemand anders es ändert oder er selbst mit dem Recht oder auf anderem Weg als dem Abgleich.
+  Was ein Konflikt über ein Protokoll vom Gerät hält, misst der Server beim Ablegen des Konflikts an
+  derselben Regel, und die Liste der Konflikte geht nach dieser Messung; ein Konflikt von vorher gilt als einer, der den
+  Kunden und einen Auftrag nennt. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich verlangte nur „Anlagen ansehen“, und
+  eine eigene Rolle bekam so Namen, Anschriften und Aufträge auf ihr Gerät, die er ihr sonst nicht gab.
+- Eine Änderung oder Löschung, die ein Gerät an einen Datensatz schickt, den der Abgleich der Person vorenthält,
+  beantwortet der Server jetzt wie eine an einen Datensatz, den es nicht gibt (GHSA-qg23-8ww6-j93h): Sie wird nicht
+  angewendet, ihr Konflikt hält keinen Wert des Servers, und die Antwort ist dieselbe, gleich was das Gerät für den Inhalt
+  hielt. Unter einem Beleg außer Sicht legt er auch keine Zeile und keine Unterschrift an (GHSA-284x-98pp-pwh3). Was die Person sieht,
+  gilt so, wie es beim Eingang der Übertragung stand; was ein Datensatz enthält, so, wie es beim Schreiben steht. Die Liste der Konflikte zeigt den
+  Stand des Servers so, wie der Datensatz heute ist und die Person ihn sieht,
+  nicht mehr so, wie er beim Konflikt war. Warum: Der Server prüfte beim Schreiben nur das Recht zu schreiben. Ein Gerät
+  konnte so einen Datensatz ändern, den es nicht lesen durfte, und an der Antwort ablesen, ob ein geratener Wert stimmte,
+  und ein Konflikt zeigte die Werte, die der Datensatz beim Konflikt hatte, sobald er wieder in Sicht war.
 - Drucke rund um Anlagen nennen Objekt, Kunde und Auftrag nur noch mit den Rechten dazu (GHSA-3j7w-89qg-mfxh). Die
   Prüfberichte nach DGUV Vorschrift 3 und eines Objekts verlangen zusätzlich „Objekte ansehen“ und nennen den Kunden nur
   mit „Kunden ansehen“. Das PDF eines Protokolls, Stringplan und Komponentenliste, die Mappe einer Übergabe, das

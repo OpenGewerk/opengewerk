@@ -37,6 +37,7 @@ import {
   type ChangedRows,
   type Changes,
   closeConflict,
+  type KeptAndMarked,
   OperationRefused,
   openConflicts,
   type ServerSync,
@@ -86,6 +87,15 @@ export interface PullScope {
    * application puts in, in the same transaction.
    */
   answer?(changes: readonly ChangedRows[]): Promise<readonly ChangedRows[]> | readonly ChangedRows[]
+  /**
+   * Whether a conflict may show what it keeps of the device, for an entity
+   * whose records the person sees by what they hold (`ConflictNarrowing`),
+   * told whether the person sees the record (`inSight`), and asked also where
+   * they do not. Shown where the application does not say. Asked with what
+   * the application noted as the conflict was written (`conflictMarks`),
+   * which is what it should go by: the values a device keeps may be large.
+   */
+  conflictShown?(entity: string, kept: KeptAndMarked, inSight: boolean): boolean
 }
 
 /** What the scope of a pull is worked out from. */
@@ -101,6 +111,12 @@ export interface PullContext<
    * which only the application can decide whether to hand it.
    */
   readonly query: Readonly<Record<string, unknown>>
+  /**
+   * Set where only the narrowing of the rows is asked, as for the list of
+   * conflicts, and not what the answer names (`narrowed`), so that the
+   * application may leave out what only that needs.
+   */
+  readonly rowsOnly?: boolean
 }
 
 /**
@@ -478,7 +494,21 @@ export class SyncController {
 
     try {
       return await this.database.forTenant({ ...identity, deviceId }, async (tx) => ({
-        receipts: await this.routes.sync.applyOperations(tx, identity.tenantId, operations, sender),
+        receipts: await this.routes.sync.applyOperations(
+          tx,
+          identity.tenantId,
+          operations,
+          sender,
+          // What the person may see, as a pull narrows it: a change to a
+          // record outside it is answered as one to a record that is not there
+          // (`applyOperations`), asked once the transmission holds its lock.
+          async () => {
+            const scope: PullScope =
+              (await this.routes.scope?.({ tx, identity, query: {}, rowsOnly: true })) ?? {}
+
+            return (entity: string) => scope.narrow?.(entity)
+          },
+        ),
       }))
     } catch (error) {
       if (error instanceof OperationRefused) {
@@ -566,9 +596,16 @@ export class SyncController {
         undefined,
         // The narrowing of a pull that asks for nothing more than the rows.
         async () => {
-          const scope = (await this.routes.scope?.({ tx, identity, query: {} })) ?? {}
+          const scope: PullScope =
+            (await this.routes.scope?.({ tx, identity, query: {}, rowsOnly: true })) ?? {}
+          const narrow = (entity: string) => scope.narrow?.(entity)
 
-          return (entity) => scope.narrow?.(entity)
+          return scope.conflictShown === undefined
+            ? narrow
+            : Object.assign(narrow, {
+                shown: (entity: string, kept: KeptAndMarked, inSight: boolean) =>
+                  scope.conflictShown?.(entity, kept, inSight) ?? true,
+              })
         },
       ),
     )

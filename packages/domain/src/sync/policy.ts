@@ -275,11 +275,14 @@ export const syncPolicies: Readonly<Record<string, SyncPolicy>> = {
    * of the device's own, the sealing signature and `status` in one operation,
    * and after it nothing lands any more, so the gate is the status as it
    * stood. The server asks the definition of every change, as the form does.
+   * Whether it was written without the right to see customers the database
+   * sets at every write.
    */
   form_records: {
     create: true,
     change: 'merge',
     onlyWhile: { field: 'status', values: ['draft'] },
+    reserved: ['writtenWithoutCustomers'],
   },
   /**
    * The versions of the forms a business writes itself, the fields of its

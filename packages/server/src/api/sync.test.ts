@@ -9,11 +9,13 @@ import {
   syncEntities,
 } from '@opengewerk/domain'
 import { Database, longestSyncText, newId } from '@opengewerk/platform-server'
-import { sql } from 'drizzle-orm'
+import { and, inArray, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { readableFormRecords, valuesNameTheCustomer } from '../database/form-record-rights.js'
+import { formRecords } from '../database/schema/index.js'
 import { changesSince } from '../database/sync.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
@@ -45,6 +47,19 @@ const technician = () => as(north.id, 'technician')
  * The same somebody, in a session opened on one device. A conflict is that
  * device's and is listed and closed there alone (GHSA-4jfj-cxqw-qgpj).
  */
+/**
+ * What a conflict shows of its values, for a strict comparison: an empty
+ * object in `toMatchObject` matches every object, and a conflict about a
+ * record that is not there has no fields either way.
+ */
+function shownOf(entry: unknown) {
+  const { fields, wanted, seen, found } = (entry ?? {}) as Record<string, unknown>
+
+  return { fields, wanted, seen, found }
+}
+
+const nothingShown = { fields: [], wanted: {}, seen: {}, found: {} }
+
 const onDevice = (who: string, deviceId: string) =>
   JSON.stringify({ ...(JSON.parse(who) as Record<string, unknown>), deviceId })
 
@@ -1555,6 +1570,1204 @@ describe('what a device gets back', () => {
     expect(refused.narrowed['documents']).not.toBe('none')
     expect(ids(allowed)).toContain(board.id)
     expect(allowed.narrowed['installations']).not.toBe('none')
+  })
+
+  // A protocol goes as the prints show it (GHSA-cf5m-c47g-5jrv): one that
+  // names the customer, by a value or by the signature of that side, only
+  // with the right to see customers, an acceptance of a job alone only with
+  // the right to see jobs. A role of its own may see installations alone.
+  it('holds a protocol that names the customer only with the right to see customers, and an acceptance of a job only with the right to see jobs', async () => {
+    const wallbox = await installation('Wallbox der Protokolle')
+    const job = (
+      await http()
+        .post('/jobs')
+        .set('x-test-identity', office())
+        .send({ customerId, kind: 'service', designation: 'Abnahme der Protokolle' })
+        .expect(201)
+    ).body as { id: string }
+    const signature = {
+      name: 'Familie Berg',
+      path: 'M10,10L200,120',
+      signedAt: '2026-11-02T10:00:00.000Z',
+    }
+    const [named, signedOnly, bare, plain, acceptance, ofTheClient, broken, brokenPlain, listed] = [
+      newId(),
+      newId(),
+      newId(),
+      newId(),
+      newId(),
+      newId(),
+      newId(),
+      newId(),
+      newId(),
+    ]
+    const protocol = (
+      id: string,
+      key: string,
+      on: { installation?: string; job?: string },
+      values: Record<string, unknown> | string,
+    ) =>
+      admin.query(
+        `insert into form_records
+           (id, tenant_id, definition_key, definition_version, installation_id, job_id, performed_on, status, values)
+         values ($1, $2, $3, 1, $4, $5, '2026-11-02', 'draft', $6)`,
+        [
+          id,
+          north.id,
+          key,
+          on.installation ?? null,
+          on.job ?? null,
+          typeof values === 'string' ? values : JSON.stringify(values),
+        ],
+      )
+
+    await protocol(
+      named,
+      'vde-0100-722',
+      { installation: wallbox.id },
+      {
+        operator: 'Familie Berg\nBirkenweg 7, 69214 Eppelheim',
+      },
+    )
+    await protocol(
+      signedOnly,
+      'vde-0100-722',
+      { installation: wallbox.id },
+      {
+        operator_signature: signature,
+      },
+    )
+    await protocol(bare, 'vde-0100-722', { installation: wallbox.id }, { operator: '' })
+    await protocol(plain, 'vde-0100-600', { installation: wallbox.id }, { tester: 'Paul Prüfer' })
+    await protocol(acceptance, 'acceptance', { job: job.id }, { result: 'accepted' })
+    await protocol(
+      ofTheClient,
+      'acceptance',
+      { job: job.id },
+      {
+        result: 'accepted',
+        client: 'Familie Berg\nBirkenweg 7, 69214 Eppelheim',
+      },
+    )
+
+    // Values that are no JSON: of a form that takes the customer, taken to
+    // name them; of any other form, as they are.
+    await protocol(broken, 'vde-0100-722', { installation: wallbox.id }, 'kein JSON')
+    await protocol(brokenPlain, 'vde-0100-600', { installation: wallbox.id }, 'kein JSON')
+    // JSON, but no object.
+    await protocol(listed, 'vde-0100-722', { installation: wallbox.id }, '["Familie Berg"]')
+
+    const officeRights = [...permissionsOfRoles(['office'])]
+    const without = (right: string) =>
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: officeRights.filter((each) => each !== right),
+      })
+    type Pulled = {
+      changes: { entity: string; rows: Record<string, unknown>[] }[]
+      narrowed: Record<string, string>
+    }
+    const pulled = async (who: string) =>
+      (await http().get('/sync?since=0').set('x-test-identity', who).expect(200)).body as Pulled
+    const ids = (body: Pulled) =>
+      (body.changes.find((change) => change.entity === 'form_records')?.rows ?? []).map(
+        (row) => row['id'],
+      )
+
+    const all = await pulled(office())
+    const noCustomers = await pulled(without('customer.read'))
+    const noJobs = await pulled(without('job.read'))
+
+    expect(ids(all)).toEqual(
+      expect.arrayContaining([named, signedOnly, bare, plain, acceptance, ofTheClient]),
+    )
+    expect(ids(noCustomers)).toEqual(expect.arrayContaining([bare, plain, acceptance, brokenPlain]))
+    expect(ids(noCustomers)).not.toContain(broken)
+    expect(ids(noCustomers)).not.toContain(listed)
+    expect(ids(noCustomers)).not.toContain(named)
+    expect(ids(noCustomers)).not.toContain(signedOnly)
+    expect(ids(noCustomers)).not.toContain(ofTheClient)
+    expect(ids(noJobs)).toEqual(expect.arrayContaining([named, signedOnly, bare, plain]))
+    expect(ids(noJobs)).not.toContain(acceptance)
+    expect(ids(noJobs)).not.toContain(ofTheClient)
+    // A device told another value drops what it holds and asks again.
+    expect(
+      new Set([all, noCustomers, noJobs].map((body) => body.narrowed['form_records'])).size,
+    ).toBe(3)
+  })
+
+  // Whether a protocol is kept depends on its values (GHSA-cf5m-c47g-5jrv):
+  // one that comes to name the customer after a device took it, and one that
+  // names it no longer, change what the device is told, so that it drops what
+  // it holds and lets go of it instead of holding it as it was, and takes it
+  // again.
+  it('tells a device to drop its protocols when one comes to name the customer, and again when it names them no longer', async () => {
+    const wallbox = await installation('Wallbox, später mit Betreiber')
+    const id = newId()
+    const noCustomers = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: ['office'],
+      rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    })
+    type Pulled = {
+      changes: { entity: string; rows: Record<string, unknown>[] }[]
+      narrowed: Record<string, string>
+    }
+    const pulled = async () =>
+      (await http().get('/sync?since=0').set('x-test-identity', noCustomers).expect(200))
+        .body as Pulled
+    const ids = (body: Pulled) =>
+      (body.changes.find((change) => change.entity === 'form_records')?.rows ?? []).map(
+        (row) => row['id'],
+      )
+
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', '{"operator":""}')`,
+      [id, north.id, wallbox.id],
+    )
+
+    const before = await pulled()
+
+    expect(ids(before)).toContain(id)
+
+    await admin.query('update form_records set values = $2 where id = $1', [
+      id,
+      JSON.stringify({ operator: 'Familie Berg\nBirkenweg 7, 69214 Eppelheim' }),
+    ])
+
+    const named = await pulled()
+
+    expect(ids(named)).not.toContain(id)
+    expect(named.narrowed['form_records']).not.toBe(before.narrowed['form_records'])
+
+    // A change to the one kept changes nothing: the device holds none of them.
+    await admin.query('update form_records set performed_on = $2 where id = $1', [id, '2026-11-03'])
+
+    const changed = await pulled()
+
+    expect(changed.narrowed['form_records']).toBe(named.narrowed['form_records'])
+
+    await admin.query(`update form_records set values = '{"operator":""}' where id = $1`, [id])
+
+    const cleared = await pulled()
+
+    expect(ids(cleared)).toContain(id)
+    expect(cleared.narrowed['form_records']).not.toBe(named.narrowed['form_records'])
+
+    // Kept and deleted between two exchanges: a deleted protocol stays among
+    // those kept, or the device would hold it as it was.
+    await admin.query('update form_records set values = $2, deleted_at = now() where id = $1', [
+      id,
+      JSON.stringify({ operator: 'Familie Berg' }),
+    ])
+
+    const gone = await pulled()
+
+    expect(ids(gone)).not.toContain(id)
+    expect(gone.narrowed['form_records']).not.toBe(cleared.narrowed['form_records'])
+  })
+
+  // A conflict about a protocol kept from the person is narrowed like a pull,
+  // and comes without the values of the server (GHSA-cf5m-c47g-5jrv).
+  it('lists a conflict about a protocol that names the customer without its values for whoever may not see customers', async () => {
+    const wallbox = await installation('Wallbox im Konflikt')
+    const id = newId()
+    const noCustomers = onDevice(
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+      }),
+      'telefon-ohne-kunden',
+    )
+    const stored = JSON.stringify({ operator: 'Familie Berg\nBirkenweg 7, 69214 Eppelheim' })
+
+    // Seen on the device without its operator, which the office put in since.
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', '{"operator":""}')`,
+      [id, north.id, wallbox.id],
+    )
+    await admin.query('update form_records set values = $2 where id = $1', [id, stored])
+
+    const answer = await push(noCustomers, 'telefon-ohne-kunden', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: '{"operator":""}', to: '{"operator":"Familie Lind"}' }],
+      }),
+    ])
+
+    expect(answer.receipts[0]?.outcome).toBe('conflict')
+
+    const conflicts = (
+      await http().get('/sync/conflicts').set('x-test-identity', noCustomers).expect(200)
+    ).body as Record<string, unknown>[]
+    const open = conflicts.filter((entry) => entry['recordId'] === id)
+
+    expect(open).toHaveLength(1)
+    expect(shownOf(open[0])).toEqual(nothingShown)
+    expect(JSON.stringify(open)).not.toContain('Familie Berg')
+  })
+
+  // A conflict met while the protocol named the customer keeps what it
+  // found; the list shows what the protocol holds now, so that the operator
+  // it found does not come out once he is taken out again.
+  it('lists a conflict about a protocol with what it holds now, not the operator it found', async () => {
+    const wallbox = await installation('Wallbox, Betreiber wieder geleert')
+    const id = newId()
+    const noCustomers = onDevice(
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+      }),
+      'telefon-ohne-kunden-2',
+    )
+    const listed = async () =>
+      (
+        (await http().get('/sync/conflicts').set('x-test-identity', noCustomers).expect(200))
+          .body as Record<string, unknown>[]
+      ).filter((entry) => entry['recordId'] === id)
+
+    // Seen on the device without its operator, which the office put in since.
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', '{"operator":""}')`,
+      [id, north.id, wallbox.id],
+    )
+    await admin.query('update form_records set values = $2 where id = $1', [
+      id,
+      JSON.stringify({ operator: 'Familie Berg\nBirkenweg 7, 69214 Eppelheim' }),
+    ])
+
+    // The device writes a remark and names nobody itself.
+    const answer = await push(noCustomers, 'telefon-ohne-kunden-2', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 1,
+        patches: [
+          { field: 'values', from: '{"operator":""}', to: '{"operator":"","remark":"Zähler neu"}' },
+        ],
+      }),
+    ])
+
+    expect(answer.receipts[0]?.outcome).toBe('conflict')
+    expect((await listed()).map(shownOf)).toEqual([nothingShown])
+
+    // The office takes the operator out again.
+    await admin.query('update form_records set values = $2 where id = $1', [
+      id,
+      JSON.stringify({ operator: '' }),
+    ])
+
+    const [shown] = await listed()
+
+    // The push met a protocol kept from the person, which is one that is not
+    // there for it: no fields, and nothing of the server kept.
+    expect(shown).toMatchObject({ reason: 'record_missing', fields: [] })
+    expect(JSON.parse(String((shown?.['found'] as Record<string, unknown>)['values']))).toEqual({
+      operator: '',
+    })
+    expect(JSON.stringify(shown)).not.toContain('Familie Berg')
+  })
+
+  // Somebody without the right to see customers who enters the operator on
+  // site keeps the protocol and goes on with it, in the same transmission
+  // and in the next: what it holds is what they wrote. Once the office
+  // changes it, it is kept from them again.
+  it('keeps a protocol for whoever entered the operator, until somebody else changes it', async () => {
+    const wallbox = await installation('Wallbox, Betreiber vor Ort')
+    const id: string = newId()
+    const identity = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: ['office'],
+      rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    })
+    const noCustomers = onDevice(identity, 'telefon-vor-ort')
+    const empty = '{"operator":""}'
+    const berg = '{"operator":"Familie Berg"}'
+    const pulled = async () =>
+      (
+        (
+          (await http().get('/sync?since=0').set('x-test-identity', identity).expect(200)).body as {
+            changes: { entity: string; rows: Record<string, unknown>[] }[]
+          }
+        ).changes.find((change) => change.entity === 'form_records')?.rows ?? []
+      ).map((row) => row['id'])
+
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', $4)`,
+      [id, north.id, wallbox.id, empty],
+    )
+
+    const onSite = await push(noCustomers, 'telefon-vor-ort', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: empty, to: berg }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 2,
+        patches: [{ field: 'performedOn', from: '2026-11-02', to: '2026-11-03' }],
+      }),
+    ])
+    const later = await push(noCustomers, 'telefon-vor-ort', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 3,
+        patches: [{ field: 'performedOn', from: '2026-11-03', to: '2026-11-04' }],
+      }),
+    ])
+
+    expect([...onSite.receipts, ...later.receipts].map((receipt) => receipt.outcome)).toEqual([
+      'applied',
+      'applied',
+      'applied',
+    ])
+    expect(await pulled()).toContain(id)
+
+    // The office writes the operator anew.
+    await admin.query(
+      `begin; set local app.user_id = 'office-user';
+       update form_records set values = '{"operator":"Familie Berg, Birkenweg 7"}' where id = '${id}';
+       commit;`,
+    )
+
+    expect(await pulled()).not.toContain(id)
+    expect(
+      (
+        await push(noCustomers, 'telefon-vor-ort', [
+          change({
+            entity: 'form_records',
+            recordId: id,
+            baseVersion: 5,
+            patches: [{ field: 'performedOn', from: '2026-11-04', to: '2026-11-05' }],
+          }),
+        ])
+      ).receipts.map((receipt) => [receipt.outcome, receipt.reason]),
+    ).toEqual([['conflict', 'record_missing']])
+  })
+
+  // Only what the person wrote without the right to see customers stays in
+  // their sight: a change of the day of the test while they had the right,
+  // and a protocol they signed with it, are kept from them once it is gone,
+  // and so is one they entered without it and changed since by another way.
+  it('keeps no protocol with the operator for whoever wrote it last while they could see customers', async () => {
+    const wallbox = await installation('Wallbox, Betreiber im Büro')
+    const changed: string = newId()
+    const signed: string = newId()
+    const entered: string = newId()
+    const rights = [...permissionsOfRoles(['office'])]
+    const withCustomers = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: ['office'],
+      rights,
+    })
+    const withoutCustomers = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: ['office'],
+      rights: rights.filter((right) => right !== 'customer.read'),
+    })
+    const berg = '{"operator":"Familie Berg"}'
+    const pulled = async () =>
+      (
+        (
+          (await http().get('/sync?since=0').set('x-test-identity', withoutCustomers).expect(200))
+            .body as { changes: { entity: string; rows: Record<string, unknown>[] }[] }
+        ).changes.find((change) => change.entity === 'form_records')?.rows ?? []
+      ).map((row) => row['id'])
+
+    await admin.query(
+      `begin; set local app.user_id = 'office-user';
+       insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ('${changed}', '${north.id}', 'vde-0100-722', 1, '${wallbox.id}', '2026-11-02', 'draft', '${berg}'),
+              ('${entered}', '${north.id}', 'vde-0100-722', 1, '${wallbox.id}', '2026-11-02', 'draft', '{"operator":""}');
+       set local app.user_id = 'test';
+       insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ('${signed}', '${north.id}', 'vde-0100-722', 1, '${wallbox.id}', '2026-11-02', 'signed', '${berg}');
+       commit;`,
+    )
+
+    const withTheRight = await push(onDevice(withCustomers, 'telefon-office'), 'telefon-office', [
+      change({
+        entity: 'form_records',
+        recordId: changed,
+        baseVersion: 1,
+        patches: [{ field: 'performedOn', from: '2026-11-02', to: '2026-11-03' }],
+      }),
+    ])
+    const withoutTheRight = await push(
+      onDevice(withoutCustomers, 'telefon-vor-ort'),
+      'telefon-vor-ort',
+      [
+        change({
+          entity: 'form_records',
+          recordId: entered,
+          baseVersion: 1,
+          patches: [{ field: 'values', from: '{"operator":""}', to: berg }],
+        }),
+      ],
+    )
+
+    expect(
+      [...withTheRight.receipts, ...withoutTheRight.receipts].map((receipt) => receipt.outcome),
+    ).toEqual(['applied', 'applied'])
+    const before = await pulled()
+
+    expect(before).toContain(entered)
+    expect(before).not.toContain(changed)
+    expect(before).not.toContain(signed)
+
+    // The same person changes it by another way, which says nothing of the right.
+    await admin.query(
+      `begin; set local app.user_id = 'test';
+       update form_records set performed_on = '2026-11-04' where id = '${entered}';
+       commit;`,
+    )
+
+    expect(await pulled()).not.toContain(entered)
+  })
+
+  // The protocol stays with whoever wrote it last without the right, and
+  // with nobody else: a colleague without it, on a device of their own, gets
+  // neither the protocol nor an answer that tells it apart from one that is
+  // not there, and their conflict says nothing of the operator.
+  it('keeps a protocol a colleague entered the operator in from somebody else without the right', async () => {
+    const wallbox = await installation('Wallbox, Betreiber von Anna')
+    const id: string = newId()
+    const rights = [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read')
+    const anna = onDevice(
+      JSON.stringify({ userId: 'anna', tenantId: north.id, roles: ['office'], rights }),
+      'telefon-anna',
+    )
+    const bert = onDevice(
+      JSON.stringify({ userId: 'bert', tenantId: north.id, roles: ['office'], rights }),
+      'telefon-bert',
+    )
+    const empty = '{"operator":""}'
+    const berg = '{"operator":"Familie Berg"}'
+    const pulled = async (who: string) =>
+      (
+        (
+          (await http().get('/sync?since=0').set('x-test-identity', who).expect(200)).body as {
+            changes: { entity: string; rows: Record<string, unknown>[] }[]
+          }
+        ).changes.find((change) => change.entity === 'form_records')?.rows ?? []
+      ).map((row) => row['id'])
+
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', $4)`,
+      [id, north.id, wallbox.id, empty],
+    )
+
+    const entered = await push(anna, 'telefon-anna', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: empty, to: berg }],
+      }),
+    ])
+
+    expect(entered.receipts.map((receipt) => receipt.outcome)).toEqual(['applied'])
+    expect(await pulled(anna)).toContain(id)
+    expect(await pulled(bert)).not.toContain(id)
+
+    const guessed = await push(bert, 'telefon-bert', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 2,
+        patches: [{ field: 'values', from: berg, to: '{"operator":"Familie Berg, Birkenweg 7"}' }],
+      }),
+    ])
+
+    expect(guessed.receipts.map((receipt) => [receipt.outcome, receipt.reason])).toEqual([
+      ['conflict', 'record_missing'],
+    ])
+
+    const listed = (
+      (await http().get('/sync/conflicts').set('x-test-identity', bert).expect(200)).body as Record<
+        string,
+        unknown
+      >[]
+    ).filter((entry) => entry['recordId'] === id)
+
+    expect(listed).toHaveLength(1)
+    expect(shownOf(listed[0])).toEqual(nothingShown)
+    expect(JSON.stringify(listed)).not.toContain('Familie Berg')
+  })
+
+  // The list goes by what was measured as a conflict was written and reads
+  // no value of it again: a push keeps the marks with the conflict, one
+  // marked as naming nobody shows what it keeps, whatever that is, and one
+  // from before the marks counts as naming the customer.
+  it('lists what a conflict keeps by the marks measured as it was written', async () => {
+    const wallbox = await installation('Wallbox, Merkmale des Konflikts')
+    const id: string = newId()
+    const noCustomers = onDevice(
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+      }),
+      'telefon-marken',
+    )
+    const berg = '{"operator":"Familie Berg"}'
+    const listed = async () =>
+      (
+        (await http().get('/sync/conflicts').set('x-test-identity', noCustomers).expect(200))
+          .body as Record<string, unknown>[]
+      ).filter((entry) => entry['recordId'] === id)
+
+    // In sight, naming nobody, and signed, so that a change is kept as a conflict.
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'signed', '{"operator":""}')`,
+      [id, north.id, wallbox.id],
+    )
+
+    const answer = await push(noCustomers, 'telefon-marken', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: '{"operator":""}', to: berg }],
+      }),
+    ])
+
+    expect(answer.receipts.map((receipt) => receipt.outcome)).toEqual(['conflict'])
+    expect(
+      (await admin.query('select kept_marks from sync_conflicts where record_id = $1', [id])).rows,
+    ).toEqual([{ kept_marks: ['customer'] }])
+    expect(shownOf((await listed())[0])).toEqual(nothingShown)
+
+    await admin.query(`update sync_conflicts set kept_marks = '{}' where record_id = $1`, [id])
+
+    expect(shownOf((await listed())[0])).toMatchObject({
+      wanted: { values: berg },
+      seen: { values: '{"operator":""}' },
+    })
+
+    await admin.query('update sync_conflicts set kept_marks = null where record_id = $1', [id])
+
+    expect(shownOf((await listed())[0])).toEqual(nothingShown)
+  })
+
+  // Whoever may not read protocols at all gets none by a pull, and their
+  // conflict about one shows nothing of what the device sent either, though
+  // it names nobody.
+  it('lists a conflict about a protocol without what the device sent, for whoever may not read protocols', async () => {
+    const id: string = newId()
+    const noInstallations = onDevice(
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: [...permissionsOfRoles(['office'])].filter(
+          (right) => right !== 'installation.read',
+        ),
+      }),
+      'telefon-ohne-anlagen',
+    )
+
+    const answer = await push(noInstallations, 'telefon-ohne-anlagen', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 1,
+        patches: [{ field: 'performedOn', from: null, to: '2026-11-03' }],
+      }),
+    ])
+
+    expect(answer.receipts.map((receipt) => [receipt.outcome, receipt.reason])).toEqual([
+      ['conflict', 'record_missing'],
+    ])
+
+    const listed = (
+      (await http().get('/sync/conflicts').set('x-test-identity', noInstallations).expect(200))
+        .body as Record<string, unknown>[]
+    ).filter((entry) => entry['recordId'] === id)
+
+    expect(listed).toHaveLength(1)
+    expect(shownOf(listed[0])).toEqual(nothingShown)
+  })
+
+  // A device without the right to see customers that sends a change to a
+  // protocol naming the operator gets the answer it would get for a protocol
+  // that is not there, whether or not it guessed the operator, and changes
+  // nothing (GHSA-qg23-8ww6-j93h).
+  it('answers a change to a protocol naming the operator alike, whatever the device guessed', async () => {
+    const wallbox = await installation('Wallbox, geraten')
+    const id: string = newId()
+    const noCustomers = onDevice(
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+      }),
+      'telefon-raten',
+    )
+    const berg = '{"operator":"Familie Berg"}'
+    const lind = '{"operator":"Familie Lind"}'
+
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', $4)`,
+      [id, north.id, wallbox.id, berg],
+    )
+
+    const answers = []
+
+    for (const guess of [berg, lind]) {
+      answers.push(
+        (
+          await push(noCustomers, 'telefon-raten', [
+            change({
+              entity: 'form_records',
+              recordId: id,
+              baseVersion: 1,
+              patches: [{ field: 'values', from: guess, to: guess }],
+            }),
+          ])
+        ).receipts[0],
+      )
+    }
+
+    answers.push(
+      (
+        await push(noCustomers, 'telefon-raten', [
+          change({ entity: 'form_records', recordId: id, kind: 'delete', baseVersion: 1 }),
+        ])
+      ).receipts[0],
+    )
+
+    expect(answers.map((receipt) => [receipt?.outcome, receipt?.reason])).toEqual([
+      ['conflict', 'record_missing'],
+      ['conflict', 'record_missing'],
+      ['conflict', 'record_missing'],
+    ])
+    expect(
+      (
+        await admin.query('select values, version, deleted_at from form_records where id = $1', [
+          id,
+        ])
+      ).rows,
+    ).toEqual([{ values: berg, version: 1, deleted_at: null }])
+  })
+
+  // What a conflict keeps of the device it sent while the person still had
+  // the right to see customers may name the operator: what the device had
+  // seen, or what it wanted to write. Once the right is gone and the protocol
+  // names nobody any more, the protocol is in sight again, and the conflict
+  // still comes without fields and values (GHSA-cf5m-c47g-5jrv).
+  it('lists a conflict without what the device sent while it saw the operator, once the right is gone', async () => {
+    const wallbox = await installation('Wallbox, Recht entzogen')
+    const seenNamed: string = newId()
+    const wantedNamed: string = newId()
+    const person = (rights: readonly string[]) =>
+      onDevice(
+        JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights }),
+        'telefon-recht-entzogen',
+      )
+    const withCustomers = person([...permissionsOfRoles(['office'])])
+    const withoutCustomers = person(
+      [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    )
+    const empty = '{"operator":""}'
+    const berg = JSON.stringify({ operator: 'Familie Berg\nBirkenweg 7, 69214 Eppelheim' })
+    const lind = '{"operator":"Familie Lind"}'
+    const listed = async (who: string) =>
+      Object.fromEntries(
+        (
+          (await http().get('/sync/conflicts').set('x-test-identity', who).expect(200))
+            .body as Record<string, unknown>[]
+        )
+          .filter((entry) => [seenNamed, wantedNamed].includes(entry['recordId'] as string))
+          .map((entry) => [entry['recordId'], entry]),
+      )
+    const protocol = async (id: string, values: string, meanwhile: string) => {
+      await admin.query(
+        `insert into form_records
+           (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+         values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', $4)`,
+        [id, north.id, wallbox.id, values],
+      )
+      // The office writes it anew meanwhile.
+      await admin.query('update form_records set values = $2 where id = $1', [id, meanwhile])
+    }
+
+    await protocol(seenNamed, berg, JSON.stringify({ operator: 'Familie Berg, Birkenweg 9' }))
+    await protocol(wantedNamed, empty, JSON.stringify({ operator: '', remark: 'neu' }))
+
+    const answer = await push(withCustomers, 'telefon-recht-entzogen', [
+      change({
+        entity: 'form_records',
+        recordId: seenNamed,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: berg, to: empty }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: wantedNamed,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: empty, to: lind }],
+      }),
+    ])
+
+    expect(answer.receipts.map((receipt) => receipt.outcome)).toEqual(['conflict', 'conflict'])
+
+    // The office takes the operator out, and the person loses the right.
+    await admin.query('update form_records set values = $2 where id = $1', [seenNamed, empty])
+
+    const without = await listed(withoutCustomers)
+
+    expect(shownOf(without[seenNamed])).toEqual(nothingShown)
+    expect(shownOf(without[wantedNamed])).toEqual(nothingShown)
+    expect(JSON.stringify(without)).not.toContain('Familie')
+    // With the right, each conflict shows what it keeps.
+    expect(await listed(withCustomers)).toMatchObject({
+      [seenNamed]: { fields: ['values'], seen: { values: berg }, wanted: { values: empty } },
+      [wantedNamed]: { fields: ['values'], seen: { values: empty }, wanted: { values: lind } },
+    })
+  })
+
+  // A draft that went to another form since its conflict came, one without a
+  // field for the customer: what the conflict keeps is measured against every
+  // form that takes him, and a change sent to a protocol that is not there
+  // keeps what it wanted to write only where that names nobody.
+  it('lists a conflict without what the device sent naming the operator, also after the form changed and where there is no protocol', async () => {
+    const wallbox = await installation('Wallbox, Formular gewechselt')
+    const changedForm: string = newId()
+    const nowhere: string = newId()
+    const person = (rights: readonly string[]) =>
+      onDevice(
+        JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights }),
+        'telefon-formular',
+      )
+    const withCustomers = person([...permissionsOfRoles(['office'])])
+    const withoutCustomers = person(
+      [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    )
+    const berg = JSON.stringify({ operator: 'Familie Berg' })
+    const listed = async (who: string) =>
+      Object.fromEntries(
+        (
+          (await http().get('/sync/conflicts').set('x-test-identity', who).expect(200))
+            .body as Record<string, unknown>[]
+        )
+          .filter((entry) => [changedForm, nowhere].includes(entry['recordId'] as string))
+          .map((entry) => [entry['recordId'], entry]),
+      )
+
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', $4)`,
+      [changedForm, north.id, wallbox.id, berg],
+    )
+    await admin.query('update form_records set values = $2 where id = $1', [
+      changedForm,
+      JSON.stringify({ operator: 'Familie Berg, Birkenweg 9' }),
+    ])
+
+    const answer = await push(withCustomers, 'telefon-formular', [
+      change({
+        entity: 'form_records',
+        recordId: changedForm,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: berg, to: '{"operator":""}' }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: nowhere,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: null, to: berg }],
+      }),
+    ])
+
+    expect(answer.receipts.map((receipt) => receipt.outcome)).toEqual(['conflict', 'conflict'])
+
+    // The draft goes to a form without a field for the customer.
+    await admin.query(
+      `update form_records set definition_key = 'vde-0100-600', definition_version = 1, values = '{}'
+        where id = $1`,
+      [changedForm],
+    )
+
+    const without = await listed(withoutCustomers)
+
+    expect(shownOf(without[changedForm])).toEqual(nothingShown)
+    expect(shownOf(without[nowhere])).toEqual(nothingShown)
+    expect(JSON.stringify(without)).not.toContain('Familie')
+    expect(await listed(withCustomers)).toMatchObject({
+      [changedForm]: { seen: { values: berg } },
+      [nowhere]: { wanted: { values: berg } },
+    })
+  })
+
+  // What a conflict keeps of a protocol of a job, the work of an acceptance
+  // with the designation and number of the job, goes out only with the right
+  // to see jobs. Without it nothing of a protocol out of sight, since an
+  // acceptance hangs on a job whatever its values say, and of one in sight
+  // nothing that names a job (GHSA-cf5m-c47g-5jrv).
+  it('lists a conflict without what the device sent of a job, once the right to see jobs is gone', async () => {
+    const board = await installation('Unterverteilung, Recht auf Aufträge entzogen')
+    const nowhereWithJob: string = newId()
+    const nowhereHarmless: string = newId()
+    const inSightWork: string = newId()
+    const inSightJob: string = newId()
+    const inSightHarmless: string = newId()
+    const nowhereAtBoard: string = newId()
+    const person = (rights: readonly string[]) =>
+      onDevice(
+        JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights }),
+        'telefon-auftrag',
+      )
+    const withJobs = person([...permissionsOfRoles(['office'])])
+    const withoutJobs = person(
+      [...permissionsOfRoles(['office'])].filter((right) => right !== 'job.read'),
+    )
+    const work = '{"work":"Badsanierung Obergeschoss, Auftrag 2026-117","client":""}'
+    const ids = [
+      nowhereWithJob,
+      nowhereHarmless,
+      inSightWork,
+      inSightJob,
+      inSightHarmless,
+      nowhereAtBoard,
+    ]
+    const listed = async (who: string) =>
+      Object.fromEntries(
+        (
+          (await http().get('/sync/conflicts').set('x-test-identity', who).expect(200))
+            .body as Record<string, unknown>[]
+        )
+          .filter((entry) => ids.includes(entry['recordId'] as string))
+          .map((entry) => [entry['recordId'], entry]),
+      )
+
+    // Three protocols of the board, each written anew by the office meanwhile.
+    for (const id of [inSightWork, inSightJob, inSightHarmless]) {
+      await admin.query(
+        `insert into form_records
+           (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+         values ($1, $2, 'vde-0100-600', 1, $3, '2026-11-02', 'draft', '{"tester":"Paul"}')`,
+        [id, north.id, board.id],
+      )
+      await admin.query('update form_records set values = $2 where id = $1', [
+        id,
+        '{"tester":"Paula"}',
+      ])
+    }
+
+    const answer = await push(withJobs, 'telefon-auftrag', [
+      change({
+        entity: 'form_records',
+        recordId: nowhereWithJob,
+        baseVersion: 1,
+        patches: [
+          { field: 'jobId', from: null, to: newId() },
+          { field: 'values', from: null, to: work },
+        ],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: nowhereHarmless,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: null, to: '{"result":"accepted"}' }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: inSightWork,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: work, to: '{"tester":"Paul Prüfer"}' }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: inSightJob,
+        baseVersion: 1,
+        patches: [{ field: 'jobId', from: newId(), to: newId() }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: inSightHarmless,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: '{"tester":"Paul"}', to: '{"tester":"Paul Prüfer"}' }],
+      }),
+      // A protocol the device put at the board, which is not there.
+      change({
+        entity: 'form_records',
+        recordId: nowhereAtBoard,
+        baseVersion: 1,
+        patches: [
+          { field: 'installationId', from: null, to: board.id },
+          { field: 'values', from: null, to: '{"tester":"Paul"}' },
+        ],
+      }),
+    ])
+
+    expect(answer.receipts.map((receipt) => receipt.outcome)).toEqual([
+      'conflict',
+      'conflict',
+      'conflict',
+      'conflict',
+      'conflict',
+      'conflict',
+    ])
+
+    const without = await listed(withoutJobs)
+
+    for (const id of [nowhereWithJob, nowhereHarmless, inSightWork, inSightJob]) {
+      expect(shownOf(without[id])).toEqual(nothingShown)
+    }
+
+    expect(without).toMatchObject({
+      [nowhereAtBoard]: { wanted: { values: '{"tester":"Paul"}' } },
+      [inSightHarmless]: {
+        fields: ['values'],
+        seen: { values: '{"tester":"Paul"}' },
+        wanted: { values: '{"tester":"Paul Prüfer"}' },
+      },
+    })
+    expect(JSON.stringify(without)).not.toContain('Badsanierung')
+    // With the right, each conflict shows what it keeps.
+    expect(await listed(withJobs)).toMatchObject({
+      [nowhereWithJob]: { wanted: { values: work } },
+      [nowhereHarmless]: { wanted: { values: '{"result":"accepted"}' } },
+      [inSightWork]: { seen: { values: work } },
+      [inSightJob]: { fields: ['jobId'] },
+      [inSightHarmless]: { seen: { values: '{"tester":"Paul"}' } },
+    })
+  })
+
+  // Values nested deeper than a stack reaches are measured all the same, and
+  // the list of conflicts of whoever sent them still answers.
+  it('lists a conflict whose values are nested thousands deep', async () => {
+    const id: string = newId()
+    const noCustomers = onDevice(
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+      }),
+      'telefon-tief',
+    )
+    const deep = `{"remark":${'['.repeat(6000)}${']'.repeat(6000)}}`
+
+    const answer = await push(noCustomers, 'telefon-tief', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: null, to: deep }],
+      }),
+    ])
+
+    expect(answer.receipts[0]?.outcome).toBe('conflict')
+
+    const listed = (
+      (await http().get('/sync/conflicts').set('x-test-identity', noCustomers).expect(200))
+        .body as Record<string, unknown>[]
+    ).filter((entry) => entry['recordId'] === id)
+
+    expect(listed).toHaveLength(1)
+  })
+
+  // PostgreSQL parses JSON on its stack and breaks off the whole statement
+  // where it is nested deeper than that reaches, `pg_input_is_valid`
+  // included. A protocol nested twenty thousand deep, written past the
+  // checks of a transmission, neither breaks the pull of whoever may not see
+  // customers nor reaches them: the rule counts brackets before it parses.
+  it('pulls without the right to see customers past a protocol nested twenty thousand deep', async () => {
+    const wallbox = await installation('Wallbox, tief verschachtelt')
+    const id: string = newId()
+    const noCustomers = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: ['office'],
+      rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    })
+    const deep = `{"operator":"","tester_signature":{"name":"Paul","extra":${'['.repeat(20000)}${']'.repeat(20000)}}}`
+
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', $4)`,
+      [id, north.id, wallbox.id, deep],
+    )
+
+    try {
+      const pulled = (
+        await http().get('/sync?since=0').set('x-test-identity', noCustomers).expect(200)
+      ).body as { changes: { entity: string; rows: Record<string, unknown>[] }[] }
+
+      expect(
+        (pulled.changes.find((change) => change.entity === 'form_records')?.rows ?? []).map(
+          (row) => row['id'],
+        ),
+      ).not.toContain(id)
+    } finally {
+      // Past the triggers, as the row came: it would otherwise be in every later pull.
+      await admin.query(
+        `begin; set local session_replication_role = replica;
+         delete from form_records where id = '${id}'; commit;`,
+      )
+    }
+  })
+
+  // The rule a conflict is measured by in TypeScript is the one a row is
+  // measured by in SQL, value for value.
+  it('takes a value to name the customer in TypeScript exactly where SQL takes a row to', async () => {
+    const wallbox = await installation('Wallbox, Regel in zwei Sprachen')
+    const texts = [
+      '{"operator":""}',
+      '{"operator":"Familie Berg"}',
+      '{"operator":null}',
+      '{"operator":0}',
+      '{"operator":false}',
+      '{"operator":{}}',
+      '{"operator":[]}',
+      '{"operator":" "}',
+      '{"operator_signature":{"path":"M0,0"}}',
+      '{"operator_signature":{}}',
+      '{"operator_signature":[]}',
+      '{"operator_signature":null}',
+      '{"operator_signature":"Berg"}',
+      '{"operator":"","operator":"Familie Berg"}',
+      '{"operator":"Familie Berg","operator":""}',
+      '{"other":"Familie Berg"}',
+      '{}',
+      '[]',
+      '"Familie Berg"',
+      'null',
+      '42',
+      'kein JSON',
+      '',
+      '{"operator":"\\u0000"}',
+      // No JSON for PostgreSQL, but for JavaScript, and the operator is empty.
+      '{"other":"\\u0000","operator":""}',
+      // A key written twice, the last one empty: the text still names him.
+      '{"operator":"Familie Berg","\\u006fperator":""}',
+      '{"remark":"a","remark":"b"}',
+      '{"operator":"","remark":{"a":1,"a":2}}',
+      '{ "operator" : "" , "remark" : [ "operator" , "operator" ] }',
+      // Half of a pair of surrogates, which PostgreSQL refuses, a whole pair,
+      // which it takes, and an escaped backslash before u0000, which is text.
+      '{"operator":"","remark":"\\uD800"}',
+      '{"operator":"","\\uDC00":"x"}',
+      '{"operator":"","remark":"\\uD83D\\uDE00"}',
+      '{"operator":"","remark":"\\\\u0000"}',
+      // Numbers PostgreSQL refuses and JavaScript reads as infinite or zero,
+      // and more brackets than the rules read.
+      '{"operator":"","remark":1e1000000}',
+      '{"operator":"","remark":-1e1000000}',
+      '{"operator":"","remark":1e-1000000}',
+      // At the limits of PostgreSQL, beyond those of JavaScript: on either
+      // side of the largest weight, of the most digits after the point, also
+      // for zero and with digits after the point in the text, and one with
+      // more than a thousand digits.
+      '{"operator":"","remark":1e309}',
+      '{"operator":"","remark":1e-1001}',
+      '{"operator":"","remark":1e131071}',
+      '{"operator":"","remark":1e131072}',
+      '{"operator":"","remark":9999.9e131067}',
+      '{"operator":"","remark":0.0001e131074}',
+      '{"operator":"","remark":0.0001e131076}',
+      '{"operator":"","remark":1e-16383}',
+      '{"operator":"","remark":1e-16384}',
+      '{"operator":"","remark":1.5e-16382}',
+      '{"operator":"","remark":1.5e-16383}',
+      '{"operator":"","remark":0e-16383}',
+      '{"operator":"","remark":0e-16384}',
+      '{"operator":"","remark":-0.0e131072}',
+      '{"operator":"","remark":1e1073741823}',
+      '{"operator":"","remark":1e1073741824}',
+      `{"operator":"","remark":${'7'.repeat(1500)}}`,
+      `{"operator":"","remark":${'['.repeat(6000)}${']'.repeat(6000)}}`,
+      `{"operator":"","remark":${'['.repeat(4000)}${']'.repeat(4000)}}`,
+      // Texts and ids with an e and digits, which are no numbers.
+      '{"operator":"","defects":"Sicherung E1234 getauscht"}',
+      '{"operator":"","photo":"0e123456-4567-7abc-8def-0123456789ab"}',
+      // A key written twice in an inner object, its first value one
+      // PostgreSQL refuses, and an exponent in a text, which is only text.
+      '{"operator":"","remark":{"a":"Familie Berg\\u0000","a":"ok"}}',
+      '{"operator":"","remark":{"a":1e1000000,"a":1}}',
+      '{"operator":"","remark":"Prüfgerät E2026"}',
+    ]
+    const rows = texts.flatMap((values) =>
+      ['vde-0100-722', 'vde-0100-600'].map((key) => ({ id: newId(), key, values })),
+    )
+
+    for (const row of rows) {
+      await admin.query(
+        `insert into form_records
+           (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+         values ($1, $2, $3, 1, $4, '2026-11-02', 'draft', $5)`,
+        [row.id, north.id, row.key, wallbox.id, row.values],
+      )
+    }
+
+    const readable = readableFormRecords({
+      userId: 'test',
+      tenantId: north.id,
+      roles: ['office'],
+      rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    } as never)
+    const shown = new Set(
+      (
+        await database.forTenant({ tenantId: north.id, userId: 'test' } as never, (tx) =>
+          tx
+            .select({ id: formRecords.id })
+            .from(formRecords)
+            .where(and(inArray(formRecords.id, rows.map((row) => row.id) as never[]), readable)),
+        )
+      ).map((row) => row.id as string),
+    )
+
+    expect(
+      rows
+        .filter((row) => valuesNameTheCustomer(row.key, 1, row.values) === shown.has(row.id))
+        .map((row) => `${row.key}: ${row.values}`),
+    ).toEqual([])
+    expect(shown.size).toBeGreaterThan(0)
+    expect(shown.size).toBeLessThan(rows.length)
+
+    // A key written twice names him, whatever the last one says.
+    const twice = rows.find((row) => row.key === 'vde-0100-722' && row.values.includes('u006f'))
+
+    expect(twice).toBeDefined()
+    expect(shown.has(twice?.id ?? '')).toBe(false)
   })
 
   it('sees a record that was deleted, which is why it is only marked', async () => {

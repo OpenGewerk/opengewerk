@@ -233,6 +233,47 @@ describe('a draft through the sync', () => {
     expect(rows).toEqual([{ created_by: 'max' }])
   })
 
+  // Nothing is made under a document the pull of Max does not hand him: a
+  // line in a draft of somebody else is answered as if the draft were not
+  // there, as for one that never was (GHSA-284x-98pp-pwh3).
+  it('makes no line in a draft out of sight, and answers it as one that is not there', async () => {
+    const elsewhere = await draft(office, 'Entwurf des Büros ohne Auftrag')
+    const line = (documentId: string) => ({
+      id: newId<'operation'>(),
+      entity: 'document_lines',
+      recordId: newId<'document-line'>(),
+      kind: 'create',
+      baseVersion: null,
+      patches: [
+        { field: 'documentId', from: null, to: documentId },
+        { field: 'kind', from: null, to: 'item' },
+        { field: 'position', from: null, to: 1 },
+        { field: 'designation', from: null, to: 'Kabel' },
+        { field: 'quantityMilli', from: null, to: 1000 },
+        { field: 'unit', from: null, to: 'piece' },
+        { field: 'unitPriceCents', from: null, to: 100 },
+      ],
+      recordedAt: new Date().toISOString(),
+    })
+
+    const hidden = await push([line(elsewhere.id)], max)
+    const never = await push([line(newId<'document'>())], max)
+    const answered = (body: Awaited<ReturnType<typeof push>>) =>
+      body.receipts?.map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(answered(hidden)).toEqual(answered(never))
+    expect(answered(hidden)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['documentId'] },
+    ])
+    expect(
+      (
+        await admin.query('select count(*)::int as n from document_lines where document_id = $1', [
+          elsewhere.id,
+        ])
+      ).rows,
+    ).toEqual([{ n: 0 }])
+  })
+
   it('is deleted from the device of whoever made it, and of somebody else only with the right', async () => {
     const own = newId<'document'>()
 
@@ -243,7 +284,44 @@ describe('a draft through the sync', () => {
     expect((await push([deleting(own)], max)).receipts?.[0]).toMatchObject({ outcome: 'applied' })
     expect(await deletedAt(own)).not.toBeNull()
 
-    const theirs = await draft(office, 'Entwurf des Büros auf dem Gerät')
+    // A draft of somebody else that the pull of Max does not hand him is one
+    // that is not there for his device, with the right as without, and the
+    // answer says no more than that (GHSA-qg23-8ww6-j93h).
+    const elsewhere = await draft(office, 'Entwurf des Büros ohne Auftrag')
+
+    for (const who of [max, maxWhoMayDelete]) {
+      expect((await push([deleting(elsewhere.id)], who)).receipts?.[0]).toMatchObject({
+        outcome: 'conflict',
+        reason: 'record_missing',
+      })
+    }
+
+    expect(
+      (await admin.query('select deleted_at from documents where id = $1', [elsewhere.id])).rows,
+    ).toEqual([{ deleted_at: null }])
+
+    // One on a job Max is on, which his device holds, goes only with the right.
+    const { rows: jobs } = await admin.query<{ id: string }>(
+      `with made as (
+         insert into jobs (tenant_id, customer_id, kind, status, designation)
+         values ($1, $2, 'service', 'active', 'Auftrag von Max') returning id)
+       insert into job_assignments (tenant_id, job_id, user_id)
+       select $1, id, 'max' from made returning job_id as id`,
+      [north.id, customerId],
+    )
+    const theirs = (
+      await http()
+        .post('/documents')
+        .set('x-test-identity', office)
+        .send({
+          customerId,
+          jobId: jobs[0]?.id,
+          kind: 'time_and_material_report',
+          documentDate: '2026-10-30',
+          subject: 'Entwurf des Büros auf dem Gerät',
+        })
+        .expect(201)
+    ).body as { id: string }
     const refused = await push([deleting(theirs.id)], max, 400)
 
     expect(refused.message).toBe(notOwnDraft)
