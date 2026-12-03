@@ -2397,6 +2397,9 @@ describe('what a device gets back', () => {
       ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
 
     expect(await tasked(foreignCustomer, foreign)).toEqual(await tasked(newId(), newId()))
+    expect(await tasked(foreignCustomer, foreign)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['customerId'] },
+    ])
     expect(await tasked(customerId, own)).toEqual([
       { outcome: 'applied', reason: null, fields: [] },
     ])
