@@ -645,7 +645,7 @@ describe('a message about an invitation', () => {
     // One claimed before it, overtaken once its claim ran out, makes none.
     await expect(
       links(message, (tx) =>
-        outbox.holdWaiting(tx, { id: message.id, attempts: message.attempts - 1 }),
+        outbox.holdWaiting(tx, { ...message, attempts: message.attempts - 1 }),
       ),
     ).rejects.toThrow(MailDeliveryError)
     expect(await tokenHash()).toBe(hashToken(token))

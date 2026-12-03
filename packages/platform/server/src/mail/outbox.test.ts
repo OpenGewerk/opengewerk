@@ -346,6 +346,29 @@ describe('a message in the outbox', () => {
 
     expect(await stateOf(message.id)).toEqual(before)
   })
+
+  // An application moves the next attempt when something the message rests on
+  // changed after the pass asked about it (GHSA-p46h-gvvf-m75x): the pass does
+  // not hold it, and the next one asks again and holds what it claimed.
+  it('is not held once its next attempt moved after the claim, and is claimed again', async () => {
+    const now = new Date()
+    const message = await aMessage({ nextAttemptAt: new Date(now.getTime() - 1) })
+    const [claimed] = await database.forTenant(actor(), (tx) => outbox.claimDue(tx, now))
+
+    expect(claimed?.id).toBe(message.id)
+    await admin.query('update mail_outbox set next_attempt_at = now() where id = $1', [message.id])
+
+    const hold = (held: typeof claimed) =>
+      database.forTenant(actor(), (tx) => outbox.holdWaiting(tx, held!))
+
+    expect(await hold(claimed)).toBe(false)
+
+    const later = new Date(now.getTime() + 60_000)
+    const [again] = await database.forTenant(actor(), (tx) => outbox.claimDue(tx, later))
+
+    expect(again?.id).toBe(message.id)
+    expect(await hold(again)).toBe(true)
+  })
 })
 
 describe('a message that did not go out', () => {
