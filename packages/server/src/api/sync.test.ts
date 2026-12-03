@@ -2524,6 +2524,27 @@ describe('what a device gets back', () => {
       '{"operator":"","remark":1e1000000}',
       '{"operator":"","remark":-1e1000000}',
       '{"operator":"","remark":1e-1000000}',
+      // At the limits of PostgreSQL, beyond those of JavaScript: on either
+      // side of the largest weight, of the most digits after the point, also
+      // for zero and with digits after the point in the text, and one with
+      // more than a thousand digits.
+      '{"operator":"","remark":1e309}',
+      '{"operator":"","remark":1e-1001}',
+      '{"operator":"","remark":1e131071}',
+      '{"operator":"","remark":1e131072}',
+      '{"operator":"","remark":9999.9e131067}',
+      '{"operator":"","remark":0.0001e131074}',
+      '{"operator":"","remark":0.0001e131076}',
+      '{"operator":"","remark":1e-16383}',
+      '{"operator":"","remark":1e-16384}',
+      '{"operator":"","remark":1.5e-16382}',
+      '{"operator":"","remark":1.5e-16383}',
+      '{"operator":"","remark":0e-16383}',
+      '{"operator":"","remark":0e-16384}',
+      '{"operator":"","remark":-0.0e131072}',
+      '{"operator":"","remark":1e1073741823}',
+      '{"operator":"","remark":1e1073741824}',
+      `{"operator":"","remark":${'7'.repeat(1500)}}`,
       `{"operator":"","remark":${'['.repeat(6000)}${']'.repeat(6000)}}`,
       `{"operator":"","remark":${'['.repeat(4000)}${']'.repeat(4000)}}`,
       // Texts and ids with an e and digits, which are no numbers.

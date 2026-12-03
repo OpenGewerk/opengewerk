@@ -140,19 +140,39 @@ function readWritten(text: string): { readonly keys: string[]; readonly sound: b
 }
 
 /**
- * Whether a number as JSON writes it could stand in PostgreSQL, which
- * refuses one with too many digits or too large an exponent where JavaScript
- * reads it as infinite or as zero. Stricter than PostgreSQL: a thousand
- * characters and an exponent of a thousand at most.
+ * Whether a number as JSON writes it could stand in PostgreSQL, measured as
+ * `numeric` reads it and not as JavaScript does, which reads a number beyond
+ * its own range as infinite or as zero: an exponent read digit by digit up to
+ * half of the largest 32-bit integer, at most 16383 digits after the point
+ * once the exponent moved it, and the first digit that is not zero in a group
+ * of four digits whose weight fits 16 bits. Zero has the weight 0.
  */
 function storableNumber(token: string): boolean {
-  const exponent = /[eE]([+-]?[0-9]+)$/.exec(token)?.[1]
+  const parts = /^-?([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?)([0-9]+))?$/.exec(token)
 
-  return (
-    token.length <= 1000 &&
-    Number.isFinite(Number(token)) &&
-    (exponent === undefined || Math.abs(Number(exponent)) <= 1000)
-  )
+  if (parts === null) {
+    return false
+  }
+
+  const whole = parts[1] ?? ''
+  const fraction = parts[2] ?? ''
+  let exponent = 0
+
+  for (const digit of parts[4] ?? '') {
+    exponent = exponent * 10 + Number(digit)
+
+    if (exponent > 1073741823) {
+      return false
+    }
+  }
+
+  exponent = parts[3] === '-' ? -exponent : exponent
+
+  const scale = Math.max(0, fraction.length - exponent)
+  const first = `${whole}${fraction}`.search(/[1-9]/)
+  const weight = first === -1 ? 0 : Math.floor((whole.length - 1 - first + exponent) / 4)
+
+  return scale <= 16383 && weight >= -32768 && weight <= 32767
 }
 
 /**
