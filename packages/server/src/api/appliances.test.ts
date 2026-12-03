@@ -275,6 +275,38 @@ describe('an appliance of the register', () => {
     ).toEqual([{ cord_cross_section_milli: 2500, heating_power_watts: 2000 }])
   })
 
+  // A signed test names an appliance the technician is not given: it is
+  // answered as one that is not there, before its facts are compared, so the
+  // answer says nothing of the appliance (GHSA-2g8f-93q4-fqj4).
+  it('answers a signed test of an appliance out of sight as one of an appliance that is not there', async () => {
+    const foreign = newId<'appliance'>()
+    const max = JSON.stringify({ userId: 'max', tenantId: north.id, roles: ['technician'] })
+    const wrong = JSON.stringify({
+      ...{ protectionClass: 'II', cordLengthMilli: 9_000 },
+      cordCrossSectionMilli: null,
+      heatingPowerWatts: null,
+    })
+    const signedTest = (applianceId: string) =>
+      created('form_records', newId<'form-record'>(), {
+        definitionKey: 'dguv-v3',
+        definitionVersion: 1,
+        performedOn: '2026-11-02',
+        status: 'signed',
+        values: complete({ protective_conductor: 650, tester_signature: signature }),
+        applianceId,
+        applianceFacts: wrong,
+      } as never)
+    const answered = async (applianceId: string) =>
+      (await push(app, max, [signedTest(applianceId)])).receipts.map(
+        ({ outcome, reason, fields }) => [outcome, reason, fields],
+      )
+
+    await push(app, as(north.id, 'office'), [anAppliance(foreign)])
+
+    expect(await answered(foreign)).toEqual(await answered(newId<'appliance'>()))
+    expect(await answered(foreign)).toEqual([['conflict', 'record_missing', ['applianceId']]])
+  })
+
   it('is written by nobody without the right to change installations', async () => {
     // Everything a technician may, but changing the installations: the
     // register is part of the installations of a site, and so is their right.

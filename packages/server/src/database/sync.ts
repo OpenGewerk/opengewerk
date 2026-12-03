@@ -44,7 +44,7 @@ import {
 } from '@opengewerk/platform-server'
 
 import { ServiceUnavailableException } from '@nestjs/common'
-import { and, eq, getTableColumns, inArray, isNotNull, type SQL, sql } from 'drizzle-orm'
+import { and, eq, getTableColumns, inArray, isNotNull, or, type SQL, sql } from 'drizzle-orm'
 import type { PgColumn } from 'drizzle-orm/pg-core'
 
 import type { FoundIdentity } from '../api/identity.js'
@@ -144,6 +144,29 @@ const earlyStart: Check = async ({ tx, operation, values, sees }) => {
   wordingsLetThrough.set(operation, wording)
 
   return null
+}
+
+/** The customer and the site of a job a record names, where the person sees the job. */
+async function placesOfJobInSight(
+  tx: TenantTransaction,
+  jobId: unknown,
+  sees: (entity: string, recordId: string) => SQL | undefined,
+): Promise<{ customerId: string; siteId: string | null } | null> {
+  if (typeof jobId !== 'string' || !isUuid(jobId)) {
+    return null
+  }
+
+  const [job] = await tx
+    .select({ customerId: schema.jobs.customerId, siteId: schema.jobs.siteId })
+    .from(schema.jobs)
+    .where(and(eq(schema.jobs.id, jobId as never), sees('jobs', jobId)))
+
+  return job
+    ? {
+        customerId: String(job.customerId).toLowerCase(),
+        siteId: job.siteId ? String(job.siteId).toLowerCase() : null,
+      }
+    : null
 }
 
 /** Whether a job a record names is one the person sees, or no job at all to ask about. */
@@ -304,7 +327,7 @@ const formRecord: Check = ({ operation, values, current }) => {
  * signature and is refused. No lock of the row of the file, which a move
  * would take before the counter.
  */
-const signedPhotos: Check = async ({ tx, tenantId, operation, values, current }) => {
+const signedPhotos: Check = async ({ tx, tenantId, operation, values, current, sees }) => {
   if (operation.entity !== 'form_records' || operation.kind === 'delete') {
     return null
   }
@@ -390,7 +413,19 @@ const signedPhotos: Check = async ({ tx, tenantId, operation, values, current })
       deletedAt: schema.attachments.deletedAt,
     })
     .from(schema.attachments)
-    .where(inArray(schema.attachments.id, named as never[]))
+    .where(
+      // Each as the person sees it (GHSA-2g8f-93q4-fqj4): a file out of sight
+      // is answered as one that is not there.
+      or(
+        ...named.map((id) => {
+          const kept = sees('attachments', id)
+
+          return kept === undefined
+            ? eq(schema.attachments.id, id as never)
+            : and(eq(schema.attachments.id, id as never), kept)
+        }),
+      ),
+    )
 
   if (files.length < named.length || files.some((file) => file.deletedAt !== null)) {
     return { kind: 'conflict', reason: 'record_missing', fields: ['values'] }
@@ -415,7 +450,7 @@ const signedPhotos: Check = async ({ tx, tenantId, operation, values, current })
  * 0146 writes them into the protocol, in this transaction. A device of an
  * older version sends no facts; the trigger reads them all the same.
  */
-const signedFacts: Check = async ({ tx, tenantId, operation, values, current }) => {
+const signedFacts: Check = async ({ tx, tenantId, operation, values, current, sees }) => {
   if (
     operation.entity !== 'form_records' ||
     operation.kind === 'delete' ||
@@ -467,7 +502,15 @@ const signedFacts: Check = async ({ tx, tenantId, operation, values, current }) 
       heatingPowerWatts: schema.appliances.heatingPowerWatts,
     })
     .from(schema.appliances)
-    .where(eq(schema.appliances.id, applianceId as never))
+    .where(
+      and(
+        eq(schema.appliances.id, applianceId as never),
+        // One the operation names itself as the person sees it
+        // (GHSA-2g8f-93q4-fqj4): out of sight, it is the reference check's to
+        // answer as one that is not there, before its facts are compared.
+        'applianceId' in values ? sees('appliances', applianceId) : undefined,
+      ),
+    )
 
   // An appliance it cannot see is the reference check's to refuse.
   if (!appliance) {
@@ -590,10 +633,26 @@ const versionFile: Check = attachmentVersionFiles([
  * asked right after this, by the check of the foundation.
  */
 const references: Check = async ({ tx, operation, table, values, current, sees }) => {
+  // A record that names a job the person sees may name its customer and its
+  // site as well, though the device does not hold them: a photo or a task on a
+  // job taken on call (#293) carries the customer of the job, which the device
+  // holds because its person made it (GHSA-2g8f-93q4-fqj4).
+  const beside =
+    operation.kind === 'delete'
+      ? null
+      : await placesOfJobInSight(tx, standing(values, current)('jobId'), sees)
+  const seesBeside = (entity: string, recordId: string): SQL | undefined => {
+    const id = recordId.toLowerCase()
+
+    return (entity === 'customers' && beside?.customerId === id) ||
+      (entity === 'sites' && beside?.siteId === id)
+      ? undefined
+      : sees(entity, recordId)
+  }
   const missing =
     operation.kind === 'delete'
       ? null
-      : await missingReference(tx, table, values, operation.kind === 'create', sees)
+      : await missingReference(tx, table, values, operation.kind === 'create', seesBeside)
 
   if (missing) {
     return { kind: 'conflict', reason: 'record_missing', fields: [missing.field] }

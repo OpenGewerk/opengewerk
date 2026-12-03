@@ -2230,11 +2230,16 @@ describe('what a device gets back', () => {
       JSON.stringify({ userId: technician, tenantId: north.id, roles: ['technician'] }),
       'telefon-monteur',
     )
+    const { rows: others } = await admin.query<{ id: string }>(
+      "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Fremd') returning id",
+      [north.id],
+    )
+    const foreignCustomer = others[0]?.id ?? ''
     const { rows: jobs } = await admin.query<{ id: string; designation: string }>(
       `insert into jobs (tenant_id, customer_id, kind, status, designation)
-       values ($1, $2, 'service', 'active', 'Sein Auftrag'), ($1, $2, 'service', 'active', 'Fremder Auftrag')
+       values ($1, $2, 'service', 'active', 'Sein Auftrag'), ($1, $3, 'service', 'active', 'Fremder Auftrag')
        returning id, designation`,
-      [north.id, customerId],
+      [north.id, customerId, foreignCustomer],
     )
     const own = jobs.find((job) => job.designation === 'Sein Auftrag')?.id ?? ''
     const foreign = jobs.find((job) => job.designation === 'Fremder Auftrag')?.id ?? ''
@@ -2310,6 +2315,90 @@ describe('what a device gets back', () => {
     expect(await requested(foreign)).toEqual(await requested(newId()))
     expect(await requested(foreign)).toEqual([
       { outcome: 'conflict', reason: 'record_missing', fields: ['jobId'] },
+    ])
+
+    // A photo in a signed acceptance of his own job that is a file of the
+    // other job is answered as one that is not there.
+    const { rows: files } = await admin.query<{ id: string }>(
+      "insert into attachments (tenant_id, job_id, title) values ($1, $2, 'Foto am fremden Auftrag') returning id",
+      [north.id, foreign],
+    )
+    const outOfSight = files[0]?.id ?? ''
+    const scribble = {
+      name: 'Max',
+      path: 'M10,10L200,120L400,80',
+      signedAt: '2026-11-02T10:00:00.000Z',
+    }
+    const acceptance = (photo: string) =>
+      change({
+        entity: 'form_records',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'definitionKey', from: null, to: 'acceptance' },
+          { field: 'definitionVersion', from: null, to: 1 },
+          { field: 'performedOn', from: null, to: '2026-11-02' },
+          { field: 'status', from: null, to: 'signed' },
+          { field: 'jobId', from: null, to: own },
+          {
+            field: 'values',
+            from: null,
+            to: JSON.stringify({
+              client: 'Familie Weber',
+              work: 'Zählerschrank',
+              result: 'accepted',
+              building_work: false,
+              vob_agreed: false,
+              client_signature: scribble,
+              contractor_signature: scribble,
+              photo,
+            }),
+          },
+        ],
+      })
+    const signedWith = async (photo: string) =>
+      (
+        (await push(who, 'telefon-monteur', [acceptance(photo)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await signedWith(outOfSight)).toEqual(await signedWith(newId()))
+    expect(await signedWith(outOfSight)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['values'] },
+    ])
+
+    // Beside a job out of sight, its customer is out of sight as well: a task
+    // on the other job and its customer is answered as one on ids that are
+    // not there.
+    const task = (onCustomer: string, onJob: string) =>
+      change({
+        entity: 'tasks',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'title', from: null, to: 'Ersatzteil bestellen' },
+          { field: 'dueOn', from: null, to: '2026-12-10' },
+          { field: 'assigneeUserId', from: null, to: technician },
+          { field: 'status', from: null, to: 'open' },
+          { field: 'customerId', from: null, to: onCustomer },
+          { field: 'jobId', from: null, to: onJob },
+        ],
+      })
+    const tasked = async (onCustomer: string, onJob: string) =>
+      (
+        (await push(who, 'telefon-monteur', [task(onCustomer, onJob)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await tasked(foreignCustomer, foreign)).toEqual(await tasked(newId(), newId()))
+    expect(await tasked(customerId, own)).toEqual([
+      { outcome: 'applied', reason: null, fields: [] },
     ])
   })
 

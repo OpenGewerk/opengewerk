@@ -118,7 +118,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein Gerät hängt, was es anlegt oder ändert, nur noch an Datensätze, die der Abgleich der Person gibt
   (GHSA-2g8f-93q4-fqj4): Eine Notiz, eine Zeit, eine Aufgabe oder ein Protokoll an einem Auftrag, einem Kunden oder
   einer Anlage außer Sicht bekommt dieselbe Antwort wie an einem, den es nicht gibt, und wird nicht geschrieben; ebenso
-  eine Anfrage auf frühen Beginn. Was dieselbe Übertragung oder die Person selbst angelegt hat, gilt dabei als sichtbar.
+  eine Anfrage auf frühen Beginn und ein unterschriebenes Protokoll mit einem Gerät oder Foto außer Sicht. Was dieselbe
+  Übertragung oder die Person selbst angelegt hat, gilt dabei als sichtbar, und neben einem sichtbaren Auftrag auch
+  dessen Kunde und Objekt.
   Ausgenommen sind ein Artikel aus dem ganzen Katalog, den ein Gerät nur aus Platzgründen nicht hält, das Zeigen eines
   Zugangswerts, das ankommen muss, auch wenn der Auftrag inzwischen abgeschlossen ist, und beim Anlegen der Kunde eines
   Einsatzes aus der Bereitschaft und Kunde und Objekt eines Entwurfs. Warum: Der Server fragte nur, ob es den Datensatz
