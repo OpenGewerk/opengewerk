@@ -658,6 +658,49 @@ describe('applying what a device queued up', () => {
     ).toEqual([{ text: 'Zähler abgelesen' }])
   })
 
+  // A create sent again made nothing in this transmission: a change behind it
+  // in the same queue sees the record as any other, and one out of sight is
+  // answered as missing.
+  it('sees a record as any other behind its create sent again', async () => {
+    const noteId = newId<'note'>()
+    const made = operation({
+      entity: 'notes',
+      recordId: noteId,
+      patches: [{ field: 'text', to: 'Zähler ablesen' }],
+    })
+    const outOfSight = () => (entity: string) => (entity === 'notes' ? sql`false` : undefined)
+
+    await inTenant(north.id, (tx) => sync.applyOperations(tx, north.id, [made], courier))
+
+    const again = await inTenant(north.id, (tx) =>
+      sync.applyOperations(
+        tx,
+        north.id,
+        [
+          made,
+          operation({
+            entity: 'notes',
+            recordId: noteId,
+            kind: 'update',
+            patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler abgelesen' }],
+          }),
+        ],
+        courier,
+        outOfSight,
+      ),
+    )
+
+    expect(outcomes(again).map(({ outcome, reason }) => [outcome, reason])).toEqual([
+      ['applied', 'already_seen'],
+      ['conflict', 'record_missing'],
+    ])
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx.select({ text: notes.text }).from(notes).where(eq(notes.id, noteId)),
+      ),
+    ).toEqual([{ text: 'Zähler ablesen' }])
+  })
+
   // A line goes out of sight between the read and the write, as when an
   // assignment is taken away meanwhile and the line keeps its version. The
   // write finds it no longer in sight, reads it again, and answers it as one
@@ -707,6 +750,16 @@ describe('applying what a device queued up', () => {
 
     try {
       const goneMeanwhile = await changing(lineId)
+
+      // The check ran on the row, so the line went out of sight in between.
+      expect(
+        (
+          await admin.query<{ called: boolean }>(
+            'select is_called as called from probe_out_of_sight',
+          )
+        ).rows,
+      ).toEqual([{ called: true }])
+
       const never = await changing(newId<'letter-line'>())
 
       expect(outcomes(goneMeanwhile)).toEqual(outcomes(never))

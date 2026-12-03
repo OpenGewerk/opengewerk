@@ -296,7 +296,9 @@ describe('a draft through the sync', () => {
       })
     }
 
-    expect(await deletedAt(elsewhere.id)).toBeNull()
+    expect(
+      (await admin.query('select deleted_at from documents where id = $1', [elsewhere.id])).rows,
+    ).toEqual([{ deleted_at: null }])
 
     // One on a job Max is on, which his device holds, goes only with the right.
     const { rows: jobs } = await admin.query<{ id: string }>(

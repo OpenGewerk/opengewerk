@@ -859,7 +859,8 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       const narrow = narrowing ? await narrowing() : undefined
       // What this transmission made itself is in sight within it, for a change
       // or a line that follows in the same queue: the narrowing was worked out
-      // before, and may name the records it holds by key.
+      // before, and may name the records it holds by key. A create sent again
+      // made nothing now; its record is seen as any other.
       const made = new Set<string>()
       const sees: Sees = (entity, recordId) =>
         made.has(`${entity}:${recordId.toLowerCase()}`) ? undefined : narrow?.(entity)
@@ -868,7 +869,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         try {
           const receipt = await applyOne(tx, tenantId, operation, sender, locking, sees)
 
-          if (operation.kind === 'create' && receipt.outcome === 'applied') {
+          if (
+            operation.kind === 'create' &&
+            receipt.outcome === 'applied' &&
+            receipt.reason !== 'already_seen'
+          ) {
             made.add(`${operation.entity}:${operation.recordId.toLowerCase()}`)
           }
 
