@@ -15,6 +15,17 @@ import { formRecords } from './schema/index.js'
 const customerFields = fieldsTaking(['operator'])
 
 /**
+ * The most brackets that open an object or a list in values the rules read.
+ * PostgreSQL parses JSON on its stack and breaks off the whole statement
+ * where it is nested deeper than the stack reaches, ten thousand deep or so,
+ * `pg_input_is_valid` included; a protocol like that broke every pull it lay
+ * in. Counting the brackets parses nothing, and their number bounds the
+ * depth; a bracket in a text counts as well and only makes the rule
+ * stricter. Values with more are taken to name the customer.
+ */
+const mostBrackets = 1000
+
+/**
  * The forms that take something of the job into a field, with those fields:
  * the work of an acceptance with the designation and number of the job, its
  * building and whether VOB was agreed.
@@ -45,7 +56,7 @@ function namesTheCustomer(): SQL {
   const values = sql`${formRecords.values}::jsonb`
   const forms = customerFields.map(
     ({ key, version, fields }) =>
-      sql`(${formRecords.definitionKey} = ${key} and ${formRecords.definitionVersion} = ${version} and (case when not pg_input_is_valid(${formRecords.values}, 'jsonb') then true when jsonb_typeof(${values}) <> 'object' then true when (select count(*) from json_object_keys(${formRecords.values}::json)) <> (select count(*) from jsonb_object_keys(${values})) then true else (${sql.join(
+      sql`(${formRecords.definitionKey} = ${key} and ${formRecords.definitionVersion} = ${version} and (case when length(${formRecords.values}) - length(translate(${formRecords.values}, '[{', '')) > ${mostBrackets} then true when not pg_input_is_valid(${formRecords.values}, 'jsonb') then true when jsonb_typeof(${values}) <> 'object' then true when (select count(*) from json_object_keys(${formRecords.values}::json)) <> (select count(*) from jsonb_object_keys(${values})) then true else (${sql.join(
         fields.map(
           (field) =>
             sql`coalesce(${values} ->> ${field}, '') <> '' or coalesce(jsonb_typeof(${values} -> ${`${field}_signature`}), '') = 'object'`,
@@ -183,12 +194,38 @@ export function valuesNameTheCustomer(key: unknown, version: unknown, value: unk
  * to fill them.
  */
 function fillsFields(fieldsOfTheForm: readonly string[], value: unknown): boolean {
+  return fills(readValues(value), fieldsOfTheForm)
+}
+
+/**
+ * Values as the rules read them, once for every form they are measured by:
+ * none, values nobody can look into (`opaque`), or the fields of a JSON
+ * object. Opaque are values that are no text, have more brackets than the
+ * rule in SQL reads, are no JSON object, hold a text or a number PostgreSQL
+ * refuses (an exponent of four digits and more, which JavaScript reads as
+ * infinite or zero), or write a key of their top level twice.
+ */
+type ReadValues = null | 'opaque' | Readonly<Record<string, unknown>>
+
+function readValues(value: unknown): ReadValues {
   if (value === undefined || value === null) {
-    return false
+    return null
   }
 
   if (typeof value !== 'string') {
-    return true
+    return 'opaque'
+  }
+
+  let brackets = 0
+
+  for (const character of value) {
+    if (character === '[' || character === '{') {
+      brackets += 1
+    }
+  }
+
+  if (brackets > mostBrackets || /[eE][+-]?[0-9]{4,}/.test(value)) {
+    return 'opaque'
   }
 
   let parsed: unknown
@@ -196,20 +233,33 @@ function fillsFields(fieldsOfTheForm: readonly string[], value: unknown): boolea
   try {
     parsed = JSON.parse(value)
   } catch {
-    return true
+    return 'opaque'
   }
 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) || !storable(parsed)) {
-    return true
+    return 'opaque'
   }
 
   const keys = keysAsWritten(value)
 
   if (new Set(keys).size !== keys.length) {
+    return 'opaque'
+  }
+
+  return parsed as Record<string, unknown>
+}
+
+/** Whether values read fill one of these fields or sign it. */
+function fills(read: ReadValues, fieldsOfTheForm: readonly string[]): boolean {
+  if (read === null) {
+    return false
+  }
+
+  if (read === 'opaque') {
     return true
   }
 
-  const fields = parsed as Record<string, unknown>
+  const fields = read
 
   return fieldsOfTheForm.some((field) => {
     const named = fields[field]
@@ -228,7 +278,9 @@ function fillsFields(fieldsOfTheForm: readonly string[], value: unknown): boolea
  * sent it, and only those forms have such fields.
  */
 export function keptNamesTheCustomer(value: unknown): boolean {
-  return customerFields.some((form) => fillsFields(form.fields, value))
+  const read = readValues(value)
+
+  return customerFields.some((form) => fills(read, form.fields))
 }
 
 /**
@@ -236,10 +288,13 @@ export function keptNamesTheCustomer(value: unknown): boolean {
  * or values that fill a field some form takes from the job, by any such form.
  */
 export function keptNamesTheJob(kept: Readonly<Record<string, unknown>>): boolean {
-  return (
-    (kept['jobId'] !== undefined && kept['jobId'] !== null) ||
-    jobFields.some((form) => fillsFields(form.fields, kept['values']))
-  )
+  if (kept['jobId'] !== undefined && kept['jobId'] !== null) {
+    return true
+  }
+
+  const read = readValues(kept['values'])
+
+  return jobFields.some((form) => fills(read, form.fields))
 }
 
 /**

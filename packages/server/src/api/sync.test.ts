@@ -2180,6 +2180,48 @@ describe('what a device gets back', () => {
     expect(listed).toHaveLength(1)
   })
 
+  // PostgreSQL parses JSON on its stack and breaks off the whole statement
+  // where it is nested deeper than that reaches, `pg_input_is_valid`
+  // included. A protocol nested twenty thousand deep, written past the
+  // checks of a transmission, neither breaks the pull of whoever may not see
+  // customers nor reaches them: the rule counts brackets before it parses.
+  it('pulls without the right to see customers past a protocol nested twenty thousand deep', async () => {
+    const wallbox = await installation('Wallbox, tief verschachtelt')
+    const id: string = newId()
+    const noCustomers = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: ['office'],
+      rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    })
+    const deep = `{"operator":"","tester_signature":{"name":"Paul","extra":${'['.repeat(20000)}${']'.repeat(20000)}}}`
+
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', $4)`,
+      [id, north.id, wallbox.id, deep],
+    )
+
+    try {
+      const pulled = (
+        await http().get('/sync?since=0').set('x-test-identity', noCustomers).expect(200)
+      ).body as { changes: { entity: string; rows: Record<string, unknown>[] }[] }
+
+      expect(
+        (pulled.changes.find((change) => change.entity === 'form_records')?.rows ?? []).map(
+          (row) => row['id'],
+        ),
+      ).not.toContain(id)
+    } finally {
+      // Past the triggers, as the row came: it would otherwise be in every later pull.
+      await admin.query(
+        `begin; set local session_replication_role = replica;
+         delete from form_records where id = '${id}'; commit;`,
+      )
+    }
+  })
+
   // The rule a conflict is measured by in TypeScript is the one a row is
   // measured by in SQL, value for value.
   it('takes a value to name the customer in TypeScript exactly where SQL takes a row to', async () => {
@@ -2222,6 +2264,13 @@ describe('what a device gets back', () => {
       '{"operator":"","\\uDC00":"x"}',
       '{"operator":"","remark":"\\uD83D\\uDE00"}',
       '{"operator":"","remark":"\\\\u0000"}',
+      // Numbers PostgreSQL refuses and JavaScript reads as infinite or zero,
+      // and more brackets than the rules read.
+      '{"operator":"","remark":1e1000000}',
+      '{"operator":"","remark":-1e1000000}',
+      '{"operator":"","remark":1e-1000000}',
+      `{"operator":"","remark":${'['.repeat(1500)}${']'.repeat(1500)}}`,
+      `{"operator":"","remark":${'['.repeat(900)}${']'.repeat(900)}}`,
     ]
     const rows = texts.flatMap((values) =>
       ['vde-0100-722', 'vde-0100-600'].map((key) => ({ id: newId(), key, values })),
