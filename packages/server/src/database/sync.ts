@@ -290,6 +290,24 @@ async function widened(tx: TenantTransaction, sees: Sees, sender: FoundIdentity)
   }
 }
 
+/** The job of a time entry of the person, in small letters, or null. */
+async function jobOfOwnEntry(
+  tx: TenantTransaction,
+  entryId: unknown,
+  userId: string,
+): Promise<string | null> {
+  if (typeof entryId !== 'string' || !isUuid(entryId)) {
+    return null
+  }
+
+  const [entry] = await tx
+    .select({ jobId: schema.timeEntries.jobId })
+    .from(schema.timeEntries)
+    .where(and(eq(schema.timeEntries.id, entryId as never), eq(schema.timeEntries.userId, userId)))
+
+  return entry?.jobId ? String(entry.jobId).toLowerCase() : null
+}
+
 /** Whether a job a record names is one the person sees, or no job at all to ask about. */
 async function jobInSight(tx: TenantTransaction, jobId: unknown, sees: Sees): Promise<boolean> {
   if (typeof jobId !== 'string' || !isUuid(jobId)) {
@@ -757,16 +775,25 @@ const references: Check = async ({ tx, operation, table, values, current, sees, 
   // The customer of a job made on call, without the right to make one at the
   // route, has to be in sight (GHSA-2g8f-93q4-fqj4).
   const check = isAllowed(sender, 'job.write') ? missingReference : missingReferenceOnCall
+  const sight = await referenceSight(tx, sees, sender)
+  // A correction or a withdrawal of a time of one's own names the job of the
+  // entry it corrects, which may have left the sight long ago: it is a trace
+  // of what was recorded, and no new time on that job.
+  const corrected =
+    operation.entity === 'time_entries'
+      ? await jobOfOwnEntry(tx, values['correctsEntryId'], sender.userId)
+      : null
+  const seen: Sees =
+    corrected === null
+      ? sight
+      : (entity, recordId) =>
+          entity === 'jobs' && recordId.toLowerCase() === corrected
+            ? undefined
+            : sight(entity, recordId)
   const missing =
     operation.kind === 'delete'
       ? null
-      : await check(
-          tx,
-          table,
-          values,
-          operation.kind === 'create',
-          await referenceSight(tx, sees, sender),
-        )
+      : await check(tx, table, values, operation.kind === 'create', seen)
 
   if (missing) {
     return { kind: 'conflict', reason: 'record_missing', fields: [missing.field] }

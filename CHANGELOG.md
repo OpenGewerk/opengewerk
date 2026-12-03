@@ -125,14 +125,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   das Gerät ihn nicht), so lange, wie ein abgeschlossener Auftrag auf dem Gerät bleibt, und mit ihm, was der Abgleich
   mit ihm gab: Anlagen und Geräte am Objekt, Fotos und Dateien. Was das Gerät ohne Netz erfasst hat, als die Person
   noch zugeordnet war, eine Zeit, eine Notiz, ein Protokoll oder eine Anfrage, kommt an; eine Unterschrift oder Zeile
-  unter einem Beleg folgt weiter der Sicht auf den Beleg. Ein eingeschränkter Kunde bleibt außer Sicht, auch sein
-  Objekt neben dem Auftrag eines anderen Kunden, und was ein fehlendes Leserecht verwehrt, öffnet sich weder neben
-  einem Auftrag noch im Fenster. Ausgenommen sind ein Artikel aus dem ganzen Katalog, den ein Gerät nur aus
-  Platzgründen nicht hält, das Zeigen eines Zugangswerts, das ankommen muss, auch wenn der Auftrag inzwischen
-  abgeschlossen ist, und beim Anlegen der Kunde eines Auftrags für alle, die Aufträge anlegen dürfen, wie an der
-  Route, sowie Kunde und Objekt eines Entwurfs. Ein Einsatz aus der Bereitschaft nennt einen Kunden in Sicht, wie ihn
-  sein Bildschirm anbietet. Warum: Der Server fragte nur, ob es den Datensatz im Betrieb gibt. Ein Monteur konnte so
-  an einen fremden Auftrag schreiben und an der Antwort ablesen, ob es eine Kennung gibt.
+  unter einem Beleg folgt weiter der Sicht auf den Beleg. Die Korrektur oder Rücknahme einer eigenen Zeit unter dem
+  Auftrag des korrigierten Eintrags kommt immer an, auch lange nach dem Abziehen. Ein eingeschränkter Kunde bleibt
+  außer Sicht, auch sein Objekt neben dem Auftrag eines anderen Kunden, und was ein fehlendes Leserecht verwehrt,
+  öffnet sich weder neben einem Auftrag noch im Fenster. Ausgenommen sind ein Artikel aus dem ganzen Katalog, den ein
+  Gerät nur aus Platzgründen nicht hält, das Zeigen eines Zugangswerts, das ankommen muss, auch wenn der Auftrag
+  inzwischen abgeschlossen ist, und beim Anlegen der Kunde eines Auftrags für alle, die Aufträge anlegen dürfen, wie
+  an der Route, sowie Kunde und Objekt eines Entwurfs. Ein Einsatz aus der Bereitschaft nennt einen Kunden in Sicht,
+  wie ihn sein Bildschirm anbietet. Warum: Der Server fragte nur, ob es den Datensatz im Betrieb gibt. Ein Monteur
+  konnte so an einen fremden Auftrag schreiben und an der Antwort ablesen, ob es eine Kennung gibt.
 - Das Löschen nach dem Löschkonzept leert jetzt auch die Konflikte aus dem Abgleich zu den Datensätzen, die es leert
   (GHSA-6c73-4mm5-wv3m). Das gilt für Kunden, Objekte und die Daten von Beschäftigten, für offene wie entschiedene
   Konflikte. Sie bleiben ohne Felder und Werte stehen, so wie ein Gerät einen Konflikt über einen Datensatz bekommt, den

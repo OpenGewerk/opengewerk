@@ -332,6 +332,87 @@ describe('a time entry', () => {
     expect(await sent()).toEqual([['conflict', 'record_missing', ['jobId']]])
   })
 
+  it('is corrected and taken back under its job long after its person left it', async () => {
+    const customerId = (
+      await admin.query<{ customer_id: string }>('select customer_id from jobs where id = $1', [
+        jobId,
+      ])
+    ).rows[0]?.customer_id
+    const aJob = async (designation: string) =>
+      (
+        (
+          await http()
+            .post('/jobs')
+            .set('x-test-identity', as('britta'))
+            .send({ customerId, kind: 'service', designation })
+            .expect(201)
+        ).body as { id: string }
+      ).id
+    const left = await aJob('Hausanschluss')
+    const never = await aJob('Fremd')
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+       values ($1, $2, 'jonas', now()) returning id`,
+      [north.id, left],
+    )
+    const entry = newId<'time-entry'>()
+    const other = newId<'time-entry'>()
+    const answered = async (values: Values) =>
+      (await push([creating(newId<'time-entry'>(), aMorning(values))], 'jonas')).receipts.map(
+        ({ outcome, reason, fields }) => [outcome, reason, fields],
+      )
+
+    expect(
+      (
+        await push(
+          [
+            creating(entry, aMorning({ jobId: left })),
+            creating(
+              other,
+              aMorning({
+                jobId: left,
+                startedAt: '2026-09-22T07:00:00+02:00',
+                endedAt: '2026-09-22T12:00:00+02:00',
+              }),
+            ),
+          ],
+          'jonas',
+        )
+      ).receipts.map((receipt) => receipt.outcome),
+    ).toEqual(['applied', 'applied'])
+
+    await admin.query(
+      `update job_assignments set deleted_at = now() - make_interval(days => $2) where id = $1`,
+      [rows[0]?.id, closedJobsStayDays + 1],
+    )
+
+    // Under the job of the entry it corrects: a trace, which arrives, and so
+    // does taking the correction back.
+    const correction = newId<'time-entry'>()
+
+    expect(
+      (
+        await push(
+          [
+            creating(
+              correction,
+              aMorning({ jobId: left, correctsEntryId: entry, note: 'doch anders' }),
+            ),
+          ],
+          'jonas',
+        )
+      ).receipts.map(({ outcome, reason, fields }) => [outcome, reason, fields]),
+    ).toEqual([['applied', null, []]])
+    expect(
+      await answered({ jobId: left, correctsEntryId: correction, note: 'falsch', withdrawn: true }),
+    ).toEqual([['applied', null, []]])
+    // Under another job out of sight, or as a new time: no.
+    expect(await answered({ jobId: never, correctsEntryId: other, note: 'woanders' })).toEqual([
+      ['conflict', 'record_missing', ['jobId']],
+    ])
+    expect(await answered({ jobId: left })).toEqual([['conflict', 'record_missing', ['jobId']]])
+  })
+
   it('is kept two years from the seventh day after the work, and may go the day after', async () => {
     const plant = async (day: string) => {
       const { rows } = await admin.query<{ id: string }>(
