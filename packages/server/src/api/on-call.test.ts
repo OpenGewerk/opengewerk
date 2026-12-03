@@ -17,7 +17,7 @@ import { holdQuery, waitingFor } from './test-hold.js'
 import { fingerprintAsHeld } from './test-signing.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
-import { changed, created, deleted, push } from './test-structure.js'
+import { changed, created, deleted, installationOf, push } from './test-structure.js'
 
 /**
  * The on-call service (#293): the on-call plan kept in the office, the service
@@ -518,6 +518,42 @@ describe('a service call made on call', () => {
       'applied',
       'applied',
     ])
+  })
+
+  it('takes a report under the job taken on call at the installation the office added', async () => {
+    const installationId = await installationOf(app, north.id)
+    const [place] = (
+      await admin.query<{ customer_id: string; site_id: string }>(
+        'select s.customer_id, s.id as site_id from installations i join sites s on s.id = i.site_id where i.id = $1',
+        [installationId],
+      )
+    ).rows
+    const call = aCall({ customerId: place?.customer_id, emergencyAt: hoursAgo(1) })
+
+    expect((await push(app, max(), [call.operation])).receipts.map((r) => r.outcome)).toEqual([
+      'applied',
+    ])
+
+    await admin.query('update jobs set site_id = $1, installation_id = $2 where id = $3', [
+      place?.site_id,
+      installationId,
+      call.id,
+    ])
+
+    // As the screen of the job starts it: with the site and the installation
+    // of the job, which the device of Max does not hold.
+    const report = await push(app, max(), [
+      created('documents', newId(), {
+        kind: 'time_and_material_report',
+        customerId: String(place?.customer_id),
+        jobId: call.id,
+        siteId: String(place?.site_id),
+        installationId,
+        documentDate: '2026-12-03',
+      }),
+    ])
+
+    expect(report.receipts.map((receipt) => receipt.outcome)).toEqual(['applied'])
   })
 
   it('is refused as a conflict outside every time of the plan of that person', async () => {

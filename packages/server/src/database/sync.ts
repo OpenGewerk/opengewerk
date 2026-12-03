@@ -147,13 +147,16 @@ const earlyStart: Check = async ({ tx, operation, values, sees }) => {
 }
 
 /**
- * The sight of the reference check (GHSA-2g8f-93q4-fqj4) with the customer and
- * the site of every job the person sees beside it, though the device does not
- * hold them. A job taken on call (#293) is in sight because its person made
- * it, and its customer is not once no job assigned to the person names it;
- * what the screen of that job writes for its customer names that customer: a
- * task, a photo, the contact who opened the door. A job out of sight opens
- * nothing, and neither does one marked as deleted.
+ * The sight of the reference check (GHSA-2g8f-93q4-fqj4) with the customer,
+ * the site and the installation of every job the person sees beside it,
+ * though the device does not hold them. A job taken on call (#293) is in sight
+ * because its person made it, and what it names is not once no job assigned
+ * to the person names it: its customer, and the site and installation the
+ * office adds later. What the screen of that job writes names them: a task, a
+ * photo, the contact who opened the door, a report of the work. A job out of
+ * sight opens nothing, and neither does one marked as deleted. The id handed
+ * on with the jobs only exempts what the transmission made; a job it made is
+ * in sight by its first entry in the log, which names its person.
  */
 function besideJobsInSight(
   sees: (entity: string, recordId: string) => SQL | undefined,
@@ -161,11 +164,16 @@ function besideJobsInSight(
   return (entity, recordId) => {
     const own = sees(entity, recordId)
 
-    if (own === undefined || (entity !== 'customers' && entity !== 'sites')) {
+    const place = {
+      customers: schema.jobs.customerId,
+      sites: schema.jobs.siteId,
+      installations: schema.jobs.installationId,
+    }[entity]
+
+    if (own === undefined || place === undefined) {
       return own
     }
 
-    const place = entity === 'customers' ? schema.jobs.customerId : schema.jobs.siteId
     const jobs = sees('jobs', recordId)
 
     return or(
