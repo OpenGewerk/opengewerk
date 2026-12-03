@@ -37,9 +37,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Geändert
 
 - Der Renderer für die PDFs läuft auf browserless/chromium 2.65.0 statt 2.64.4, im Betrieb, in der Prüfung der
-  E-Rechnung und in `docs/entwicklung.md` (#1194). Warum: Die neue Fassung bringt Node 26.14.0 und hält sich beim
-  Drucken an abgeschaltetes JavaScript, und die CI prüft die PDFs mit demselben Renderer, mit dem eine Instanz sie
-  erzeugt.
+  E-Rechnung und in `docs/entwicklung.md` (#1194). Warum: Die neue Fassung bringt Node 26.14.0, und die CI prüft die
+  PDFs mit demselben Renderer, mit dem eine Instanz sie erzeugt.
 - Eine falsch erfasste Zahlung wird storniert, an der Rechnung oder bei einem Guthaben unter „Offene Posten“; entfernen
   lässt sie sich nicht mehr (#327). Das Storno bucht alles zurück, und die Buchungen bleiben im Journal stehen, wie
   es die GoBD verlangen.
