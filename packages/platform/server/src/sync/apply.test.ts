@@ -554,6 +554,110 @@ describe('applying what a device queued up', () => {
     ).toEqual([{ outcome: 'applied', reason: null, fields: [] }])
   })
 
+  // A line is made under a letter only while the person sees the letter: one
+  // out of sight is one that is not there, and the answer is the same as for
+  // a letter that never was (GHSA-284x-98pp-pwh3).
+  it('makes no line under a letter out of sight, and answers it as under one that is not there', async () => {
+    const letterId = newId<'letter'>()
+    const lettersAway = () => (entity: string) =>
+      entity === 'letters' ? sql`${letters.subject} <> 'Geheim'` : undefined
+    const lineUnder = (letter: string) =>
+      inTenant(north.id, (tx) =>
+        sync.applyOperations(
+          tx,
+          north.id,
+          [
+            operation({
+              entity: 'letter_lines',
+              recordId: newId<'letter-line'>(),
+              patches: [
+                { field: 'letterId', to: letter },
+                { field: 'quantity', to: 1 },
+              ],
+            }),
+          ],
+          courier,
+          lettersAway,
+        ),
+      )
+
+    await send(north.id, [
+      operation({
+        entity: 'letters',
+        recordId: letterId,
+        patches: [{ field: 'subject', to: 'Geheim' }],
+      }),
+    ])
+
+    const hidden = await lineUnder(letterId)
+    const never = await lineUnder(newId<'letter'>())
+
+    expect(outcomes(hidden)).toEqual(outcomes(never))
+    expect(outcomes(hidden)).toMatchObject([{ outcome: 'conflict', reason: 'record_missing' }])
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx.select().from(letterLines).where(eq(letterLines.letterId, letterId)),
+      ),
+    ).toEqual([])
+  })
+
+  // What a transmission made itself is in sight within it, though the
+  // narrowing worked out before does not name it: a letter it made takes a
+  // line, and a note it made takes a change, in the same queue.
+  it('lets a transmission change and fill what it made itself, out of sight or not', async () => {
+    const letterId = newId<'letter'>()
+    const noteId = newId<'note'>()
+    const nothingNew = () => (entity: string) =>
+      entity === 'letters' || entity === 'notes' ? sql`false` : undefined
+
+    const answer = await inTenant(north.id, (tx) =>
+      sync.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'letters',
+            recordId: letterId,
+            patches: [{ field: 'subject', to: 'Angebot' }],
+          }),
+          operation({
+            entity: 'letter_lines',
+            recordId: newId<'letter-line'>(),
+            patches: [
+              { field: 'letterId', to: letterId },
+              { field: 'quantity', to: 2 },
+            ],
+          }),
+          operation({
+            entity: 'notes',
+            recordId: noteId,
+            patches: [{ field: 'text', to: 'Zähler ablesen' }],
+          }),
+          operation({
+            entity: 'notes',
+            recordId: noteId,
+            kind: 'update',
+            patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler abgelesen' }],
+          }),
+        ],
+        courier,
+        nothingNew,
+      ),
+    )
+
+    expect(outcomes(answer).map(({ outcome }) => outcome)).toEqual([
+      'applied',
+      'applied',
+      'applied',
+      'applied',
+    ])
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx.select({ text: notes.text }).from(notes).where(eq(notes.id, noteId)),
+      ),
+    ).toEqual([{ text: 'Zähler abgelesen' }])
+  })
+
   // A line goes out of sight between the read and the write, as when an
   // assignment is taken away meanwhile and the line keeps its version. The
   // write finds it no longer in sight, reads it again, and answers it as one

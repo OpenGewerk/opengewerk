@@ -130,7 +130,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Eine Änderung oder Löschung, die ein Gerät an einen Datensatz schickt, den der Abgleich der Person vorenthält,
   beantwortet der Server jetzt wie eine an einen Datensatz, den es nicht gibt (GHSA-qg23-8ww6-j93h): Sie wird nicht
   angewendet, ihr Konflikt hält keinen Wert des Servers, und die Antwort ist dieselbe, gleich was das Gerät für den Inhalt
-  hielt. Die Liste der Konflikte zeigt den Stand des Servers so, wie der Datensatz heute ist und die Person ihn sieht,
+  hielt. Unter einem solchen Datensatz legt er auch nichts an (GHSA-284x-98pp-pwh3). Die Liste der Konflikte zeigt den
+  Stand des Servers so, wie der Datensatz heute ist und die Person ihn sieht,
   nicht mehr so, wie er beim Konflikt war. Warum: Der Server prüfte beim Schreiben nur das Recht zu schreiben. Ein Gerät
   konnte so einen Datensatz ändern, den es nicht lesen durfte, und an der Antwort ablesen, ob ein geratener Wert stimmte,
   und ein Konflikt zeigte die Werte, die der Datensatz beim Konflikt hatte, sobald er wieder in Sicht war.

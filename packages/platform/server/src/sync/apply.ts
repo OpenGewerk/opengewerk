@@ -333,6 +333,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     tx: TenantTransaction,
     operation: Operation,
     current: RecordState | null,
+    sees: Sees,
   ): Promise<RecordState | null> {
     const inherited = rules.policyFor(operation.entity)?.gateFrom
     const reference = parentReference(operation, current)
@@ -355,7 +356,14 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       throw new Error(`The table ${inherited.entity} has no id to find a record by`)
     }
 
-    const found = await tx.select().from(table).where(eq(id, reference)).for('no key update')
+    // As the person may see it (GHSA-284x-98pp-pwh3): a parent out of sight
+    // is one that is not there, and nothing is made under it.
+    const kept = sees(inherited.entity, reference)
+    const found = await tx
+      .select()
+      .from(table)
+      .where(kept === undefined ? eq(id, reference) : and(eq(id, reference), kept))
+      .for('no key update')
 
     return found[0] ? toRecordState(table, found[0] as Record<string, unknown>) : null
   }
@@ -505,7 +513,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     sent: Operation,
     sender: Sender,
     locking: Locking,
-    narrow: ((entity: string) => SQL | undefined) | undefined,
+    sees: Sees,
   ): Promise<OperationReceipt> {
     // One at a time for one operation, until the transaction ends. The
     // question below was asked without it: a device that sent its queue again
@@ -615,7 +623,8 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // or a deletion (`narrow`), read in the same statement as the record, so
       // that what is decided on is what the person saw; a create keeps finding
       // it, which is what makes a repeated create a skip.
-      const kept = operation.kind === 'create' ? undefined : narrow?.(operation.entity)
+      const kept =
+        operation.kind === 'create' ? undefined : sees(operation.entity, operation.recordId)
       const found = await tx
         .select()
         .from(table)
@@ -639,7 +648,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         )
       }
 
-      const parentRecord = await parentFor(tx, operation, current)
+      const parentRecord = await parentFor(tx, operation, current, sees)
 
       // The lock of the parent may have been waited for, and under read
       // committed the record, read before it, is then older than the parent
@@ -848,10 +857,22 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // What the person may see, asked now that the transmission holds its
       // lock: an assignment taken away while it waited holds already.
       const narrow = narrowing ? await narrowing() : undefined
+      // What this transmission made itself is in sight within it, for a change
+      // or a line that follows in the same queue: the narrowing was worked out
+      // before, and may name the records it holds by key.
+      const made = new Set<string>()
+      const sees: Sees = (entity, recordId) =>
+        made.has(`${entity}:${recordId.toLowerCase()}`) ? undefined : narrow?.(entity)
 
       for (const operation of ordered) {
         try {
-          receipts.push(await applyOne(tx, tenantId, operation, sender, locking, narrow))
+          const receipt = await applyOne(tx, tenantId, operation, sender, locking, sees)
+
+          if (operation.kind === 'create' && receipt.outcome === 'applied') {
+            made.add(`${operation.entity}:${operation.recordId.toLowerCase()}`)
+          }
+
+          receipts.push(receipt)
         } catch (error) {
           // Whatever stops one operation still stops the transmission. Which
           // one it was travels with it, so that the answer can say.
@@ -1083,6 +1104,13 @@ async function seenRecords(
 
   return seen
 }
+
+/**
+ * Whether a record of an entity is in the sight of whoever sent the
+ * transmission: the condition its row has to meet, or nothing where every row
+ * is.
+ */
+type Sees = (entity: string, recordId: string) => SQL | undefined
 
 /** The most open conflicts one answer lists, the oldest first. */
 export const mostOpenConflicts = 200
