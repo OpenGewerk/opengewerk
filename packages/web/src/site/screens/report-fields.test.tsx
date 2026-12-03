@@ -175,8 +175,12 @@ describe('the fields of a report on site (#78)', () => {
     await user.type(screen.getByLabelText('Anfahrt in km'), '25,5')
     expect(screen.getByText('Eine ganze Zahl, ohne Nachkommastellen.')).toBeTruthy()
     await user.tab()
-    // Not written: the draft keeps the last figure that read, 25 out of "25,".
-    expect(distance()).toBe(25_000)
+    // Not written: the draft keeps the last figure that read, 25 out of "25,",
+    // once it is written; the draft is not written in the same step
+    // (opengewerk#1184).
+    await waitFor(() => {
+      expect(distance()).toBe(25_000)
+    })
 
     await user.clear(screen.getByLabelText('Anfahrt in km'))
     await user.type(screen.getByLabelText('Anfahrt in km'), '26')
@@ -236,11 +240,14 @@ describe('the fields of a report on site (#78)', () => {
     await user.type(screen.getByLabelText(/^Nächste Prüfung in/), '1,5')
     expect(screen.getByText('Eine ganze Zahl, ohne Nachkommastellen.')).toBeTruthy()
     await user.tab()
-    expect(
-      readFormValues(client.get('documents', reportId)?.['fieldValues'])?.[
-        'next_inspection_months'
-      ],
-    ).toBe(1_000)
+    // Once the draft is written, which is not in the same step (opengewerk#1184).
+    await waitFor(() => {
+      expect(
+        readFormValues(client.get('documents', reportId)?.['fieldValues'])?.[
+          'next_inspection_months'
+        ],
+      ).toBe(1_000)
+    })
   })
 
   it('are filled in without a network, read before signing and signed with the report', async () => {
@@ -272,6 +279,12 @@ describe('the fields of a report on site (#78)', () => {
     })
     expect(client.get('documents', reportId)?.['fieldsVersion']).toBe(1)
 
+    // The text is kept after the fields, and the button waits for it.
+    await waitFor(() => {
+      expect(client.get('documents', reportId)?.['introText']).toBe(
+        'Zwei Leitungsschutzschalter getauscht.',
+      )
+    })
     await user.click(screen.getByRole('button', { name: 'Vom Kunden unterschreiben lassen' }))
 
     // What the customer reads before signing, with the rest of the report.

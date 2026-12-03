@@ -77,6 +77,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.
+- Die Webtests der Felder eines Berichts auf der Baustelle scheitern nicht mehr gelegentlich (#1184). Sie warten jetzt,
+  bis der Entwurf geschrieben ist, bevor sie ihn lesen, und bis der Text gesichert ist, bevor sie unterschreiben lassen.
+  Warum: Sie lasen den Entwurf gleich nach dem Verlassen des Feldes und fanden manchmal noch nichts, ohne dass am
+  Bildschirm etwas falsch war.
 - Das Abholen fälliger Mails und der Vermerk, wie ihr Versand ausging, verklemmen sich nicht mehr mit dem Löschen eines
   Kunden oder Objekts (#1172). Das Abholen nimmt jetzt zuerst die Schreibsperren des Betriebs, wie jede protokollierte Änderung, und erst
   dann ihre Zeilen; ebenso der Vermerk, dass eine Mail hinaus ist oder gescheitert. Ist keine Mail fällig, nimmt das Abholen keine Sperre und wartet auf keine andere Änderung. Hat es auf die Sperren gewartet, rechnet es den Anspruch auf eine Mail vom Ende dieser Wartezeit an; vorher konnte er beim Schreiben schon abgelaufen sein, und ein zweiter Lauf holte dieselbe Mail gleich wieder ab. Warum: Holte der Mail-Lauf gerade eine Mail ab, die das Löschen leeren wollte, brach PostgreSQL eine
