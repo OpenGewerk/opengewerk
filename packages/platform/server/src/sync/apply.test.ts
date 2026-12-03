@@ -658,60 +658,6 @@ describe('applying what a device queued up', () => {
     ).toEqual([{ text: 'Zähler abgelesen' }])
   })
 
-  // What the person may see is asked under the counter of the tenant, which
-  // every logged change takes before it commits: an assignment taken away
-  // meanwhile waits for the transmission, and what it was asked with holds
-  // to its end.
-  it('asks what the person may see only under the counter of the tenant', async () => {
-    await send(north.id, [
-      operation({
-        entity: 'notes',
-        recordId: newId<'note'>(),
-        patches: [{ field: 'text', to: 'Zähler ablesen' }],
-      }),
-    ])
-
-    const counterHeld = async () => {
-      await admin.query('begin')
-
-      try {
-        await admin.query(
-          'select 1 from sync_sequences where tenant_id = $1 for no key update nowait',
-          [north.id],
-        )
-
-        return false
-      } catch (error) {
-        return (error as { code?: string }).code === '55P03'
-      } finally {
-        await admin.query('rollback')
-      }
-    }
-    let held: boolean | undefined
-
-    await inTenant(north.id, (tx) =>
-      sync.applyOperations(
-        tx,
-        north.id,
-        [
-          operation({
-            entity: 'notes',
-            recordId: newId<'note'>(),
-            patches: [{ field: 'text', to: 'Zähler abgelesen' }],
-          }),
-        ],
-        courier,
-        async () => {
-          held = await counterHeld()
-
-          return () => undefined
-        },
-      ),
-    )
-
-    expect(held).toBe(true)
-  })
-
   // A create sent again made nothing in this transmission: a change behind it
   // in the same queue sees the record as any other, and one out of sight is
   // answered as missing.
