@@ -110,6 +110,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Das Löschen nach dem Löschkonzept leert jetzt auch die Konflikte aus dem Abgleich zu den Datensätzen, die es leert
+  (GHSA-6c73-4mm5-wv3m). Das gilt für Kunden, Objekte und die Daten von Beschäftigten, für offene wie entschiedene
+  Konflikte. Sie bleiben ohne Felder und Werte stehen, so wie ein Gerät einen Konflikt über einen Datensatz bekommt, den
+  es nicht sieht. Ein Konflikt, der danach oder während des Löschens zu einem dieser Datensätze entsteht, bleibt ebenso
+  ohne Werte, und Konflikte aus früheren Löschungen leert das Update. Verklemmt sich das Löschen eines Kunden oder Objekts
+  dabei mit einer gleichzeitigen Übertragung, bricht PostgreSQL eine der beiden ab: das Löschen sagt dann in einem Satz,
+  dass es noch einmal versucht werden muss, wie schon bei den Daten von Beschäftigten, eine Übertragung schickt das Gerät
+  erneut, und ihr Konflikt kommt ohne Werte an. Warum: Ein Konflikt hält, was ein Gerät schreiben
+  wollte, was es gesehen hatte und was der Server hatte, etwa Name und Anschrift eines Kunden. Das Löschen ließ diese
+  Werte stehen, und die Liste der Konflikte gab sie weiter heraus.
 - Drucke rund um Anlagen nennen Objekt, Kunde und Auftrag nur noch mit den Rechten dazu (GHSA-3j7w-89qg-mfxh). Die
   Prüfberichte nach DGUV Vorschrift 3 und eines Objekts verlangen zusätzlich „Objekte ansehen“ und nennen den Kunden nur
   mit „Kunden ansehen“. Das PDF eines Protokolls, Stringplan und Komponentenliste, die Mappe einer Übergabe, das
