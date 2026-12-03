@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import {
+  closedJobsStayDays,
   contactFamilyNameMissing,
   contactParentText,
   longestFormValues,
@@ -22,7 +23,7 @@ import { ApiModule } from './api.module.js'
 import { permissionFor, syncRoutes } from './sync-routes.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, issuableDraft, readyToInvoice } from './test-invoice.js'
-import { created, push as transmit } from './test-structure.js'
+import { created, installationOf, push as transmit } from './test-structure.js'
 
 /**
  * Two devices in a basement, one connection between them and the server, and
@@ -2218,6 +2219,504 @@ describe('what a device gets back', () => {
 
     expect(listed).toHaveLength(1)
     expect(shownOf(listed[0])).toEqual(nothingShown)
+  })
+
+  // A device hangs nothing on a record its person is not given: a note under
+  // a job somebody else is on is answered as one under a job that is not
+  // there, and nothing is written (GHSA-2g8f-93q4-fqj4). Under the job the
+  // person is on, the note lands.
+  it('hangs no note on a job out of sight, and answers it as one on a job that is not there', async () => {
+    const technician = 'monteur-mit-auftrag'
+    const who = onDevice(
+      JSON.stringify({ userId: technician, tenantId: north.id, roles: ['technician'] }),
+      'telefon-monteur',
+    )
+    const { rows: others } = await admin.query<{ id: string }>(
+      "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Fremd') returning id",
+      [north.id],
+    )
+    const foreignCustomer = others[0]?.id ?? ''
+    const { rows: jobs } = await admin.query<{ id: string; designation: string }>(
+      `insert into jobs (tenant_id, customer_id, kind, status, designation)
+       values ($1, $2, 'service', 'active', 'Sein Auftrag'), ($1, $3, 'service', 'active', 'Fremder Auftrag')
+       returning id, designation`,
+      [north.id, customerId, foreignCustomer],
+    )
+    const own = jobs.find((job) => job.designation === 'Sein Auftrag')?.id ?? ''
+    const foreign = jobs.find((job) => job.designation === 'Fremder Auftrag')?.id ?? ''
+
+    await admin.query(
+      "insert into auth_users (id, name, email) values ($1, 'Monteur', 'monteur-mit-auftrag@x.de')",
+      [technician],
+    )
+    await admin.query(
+      "insert into memberships (tenant_id, user_id, roles) values ($1, $2, '{technician}')",
+      [north.id, technician],
+    )
+    await admin.query(
+      'insert into job_assignments (tenant_id, job_id, user_id) values ($1, $2, $3)',
+      [north.id, own, technician],
+    )
+
+    const note = (jobId: string) =>
+      change({
+        entity: 'job_notes',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'jobId', from: null, to: jobId },
+          { field: 'text', from: null, to: 'Zähler getauscht' },
+          { field: 'writtenAt', from: null, to: '2026-12-03T10:00:00.000Z' },
+        ],
+      })
+    const answered = async (jobId: string) =>
+      (
+        (await push(who, 'telefon-monteur', [note(jobId)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await answered(own)).toEqual([{ outcome: 'applied', reason: null, fields: [] }])
+    expect(await answered(foreign)).toEqual(await answered(newId()))
+    expect(await answered(foreign)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['jobId'] },
+    ])
+    expect(
+      (await admin.query('select count(*)::int as n from job_notes where job_id = $1', [foreign]))
+        .rows,
+    ).toEqual([{ n: 0 }])
+
+    // A request for an early start is asked about its job only once the
+    // person sees it, so its answer says no more either.
+    const request = (jobId: string) =>
+      change({
+        entity: 'early_start_requests',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'jobId', from: null, to: jobId },
+          { field: 'signerName', from: null, to: 'Klaus Lehmann' },
+          { field: 'signedAt', from: null, to: '2026-12-03T10:00:00.000Z' },
+          { field: 'deviceInfo', from: null, to: 'Firefox auf Android' },
+          { field: 'path', from: null, to: 'M100,300L200,120L300,280L400,100' },
+          { field: 'contentFingerprint', from: null, to: 'a'.repeat(64) },
+        ],
+      })
+    const requested = async (jobId: string) =>
+      (
+        (await push(who, 'telefon-monteur', [request(jobId)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await requested(foreign)).toEqual(await requested(newId()))
+    expect(await requested(foreign)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['jobId'] },
+    ])
+
+    // A photo in a signed acceptance of his own job that is a file of the
+    // other job is answered as one that is not there.
+    const { rows: files } = await admin.query<{ id: string }>(
+      "insert into attachments (tenant_id, job_id, title) values ($1, $2, 'Foto am fremden Auftrag') returning id",
+      [north.id, foreign],
+    )
+    const outOfSight = files[0]?.id ?? ''
+    const scribble = {
+      name: 'Max',
+      path: 'M10,10L200,120L400,80',
+      signedAt: '2026-11-02T10:00:00.000Z',
+    }
+    const acceptance = (photo: string) =>
+      change({
+        entity: 'form_records',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'definitionKey', from: null, to: 'acceptance' },
+          { field: 'definitionVersion', from: null, to: 1 },
+          { field: 'performedOn', from: null, to: '2026-11-02' },
+          { field: 'status', from: null, to: 'signed' },
+          { field: 'jobId', from: null, to: own },
+          {
+            field: 'values',
+            from: null,
+            to: JSON.stringify({
+              client: 'Familie Weber',
+              work: 'Zählerschrank',
+              result: 'accepted',
+              building_work: false,
+              vob_agreed: false,
+              client_signature: scribble,
+              contractor_signature: scribble,
+              photo,
+            }),
+          },
+        ],
+      })
+    const signedWith = async (photo: string) =>
+      (
+        (await push(who, 'telefon-monteur', [acceptance(photo)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await signedWith(outOfSight)).toEqual(await signedWith(newId()))
+    expect(await signedWith(outOfSight)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['values'] },
+    ])
+
+    // Beside a job out of sight, its customer is out of sight as well: a task
+    // on the other job and its customer is answered as one on ids that are
+    // not there.
+    const task = (onCustomer: string, onJob: string) =>
+      change({
+        entity: 'tasks',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'title', from: null, to: 'Ersatzteil bestellen' },
+          { field: 'dueOn', from: null, to: '2026-12-10' },
+          { field: 'assigneeUserId', from: null, to: technician },
+          { field: 'status', from: null, to: 'open' },
+          { field: 'customerId', from: null, to: onCustomer },
+          { field: 'jobId', from: null, to: onJob },
+        ],
+      })
+    const tasked = async (onCustomer: string, onJob: string) =>
+      (
+        (await push(who, 'telefon-monteur', [task(onCustomer, onJob)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await tasked(foreignCustomer, foreign)).toEqual(await tasked(newId(), newId()))
+    expect(await tasked(foreignCustomer, foreign)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['customerId'] },
+    ])
+    expect(await tasked(customerId, own)).toEqual([
+      { outcome: 'applied', reason: null, fields: [] },
+    ])
+
+    // A time on the other job, and a protocol at an installation of another
+    // customer, are answered as ones on ids that are not there.
+    const time = (jobId: string) =>
+      change({
+        entity: 'time_entries',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'kind', from: null, to: 'work' },
+          { field: 'jobId', from: null, to: jobId },
+          { field: 'startedAt', from: null, to: '2026-12-03T07:00:00.000Z' },
+          { field: 'endedAt', from: null, to: '2026-12-03T09:00:00.000Z' },
+        ],
+      })
+    const timed = async (jobId: string) =>
+      (
+        (await push(who, 'telefon-monteur', [time(jobId)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await timed(foreign)).toEqual(await timed(newId()))
+    expect(await timed(foreign)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['jobId'] },
+    ])
+    expect(await timed(own)).toEqual([{ outcome: 'applied', reason: null, fields: [] }])
+
+    const elsewhere = await installationOf(app, north.id)
+    const protocol = (installationId: string) =>
+      change({
+        entity: 'form_records',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'definitionKey', from: null, to: 'vde-0100-600' },
+          { field: 'definitionVersion', from: null, to: 1 },
+          { field: 'performedOn', from: null, to: '2026-12-03' },
+          { field: 'status', from: null, to: 'draft' },
+          { field: 'installationId', from: null, to: installationId },
+          { field: 'values', from: null, to: JSON.stringify({}) },
+        ],
+      })
+    const recorded = async (installationId: string) =>
+      (
+        (await push(who, 'telefon-monteur', [protocol(installationId)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await recorded(elsewhere)).toEqual(await recorded(newId()))
+    expect(await recorded(elsewhere)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['installationId'] },
+    ])
+    expect(
+      (
+        await admin.query(
+          'select count(*)::int as n from form_records where installation_id = $1',
+          [elsewhere],
+        )
+      ).rows,
+    ).toEqual([{ n: 0 }])
+  })
+
+  it('takes what a device recorded at the site of a job its person was taken off lately', async () => {
+    const technician = 'monteur-abgezogen'
+    const who = JSON.stringify({ userId: technician, tenantId: north.id, roles: ['technician'] })
+
+    await admin.query(
+      "insert into auth_users (id, name, email) values ($1, 'Monteur', 'monteur-abgezogen@x.de')",
+      [technician],
+    )
+    await admin.query(
+      "insert into memberships (tenant_id, user_id, roles) values ($1, $2, '{technician}')",
+      [north.id, technician],
+    )
+
+    // A job at a site with an installation and an appliance of the register,
+    // and a photo the office put on the job; the job itself names neither.
+    const placeWithJob = async () => {
+      const installation = await installationOf(app, north.id)
+      const { rows: places } = await admin.query<{ customer_id: string; site_id: string }>(
+        'select s.customer_id, s.id as site_id from installations i join sites s on s.id = i.site_id where i.id = $1',
+        [installation],
+      )
+      const place = { customerId: places[0]?.customer_id ?? '', siteId: places[0]?.site_id ?? '' }
+      const { rows: jobs } = await admin.query<{ id: string }>(
+        `insert into jobs (tenant_id, customer_id, site_id, kind, status, designation)
+         values ($1, $2, $3, 'service', 'active', 'Prüfung') returning id`,
+        [north.id, place.customerId, place.siteId],
+      )
+      const job = jobs[0]?.id ?? ''
+      const { rows: appliances } = await admin.query<{ id: string }>(
+        `insert into appliances (tenant_id, site_id, inventory_number, designation, protection_class, mobility, cord_length_milli)
+         values ($1, $2, '001', 'Bohrmaschine', 'I', 'portable', 3000) returning id`,
+        [north.id, place.siteId],
+      )
+      const { rows: photos } = await admin.query<{ id: string }>(
+        "insert into attachments (tenant_id, job_id, title) values ($1, $2, 'Foto vom Büro') returning id",
+        [north.id, job],
+      )
+      const { rows: assignments } = await admin.query<{ id: string }>(
+        `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+         values ($1, $2, $3, now()) returning id`,
+        [north.id, job, technician],
+      )
+
+      return {
+        ...place,
+        installation,
+        job,
+        appliance: appliances[0]?.id ?? '',
+        photo: photos[0]?.id ?? '',
+        assignment: assignments[0]?.id ?? '',
+      }
+    }
+    const scribble = {
+      name: 'Max',
+      path: 'M10,10L200,120L400,80',
+      signedAt: '2026-11-02T10:00:00.000Z',
+    }
+    const recorded = (place: Awaited<ReturnType<typeof placeWithJob>>) => [
+      created('job_notes', newId(), {
+        jobId: place.job,
+        text: 'Zähler getauscht',
+        writtenAt: '2026-12-03T10:00:00.000Z',
+      }),
+      created('form_records', newId(), {
+        definitionKey: 'dguv-v3',
+        definitionVersion: 1,
+        performedOn: '2026-12-03',
+        status: 'draft',
+        values: JSON.stringify({}),
+        applianceId: place.appliance,
+      }),
+      created('form_records', newId(), {
+        definitionKey: 'vde-0100-600',
+        definitionVersion: 1,
+        performedOn: '2026-12-03',
+        status: 'draft',
+        values: JSON.stringify({}),
+        installationId: place.installation,
+      }),
+      created('form_records', newId(), {
+        definitionKey: 'acceptance',
+        definitionVersion: 1,
+        performedOn: '2026-11-02',
+        status: 'signed',
+        jobId: place.job,
+        values: JSON.stringify({
+          client: 'Familie Berg',
+          work: 'Zählerschrank',
+          result: 'accepted',
+          building_work: false,
+          vob_agreed: false,
+          client_signature: scribble,
+          contractor_signature: scribble,
+          photo: place.photo,
+        }),
+      }),
+    ]
+    const answered = async (place: Awaited<ReturnType<typeof placeWithJob>>) =>
+      (await transmit(app, who, recorded(place))).receipts.map(({ outcome, reason, fields }) => [
+        outcome,
+        reason,
+        fields,
+      ])
+
+    // Taken off today: the protocols at the site and the photo of the office
+    // arrive with the note, as the device recorded them while it held the job.
+    const lately = await placeWithJob()
+
+    expect(await answered(lately)).toEqual([
+      ['applied', null, []],
+      ['applied', null, []],
+      ['applied', null, []],
+      ['applied', null, []],
+    ])
+
+    // Never what a right keeps from the person: without the right to read
+    // files, the photo of the office is one that is not there.
+    const withoutFiles = JSON.stringify({
+      userId: technician,
+      tenantId: north.id,
+      roles: [],
+      rights: [...permissionsOfRoles(['technician'])].filter(
+        (right) => right !== 'attachment.read',
+      ),
+    })
+    const acceptance = recorded(lately)[3]
+
+    expect(
+      (await transmit(app, withoutFiles, acceptance ? [acceptance] : [])).receipts.map(
+        ({ outcome, reason, fields }) => [outcome, reason, fields],
+      ),
+    ).toEqual([['conflict', 'record_missing', ['values']]])
+
+    // Taken off longer ago than a closed job stays on a device: out of sight.
+    await admin.query(
+      'update job_assignments set deleted_at = now() - make_interval(days => $2) where id = $1',
+      [lately.assignment, closedJobsStayDays + 1],
+    )
+
+    expect(await answered(lately)).toEqual([
+      ['conflict', 'record_missing', ['jobId']],
+      ['conflict', 'record_missing', ['applianceId']],
+      ['conflict', 'record_missing', ['installationId']],
+      ['conflict', 'record_missing', ['values']],
+    ])
+
+    // A customer restricted on a request for deletion stays out of sight with
+    // what hangs on it, the job its person left today as well.
+    const restricted = await placeWithJob()
+
+    // As the office does it: the log names whoever restricted.
+    const office = await admin.connect()
+    let broken = false
+
+    try {
+      await office.query('begin')
+      await office.query("select set_config('app.user_id', 'test', true)")
+      await office.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         values ($1, $2, current_date, 'letter', 'restricted', now(), current_date, 'test')`,
+        [north.id, restricted.customerId],
+      )
+      await office.query('commit')
+    } catch (error) {
+      broken = await office.query('rollback').then(
+        () => false,
+        () => true,
+      )
+      throw error
+    } finally {
+      office.release(broken)
+    }
+
+    expect((await answered(restricted))[0]).toEqual(['conflict', 'record_missing', ['jobId']])
+  })
+
+  it('opens the customer beside a job only with the right to read customers, however many are restricted', async () => {
+    const withoutCustomers = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: [],
+      rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    })
+
+    // A member of the business, whom a task falls to.
+    await admin.query(
+      "insert into auth_users (id, name, email) values ('test', 'Test', 'test@x.de') on conflict do nothing",
+    )
+    await admin.query(
+      "insert into memberships (tenant_id, user_id, roles) values ($1, 'test', '{office}') on conflict do nothing",
+      [north.id],
+    )
+    await admin.query(
+      `insert into jobs (tenant_id, customer_id, kind, status, designation)
+       values ($1, $2, 'service', 'active', 'Im Büro gesehen')`,
+      [north.id, customerId],
+    )
+
+    const task = () =>
+      created('tasks', newId(), {
+        title: 'Rückruf',
+        dueOn: '2026-12-10',
+        assigneeUserId: 'test',
+        status: 'open',
+        customerId,
+      })
+    const answered = async (who: string) =>
+      (await transmit(app, who, [task()])).receipts.map(({ outcome, reason, fields }) => [
+        outcome,
+        reason,
+        fields,
+      ])
+    const refused = [['conflict', 'record_missing', ['customerId']]]
+
+    expect(await answered(withoutCustomers)).toEqual(refused)
+
+    // Another customer restricted: the answer does not change with it.
+    const { rows } = await admin.query<{ id: string }>(
+      "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Gesperrt') returning id",
+      [north.id],
+    )
+    const restricting = await admin.connect()
+    let broken = false
+
+    try {
+      await restricting.query('begin')
+      await restricting.query("select set_config('app.user_id', 'test', true)")
+      await restricting.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         values ($1, $2, current_date, 'letter', 'restricted', now(), current_date, 'test')`,
+        [north.id, rows[0]?.id],
+      )
+      await restricting.query('commit')
+    } catch (error) {
+      broken = await restricting.query('rollback').then(
+        () => false,
+        () => true,
+      )
+      throw error
+    } finally {
+      restricting.release(broken)
+    }
+
+    expect(await answered(withoutCustomers)).toEqual(refused)
+    expect(await answered(as(north.id, 'office'))).toEqual([['applied', null, []]])
   })
 
   // A device without the right to see customers that sends a change to a

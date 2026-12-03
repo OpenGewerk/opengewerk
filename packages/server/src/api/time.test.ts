@@ -1,6 +1,12 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { type IsoDate, retentionEndsOn, type RoleKey, shippedRules } from '@opengewerk/domain'
+import {
+  closedJobsStayDays,
+  type IsoDate,
+  retentionEndsOn,
+  type RoleKey,
+  shippedRules,
+} from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -128,6 +134,20 @@ beforeAll(async () => {
     .expect(201)
 
   jobId = (job.body as { id: string }).id
+
+  // Max and Jonas are on the job, so that their devices hold it and its
+  // customer, as members of the business, which an assignment needs.
+  await admin.query(
+    "insert into auth_users (id, name, email) values ('max', 'Max', 'max@x.de'), ('jonas', 'Jonas', 'jonas@x.de')",
+  )
+  await admin.query(
+    "insert into memberships (tenant_id, user_id, roles) values ($1, 'max', '{technician}'), ($1, 'jonas', '{technician}')",
+    [north.id],
+  )
+  await admin.query(
+    `insert into job_assignments (tenant_id, job_id, user_id) values ($1, $2, 'max'), ($1, $2, 'jonas')`,
+    [north.id, jobId],
+  )
 })
 
 afterAll(async () => {
@@ -270,6 +290,195 @@ describe('a time entry', () => {
       reason: 'record_missing',
       fields: ['correctsEntryId'],
     })
+  })
+
+  it('arrives for a while after the office took its person off the job, recorded before', async () => {
+    const job = await http()
+      .post('/jobs')
+      .set('x-test-identity', as('britta'))
+      .send({
+        customerId: (
+          await admin.query<{ customer_id: string }>('select customer_id from jobs where id = $1', [
+            jobId,
+          ])
+        ).rows[0]?.customer_id,
+        kind: 'service',
+        designation: 'Unterverteilung',
+      })
+      .expect(201)
+    const left = (job.body as { id: string }).id
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+       values ($1, $2, 'jonas', now()) returning id`,
+      [north.id, left],
+    )
+    const sent = async (who: Person = 'jonas') =>
+      (await push([creating(newId<'time-entry'>(), aMorning({ jobId: left }))], who)).receipts.map(
+        ({ outcome, reason, fields }) => [outcome, reason, fields],
+      )
+
+    // Taken off today: what the device recorded while it held the job arrives.
+    expect(await sent()).toEqual([['applied', null, []]])
+    // Max never was on it: the job of a colleague taken off it is out of his sight.
+    expect(await sent('max')).toEqual([['conflict', 'record_missing', ['jobId']]])
+
+    // Taken off longer ago than a closed job stays on a device: the job is out
+    // of sight, as one Jonas never was on.
+    await admin.query(
+      `update job_assignments set deleted_at = now() - make_interval(days => $2) where id = $1`,
+      [rows[0]?.id, closedJobsStayDays + 1],
+    )
+
+    expect(await sent()).toEqual([['conflict', 'record_missing', ['jobId']]])
+  })
+
+  it('arrives for as long again as the device held a closed job its person was taken off later', async () => {
+    const customerId = (
+      await admin.query<{ customer_id: string }>('select customer_id from jobs where id = $1', [
+        jobId,
+      ])
+    ).rows[0]?.customer_id
+    const closedOn = async (daysAgo: number, takenOff = true) => {
+      const job = (
+        (
+          await http()
+            .post('/jobs')
+            .set('x-test-identity', as('britta'))
+            .send({ customerId, kind: 'service', designation: 'Abgeschlossen' })
+            .expect(201)
+        ).body as { id: string }
+      ).id
+
+      // Closed back then: the trigger stamps the moment of the change, so it
+      // stays out of this one update.
+      const back = await admin.connect()
+      let broken = false
+
+      try {
+        await back.query('begin')
+        await back.query("set local session_replication_role = 'replica'")
+        await back.query(
+          `update jobs set status = 'completed', closed_at = now() - make_interval(days => $2) where id = $1`,
+          [job, daysAgo],
+        )
+        await back.query('commit')
+      } catch (error) {
+        broken = await back.query('rollback').then(
+          () => false,
+          () => true,
+        )
+        throw error
+      } finally {
+        back.release(broken)
+      }
+      // Taken off two days ago, after the job was closed, or still on it.
+      await admin.query(
+        `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+         values ($1, $2, 'jonas', case when $3 then now() - interval '2 days' end)`,
+        [north.id, job, takenOff],
+      )
+
+      return job
+    }
+    const sent = async (job: string) =>
+      (
+        await push([creating(newId<'time-entry'>(), aMorning({ jobId: job }))], 'jonas')
+      ).receipts.map(({ outcome, reason, fields }) => [outcome, reason, fields])
+
+    // Closed 40 days ago: the device let go of it ten days ago.
+    expect(await sent(await closedOn(closedJobsStayDays + 10))).toEqual([['applied', null, []]])
+    // Closed so long ago that the device let go of it more than 30 days ago.
+    expect(await sent(await closedOn(2 * closedJobsStayDays + 1))).toEqual([
+      ['conflict', 'record_missing', ['jobId']],
+    ])
+    // Still on it: the device let go of it when it had been closed for 30 days.
+    expect(await sent(await closedOn(closedJobsStayDays + 10, false))).toEqual([
+      ['applied', null, []],
+    ])
+    expect(await sent(await closedOn(2 * closedJobsStayDays + 1, false))).toEqual([
+      ['conflict', 'record_missing', ['jobId']],
+    ])
+  })
+
+  it('is corrected and taken back under its job long after its person left it', async () => {
+    const customerId = (
+      await admin.query<{ customer_id: string }>('select customer_id from jobs where id = $1', [
+        jobId,
+      ])
+    ).rows[0]?.customer_id
+    const aJob = async (designation: string) =>
+      (
+        (
+          await http()
+            .post('/jobs')
+            .set('x-test-identity', as('britta'))
+            .send({ customerId, kind: 'service', designation })
+            .expect(201)
+        ).body as { id: string }
+      ).id
+    const left = await aJob('Hausanschluss')
+    const never = await aJob('Fremd')
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+       values ($1, $2, 'jonas', now()) returning id`,
+      [north.id, left],
+    )
+    const entry = newId<'time-entry'>()
+    const other = newId<'time-entry'>()
+    const answered = async (values: Values) =>
+      (await push([creating(newId<'time-entry'>(), aMorning(values))], 'jonas')).receipts.map(
+        ({ outcome, reason, fields }) => [outcome, reason, fields],
+      )
+
+    expect(
+      (
+        await push(
+          [
+            creating(entry, aMorning({ jobId: left })),
+            creating(
+              other,
+              aMorning({
+                jobId: left,
+                startedAt: '2026-09-22T07:00:00+02:00',
+                endedAt: '2026-09-22T12:00:00+02:00',
+              }),
+            ),
+          ],
+          'jonas',
+        )
+      ).receipts.map((receipt) => receipt.outcome),
+    ).toEqual(['applied', 'applied'])
+
+    await admin.query(
+      `update job_assignments set deleted_at = now() - make_interval(days => $2) where id = $1`,
+      [rows[0]?.id, closedJobsStayDays + 1],
+    )
+
+    // Under the job of the entry it corrects: a trace, which arrives, and so
+    // does taking the correction back.
+    const correction = newId<'time-entry'>()
+
+    expect(
+      (
+        await push(
+          [
+            creating(
+              correction,
+              aMorning({ jobId: left, correctsEntryId: entry, note: 'doch anders' }),
+            ),
+          ],
+          'jonas',
+        )
+      ).receipts.map(({ outcome, reason, fields }) => [outcome, reason, fields]),
+    ).toEqual([['applied', null, []]])
+    expect(
+      await answered({ jobId: left, correctsEntryId: correction, note: 'falsch', withdrawn: true }),
+    ).toEqual([['applied', null, []]])
+    // Under another job out of sight, or as a new time: no.
+    expect(await answered({ jobId: never, correctsEntryId: other, note: 'woanders' })).toEqual([
+      ['conflict', 'record_missing', ['jobId']],
+    ])
+    expect(await answered({ jobId: left })).toEqual([['conflict', 'record_missing', ['jobId']]])
   })
 
   it('is kept two years from the seventh day after the work, and may go the day after', async () => {

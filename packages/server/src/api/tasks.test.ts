@@ -168,6 +168,12 @@ beforeAll(async () => {
     .expect(201)
 
   jobId = (job.body as { id: string }).id
+
+  // Max is on the job, so that his device holds it and its customer.
+  await admin.query(
+    `insert into job_assignments (tenant_id, job_id, user_id) values ($1, $2, 'max')`,
+    [north.id, jobId],
+  )
 })
 
 afterAll(async () => {

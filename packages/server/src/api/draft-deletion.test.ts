@@ -274,6 +274,94 @@ describe('a draft through the sync', () => {
     ).toEqual([{ n: 0 }])
   })
 
+  // A draft is made for a customer the device does not hold, but a change
+  // does not move it to one: the customer is answered as one that is not
+  // there, and the draft keeps its own (GHSA-2g8f-93q4-fqj4).
+  it('moves no draft to a customer out of sight, and answers it as one that is not there', async () => {
+    const own = await draft(max, 'Entwurf von Max')
+    const { rows } = await admin.query<{ id: string }>(
+      "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Fremd') returning id",
+      [north.id],
+    )
+    const elsewhere = rows[0]?.id ?? ''
+    const moving = (to: string) => ({
+      id: newId<'operation'>(),
+      entity: 'documents',
+      recordId: own.id,
+      kind: 'update',
+      baseVersion: null,
+      patches: [{ field: 'customerId', from: customerId, to }],
+      recordedAt: new Date().toISOString(),
+    })
+    const answered = async (to: string) =>
+      (await push([moving(to)], max)).receipts?.map(({ outcome, reason, fields }) => ({
+        outcome,
+        reason,
+        fields,
+      }))
+
+    expect(await answered(elsewhere)).toEqual(await answered(newId<'customer'>()))
+    expect(await answered(elsewhere)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['customerId'] },
+    ])
+    expect(
+      (await admin.query('select customer_id from documents where id = $1', [own.id])).rows,
+    ).toEqual([{ customer_id: customerId }])
+  })
+
+  // An article is found in the whole catalogue at the route, while a device
+  // holds only the frequent ones, for room and not for a right: a line names
+  // one it does not hold, when it is made and when it is changed
+  // (GHSA-2g8f-93q4-fqj4).
+  it('takes a line with an article from the whole catalogue, made and changed', async () => {
+    const own = await draft(max, 'Entwurf mit Katalogartikel')
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into articles (tenant_id, number, designation, unit)
+       values ($1, '7311', 'Schuko-Steckdose, reinweiß', 'piece'), ($1, '7312', 'Schuko-Steckdose, schwarz', 'piece')
+       returning id`,
+      [north.id],
+    )
+    const [white, black] = rows.map((row) => row.id)
+    const lineId = newId<'document-line'>()
+    const made = {
+      id: newId<'operation'>(),
+      entity: 'document_lines',
+      recordId: lineId,
+      kind: 'create',
+      baseVersion: null,
+      patches: [
+        { field: 'documentId', from: null, to: own.id },
+        { field: 'kind', from: null, to: 'item' },
+        { field: 'position', from: null, to: 1 },
+        { field: 'designation', from: null, to: 'Schuko-Steckdose' },
+        { field: 'quantityMilli', from: null, to: 1000 },
+        { field: 'unit', from: null, to: 'piece' },
+        { field: 'unitPriceCents', from: null, to: 0 },
+        { field: 'articleId', from: null, to: white },
+      ],
+      recordedAt: new Date().toISOString(),
+    }
+    const changed = {
+      id: newId<'operation'>(),
+      entity: 'document_lines',
+      recordId: lineId,
+      kind: 'update',
+      baseVersion: null,
+      patches: [{ field: 'articleId', from: white, to: black }],
+      recordedAt: new Date().toISOString(),
+    }
+
+    expect((await push([made], max)).receipts?.map((receipt) => receipt.outcome)).toEqual([
+      'applied',
+    ])
+    expect((await push([changed], max)).receipts?.map((receipt) => receipt.outcome)).toEqual([
+      'applied',
+    ])
+    expect(
+      (await admin.query('select article_id from document_lines where id = $1', [lineId])).rows,
+    ).toEqual([{ article_id: black }])
+  })
+
   it('is deleted from the device of whoever made it, and of somebody else only with the right', async () => {
     const own = newId<'document'>()
 

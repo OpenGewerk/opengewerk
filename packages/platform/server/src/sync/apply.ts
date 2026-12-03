@@ -92,6 +92,14 @@ export interface SyncCheckContext<Sender> {
   readonly current: RecordState | null
   /** Whoever sent the transmission, in the words of the application. */
   readonly sender: Sender
+  /**
+   * Whether a record is in the sight of whoever sent the transmission: the
+   * condition its row has to meet, or nothing where every row is, as the
+   * pull narrows it and past what the transmission made itself. A check that
+   * reads a record the operation names asks it, so that one out of sight is
+   * answered as one that is not there (GHSA-2g8f-93q4-fqj4).
+   */
+  readonly sees: (entity: string, recordId: string) => SQL | undefined
 }
 
 /**
@@ -733,6 +741,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
           values,
           current,
           sender,
+          sees,
         }
 
         for (const check of checks) {

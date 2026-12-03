@@ -275,13 +275,71 @@ describe('an appliance of the register', () => {
     ).toEqual([{ cord_cross_section_milli: 2500, heating_power_watts: 2000 }])
   })
 
+  // A signed test names an appliance the technician is not given: it is
+  // answered as one that is not there, before its facts are compared, so the
+  // answer says nothing of the appliance (GHSA-2g8f-93q4-fqj4).
+  it('answers a signed test of an appliance out of sight as one of an appliance that is not there', async () => {
+    const foreign = newId<'appliance'>()
+    const max = JSON.stringify({ userId: 'max', tenantId: north.id, roles: ['technician'] })
+    const wrong = JSON.stringify({
+      ...{ protectionClass: 'II', cordLengthMilli: 9_000 },
+      cordCrossSectionMilli: null,
+      heatingPowerWatts: null,
+    })
+    const signedTest = (applianceId: string) =>
+      created('form_records', newId<'form-record'>(), {
+        definitionKey: 'dguv-v3',
+        definitionVersion: 1,
+        performedOn: '2026-11-02',
+        status: 'signed',
+        values: complete({ protective_conductor: 650, tester_signature: signature }),
+        applianceId,
+        applianceFacts: wrong,
+      } as never)
+    const answered = async (applianceId: string) =>
+      (await push(app, max, [signedTest(applianceId)])).receipts.map(
+        ({ outcome, reason, fields }) => [outcome, reason, fields],
+      )
+
+    await push(app, as(north.id, 'office'), [anAppliance(foreign)])
+
+    expect(await answered(foreign)).toEqual(await answered(newId<'appliance'>()))
+    expect(await answered(foreign)).toEqual([['conflict', 'record_missing', ['applianceId']]])
+
+    // Max was taken off a job at the site of the appliance today: what his
+    // device recorded there arrives, and the facts it was judged with are
+    // compared as for any appliance in sight.
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, status, designation)
+       values ($1, $2, $3, 'service', 'active', 'Prüfung') returning id`,
+      [north.id, customer, site],
+    )
+    const { rows: assignments } = await admin.query<{ id: string }>(
+      `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+       values ($1, $2, 'max', now()) returning id`,
+      [north.id, rows[0]?.id],
+    )
+
+    try {
+      expect(await answered(foreign)).toEqual([
+        ['conflict', 'changed_elsewhere', ['applianceFacts']],
+      ])
+    } finally {
+      await admin.query(
+        `update job_assignments set deleted_at = now() - interval '1 year' where id = $1`,
+        [assignments[0]?.id],
+      )
+    }
+  })
+
   it('is written by nobody without the right to change installations', async () => {
     // Everything a technician may, but changing the installations: the
     // register is part of the installations of a site, and so is their right.
     const technician = shippedRoles.find((role) => role.key === 'technician')
     const rights = permissionCatalogue.sumOf(technician ? [technician] : []).rights
+    // Whoever made the site, so that it is in the sight of the device.
     const who = (held: readonly string[]) =>
-      JSON.stringify({ userId: 'lena', tenantId: north.id, roles: [], rights: held })
+      JSON.stringify({ userId: 'test', tenantId: north.id, roles: [], rights: held })
 
     const refused = await push(
       app,
@@ -619,6 +677,83 @@ describe('the facts a test of an appliance is signed with', () => {
       ),
     ])
     expect(await statusOf(second)).toBe('signed')
+  })
+
+  it('answers the signature of a draft whose appliance left the sight as one of an appliance that is not there', async () => {
+    const appliance = newId<'appliance'>()
+    const max = JSON.stringify({ userId: 'max', tenantId: north.id, roles: ['technician'] })
+    const before = complete({ protective_conductor: 650 })
+    const after = complete({ protective_conductor: 650, tester_signature: signature })
+    const drafts = [newId<'form-record'>(), newId<'form-record'>(), newId<'form-record'>()]
+
+    // A site of its own: Max stays on a job at the other one.
+    const workshop = await post(
+      '/sites',
+      { customerId: customer, designation: 'Werkstatt' },
+      as(north.id, 'office'),
+    )
+
+    await push(app, as(north.id, 'office'), [anAppliance(appliance, { siteId: workshop })])
+
+    // Max was on a job at the site of the appliance until today.
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, status, designation)
+       values ($1, $2, $3, 'service', 'active', 'Prüfung') returning id`,
+      [north.id, customer, workshop],
+    )
+    const { rows: assignments } = await admin.query<{ id: string }>(
+      `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+       values ($1, $2, 'max', now()) returning id`,
+      [north.id, rows[0]?.id],
+    )
+
+    try {
+      expect(
+        (
+          await push(
+            app,
+            max,
+            drafts.map((id) => aTest(id, { applianceId: appliance }, before)),
+          )
+        ).receipts.map((receipt) => receipt.outcome),
+      ).toEqual(['applied', 'applied', 'applied'])
+
+      // Taken off so long ago that the appliance is out of his sight; the
+      // drafts are his own and stay in it.
+      await admin.query(
+        `update job_assignments set deleted_at = now() - interval '1 year' where id = $1`,
+        [assignments[0]?.id],
+      )
+
+      const signed = async (id: string | undefined, facts: Record<string, unknown>) =>
+        (
+          await push(app, max, [
+            signedWith(String(id), before, after, JSON.stringify({ ...unheated, ...facts })),
+          ])
+        ).receipts.map(({ outcome, reason, fields }) => [outcome, reason, fields])
+      const missing = [['conflict', 'record_missing', ['applianceId']]]
+
+      // The facts it was judged with and others: the same answer, nothing compared.
+      expect(await signed(drafts[0], { cordLengthMilli: 25_000 })).toEqual(missing)
+      expect(await signed(drafts[1], { cordLengthMilli: 9_000 })).toEqual(missing)
+      // Signed without the facts, as a device of an older version does: the
+      // signature would copy those of the appliance into the protocol.
+      expect(
+        (
+          await push(app, max, [
+            changed('form_records', String(drafts[2]), {
+              status: { from: 'draft', to: 'signed' },
+              values: { from: before, to: after },
+            }),
+          ])
+        ).receipts.map(({ outcome, reason, fields }) => [outcome, reason, fields]),
+      ).toEqual(missing)
+    } finally {
+      await admin.query(
+        `update job_assignments set deleted_at = now() - interval '1 year' where id = $1`,
+        [assignments[0]?.id],
+      )
+    }
   })
 
   it('refuses a signature as a conflict where the appliance no longer has the facts it was judged with', async () => {
