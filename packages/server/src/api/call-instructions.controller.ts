@@ -38,6 +38,7 @@ import {
   callOf,
   callPrintFacts,
 } from '../service-calls/instructions.js'
+import { whyNoMailTo } from '../privacy/customer-erasure.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles } from './document-files.js'
@@ -285,9 +286,16 @@ export class CallInstructionsController {
     )
 
     if (!written) {
+      // Erased or restricted by the time it was to be written, which the
+      // office is told; else the job went to another customer meanwhile.
+      const reason = await this.database.forTenant(identity, (tx) =>
+        whyNoMailTo(tx, wish.customerId),
+      )
+
       throw new ConflictException(
-        'Die Nachricht ließ sich nicht anlegen. Gehört der Auftrag inzwischen einem anderen ' +
-          'Kunden, bitte neu öffnen.',
+        reason ??
+          'Die Nachricht ließ sich nicht anlegen. Gehört der Auftrag inzwischen einem anderen ' +
+            'Kunden, bitte neu öffnen.',
       )
     }
 

@@ -1,11 +1,14 @@
 import type { TenantId } from '@opengewerk/platform-domain'
+import { eq } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { type ProbeFoundation, probeFoundation } from '../authentication/probe-application.js'
-import { Database } from '../database/database.js'
+import { Database, type TenantTransaction } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { probePush } from '../database/probe-schema.js'
+import { standingInLine } from '../database/test-database.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import { type PushDraft, pushMaximumAttempts, type PushRow, pushStore } from './outbox.js'
 import { aBrowser } from './test-browser.js'
 
@@ -238,6 +241,99 @@ describe('a message waiting', () => {
     expect(claimed[0]?.message.attempts).toBe(1)
   })
 
+  it('is not put back by the failure of an attempt a later one overtook', async () => {
+    await aDevice('lena')
+    const [id] = await store.write(
+      database,
+      north.id,
+      aDraft({ expiresAt: new Date(Date.now() + minutes(60)) }),
+      new Date(),
+    )
+    const [first] = await database.forTenant({ tenantId: north.id }, (tx) =>
+      store.claimDue(tx, new Date(Date.now() + 1_000)),
+    )
+    // Its claim runs out, and the next pass claims and sends it.
+    const [second] = await database.forTenant({ tenantId: north.id }, (tx) =>
+      store.claimDue(tx, new Date(Date.now() + minutes(15))),
+    )
+
+    if (!first || !second) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    expect(second.message.id).toBe(id)
+    await database.forTenant({ tenantId: north.id }, (tx) =>
+      store.markSent(tx, second.message.id, new Date()),
+    )
+
+    expect(
+      await database.forTenant({ tenantId: north.id }, (tx) =>
+        store.markFailed(
+          tx,
+          first.message,
+          { reason: 'Der Push-Dienst antwortete mit 503.', permanent: false, afterSeconds: null },
+          new Date(),
+        ),
+      ),
+    ).toBe('overtaken')
+    expect((await messages()).find((row) => row.id === id)?.status).toBe('sent')
+  })
+
+  it('is not claimed by its name once a pass claimed it', async () => {
+    await aDevice('lena')
+    const [id] = await store.write(database, north.id, aDraft(), new Date())
+    // A pass took it a moment before the route that wrote it asks.
+    const passed = await database.forTenant({ tenantId: north.id }, (tx) =>
+      store.claimDue(tx, new Date(Date.now() + 1_000)),
+    )
+
+    expect(passed.map((entry) => entry.message.id)).toEqual([id])
+    expect(
+      await database.forTenant({ tenantId: north.id }, (tx) =>
+        store.claimDue(tx, new Date(), id ? [id] : []),
+      ),
+    ).toEqual([])
+  })
+
+  it('goes to the entry its device has as it is written, not as it was read', async () => {
+    const device = await aDevice('lena', { entry: 'front' })
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A logged change that holds the write locks of the tenant, and signs the
+    // browser up again for the office before it ends.
+    const changing = database.forTenant({ tenantId: north.id }, async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+      await tx
+        .update(pushSubscriptions)
+        .set({ entry: 'back' })
+        .where(eq(pushSubscriptions.id, device.id))
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    const writing = store.write(database, north.id, aDraft(), new Date())
+
+    try {
+      await standingInLine(admin, 1)
+    } finally {
+      release()
+      await Promise.allSettled([changing, writing])
+    }
+
+    expect(await writing).toHaveLength(1)
+    expect((await messages()).map((row) => row.url)).toEqual(['/buero'])
+  })
+
   it('is claimed at once when it is named, whatever the clock says', async () => {
     await aDevice('lena')
     const [first] = await store.write(database, north.id, aDraft(), new Date())
@@ -249,6 +345,180 @@ describe('a message waiting', () => {
     )
 
     expect(claimed.map((entry) => entry.message.id)).toEqual([first])
+  })
+
+  it('taken off a second time waits for no logged change of the tenant', async () => {
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A long logged change: it holds the write locks of the tenant until it ends.
+    const changing = database.forTenant({ tenantId: north.id }, async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    // A device another pass took off before.
+    const forgetting = database.forTenant({ tenantId: north.id }, (tx) =>
+      store.forget(tx, newId() as PushRow['subscriptionId']),
+    )
+    let waited: 'done' | 'waiting'
+
+    try {
+      waited = await Promise.race([
+        forgetting.then(() => 'done' as const),
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+      ])
+    } finally {
+      // Both transactions end, whatever the other did.
+      release()
+      await Promise.allSettled([changing, forgetting])
+    }
+
+    expect(waited).toBe('done')
+  })
+
+  it('is looked for without waiting for a logged change of the tenant while none is due', async () => {
+    await aDevice('lena')
+    // Due from now on, and the claim asks as things stood a minute ago.
+    expect(await store.write(database, north.id, aDraft(), new Date())).toHaveLength(1)
+    const now = new Date(Date.now() - minutes(1))
+
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A long logged change: it holds the write locks of the tenant until it ends.
+    const changing = database.forTenant({ tenantId: north.id }, async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    const claim = database.forTenant({ tenantId: north.id }, (tx) => store.claimDue(tx, now))
+    let waited: readonly string[] | 'waiting'
+
+    try {
+      waited = await Promise.race([
+        claim.then((rows) => rows.map((row) => row.message.id)),
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+      ])
+    } finally {
+      // Both transactions end, whatever the claim did.
+      release()
+      await Promise.allSettled([changing, claim])
+    }
+
+    expect(waited).toEqual([])
+  })
+
+  it('counts its claim from after it waited for the write locks of the tenant', async () => {
+    await aDevice('lena')
+    const start = new Date(Date.now() + 1_000)
+    const [id] = await store.write(
+      database,
+      north.id,
+      aDraft({ expiresAt: new Date(start.getTime() + minutes(60)) }),
+      start,
+    )
+    let time = start
+
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A long logged change: it holds the write locks of the tenant until it ends.
+    const changing = database.forTenant({ tenantId: north.id }, async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    const claim = database.forTenant({ tenantId: north.id }, (tx) => store.claimDue(tx, () => time))
+
+    try {
+      await standingInLine(admin, 1)
+      // The claim waited longer than a claim lasts.
+      time = new Date(start.getTime() + minutes(15))
+    } finally {
+      // Both transactions end, whatever the claim did.
+      release()
+      await Promise.allSettled([changing, claim])
+    }
+
+    const claimed = await claim
+
+    expect(claimed.map((entry) => entry.message.id)).toEqual([id])
+    expect(claimed[0]?.message.nextAttemptAt.getTime()).toBeGreaterThan(time.getTime())
+  })
+
+  it('is not given up on as too late without waiting for a logged change while none is', async () => {
+    await aDevice('lena')
+    // Good for an hour: there, and not late.
+    expect(await store.write(database, north.id, aDraft(), new Date())).toHaveLength(1)
+
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A long logged change: it holds the write locks of the tenant until it ends.
+    const changing = database.forTenant({ tenantId: north.id }, async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    // The message is good for an hour: nothing is late now.
+    const giving = database.forTenant({ tenantId: north.id }, (tx) =>
+      store.giveUpLate(tx, new Date()),
+    )
+    let waited: number | 'waiting'
+
+    try {
+      waited = await Promise.race([
+        giving,
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+      ])
+    } finally {
+      // Both transactions end, whatever giving up did.
+      release()
+      await Promise.allSettled([changing, giving])
+    }
+
+    expect(waited).toBe(0)
   })
 
   it('is given up on once it would come too late, and stays with why', async () => {
@@ -298,7 +568,7 @@ describe('a message that did not go out', () => {
     return row
   }
 
-  function failed(
+  async function failed(
     row: Awaited<ReturnType<typeof aMessage>>,
     attempts: number,
     failure: {
@@ -308,6 +578,12 @@ describe('a message that did not go out', () => {
     },
     now: Date,
   ) {
+    // The message as this attempt claimed it: the mark is for that one only.
+    await admin.query("update push_outbox set attempts = $2, status = 'pending' where id = $1", [
+      row.id,
+      attempts,
+    ])
+
     return database.forTenant({ tenantId: north.id }, (tx) =>
       store.markFailed(tx, { ...row, attempts }, failure, now),
     )
@@ -342,6 +618,47 @@ describe('a message that did not go out', () => {
 
     expect(await failed(soon, 2, { reason: 'Dienst weg', permanent: false }, now)).toBe('failed')
   })
+
+  // Each condition by itself: a row no longer waiting, and one claimed again.
+  it.each([
+    ['no longer waiting', "update push_outbox set status = 'sent' where id = $1"],
+    ['claimed again', 'update push_outbox set attempts = attempts + 1 where id = $1'],
+  ])('is not marked failed by an attempt once it is %s', async (_, change) => {
+    const row = await aMessage()
+
+    await admin.query(change, [row.id])
+
+    expect(
+      await database.forTenant({ tenantId: north.id }, (tx) =>
+        store.markFailed(
+          tx,
+          row,
+          { reason: 'Der Push-Dienst antwortete mit 503.', permanent: false, afterSeconds: null },
+          new Date(),
+        ),
+      ),
+    ).toBe('overtaken')
+  })
+
+  it('is given up on when the push service names a wait past any date, not breaking the pass', async () => {
+    const row = await aMessage()
+
+    expect(
+      await database.forTenant({ tenantId: north.id }, (tx) =>
+        store.markFailed(
+          tx,
+          row,
+          {
+            reason: 'Der Push-Dienst antwortete mit 503.',
+            permanent: false,
+            afterSeconds: Number.MAX_SAFE_INTEGER,
+          },
+          new Date(),
+        ),
+      ),
+    ).toBe('failed')
+    expect((await messages()).find((message) => message.id === row.id)?.status).toBe('failed')
+  })
 })
 
 describe('a device', () => {
@@ -367,5 +684,209 @@ describe('a device', () => {
     await aDevice('sven')
 
     expect(await anybody()).toBe(true)
+  })
+})
+
+describe('a device taken off while the pass is at its messages (opengewerk#1176)', () => {
+  /** A device of Lena and a message waiting for it. */
+  async function aWaitingMessage() {
+    const device = await aDevice('lena')
+    const [id] = await store.write(database, north.id, aDraft(), new Date())
+    const row = (await messages()).find((message) => message.id === id)
+
+    if (!row) {
+      throw new Error('No message was written.')
+    }
+
+    return { device, row }
+  }
+
+  /** A transaction of the tenant on a connection of its own, as a logged change runs it. */
+  async function aChange() {
+    const change = await admin.connect()
+
+    try {
+      await change.query('begin')
+      await change.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                set_config('app.reason', 'Gerät abgemeldet', true)`,
+        [north.id],
+      )
+    } catch (error) {
+      // Handed on only once it is ready; else the connection goes back here.
+      await change.query('rollback').catch(() => undefined)
+      change.release()
+      throw error
+    }
+
+    return change
+  }
+
+  const later = new Date(Date.now() + minutes(24 * 60))
+  const passes: readonly (readonly [
+    string,
+    (tx: TenantTransaction, row: PushRow) => Promise<unknown>,
+  ])[] = [
+    ['claimed', (tx: TenantTransaction) => store.claimDue(tx, new Date(Date.now() + 1_000))],
+    [
+      'marked sent',
+      (tx: TenantTransaction, row: PushRow) => store.markSent(tx, row.id, new Date()),
+    ],
+    [
+      'marked failed',
+      (tx: TenantTransaction, row: PushRow) =>
+        store.markFailed(tx, row, { reason: 'Dienst weg', permanent: false }, new Date()),
+    ],
+    ['given up as too late', (tx: TenantTransaction) => store.giveUpLate(tx, later)],
+  ]
+
+  // Taking a device off holds the write locks of the tenant from its first
+  // logged change, and its messages go with it after: the pass comes between.
+  for (const [name, pass] of passes) {
+    it(`is ${name} beside it, without the two waiting for each other`, async () => {
+      const { device, row } = await aWaitingMessage()
+      const change = await aChange()
+      let passing: Promise<{ error: unknown } | null> | null = null
+
+      try {
+        await change.query('select public.file_naming_lock($1)', [north.id])
+
+        passing = database
+          .forTenant({ tenantId: north.id, reason: 'push' }, async (tx) => {
+            await pass(tx, row)
+          })
+          .then(
+            () => null,
+            (error: unknown) => ({ error }),
+          )
+
+        await standingInLine(admin, 1)
+        await change.query('delete from push_subscriptions where id = $1', [device.id])
+        await change.query('commit')
+
+        const failed = await passing
+
+        if (failed) {
+          throw failed.error
+        }
+      } finally {
+        // Ends the transaction and gives the connection back whatever went
+        // wrong above, and lets the pass end before the test does.
+        await change.query('rollback').catch(() => undefined)
+        change.release()
+        await passing
+      }
+
+      expect(await messages()).toEqual([])
+    })
+  }
+
+  // Written while the device is taken off: the key of the message would wait
+  // for the device, and taking it off holds the write locks first.
+  it('gets no message written meanwhile, without the two waiting for each other', async () => {
+    const device = await aDevice('lena')
+    const change = await aChange()
+    let writing: Promise<readonly string[] | { readonly failed: unknown }> | null = null
+
+    try {
+      await change.query('select public.file_naming_lock($1)', [north.id])
+
+      writing = store.write(database, north.id, aDraft(), new Date()).then(
+        (ids) => ids,
+        (error: unknown) => ({ failed: error }),
+      )
+
+      await standingInLine(admin, 1)
+      await change.query('delete from push_subscriptions where id = $1', [device.id])
+      await change.query('commit')
+
+      const written = await writing
+
+      if ('failed' in written) {
+        throw written.failed
+      }
+
+      expect(written).toEqual([])
+    } finally {
+      await change.query('rollback').catch(() => undefined)
+      change.release()
+      await writing
+    }
+
+    expect(await messages()).toEqual([])
+  })
+
+  // Deleting a person holds the devices of the person before its first
+  // logged change (`holdPerson`), and takes the write locks of the tenant after.
+  it('is taken off beside the deletion of its person that holds it first, without the two waiting for each other', async () => {
+    const { device } = await aWaitingMessage()
+    const change = await aChange()
+    let taking: Promise<{ error: unknown } | null> | null = null
+
+    try {
+      await change.query('select 1 from push_subscriptions where id = $1 for no key update', [
+        device.id,
+      ])
+
+      taking = database
+        .forTenant({ tenantId: north.id, reason: 'push' }, (tx) => store.forget(tx, device.id))
+        .then(
+          () => null,
+          (error: unknown) => ({ error }),
+        )
+
+      await standingInLine(admin, 1)
+      await change.query('select public.file_naming_lock($1)', [north.id])
+      await change.query('commit')
+
+      const failed = await taking
+
+      if (failed) {
+        throw failed.error
+      }
+    } finally {
+      await change.query('rollback').catch(() => undefined)
+      change.release()
+      await taking
+    }
+
+    expect(await messages()).toEqual([])
+  })
+
+  // The pass the other way round: it holds the write locks first, as every
+  // pass does now, and comes to the row after the device is being taken off.
+  it('goes after a mark that holds the write locks, without the two waiting for each other', async () => {
+    const { device, row } = await aWaitingMessage()
+    const change = await aChange()
+    let taking: Promise<{ error: unknown } | null> | null = null
+
+    try {
+      await change.query('select public.file_naming_lock($1)', [north.id])
+
+      taking = database
+        .forTenant({ tenantId: north.id, reason: 'push' }, (tx) => store.forget(tx, device.id))
+        .then(
+          () => null,
+          (error: unknown) => ({ error }),
+        )
+
+      await standingInLine(admin, 1)
+      await change.query(`update push_outbox set status = 'sent', sent_at = now() where id = $1`, [
+        row.id,
+      ])
+      await change.query('commit')
+
+      const failed = await taking
+
+      if (failed) {
+        throw failed.error
+      }
+    } finally {
+      await change.query('rollback').catch(() => undefined)
+      change.release()
+      await taking
+    }
+
+    expect(await messages()).toEqual([])
   })
 })

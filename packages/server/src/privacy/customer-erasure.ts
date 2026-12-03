@@ -21,6 +21,7 @@ import {
   customers,
   documents,
   erasureRequests,
+  erasures,
   jobs,
   maintenanceContracts,
 } from '../database/schema/index.js'
@@ -629,6 +630,49 @@ export async function customerRestricted(
     .limit(1)
 
   return found !== undefined
+}
+
+/**
+ * Whether a customer was erased (#845, #317), on request or under the deletion
+ * concept: nothing is written to him, whoever asks, unlike a customer only
+ * deleted (`customerDeleted`). Read after the write locks of the business, it
+ * includes an erasure that ran meanwhile (GHSA-rwx6-q8x4-7q47).
+ */
+export async function customerErased(tx: TenantTransaction, customerId: string): Promise<boolean> {
+  const [found] = await tx
+    .select({ id: erasures.id })
+    .from(erasures)
+    .where(and(eq(erasures.kind, 'customer'), eq(erasures.recordId, customerId)))
+    .limit(1)
+
+  return found !== undefined
+}
+
+/** What the office reads when a mail it sent by hand went to a customer erased meanwhile. */
+export const erasedCustomerRefusal = 'Der Kunde wurde gelöscht. An ihn geht keine E-Mail mehr.'
+
+/** What the office reads when a mail it sent by hand went to a customer restricted. */
+export const restrictedCustomerRefusal =
+  'Der Kunde ist auf einen Antrag auf Löschung eingeschränkt. Solange geht an ihn keine E-Mail.'
+
+/**
+ * Why a mail the office sent by hand was not written: its customer was erased
+ * or restricted by the time it was to be written. Null when neither holds, and
+ * the route names a reason of its own.
+ */
+export async function whyNoMailTo(
+  tx: TenantTransaction,
+  customerId: string,
+): Promise<string | null> {
+  if (await customerErased(tx, customerId)) {
+    return erasedCustomerRefusal
+  }
+
+  if (await customerRestricted(tx, customerId)) {
+    return restrictedCustomerRefusal
+  }
+
+  return null
 }
 
 /**

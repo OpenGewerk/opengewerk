@@ -77,6 +77,23 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.
+- Das Abholen fälliger Mails und der Vermerk, wie ihr Versand ausging, verklemmen sich nicht mehr mit dem Löschen eines
+  Kunden oder Objekts (#1172). Das Abholen nimmt jetzt zuerst die Schreibsperren des Betriebs, wie jede protokollierte Änderung, und erst
+  dann ihre Zeilen; ebenso der Vermerk, dass eine Mail hinaus ist oder gescheitert. Ist keine Mail fällig, nimmt das Abholen keine Sperre und wartet auf keine andere Änderung. Hat es auf die Sperren gewartet, rechnet es den Anspruch auf eine Mail vom Ende dieser Wartezeit an; vorher konnte er beim Schreiben schon abgelaufen sein, und ein zweiter Lauf holte dieselbe Mail gleich wieder ab. Warum: Holte der Mail-Lauf gerade eine Mail ab, die das Löschen leeren wollte, brach PostgreSQL eine
+  der beiden Seiten mit einer Verklemmung ab.
+- Push-Nachrichten verklemmen sich nicht mehr mit dem Entfernen eines Geräts (#1176). Abholen, Aufgeben und die
+  Vermerke des Push-Laufs nehmen zuerst die Schreibsperren des Betriebs, ebenso das Entfernen eines Geräts, das seine
+  wartenden Nachrichten mitnimmt, ob über den Lauf, das Abmelden oder das Weitergeben eines Browsers, und das Schreiben
+  einer Nachricht. Die geht nur noch an Geräte, die es dann noch gibt; bisher scheiterte sie am Schlüssel, wenn eines
+  dazwischen entfernt wurde. Entfernen und erneutes Anmelden eines Browsers sperren vor den Schreibsperren nur die Zeilen des Geräts, wie es das Löschen einer Person tut. Ist keine Nachricht fällig oder zu spät, nehmen Abholen und Aufgeben keine Sperre, und den Anspruch auf eine Nachricht rechnet das Abholen wie bei Mails vom Ende der Wartezeit an. Den nächsten Versuch nach einem Fehler rechnet der Lauf ab der Antwort des Push-Dienstes, nicht mehr ab seinem Beginn, und die Lebensdauer beim Dienst ab dem Moment, in dem die Nachricht hinausgeht; ist sie bis dahin abgelaufen, geht sie nicht mehr hinaus. Eine Probenachricht holt nur ab, was noch kein Lauf beansprucht hat, eine neue Nachricht öffnet die Anwendung dort, wo das Gerät beim Schreiben angemeldet ist, und das Abmelden eines Geräts, das es nicht gibt, wartet auf keine Sperre. Eine abgeholte Nachricht geht nur noch hinaus, solange sie noch wartet: Wurde ihr Gerät entfernt oder der Browser an jemand anderen weitergegeben, während der Lauf an einer anderen Nachricht arbeitete, lässt er sie aus. Der Fehlervermerk eines Versuchs, den ein späterer überholt hat, ändert nichts mehr, und ein Datum in `Retry-After` zählt auf die Millisekunde ab der Antwort des Dienstes. Warum:
+  Der Push-Lauf sperrte zuerst seine Nachrichten und wollte danach die Schreibsperren. Ein Entfernen, das die
+  Schreibsperren schon hielt, etwa beim Löschen einer Person, wollte danach über den Schlüssel dieselben Nachrichten,
+  und PostgreSQL brach eine der beiden Seiten ab. Abmelden, Weitergeben und Schreiben nehmen die Sperren jetzt ebenfalls
+  zuerst, sonst stießen sie umgekehrt mit dem Lauf zusammen.
+- Ein Fehler beim Versand gilt nur noch für den Versuch, zu dem er gehört. Ein Lauf darf eine Mail wieder abholen,
+  wenn die zehn Minuten vorbei sind, für die ein anderer sie beansprucht hat; meldete der erste seinen Fehler erst
+  danach, gab er die Mail auf oder verschob sie, obwohl der neue Versuch sie gerade verschicken wollte. Ein solcher Fehler zählt im Lauf nicht mehr mit und landet nicht im Log, auch nicht mit der Adresse eines Kunden, die ein Löschen inzwischen geleert hat. Ein überholter Versuch macht auch keinen neuen Link für eine Einladung: Er verschickt nichts, und der Link der Mail, die hinaus ist, bleibt gültig. Der Link entsteht dafür unter den Schreibsperren des Betriebs, die auch das Abholen nimmt, sodass kein späterer Versuch zwischen Prüfung und Schreiben kommt; davor sperrt er die Einladung, wie es Zurückziehen, erneutes Einladen und Einlösen tun. Nimmt der Mailserver eine Mail an und scheitert danach nur das Ende der Transaktion, vermerkt der Lauf sie als versendet, statt sie noch einmal zu schicken; scheitert der Vermerk selbst, versucht er ihn ein zweites Mal und macht keinen Fehler des Versands daraus. Scheitert die Datenbank, während der Lauf die Mail zum Versand hält und bevor er den Mailserver fragt, zählt das nicht als gescheiterter Versand, auch nicht beim letzten Versuch: Der Anspruch läuft ab, und ein späterer Lauf schickt die Mail. Ob eine Einladung noch offen ist, prüft der Link erst nach dem Warten auf die Sperren. Ebenso vermerkt ein Versuch nur sich selbst als versendet: Hat ein späterer die Mail übernommen, weil der Anspruch abgelaufen war, schickt dieser sie noch einmal, bei einer Einladung mit seinem eigenen, gültigen Link. Warum: Eine
+  Mail ging dann nicht hinaus, weil ein überholter Versuch gescheitert war.
 - Die Tests, die den Fristenlauf anstoßen, scheitern nachts nicht mehr (#1182). Sie lassen ihn jetzt am späten Vormittag
   ihres Tages laufen statt zur Uhrzeit des Laufs, und die Tests der Löschanfrage nehmen ihren Tag zu Beginn jedes Tests.
   Warum: Der Fristenlauf erinnert erst ab sechs Uhr morgens in Berlin. Zwischen Mitternacht und sechs Uhr legte er
@@ -89,6 +106,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Nennt ein Push-Dienst in `Retry-After` eine Wartezeit, die über jedes Datum hinausreicht, gibt der Push-Lauf die
+  Nachricht auf, statt abzubrechen (GHSA-v35c-q5rf-w293). Warum: Der nächste Versuch wurde zum ungültigen Datum, der
+  Vermerk scheiterte, und die übrigen Nachrichten des Betriebs gingen in diesem Lauf nicht hinaus. Ein Mitglied mit
+  eigenem Push-Endpunkt konnte so die Nachrichten der anderen aufhalten.
 - Die Aufgabe zu einer Löschanfrage hängt an keinem Kunden mehr und kommt nicht mehr auf die Geräte derer, die für den
   Kunden arbeiten (GHSA-pp52-55hm-2pv7). Ihre Frist hängt wie die einer Auskunftsanfrage an niemandem, und Aufgaben,
   die schon angelegt sind, verlieren ihren Kunden mit dem Update (Migration 0169); ein Gerät, das eine hielt, lässt sie
@@ -109,6 +130,29 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   braucht.
 - Einschränkung: Führt die Person, die gelöscht hat, den Betrieb nicht mehr, holt das Update ihre Löschung nicht nach,
   denn schwärzen darf nur, wer führt (#1171).
+- Eine Mail an einen Kunden entsteht nicht mehr, wenn er eingeschränkt oder nach dem Löschkonzept gelöscht wird, während sie
+  geschrieben wird, und eine, die niemand von Hand schickt, auch nicht, wenn er gelöscht wird. Eine schon abgeholte Mail
+  geht nicht mehr hinaus, wenn ein Löschen nach dem Löschkonzept sie vor ihrem Versand geleert hat, und der Vermerk
+  „Kunde gelöscht“ bleibt stehen (GHSA-rwx6-q8x4-7q47). Belege, Bestätigungen zu Terminen und Serviceaufträgen, die Anweisungen eines Serviceauftrags und
+  ein unterschriebener Bericht prüfen nach dem Schreiben noch einmal, ob der Kunde inzwischen gelöscht oder eingeschränkt ist;
+  ist er es, wird die Mail verworfen. Das Schreiben wartet auf ein Löschen, das gerade läuft. Ein Löschen nach dem
+  Löschkonzept, das danach beginnt, leert die Mail mit. Was eine Person von Hand schickt, geht an einen gelöschten Kunden
+  weiter, an einen nach dem Löschkonzept gelöschten aber nicht mehr. Wird so eine Mail abgewiesen, nennt die Antwort jetzt den Grund, gelöscht oder eingeschränkt, statt nur zu melden, dass sie sich nicht anlegen ließ. Der Mail-Lauf verschickt eine Mail nur, solange sie noch wartet, und hält ihre Zeile, bis sie hinaus ist;
+  ein Löschen nach dem Löschkonzept, das sie gerade leeren will, wartet so lange, und mit ihm jede andere Änderung des Betriebs. Braucht der
+  Mailserver dafür länger als die zwei Minuten, die eine Anweisung warten darf, bricht das Löschen ab und lässt sich
+  wiederholen. Den Vermerk eines Löschens überschreibt er danach nicht mehr. Weil das Halten der Zeile zwischen der
+  letzten Frage nach dem Übergang nach § 27 Abs. 38 UStG und dem Mailserver liegt, schaut diese Frage jetzt 27 statt
+  20 Minuten voraus: In den letzten 27 Minuten des Übergangs geht eine Rechnung, die als PDF ohne E-Rechnung gehen
+  sollte, nicht mehr hinaus. Warum: Eine Mail, die während des Löschens entstand oder schon abgeholt war, ging mit
+  Namen und Adresse hinaus, und der Vermerk überschrieb „Kunde gelöscht“.
+- Einschränkung: Laufen zwei Prozesse den Mail- oder den Push-Lauf zugleich, was eine Instanz von sich aus nicht tut,
+  kann ein Vermerk am Ende falsch stehen. Eine Mail, die der erste zugestellt hat, steht als gescheitert da, wenn der
+  zweite sie nach Ablauf des Anspruchs übernommen hat und endgültig scheitert.
+- Einschränkung: Bricht die Verbindung zur Datenbank genau ab, während eine Mail an einen Kunden hinausgeht, ist ihre
+  Zeile nicht mehr gehalten. Ein Löschen dieses Kunden im selben Moment kann dann vor dem Ende des Versands durchgehen.
+- Einschränkung: Das automatische Löschen aus dem Fristenlauf schreibt zuerst die Frist und sperrt erst dann den Kunden.
+  Schreibt in diesem Moment eine Mail an ihn, können sich beide verklemmen; PostgreSQL bricht eine Seite ab, ohne dass
+  etwas abfließt (#1174).
 
 ## [0.10.0] - 2026-11-30
 

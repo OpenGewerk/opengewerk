@@ -66,24 +66,127 @@ export async function shipRoles(through: Statements, ...tenantIds: string[]): Pr
 }
 
 /**
- * Waits until another session waits for a lock with an insert into the
- * outbox. A test that holds a deletion open knows by it that the mail was read
- * before the deletion ended, and is about to be written; a time would not tell.
+ * Waits until another session waits for a lock, one whose statement is like
+ * `query` when it is given, and one the session `blockedBy` holds when that is
+ * given. A test that holds a deletion open knows by it that the other side
+ * reached the point where it waits for the deletion to end; a time would not
+ * tell. Says false, without waiting longer, once `unless` holds: the other
+ * side ended before it came to wait.
  */
-export async function outboxInsertWaits(through: Pool): Promise<void> {
+export async function sessionWaitsForALock(
+  through: Pool,
+  query = '%',
+  options: { readonly blockedBy?: number; readonly unless?: () => boolean } = {},
+): Promise<boolean> {
   for (let tries = 0; tries < 200; tries += 1) {
+    if (options.unless?.()) {
+      return false
+    }
+
     const { rows } = await through.query<{ waiting: number }>(
       `select count(*)::int as waiting from pg_stat_activity
         where datname = current_database() and pid <> pg_backend_pid()
-          and wait_event_type = 'Lock' and query ilike 'insert into "mail_outbox"%'`,
+          and wait_event_type = 'Lock' and query ilike $1
+          and ($2::int is null or $2::int = any(pg_blocking_pids(pid)))`,
+      [query, options.blockedBy ?? null],
     )
 
     if ((rows[0]?.waiting ?? 0) > 0) {
-      return
+      return true
     }
 
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
 
-  throw new Error('No insert into the outbox waits for a lock')
+  throw new Error(`No session waits for a lock with a statement like ${query}`)
+}
+
+/**
+ * Waits until another session waits for a lock with an insert into the
+ * outbox: the mail was read before the deletion ended, and is about to be
+ * written.
+ */
+export async function outboxInsertWaits(
+  through: Pool,
+  options: Parameters<typeof sessionWaitsForALock>[2] = {},
+): Promise<boolean> {
+  return sessionWaitsForALock(through, 'insert into "mail_outbox"%', options)
+}
+
+/**
+ * Runs `deletion` in a transaction held open, as a deletion holds the write
+ * locks of the business from its first logged change, runs `writing` beside
+ * it and ends the deletion once the mail it writes waits for a lock with its
+ * insert (GHSA-rwx6-q8x4-7q47): it read before the deletion ended, and what
+ * it reads after the insert is the deletion's result. Any other wait, for the
+ * shipped instructions made first for one, does not count. `after`, when given, runs once `writing` waits and
+ * before the end: a deletion that locked the customer first and writes only
+ * then. Returns what `writing` came to.
+ */
+export async function whileDeleting<T>(
+  through: Pool,
+  tenantId: string,
+  deletion: { readonly text: string; readonly values: readonly unknown[] },
+  writing: () => Promise<T>,
+  after?: { readonly text: string; readonly values: readonly unknown[] },
+): Promise<T> {
+  const deleting = await through.connect()
+  let written: Promise<{ value: T } | { error: unknown }> | null = null
+  let ended = false
+
+  try {
+    const [session] = (await deleting.query<{ pid: number }>('select pg_backend_pid() as pid')).rows
+    await deleting.query('begin')
+    await deleting.query(
+      `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+              set_config('app.reason', 'Gelöscht', true)`,
+      [tenantId],
+    )
+    await deleting.query(deletion.text, [...deletion.values])
+
+    written = writing().then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    )
+    void written.then(() => {
+      ended = true
+    })
+
+    // The insert waits for this deletion, not for anything else.
+    const waits = await outboxInsertWaits(through, {
+      ...(session ? { blockedBy: session.pid } : {}),
+      unless: () => ended,
+    })
+
+    if (!waits) {
+      // The writing ended before it came to wait: its own error tells why,
+      // and without one it never reached the point the test is about.
+      const outcome = await written
+
+      throw 'error' in outcome
+        ? outcome.error
+        : new Error('The writing ended without waiting for the deletion.')
+    }
+
+    if (after) {
+      await deleting.query(after.text, [...after.values])
+    }
+
+    await deleting.query('commit')
+
+    const outcome = await written
+
+    if ('error' in outcome) {
+      throw outcome.error
+    }
+
+    return outcome.value
+  } finally {
+    // Ends the transaction also when a step above failed (after the commit it
+    // only warns), gives the connection back whatever the rollback says, and
+    // lets the writing end before the test does.
+    await deleting.query('rollback').catch(() => undefined)
+    deleting.release()
+    await written
+  }
 }

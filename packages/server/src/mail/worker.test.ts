@@ -10,7 +10,7 @@ import {
 } from '@opengewerk/platform-server'
 import { eq } from 'drizzle-orm'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { aMailServer, fakeSmtpServer, testKey } from '@opengewerk/platform-server/testing'
 
 import { mailOutbox, tasks } from '../database/schema/index.js'
@@ -20,8 +20,9 @@ import {
   connect,
   outboxInsertWaits,
   resetToMigrated,
+  sessionWaitsForALock,
 } from '../database/test-database.js'
-import { maximumAttempts } from './outbox.js'
+import { maximumAttempts, outbox } from './outbox.js'
 import { saveMailServer } from './server-settings.js'
 import { type MailJob, runMailCycle } from './worker.js'
 
@@ -558,4 +559,261 @@ describe('a business', () => {
       await aMailServer(admin, north, { from: 'rechnung@nord.example.de' })
     }
   })
+})
+
+/**
+ * A message waiting in the outbox of the north, about something deleted
+ * later. A confirmation of an appointment carries a file, which the pass makes
+ * after its claim.
+ */
+async function aWaitingMail(
+  kind: 'task_due' | 'appointment_confirmation' = 'task_due',
+): Promise<string> {
+  const [row] = await database.forTenant({ tenantId: north, reason: 'notification' }, (tx) =>
+    tx
+      .insert(mailOutbox)
+      .values({
+        tenantId: north,
+        kind,
+        cause: `${kind}:${newId()}`,
+        senderName: 'Elektro Nord GmbH',
+        recipientAddress: 'britta@example.de',
+        recipientName: 'Britta Büro',
+        subject: 'Heute fällig: Zähler bei Familie Berg tauschen',
+        body: 'Kunde: Familie Berg',
+      })
+      .returning({ id: mailOutbox.id }),
+  )
+
+  return row!.id
+}
+
+/** What a deletion of the customer leaves of a message. */
+const emptying = `update mail_outbox set recipient_address = '', recipient_name = null, subject = '', body = '',
+    status = 'failed', last_error = 'Kunde gelöscht' where id = $1`
+
+describe('a message and the deletion of what it names', () => {
+  it('is claimed after a deletion that empties it, without the two waiting for each other (opengewerk#1172)', async () => {
+    const id = await aWaitingMail()
+    const deleting = await admin.connect()
+
+    try {
+      // A deletion holds the write locks of the business from its first
+      // logged change, and empties the outbox after.
+      await deleting.query('begin')
+      await deleting.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'britta', true),
+                set_config('app.reason', 'Gelöscht', true)`,
+        [north],
+      )
+      await deleting.query('select public.file_naming_lock($1)', [north])
+
+      // A claim that fails says so here, not after the test.
+      const claiming = database
+        .forTenant({ tenantId: north, reason: 'mail' }, (tx) => outbox.claimDue(tx, morning))
+        .catch((error: unknown) => ({ failed: error }))
+
+      await sessionWaitsForALock(admin)
+      await deleting.query(emptying, [id])
+      await deleting.query('commit')
+
+      expect(await claiming).toEqual([])
+    } finally {
+      await deleting.query('rollback').catch(() => undefined)
+      deleting.release()
+    }
+  })
+
+  // A deletion holds the write locks of the business from its first logged
+  // change and empties the outbox after; a mark comes between the two.
+  for (const [name, mark] of [
+    [
+      'is marked sent',
+      (tx: Parameters<typeof outbox.markSent>[0], id: string) =>
+        // The attempt the row has, as below.
+        outbox.markSent(tx, { id: id as never, attempts: 0 }, morning),
+    ],
+    [
+      'is marked failed',
+      (tx: Parameters<typeof outbox.markSent>[0], id: string) =>
+        // The attempt the row has: what keeps the deletion's mark is its
+        // status, not an attempt claimed after this one.
+        outbox.markFailed(
+          tx,
+          { id: id as never, attempts: 0 },
+          new MailDeliveryError('Der Server antwortet nicht.', 'ECONNECTION', null),
+          morning,
+        ),
+    ],
+    [
+      'is given up with its server',
+      (tx: Parameters<typeof outbox.markSent>[0]) =>
+        outbox.giveUpPending(tx, 'Der Mailserver wurde entfernt.', morning),
+    ],
+  ] as const) {
+    it(`${name} beside a deletion, without the two waiting for each other (opengewerk#1172)`, async () => {
+      const id = await aWaitingMail()
+      const deleting = await admin.connect()
+      let marking: Promise<{ error: unknown } | null> | null = null
+
+      try {
+        await deleting.query('begin')
+        await deleting.query(
+          `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'britta', true),
+                  set_config('app.reason', 'Gelöscht', true)`,
+          [north],
+        )
+        await deleting.query('select public.file_naming_lock($1)', [north])
+
+        marking = database
+          .forTenant({ tenantId: north, reason: 'mail' }, async (tx) => {
+            await mark(tx, id)
+          })
+          .then(
+            () => null,
+            (error: unknown) => ({ error }),
+          )
+
+        await sessionWaitsForALock(admin)
+        await deleting.query(emptying, [id])
+        await deleting.query('commit')
+
+        const failed = await marking
+
+        if (failed) {
+          throw failed.error
+        }
+      } finally {
+        // Ends the transaction and gives the connection back whatever went
+        // wrong above, and lets the mark end before the test does.
+        await deleting.query('rollback').catch(() => undefined)
+        deleting.release()
+        await marking
+      }
+
+      expect(
+        (await admin.query('select status, last_error from mail_outbox where id = $1', [id])).rows,
+      ).toEqual([{ status: 'failed', last_error: 'Kunde gelöscht' }])
+    })
+  }
+
+  it('sends nothing a deletion emptied after the claim (GHSA-rwx6-q8x4-7q47)', async () => {
+    const id = await aWaitingMail('appointment_confirmation')
+    const post = recording()
+
+    // The deletion comes in while the pass makes the mail, after its claim.
+    const report = await runMailCycle({
+      ...job(post.transport, morning),
+      attachments: async () => {
+        await admin.query(emptying, [id])
+
+        return []
+      },
+    })
+
+    expect(post.sent).toEqual([])
+    expect(report.sent).toBe(0)
+    expect(
+      (await admin.query('select status, last_error from mail_outbox where id = $1', [id])).rows,
+    ).toEqual([{ status: 'failed', last_error: 'Kunde gelöscht' }])
+  })
+
+  it('is out before a deletion that comes while it is sent, and stays given up (GHSA-rwx6-q8x4-7q47)', async () => {
+    const id = await aWaitingMail()
+    let deletion: Promise<unknown> = Promise.resolve()
+    const sent: OutgoingMail[] = []
+    const transport: MailTransport = {
+      send: async (mail) => {
+        // The deletion begins while the mail goes out, and waits for it.
+        deletion = admin.query(emptying, [id])
+        await sessionWaitsForALock(admin, 'update mail_outbox%')
+        sent.push(mail)
+      },
+      verify: () => Promise.resolve(),
+      close: () => undefined,
+    }
+
+    await runMailCycle(job(transport, morning))
+    await deletion
+
+    expect(sent).toHaveLength(1)
+    expect(
+      (await admin.query('select status, last_error from mail_outbox where id = $1', [id])).rows,
+    ).toEqual([{ status: 'failed', last_error: 'Kunde gelöscht' }])
+  })
+})
+
+describe('a message out while its mail server is removed', () => {
+  it('is marked sent, not given up with the server (GHSA-rwx6-q8x4-7q47)', async () => {
+    const id = await aWaitingMail()
+    let removal: Promise<unknown> = Promise.resolve()
+    const transport: MailTransport = {
+      send: async () => {
+        // The office removes the server while the mail goes out.
+        removal = database.forTenant({ tenantId: north, reason: 'mail' }, (tx) =>
+          outbox.giveUpPending(tx, 'Der Mailserver wurde entfernt.', morning),
+        )
+        await sessionWaitsForALock(admin, 'update "mail_outbox"%')
+      },
+      verify: () => Promise.resolve(),
+      close: () => undefined,
+    }
+
+    await runMailCycle(job(transport, morning))
+    await removal
+
+    expect(
+      (await admin.query('select status, last_error from mail_outbox where id = $1', [id])).rows,
+    ).toEqual([{ status: 'sent', last_error: null }])
+  })
+})
+
+describe('a message the server refuses while a deletion waits for it', () => {
+  // Once to be tried again, once for good: either way the deletion's mark
+  // stays, and the pass neither counts the message nor names its address.
+  it.each([
+    ['for now', new MailDeliveryError('Der Server antwortet nicht.', 'ECONNECTION', null)],
+    ['for good', new MailDeliveryError('Postfach unbekannt', 'EENVELOPE', 550)],
+  ])(
+    '%s stays given up by the deletion, not waiting again (GHSA-rwx6-q8x4-7q47)',
+    async (_, refusal) => {
+      const id = await aWaitingMail()
+      let deletion: Promise<unknown> = Promise.resolve()
+      let waited: Promise<unknown> = Promise.resolve()
+      const transport: MailTransport = {
+        send: async () => {
+          deletion = admin.query(emptying, [id])
+          // Kept outside the send: a deletion that does not wait would fail
+          // the send here, and the pass take that for the refusal below.
+          waited = sessionWaitsForALock(admin, 'update mail_outbox%')
+          await waited.catch(() => undefined)
+
+          throw refusal
+        },
+        verify: () => Promise.resolve(),
+        close: () => undefined,
+      }
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+      try {
+        expect(await runMailCycle(job(transport, morning))).toMatchObject({
+          sent: 0,
+          retried: 0,
+          failed: 0,
+        })
+        await deletion
+        // The deletion waited for the message while it was being sent.
+        await waited
+
+        expect(warned.mock.calls.flat().join(' ')).not.toContain('nicht mehr versucht')
+        expect(warned.mock.calls.flat().join(' ')).not.toContain('britta@example.de')
+      } finally {
+        warned.mockRestore()
+      }
+
+      expect(
+        (await admin.query('select status, last_error from mail_outbox where id = $1', [id])).rows,
+      ).toEqual([{ status: 'failed', last_error: 'Kunde gelöscht' }])
+    },
+  )
 })

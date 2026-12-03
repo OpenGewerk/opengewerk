@@ -4,6 +4,7 @@ import { and, asc, eq, gt, inArray, isNotNull, lte, sql } from 'drizzle-orm'
 import type { Database, TenantTransaction } from '../database/database.js'
 import { authSessions } from '../database/schema/authentication.js'
 import { type PushTables, pushTestKind } from '../database/schema/push.js'
+import { holdTenantWrites } from '../database/write-order.js'
 
 /**
  * How long a message waits after each failed attempt, in minutes. Shorter than
@@ -126,14 +127,20 @@ export interface PushStore<Entry extends string = string, Occasion extends strin
   /** Takes a device off, and its messages with it. */
   forget(tx: TenantTransaction, subscriptionId: PushDevice['id']): Promise<void>
   /**
+   * Whether a claimed message still waits as this attempt claimed it: a
+   * device taken off or handed on to somebody else took it with it.
+   */
+  stillWaiting(tx: TenantTransaction, message: Pick<PushRow, 'id' | 'attempts'>): Promise<boolean>
+  /**
    * Takes the messages that are due and not expired and marks them as being
    * sent, `skip locked` as for mail, so that two passes side by side send
    * nothing twice. `only` narrows it to messages just written, for a test
-   * message a route sends at once.
+   * message a route sends at once. `now` may be a clock, asked again once
+   * the write locks are held, as for mail.
    */
   claimDue(
     tx: TenantTransaction,
-    now: Date,
+    now: Date | (() => Date),
     only?: readonly string[],
     limit?: number,
   ): Promise<readonly ClaimedPush[]>
@@ -154,7 +161,7 @@ export interface PushStore<Entry extends string = string, Occasion extends strin
     row: Pick<PushRow, 'id' | 'attempts' | 'expiresAt'>,
     failure: PushFailure,
     now: Date,
-  ): Promise<'retry' | 'failed'>
+  ): Promise<'retry' | 'failed' | 'overtaken'>
 }
 
 /**
@@ -167,6 +174,22 @@ export function pushStore<const Entry extends string, const Occasion extends str
   const { pushSubscriptions, pushOptOuts, pushOutbox } = tables as unknown as Tables
 
   async function forget(tx: TenantTransaction, subscriptionId: PushDevice['id']) {
+    // The device first, as the deletion of a person holds it before its first
+    // logged change (`holdPerson`). Then the write locks of the tenant: the
+    // messages of the device go with it, through the key, before the deletion
+    // is logged, and a pass over them holds the locks first (opengewerk#1176).
+    const [held] = await tx
+      .select({ id: pushSubscriptions.id })
+      .from(pushSubscriptions)
+      .where(eq(pushSubscriptions.id, subscriptionId))
+      .for('no key update')
+
+    // Taken off already, by another pass perhaps: nothing to wait for.
+    if (held === undefined) {
+      return
+    }
+
+    await holdTenantWrites(tx)
     await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.id, subscriptionId))
   }
 
@@ -196,26 +219,50 @@ export function pushStore<const Entry extends string, const Occasion extends str
       }
 
       const urls = draft.urls as Readonly<Record<string, string>>
-      const written = await database.forTenant(actor, (tx) =>
-        tx
+      const written = await database.forTenant(actor, async (tx) => {
+        // The write locks of the tenant first: the key of each message waits
+        // for a device being taken off, and taking one off holds the locks
+        // before it (opengewerk#1176). A device taken off since it was read
+        // gets nothing.
+        await holdTenantWrites(tx)
+
+        // With the entry each has now: signed up again meanwhile, a device
+        // may open the application elsewhere.
+        const still = await tx
+          .select({ id: pushSubscriptions.id, entry: pushSubscriptions.entry })
+          .from(pushSubscriptions)
+          .where(
+            inArray(
+              pushSubscriptions.id,
+              live.map((device) => device.id),
+            ),
+          )
+        const entries = new Map(still.map((device) => [device.id, device.entry]))
+        const reached = live.filter((device) => entries.has(device.id))
+
+        if (reached.length === 0) {
+          return []
+        }
+
+        return tx
           .insert(pushOutbox)
           .values(
-            live.map((device) => ({
+            reached.map((device) => ({
               tenantId,
               kind: draft.kind,
               cause: draft.cause,
               subscriptionId: device.id,
               title: draft.text.title,
               body: draft.text.body,
-              url: urls[device.entry] ?? '/',
+              url: urls[entries.get(device.id) ?? device.entry] ?? '/',
               expiresAt: draft.expiresAt,
             })),
           )
           .onConflictDoNothing({
             target: [pushOutbox.tenantId, pushOutbox.cause, pushOutbox.subscriptionId],
           })
-          .returning({ id: pushOutbox.id }),
-      )
+          .returning({ id: pushOutbox.id })
+      })
 
       return written.map((row) => row.id)
     },
@@ -251,21 +298,56 @@ export function pushStore<const Entry extends string, const Occasion extends str
 
     forget,
 
-    async claimDue(tx, now, only, limit = 50) {
-      const due = await tx
+    async stillWaiting(tx, message) {
+      const [still] = await tx
         .select({ id: pushOutbox.id })
         .from(pushOutbox)
         .where(
           and(
+            eq(pushOutbox.id, message.id),
             eq(pushOutbox.status, 'pending'),
-            gt(pushOutbox.expiresAt, now),
-            // Messages just written are due whatever the clock of the database
-            // put into `next_attempt_at`, which runs apart from this one.
-            only
-              ? inArray(pushOutbox.id, only as PushRow['id'][])
-              : lte(pushOutbox.nextAttemptAt, now),
+            eq(pushOutbox.attempts, message.attempts),
           ),
         )
+
+      return still !== undefined
+    },
+
+    async claimDue(tx, now, only, limit = 50) {
+      const clock = typeof now === 'function' ? now : () => now
+      const isDue = (at: Date) =>
+        and(
+          eq(pushOutbox.status, 'pending'),
+          gt(pushOutbox.expiresAt, at),
+          // Messages just written are due whatever the clock of the database
+          // put into `next_attempt_at`, which runs apart from this one, as
+          // long as no pass claimed them meanwhile: the claim of one that
+          // did is not taken from it.
+          only
+            ? and(inArray(pushOutbox.id, only as PushRow['id'][]), eq(pushOutbox.attempts, 0))
+            : lte(pushOutbox.nextAttemptAt, at),
+        )
+      // Nothing due waits for nothing; else the write locks of the tenant
+      // come before the rows, as with every logged change (opengewerk#1176).
+      const [anyDue] = await tx
+        .select({ id: pushOutbox.id })
+        .from(pushOutbox)
+        .where(isDue(clock()))
+        .limit(1)
+
+      if (anyDue === undefined) {
+        return []
+      }
+
+      await holdTenantWrites(tx)
+
+      // The time after the wait, for what is due and for the claim: one
+      // counted from before it could have run out as it is written.
+      const at = clock()
+      const due = await tx
+        .select({ id: pushOutbox.id })
+        .from(pushOutbox)
+        .where(isDue(at))
         .orderBy(asc(pushOutbox.nextAttemptAt), asc(pushOutbox.createdAt))
         .limit(limit)
         .for('update', { skipLocked: true })
@@ -278,8 +360,8 @@ export function pushStore<const Entry extends string, const Occasion extends str
         .update(pushOutbox)
         .set({
           attempts: sql`${pushOutbox.attempts} + 1`,
-          nextAttemptAt: minutesAfter(now, pushClaimMinutes),
-          updatedAt: now,
+          nextAttemptAt: minutesAfter(at, pushClaimMinutes),
+          updatedAt: at,
         })
         .where(
           inArray(
@@ -308,6 +390,19 @@ export function pushStore<const Entry extends string, const Occasion extends str
     },
 
     async giveUpLate(tx, now) {
+      const isLate = and(eq(pushOutbox.status, 'pending'), lte(pushOutbox.expiresAt, now))
+      // Nothing late waits for nothing, as with a claim.
+      const [anyLate] = await tx
+        .select({ id: pushOutbox.id })
+        .from(pushOutbox)
+        .where(isLate)
+        .limit(1)
+
+      if (anyLate === undefined) {
+        return 0
+      }
+
+      await holdTenantWrites(tx)
       const given = await tx
         .update(pushOutbox)
         .set({
@@ -315,13 +410,14 @@ export function pushStore<const Entry extends string, const Occasion extends str
           lastError: 'Nicht rechtzeitig zugestellt, die Nachricht wäre zu spät gekommen.',
           updatedAt: now,
         })
-        .where(and(eq(pushOutbox.status, 'pending'), lte(pushOutbox.expiresAt, now)))
+        .where(isLate)
         .returning({ id: pushOutbox.id })
 
       return given.length
     },
 
     async markSent(tx, id, now) {
+      await holdTenantWrites(tx)
       await tx
         .update(pushOutbox)
         .set({ status: 'sent', sentAt: now, lastError: null, updatedAt: now })
@@ -334,10 +430,16 @@ export function pushStore<const Entry extends string, const Occasion extends str
         ? Math.max(failure.afterSeconds / 60, pushRetryMinutes[index] ?? 60)
         : (pushRetryMinutes[index] ?? 60)
       const next = minutesAfter(now, waited)
+      // Not before it runs out, and not at all where the wait a push service
+      // names reaches past any date (GHSA-v35c-q5rf-w293): such a date is
+      // invalid and compares as neither before nor after.
       const givenUp =
-        failure.permanent || row.attempts >= pushMaximumAttempts || next >= row.expiresAt
+        failure.permanent || row.attempts >= pushMaximumAttempts || !(next < row.expiresAt)
 
-      await tx
+      await holdTenantWrites(tx)
+      // Only for the attempt that failed: one claimed after it, once its
+      // claim ran out, may have sent the message meanwhile.
+      const marked = await tx
         .update(pushOutbox)
         .set({
           status: givenUp ? 'failed' : 'pending',
@@ -345,7 +447,18 @@ export function pushStore<const Entry extends string, const Occasion extends str
           nextAttemptAt: givenUp ? now : next,
           updatedAt: now,
         })
-        .where(eq(pushOutbox.id, row.id))
+        .where(
+          and(
+            eq(pushOutbox.id, row.id),
+            eq(pushOutbox.status, 'pending'),
+            eq(pushOutbox.attempts, row.attempts),
+          ),
+        )
+        .returning({ id: pushOutbox.id })
+
+      if (marked.length === 0) {
+        return 'overtaken'
+      }
 
       return givenUp ? 'failed' : 'retry'
     },

@@ -21,7 +21,13 @@ import request from 'supertest'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { aMailServer, testKey } from '@opengewerk/platform-server/testing'
 
-import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  whileDeleting,
+} from '../database/test-database.js'
+import { ensureShippedInstructions } from '../documents/instructions.js'
 import type { IsoDate } from '@opengewerk/domain'
 import {
   documentAttachments,
@@ -33,6 +39,8 @@ import {
 } from '../mail/attachments.js'
 import type { OutboxRow } from '../mail/outbox.js'
 import { runMailCycle } from '../mail/worker.js'
+import { documentToCustomer } from '../notifications/notify.js'
+import { erasedCustomerRefusal, restrictedCustomerRefusal } from '../privacy/customer-erasure.js'
 import { ApiModule } from './api.module.js'
 import { DocumentFiles } from './document-files.js'
 import type { DocumentMail } from './document-mail.controller.js'
@@ -364,6 +372,99 @@ describe('an issued invoice', () => {
     expect(message?.lastError).toContain(restrictedCustomerMail)
   })
 
+  it.each([
+    ['deleted meanwhile', true],
+    ['not signed', false],
+  ])('makes no shipped instructions for a draft %s', async (_, deleted) => {
+    const created = await http()
+      .post('/documents')
+      .set('x-test-identity', office())
+      .send({
+        customerId: await customer(business),
+        kind: 'final_invoice',
+        documentDate: '2026-09-18',
+      })
+      .expect(201)
+    const id = (created.body as { id: string }).id
+    // A draft, deleted after the wish to send it or never signed: nothing
+    // goes out, and nothing is made for it either.
+    if (deleted) {
+      await admin.query('update documents set deleted_at = now() where id = $1', [id])
+    }
+    await admin.query('delete from instructions where tenant_id = $1', [north.id])
+
+    try {
+      expect(
+        await documentToCustomer(database, north.id, {
+          kind: 'document',
+          documentId: id as never,
+          request: 'deleted-meanwhile',
+          to: { address: 'kunde@example.de', name: null },
+          attachment: 'pdf',
+          requestedBy: null,
+        }),
+      ).toEqual([])
+      expect(
+        (
+          await admin.query<{ n: number }>(
+            'select count(*)::int as n from instructions where tenant_id = $1',
+            [north.id],
+          )
+        ).rows,
+      ).toEqual([{ n: 0 }])
+    } finally {
+      // The other tests find them as a business does that looked once.
+      await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+        ensureShippedInstructions(tx, north.id),
+      )
+    }
+  })
+
+  it('goes without the shipped instructions being made, read from what it froze', async () => {
+    const id = await issuedInvoice(await customer(business))
+    // A business whose instructions are not there: the mail of an issued
+    // document does not need them, and does not wait on making them.
+    await admin.query('delete from instructions where tenant_id = $1', [north.id])
+
+    try {
+      await sending(id).expect(202)
+
+      expect(
+        (
+          await admin.query<{ n: number }>(
+            'select count(*)::int as n from instructions where tenant_id = $1',
+            [north.id],
+          )
+        ).rows,
+      ).toEqual([{ n: 0 }])
+    } finally {
+      // The other tests find them as a business does that looked once.
+      await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+        ensureShippedInstructions(tx, north.id),
+      )
+    }
+  })
+
+  it('is refused with the reason while its customer is restricted', async () => {
+    const customerId = await customer(person)
+    const id = await issuedInvoice(customerId)
+    const recorded = await http()
+      .post('/privacy/requests')
+      .set('x-test-identity', office())
+      .send({ customerId, receivedOn: new Date().toISOString().slice(0, 10), channel: 'email' })
+      .expect(201)
+
+    await admin.query(
+      `update erasure_requests set status = 'restricted', restricted_at = now() where id = $1`,
+      [(recorded.body as { request: { id: string } }).request.id],
+    )
+
+    const refused = await sending(id).expect(409)
+
+    expect((refused.body as { message: string }).message).toBe(restrictedCustomerRefusal)
+    expect(await messagesOf(id)).toEqual([])
+  })
+
   /**
    * Deleted after the message was written (#1055): deleting a customer asks
    * nothing about its documents, so an invoice may still wait for it. It is
@@ -503,31 +604,42 @@ describe('an invoice to a business after the transition has ended', () => {
     ).resolves.toBeUndefined()
   })
 
-  it('stays unsent when it would reach the mail server only after the transition ended (#1018)', async () => {
-    // A quarter of an hour before midnight on the last day, within the twenty
-    // minutes the outbox looks ahead: asked for, it may go as a PDF, but the
-    // outbox gives it up, since it could arrive after midnight.
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T23:45:00+01:00') })
+  it.each([
+    // A quarter of an hour before midnight on the last day.
+    ['23:45'],
+    // Twenty-six minutes before: past the twenty the outbox looked ahead
+    // before the hold of the message lay on its way (GHSA-rwx6-q8x4-7q47).
+    ['23:34'],
+  ])(
+    'stays unsent at %s when it would reach the mail server only after the transition ended (#1018)',
+    async (at) => {
+      // Within the twenty-seven minutes the outbox looks ahead: asked for, it
+      // may go as a PDF, but the outbox gives it up, since it could arrive after
+      // midnight.
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(`2026-12-31T${at}:00+01:00`) })
 
-    const asked = await issuedInvoice(await customer(lacking), north, december)
+      const asked = await issuedInvoice(await customer(lacking), north, december)
 
-    expect(((await sending(asked).expect(202)).body as DocumentMail).attachment).toBe('pdf')
+      expect(((await sending(asked).expect(202)).body as DocumentMail).attachment).toBe('pdf')
 
-    const post = recording()
+      const post = recording()
 
-    expect(await cycle(post.transport)).toMatchObject({ sent: 0 })
-    expect(post.sent).toEqual([])
+      expect(await cycle(post.transport)).toMatchObject({ sent: 0 })
+      expect(post.sent).toEqual([])
 
-    // Given up for good, not tried again for two days, and told that the
-    // transition ends at midnight, not that it ended.
-    const [message] = await messagesOf(asked)
+      // Given up for good, not tried again for two days, and told that the
+      // transition ends at midnight, not that it ended.
+      const [message] = await messagesOf(asked)
 
-    expect(message?.status).toBe('failed')
-    expect(message?.lastError).toContain(closingTransitionMail)
-    // The office reads the way out that there is: what an issued invoice froze
-    // does not change, so it is cancelled and written anew.
-    expect(closingTransitionMail).toContain('stornieren und mit den fehlenden Angaben neu stellen')
-  })
+      expect(message?.status).toBe('failed')
+      expect(message?.lastError).toContain(closingTransitionMail)
+      // The office reads the way out that there is: what an issued invoice froze
+      // does not change, so it is cancelled and written anew.
+      expect(closingTransitionMail).toContain(
+        'stornieren und mit den fehlenden Angaben neu stellen',
+      )
+    },
+  )
 
   it('stays unsent when making its file takes it past the end of the transition (#1018)', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T23:30:00+01:00') })
@@ -629,5 +741,31 @@ describe('what cannot be sent', () => {
     } finally {
       await aMailServer(admin, south.id, { from: 'buero@sued.example.de' })
     }
+  })
+})
+
+describe('an invoice while its customer is erased (GHSA-rwx6-q8x4-7q47)', () => {
+  it('is refused when the erasure ran while it was written', async () => {
+    const customerId = await customer(person)
+    const id = await issuedInvoice(customerId)
+    // The shipped instructions are there before the deletion begins, as
+    // in any business somebody looked at them in: the test is about the mail.
+    await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+      ensureShippedInstructions(tx, north.id),
+    )
+    const erasure = {
+      text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+       values ($1, 'customer', $2, 'Privatkunde', false, 0, 'lena')`,
+      values: [north.id, customerId],
+    }
+
+    const refused = await whileDeleting(admin, north.id, erasure, () => sending(id).expect(409))
+
+    // The office is told why, not only that it failed.
+    expect((refused.body as { message: string }).message).toBe(erasedCustomerRefusal)
+
+    expect(
+      (await admin.query('select id from mail_outbox where document_id = $1', [id])).rows,
+    ).toEqual([])
   })
 })

@@ -30,10 +30,12 @@ import {
   sites,
   textSnippets,
 } from '../database/schema/index.js'
+import { ensureShippedInstructions } from '../documents/instructions.js'
 import { issuerOf } from '../documents/content.js'
 import { callInstructions, callOf } from '../service-calls/instructions.js'
 import { causeOf, type Notification, signatureFor } from './notify.js'
-import { customerDeleted, customerRestricted } from '../privacy/customer-erasure.js'
+import { customerDeleted, customerErased, customerRestricted } from '../privacy/customer-erasure.js'
+import { Overtaken, unlessOvertaken } from './overtaken.js'
 
 /**
  * The confirmations to a customer (#315, decided on 27.09.2026): about an
@@ -144,70 +146,83 @@ export async function appointmentConfirmationMail(
   tenantId: TenantId,
   notification: AppointmentConfirmation,
 ): Promise<readonly string[]> {
-  return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
-    const [row] = await tx
-      .select({
-        id: appointments.id,
-        startsAt: appointments.startsAt,
-        endsAt: appointments.endsAt,
-        jobId: jobs.id,
-        number: jobs.number,
-        designation: jobs.designation,
-        customerId: customers.id,
-        customerName: customers.name,
-        customerEmail: customers.email,
-      })
-      .from(appointments)
-      .innerJoin(jobs, eq(jobs.id, appointments.jobId))
-      .innerJoin(customers, eq(customers.id, jobs.customerId))
-      .where(eq(appointments.id, notification.appointmentId as AppointmentId))
+  return unlessOvertaken(() =>
+    database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+      const [row] = await tx
+        .select({
+          id: appointments.id,
+          startsAt: appointments.startsAt,
+          endsAt: appointments.endsAt,
+          jobId: jobs.id,
+          number: jobs.number,
+          designation: jobs.designation,
+          customerId: customers.id,
+          customerName: customers.name,
+          customerEmail: customers.email,
+        })
+        .from(appointments)
+        .innerJoin(jobs, eq(jobs.id, appointments.jobId))
+        .innerJoin(customers, eq(customers.id, jobs.customerId))
+        .where(eq(appointments.id, notification.appointmentId as AppointmentId))
 
-    // A customer restricted on a request for deletion gets no mail (#845),
-    // and a deleted one none written by itself (#1065).
-    if (
-      !row?.customerEmail ||
-      (await customerRestricted(tx, row.customerId)) ||
-      (await customerDeleted(tx, row.customerId))
-    ) {
-      return []
-    }
+      // A customer restricted on a request for deletion gets no mail (#845),
+      // and a deleted one none written by itself (#1065).
+      if (
+        !row?.customerEmail ||
+        (await customerRestricted(tx, row.customerId)) ||
+        (await customerDeleted(tx, row.customerId)) ||
+        (await customerErased(tx, row.customerId))
+      ) {
+        return []
+      }
 
-    const issuer = await issuerOf(tx, tenantId)
-    const text = await mailTextOf(tx, `appointment_${notification.change}`)
-    const facts: MailFacts = {
-      kunde: row.customerName,
-      termin: appointmentWhen(row.startsAt, row.endsAt),
-      auftrag: jobLabel(row),
-      frist: null,
-      datum: null,
-      benutzer: null,
-      briefkopf: letterheadSignature(issuer),
-    }
-    // Sent because something changed, and by nobody in the business.
-    const signature = await signatureFor(tx, tenantId, issuer, null)
+      const issuer = await issuerOf(tx, tenantId)
+      const text = await mailTextOf(tx, `appointment_${notification.change}`)
+      const facts: MailFacts = {
+        kunde: row.customerName,
+        termin: appointmentWhen(row.startsAt, row.endsAt),
+        auftrag: jobLabel(row),
+        frist: null,
+        datum: null,
+        benutzer: null,
+        briefkopf: letterheadSignature(issuer),
+      }
+      // Sent because something changed, and by nobody in the business.
+      const signature = await signatureFor(tx, tenantId, issuer, null)
 
-    const written = await tx
-      .insert(mailOutbox)
-      .values({
-        tenantId,
-        kind: 'appointment_confirmation',
-        cause: causeOf(notification),
-        appointmentId: row.id,
-        jobId: row.jobId,
-        customerId: row.customerId,
-        requestedBy: null,
-        senderName: issuer.name,
-        replyTo: issuer.email,
-        recipientAddress: row.customerEmail,
-        recipientName: row.customerName,
-        subject: filledMailSubject(text.subject, facts),
-        body: `${filledMailText(text.text, facts)}\n\n-- \n${signature}`,
-      })
-      .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
-      .returning({ id: mailOutbox.id })
+      const written = await tx
+        .insert(mailOutbox)
+        .values({
+          tenantId,
+          kind: 'appointment_confirmation',
+          cause: causeOf(notification),
+          appointmentId: row.id,
+          jobId: row.jobId,
+          customerId: row.customerId,
+          requestedBy: null,
+          senderName: issuer.name,
+          replyTo: issuer.email,
+          recipientAddress: row.customerEmail,
+          recipientName: row.customerName,
+          subject: filledMailSubject(text.subject, facts),
+          body: `${filledMailText(text.text, facts)}\n\n-- \n${signature}`,
+        })
+        .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
+        .returning({ id: mailOutbox.id })
 
-    return written.map((written) => written.id)
-  })
+      // Read again once written: writing waited for a deletion or restriction
+      // of the customer under way, and this sees it (GHSA-rwx6-q8x4-7q47).
+      if (
+        (await customerRestricted(tx, row.customerId)) ||
+        (await customerDeleted(tx, row.customerId)) ||
+        (await customerErased(tx, row.customerId))
+      ) {
+        throw new Overtaken()
+      }
+
+      return written.map((written) => written.id)
+    }),
+  )
 }
 
 /** The service calls to confirm: made in the last two days, with the switch on on that day. */
@@ -261,58 +276,78 @@ export async function jobReceivedMail(
   tenantId: TenantId,
   notification: JobReceived,
 ): Promise<readonly string[]> {
-  return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
-    const call = await callOf(tx, notification.jobId as JobId)
+  // The shipped instructions in a transaction of their own: made in the one
+  // of the mail, their logged change would hold the write locks of the
+  // business while the mail waits for a customer a deletion locked first.
+  await database.forTenant({ tenantId, reason: 'notification' }, (tx) =>
+    ensureShippedInstructions(tx, tenantId),
+  )
 
-    // A customer restricted on a request for deletion gets no mail (#845),
-    // and a deleted one none written by itself (#1065).
-    if (
-      !call?.customerEmail ||
-      (await customerRestricted(tx, call.customerId)) ||
-      (await customerDeleted(tx, call.customerId))
-    ) {
-      return []
-    }
+  return unlessOvertaken(() =>
+    database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+      const call = await callOf(tx, notification.jobId as JobId)
 
-    const instructions = await callInstructions(tx, call, berlinClock(new Date()).day)
-    const withInstructions = instructions.refusal === null && instructions.gaps.length === 0
-    const issuer = await issuerOf(tx, tenantId)
-    const text = await mailTextOf(tx, 'job_received')
-    const facts: MailFacts = {
-      kunde: call.customerName,
-      termin: null,
-      auftrag: jobLabel(call),
-      frist: null,
-      datum: null,
-      benutzer: null,
-      briefkopf: letterheadSignature(issuer),
-    }
-    const signature = await signatureFor(tx, tenantId, issuer, null)
-    const body =
-      filledMailText(text.text, facts) + (withInstructions ? `\n\n${instructionsSentence}` : '')
+      // A customer restricted on a request for deletion gets no mail (#845),
+      // and a deleted one none written by itself (#1065).
+      if (
+        !call?.customerEmail ||
+        (await customerRestricted(tx, call.customerId)) ||
+        (await customerDeleted(tx, call.customerId)) ||
+        (await customerErased(tx, call.customerId))
+      ) {
+        return []
+      }
 
-    const written = await tx
-      .insert(mailOutbox)
-      .values({
-        tenantId,
-        kind: 'job_received',
-        cause: causeOf(notification),
-        jobId: call.id,
-        customerId: call.customerId,
-        attachment: withInstructions ? 'pdf' : null,
-        requestedBy: null,
-        senderName: issuer.name,
-        replyTo: issuer.email,
-        recipientAddress: call.customerEmail,
-        recipientName: call.customerName,
-        subject: filledMailSubject(text.subject, facts),
-        body: `${body}\n\n-- \n${signature}`,
-      })
-      .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
-      .returning({ id: mailOutbox.id })
+      const instructions = await callInstructions(tx, call, berlinClock(new Date()).day)
+      const withInstructions = instructions.refusal === null && instructions.gaps.length === 0
+      const issuer = await issuerOf(tx, tenantId)
+      const text = await mailTextOf(tx, 'job_received')
+      const facts: MailFacts = {
+        kunde: call.customerName,
+        termin: null,
+        auftrag: jobLabel(call),
+        frist: null,
+        datum: null,
+        benutzer: null,
+        briefkopf: letterheadSignature(issuer),
+      }
+      const signature = await signatureFor(tx, tenantId, issuer, null)
+      const body =
+        filledMailText(text.text, facts) + (withInstructions ? `\n\n${instructionsSentence}` : '')
 
-    return written.map((row) => row.id)
-  })
+      const written = await tx
+        .insert(mailOutbox)
+        .values({
+          tenantId,
+          kind: 'job_received',
+          cause: causeOf(notification),
+          jobId: call.id,
+          customerId: call.customerId,
+          attachment: withInstructions ? 'pdf' : null,
+          requestedBy: null,
+          senderName: issuer.name,
+          replyTo: issuer.email,
+          recipientAddress: call.customerEmail,
+          recipientName: call.customerName,
+          subject: filledMailSubject(text.subject, facts),
+          body: `${body}\n\n-- \n${signature}`,
+        })
+        .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
+        .returning({ id: mailOutbox.id })
+
+      // Read again once written: writing waited for a deletion or restriction
+      // of the customer under way, and this sees it (GHSA-rwx6-q8x4-7q47).
+      if (
+        (await customerRestricted(tx, call.customerId)) ||
+        (await customerDeleted(tx, call.customerId)) ||
+        (await customerErased(tx, call.customerId))
+      ) {
+        throw new Overtaken()
+      }
+
+      return written.map((row) => row.id)
+    }),
+  )
 }
 
 /**

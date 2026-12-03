@@ -20,9 +20,16 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { aMailServer, testKey } from '@opengewerk/platform-server/testing'
 
-import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  whileDeleting,
+} from '../database/test-database.js'
+import { ensureShippedInstructions } from '../documents/instructions.js'
 import { documentAttachments } from '../mail/attachments.js'
 import { runMailCycle } from '../mail/worker.js'
+import { documentToCustomer, signedDocument } from '../notifications/notify.js'
 import { ApiModule } from './api.module.js'
 import { DocumentFiles } from './document-files.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -458,6 +465,100 @@ describe('a report signed on site', () => {
     expect(post.sent[0]?.to.address).toBe('erika.berg@example.org')
     expect(post.sent[0]?.attachments[0]?.filename).toBe('Regiebericht unterschrieben.pdf')
   })
+
+  // The pass looks at it every minute until the office sends it by hand, and
+  // without an address nothing goes out to make them for.
+  it('makes no shipped instructions while its customer has no address', async () => {
+    const id = await signedReport(north, null)
+
+    await admin.query('delete from instructions where tenant_id = $1', [north.id])
+
+    try {
+      expect(
+        await signedDocument(database, north.id, {
+          kind: 'report_signed',
+          documentId: id as never,
+        }),
+      ).toEqual([])
+      expect(
+        (
+          await admin.query<{ n: number }>(
+            'select count(*)::int as n from instructions where tenant_id = $1',
+            [north.id],
+          )
+        ).rows,
+      ).toEqual([{ n: 0 }])
+    } finally {
+      // The other tests find them as a business does that looked once.
+      await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+        ensureShippedInstructions(tx, north.id),
+      )
+    }
+  })
+})
+
+describe('a report signed on site whose customer gets an address meanwhile', () => {
+  // The address comes the moment the preparation found none: the mail of
+  // this pass would make the instructions itself, in its own transaction.
+  it('waits for the next pass, making no instructions', async () => {
+    const id = await signedReport(north, null)
+    const { rows } = await admin.query<{ customer_id: string }>(
+      'select customer_id from documents where id = $1',
+      [id],
+    )
+    const customerId = rows[0]?.customer_id
+    let calls = 0
+    const entering = new Proxy(database, {
+      get(target, property, receiver) {
+        if (property !== 'forTenant') {
+          return Reflect.get(target, property, receiver) as unknown
+        }
+
+        return async (...given: Parameters<typeof database.forTenant>) => {
+          const result: unknown = await target.forTenant(...given)
+
+          calls += 1
+
+          if (calls === 1) {
+            await admin.query("update customers set email = 'berg@example.org' where id = $1", [
+              customerId,
+            ])
+          }
+
+          return result
+        }
+      },
+    })
+
+    await admin.query('delete from instructions where tenant_id = $1', [north.id])
+
+    try {
+      expect(
+        await signedDocument(entering, north.id, {
+          kind: 'report_signed',
+          documentId: id as never,
+        }),
+      ).toEqual([])
+      expect(
+        (
+          await admin.query<{ n: number }>(
+            'select count(*)::int as n from instructions where tenant_id = $1',
+            [north.id],
+          )
+        ).rows,
+      ).toEqual([{ n: 0 }])
+    } finally {
+      // The other tests find them as a business does that looked once.
+      await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+        ensureShippedInstructions(tx, north.id),
+      )
+    }
+
+    // The next pass sends it.
+    expect(
+      await signedDocument(database, north.id, { kind: 'report_signed', documentId: id as never }),
+    ).toHaveLength(1)
+  })
 })
 
 describe('a delivery note signed on site (#299)', () => {
@@ -518,4 +619,111 @@ describe('the mail settings of the instance', () => {
       await silent.close()
     }
   })
+})
+
+describe('a report signed on site while its customer is deleted (GHSA-rwx6-q8x4-7q47)', () => {
+  it('is not written when the deletion ran while it was', async () => {
+    const report = await signedReport(north)
+    // The shipped instructions are there before the deletion begins, as
+    // in any business somebody looked at them in: the test is about the mail.
+    await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+      ensureShippedInstructions(tx, north.id),
+    )
+    const { rows } = await admin.query<{ customer_id: string }>(
+      'select customer_id from documents where id = $1',
+      [report],
+    )
+    const deletion = {
+      text: 'update customers set deleted_at = now() where id = $1',
+      values: [rows[0]?.customer_id],
+    }
+
+    await whileDeleting(admin, north.id, deletion, () => cycle(recording().transport))
+
+    expect(
+      (await admin.query('select id from mail_outbox where document_id = $1', [report])).rows,
+    ).toEqual([])
+  })
+
+  it('is not written when an erasure under the deletion concept ran while it was', async () => {
+    const report = await signedReport(north)
+    await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+      ensureShippedInstructions(tx, north.id),
+    )
+    const { rows } = await admin.query<{ customer_id: string }>(
+      'select customer_id from documents where id = $1',
+      [report],
+    )
+    // The line of the erasure alone, without the emptying that sets
+    // deleted_at after it: the address still stands while the mail is written.
+    const erasure = {
+      text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+       values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+      values: [north.id, rows[0]?.customer_id],
+    }
+
+    await whileDeleting(admin, north.id, erasure, () => cycle(recording().transport))
+
+    expect(
+      (await admin.query('select id from mail_outbox where document_id = $1', [report])).rows,
+    ).toEqual([])
+  })
+
+  // A business that has not every shipped instruction yet: the writers make
+  // them in a transaction of their own before the mail, so that the mail holds
+  // no write locks while it waits for a customer an erasure locked first.
+  it.each([['by itself'], ['by hand']])(
+    'is not written %s beside an erasure that locks the customer first, while an instruction is missing',
+    async (way) => {
+      const report = await signedReport(north)
+      const { rows } = await admin.query<{ customer_id: string }>(
+        'select customer_id from documents where id = $1',
+        [report],
+      )
+      const customerId = rows[0]?.customer_id
+
+      await admin.query('delete from instructions where tenant_id = $1', [north.id])
+
+      try {
+        // As `eraseCustomers` does: the customer first, the line of the
+        // erasure after.
+        expect(
+          await whileDeleting(
+            admin,
+            north.id,
+            { text: 'select id from customers where id = $1 for update', values: [customerId] },
+            () =>
+              way === 'by itself'
+                ? signedDocument(database, north.id, {
+                    kind: 'report_signed',
+                    documentId: report as never,
+                  })
+                : documentToCustomer(database, north.id, {
+                    kind: 'document',
+                    documentId: report as never,
+                    request: `by-hand-${report}`,
+                    to: { address: 'berg@example.org', name: 'Erika Berg' },
+                    attachment: 'pdf',
+                    // Somebody of the office, as `as` names them.
+                    requestedBy: 'test',
+                  }),
+            {
+              text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+               values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+              values: [north.id, customerId],
+            },
+          ),
+        ).toEqual([])
+      } finally {
+        // The other tests find them as a business does that looked once.
+        await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+          ensureShippedInstructions(tx, north.id),
+        )
+      }
+
+      expect(
+        (await admin.query('select id from mail_outbox where document_id = $1', [report])).rows,
+      ).toEqual([])
+    },
+  )
 })
