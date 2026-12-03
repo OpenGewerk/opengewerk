@@ -1114,11 +1114,24 @@ async function seenRecords(
       continue
     }
 
-    const ids = conflicts
-      .filter((conflict) => conflict.entity === entity)
-      .map((conflict) => conflict.recordId)
+    const about = conflicts.filter((conflict) => conflict.entity === entity)
+    const ids = about.map((conflict) => conflict.recordId)
+    // The id and the fields the conflicts are about, and no more: what goes
+    // out is what the record holds in them. A protocol may hold a megabyte,
+    // and the whole rows of 200 conflicts were read for a few fields each.
+    const columns = getTableColumns(table) as Record<string, PgColumn>
+    const fields = [...new Set(about.flatMap((conflict) => Object.keys(conflict.found)))]
     const rows = await tx
-      .select()
+      .select(
+        Object.fromEntries([
+          ['id', id],
+          ...fields.flatMap((field) => {
+            const column = Object.hasOwn(columns, field) ? columns[field] : undefined
+
+            return field === 'id' || column === undefined ? [] : [[field, column] as const]
+          }),
+        ]) as Record<string, PgColumn>,
+      )
       .from(table)
       .where(and(inArray(id, ids), narrow(entity)))
 
