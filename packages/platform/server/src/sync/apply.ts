@@ -502,6 +502,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     tx: TenantTransaction,
     entity: string,
     recordId: string,
+    kept?: SQL,
   ): Promise<number | undefined> {
     const table = tableFor(entity)
     const columns = table ? (getTableColumns(table) as Record<string, PgColumn>) : {}
@@ -512,7 +513,10 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       return undefined
     }
 
-    const [row] = await tx.select({ version }).from(table).where(eq(id, recordId))
+    const [row] = await tx
+      .select({ version })
+      .from(table)
+      .where(kept === undefined ? eq(id, recordId) : and(eq(id, recordId), kept))
 
     return typeof row?.version === 'number' ? row.version : undefined
   }
@@ -561,10 +565,17 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // device that lost the connection after the server committed sends its
       // queue again, and that is the ordinary case, not the exception. For one
       // applied, the version its record has now, which holds it
-      // (opengewerk#959), of the record it was applied to then.
+      // (opengewerk#959), of the record it was applied to then; none for a
+      // record the person no longer sees (GHSA-qg23-8ww6-j93h), whose
+      // version would say that somebody else changed it.
       const version =
         already.outcome === 'applied'
-          ? await versionNow(tx, already.entity, already.recordId)
+          ? await versionNow(
+              tx,
+              already.entity,
+              already.recordId,
+              sees(already.entity, already.recordId),
+            )
           : undefined
 
       return {

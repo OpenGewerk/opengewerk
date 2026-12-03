@@ -658,6 +658,38 @@ describe('applying what a device queued up', () => {
     ).toEqual([{ text: 'Zähler abgelesen' }])
   })
 
+  // An operation sent again is answered by its receipt, with the version its
+  // record has now; once the person no longer sees the record, without it,
+  // since that version would tell of changes by somebody else.
+  it('answers an operation sent again without the version of a record out of sight', async () => {
+    const noteId = newId<'note'>()
+    const made = operation({
+      entity: 'notes',
+      recordId: noteId,
+      patches: [{ field: 'text', to: 'Zähler ablesen' }],
+    })
+    const outOfSight = () => (entity: string) => (entity === 'notes' ? sql`false` : undefined)
+
+    await send(north.id, [made])
+    await inTenant(north.id, (tx) =>
+      tx.update(notes).set({ text: 'Zähler abgelesen' }).where(eq(notes.id, noteId)),
+    )
+
+    const inSight = await inTenant(north.id, (tx) =>
+      sync.applyOperations(tx, north.id, [made], courier),
+    )
+    const hidden = await inTenant(north.id, (tx) =>
+      sync.applyOperations(tx, north.id, [made], courier, outOfSight),
+    )
+
+    expect(inSight.map(({ reason, version }) => ({ reason, version }))).toEqual([
+      { reason: 'already_seen', version: 2 },
+    ])
+    expect(hidden.map(({ reason, version }) => ({ reason, version }))).toEqual([
+      { reason: 'already_seen', version: undefined },
+    ])
+  })
+
   // A create sent again made nothing in this transmission: a change behind it
   // in the same queue sees the record as any other, and one out of sight is
   // answered as missing.
