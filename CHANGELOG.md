@@ -77,9 +77,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.
-- Der Webtest der Felder eines Berichts auf der Baustelle scheitert nicht mehr gelegentlich (#1184). Er wartet jetzt
-  auch bei der ersten Prüfung, bis der Entwurf geschrieben ist. Warum: Er las den Entwurf gleich nach dem Verlassen des
-  Feldes und fand manchmal noch nichts, ohne dass am Bildschirm etwas falsch war.
+- Die Webtests der Felder eines Berichts auf der Baustelle scheitern nicht mehr gelegentlich (#1184). Sie warten jetzt,
+  bis der Entwurf geschrieben ist, bevor sie ihn lesen, und bis der Text gesichert ist, bevor sie unterschreiben lassen.
+  Warum: Sie lasen den Entwurf gleich nach dem Verlassen des Feldes und fanden manchmal noch nichts, ohne dass am
+  Bildschirm etwas falsch war.
 - Die Tests, die den Fristenlauf anstoßen, scheitern nachts nicht mehr (#1182). Sie lassen ihn jetzt am späten Vormittag
   ihres Tages laufen statt zur Uhrzeit des Laufs, und die Tests der Löschanfrage nehmen ihren Tag zu Beginn jedes Tests.
   Warum: Der Fristenlauf erinnert erst ab sechs Uhr morgens in Berlin. Zwischen Mitternacht und sechs Uhr legte er
