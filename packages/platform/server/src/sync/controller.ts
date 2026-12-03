@@ -90,10 +90,10 @@ export interface PullScope {
   /**
    * Whether a conflict may show what it keeps of the device, for an entity
    * whose records the person sees by what they hold (`ConflictNarrowing`),
-   * also where the person does not see the record. Shown where the
-   * application does not say.
+   * told whether the person sees the record (`inSight`), and asked also where
+   * they do not. Shown where the application does not say.
    */
-  conflictShown?(entity: string, kept: KeptOfTheDevice): boolean
+  conflictShown?(entity: string, kept: KeptOfTheDevice, inSight: boolean): boolean
 }
 
 /** What the scope of a pull is worked out from. */
@@ -587,8 +587,8 @@ export class SyncController {
           return scope.conflictShown === undefined
             ? narrow
             : Object.assign(narrow, {
-                shown: (entity: string, kept: KeptOfTheDevice) =>
-                  scope.conflictShown?.(entity, kept) ?? true,
+                shown: (entity: string, kept: KeptOfTheDevice, inSight: boolean) =>
+                  scope.conflictShown?.(entity, kept, inSight) ?? true,
               })
         },
       ),

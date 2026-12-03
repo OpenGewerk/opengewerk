@@ -47,6 +47,19 @@ const technician = () => as(north.id, 'technician')
  * The same somebody, in a session opened on one device. A conflict is that
  * device's and is listed and closed there alone (GHSA-4jfj-cxqw-qgpj).
  */
+/**
+ * What a conflict shows of its values, for a strict comparison: an empty
+ * object in `toMatchObject` matches every object, and a conflict about a
+ * record that is not there has no fields either way.
+ */
+function shownOf(entry: unknown) {
+  const { fields, wanted, seen, found } = (entry ?? {}) as Record<string, unknown>
+
+  return { fields, wanted, seen, found }
+}
+
+const nothingShown = { fields: [], wanted: {}, seen: {}, found: {} }
+
 const onDevice = (who: string, deviceId: string) =>
   JSON.stringify({ ...(JSON.parse(who) as Record<string, unknown>), deviceId })
 
@@ -1801,7 +1814,7 @@ describe('what a device gets back', () => {
     const open = conflicts.filter((entry) => entry['recordId'] === id)
 
     expect(open).toHaveLength(1)
-    expect(open[0]).toMatchObject({ fields: [], wanted: {}, seen: {}, found: {} })
+    expect(shownOf(open[0])).toEqual(nothingShown)
     expect(JSON.stringify(open)).not.toContain('Familie Berg')
   })
 
@@ -1851,7 +1864,7 @@ describe('what a device gets back', () => {
     ])
 
     expect(answer.receipts[0]?.outcome).toBe('conflict')
-    expect(await listed()).toMatchObject([{ fields: [], wanted: {}, seen: {}, found: {} }])
+    expect((await listed()).map(shownOf)).toEqual([nothingShown])
 
     // The office takes the operator out again.
     await admin.query('update form_records set values = $2 where id = $1', [
@@ -1934,10 +1947,8 @@ describe('what a device gets back', () => {
 
     const without = await listed(withoutCustomers)
 
-    expect(without).toMatchObject({
-      [seenNamed]: { fields: [], wanted: {}, seen: {}, found: {} },
-      [wantedNamed]: { fields: [], wanted: {}, seen: {}, found: {} },
-    })
+    expect(shownOf(without[seenNamed])).toEqual(nothingShown)
+    expect(shownOf(without[wantedNamed])).toEqual(nothingShown)
     expect(JSON.stringify(without)).not.toContain('Familie')
     // With the right, each conflict shows what it keeps.
     expect(await listed(withCustomers)).toMatchObject({
@@ -2011,15 +2022,162 @@ describe('what a device gets back', () => {
 
     const without = await listed(withoutCustomers)
 
-    expect(without).toMatchObject({
-      [changedForm]: { fields: [], wanted: {}, seen: {}, found: {} },
-      [nowhere]: { fields: [], wanted: {}, seen: {}, found: {} },
-    })
+    expect(shownOf(without[changedForm])).toEqual(nothingShown)
+    expect(shownOf(without[nowhere])).toEqual(nothingShown)
     expect(JSON.stringify(without)).not.toContain('Familie')
     expect(await listed(withCustomers)).toMatchObject({
       [changedForm]: { seen: { values: berg } },
       [nowhere]: { wanted: { values: berg } },
     })
+  })
+
+  // What a conflict keeps of a protocol of a job, the work of an acceptance
+  // with the designation and number of the job, goes out only with the right
+  // to see jobs. Without it nothing of a protocol out of sight, since an
+  // acceptance hangs on a job whatever its values say, and of one in sight
+  // nothing that names a job (GHSA-cf5m-c47g-5jrv).
+  it('lists a conflict without what the device sent of a job, once the right to see jobs is gone', async () => {
+    const board = await installation('Unterverteilung, Recht auf Aufträge entzogen')
+    const nowhereWithJob: string = newId()
+    const nowhereHarmless: string = newId()
+    const inSightWork: string = newId()
+    const inSightJob: string = newId()
+    const inSightHarmless: string = newId()
+    const person = (rights: readonly string[]) =>
+      onDevice(
+        JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights }),
+        'telefon-auftrag',
+      )
+    const withJobs = person([...permissionsOfRoles(['office'])])
+    const withoutJobs = person(
+      [...permissionsOfRoles(['office'])].filter((right) => right !== 'job.read'),
+    )
+    const work = '{"work":"Badsanierung Obergeschoss, Auftrag 2026-117","client":""}'
+    const ids = [nowhereWithJob, nowhereHarmless, inSightWork, inSightJob, inSightHarmless]
+    const listed = async (who: string) =>
+      Object.fromEntries(
+        (
+          (await http().get('/sync/conflicts').set('x-test-identity', who).expect(200))
+            .body as Record<string, unknown>[]
+        )
+          .filter((entry) => ids.includes(entry['recordId'] as string))
+          .map((entry) => [entry['recordId'], entry]),
+      )
+
+    // Three protocols of the board, each written anew by the office meanwhile.
+    for (const id of [inSightWork, inSightJob, inSightHarmless]) {
+      await admin.query(
+        `insert into form_records
+           (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+         values ($1, $2, 'vde-0100-600', 1, $3, '2026-11-02', 'draft', '{"tester":"Paul"}')`,
+        [id, north.id, board.id],
+      )
+      await admin.query('update form_records set values = $2 where id = $1', [
+        id,
+        '{"tester":"Paula"}',
+      ])
+    }
+
+    const answer = await push(withJobs, 'telefon-auftrag', [
+      change({
+        entity: 'form_records',
+        recordId: nowhereWithJob,
+        baseVersion: 1,
+        patches: [
+          { field: 'jobId', from: null, to: newId() },
+          { field: 'values', from: null, to: work },
+        ],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: nowhereHarmless,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: null, to: '{"result":"accepted"}' }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: inSightWork,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: work, to: '{"tester":"Paul Prüfer"}' }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: inSightJob,
+        baseVersion: 1,
+        patches: [{ field: 'jobId', from: newId(), to: newId() }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: inSightHarmless,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: '{"tester":"Paul"}', to: '{"tester":"Paul Prüfer"}' }],
+      }),
+    ])
+
+    expect(answer.receipts.map((receipt) => receipt.outcome)).toEqual([
+      'conflict',
+      'conflict',
+      'conflict',
+      'conflict',
+      'conflict',
+    ])
+
+    const without = await listed(withoutJobs)
+
+    for (const id of [nowhereWithJob, nowhereHarmless, inSightWork, inSightJob]) {
+      expect(shownOf(without[id])).toEqual(nothingShown)
+    }
+
+    expect(without).toMatchObject({
+      [inSightHarmless]: {
+        fields: ['values'],
+        seen: { values: '{"tester":"Paul"}' },
+        wanted: { values: '{"tester":"Paul Prüfer"}' },
+      },
+    })
+    expect(JSON.stringify(without)).not.toContain('Badsanierung')
+    // With the right, each conflict shows what it keeps.
+    expect(await listed(withJobs)).toMatchObject({
+      [nowhereWithJob]: { wanted: { values: work } },
+      [nowhereHarmless]: { wanted: { values: '{"result":"accepted"}' } },
+      [inSightWork]: { seen: { values: work } },
+      [inSightJob]: { fields: ['jobId'] },
+      [inSightHarmless]: { seen: { values: '{"tester":"Paul"}' } },
+    })
+  })
+
+  // Values nested deeper than a stack reaches are measured all the same, and
+  // the list of conflicts of whoever sent them still answers.
+  it('lists a conflict whose values are nested thousands deep', async () => {
+    const id: string = newId()
+    const noCustomers = onDevice(
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+      }),
+      'telefon-tief',
+    )
+    const deep = `{"remark":${'['.repeat(6000)}${']'.repeat(6000)}}`
+
+    const answer = await push(noCustomers, 'telefon-tief', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: null, to: deep }],
+      }),
+    ])
+
+    expect(answer.receipts[0]?.outcome).toBe('conflict')
+
+    const listed = (
+      (await http().get('/sync/conflicts').set('x-test-identity', noCustomers).expect(200))
+        .body as Record<string, unknown>[]
+    ).filter((entry) => entry['recordId'] === id)
+
+    expect(listed).toHaveLength(1)
   })
 
   // The rule a conflict is measured by in TypeScript is the one a row is

@@ -12,13 +12,25 @@ import { formRecords } from './schema/index.js'
  * `<field>_signature`, carries the name the screen starts from the same
  * customer.
  */
-const customerFields = tradeFormDefinitions.flatMap((definition) => {
-  const fields = Object.entries(definition.fromStructure ?? {})
-    .filter(([, figure]) => figure === 'operator')
-    .map(([key]) => key)
+const customerFields = fieldsTaking(['operator'])
 
-  return fields.length === 0 ? [] : [{ key: definition.key, version: definition.version, fields }]
-})
+/**
+ * The forms that take something of the job into a field, with those fields:
+ * the work of an acceptance with the designation and number of the job, its
+ * building and whether VOB was agreed.
+ */
+const jobFields = fieldsTaking(['job_work', 'job_building', 'job_vob'])
+
+/** The forms with fields the structure fills from one of these figures, with those fields. */
+function fieldsTaking(figures: readonly string[]) {
+  return tradeFormDefinitions.flatMap((definition) => {
+    const fields = Object.entries(definition.fromStructure ?? {})
+      .filter(([, figure]) => figures.includes(figure))
+      .map(([key]) => key)
+
+    return fields.length === 0 ? [] : [{ key: definition.key, version: definition.version, fields }]
+  })
+}
 
 /**
  * Whether a protocol names the customer: one of those forms with the field
@@ -118,18 +130,34 @@ function storableText(text: string): boolean {
   return true
 }
 
-/** Whether every text in a value JSON read, its keys included, could stand in PostgreSQL. */
+/**
+ * Whether every text in a value JSON read, its keys included, could stand in
+ * PostgreSQL. Gone through without recursion, so that values nested deeper
+ * than the stack reaches do not break the list they are asked for.
+ */
 function storable(value: unknown): boolean {
-  if (typeof value === 'string') {
-    return storableText(value)
-  }
+  const pending: unknown[] = [value]
 
-  if (Array.isArray(value)) {
-    return value.every(storable)
-  }
+  while (pending.length > 0) {
+    const next = pending.pop()
 
-  if (typeof value === 'object' && value !== null) {
-    return Object.entries(value).every(([key, inner]) => storableText(key) && storable(inner))
+    if (typeof next === 'string') {
+      if (!storableText(next)) {
+        return false
+      }
+    } else if (Array.isArray(next)) {
+      for (const inner of next) {
+        pending.push(inner)
+      }
+    } else if (typeof next === 'object' && next !== null) {
+      for (const [key, inner] of Object.entries(next)) {
+        if (!storableText(key)) {
+          return false
+        }
+
+        pending.push(inner)
+      }
+    }
   }
 
   return true
@@ -145,7 +173,17 @@ function storable(value: unknown): boolean {
 export function valuesNameTheCustomer(key: unknown, version: unknown, value: unknown): boolean {
   const form = customerFields.find((entry) => entry.key === key && entry.version === version)
 
-  if (form === undefined || value === undefined || value === null) {
+  return form !== undefined && fillsFields(form.fields, value)
+}
+
+/**
+ * Whether values fill one of these fields or sign it, as `namesTheCustomer`
+ * reads a row: values that are no text, no JSON object, hold a text
+ * PostgreSQL would refuse, or write a key of their top level twice are taken
+ * to fill them.
+ */
+function fillsFields(fieldsOfTheForm: readonly string[], value: unknown): boolean {
+  if (value === undefined || value === null) {
     return false
   }
 
@@ -173,7 +211,7 @@ export function valuesNameTheCustomer(key: unknown, version: unknown, value: unk
 
   const fields = parsed as Record<string, unknown>
 
-  return form.fields.some((field) => {
+  return fieldsOfTheForm.some((field) => {
     const named = fields[field]
     const signature = fields[`${field}_signature`]
 
@@ -190,7 +228,18 @@ export function valuesNameTheCustomer(key: unknown, version: unknown, value: unk
  * sent it, and only those forms have such fields.
  */
 export function keptNamesTheCustomer(value: unknown): boolean {
-  return customerFields.some((form) => valuesNameTheCustomer(form.key, form.version, value))
+  return customerFields.some((form) => fillsFields(form.fields, value))
+}
+
+/**
+ * Whether what a conflict keeps of a protocol names a job: a job it hangs on,
+ * or values that fill a field some form takes from the job, by any such form.
+ */
+export function keptNamesTheJob(kept: Readonly<Record<string, unknown>>): boolean {
+  return (
+    (kept['jobId'] !== undefined && kept['jobId'] !== null) ||
+    jobFields.some((form) => fillsFields(form.fields, kept['values']))
+  )
 }
 
 /**

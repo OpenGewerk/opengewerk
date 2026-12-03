@@ -36,6 +36,7 @@ import {
 import {
   formRecordsNarrowedBy,
   keptNamesTheCustomer,
+  keptNamesTheJob,
   readableFormRecords,
 } from '../database/form-record-rights.js'
 import {
@@ -529,16 +530,22 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
           return away === undefined ? narrowed : narrowed === undefined ? away : and(narrowed, away)
         },
         // What a conflict about a protocol keeps of the device, measured as
-        // a protocol is: the device may have sent it while the person still
-        // had the right to see customers, with the operator in it, and the
-        // protocol is in sight again once it names nobody, or was never there
-        // (GHSA-cf5m-c47g-5jrv). Against every form that takes the customer,
-        // since a draft may have gone to another form since.
-        conflictShown(entity, kept) {
+        // a protocol is, for both rights: the device may have sent it while
+        // the person still had them, with the operator in it or the work of
+        // the job, and the protocol is in sight again once it names nobody, or
+        // was never there (GHSA-cf5m-c47g-5jrv). Against every form that takes
+        // the customer or the job, since a draft may have gone to another form
+        // since. Without the right to see jobs, nothing of a protocol out of
+        // sight: an acceptance hangs on a job, whatever its values say.
+        conflictShown(entity, kept, inSight) {
+          const values = [kept.wanted, kept.seen]
+
           return (
             entity !== 'form_records' ||
-            isAllowed(identity, 'customer.read') ||
-            ![kept.wanted, kept.seen].some((values) => keptNamesTheCustomer(values['values']))
+            ((isAllowed(identity, 'customer.read') ||
+              !values.some((one) => keptNamesTheCustomer(one['values']))) &&
+              (isAllowed(identity, 'job.read') ||
+                (inSight && !values.some((one) => keptNamesTheJob(one)))))
           )
         },
         // What the answer was narrowed to, per entity whose rows depend on who

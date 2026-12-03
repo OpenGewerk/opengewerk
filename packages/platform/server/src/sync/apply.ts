@@ -1066,7 +1066,7 @@ export interface KeptOfTheDevice {
  * more than now, such as a value they had the right to see then.
  */
 export type ConflictNarrowing = ((entity: string) => SQL | undefined) & {
-  readonly shown?: (entity: string, kept: KeptOfTheDevice) => boolean
+  readonly shown?: (entity: string, kept: KeptOfTheDevice, inSight: boolean) => boolean
 }
 
 /**
@@ -1127,7 +1127,11 @@ export async function openConflicts(
     const current = seen.get(`${conflict.entity}:${conflict.recordId}`)
     const keptShown =
       narrowed?.shown === undefined ||
-      narrowed.shown(conflict.entity, { wanted: conflict.wanted, seen: conflict.seen })
+      narrowed.shown(
+        conflict.entity,
+        { wanted: conflict.wanted, seen: conflict.seen },
+        current !== undefined,
+      )
 
     if (current === undefined) {
       return holdsValuesOfTheServer(conflict) || !keptShown
