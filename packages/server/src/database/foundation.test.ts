@@ -120,6 +120,12 @@ describe('the foundation in this database', () => {
         'attachments.attachments_defect_at_its_place',
         // A file a signed protocol names stays where it hangs (opengewerk#934).
         'attachments.attachments_named_by_signed_protocols',
+        // A change to what a waiting mail rests on has it asked again
+        // (GHSA-p46h-gvvf-m75x): the deadline a reminder names, and the claim
+        // of the business to the transition for e-invoices.
+        'deadlines.mail_asked_again',
+        'deadlines.mail_asked_again_on_delete',
+        'tenant_parameters.mail_asked_again',
       ],
     })
 
