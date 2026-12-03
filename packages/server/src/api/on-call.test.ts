@@ -713,6 +713,7 @@ describe('a service call made on call', () => {
 
     // As the office does it: the log names whoever restricted.
     const restricting = await admin.connect()
+    let broken = false
 
     try {
       await restricting.query('begin')
@@ -723,8 +724,14 @@ describe('a service call made on call', () => {
         [north.id, rows[0]?.customer_id],
       )
       await restricting.query('commit')
+    } catch (error) {
+      broken = await restricting.query('rollback').then(
+        () => false,
+        () => true,
+      )
+      throw error
     } finally {
-      restricting.release()
+      restricting.release(broken)
     }
 
     expect(await answered()).toEqual([['conflict', 'record_missing', ['siteId']]])

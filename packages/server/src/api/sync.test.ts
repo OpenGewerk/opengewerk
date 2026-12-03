@@ -2624,6 +2624,7 @@ describe('what a device gets back', () => {
 
     // As the office does it: the log names whoever restricted.
     const office = await admin.connect()
+    let broken = false
 
     try {
       await office.query('begin')
@@ -2634,8 +2635,14 @@ describe('what a device gets back', () => {
         [north.id, restricted.customerId],
       )
       await office.query('commit')
+    } catch (error) {
+      broken = await office.query('rollback').then(
+        () => false,
+        () => true,
+      )
+      throw error
     } finally {
-      office.release()
+      office.release(broken)
     }
 
     expect((await answered(restricted))[0]).toEqual(['conflict', 'record_missing', ['jobId']])
@@ -2687,6 +2694,7 @@ describe('what a device gets back', () => {
       [north.id],
     )
     const restricting = await admin.connect()
+    let broken = false
 
     try {
       await restricting.query('begin')
@@ -2697,8 +2705,14 @@ describe('what a device gets back', () => {
         [north.id, rows[0]?.id],
       )
       await restricting.query('commit')
+    } catch (error) {
+      broken = await restricting.query('rollback').then(
+        () => false,
+        () => true,
+      )
+      throw error
     } finally {
-      restricting.release()
+      restricting.release(broken)
     }
 
     expect(await answered(withoutCustomers)).toEqual(refused)

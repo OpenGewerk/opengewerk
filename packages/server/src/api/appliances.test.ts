@@ -679,6 +679,71 @@ describe('the facts a test of an appliance is signed with', () => {
     expect(await statusOf(second)).toBe('signed')
   })
 
+  it('answers the signature of a draft whose appliance left the sight as one of an appliance that is not there', async () => {
+    const appliance = newId<'appliance'>()
+    const max = JSON.stringify({ userId: 'max', tenantId: north.id, roles: ['technician'] })
+    const before = complete({ protective_conductor: 650 })
+    const after = complete({ protective_conductor: 650, tester_signature: signature })
+    const drafts = [newId<'form-record'>(), newId<'form-record'>()]
+
+    // A site of its own: Max stays on a job at the other one.
+    const workshop = await post(
+      '/sites',
+      { customerId: customer, designation: 'Werkstatt' },
+      as(north.id, 'office'),
+    )
+
+    await push(app, as(north.id, 'office'), [anAppliance(appliance, { siteId: workshop })])
+
+    // Max was on a job at the site of the appliance until today.
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, status, designation)
+       values ($1, $2, $3, 'service', 'active', 'Prüfung') returning id`,
+      [north.id, customer, workshop],
+    )
+    const { rows: assignments } = await admin.query<{ id: string }>(
+      `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+       values ($1, $2, 'max', now()) returning id`,
+      [north.id, rows[0]?.id],
+    )
+
+    try {
+      expect(
+        (
+          await push(
+            app,
+            max,
+            drafts.map((id) => aTest(id, { applianceId: appliance }, before)),
+          )
+        ).receipts.map((receipt) => receipt.outcome),
+      ).toEqual(['applied', 'applied'])
+
+      // Taken off so long ago that the appliance is out of his sight; the
+      // drafts are his own and stay in it.
+      await admin.query(
+        `update job_assignments set deleted_at = now() - interval '1 year' where id = $1`,
+        [assignments[0]?.id],
+      )
+
+      const signed = async (id: string | undefined, facts: Record<string, unknown>) =>
+        (
+          await push(app, max, [
+            signedWith(String(id), before, after, JSON.stringify({ ...unheated, ...facts })),
+          ])
+        ).receipts.map(({ outcome, reason, fields }) => [outcome, reason, fields])
+      const missing = [['conflict', 'record_missing', ['applianceId']]]
+
+      // The facts it was judged with and others: the same answer, nothing compared.
+      expect(await signed(drafts[0], { cordLengthMilli: 25_000 })).toEqual(missing)
+      expect(await signed(drafts[1], { cordLengthMilli: 9_000 })).toEqual(missing)
+    } finally {
+      await admin.query(
+        `update job_assignments set deleted_at = now() - interval '1 year' where id = $1`,
+        [assignments[0]?.id],
+      )
+    }
+  })
+
   it('refuses a signature as a conflict where the appliance no longer has the facts it was judged with', async () => {
     const appliance = newId<'appliance'>()
     const id = newId<'form-record'>()

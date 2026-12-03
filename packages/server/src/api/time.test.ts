@@ -332,6 +332,67 @@ describe('a time entry', () => {
     expect(await sent()).toEqual([['conflict', 'record_missing', ['jobId']]])
   })
 
+  it('arrives for as long again as the device held a closed job its person was taken off later', async () => {
+    const customerId = (
+      await admin.query<{ customer_id: string }>('select customer_id from jobs where id = $1', [
+        jobId,
+      ])
+    ).rows[0]?.customer_id
+    const closedOn = async (daysAgo: number) => {
+      const job = (
+        (
+          await http()
+            .post('/jobs')
+            .set('x-test-identity', as('britta'))
+            .send({ customerId, kind: 'service', designation: 'Abgeschlossen' })
+            .expect(201)
+        ).body as { id: string }
+      ).id
+
+      // Closed back then: the trigger stamps the moment of the change, so it
+      // stays out of this one update.
+      const back = await admin.connect()
+      let broken = false
+
+      try {
+        await back.query('begin')
+        await back.query("set local session_replication_role = 'replica'")
+        await back.query(
+          `update jobs set status = 'completed', closed_at = now() - make_interval(days => $2) where id = $1`,
+          [job, daysAgo],
+        )
+        await back.query('commit')
+      } catch (error) {
+        broken = await back.query('rollback').then(
+          () => false,
+          () => true,
+        )
+        throw error
+      } finally {
+        back.release(broken)
+      }
+      // Taken off two days ago, after the job was closed.
+      await admin.query(
+        `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+         values ($1, $2, 'jonas', now() - interval '2 days')`,
+        [north.id, job],
+      )
+
+      return job
+    }
+    const sent = async (job: string) =>
+      (
+        await push([creating(newId<'time-entry'>(), aMorning({ jobId: job }))], 'jonas')
+      ).receipts.map(({ outcome, reason, fields }) => [outcome, reason, fields])
+
+    // Closed 40 days ago: the device let go of it ten days ago.
+    expect(await sent(await closedOn(closedJobsStayDays + 10))).toEqual([['applied', null, []]])
+    // Closed so long ago that the device let go of it more than 30 days ago.
+    expect(await sent(await closedOn(2 * closedJobsStayDays + 1))).toEqual([
+      ['conflict', 'record_missing', ['jobId']],
+    ])
+  })
+
   it('is corrected and taken back under its job long after its person left it', async () => {
     const customerId = (
       await admin.query<{ customer_id: string }>('select customer_id from jobs where id = $1', [

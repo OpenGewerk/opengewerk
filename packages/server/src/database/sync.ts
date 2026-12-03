@@ -230,7 +230,12 @@ async function widened(tx: TenantTransaction, sees: Sees, sender: FoundIdentity)
     return sees
   }
 
-  const since = new Date(Date.now() - closedJobsStayDays * 24 * 60 * 60 * 1000).toISOString()
+  // The device let go of the job at the earlier of two moments: when its
+  // person was taken off it, and `closedJobsStayDays` after it was closed.
+  // The window runs that long again from there.
+  const day = 24 * 60 * 60 * 1000
+  const since = new Date(Date.now() - closedJobsStayDays * day).toISOString()
+  const closedSince = new Date(Date.now() - 2 * closedJobsStayDays * day).toISOString()
   const { rows } = await tx.execute<{ id: string }>(sql`
     select distinct j.id
       from jobs j
@@ -238,7 +243,7 @@ async function widened(tx: TenantTransaction, sees: Sees, sender: FoundIdentity)
      where a.user_id = ${userId}
        and a.deleted_at >= ${since}
        and j.deleted_at is null
-       and (j.status in ('draft', 'active') or j.closed_at >= ${since})
+       and (j.status in ('draft', 'active') or j.closed_at >= ${closedSince})
      order by j.id`)
   const left = rows.map((row) => row.id)
   const restricted = await restrictedOnDevices(tx)
@@ -650,16 +655,19 @@ const signedFacts: Check = async ({ tx, tenantId, operation, values, current, se
     .where(
       and(
         eq(schema.appliances.id, applianceId as never),
-        // One the operation names itself as the person sees it
-        // (GHSA-2g8f-93q4-fqj4): out of sight, it is the reference check's to
-        // answer as one that is not there, before its facts are compared.
-        'applianceId' in values ? sight('appliances', applianceId) : undefined,
+        // As the person sees it (GHSA-2g8f-93q4-fqj4), before its facts are
+        // compared: whether they match tells about the appliance.
+        sight('appliances', applianceId),
       ),
     )
 
-  // An appliance it cannot see is the reference check's to refuse.
+  // One the operation names is the reference check's to answer as one that
+  // is not there. One the record names already, out of sight now, is
+  // answered the same way here, without comparing its facts.
   if (!appliance) {
-    return null
+    return 'applianceId' in values
+      ? null
+      : { kind: 'conflict', reason: 'record_missing', fields: ['applianceId'] }
   }
 
   return sameApplianceFacts(sent, appliance)
