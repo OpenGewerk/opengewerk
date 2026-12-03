@@ -17,6 +17,7 @@ import {
   defectStatusLabel,
   defectWarranty,
   defectWarrantyText,
+  isAllowed,
   type IsoDate,
   type JobId,
   readFormValues,
@@ -141,7 +142,9 @@ export async function warrantyWindow(
  * the business: every defect not removed, with its installation, origin,
  * customer's deadline and warranty, each step with who took it and when, the
  * customer's signature of an acceptance and the photos. Printed on every
- * request and kept nowhere.
+ * request and kept nowhere. What the access may not see elsewhere stays out:
+ * customer and site without their rights, installation, acceptance and
+ * warranty without `installation.read`, the photos without `attachment.read`.
  */
 @Controller('jobs/:jobId')
 export class DefectReportController {
@@ -177,8 +180,15 @@ export class DefectReportController {
         throw new NotFoundException()
       }
 
-      const [customer] = await tx.select().from(customers).where(eq(customers.id, job.customerId))
-      const [site] = job.siteId ? await tx.select().from(sites).where(eq(sites.id, job.siteId)) : []
+      // The customer and the site as an access that may see them sees them,
+      // as the sync gives them: neither for one that may not.
+      const [customer] = isAllowed(identity, 'customer.read')
+        ? await tx.select().from(customers).where(eq(customers.id, job.customerId))
+        : []
+      const [site] =
+        job.siteId && isAllowed(identity, 'site.read')
+          ? await tx.select().from(sites).where(eq(sites.id, job.siteId))
+          : []
       const [letterhead] = await tx
         .select()
         .from(letterheads)
@@ -203,15 +213,18 @@ export class DefectReportController {
       const installationIds = [
         ...new Set(rows.map((row) => row.installationId).filter((id) => id !== null)),
       ]
+      // The installation, its acceptance and its warranty are what an access
+      // that may see installations sees: none of them for one that may not.
+      const seesInstallations = isAllowed(identity, 'installation.read')
       const named =
-        installationIds.length === 0
+        installationIds.length === 0 || !seesInstallations
           ? []
           : await tx
               .select({ id: installations.id, designation: installations.designation })
               .from(installations)
               .where(inArray(installations.id, installationIds))
       const acceptances =
-        ids.length === 0
+        ids.length === 0 || !seesInstallations
           ? []
           : await tx
               .select({ id: formRecords.id, performedOn: formRecords.performedOn })
@@ -222,8 +235,10 @@ export class DefectReportController {
                   rows.map((row) => row.acceptanceRecordId).filter((id) => id !== null),
                 ),
               )
+      // The photos are files: none for an access that may not read them,
+      // as with the photos of a protocol.
       const photos =
-        ids.length === 0
+        ids.length === 0 || !isAllowed(identity, 'attachment.read')
           ? []
           : await tx
               .select({
@@ -247,7 +262,7 @@ export class DefectReportController {
               .orderBy(asc(attachments.createdAt), desc(attachmentVersions.createdAt))
       const windows = new Map<string, WarrantyWindow | null>()
 
-      for (const row of rows) {
+      for (const row of seesInstallations ? rows : []) {
         const key = `${String(row.installationId)}`
 
         if (!windows.has(key)) {
@@ -262,7 +277,7 @@ export class DefectReportController {
           phone: letterhead?.phone ?? null,
           email: letterhead?.email ?? null,
         },
-        customer: customer?.name ?? '',
+        customer: customer?.name ?? null,
         job: { designation: job.designation, number: job.number },
         site: site
           ? [site.designation, ...addressLines(site, 'DE')].filter(present).join(', ')
@@ -311,8 +326,15 @@ export class DefectReportController {
             ),
           ),
           steps: [
-            acceptedOn
-              ? { label: defectStatusLabel.reported, who: 'aus der Abnahme', at: day(acceptedOn) }
+            // From an acceptance as its row says, which the device of a job
+            // holds as well; the day of the acceptance is the day it was
+            // reported.
+            row.acceptanceRecordId !== null
+              ? {
+                  label: defectStatusLabel.reported,
+                  who: 'aus der Abnahme',
+                  at: day(acceptedOn ?? reportedOn),
+                }
               : {
                   label: defectStatusLabel.reported,
                   who: nameOf(row.createdBy),

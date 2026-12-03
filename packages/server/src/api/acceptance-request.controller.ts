@@ -1,6 +1,7 @@
 import {
   BadGatewayException,
   Controller,
+  ForbiddenException,
   Get,
   Inject,
   NotFoundException,
@@ -11,7 +12,7 @@ import {
   StreamableFile,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import { type IsoDate, type JobId } from '@opengewerk/domain'
+import { isAllowed, type IsoDate, type JobId, missingPermission } from '@opengewerk/domain'
 import {
   addressLines,
   Database,
@@ -66,6 +67,13 @@ export class AcceptanceRequestController {
     @Query('until') until: unknown,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
+    // A letter to the customer, with their name and address: only for an
+    // access that may see customers. The site only for one that may see
+    // sites; without it the letter reads as for a job without a site.
+    if (!isAllowed(identity, 'customer.read')) {
+      throw new ForbiddenException(missingPermission('customer.read'))
+    }
+
     if (!isUuid(jobId)) {
       throw new NotFoundException()
     }
@@ -90,7 +98,10 @@ export class AcceptanceRequestController {
       }
 
       const [customer] = await tx.select().from(customers).where(eq(customers.id, job.customerId))
-      const [site] = job.siteId ? await tx.select().from(sites).where(eq(sites.id, job.siteId)) : []
+      const [site] =
+        job.siteId && isAllowed(identity, 'site.read')
+          ? await tx.select().from(sites).where(eq(sites.id, job.siteId))
+          : []
       const [letterhead] = await tx
         .select()
         .from(letterheads)

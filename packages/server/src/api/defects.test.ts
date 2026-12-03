@@ -538,6 +538,39 @@ describe('the report of the defects of a job (#311)', () => {
       .expect(404)
   })
 
+  it('prints no customer, site, photo, installation, acceptance or warranty for an access that may only read jobs', async () => {
+    printed.length = 0
+    await http()
+      .get(`/jobs/${job}/defect-report`)
+      .set(
+        'x-test-identity',
+        JSON.stringify({
+          userId: 'gerd',
+          tenantId: north.id,
+          roles: ['office'],
+          rights: ['job.read'],
+        }),
+      )
+      .buffer(true)
+      .parse(binary)
+      .expect(200)
+
+    const html = printed.map((job) => job.html).join('')
+
+    expect(html).toContain('Typenschild fehlt.')
+    expect(html).not.toContain('data:image/')
+    // What an access that may see customers and sites sees.
+    expect(html).not.toContain('Familie Weber')
+    expect(html).not.toContain('Wohnhaus')
+    // What an access that may see installations sees.
+    expect(html).not.toContain('<th>Anlage</th>')
+    expect(html).not.toContain('Vorbehalt der Abnahme')
+    expect(html).not.toContain('Gewährleistung bis')
+    // That a defect came from an acceptance its row says, which the device of
+    // a job holds as well.
+    expect(html).toContain('aus der Abnahme')
+  })
+
   it('reads only the photos within the bound of a page, and says how many more there are (#940)', async () => {
     const defect = aDefect({ description: 'Leitung in der Garage beschädigt.' })
     // The photo past the bound names a file whose bytes are in no store: a

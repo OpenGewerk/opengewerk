@@ -40,7 +40,7 @@ export interface DefectReportEntry {
 /** What the report of the defects of a job prints (#311). */
 export interface DefectReport {
   readonly keeper: GridParty
-  readonly customer: string
+  readonly customer: string | null
   readonly job: { readonly designation: string; readonly number: string | null }
   readonly site: string | null
   readonly defects: readonly DefectReportEntry[]
@@ -136,7 +136,7 @@ export function defectReportJob(
 ): Required<Omit<PrintJob, 'size'>> {
   const work = [report.job.designation, report.job.number].filter(present).join(', ')
   const body = `${sheetHead('Mängelbericht', [work, ...(present(report.site) ? [report.site] : [])], report.keeper)}
-<p class="lead">${text(`Auftraggeber ${report.customer}. Stand ${day(on)}: ${defectCount(report.defects)}`)}</p>
+<p class="lead">${text(`${present(report.customer) ? `Auftraggeber ${report.customer}. ` : ''}Stand ${day(on)}: ${defectCount(report.defects)}`)}</p>
 ${report.defects.map((defect, index) => entry(defect, index + 1)).join('\n')}`
 
   return sheetJob(`Mängelbericht, ${work}`, body, `Mängelbericht, ${work}, ${day(on)}`, reportStyle)

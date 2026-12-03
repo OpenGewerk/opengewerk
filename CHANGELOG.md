@@ -77,6 +77,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.
+- Die Webtests der Felder eines Berichts auf der Baustelle scheitern nicht mehr gelegentlich (#1184). Sie warten jetzt,
+  bis der Entwurf geschrieben ist, bevor sie ihn lesen, und bis der Text gesichert ist, bevor sie unterschreiben lassen.
+  Warum: Sie lasen den Entwurf gleich nach dem Verlassen des Feldes und fanden manchmal noch nichts, ohne dass am
+  Bildschirm etwas falsch war.
 - Das Abholen fälliger Mails und der Vermerk, wie ihr Versand ausging, verklemmen sich nicht mehr mit dem Löschen eines
   Kunden oder Objekts (#1172). Das Abholen nimmt jetzt zuerst die Schreibsperren des Betriebs, wie jede protokollierte Änderung, und erst
   dann ihre Zeilen; ebenso der Vermerk, dass eine Mail hinaus ist oder gescheitert. Ist keine Mail fällig, nimmt das Abholen keine Sperre und wartet auf keine andere Änderung. Hat es auf die Sperren gewartet, rechnet es den Anspruch auf eine Mail vom Ende dieser Wartezeit an; vorher konnte er beim Schreiben schon abgelaufen sein, und ein zweiter Lauf holte dieselbe Mail gleich wieder ab. Warum: Holte der Mail-Lauf gerade eine Mail ab, die das Löschen leeren wollte, brach PostgreSQL eine
@@ -113,6 +117,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   um den es in ihr geht (über Dokument, Auftrag, Termin oder den Anlass einer Erinnerung).
   Warum: Der Mail-Lauf prüfte Einschränkung und Löschen, bevor er die Dateien einer Mail machte. Kam eines davon
   zwischen dieser Prüfung und dem Versand, ging die Mail trotzdem an den Kunden.
+- Förderunterlagen, Unterlagen für den Netzbetreiber, Aufforderung zur Abnahme und Mängelbericht drucken nur noch, was
+  der Zugang selbst lesen darf (GHSA-xcrg-3hmf-jfwm). Die Förderunterlagen verlangen neben „Förderprogramme ansehen“
+  jetzt „Anlagen ansehen“, „Kunden ansehen“ und „Objekte ansehen“, weil sie Anlage, Protokolle, Betreiber und Objekt
+  drucken. Fotos liegen nur mit „Dateien ansehen“ bei, Rechnungen nur mit „Belege ansehen“; fehlt eins der beiden
+  Rechte, sagt das Deckblatt an dieser Stelle, welches. Anmeldung, Fertigmeldung und die Ausfüllhilfe für das
+  Marktstammdatenregister verlangen zusätzlich „Kunden ansehen“ und „Objekte ansehen“, die Aufforderung zur Abnahme
+  „Kunden ansehen“, und das Objekt nennt sie nur mit „Objekte ansehen“. Der Mängelbericht druckt Kunde und Objekt nur mit
+  den Rechten dazu, die Fotos der Mängel nur mit „Dateien ansehen“ und Anlage, Abnahme und Gewährleistung nur mit
+  „Anlagen ansehen“. Die mitgelieferten Rollen betrifft das nicht, sie haben diese Rechte immer zusammen. Warum: Mit einer
+  eigenen Rolle ließen sich über diese Papiere Kunden, Objekte, Anlagen, Fotos und Rechnungen lesen, die dieser Zugang
+  sonst nirgends sah.
 - Nennt ein Push-Dienst in `Retry-After` eine Wartezeit, die über jedes Datum hinausreicht, gibt der Push-Lauf die
   Nachricht auf, statt abzubrechen (GHSA-v35c-q5rf-w293). Warum: Der nächste Versuch wurde zum ungültigen Datum, der
   Vermerk scheiterte, und die übrigen Nachrichten des Betriebs gingen in diesem Lauf nicht hinaus. Ein Mitglied mit
