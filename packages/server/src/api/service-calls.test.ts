@@ -11,6 +11,7 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import {
+  claimMinutes,
   Database,
   FileStore,
   type MailTransport,
@@ -249,14 +250,15 @@ function recording() {
   return { sent, transport }
 }
 
-function cycle(transport: MailTransport) {
+/** A pass of the worker, `ahead` minutes after now. */
+function cycle(transport: MailTransport, ahead = 0) {
   return runMailCycle({
     database,
     connect: () => transport,
     key: testKey,
     origin: 'https://opengewerk.example.de',
     attachments: withCallInstructions(files, database, documentAttachments(files)),
-    now: () => new Date(Date.now() + 1_000),
+    now: () => new Date(Date.now() + 1_000 + ahead * 60_000),
   })
 }
 
@@ -647,14 +649,25 @@ describe('the instructions by mail', () => {
     await passing
 
     expect(sent.filter((mail) => mail.subject.startsWith('Belehrungen'))).toEqual([])
-    expect(
+
+    const state = async () =>
       (
         await admin.query(
           `select status, last_error from mail_outbox where job_id = $1 and kind = 'job_instructions'`,
           [job],
         )
-      ).rows,
-    ).toEqual([{ status: 'failed', last_error: `ECUSTOMER: ${reassignedCustomerMail}` }])
+      ).rows
+
+    // Asked again since the job changed (GHSA-p46h-gvvf-m75x): this pass
+    // neither sends nor marks it, and the one after its claim refuses it.
+    expect(await state()).toEqual([{ status: 'pending', last_error: null }])
+
+    await cycle(transport, claimMinutes + 1)
+
+    expect(sent.filter((mail) => mail.subject.startsWith('Belehrungen'))).toEqual([])
+    expect(await state()).toEqual([
+      { status: 'failed', last_error: `ECUSTOMER: ${reassignedCustomerMail}` },
+    ])
   })
 
   it('are sent from the office for a call taken on the phone, once at a time', async () => {
