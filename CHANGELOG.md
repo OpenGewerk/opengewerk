@@ -77,6 +77,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.
+- Die Tests, die den Fristenlauf anstoßen, scheitern nachts nicht mehr (#1182). Sie lassen ihn jetzt am späten Vormittag
+  ihres Tages laufen statt zur Uhrzeit des Laufs, und die Tests der Löschanfrage nehmen ihren Tag zu Beginn jedes Tests.
+  Warum: Der Fristenlauf erinnert erst ab sechs Uhr morgens in Berlin. Zwischen Mitternacht und sechs Uhr legte er
+  keine Aufgabe an, und sieben Tests der Löschanfrage wurden rot, obwohl am Code nichts falsch war.
 - Zwei Testdateien scheitern nicht mehr gelegentlich (#1178, #1179). Der Test, der einen Serviceeinsatz samt neuem
   Kunden und Termin anlegt, darf zwanzig Sekunden statt fünf brauchen; brach er ab, ging sein Termin erst im nächsten
   Test hinaus, und der sah einen Termin, wo keiner hingehörte. Die beiden Tests der Grenze für Dateien eines Imports

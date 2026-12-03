@@ -22,6 +22,7 @@ import { runDeadlinesOf } from '../deadlines/engine.js'
 import { ApiModule } from './api.module.js'
 import { binary } from './test-binary.js'
 import { testIdentities as identities } from './test-identity.js'
+import { inTheMorningOf } from '../deadlines/test-clock.js'
 
 /**
  * Requests for access (#318, Art. 15 and 20 DSGVO): recorded for a customer,
@@ -855,7 +856,7 @@ describe('answering', () => {
     const answer = () =>
       http().post(`/privacy/access-requests/${id}/answer`).set('x-test-identity', owner)
 
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const { rows: open } = await admin.query<{
       source_label: string
@@ -882,7 +883,7 @@ describe('answering', () => {
       'Diese Auskunftsanfrage ist schon beantwortet.',
     )
 
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const { rows: after } = await admin.query(
       `select 1 from deadlines where kind = 'privacy.access_request' and status = 'open'`,
@@ -895,7 +896,7 @@ describe('answering', () => {
     const { customer } = await seidel()
 
     await record('customer', customer).expect(201)
-    await runDeadlinesOf({ database }, north, new Date())
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
 
     const kinds = async (who: string) =>
       (
