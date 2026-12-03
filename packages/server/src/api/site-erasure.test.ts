@@ -12,6 +12,7 @@ import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/te
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { ApiModule } from './api.module.js'
 import { testIdentities as identities } from './test-identity.js'
+import { inTheMorningOf } from '../deadlines/test-clock.js'
 
 /**
  * The site of a deleted customer under the deletion concept (#848): kept
@@ -313,13 +314,16 @@ async function siteDeadlines() {
 
 /**
  * A pass of the deadlines. What a deadline does waits for the morning of its
- * day, so the one that is to delete runs at noon of today.
+ * day, so a pass runs at noon of today, whenever the test runs
+ * (opengewerk#1182).
  */
-function pass(at = new Date()) {
+function pass(at = noon()) {
   return runDeadlinesOf({ database }, north, at)
 }
 
-const noon = () => new Date(`${today}T10:00:00Z`)
+function noon() {
+  return inTheMorningOf(today)
+}
 
 /** A maintenance contract at a site that has not ended, as nothing but the row. */
 async function runningContract(customer: string, site: string) {
