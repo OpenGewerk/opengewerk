@@ -240,6 +240,136 @@ describe('a device', () => {
     })
   })
 
+  it('is tried again counted from the answer of its push service, not from the start of the pass', async () => {
+    await aDevice('lena')
+    const service = recordingPost()
+    service.answer({ status: 503, retryAfter: null })
+    waiting.set('lena', ['P-0042'])
+    const start = new Date(Date.now() + 1_000)
+    let time = start
+    // The answer comes five minutes into the pass.
+    const late: typeof service = {
+      ...service,
+      post: (...posted) => {
+        time = new Date(start.getTime() + minutes(5))
+
+        return service.post(...posted)
+      },
+    }
+
+    expect(await runPushCycle(job(late, { now: () => time }))).toMatchObject({ retried: 1 })
+
+    const [message] = await messages()
+
+    expect(message?.status).toBe('pending')
+    // The first retry waits a minute (`pushRetryMinutes`).
+    expect(message?.nextAttemptAt).toEqual(new Date(time.getTime() + minutes(1)))
+  })
+
+  it('is not sent once it ran out while the pass worked on another', async () => {
+    await aDevice('lena')
+    await aDevice('lena')
+    const service = recordingPost()
+    waiting.set('lena', ['P-0042'])
+    let time = new Date(Date.now() + 1_000)
+    // The first answer takes longer than the messages live.
+    const slow: typeof service = {
+      ...service,
+      post: (...posted) => {
+        time = new Date(time.getTime() + minutes(61))
+
+        return service.post(...posted)
+      },
+    }
+
+    expect(await runPushCycle(job(slow, { now: () => time }))).toMatchObject({ sent: 1 })
+    expect(service.posted).toHaveLength(1)
+  })
+
+  it('waits until the date its push service names, to the millisecond, from the moment of the answer', async () => {
+    await aDevice('lena')
+    const service = recordingPost()
+    const start = new Date(Math.ceil(Date.now() / 1_000) * 1_000 + 1_000)
+    const named = new Date(start.getTime() + minutes(10))
+    service.answer({ status: 503, retryAfter: named.toUTCString() })
+    waiting.set('lena', ['P-0042'])
+    let time = start
+    let answered = false
+    // The answer comes three minutes and 600 milliseconds into the pass, and
+    // the clock goes on after it with every look.
+    const late: typeof service = {
+      ...service,
+      post: (...posted) => {
+        time = new Date(start.getTime() + minutes(3) + 600)
+        answered = true
+
+        return service.post(...posted)
+      },
+    }
+    const clock = () => {
+      const at = time
+
+      if (answered) {
+        time = new Date(time.getTime() + 250)
+      }
+
+      return at
+    }
+
+    expect(await runPushCycle(job(late, { now: clock }))).toMatchObject({ retried: 1 })
+    expect((await messages())[0]?.nextAttemptAt).toEqual(named)
+  })
+
+  it('is not sent to a browser handed on while the pass worked on another', async () => {
+    await aDevice('lena')
+    await aDevice('lena')
+    const service = recordingPost()
+    waiting.set('lena', ['P-0042'])
+    // While the first goes, the other browser is handed on or taken off: its
+    // row goes, and its message with it.
+    const handing: typeof service = {
+      ...service,
+      post: async (endpoint, headers, body) => {
+        if (service.posted.length === 0) {
+          const other = (await devices()).find((device) => device.endpoint !== endpoint)
+
+          if (other) {
+            await database.forTenant({ tenantId: north.id }, (tx) => store.forget(tx, other.id))
+          }
+        }
+
+        return service.post(endpoint, headers, body)
+      },
+    }
+
+    expect(await runPushCycle(job(handing))).toMatchObject({ sent: 1 })
+    expect(service.posted).toHaveLength(1)
+  })
+
+  it('goes with the time to live it has left as it goes, not as the pass began', async () => {
+    await aDevice('lena')
+    await aDevice('lena')
+    const service = recordingPost()
+    waiting.set('lena', ['P-0042'])
+    let time = new Date(Date.now() + 1_000)
+    // Each answer takes two minutes.
+    const slow: typeof service = {
+      ...service,
+      post: (...posted) => {
+        time = new Date(time.getTime() + minutes(2))
+
+        return service.post(...posted)
+      },
+    }
+
+    expect(await runPushCycle(job(slow, { now: () => time }))).toMatchObject({ sent: 2 })
+
+    const [first, second] = service.posted.map((posted) => Number(posted.headers['TTL']))
+
+    // The second went two minutes after the first, with two minutes less to live.
+    expect((first ?? 0) - (second ?? 0)).toBe(120)
+  })
+
   it('whose push service refuses the message gets it never again', async () => {
     await aDevice('lena')
     const service = recordingPost()
@@ -297,7 +427,7 @@ describe('sending at once', () => {
     const report = await sendDuePush(
       { database, vapid, post: service.post, store },
       north.id,
-      now,
+      () => now,
       named ? [named] : [],
     )
 

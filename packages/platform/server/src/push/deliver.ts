@@ -26,7 +26,10 @@ export type Delivered =
   | { readonly kind: 'retry'; readonly reason: string; readonly afterSeconds: number | null }
   | { readonly kind: 'refused'; readonly reason: string }
 
-/** A "Retry-After" in seconds, from either of its two forms. */
+/**
+ * A "Retry-After" in seconds, from either of its two forms; a date to the
+ * millisecond, so that the next attempt comes neither before it nor after.
+ */
 function secondsOf(retryAfter: string | null, now: Date): number | null {
   if (retryAfter === null) {
     return null
@@ -38,7 +41,7 @@ function secondsOf(retryAfter: string | null, now: Date): number | null {
 
   const at = Date.parse(retryAfter)
 
-  return Number.isNaN(at) ? null : Math.max(0, Math.round((at - now.getTime()) / 1000))
+  return Number.isNaN(at) ? null : Math.max(0, (at - now.getTime()) / 1000)
 }
 
 /**
@@ -54,6 +57,9 @@ export async function deliver(
   vapid: VapidKeys,
   now: Date,
   ttlSeconds: number,
+  // When the answer came: a date in `Retry-After` counts from there, as the
+  // next attempt does.
+  answered: () => Date = () => now,
 ): Promise<Delivered> {
   const body = encryptMessage(Buffer.from(JSON.stringify(message)), device)
   let answer
@@ -101,7 +107,7 @@ export async function deliver(
     return {
       kind: 'retry',
       reason: `Der Push-Dienst antwortete mit ${String(status)}.`,
-      afterSeconds: secondsOf(answer.retryAfter, now),
+      afterSeconds: secondsOf(answer.retryAfter, answered()),
     }
   }
 

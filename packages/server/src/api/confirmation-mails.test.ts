@@ -19,7 +19,13 @@ import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  whileDeleting,
+} from '../database/test-database.js'
+import { ensureShippedInstructions } from '../documents/instructions.js'
 import {
   deletedCustomerMail,
   mailAttachments,
@@ -27,7 +33,7 @@ import {
   restrictedCustomerMail,
 } from '../mail/attachments.js'
 import { runMailCycle } from '../mail/worker.js'
-import { jobReceivedMail } from '../notifications/confirmation-mail.js'
+import { appointmentConfirmationMail, jobReceivedMail } from '../notifications/confirmation-mail.js'
 import { ApiModule } from './api.module.js'
 import { DocumentFiles } from './document-files.js'
 import { holdQuery } from './test-hold.js'
@@ -691,5 +697,154 @@ describe('a snippet for mails', () => {
     expect(second['message']).toBe(
       'Für „Auftragseingang“ gibt es schon einen Text. Den bestehenden bearbeiten oder entfernen.',
     )
+  })
+})
+
+describe('a confirmation while its customer is deleted (GHSA-rwx6-q8x4-7q47)', () => {
+  it('of a service call is not written when the deletion ran while it was', async () => {
+    const customerId = await aCustomer()
+    const job = await aJob(customerId, 'service')
+    // The shipped instructions are there before the deletion begins, as
+    // in any business somebody looked at them in: the test is about the mail.
+    await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+      ensureShippedInstructions(tx, north.id),
+    )
+    const deletion = {
+      text: 'update customers set deleted_at = now() where id = $1',
+      values: [customerId],
+    }
+
+    expect(
+      await whileDeleting(admin, north.id, deletion, () =>
+        jobReceivedMail(database, north.id, { kind: 'job_received', jobId: job as JobId }),
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('job_id', job)).toEqual([])
+  })
+
+  it('of a service call is not written beside a deletion that locks the customer first', async () => {
+    const customerId = await aCustomer()
+    const job = await aJob(customerId, 'service')
+    // A business whose shipped instructions are not there yet, whatever the
+    // tests before did: the mail makes them, in a transaction of its own.
+    await admin.query('delete from instructions where tenant_id = $1', [north.id])
+
+    // As the deletion of a customer does: the customer first, the logged
+    // change after. The mail waits for the customer, and the deletion for
+    // nothing the mail holds.
+    expect(
+      await whileDeleting(
+        admin,
+        north.id,
+        { text: 'select id from customers where id = $1 for update', values: [customerId] },
+        () => jobReceivedMail(database, north.id, { kind: 'job_received', jobId: job as JobId }),
+        { text: 'update customers set deleted_at = now() where id = $1', values: [customerId] },
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('job_id', job)).toEqual([])
+    expect(
+      (
+        await admin.query<{ n: number }>(
+          'select count(*)::int as n from instructions where tenant_id = $1',
+          [north.id],
+        )
+      ).rows[0]?.n,
+    ).toBeGreaterThan(0)
+  })
+
+  it('of an appointment is not written when the deletion ran while it was', async () => {
+    const customerId = await aCustomer()
+    const appointment = await anAppointment(await aJob(customerId))
+    const deletion = {
+      text: 'update customers set deleted_at = now() where id = $1',
+      values: [customerId],
+    }
+
+    // Written by the pass after it raised the confirmation, which may have
+    // been before the deletion began.
+    expect(
+      await whileDeleting(admin, north.id, deletion, () =>
+        appointmentConfirmationMail(database, north.id, {
+          kind: 'appointment_confirmation',
+          appointmentId: appointment.id,
+          revision: appointment.version,
+          change: 'arranged',
+        }),
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('appointment_id', appointment.id)).toEqual([])
+  })
+
+  it('of an appointment is not written beside an erasure that locks the customer first', async () => {
+    const customerId = await aCustomer()
+    const appointment = await anAppointment(await aJob(customerId))
+
+    // As `eraseCustomers` does: the customer first, the line of the erasure
+    // after. The mail waits for the customer, and the erasure for nothing the
+    // mail holds.
+    expect(
+      await whileDeleting(
+        admin,
+        north.id,
+        { text: 'select id from customers where id = $1 for update', values: [customerId] },
+        () =>
+          appointmentConfirmationMail(database, north.id, {
+            kind: 'appointment_confirmation',
+            appointmentId: appointment.id,
+            revision: appointment.version,
+            change: 'arranged',
+          }),
+        {
+          text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+           values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+          values: [north.id, customerId],
+        },
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('appointment_id', appointment.id)).toEqual([])
+  })
+
+  // The line of the erasure alone, without the emptying that sets deleted_at
+  // after it: the line is what the mail has to see.
+  it('of a service call is not written when an erasure ran while it was', async () => {
+    const customerId = await aCustomer()
+    const job = await aJob(customerId, 'service')
+    await database.forTenant({ tenantId: north.id, reason: 'test' }, (tx) =>
+      ensureShippedInstructions(tx, north.id),
+    )
+    const erasure = {
+      text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+       values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+      values: [north.id, customerId],
+    }
+
+    expect(
+      await whileDeleting(admin, north.id, erasure, () =>
+        jobReceivedMail(database, north.id, { kind: 'job_received', jobId: job as JobId }),
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('job_id', job)).toEqual([])
+  })
+
+  it('of an appointment is not written when an erasure ran while it was', async () => {
+    const customerId = await aCustomer()
+    const appointment = await anAppointment(await aJob(customerId))
+    const erasure = {
+      text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+       values ($1, 'customer', $2, 'Kunde', false, 0, 'lena')`,
+      values: [north.id, customerId],
+    }
+
+    expect(
+      await whileDeleting(admin, north.id, erasure, () =>
+        appointmentConfirmationMail(database, north.id, {
+          kind: 'appointment_confirmation',
+          appointmentId: appointment.id,
+          revision: appointment.version,
+          change: 'arranged',
+        }),
+      ),
+    ).toEqual([])
+    expect(await customersOfMails('appointment_id', appointment.id)).toEqual([])
   })
 })

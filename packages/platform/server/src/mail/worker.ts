@@ -7,7 +7,7 @@ import type { SecretKey } from '../secrets/key.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 import type { MailConfiguration } from './configuration.js'
 import { type InvitationLinkSource, invitationLinkPlaceholder } from './invitation-link.js'
-import type { MailOutboxStore } from './outbox.js'
+import { claimMinutes, type MailOutboxStore } from './outbox.js'
 import type { MailServers } from './server-settings.js'
 import {
   type MailAttachment,
@@ -144,7 +144,12 @@ async function textOf<Message extends OutboxMessage>(
     )
   }
 
-  return message.body.replace(invitationLinkPlaceholder, await job.invitationLinks(message))
+  // Made only while the message is held as this attempt claimed it: one
+  // that was overtaken would replace the link of the message that went out.
+  return message.body.replace(
+    invitationLinkPlaceholder,
+    await job.invitationLinks(message, (tx) => job.outbox.holdWaiting(tx, message)),
+  )
 }
 
 function asFailure(error: unknown): MailDeliveryError {
@@ -213,8 +218,7 @@ export async function runMailCycle<Message extends OutboxMessage>(
       // moment the database wrote it, a little after `now`, and would
       // otherwise wait for the next pass.
       const actor = { tenantId, reason: 'mail' }
-      const due = clock()
-      const claimed = await job.database.forTenant(actor, (tx) => job.outbox.claimDue(tx, due))
+      const claimed = await job.database.forTenant(actor, (tx) => job.outbox.claimDue(tx, clock))
 
       if (claimed.length === 0) {
         continue
@@ -229,22 +233,79 @@ export async function runMailCycle<Message extends OutboxMessage>(
           let failure: MailDeliveryError | null = serverDown
 
           if (failure === null) {
+            let holding = false
+            let asked = false
+
             try {
-              await transport.send(
-                outgoing(
-                  message,
-                  configuration.from,
-                  await textOf(job, message),
-                  job.attachments ? await job.attachments(message) : [],
-                ),
+              // Made before the message is held: text and files may write,
+              // and a write waits for the locks a deletion holds while that
+              // waits for the held row.
+              const mail = outgoing(
+                message,
+                configuration.from,
+                await textOf(job, message),
+                job.attachments ? await job.attachments(message) : [],
               )
-              await job.database.forTenant(actor, (tx) =>
-                job.outbox.markSent(tx, message.id, clock()),
-              )
-              report.sent += 1
+              // Sent while held as it was claimed (GHSA-rwx6-q8x4-7q47): a
+              // deletion that empties it meanwhile waits until it is out,
+              // unless the connection to the database ends meanwhile, and one
+              // that came before leaves nothing to send.
+              let delivered = false
+
+              holding = true
+              const went = await job.database
+                .forTenant(actor, async (tx) => {
+                  if (!(await job.outbox.holdWaiting(tx, message))) {
+                    return false
+                  }
+
+                  asked = true
+                  await transport.send(mail)
+                  delivered = true
+
+                  return true
+                })
+                // The server took it: an end of the transaction that fails
+                // after that, with the connection to the database lost, does
+                // not make it a failure to be tried again.
+                .catch((error: unknown) => {
+                  if (delivered) {
+                    return true
+                  }
+
+                  throw error
+                })
+
+              if (went) {
+                // Taken by the server: a mark that fails is tried once more
+                // and never becomes a failed delivery, which would put the
+                // message back at once. Should both fail, the claim runs out
+                // and the next pass sends it again after `claimMinutes`.
+                const mark = () =>
+                  job.database.forTenant(actor, (tx) => job.outbox.markSent(tx, message, clock()))
+
+                await mark()
+                  .catch(mark)
+                  .catch((error: unknown) => {
+                    console.warn(
+                      `Eine versendete E-Mail ließ sich nicht als versendet vermerken und geht in ${String(claimMinutes)} Minuten noch einmal hinaus: ${String(error)}`,
+                    )
+                  })
+                report.sent += 1
+              }
 
               continue
             } catch (error) {
+              // The database failed while the message was held, before the
+              // server was asked: nothing was tried, and the claim runs out
+              // for a later pass without counting as a failed delivery.
+              if (holding && !asked) {
+                console.warn(
+                  `Eine E-Mail ließ sich nicht zum Versand halten und geht in ${String(claimMinutes)} Minuten noch einmal: ${String(error)}`,
+                )
+                continue
+              }
+
               failure = asFailure(error)
 
               // A sender the server turns away turns away every message of
@@ -269,7 +330,7 @@ export async function runMailCycle<Message extends OutboxMessage>(
               `Eine E-Mail an ${message.recipientAddress} ließ sich nicht zustellen und wird ` +
                 `nicht mehr versucht: ${reported.message}`,
             )
-          } else {
+          } else if (outcome === 'retry') {
             report.retried += 1
           }
         }

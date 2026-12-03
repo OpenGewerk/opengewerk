@@ -302,15 +302,19 @@ export const closingTransitionMail =
  * the question's own transaction, half a minute for a connection and two
  * minutes for each of its six statements (its begin, the settings of the
  * business, the frozen content, the claim of the transition twice, its
- * commit), fifteen seconds for the name of the server (`destinationOf`) and
- * two minutes for the message (`whole` in `smtpTransport`): 14 minutes 45
- * seconds at the most, so that the twenty leave room and are not to be cut.
- * The two minutes end the conversation with the server as well, not only the
- * wait for it (opengewerk#1036); what has left this process by then still
- * arrives, in the time the line takes, and the five minutes over the bound
- * leave room for that.
+ * commit), the transaction that holds the message while it is sent (half a
+ * minute for a connection, two minutes for each of its begin, the settings of
+ * the business and the hold of the row, which waits for a deletion that holds
+ * it: GHSA-rwx6-q8x4-7q47), fifteen seconds for the name of the server
+ * (`destinationOf`) and two minutes for the message (`whole` in
+ * `smtpTransport`): 21 minutes 15 seconds at the most, so that the
+ * twenty-seven leave room and are not to be cut. The two minutes end the
+ * conversation with the server as well, not only the wait for it
+ * (opengewerk#1036); what has left this process by then still arrives, in the
+ * time the line takes, and the five minutes and more over the bound leave
+ * room for that.
  */
-const transmittingAhead = 20 * 60 * 1000
+const transmittingAhead = 27 * 60 * 1000
 
 /**
  * The day a message sent from this moment reaches the mail server by, at the

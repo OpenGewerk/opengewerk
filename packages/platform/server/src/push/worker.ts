@@ -44,7 +44,7 @@ export interface PushReport {
 /** What sending needs of a store, the same whatever an application's entries and occasions are. */
 export type DeliveringStore = Pick<
   PushStore,
-  'claimDue' | 'giveUpLate' | 'markSent' | 'markFailed' | 'forget'
+  'claimDue' | 'giveUpLate' | 'markSent' | 'markFailed' | 'forget' | 'stillWaiting'
 >
 
 /** What sending needs: the database, the key and the way out, and the store. */
@@ -62,35 +62,58 @@ function empty(): { -readonly [Key in keyof PushReport]: PushReport[Key] } {
 /**
  * Sends what is due in one tenant, or only the messages named, and writes
  * down what became of each: sent, tried again later, given up, or the device
- * taken off because its subscription is gone.
+ * taken off because its subscription is gone. `clock` is asked again for the
+ * claim, after it waited for the write locks of the tenant.
  */
 export async function sendDuePush(
   job: PushSending,
   tenantId: TenantId,
-  now: Date,
+  clock: () => Date,
   only?: readonly string[],
 ): Promise<PushReport> {
   const report = empty()
   const actor = { tenantId, reason: 'push' }
+  const now = clock()
   const claimed = await job.database.forTenant(actor, async (tx) => {
     report.failed += await job.store.giveUpLate(tx, now)
 
-    return job.store.claimDue(tx, now, only)
+    return job.store.claimDue(tx, clock, only)
   })
 
   for (const { message, subscription } of claimed) {
+    // The browser may be somebody else's by now: a device taken off or handed
+    // on while the pass worked on another message took this one with it.
+    if (!(await job.database.forTenant(actor, (tx) => job.store.stillWaiting(tx, message)))) {
+      continue
+    }
+
+    // The time to live from the moment it goes, after whatever the pass waited
+    // for before; one that ran out meanwhile is left to `giveUpLate`.
+    const sending = clock()
+    const ttl = (message.expiresAt.getTime() - sending.getTime()) / 1000
+
+    if (ttl <= 0) {
+      continue
+    }
+
+    // The answer counts from when it came: a wait for a lock or for the
+    // service before it would bring the next attempt forward. One moment for
+    // the wait a date in `Retry-After` names and for the mark that adds it.
+    let answeredAt: Date | null = null
     const outcome = await deliver(
       job.post,
       subscription,
       { title: message.title, body: message.body, url: message.url, tag: message.cause },
       job.vapid,
-      now,
-      (message.expiresAt.getTime() - now.getTime()) / 1000,
+      sending,
+      ttl,
+      () => (answeredAt ??= clock()),
     )
+    const answered = answeredAt ?? clock()
 
     switch (outcome.kind) {
       case 'sent':
-        await job.database.forTenant(actor, (tx) => job.store.markSent(tx, message.id, now))
+        await job.database.forTenant(actor, (tx) => job.store.markSent(tx, message.id, answered))
         report.sent += 1
         break
       case 'gone':
@@ -110,14 +133,14 @@ export async function sendDuePush(
               permanent: outcome.kind === 'refused',
               afterSeconds: outcome.kind === 'retry' ? outcome.afterSeconds : null,
             },
-            now,
+            answered,
           ),
         )
 
         if (result === 'failed') {
           report.failed += 1
           console.warn(`Eine Push-Nachricht wird nicht mehr versucht: ${outcome.reason}`)
-        } else {
+        } else if (result === 'retry') {
           report.retried += 1
         }
 
@@ -161,7 +184,7 @@ export async function runPushCycle<Entry extends string, Occasion extends string
       // The clock asked again: a message raised a moment ago carries the
       // moment the database wrote it, a little after `now`, and would
       // otherwise wait for the next pass.
-      const sent = await sendDuePush(job, tenantId, clock())
+      const sent = await sendDuePush(job, tenantId, clock)
 
       total.sent += sent.sent
       total.retried += sent.retried

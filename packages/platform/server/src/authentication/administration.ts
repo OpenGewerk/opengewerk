@@ -6,7 +6,7 @@ import {
   type TenantId,
   type TenantIdentity,
 } from '@opengewerk/platform-domain'
-import { and, count, eq, inArray, isNull, like, max, ne, sql } from 'drizzle-orm'
+import { and, count, eq, inArray, isNull, like, max, ne, type SQL, sql } from 'drizzle-orm'
 
 import type { Actor, Database, TenantTransaction } from '../database/database.js'
 import { newId } from '../database/identifier.js'
@@ -1135,11 +1135,11 @@ export async function accountsOf(
 }
 
 /** An invitation nobody has used, called back or let run out. The job that mails one asks the same. */
-export function stillOpen() {
+export function stillOpen(at: SQL = sql`now()`) {
   return and(
     isNull(invitations.redeemedAt),
     isNull(invitations.revokedAt),
-    sql`${invitations.expiresAt} > now()`,
+    sql`${invitations.expiresAt} > ${at}`,
   )
 }
 

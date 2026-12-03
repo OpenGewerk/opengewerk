@@ -5,6 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type ProbeFoundation, probeFoundation } from '../authentication/probe-application.js'
 import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
+import { standingInLine } from '../database/test-database.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import { probeMailOutbox } from '../database/probe-schema.js'
 import {
   claimMinutes,
@@ -42,6 +44,7 @@ async function aMessage(
     readonly cause?: string
     readonly nextAttemptAt?: Date
     readonly parcelNumber?: string
+    readonly attempts?: number
   } = {},
 ) {
   const tenantId = over.tenantId ?? north.id
@@ -59,6 +62,7 @@ async function aMessage(
         subject: 'Ein Paket wartet',
         body: 'Am Empfang wartet ein Paket.',
         ...(over.nextAttemptAt ? { nextAttemptAt: over.nextAttemptAt } : {}),
+        ...(over.attempts === undefined ? {} : { attempts: over.attempts }),
       })
       .returning(),
   )
@@ -135,7 +139,7 @@ describe('a message in the outbox', () => {
     expect(claimed.map((message) => message.id)).toEqual([first.id, second.id])
   })
 
-  it('is claimed by one pass only, while the other passes it by without waiting', async () => {
+  it('is claimed by one pass only, the other waiting for its claim and finding it no longer due', async () => {
     const now = new Date()
     const message = await aMessage({ nextAttemptAt: new Date(now.getTime() - 1) })
 
@@ -156,21 +160,153 @@ describe('a message in the outbox', () => {
       return rows
     })
 
-    await firstHasClaimed
+    // A first claim that fails says so instead of leaving the test waiting.
+    await Promise.race([firstHasClaimed, first])
 
-    // A pass that waited for the first would wait for as long as the first
-    // stays open, and a slow mail server would hold up every other pass.
+    // The claim holds the write locks of the tenant first, as every logged
+    // change does (opengewerk#1172): the second waits for the first to end.
     const second = database.forTenant(actor(), (tx) => outbox.claimDue(tx, now))
-    const waited = await Promise.race([
-      second.then((rows) => rows.map((row) => row.id)),
-      new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
-    ])
 
-    release()
-    await second
+    try {
+      // Let go only once PostgreSQL says the second waits for a lock: one that
+      // had not reached the database yet would pass a timer all the same.
+      await standingInLine(admin, 1)
+    } finally {
+      // Both transactions end, whatever the second did.
+      release()
+      await Promise.allSettled([first, second])
+    }
+
+    expect((await first).map((row) => row.id)).toEqual([message.id])
+    expect(await second).toEqual([])
+  })
+
+  it('is looked for without waiting for a logged change of the tenant while none is due', async () => {
+    const now = new Date()
+    // Due only in a minute, and nothing else waits.
+    await aMessage({ nextAttemptAt: new Date(now.getTime() + 60_000) })
+
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A long logged change, a catalog taken over perhaps: it holds the write
+    // locks of the tenant until it ends.
+    const changing = database.forTenant(actor(), async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    const claim = database.forTenant(actor(), (tx) => outbox.claimDue(tx, now))
+    let waited: readonly string[] | 'waiting'
+
+    try {
+      waited = await Promise.race([
+        claim.then((rows) => rows.map((row) => row.id)),
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+      ])
+    } finally {
+      // Both transactions end, whatever the claim did.
+      release()
+      await Promise.allSettled([changing, claim])
+    }
 
     expect(waited).toEqual([])
-    expect((await first).map((row) => row.id)).toEqual([message.id])
+  })
+
+  it('counts its claim from after it waited for the write locks of the tenant', async () => {
+    const start = new Date()
+    const message = await aMessage({ nextAttemptAt: new Date(start.getTime() - 1) })
+    let time = start
+
+    let release = () => {}
+    const ended = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const holdingWrites = new Promise<void>((resolve) => {
+      heldOnce = resolve
+    })
+
+    // A long logged change: it holds the write locks of the tenant until it ends.
+    const changing = database.forTenant(actor(), async (tx) => {
+      await holdTenantWrites(tx)
+      heldOnce()
+      await ended
+    })
+
+    // A change that fails says so instead of leaving the test waiting.
+    await Promise.race([holdingWrites, changing])
+
+    const claim = database.forTenant(actor(), (tx) => outbox.claimDue(tx, () => time))
+
+    try {
+      await standingInLine(admin, 1)
+      // The claim waited longer than a claim lasts.
+      time = new Date(start.getTime() + (claimMinutes + 5) * 60_000)
+    } finally {
+      // Both transactions end, whatever the claim did.
+      release()
+      await Promise.allSettled([changing, claim])
+    }
+
+    const [claimed] = await claim
+
+    expect(claimed?.id).toBe(message.id)
+    expect(claimed?.nextAttemptAt).toEqual(new Date(time.getTime() + claimMinutes * 60_000))
+  })
+
+  it('is passed by without waiting while it is being sent', async () => {
+    const now = new Date()
+    const message = await aMessage({ nextAttemptAt: new Date(now.getTime() - 1) })
+
+    let release = () => {}
+    const sent = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let heldOnce = () => {}
+    const sending = new Promise<boolean>((resolve) => {
+      heldOnce = () => resolve(true)
+    })
+
+    // Held as the pass holds it while the mail server takes its time.
+    const holding = database.forTenant(actor(), async (tx) => {
+      const held = await outbox.holdWaiting(tx, message)
+      heldOnce()
+      await sent
+
+      return held
+    })
+
+    // Holding that fails says so instead of leaving the test waiting.
+    await Promise.race([sending, holding])
+
+    // A slow mail server holds up no other pass: the held row is skipped.
+    const second = database.forTenant(actor(), (tx) => outbox.claimDue(tx, now))
+    let waited: readonly string[] | 'waiting'
+
+    try {
+      waited = await Promise.race([
+        second.then((rows) => rows.map((row) => row.id)),
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+      ])
+    } finally {
+      // Both transactions end, whatever the second did.
+      release()
+      await Promise.allSettled([holding, second])
+    }
+
+    expect(waited).toEqual([])
+    expect(await holding).toBe(true)
   })
 
   it('is claimed only in its own tenant', async () => {
@@ -189,13 +325,26 @@ describe('a message in the outbox', () => {
       message.id,
     ])
 
-    await database.forTenant(actor(), (tx) => outbox.markSent(tx, message.id, now))
+    await database.forTenant(actor(), (tx) => outbox.markSent(tx, message, now))
 
     expect(await stateOf(message.id)).toMatchObject({
       status: 'sent',
       last_error: null,
       sent_at: now,
     })
+  })
+
+  it('is not marked sent by an attempt claimed before the one it waits for', async () => {
+    // Claimed a fifth time once the claim of the fourth ran out, after the
+    // fourth had sent: the fifth made a link of its own and sends again.
+    const message = await aMessage({ attempts: 5 })
+    const before = await stateOf(message.id)
+
+    await database.forTenant(actor(), (tx) =>
+      outbox.markSent(tx, { id: message.id, attempts: 4 }, new Date()),
+    )
+
+    expect(await stateOf(message.id)).toEqual(before)
   })
 })
 
@@ -206,7 +355,7 @@ describe('a message that did not go out', () => {
   })
 
   it('is tried again after its wait, with the reason it failed', async () => {
-    const message = await aMessage()
+    const message = await aMessage({ attempts: 3 })
     const now = new Date()
     const failure = new MailDeliveryError('Verbindung abgebrochen', 'ECONNECTION', null)
 
@@ -223,7 +372,7 @@ describe('a message that did not go out', () => {
   })
 
   it('is given up on after an answer that will not change, and stays with it', async () => {
-    const message = await aMessage()
+    const message = await aMessage({ attempts: 1 })
     const now = new Date()
     const refused = new MailDeliveryError('Postfach unbekannt', 'EENVELOPE', 550)
 
@@ -239,21 +388,43 @@ describe('a message that did not go out', () => {
   })
 
   it('is given up on after the last attempt', async () => {
-    const message = await aMessage()
+    const message = await aMessage({ attempts: maximumAttempts - 1 })
     const failure = new MailDeliveryError('Zeit abgelaufen', 'ETIMEDOUT', null)
 
     const before = await database.forTenant(actor(), (tx) =>
       outbox.markFailed(tx, { id: message.id, attempts: maximumAttempts - 1 }, failure, new Date()),
     )
+    const waiting = await stateOf(message.id)
+    await admin.query('update mail_outbox set attempts = $2 where id = $1', [
+      message.id,
+      maximumAttempts,
+    ])
     const last = await database.forTenant(actor(), (tx) =>
       outbox.markFailed(tx, { id: message.id, attempts: maximumAttempts }, failure, new Date()),
     )
 
     expect([before, last]).toEqual(['retry', 'failed'])
+    expect(waiting?.status).toBe('pending')
+    expect((await stateOf(message.id))?.status).toBe('failed')
+  })
+
+  it('keeps a later attempt as it is when the failure of an earlier one comes late', async () => {
+    // Claimed a fifth time once the claim of the fourth ran out, while the
+    // fourth was still under way.
+    const message = await aMessage({ attempts: 5 })
+    const refused = new MailDeliveryError('Postfach unbekannt', 'EENVELOPE', 550)
+    const before = await stateOf(message.id)
+
+    expect(
+      await database.forTenant(actor(), (tx) =>
+        outbox.markFailed(tx, { id: message.id, attempts: 4 }, refused, new Date()),
+      ),
+    ).toBe('overtaken')
+    expect(await stateOf(message.id)).toEqual(before)
   })
 
   it('keeps no more of a reason than fits', async () => {
-    const message = await aMessage()
+    const message = await aMessage({ attempts: 1 })
     const failure = new MailDeliveryError('x'.repeat(2_000), null, null)
 
     await database.forTenant(actor(), (tx) =>
@@ -270,7 +441,7 @@ describe('the messages of a tenant that removed its mail server', () => {
     const sent = await aMessage()
     const elsewhere = await aMessage({ tenantId: south.id })
     const now = new Date()
-    await database.forTenant(actor(), (tx) => outbox.markSent(tx, sent.id, now))
+    await database.forTenant(actor(), (tx) => outbox.markSent(tx, sent, now))
 
     await database.forTenant(actor(), (tx) =>
       outbox.giveUpPending(tx, 'Der Mailserver wurde entfernt.', now),
