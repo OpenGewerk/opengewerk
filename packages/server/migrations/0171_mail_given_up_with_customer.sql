@@ -1,0 +1,57 @@
+-- A customer restricted on a request for deletion (Art. 18 DSGVO) or deleted
+-- gives up the mails that still wait for him (GHSA-f2jx-4jhv-f898). The pass
+-- asks before it makes the files of a mail and sends it held as it was
+-- claimed; a restriction or deletion that came in between touched no row of
+-- the outbox, and the mail went all the same. Given up here, the pass finds
+-- it no longer waiting, and one being sent at that moment holds its row: the
+-- change waits until it is out.
+--
+-- His mails are the ones written for him: every writer of a mail to a
+-- customer keeps him with it since 0136. A mail to somebody of the staff
+-- names no customer and stays; one written before 0136 is refused by the pass
+-- when it asks, as before. Only what still waits; a mail the office asks for
+-- after a deletion goes as before (#1065).
+--
+-- The change holds the write locks of the business before it locks a row of
+-- the outbox, as every pass over the outbox does (opengewerk#1172). A
+-- customer travels to the devices, and the counter of the sync takes them
+-- before his row is written; a request for deletion does not, and there the
+-- trigger runs after "audit_changes", whose name sorts first. A mail waiting for a
+-- customer restricted or deleted before this release is refused by the pass
+-- as before; it can meet no change in between any more.
+CREATE OR REPLACE FUNCTION "give_up_mail_of_customer"(p_tenant uuid, p_customer uuid, p_reason text) RETURNS void
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	UPDATE public.mail_outbox
+	   SET status = 'failed', last_error = p_reason, updated_at = now()
+	 WHERE tenant_id = p_tenant AND customer_id = p_customer AND status = 'pending';
+END;
+$$;--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "customer_deleted_gives_up_mail"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	PERFORM public.give_up_mail_of_customer(new.tenant_id, new.id,
+		'Der Kunde ist inzwischen gelöscht. Die Nachricht geht deshalb nicht mehr hinaus.');
+	RETURN NULL;
+END;
+$$;--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "customer_restricted_gives_up_mail"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	PERFORM public.give_up_mail_of_customer(new.tenant_id, new.customer_id,
+		'Der Kunde ist auf einen Antrag auf Löschung eingeschränkt. Die Nachricht geht deshalb nicht mehr hinaus.');
+	RETURN NULL;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "mail_given_up_with_customer" AFTER UPDATE OF "deleted_at" ON "customers"
+	FOR EACH ROW WHEN (old.deleted_at IS NULL AND new.deleted_at IS NOT NULL)
+	EXECUTE FUNCTION "customer_deleted_gives_up_mail"();--> statement-breakpoint
+CREATE TRIGGER "mail_given_up_with_restriction" AFTER UPDATE OF "status" ON "erasure_requests"
+	FOR EACH ROW WHEN (new.status = 'restricted' AND old.status IS DISTINCT FROM 'restricted' AND new.customer_id IS NOT NULL)
+	EXECUTE FUNCTION "customer_restricted_gives_up_mail"();

@@ -9,7 +9,7 @@ import {
   smtpTransport,
 } from '@opengewerk/platform-server'
 import { eq } from 'drizzle-orm'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { aMailServer, fakeSmtpServer, testKey } from '@opengewerk/platform-server/testing'
 
@@ -22,6 +22,7 @@ import {
   resetToMigrated,
   sessionWaitsForALock,
 } from '../database/test-database.js'
+import { deletedCustomerMail, restrictedCustomerMail } from './attachments.js'
 import { maximumAttempts, outbox } from './outbox.js'
 import { saveMailServer } from './server-settings.js'
 import { type MailJob, runMailCycle } from './worker.js'
@@ -741,6 +742,201 @@ describe('a message and the deletion of what it names', () => {
       (await admin.query('select status, last_error from mail_outbox where id = $1', [id])).rows,
     ).toEqual([{ status: 'failed', last_error: 'Kunde gelöscht' }])
   })
+})
+
+describe('a message to a customer restricted or deleted on its way (GHSA-f2jx-4jhv-f898)', () => {
+  /** A customer of the business and the confirmation of an appointment waiting for him. */
+  async function aCustomerMail(): Promise<{ readonly customer: string; readonly mail: string }> {
+    const customer = newId()
+
+    await admin.query(
+      `insert into customers (id, tenant_id, kind, name, email)
+       values ($1, $2, 'private', 'Familie Berg', 'berg@example.org')`,
+      [customer, north],
+    )
+
+    const [row] = await database.forTenant({ tenantId: north, reason: 'notification' }, (tx) =>
+      tx
+        .insert(mailOutbox)
+        .values({
+          tenantId: north,
+          kind: 'appointment_confirmation',
+          cause: `appointment_confirmation:${newId()}`,
+          senderName: 'Elektro Nord GmbH',
+          recipientAddress: 'berg@example.org',
+          recipientName: 'Familie Berg',
+          subject: 'Ihr Termin',
+          body: 'Guten Tag',
+          customerId: customer as never,
+        })
+        .returning({ id: mailOutbox.id }),
+    )
+
+    // A request for deletion, open, as it came in before.
+    await asLead((lead) =>
+      lead.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, answer_due_on, created_by)
+         values ($1, $2, current_date, 'letter', current_date, 'britta')`,
+        [north, customer],
+      ),
+    )
+
+    return { customer, mail: row!.id }
+  }
+
+  /** A statement in the name of whoever leads, in a transaction of its own. */
+  async function asLead(work: (lead: PoolClient) => Promise<unknown>) {
+    const lead = await admin.connect()
+
+    try {
+      await lead.query('begin')
+      await lead.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'britta', true),
+                set_config('app.reason', 'Löschanfrage beantwortet', true)`,
+        [north],
+      )
+      await work(lead)
+      await lead.query('commit')
+    } catch (error) {
+      await lead.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      lead.release()
+    }
+  }
+
+  /** The request answered by restricting the customer, its first logged change. */
+  async function restrict(customer: string) {
+    await asLead((lead) =>
+      lead.query(
+        "update erasure_requests set status = 'restricted', restricted_at = now() where customer_id = $1",
+        [customer],
+      ),
+    )
+  }
+
+  async function remove(customer: string) {
+    await admin.query('update customers set deleted_at = now() where id = $1', [customer])
+  }
+
+  const changes = [
+    [
+      'restricted on a request for deletion',
+      restrict,
+      restrictedCustomerMail,
+      'update erasure_requests%',
+    ],
+    ['deleted', remove, deletedCustomerMail, 'update customers%'],
+  ] as const
+
+  // Asked before its files are made; the change comes after the question.
+  it.each(changes)(
+    'is not sent once its customer is %s while its files are made',
+    async (_, change, reason) => {
+      const { customer, mail } = await aCustomerMail()
+      const post = recording()
+
+      await runMailCycle({
+        ...job(post.transport, morning),
+        attachments: async () => {
+          await change(customer)
+
+          return []
+        },
+      })
+
+      expect(post.sent.filter((sent) => sent.to.address === 'berg@example.org')).toEqual([])
+      expect(
+        (await admin.query('select status, last_error from mail_outbox where id = $1', [mail]))
+          .rows,
+      ).toEqual([{ status: 'failed', last_error: reason }])
+    },
+  )
+
+  // Held while it goes out: the change waits for it, and it stays sent.
+  it.each(changes)(
+    'is out before its customer is %s while it is sent, and stays sent',
+    async (_, change, _reason, statement) => {
+      const { customer, mail } = await aCustomerMail()
+      let changing: Promise<unknown> = Promise.resolve()
+      const sent: OutgoingMail[] = []
+      const transport: MailTransport = {
+        send: async (outgoing) => {
+          changing = change(customer)
+          await sessionWaitsForALock(admin, statement)
+          sent.push(outgoing)
+        },
+        verify: () => Promise.resolve(),
+        close: () => undefined,
+      }
+
+      await runMailCycle({ ...job(transport, morning), attachments: () => Promise.resolve([]) })
+      await changing
+
+      expect(sent.filter((outgoing) => outgoing.to.address === 'berg@example.org')).toHaveLength(1)
+      expect(
+        (await admin.query('select status from mail_outbox where id = $1', [mail])).rows,
+      ).toEqual([{ status: 'sent' }])
+    },
+  )
+
+  // Only what still waits: a mail that went out stays as it went.
+  it.each(changes)(
+    'leaves a mail that went out as it is when its customer is %s',
+    async (_, change) => {
+      const { customer, mail } = await aCustomerMail()
+
+      await admin.query(
+        "update mail_outbox set status = 'sent', sent_at = now(), last_error = null where id = $1",
+        [mail],
+      )
+      await change(customer)
+
+      expect(
+        (await admin.query('select status, last_error from mail_outbox where id = $1', [mail]))
+          .rows,
+      ).toEqual([{ status: 'sent', last_error: null }])
+    },
+  )
+
+  // The change holds the write locks of the business before it locks a row of
+  // the outbox, as a mark of the pass does: the mark holds them first here.
+  it.each(changes)(
+    'is given up when its customer is %s beside a mark of it, without the two waiting for each other',
+    async (_, change, reason, statement) => {
+      const { customer, mail } = await aCustomerMail()
+      const marking = await admin.connect()
+      let changing: Promise<{ readonly failed: unknown } | null> | null = null
+
+      try {
+        await marking.query('begin')
+        await marking.query(
+          `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'britta', true),
+                  set_config('app.reason', 'mail', true)`,
+          [north],
+        )
+        await marking.query('select public.file_naming_lock($1)', [north])
+
+        changing = change(customer).then(
+          () => null,
+          (error: unknown) => ({ failed: error }),
+        )
+        await sessionWaitsForALock(admin, statement)
+        await marking.query('update mail_outbox set updated_at = now() where id = $1', [mail])
+        await marking.query('commit')
+      } finally {
+        await marking.query('rollback').catch(() => undefined)
+        marking.release()
+        await changing
+      }
+
+      expect(await changing).toBeNull()
+      expect(
+        (await admin.query('select status, last_error from mail_outbox where id = $1', [mail]))
+          .rows,
+      ).toEqual([{ status: 'failed', last_error: reason }])
+    },
+  )
 })
 
 describe('a message out while its mail server is removed', () => {
