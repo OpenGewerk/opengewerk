@@ -1007,22 +1007,22 @@ function holdsValuesOfTheServer(conflict: SyncConflictRow): boolean {
 }
 
 /**
- * The records among those of the conflicts that the person asking sees,
- * asked in the transaction of the request, so under its row level security,
- * and narrowed as a pull would narrow them for the person (`narrow`). A
- * record a pull would not hand them was told by its conflict all the same:
- * an update sent for the attendance of a colleague, whose record a pull
- * keeps from whoever reads only their own, came back with what it holds. A
- * record marked as deleted is seen; a record of an entity nothing knows is
- * not.
+ * The records among those of the conflicts that the person asking sees, as
+ * they are now, by entity and id: asked in the transaction of the request, so
+ * under its row level security, and narrowed as a pull would narrow them for
+ * the person (`narrow`). A record a pull would not hand them was told by its
+ * conflict all the same: an update sent for the attendance of a colleague,
+ * whose record a pull keeps from whoever reads only their own, came back with
+ * what it holds. A record marked as deleted is seen; a record of an entity
+ * nothing knows is not.
  */
 async function seenRecords(
   tx: TenantTransaction,
   conflicts: readonly SyncConflictRow[],
   tableFor: (entity: string) => PgTable | null,
   narrow: (entity: string) => SQL | undefined,
-): Promise<Set<string>> {
-  const seen = new Set<string>()
+): Promise<Map<string, RecordState>> {
+  const seen = new Map<string, RecordState>()
 
   for (const entity of new Set(conflicts.map((conflict) => conflict.entity))) {
     const table = tableFor(entity)
@@ -1036,12 +1036,12 @@ async function seenRecords(
       .filter((conflict) => conflict.entity === entity)
       .map((conflict) => conflict.recordId)
     const rows = await tx
-      .select({ id })
+      .select()
       .from(table)
       .where(and(inArray(id, ids), narrow(entity)))
 
-    for (const row of rows) {
-      seen.add(`${entity}:${String(row.id)}`)
+    for (const row of rows as Record<string, unknown>[]) {
+      seen.set(`${entity}:${String(row['id'])}`, toRecordState(table, row))
     }
   }
 
@@ -1071,6 +1071,12 @@ export const mostOpenConflicts = 200
  * sees it, the conflict comes without fields and values, so that it can be
  * closed and says no more than that it is there. A conflict without a value
  * of the server keeps what the person put in.
+ *
+ * What the server holds goes out as it is now, never as the conflict found
+ * it: whether the person sees a record can depend on what it holds, and what
+ * it held when the conflict came may be just what kept it from them then. A
+ * record kept from somebody for a value it held when their device met it
+ * showed that value in the list once it held it no longer.
  */
 
 export async function openConflicts(
@@ -1095,19 +1101,35 @@ export async function openConflicts(
     .orderBy(asc(syncConflicts.recordedAt))
     .limit(most)
   const seen =
-    open.length === 0 ? new Set<string>() : await seenRecords(tx, open, tableFor, await narrowing())
+    open.length === 0
+      ? new Map<string, RecordState>()
+      : await seenRecords(tx, open, tableFor, await narrowing())
 
-  return open.map((conflict) =>
-    holdsValuesOfTheServer(conflict) && !seen.has(`${conflict.entity}:${conflict.recordId}`)
-      ? { ...conflict, fields: [], wanted: {}, seen: {}, found: {} }
-      : // Without the stamp also where a conflict written before kept it (`record`).
-        {
-          ...conflict,
-          found: Object.fromEntries(
-            Object.entries(conflict.found).filter(([field]) => !leftOnTheServer.includes(field)),
-          ),
-        },
-  )
+  return open.map((conflict) => {
+    const current = seen.get(`${conflict.entity}:${conflict.recordId}`)
+
+    if (current === undefined) {
+      return holdsValuesOfTheServer(conflict)
+        ? { ...conflict, fields: [], wanted: {}, seen: {}, found: {} }
+        : // Without the stamp also where a conflict written before kept it (`record`).
+          {
+            ...conflict,
+            found: Object.fromEntries(
+              Object.entries(conflict.found).filter(([field]) => !leftOnTheServer.includes(field)),
+            ),
+          }
+    }
+
+    // The fields it is about, with what the record holds now.
+    return {
+      ...conflict,
+      found: Object.fromEntries(
+        Object.keys(conflict.found)
+          .filter((field) => !leftOnTheServer.includes(field))
+          .map((field) => [field, current[field] ?? null]),
+      ),
+    }
+  })
 }
 
 /**

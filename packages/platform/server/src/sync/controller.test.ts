@@ -1614,10 +1614,12 @@ describe('the conflicts', () => {
     }
 
     // In sight again, the two left open have their values back: what is shown
-    // is asked when the list is, not when the conflict came.
+    // is asked when the list is, not when the conflict came, and what the
+    // server holds is what the shelf holds now, also where the conflict found
+    // nothing of it.
     expect((await conflictsOf(on(lena(), 'lenas-phone')).expect(200)).body).toMatchObject([
       { wanted: { label: 'Speicher' }, seen: { label: 'Geheim' }, found: { label: 'Geheim' } },
-      { wanted: { label: 'Keller' }, seen: { label: 'Geheim' }, found: { label: null } },
+      { wanted: { label: 'Keller' }, seen: { label: 'Geheim' }, found: { label: 'Geheim' } },
     ])
   })
 

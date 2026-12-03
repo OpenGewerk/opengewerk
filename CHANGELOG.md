@@ -114,9 +114,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   an einen Zugang mit „Aufträge ansehen“, ein Protokoll, das den Kunden als Betreiber oder Auftraggeber nennt oder von
   dieser Seite unterschrieben ist, nur an einen mit „Kunden ansehen“. Ein Gerät, dem eines der beiden Rechte genommen
   wird, wirft die Protokolle weg und holt sie neu, ebenso, wenn ein Protokoll in seinem Bereich erst später den Kunden
-  nennt oder ihn nicht mehr nennt. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich
+  nennt oder ihn nicht mehr nennt. Die Liste der Konflikte zeigt den Stand des Servers so, wie der Datensatz heute ist
+  und die Person ihn sieht, nicht mehr so, wie er beim Konflikt war. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich
   verlangte nur „Anlagen ansehen“, und eine eigene Rolle bekam so Namen, Anschriften und Aufträge auf ihr Gerät, die er
-  ihr sonst nicht gab.
+  ihr sonst nicht gab. Ein Konflikt hielt dazu den Betreiber, den ein Protokoll hatte, als das Gerät es traf, und zeigte
+  ihn, sobald das Protokoll ihn nicht mehr nannte.
 - Drucke rund um Anlagen nennen Objekt, Kunde und Auftrag nur noch mit den Rechten dazu (GHSA-3j7w-89qg-mfxh). Die
   Prüfberichte nach DGUV Vorschrift 3 und eines Objekts verlangen zusätzlich „Objekte ansehen“ und nennen den Kunden nur
   mit „Kunden ansehen“. Das PDF eines Protokolls, Stringplan und Komponentenliste, die Mappe einer Übergabe, das

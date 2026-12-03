@@ -1803,6 +1803,66 @@ describe('what a device gets back', () => {
     expect(JSON.stringify(open)).not.toContain('Familie Berg')
   })
 
+  // A conflict met while the protocol named the customer keeps what it
+  // found; the list shows what the protocol holds now, so that the operator
+  // it found does not come out once he is taken out again.
+  it('lists a conflict about a protocol with what it holds now, not the operator it found', async () => {
+    const wallbox = await installation('Wallbox, Betreiber wieder geleert')
+    const id = newId()
+    const noCustomers = onDevice(
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+      }),
+      'telefon-ohne-kunden-2',
+    )
+    const listed = async () =>
+      (
+        (await http().get('/sync/conflicts').set('x-test-identity', noCustomers).expect(200))
+          .body as Record<string, unknown>[]
+      ).filter((entry) => entry['recordId'] === id)
+
+    // Seen on the device without its operator, which the office put in since.
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', '{"operator":""}')`,
+      [id, north.id, wallbox.id],
+    )
+    await admin.query('update form_records set values = $2 where id = $1', [
+      id,
+      JSON.stringify({ operator: 'Familie Berg\nBirkenweg 7, 69214 Eppelheim' }),
+    ])
+
+    const answer = await push(noCustomers, 'telefon-ohne-kunden-2', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: '{"operator":""}', to: '{"operator":"Familie Lind"}' }],
+      }),
+    ])
+
+    expect(answer.receipts[0]?.outcome).toBe('conflict')
+    expect(await listed()).toMatchObject([{ fields: [], wanted: {}, seen: {}, found: {} }])
+
+    // The office takes the operator out again.
+    await admin.query('update form_records set values = $2 where id = $1', [
+      id,
+      JSON.stringify({ operator: '' }),
+    ])
+
+    const [shown] = await listed()
+
+    expect(shown).toMatchObject({ fields: ['values'] })
+    expect(JSON.parse(String((shown?.['found'] as Record<string, unknown>)['values']))).toEqual({
+      operator: '',
+    })
+    expect(JSON.stringify(shown)).not.toContain('Familie Berg')
+  })
+
   it('sees a record that was deleted, which is why it is only marked', async () => {
     const board = await installation('Wird gelöscht')
 

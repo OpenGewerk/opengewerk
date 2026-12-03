@@ -443,6 +443,54 @@ describe('applying what a device queued up', () => {
     expect(shown).toMatchObject({ recordId: noteId, found: { text: 'Zähler ablesen' } })
   })
 
+  // Whether a person sees a record can depend on what it holds: a note that
+  // holds a word is kept from them here. What the conflict found is just what
+  // kept the note from them then, and the list shows what it holds now.
+  it('shows what a record holds now, never the value its conflict found', async () => {
+    const noteId = newId<'note'>()
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        patches: [{ field: 'text', to: 'Schlüssel unter der Matte' }],
+      }),
+    ])
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        kind: 'update',
+        patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler fehlt' }],
+      }),
+    ])
+
+    const keptWhileNamed = () => (entity: string) =>
+      entity === 'notes' ? sql`${notes.text} not like '%Schlüssel%'` : undefined
+    const listed = async () =>
+      (
+        await inTenant(north.id, (tx) =>
+          openConflicts(tx, olgaOn('probe-phone'), tablesOfTheSync, undefined, keptWhileNamed),
+        )
+      ).filter((conflict) => conflict.recordId === noteId)
+
+    expect(await listed()).toMatchObject([{ fields: [], wanted: {}, seen: {}, found: {} }])
+
+    await inTenant(north.id, (tx) =>
+      tx.update(notes).set({ text: 'Zähler abgelesen' }).where(eq(notes.id, noteId)),
+    )
+
+    const [shown] = await listed()
+
+    expect(shown).toMatchObject({
+      fields: ['text'],
+      wanted: { text: 'Zähler fehlt' },
+      seen: { text: 'Zähler ablesen' },
+      found: { text: 'Zähler abgelesen' },
+    })
+    expect(JSON.stringify(shown)).not.toContain('Schlüssel')
+  })
+
   it('lists the oldest open conflicts of a device up to the limit, and the next ones after', async () => {
     const recorded = ['2026-10-01T08:00:00Z', '2026-10-01T09:00:00Z', '2026-10-01T10:00:00Z']
 
