@@ -189,7 +189,7 @@ h2 { font-size: 11pt; font-weight: 600; margin: 4mm 0 1.5mm; break-after: avoid;
 <header class="head">
   <div>
     <h1>${text(title)}</h1>
-    <p class="where">${text(dossier.system)}, ${text(dossier.site)}${present(dossier.customer) ? `, für ${text(dossier.customer)}` : ''}</p>
+    <p class="where">${[dossier.system, dossier.site].filter(present).map(text).join(', ')}${present(dossier.customer) ? `, für ${text(dossier.customer)}` : ''}</p>
     <p class="where">${handover ? `Übergeben am ${day(on)}` : `Stand ${day(on)}, aus der PV-Struktur`}</p>
   </div>
   <div class="keeper">

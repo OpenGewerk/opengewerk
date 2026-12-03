@@ -1,6 +1,7 @@
 import {
   BadGatewayException,
   Controller,
+  ForbiddenException,
   Get,
   Inject,
   NotFoundException,
@@ -13,7 +14,9 @@ import {
   acceptanceOf,
   applianceSubject,
   type FormRecordStatus,
+  isAllowed,
   type IsoDate,
+  missingPermission,
   readApplianceFacts,
   readFormValues,
   shippedRules,
@@ -45,6 +48,7 @@ import { type PrintedProtocol, protocolPrintJob } from '../forms/protocol-print.
 import { tradeForms, tradeRules } from '../forms/registry.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles } from './document-files.js'
+import { readableValues } from './protocol-values.js'
 import { type ProtocolPhotoSource, protocolPhotoSource, withPhotos } from './protocol-photos.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
@@ -124,13 +128,22 @@ export class FormRecordsController {
         const [appliance] = record.applianceId
           ? await tx.select().from(appliances).where(eq(appliances.id, record.applianceId))
           : []
-        // A form of a job alone is its acceptance (#310): the job is what it is about.
+        // A form of a job alone is its acceptance (#310): the job is what it
+        // is about, and it prints only for whoever may see jobs. The site
+        // only for whoever may see sites (GHSA-3j7w-89qg-mfxh).
+        const ofJob = !record.installationId && !record.applianceId && record.jobId !== null
+
+        if (ofJob && !isAllowed(identity, 'job.read')) {
+          throw new ForbiddenException(missingPermission('job.read'))
+        }
+
         const [job] =
-          !record.installationId && !record.applianceId && record.jobId
-            ? await tx.select().from(jobs).where(eq(jobs.id, record.jobId))
-            : []
+          ofJob && record.jobId ? await tx.select().from(jobs).where(eq(jobs.id, record.jobId)) : []
         const siteId = installation?.siteId ?? appliance?.siteId ?? job?.siteId
-        const [site] = siteId ? await tx.select().from(sites).where(eq(sites.id, siteId)) : []
+        const [site] =
+          siteId && isAllowed(identity, 'site.read')
+            ? await tx.select().from(sites).where(eq(sites.id, siteId))
+            : []
         const [letterhead] = await tx
           .select({ companyName: letterheads.companyName, phone: letterheads.phone })
           .from(letterheads)
@@ -151,7 +164,7 @@ export class FormRecordsController {
         return {
           source: await protocolPhotoSource(tx, identity, record, definition, values),
           definition,
-          values,
+          values: readableValues(definition, values, identity),
           performedOn: record.performedOn as IsoDate,
           status: record.status as FormRecordStatus,
           keeper: {

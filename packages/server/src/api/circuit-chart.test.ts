@@ -276,6 +276,22 @@ describe('the circuit chart of an installation', () => {
   it('is there for a technician too, who reads the structure on site', async () => {
     await chartOf(installationId, '', as(north.id, 'technician')).expect(200)
   })
+
+  // The place of the installation only for whoever may see sites
+  // (GHSA-3j7w-89qg-mfxh): a role of its own may see installations alone.
+  it('names the site only for an access that may see sites', async () => {
+    const reader = (...rights: string[]) =>
+      JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights })
+
+    await chartOf(installationId, '', reader('installation.read')).expect(200)
+    expect(lastPage()).not.toContain('Einfamilienhaus')
+    expect(lastPage()).not.toContain('Hauptstraße')
+    expect(words(lastPage())).toContain('Hauptverteilung HV')
+
+    await chartOf(installationId, '', reader('installation.read', 'site.read')).expect(200)
+    expect(lastPage()).toContain('Einfamilienhaus')
+    expect(lastPage()).toContain('Hauptstraße')
+  })
 })
 
 describe('a circuit chart that does not exist', () => {
