@@ -1743,6 +1743,18 @@ describe('what a device gets back', () => {
 
     expect(ids(cleared)).toContain(id)
     expect(cleared.narrowed['form_records']).not.toBe(named.narrowed['form_records'])
+
+    // Kept and deleted between two exchanges: a deleted protocol stays among
+    // those kept, or the device would hold it as it was.
+    await admin.query('update form_records set values = $2, deleted_at = now() where id = $1', [
+      id,
+      JSON.stringify({ operator: 'Familie Berg' }),
+    ])
+
+    const gone = await pulled()
+
+    expect(ids(gone)).not.toContain(id)
+    expect(gone.narrowed['form_records']).not.toBe(cleared.narrowed['form_records'])
   })
 
   // A conflict about a protocol kept from the person is narrowed like a pull,

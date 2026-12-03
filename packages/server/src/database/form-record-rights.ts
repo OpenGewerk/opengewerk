@@ -71,7 +71,9 @@ export function readableFormRecords(identity: Parameters<typeof isAllowed>[0]): 
  * the value. The device then drops the protocols it holds and asks for them
  * again, and lets go of one it may no longer read instead of holding it as it
  * was. A change to a protocol kept already changes nothing: the device holds
- * none of them.
+ * none of them. Deleted ones stay among them: one kept and deleted between two
+ * exchanges would otherwise change nothing, and the device would hold it as it
+ * was.
  */
 export async function formRecordsNarrowedBy(
   tx: TenantTransaction,
