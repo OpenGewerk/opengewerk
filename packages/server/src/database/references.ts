@@ -43,11 +43,12 @@ const mayNameOutOfSight: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * The references that may name a record out of sight only in a record being
- * made; a change never moves a record to one out of sight. A job taken on
- * call (#293) is made for a customer the device does not hold, and a draft
- * for a customer and a site of the business, which whoever writes it reads
- * with their right. What hangs under them then names the job or the document
- * the person made, which their device holds.
+ * made; a change never moves a record to one out of sight. A job is made for
+ * any customer of the business, as at the route: one taken on call (#293) for
+ * a customer the device does not hold. A draft is made for a customer and a
+ * site of the business, which whoever writes it reads with their right. What
+ * hangs under them then names the job or the document the person made, which
+ * their device holds.
  */
 const mayNameOutOfSightWhenMade: Readonly<Record<string, readonly string[]>> = {
   jobs: ['customerId'],

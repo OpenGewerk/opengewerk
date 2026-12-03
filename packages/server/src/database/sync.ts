@@ -146,27 +146,35 @@ const earlyStart: Check = async ({ tx, operation, values, sees }) => {
   return null
 }
 
-/** The customer and the site of a job a record names, where the person sees the job. */
-async function placesOfJobInSight(
-  tx: TenantTransaction,
-  jobId: unknown,
+/**
+ * The sight of the reference check (GHSA-2g8f-93q4-fqj4) with the customer and
+ * the site of every job the person sees beside it, though the device does not
+ * hold them. A job taken on call (#293) is in sight because its person made
+ * it, and its customer is not once no job assigned to the person names it;
+ * what the screen of that job writes for its customer names that customer: a
+ * task, a photo, the contact who opened the door. A job out of sight opens
+ * nothing, and neither does one marked as deleted.
+ */
+function besideJobsInSight(
   sees: (entity: string, recordId: string) => SQL | undefined,
-): Promise<{ customerId: string; siteId: string | null } | null> {
-  if (typeof jobId !== 'string' || !isUuid(jobId)) {
-    return null
+): (entity: string, recordId: string) => SQL | undefined {
+  return (entity, recordId) => {
+    const own = sees(entity, recordId)
+
+    if (own === undefined || (entity !== 'customers' && entity !== 'sites')) {
+      return own
+    }
+
+    const place = entity === 'customers' ? schema.jobs.customerId : schema.jobs.siteId
+    const jobs = sees('jobs', recordId)
+
+    return or(
+      own,
+      sql`exists (select 1 from ${schema.jobs}
+        where ${place} = ${recordId} and ${schema.jobs.deletedAt} is null
+          ${jobs === undefined ? sql`` : sql`and ${jobs}`})`,
+    )
   }
-
-  const [job] = await tx
-    .select({ customerId: schema.jobs.customerId, siteId: schema.jobs.siteId })
-    .from(schema.jobs)
-    .where(and(eq(schema.jobs.id, jobId as never), sees('jobs', jobId)))
-
-  return job
-    ? {
-        customerId: String(job.customerId).toLowerCase(),
-        siteId: job.siteId ? String(job.siteId).toLowerCase() : null,
-      }
-    : null
 }
 
 /** Whether a job a record names is one the person sees, or no job at all to ask about. */
@@ -633,26 +641,16 @@ const versionFile: Check = attachmentVersionFiles([
  * asked right after this, by the check of the foundation.
  */
 const references: Check = async ({ tx, operation, table, values, current, sees }) => {
-  // A record that names a job the person sees may name its customer and its
-  // site as well, though the device does not hold them: a photo or a task on a
-  // job taken on call (#293) carries the customer of the job, which the device
-  // holds because its person made it (GHSA-2g8f-93q4-fqj4).
-  const beside =
-    operation.kind === 'delete'
-      ? null
-      : await placesOfJobInSight(tx, standing(values, current)('jobId'), sees)
-  const seesBeside = (entity: string, recordId: string): SQL | undefined => {
-    const id = recordId.toLowerCase()
-
-    return (entity === 'customers' && beside?.customerId === id) ||
-      (entity === 'sites' && beside?.siteId === id)
-      ? undefined
-      : sees(entity, recordId)
-  }
   const missing =
     operation.kind === 'delete'
       ? null
-      : await missingReference(tx, table, values, operation.kind === 'create', seesBeside)
+      : await missingReference(
+          tx,
+          table,
+          values,
+          operation.kind === 'create',
+          besideJobsInSight(sees),
+        )
 
   if (missing) {
     return { kind: 'conflict', reason: 'record_missing', fields: [missing.field] }

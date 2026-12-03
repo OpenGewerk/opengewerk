@@ -482,8 +482,9 @@ describe('a service call made on call', () => {
   // what the device is given (GHSA-2g8f-93q4-fqj4).
   it('takes what the technician writes later under the job they took on call', async () => {
     const call = aCall({ emergencyAt: hoursAgo(1) })
-    // A task names the customer of the job beside it, as the screen of the job
-    // writes it, though the device holds only the job.
+    // A task and a contact name the customer of the job, as the screen of the
+    // job writes them, though the device holds only the job; the contact names
+    // no job at all.
     const aTask = () =>
       created('tasks', newId(), {
         title: 'Ersatzteil bestellen',
@@ -493,10 +494,14 @@ describe('a service call made on call', () => {
         customerId: customer,
         jobId: call.id,
       })
+    const aContact = () =>
+      created('contacts', newId<'contact'>(), { customerId: customer, familyName: 'Hausmeister' })
 
     expect(
-      (await push(app, max(), [call.operation, aTask()])).receipts.map((r) => r.outcome),
-    ).toEqual(['applied', 'applied'])
+      (await push(app, max(), [call.operation, aTask(), aContact()])).receipts.map(
+        (receipt) => receipt.outcome,
+      ),
+    ).toEqual(['applied', 'applied', 'applied'])
 
     const later = await push(app, max(), [
       created('job_notes', newId(), {
@@ -505,9 +510,14 @@ describe('a service call made on call', () => {
         writtenAt: hoursAgo(0.5),
       }),
       aTask(),
+      aContact(),
     ])
 
-    expect(later.receipts.map((receipt) => receipt.outcome)).toEqual(['applied', 'applied'])
+    expect(later.receipts.map((receipt) => receipt.outcome)).toEqual([
+      'applied',
+      'applied',
+      'applied',
+    ])
   })
 
   it('is refused as a conflict outside every time of the plan of that person', async () => {
