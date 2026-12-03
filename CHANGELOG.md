@@ -106,6 +106,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Wird ein Kunde auf einen Antrag auf Löschung eingeschränkt oder gelöscht, gibt die Datenbank die Mails auf, die noch
+  für ihn warten (GHSA-f2jx-4jhv-f898). Eine, die in diesem Moment hinausgeht, hält ihre Zeile, die Änderung wartet, bis
+  sie hinaus ist, und danach steht sie als versendet da. Mails an Mitarbeiter, etwa zu einer fälligen Aufgabe, bleiben.
+  Warum: Der Mail-Lauf prüfte Einschränkung und Löschen, bevor er die Dateien einer Mail machte. Kam eines davon
+  zwischen dieser Prüfung und dem Versand, ging die Mail trotzdem an den Kunden.
 - Nennt ein Push-Dienst in `Retry-After` eine Wartezeit, die über jedes Datum hinausreicht, gibt der Push-Lauf die
   Nachricht auf, statt abzubrechen (GHSA-v35c-q5rf-w293). Warum: Der nächste Versuch wurde zum ungültigen Datum, der
   Vermerk scheiterte, und die übrigen Nachrichten des Betriebs gingen in diesem Lauf nicht hinaus. Ein Mitglied mit
