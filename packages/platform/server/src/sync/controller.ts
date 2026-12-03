@@ -20,7 +20,6 @@ import {
   type OperationKind,
   operationKinds,
   type OperationReceipt,
-  type RecordState,
   type SyncValue,
   syncRights,
 } from '@opengewerk/platform-domain'
@@ -89,11 +88,12 @@ export interface PullScope {
    */
   answer?(changes: readonly ChangedRows[]): Promise<readonly ChangedRows[]> | readonly ChangedRows[]
   /**
-   * Whether a conflict about a record the person sees may show what it keeps
-   * of the device, for an entity whose records the person sees by what they
-   * hold (`ConflictNarrowing`). Shown where the application does not say.
+   * Whether a conflict may show what it keeps of the device, for an entity
+   * whose records the person sees by what they hold (`ConflictNarrowing`),
+   * also where the person does not see the record. Shown where the
+   * application does not say.
    */
-  conflictShown?(entity: string, current: RecordState, kept: KeptOfTheDevice): boolean
+  conflictShown?(entity: string, kept: KeptOfTheDevice): boolean
 }
 
 /** What the scope of a pull is worked out from. */
@@ -587,8 +587,8 @@ export class SyncController {
           return scope.conflictShown === undefined
             ? narrow
             : Object.assign(narrow, {
-                shown: (entity: string, current: RecordState, kept: KeptOfTheDevice) =>
-                  scope.conflictShown?.(entity, current, kept) ?? true,
+                shown: (entity: string, kept: KeptOfTheDevice) =>
+                  scope.conflictShown?.(entity, kept) ?? true,
               })
         },
       ),

@@ -1946,6 +1946,82 @@ describe('what a device gets back', () => {
     })
   })
 
+  // A draft that went to another form since its conflict came, one without a
+  // field for the customer: what the conflict keeps is measured against every
+  // form that takes him, and a change sent to a protocol that is not there
+  // keeps what it wanted to write only where that names nobody.
+  it('lists a conflict without what the device sent naming the operator, also after the form changed and where there is no protocol', async () => {
+    const wallbox = await installation('Wallbox, Formular gewechselt')
+    const changedForm: string = newId()
+    const nowhere: string = newId()
+    const person = (rights: readonly string[]) =>
+      onDevice(
+        JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights }),
+        'telefon-formular',
+      )
+    const withCustomers = person([...permissionsOfRoles(['office'])])
+    const withoutCustomers = person(
+      [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    )
+    const berg = JSON.stringify({ operator: 'Familie Berg' })
+    const listed = async (who: string) =>
+      Object.fromEntries(
+        (
+          (await http().get('/sync/conflicts').set('x-test-identity', who).expect(200))
+            .body as Record<string, unknown>[]
+        )
+          .filter((entry) => [changedForm, nowhere].includes(entry['recordId'] as string))
+          .map((entry) => [entry['recordId'], entry]),
+      )
+
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', $4)`,
+      [changedForm, north.id, wallbox.id, berg],
+    )
+    await admin.query('update form_records set values = $2 where id = $1', [
+      changedForm,
+      JSON.stringify({ operator: 'Familie Berg, Birkenweg 9' }),
+    ])
+
+    const answer = await push(withCustomers, 'telefon-formular', [
+      change({
+        entity: 'form_records',
+        recordId: changedForm,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: berg, to: '{"operator":""}' }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: nowhere,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: null, to: berg }],
+      }),
+    ])
+
+    expect(answer.receipts.map((receipt) => receipt.outcome)).toEqual(['conflict', 'conflict'])
+
+    // The draft goes to a form without a field for the customer.
+    await admin.query(
+      `update form_records set definition_key = 'vde-0100-600', definition_version = 1, values = '{}'
+        where id = $1`,
+      [changedForm],
+    )
+
+    const without = await listed(withoutCustomers)
+
+    expect(without).toMatchObject({
+      [changedForm]: { fields: [], wanted: {}, seen: {}, found: {} },
+      [nowhere]: { fields: [], wanted: {}, seen: {}, found: {} },
+    })
+    expect(JSON.stringify(without)).not.toContain('Familie')
+    expect(await listed(withCustomers)).toMatchObject({
+      [changedForm]: { seen: { values: berg } },
+      [nowhere]: { wanted: { values: berg } },
+    })
+  })
+
   // The rule a conflict is measured by in TypeScript is the one a row is
   // measured by in SQL, value for value.
   it('takes a value to name the customer in TypeScript exactly where SQL takes a row to', async () => {
@@ -1982,6 +2058,12 @@ describe('what a device gets back', () => {
       '{"remark":"a","remark":"b"}',
       '{"operator":"","remark":{"a":1,"a":2}}',
       '{ "operator" : "" , "remark" : [ "operator" , "operator" ] }',
+      // Half of a pair of surrogates, which PostgreSQL refuses, a whole pair,
+      // which it takes, and an escaped backslash before u0000, which is text.
+      '{"operator":"","remark":"\\uD800"}',
+      '{"operator":"","\\uDC00":"x"}',
+      '{"operator":"","remark":"\\uD83D\\uDE00"}',
+      '{"operator":"","remark":"\\\\u0000"}',
     ]
     const rows = texts.flatMap((values) =>
       ['vde-0100-722', 'vde-0100-600'].map((key) => ({ id: newId(), key, values })),

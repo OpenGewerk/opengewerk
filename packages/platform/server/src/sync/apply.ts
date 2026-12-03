@@ -1066,7 +1066,7 @@ export interface KeptOfTheDevice {
  * more than now, such as a value they had the right to see then.
  */
 export type ConflictNarrowing = ((entity: string) => SQL | undefined) & {
-  readonly shown?: (entity: string, current: RecordState, kept: KeptOfTheDevice) => boolean
+  readonly shown?: (entity: string, kept: KeptOfTheDevice) => boolean
 }
 
 /**
@@ -1125,9 +1125,12 @@ export async function openConflicts(
 
   return open.map((conflict) => {
     const current = seen.get(`${conflict.entity}:${conflict.recordId}`)
+    const keptShown =
+      narrowed?.shown === undefined ||
+      narrowed.shown(conflict.entity, { wanted: conflict.wanted, seen: conflict.seen })
 
     if (current === undefined) {
-      return holdsValuesOfTheServer(conflict)
+      return holdsValuesOfTheServer(conflict) || !keptShown
         ? { ...conflict, fields: [], wanted: {}, seen: {}, found: {} }
         : // Without the stamp also where a conflict written before kept it (`record`).
           {
@@ -1138,10 +1141,7 @@ export async function openConflicts(
           }
     }
 
-    if (
-      narrowed?.shown !== undefined &&
-      !narrowed.shown(conflict.entity, current, { wanted: conflict.wanted, seen: conflict.seen })
-    ) {
+    if (!keptShown) {
       return { ...conflict, fields: [], wanted: {}, seen: {}, found: {} }
     }
 

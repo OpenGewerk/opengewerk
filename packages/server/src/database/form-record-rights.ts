@@ -92,11 +92,55 @@ function keysAsWritten(text: string): string[] {
 }
 
 /**
+ * Whether a text JSON read could stand in a row of JSON in PostgreSQL: no
+ * character zero and no half of a pair of surrogates, both of which it
+ * refuses where JavaScript reads them.
+ */
+function storableText(text: string): boolean {
+  for (let at = 0; at < text.length; at += 1) {
+    const code = text.charCodeAt(at)
+
+    if (code === 0 || (code >= 0xdc00 && code <= 0xdfff)) {
+      return false
+    }
+
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(at + 1)
+
+      if (!(next >= 0xdc00 && next <= 0xdfff)) {
+        return false
+      }
+
+      at += 1
+    }
+  }
+
+  return true
+}
+
+/** Whether every text in a value JSON read, its keys included, could stand in PostgreSQL. */
+function storable(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return storableText(value)
+  }
+
+  if (Array.isArray(value)) {
+    return value.every(storable)
+  }
+
+  if (typeof value === 'object' && value !== null) {
+    return Object.entries(value).every(([key, inner]) => storableText(key) && storable(inner))
+  }
+
+  return true
+}
+
+/**
  * Whether a value of a protocol names the customer, as `namesTheCustomer`
  * asks it of a row, for a value no row holds: what a conflict keeps of the
- * device. A value that is no text, no JSON object, or holds a character no
- * row of JSON can hold (`\u0000`, which PostgreSQL refuses), is taken to name
- * him, as a row would be.
+ * device. A value that is no text, no JSON object, holds a text PostgreSQL
+ * would refuse, or writes a key of its top level twice is taken to name him,
+ * as a row would be.
  */
 export function valuesNameTheCustomer(key: unknown, version: unknown, value: unknown): boolean {
   const form = customerFields.find((entry) => entry.key === key && entry.version === version)
@@ -105,11 +149,7 @@ export function valuesNameTheCustomer(key: unknown, version: unknown, value: unk
     return false
   }
 
-  if (
-    typeof value !== 'string' ||
-    /\\u0000/i.test(value) ||
-    value.includes(String.fromCharCode(0))
-  ) {
+  if (typeof value !== 'string') {
     return true
   }
 
@@ -121,7 +161,7 @@ export function valuesNameTheCustomer(key: unknown, version: unknown, value: unk
     return true
   }
 
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) || !storable(parsed)) {
     return true
   }
 
@@ -142,6 +182,15 @@ export function valuesNameTheCustomer(key: unknown, version: unknown, value: unk
       (typeof signature === 'object' && signature !== null && !Array.isArray(signature))
     )
   })
+}
+
+/**
+ * Whether what a conflict keeps of a protocol names the customer by any form
+ * that takes him: a draft may have gone to another form since the device
+ * sent it, and only those forms have such fields.
+ */
+export function keptNamesTheCustomer(value: unknown): boolean {
+  return customerFields.some((form) => valuesNameTheCustomer(form.key, form.version, value))
 }
 
 /**
