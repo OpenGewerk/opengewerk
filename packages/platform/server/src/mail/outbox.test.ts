@@ -493,6 +493,14 @@ describe('a message that did not go out', () => {
       ),
     ).toBe('overtaken')
     expect(await stateOf(message.id)).toEqual(before)
+
+    // Past its last attempt, the claim after it takes it all the same and
+    // the pass asks again (CodeRabbit): nothing leaves it waiting for good.
+    const after = new Date(message.nextAttemptAt.getTime() + 60_000)
+    const [again] = await database.forTenant(actor(), (tx) => outbox.claimDue(tx, after))
+
+    expect(again?.id).toBe(message.id)
+    expect(again?.attempts).toBe(maximumAttempts + 1)
   })
 })
 
