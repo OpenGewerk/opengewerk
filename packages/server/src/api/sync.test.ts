@@ -1838,12 +1838,15 @@ describe('what a device gets back', () => {
       JSON.stringify({ operator: 'Familie Berg\nBirkenweg 7, 69214 Eppelheim' }),
     ])
 
+    // The device writes a remark and names nobody itself.
     const answer = await push(noCustomers, 'telefon-ohne-kunden-2', [
       change({
         entity: 'form_records',
         recordId: id,
         baseVersion: 1,
-        patches: [{ field: 'values', from: '{"operator":""}', to: '{"operator":"Familie Lind"}' }],
+        patches: [
+          { field: 'values', from: '{"operator":""}', to: '{"operator":"","remark":"Zähler neu"}' },
+        ],
       }),
     ])
 
@@ -1872,8 +1875,8 @@ describe('what a device gets back', () => {
   // still comes without fields and values (GHSA-cf5m-c47g-5jrv).
   it('lists a conflict without what the device sent while it saw the operator, once the right is gone', async () => {
     const wallbox = await installation('Wallbox, Recht entzogen')
-    const seenNamed = newId()
-    const wantedNamed = newId()
+    const seenNamed: string = newId()
+    const wantedNamed: string = newId()
     const person = (rights: readonly string[]) =>
       onDevice(
         JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights }),
@@ -1974,6 +1977,11 @@ describe('what a device gets back', () => {
       '{"operator":"\\u0000"}',
       // No JSON for PostgreSQL, but for JavaScript, and the operator is empty.
       '{"other":"\\u0000","operator":""}',
+      // A key written twice, the last one empty: the text still names him.
+      '{"operator":"Familie Berg","\\u006fperator":""}',
+      '{"remark":"a","remark":"b"}',
+      '{"operator":"","remark":{"a":1,"a":2}}',
+      '{ "operator" : "" , "remark" : [ "operator" , "operator" ] }',
     ]
     const rows = texts.flatMap((values) =>
       ['vde-0100-722', 'vde-0100-600'].map((key) => ({ id: newId(), key, values })),
@@ -2012,6 +2020,12 @@ describe('what a device gets back', () => {
     ).toEqual([])
     expect(shown.size).toBeGreaterThan(0)
     expect(shown.size).toBeLessThan(rows.length)
+
+    // A key written twice names him, whatever the last one says.
+    const twice = rows.find((row) => row.key === 'vde-0100-722' && row.values.includes('u006f'))
+
+    expect(twice).toBeDefined()
+    expect(shown.has(twice?.id ?? '')).toBe(false)
   })
 
   it('sees a record that was deleted, which is why it is only marked', async () => {

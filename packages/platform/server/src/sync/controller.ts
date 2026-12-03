@@ -109,6 +109,12 @@ export interface PullContext<
    * which only the application can decide whether to hand it.
    */
   readonly query: Readonly<Record<string, unknown>>
+  /**
+   * Set where only the narrowing of the rows is asked, as for the list of
+   * conflicts, and not what the answer names (`narrowed`), so that the
+   * application may leave out what only that needs.
+   */
+  readonly rowsOnly?: boolean
 }
 
 /**
@@ -574,7 +580,8 @@ export class SyncController {
         undefined,
         // The narrowing of a pull that asks for nothing more than the rows.
         async () => {
-          const scope: PullScope = (await this.routes.scope?.({ tx, identity, query: {} })) ?? {}
+          const scope: PullScope =
+            (await this.routes.scope?.({ tx, identity, query: {}, rowsOnly: true })) ?? {}
           const narrow = (entity: string) => scope.narrow?.(entity)
 
           return scope.conflictShown === undefined

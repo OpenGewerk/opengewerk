@@ -25,13 +25,15 @@ const customerFields = tradeFormDefinitions.flatMap((definition) => {
  * filled in or its signature there, never unknown (`coalesce`), since a
  * narrowing that is null keeps the row from everybody. Values of such a form
  * that are no JSON object are taken to name them, so that nothing goes out
- * that nobody could look into.
+ * that nobody could look into, and so are values that write a key of their
+ * top level twice: the rule reads the last of them, a device gets the text
+ * with both.
  */
 function namesTheCustomer(): SQL {
   const values = sql`${formRecords.values}::jsonb`
   const forms = customerFields.map(
     ({ key, version, fields }) =>
-      sql`(${formRecords.definitionKey} = ${key} and ${formRecords.definitionVersion} = ${version} and (case when not pg_input_is_valid(${formRecords.values}, 'jsonb') then true when jsonb_typeof(${values}) <> 'object' then true else (${sql.join(
+      sql`(${formRecords.definitionKey} = ${key} and ${formRecords.definitionVersion} = ${version} and (case when not pg_input_is_valid(${formRecords.values}, 'jsonb') then true when jsonb_typeof(${values}) <> 'object' then true when (select count(*) from json_object_keys(${formRecords.values}::json)) <> (select count(*) from jsonb_object_keys(${values})) then true else (${sql.join(
         fields.map(
           (field) =>
             sql`coalesce(${values} ->> ${field}, '') <> '' or coalesce(jsonb_typeof(${values} -> ${`${field}_signature`}), '') = 'object'`,
@@ -41,6 +43,52 @@ function namesTheCustomer(): SQL {
   )
 
   return forms.length === 0 ? sql`false` : sql`(${sql.join(forms, sql` or `)})`
+}
+
+/**
+ * The keys of the top level of a JSON object as its text writes them, a key
+ * written twice twice, each as JSON reads it (`\u006f` is `o`). Only for a
+ * text `JSON.parse` read as an object.
+ */
+function keysAsWritten(text: string): string[] {
+  const keys: string[] = []
+  let depth = 0
+  let at = 0
+
+  while (at < text.length) {
+    const character = text[at]
+
+    if (character === '"') {
+      let end = at + 1
+
+      while (end < text.length && text[end] !== '"') {
+        end += text[end] === '\\' ? 2 : 1
+      }
+
+      let after = end + 1
+
+      while (after < text.length && ' \t\n\r'.includes(text[after] ?? '')) {
+        after += 1
+      }
+
+      if (depth === 1 && text[after] === ':') {
+        keys.push(JSON.parse(text.slice(at, end + 1)) as string)
+      }
+
+      at = end + 1
+      continue
+    }
+
+    if (character === '{' || character === '[') {
+      depth += 1
+    } else if (character === '}' || character === ']') {
+      depth -= 1
+    }
+
+    at += 1
+  }
+
+  return keys
 }
 
 /**
@@ -74,6 +122,12 @@ export function valuesNameTheCustomer(key: unknown, version: unknown, value: unk
   }
 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return true
+  }
+
+  const keys = keysAsWritten(value)
+
+  if (new Set(keys).size !== keys.length) {
     return true
   }
 

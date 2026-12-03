@@ -402,7 +402,7 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
       documents: { fieldValues: longestFormValues },
       form_records: { values: longestFormValues },
     },
-    async scope({ tx, identity, query }) {
+    async scope({ tx, identity, query, rowsOnly }) {
       // The working time of the others only for whoever may read it (#76), and
       // only their part of the business for whoever may not hold all of it
       // (#140): the jobs they are on, with what hangs on them.
@@ -443,17 +443,19 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
         isAllowed(identity, right) ? [] : [entity],
       )
       // The protocols kept from the person within their part of the business
-      // (GHSA-cf5m-c47g-5jrv), where they may read protocols at all.
-      const formRecordsKept = unreadable.includes('form_records')
-        ? null
-        : await formRecordsNarrowedBy(
-            tx,
-            identity,
-            and(
-              scope ? narrowedTo(scope, 'form_records') : undefined,
-              restrictedOut(restricted, 'form_records'),
-            ),
-          )
+      // (GHSA-cf5m-c47g-5jrv), where they may read protocols at all, for the
+      // answer of a pull alone.
+      const formRecordsKept =
+        rowsOnly === true || unreadable.includes('form_records')
+          ? null
+          : await formRecordsNarrowedBy(
+              tx,
+              identity,
+              and(
+                scope ? narrowedTo(scope, 'form_records') : undefined,
+                restrictedOut(restricted, 'form_records'),
+              ),
+            )
       // A contact goes with the right on what it is the contact of, as at
       // its routes: those of the suppliers with `supplier.read`, the others
       // with `customer.read`.
