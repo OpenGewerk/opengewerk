@@ -33,7 +33,7 @@ import {
   scopedEntities,
   sitesWithOpenJobs,
 } from '../database/device-scope.js'
-import { formRecordRights, readableFormRecords } from '../database/form-record-rights.js'
+import { formRecordsNarrowedBy, readableFormRecords } from '../database/form-record-rights.js'
 import {
   siteAccessDeliveries,
   contacts,
@@ -434,6 +434,9 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
       const restricted = await restrictedOnDevices(tx)
       // The years of the staff deleted for good (#846), which a device drops.
       const erasedYears = await staffYearsErased(tx)
+      // The protocols kept from the person (GHSA-cf5m-c47g-5jrv), by the
+      // rights missing and the last change of one kept.
+      const formRecordsKept = await formRecordsNarrowedBy(tx, identity)
       // What the ordinary routes would not let the person read (`readRights`).
       const unreadable = Object.entries(readRights).flatMap(([entity, right]) =>
         isAllowed(identity, right) ? [] : [entity],
@@ -527,8 +530,8 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
               entity,
               entity === 'on_call_shifts'
                 ? narrowedWithErasedYears(scope ? scope.value : 'all', erasedYears)
-                : entity === 'form_records' && formRecordRights(identity) !== ''
-                  ? `${narrowedWith(scope ? scope.value : 'all', restricted)}:${formRecordRights(identity)}`
+                : entity === 'form_records' && formRecordsKept !== null
+                  ? `${narrowedWith(scope ? scope.value : 'all', restricted)}:${formRecordsKept}`
                   : narrowedWith(scope ? scope.value : 'all', restricted),
             ]),
           ),

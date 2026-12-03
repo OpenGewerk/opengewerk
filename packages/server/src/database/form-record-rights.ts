@@ -1,5 +1,6 @@
 import { isAllowed } from '@opengewerk/domain'
-import { and, isNotNull, not, or, type SQL, sql } from 'drizzle-orm'
+import type { TenantTransaction } from '@opengewerk/platform-server'
+import { and, isNotNull, max, not, or, type SQL, sql } from 'drizzle-orm'
 
 import { tradeFormDefinitions } from '../forms/registry.js'
 import { formRecords } from './schema/index.js'
@@ -23,20 +24,20 @@ const customerFields = tradeFormDefinitions.flatMap((definition) => {
  * Whether a protocol names the customer: one of those forms with the field
  * filled in or its signature there, never unknown (`coalesce`), since a
  * narrowing that is null keeps the row from everybody. Values of such a form
- * that are no JSON are taken to name them, so that nothing goes out that
- * nobody could look into.
+ * that are no JSON object are taken to name them, so that nothing goes out
+ * that nobody could look into.
  */
 function namesTheCustomer(): SQL {
   const values = sql`${formRecords.values}::jsonb`
   const forms = customerFields.map(
     ({ key, version, fields }) =>
-      sql`(${formRecords.definitionKey} = ${key} and ${formRecords.definitionVersion} = ${version} and (case when pg_input_is_valid(${formRecords.values}, 'jsonb') then (${sql.join(
+      sql`(${formRecords.definitionKey} = ${key} and ${formRecords.definitionVersion} = ${version} and (case when not pg_input_is_valid(${formRecords.values}, 'jsonb') then true when jsonb_typeof(${values}) <> 'object' then true else (${sql.join(
         fields.map(
           (field) =>
             sql`coalesce(${values} ->> ${field}, '') <> '' or coalesce(jsonb_typeof(${values} -> ${`${field}_signature`}), '') = 'object'`,
         ),
         sql` or `,
-      )}) else true end))`,
+      )}) end))`,
   )
 
   return forms.length === 0 ? sql`false` : sql`(${sql.join(forms, sql` or `)})`
@@ -62,14 +63,32 @@ export function readableFormRecords(identity: Parameters<typeof isAllowed>[0]): 
 
 /**
  * What the narrowing above depends on, for the value a device compares
- * (`narrowed`): a device told another one drops the protocols it holds and
- * asks for them again, when one of the two rights comes or goes.
+ * (`narrowed`), or nothing where the person may read every protocol. The
+ * rights that are missing, and the last change of a protocol kept from the
+ * person: whether a protocol is kept depends on its values, so one that comes
+ * to name the customer after a device took it, or one kept that changes or is
+ * deleted, changes the value. The device then drops the protocols it holds
+ * and asks for them again, and lets go of one it may no longer read instead
+ * of holding it as it was.
  */
-export function formRecordRights(identity: Parameters<typeof isAllowed>[0]): string {
-  return [
+export async function formRecordsNarrowedBy(
+  tx: TenantTransaction,
+  identity: Parameters<typeof isAllowed>[0],
+): Promise<string | null> {
+  const readable = readableFormRecords(identity)
+
+  if (readable === undefined) {
+    return null
+  }
+
+  const [kept] = await tx
+    .select({ last: max(formRecords.changeSequence) })
+    .from(formRecords)
+    .where(not(readable))
+  const rights = [
     isAllowed(identity, 'job.read') ? '' : 'no-jobs',
     isAllowed(identity, 'customer.read') ? '' : 'no-customers',
-  ]
-    .filter((part) => part !== '')
-    .join(',')
+  ].filter((part) => part !== '')
+
+  return `${rights.join(',')}:${String(kept?.last ?? 0)}`
 }
