@@ -305,6 +305,31 @@ describe('an appliance of the register', () => {
 
     expect(await answered(foreign)).toEqual(await answered(newId<'appliance'>()))
     expect(await answered(foreign)).toEqual([['conflict', 'record_missing', ['applianceId']]])
+
+    // Max was taken off a job at the site of the appliance today: what his
+    // device recorded there arrives, and the facts it was judged with are
+    // compared as for any appliance in sight.
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, status, designation)
+       values ($1, $2, $3, 'service', 'active', 'Prüfung') returning id`,
+      [north.id, customer, site],
+    )
+    const { rows: assignments } = await admin.query<{ id: string }>(
+      `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+       values ($1, $2, 'max', now()) returning id`,
+      [north.id, rows[0]?.id],
+    )
+
+    try {
+      expect(await answered(foreign)).toEqual([
+        ['conflict', 'changed_elsewhere', ['applianceFacts']],
+      ])
+    } finally {
+      await admin.query(
+        `update job_assignments set deleted_at = now() - interval '1 year' where id = $1`,
+        [assignments[0]?.id],
+      )
+    }
   })
 
   it('is written by nobody without the right to change installations', async () => {

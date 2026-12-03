@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import {
+  closedJobsStayDays,
   contactFamilyNameMissing,
   contactParentText,
   longestFormValues,
@@ -2469,6 +2470,157 @@ describe('what a device gets back', () => {
         )
       ).rows,
     ).toEqual([{ n: 0 }])
+  })
+
+  it('takes what a device recorded at the site of a job its person was taken off lately', async () => {
+    const technician = 'monteur-abgezogen'
+    const who = JSON.stringify({ userId: technician, tenantId: north.id, roles: ['technician'] })
+
+    await admin.query(
+      "insert into auth_users (id, name, email) values ($1, 'Monteur', 'monteur-abgezogen@x.de')",
+      [technician],
+    )
+    await admin.query(
+      "insert into memberships (tenant_id, user_id, roles) values ($1, $2, '{technician}')",
+      [north.id, technician],
+    )
+
+    // A job at a site with an installation and an appliance of the register,
+    // and a photo the office put on the job; the job itself names neither.
+    const placeWithJob = async () => {
+      const installation = await installationOf(app, north.id)
+      const { rows: places } = await admin.query<{ customer_id: string; site_id: string }>(
+        'select s.customer_id, s.id as site_id from installations i join sites s on s.id = i.site_id where i.id = $1',
+        [installation],
+      )
+      const place = { customerId: places[0]?.customer_id ?? '', siteId: places[0]?.site_id ?? '' }
+      const { rows: jobs } = await admin.query<{ id: string }>(
+        `insert into jobs (tenant_id, customer_id, site_id, kind, status, designation)
+         values ($1, $2, $3, 'service', 'active', 'Prüfung') returning id`,
+        [north.id, place.customerId, place.siteId],
+      )
+      const job = jobs[0]?.id ?? ''
+      const { rows: appliances } = await admin.query<{ id: string }>(
+        `insert into appliances (tenant_id, site_id, inventory_number, designation, protection_class, mobility, cord_length_milli)
+         values ($1, $2, '001', 'Bohrmaschine', 'I', 'portable', 3000) returning id`,
+        [north.id, place.siteId],
+      )
+      const { rows: photos } = await admin.query<{ id: string }>(
+        "insert into attachments (tenant_id, job_id, title) values ($1, $2, 'Foto vom Büro') returning id",
+        [north.id, job],
+      )
+      const { rows: assignments } = await admin.query<{ id: string }>(
+        `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+         values ($1, $2, $3, now()) returning id`,
+        [north.id, job, technician],
+      )
+
+      return {
+        ...place,
+        installation,
+        job,
+        appliance: appliances[0]?.id ?? '',
+        photo: photos[0]?.id ?? '',
+        assignment: assignments[0]?.id ?? '',
+      }
+    }
+    const scribble = {
+      name: 'Max',
+      path: 'M10,10L200,120L400,80',
+      signedAt: '2026-11-02T10:00:00.000Z',
+    }
+    const recorded = (place: Awaited<ReturnType<typeof placeWithJob>>) => [
+      created('job_notes', newId(), {
+        jobId: place.job,
+        text: 'Zähler getauscht',
+        writtenAt: '2026-12-03T10:00:00.000Z',
+      }),
+      created('form_records', newId(), {
+        definitionKey: 'dguv-v3',
+        definitionVersion: 1,
+        performedOn: '2026-12-03',
+        status: 'draft',
+        values: JSON.stringify({}),
+        applianceId: place.appliance,
+      }),
+      created('form_records', newId(), {
+        definitionKey: 'vde-0100-600',
+        definitionVersion: 1,
+        performedOn: '2026-12-03',
+        status: 'draft',
+        values: JSON.stringify({}),
+        installationId: place.installation,
+      }),
+      created('form_records', newId(), {
+        definitionKey: 'acceptance',
+        definitionVersion: 1,
+        performedOn: '2026-11-02',
+        status: 'signed',
+        jobId: place.job,
+        values: JSON.stringify({
+          client: 'Familie Berg',
+          work: 'Zählerschrank',
+          result: 'accepted',
+          building_work: false,
+          vob_agreed: false,
+          client_signature: scribble,
+          contractor_signature: scribble,
+          photo: place.photo,
+        }),
+      }),
+    ]
+    const answered = async (place: Awaited<ReturnType<typeof placeWithJob>>) =>
+      (await transmit(app, who, recorded(place))).receipts.map(({ outcome, reason, fields }) => [
+        outcome,
+        reason,
+        fields,
+      ])
+
+    // Taken off today: the protocols at the site and the photo of the office
+    // arrive with the note, as the device recorded them while it held the job.
+    const lately = await placeWithJob()
+
+    expect(await answered(lately)).toEqual([
+      ['applied', null, []],
+      ['applied', null, []],
+      ['applied', null, []],
+      ['applied', null, []],
+    ])
+
+    // Taken off longer ago than a closed job stays on a device: out of sight.
+    await admin.query(
+      'update job_assignments set deleted_at = now() - make_interval(days => $2) where id = $1',
+      [lately.assignment, closedJobsStayDays + 1],
+    )
+
+    expect(await answered(lately)).toEqual([
+      ['conflict', 'record_missing', ['jobId']],
+      ['conflict', 'record_missing', ['applianceId']],
+      ['conflict', 'record_missing', ['installationId']],
+      ['conflict', 'record_missing', ['values']],
+    ])
+
+    // A customer restricted on a request for deletion stays out of sight with
+    // what hangs on it, the job its person left today as well.
+    const restricted = await placeWithJob()
+
+    // As the office does it: the log names whoever restricted.
+    const office = await admin.connect()
+
+    try {
+      await office.query('begin')
+      await office.query("select set_config('app.user_id', 'test', true)")
+      await office.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         values ($1, $2, current_date, 'letter', 'restricted', now(), current_date, 'test')`,
+        [north.id, restricted.customerId],
+      )
+      await office.query('commit')
+    } finally {
+      office.release()
+    }
+
+    expect((await answered(restricted))[0]).toEqual(['conflict', 'record_missing', ['jobId']])
   })
 
   // A device without the right to see customers that sends a change to a

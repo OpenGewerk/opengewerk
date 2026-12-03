@@ -72,6 +72,7 @@ import { assigneeRefusal } from '../tasks/assignee.js'
 import { formRecordConflictMarks } from './form-record-rights.js'
 import { assignNumber } from './number-ranges.js'
 import { ruleRefusal } from './record-rules.js'
+import { type DeviceScope, narrowedTo, restrictedOnDevices, restrictedOut } from './device-scope.js'
 import { missingReference } from './references.js'
 import * as schema from './schema/index.js'
 
@@ -132,7 +133,7 @@ const earlyStart: Check = async ({ tx, operation, values, sees, sender }) => {
   // A job out of sight is left to the check of the references, which answers
   // it as one that is not there (GHSA-2g8f-93q4-fqj4): read here first, the
   // answer told whether it exists and whether it is a call of a consumer.
-  if (!(await jobInSight(tx, values['jobId'], referenceSight(sees, sender.userId)))) {
+  if (!(await jobInSight(tx, values['jobId'], await referenceSight(tx, sees, sender.userId)))) {
     return null
   }
 
@@ -147,15 +148,22 @@ const earlyStart: Check = async ({ tx, operation, values, sees, sender }) => {
   return null
 }
 
+type Sees = (entity: string, recordId: string) => SQL | undefined
+
+/** The sight of the checks, worked out once for each transmission. */
+const sights = new WeakMap<Sees, Promise<Sees>>()
+
 /**
  * The sight of the checks that ask about what a record names
  * (GHSA-2g8f-93q4-fqj4), wider than the pull in two ways.
  *
- * A job stays in it for `closedJobsStayDays` after its person was taken off
- * it. What the device recorded while it held the job, a time, a note, a
- * protocol or a request signed at the door, happened then and arrives, as it
- * did before the check asked about sight; somebody who never was on the job
- * gets the answer of one that is not there.
+ * The jobs its person was taken off in the last `closedJobsStayDays` stay in
+ * it with all the pull gave with them: the installations and appliances at
+ * their sites, the files on them. What the device recorded while it held such
+ * a job, a time, a note, a protocol or a request signed at the door, happened
+ * then and arrives, as it did before the check asked about sight. Narrowed as
+ * the pull narrows the jobs of a device, restricted customers left out;
+ * somebody who never was on a job gets the answer of one that is not there.
  *
  * The customer, the site and the installation of every job in it are in it
  * beside the job, though the device does not hold them. A job taken on call
@@ -168,31 +176,55 @@ const earlyStart: Check = async ({ tx, operation, values, sees, sender }) => {
  * made; a job it made is in sight by its first entry in the log, which names
  * its person.
  */
-function referenceSight(
-  sees: (entity: string, recordId: string) => SQL | undefined,
-  userId: string,
-): (entity: string, recordId: string) => SQL | undefined {
-  const assignments = schema.jobAssignments
-  const jobs = (recordId: string): SQL | undefined => {
-    const own = sees('jobs', recordId)
+function referenceSight(tx: TenantTransaction, sees: Sees, userId: string): Promise<Sees> {
+  const known = sights.get(sees)
 
-    return own === undefined
-      ? undefined
-      : or(
-          own,
-          sql`exists (select 1 from ${assignments}
-            where ${assignments.jobId} = ${schema.jobs.id} and ${assignments.userId} = ${userId}
-              and (${assignments.deletedAt} is null
-                or ${assignments.deletedAt} >= now() - make_interval(days => ${closedJobsStayDays})))`,
-        )
+  if (known) {
+    return known
+  }
+
+  const sight = widened(tx, sees, userId)
+
+  sights.set(sees, sight)
+
+  return sight
+}
+
+async function widened(tx: TenantTransaction, sees: Sees, userId: string): Promise<Sees> {
+  // Whoever sees every job has nothing to widen.
+  if (sees('jobs', '00000000-0000-0000-0000-000000000000') === undefined) {
+    return sees
+  }
+
+  const since = new Date(Date.now() - closedJobsStayDays * 24 * 60 * 60 * 1000).toISOString()
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    select distinct j.id
+      from jobs j
+      join job_assignments a on a.job_id = j.id and a.tenant_id = j.tenant_id
+     where a.user_id = ${userId}
+       and a.deleted_at >= ${since}
+       and j.deleted_at is null
+       and (j.status in ('draft', 'active') or j.closed_at >= ${since})
+     order by j.id`)
+  const left = rows.map((row) => row.id)
+  const restricted = left.length === 0 ? null : await restrictedOnDevices(tx)
+  const lately: DeviceScope = { userId, jobIds: left, openJobIds: [], value: '' }
+
+  const seen: Sees = (entity, recordId) => {
+    const own = sees(entity, recordId)
+    const kept = restricted === null ? undefined : narrowedTo(lately, entity)
+
+    if (own === undefined || restricted === null || kept === undefined) {
+      return own
+    }
+
+    const away = restrictedOut(restricted, entity)
+
+    return or(own, away === undefined ? kept : and(kept, away))
   }
 
   return (entity, recordId) => {
-    if (entity === 'jobs') {
-      return jobs(recordId)
-    }
-
-    const own = sees(entity, recordId)
+    const own = seen(entity, recordId)
 
     const place = {
       customers: schema.jobs.customerId,
@@ -204,23 +236,19 @@ function referenceSight(
       return own
     }
 
-    const seen = jobs(recordId)
+    const jobs = seen('jobs', recordId)
 
     return or(
       own,
       sql`exists (select 1 from ${schema.jobs}
         where ${place} = ${recordId} and ${schema.jobs.deletedAt} is null
-          ${seen === undefined ? sql`` : sql`and ${seen}`})`,
+          ${jobs === undefined ? sql`` : sql`and ${jobs}`})`,
     )
   }
 }
 
 /** Whether a job a record names is one the person sees, or no job at all to ask about. */
-async function jobInSight(
-  tx: TenantTransaction,
-  jobId: unknown,
-  sees: (entity: string, recordId: string) => SQL | undefined,
-): Promise<boolean> {
+async function jobInSight(tx: TenantTransaction, jobId: unknown, sees: Sees): Promise<boolean> {
   if (typeof jobId !== 'string' || !isUuid(jobId)) {
     return true
   }
@@ -373,7 +401,7 @@ const formRecord: Check = ({ operation, values, current }) => {
  * signature and is refused. No lock of the row of the file, which a move
  * would take before the counter.
  */
-const signedPhotos: Check = async ({ tx, tenantId, operation, values, current, sees }) => {
+const signedPhotos: Check = async ({ tx, tenantId, operation, values, current, sees, sender }) => {
   if (operation.entity !== 'form_records' || operation.kind === 'delete') {
     return null
   }
@@ -431,6 +459,8 @@ const signedPhotos: Check = async ({ tx, tenantId, operation, values, current, s
     return null
   }
 
+  const sight = await referenceSight(tx, sees, sender.userId)
+
   // The trigger of migration 0144 finds a name in the values as they are
   // written: the id in small letters and spelt out, as every screen writes
   // it. Another spelling would let the file be moved after the signature.
@@ -464,7 +494,7 @@ const signedPhotos: Check = async ({ tx, tenantId, operation, values, current, s
       // is answered as one that is not there.
       or(
         ...named.map((id) => {
-          const kept = sees('attachments', id)
+          const kept = sight('attachments', id)
 
           return kept === undefined
             ? eq(schema.attachments.id, id as never)
@@ -496,7 +526,7 @@ const signedPhotos: Check = async ({ tx, tenantId, operation, values, current, s
  * 0146 writes them into the protocol, in this transaction. A device of an
  * older version sends no facts; the trigger reads them all the same.
  */
-const signedFacts: Check = async ({ tx, tenantId, operation, values, current, sees }) => {
+const signedFacts: Check = async ({ tx, tenantId, operation, values, current, sees, sender }) => {
   if (
     operation.entity !== 'form_records' ||
     operation.kind === 'delete' ||
@@ -538,6 +568,8 @@ const signedFacts: Check = async ({ tx, tenantId, operation, values, current, se
     return null
   }
 
+  const sight = await referenceSight(tx, sees, sender.userId)
+
   await tx.execute(sql`select public.file_naming_lock(${tenantId})`)
 
   const [appliance] = await tx
@@ -554,7 +586,7 @@ const signedFacts: Check = async ({ tx, tenantId, operation, values, current, se
         // One the operation names itself as the person sees it
         // (GHSA-2g8f-93q4-fqj4): out of sight, it is the reference check's to
         // answer as one that is not there, before its facts are compared.
-        'applianceId' in values ? sees('appliances', applianceId) : undefined,
+        'applianceId' in values ? sight('appliances', applianceId) : undefined,
       ),
     )
 
@@ -687,7 +719,7 @@ const references: Check = async ({ tx, operation, table, values, current, sees, 
           table,
           values,
           operation.kind === 'create',
-          referenceSight(sees, sender.userId),
+          await referenceSight(tx, sees, sender.userId),
         )
 
   if (missing) {
