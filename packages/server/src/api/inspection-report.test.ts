@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PDFDocument } from '@cantoo/pdf-lib'
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { TenantId } from '@opengewerk/domain'
+import { missingPermission, type TenantId } from '@opengewerk/domain'
 import {
   Database,
   FileStore,
@@ -353,6 +353,33 @@ describe('the test of the electrical installation of a site', () => {
     expect(report).not.toContain('Die Protokolle der Anlagen folgen')
     expect(protocols).toEqual([])
     expect(pages).toBe(1)
+  })
+
+  // A report of the site, headed by it: refused without the right to see
+  // sites, its customer named only with the right to see customers
+  // (GHSA-3j7w-89qg-mfxh).
+  it('is refused without the right to see sites, and names the customer only with the right to see them', async () => {
+    const site = await aSite('Lager')
+    const reader = (...rights: string[]) =>
+      JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights })
+    const answer = await request(app.getHttpServer())
+      .get(`/sites/${site}/inspection-report`)
+      .set('x-test-identity', reader('installation.read', 'customer.read'))
+      .expect(403)
+
+    expect((answer.body as { message?: string }).message).toBe(missingPermission('site.read'))
+
+    const { report: without } = await printed(site, reader('installation.read', 'site.read'))
+
+    expect(without).toContain('Lager, Rheinstraße 12')
+    expect(without).not.toContain('Hausverwaltung Süd GmbH')
+
+    const { report: seen } = await printed(
+      site,
+      reader('installation.read', 'site.read', 'customer.read'),
+    )
+
+    expect(seen).toContain('für Hausverwaltung Süd GmbH')
   })
 
   it('is not found for a site of another business, nor for one that is not there', async () => {

@@ -267,6 +267,35 @@ describe('the PDF of an acceptance (#310)', () => {
     )
   })
 
+  // The job is what it is about: printed only for whoever may see jobs, and
+  // its site only for whoever may see sites (GHSA-3j7w-89qg-mfxh).
+  it('is refused to an access that may not see jobs, and names its site only with the right to see sites', async () => {
+    const reader = (...rights: string[]) =>
+      JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights })
+    const id = await signedAcceptance(job, '2026-11-07', { result: 'accepted' })
+    const answer = await http()
+      .get(`/form-records/${id}/pdf`)
+      .set('x-test-identity', reader('installation.read', 'site.read'))
+      .expect(403)
+
+    expect(refusal(answer)).toBe(missingPermission('job.read'))
+
+    const [without] = await printed(
+      `/form-records/${id}/pdf`,
+      reader('installation.read', 'job.read'),
+    )
+
+    expect(without?.html).toContain('Wallbox Garage montieren')
+    expect(without?.html).not.toContain('Wohnhaus')
+
+    const [seen] = await printed(
+      `/form-records/${id}/pdf`,
+      reader('installation.read', 'job.read', 'site.read'),
+    )
+
+    expect(seen?.html).toContain('Wohnhaus')
+  })
+
   it('says that a refused acceptance starts no warranty', async () => {
     const id = await signedAcceptance(serviceJob, '2026-11-06', { result: 'refused' })
     const [page] = await printed(`/form-records/${id}/pdf`)

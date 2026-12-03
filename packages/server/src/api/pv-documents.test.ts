@@ -505,3 +505,44 @@ describe('the protocols in the folder (#935)', () => {
     }
   })
 })
+
+// Site and customer as the person who prints may read them
+// (GHSA-3j7w-89qg-mfxh): the plan as it stands, and a folder handed over,
+// which keeps both as they were.
+describe('the PV papers for an access that may not see sites or customers', () => {
+  const reader = (...rights: string[]) =>
+    JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights })
+
+  it('name the site and the customer only with the rights to see them', async () => {
+    const [plan] = await printed(`/installations/${system}/pv-plan`, reader('installation.read'))
+
+    expect(plan?.html).toContain('<p class="where">PV-Anlage Dach</p>')
+    expect(plan?.html).not.toContain('Wohnhaus')
+    expect(plan?.html).not.toContain('Familie Weber')
+
+    const [ofSite] = await printed(
+      `/installations/${system}/pv-plan`,
+      reader('installation.read', 'site.read'),
+    )
+
+    expect(ofSite?.html).toContain(
+      '<p class="where">PV-Anlage Dach, Wohnhaus, Birkenweg 7, 69214 Eppelheim</p>',
+    )
+
+    const handed = await http()
+      .post(`/installations/${system}/handovers`)
+      .set('x-test-identity', office())
+      .expect(201)
+    const folder = `/installations/${system}/handovers/${(handed.body as { id: string }).id}/pdf`
+    const pages = await printed(folder, reader('installation.read'))
+
+    expect(pages.length).toBeGreaterThan(1)
+    expect(pages.filter((page) => page.html.includes('Wohnhaus'))).toEqual([])
+    expect(pages.filter((page) => page.html.includes('Familie Weber'))).toEqual([])
+
+    const seen = await printed(folder, reader('installation.read', 'site.read', 'customer.read'))
+
+    expect(seen[0]?.html).toContain('Wohnhaus, Birkenweg 7, 69214 Eppelheim, für Familie Weber')
+    expect(seen.slice(1).every((page) => page.html.includes('Wohnhaus'))).toBe(true)
+  })
+})

@@ -321,6 +321,33 @@ describe('a test protocol on paper', () => {
     expect(jobs.at(-1)?.html).toContain('Entwurf, noch nicht unterschrieben')
   })
 
+  // The site only for whoever may see sites (GHSA-3j7w-89qg-mfxh): a role
+  // of its own may see installations alone.
+  it('names the site only for an access that may see sites', async () => {
+    const id = newId<'form-record'>()
+    const reader = (...rights: string[]) =>
+      JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights })
+    const print = async (who: string) => {
+      await http()
+        .get(`/form-records/${id}/pdf`)
+        .set('x-test-identity', who)
+        .buffer(true)
+        .parse(binary)
+        .expect(200)
+
+      return jobs.at(-1)?.html ?? ''
+    }
+
+    await push(app, technician(), [protocol(id, JSON.stringify({ tester: 'Paul Prüfer' }))])
+
+    const without = await print(reader('installation.read'))
+
+    expect(without).toContain('Prüfprotokoll Erstprüfung')
+    expect(without).not.toContain('Einfamilienhaus')
+    expect(without).not.toContain('Hauptstraße')
+    expect(await print(reader('installation.read', 'site.read'))).toContain('Einfamilienhaus')
+  })
+
   it('is not found for a record that is not there', async () => {
     await http()
       .get(`/form-records/${newId<'form-record'>()}/pdf`)
