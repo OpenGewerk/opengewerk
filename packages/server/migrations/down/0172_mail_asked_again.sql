@@ -4,7 +4,9 @@ DROP TRIGGER IF EXISTS "mail_asked_again" ON "tenant_parameters";--> statement-b
 DROP TRIGGER IF EXISTS "mail_asked_again" ON "appointments";--> statement-breakpoint
 DROP TRIGGER IF EXISTS "mail_asked_again" ON "documents";--> statement-breakpoint
 DROP TRIGGER IF EXISTS "mail_asked_again" ON "jobs";--> statement-breakpoint
+DROP TRIGGER IF EXISTS "mail_asked_again_on_delete" ON "deadlines";--> statement-breakpoint
 DROP TRIGGER IF EXISTS "mail_asked_again" ON "deadlines";--> statement-breakpoint
+DROP TRIGGER IF EXISTS "mail_asked_again_on_delete" ON "maintenance_contracts";--> statement-breakpoint
 DROP TRIGGER IF EXISTS "mail_asked_again" ON "maintenance_contracts";--> statement-breakpoint
 DROP TRIGGER IF EXISTS "mail_asked_again" ON "customers";--> statement-breakpoint
 DROP FUNCTION IF EXISTS "transition_asks_mail_again"();--> statement-breakpoint

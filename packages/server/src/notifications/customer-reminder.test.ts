@@ -9,7 +9,7 @@ import {
   type SiteId,
   type TenantId,
 } from '@opengewerk/domain'
-import { Database, type ExpectedDeadline, newId } from '@opengewerk/platform-server'
+import { claimMinutes, Database, type ExpectedDeadline, newId } from '@opengewerk/platform-server'
 import { eq, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -485,6 +485,23 @@ describe('a reminder whose ground changes after the pass asked about it', () => 
     return { lehmann: of('lehmann'), vertrag: of('vertrag') }
   }
 
+  /**
+   * Whether a claimed reminder still has the next attempt its claim set,
+   * asked in the database: a move by a microsecond is below what a `Date`
+   * holds.
+   */
+  async function keptAsClaimed(
+    through: Pick<Pool, 'query'>,
+    message: { readonly id: string; readonly nextAttemptAt: Date },
+  ) {
+    const { rows } = await through.query<{ kept: boolean }>(
+      'select next_attempt_at = $2 as kept from mail_outbox where id = $1',
+      [message.id, message.nextAttemptAt],
+    )
+
+    return rows[0]?.kept
+  }
+
   /** The deadline a reminder names in its cause. */
   const deadlineOf = (cause: string) => cause.split(':')[3] ?? ''
 
@@ -564,14 +581,8 @@ describe('a reminder whose ground changes after the pass asked about it', () => 
       await client.query('begin')
       await client.query(statement, [...values])
 
-      const { rows } = await client.query<{ id: string; next_attempt_at: Date }>(
-        'select id, next_attempt_at from mail_outbox where id = any($1)',
-        [[mine.id, other.id]],
-      )
-      const next = new Map(rows.map((row) => [row.id, row.next_attempt_at.getTime()]))
-
-      expect(next.get(mine.id)).not.toBe(mine.nextAttemptAt.getTime())
-      expect(next.get(other.id)).toBe(other.nextAttemptAt.getTime())
+      expect(await keptAsClaimed(client, mine)).toBe(false)
+      expect(await keptAsClaimed(client, other)).toBe(true)
     } finally {
       await client.query('rollback')
       client.release()
@@ -579,7 +590,7 @@ describe('a reminder whose ground changes after the pass asked about it', () => 
   })
 
   it('stays as it was claimed after a change it does not rest on', async () => {
-    const { lehmann } = await claimedReminders()
+    const { lehmann, vertrag } = await claimedReminders()
     const client = await admin.connect()
 
     try {
@@ -588,19 +599,60 @@ describe('a reminder whose ground changes after the pass asked about it', () => 
         "update customers set name = 'Klaus Lehmann', phone = '0621 123456' where id = $1",
         [customers['lehmann']],
       )
+      // Saved whole, as the office saves a customer: address, ground and
+      // notice written with the values they had.
+      await client.query(
+        `update customers set email = email, reminder_ground = reminder_ground,
+            objection_notice_address = objection_notice_address
+          where id = $1`,
+        [customers['lehmann']],
+      )
       await client.query("update deadlines set status = 'done', closed_at = now() where id = $1", [
         deadlineOf(lehmann.cause),
       ])
-
-      const { rows } = await client.query<{ next_attempt_at: Date }>(
-        'select next_attempt_at from mail_outbox where id = $1',
-        [lehmann.id],
+      // Written with the values they had, as the reconciling of the
+      // deadlines writes them in every update of one.
+      await client.query(
+        'update deadlines set kind = kind, source_id = source_id, installation_id = installation_id where id = $1',
+        [deadlineOf(vertrag.cause)],
+      )
+      await client.query(
+        'update maintenance_contracts set number = number, ends_on = ends_on where customer_id = $1',
+        [customers['vertrag']],
       )
 
-      expect(rows[0]?.next_attempt_at.getTime()).toBe(lehmann.nextAttemptAt.getTime())
+      expect(await keptAsClaimed(client, lehmann)).toBe(true)
+      expect(await keptAsClaimed(client, vertrag)).toBe(true)
     } finally {
       await client.query('rollback')
       client.release()
+    }
+  })
+
+  // Waiting for its next attempt after a failure, it keeps that wait: being
+  // asked again makes it due no earlier and costs it no attempt.
+  it('keeps the wait for its next attempt when it is asked again', async () => {
+    const { lehmann } = await claimedReminders()
+    const retry = new Date(now.getTime() + 3 * 60 * 60_000)
+
+    // As a failed attempt leaves it.
+    await admin.query('update mail_outbox set next_attempt_at = $2 where id = $1', [
+      lehmann.id,
+      retry,
+    ])
+
+    try {
+      await admin.query("update customers set reminder_ground = 'objected' where id = $1", [
+        customers['lehmann'],
+      ])
+
+      const due = await database.forTenant(mail, (tx) =>
+        outbox.claimDue(tx, new Date(retry.getTime() - 60_000)),
+      )
+
+      expect(due.map((message) => message.id)).not.toContain(lehmann.id)
+    } finally {
+      await restoreLehmann()
     }
   })
 
@@ -619,7 +671,7 @@ describe('a reminder whose ground changes after the pass asked about it', () => 
       expect(await database.forTenant(mail, (tx) => outbox.holdWaiting(tx, lehmann))).toBe(false)
 
       const again = await database.forTenant(mail, (tx) =>
-        outbox.claimDue(tx, new Date(now.getTime() + 60_000)),
+        outbox.claimDue(tx, new Date(now.getTime() + (claimMinutes + 1) * 60_000)),
       )
       const reminder = again.find((message) => message.id === lehmann.id)
 
@@ -704,12 +756,7 @@ describe('a reminder whose ground changes after the pass asked about it', () => 
 
     expect(await changing).toBeNull()
 
-    const { rows } = await admin.query<{ next_attempt_at: Date }>(
-      'select next_attempt_at from mail_outbox where id = $1',
-      [vertrag.id],
-    )
-
-    expect(rows[0]?.next_attempt_at.getTime()).not.toBe(vertrag.nextAttemptAt.getTime())
+    expect(await keptAsClaimed(admin, vertrag)).toBe(false)
   })
 })
 

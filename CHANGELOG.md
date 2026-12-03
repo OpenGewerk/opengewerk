@@ -110,7 +110,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
-- Ändert sich etwas, worauf der Mail-Lauf die Prüfung einer wartenden Mail stützt, fragt der nächste Lauf neu
+- Ändert sich etwas, worauf der Mail-Lauf die Prüfung einer wartenden Mail stützt, fragt er vor dem Versand neu
   (GHSA-p46h-gvvf-m75x). Bei einer Erinnerung sind das Widerspruch, Bestätigung des Hinweises, Adresse, Vertrag und
   Frist, bei jeder Mail der Kunde von Auftrag, Dokument oder Termin, bei einer Rechnung als PDF die Übergangsregel für
   E-Rechnungen. Eine Mail, die gerade hinausgeht, hält ihre Zeile; die Änderung wartet, bis sie draußen ist. Warum: Der

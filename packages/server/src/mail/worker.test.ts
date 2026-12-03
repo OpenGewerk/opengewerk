@@ -1,5 +1,6 @@
 import type { CustomerId, IsoDate, TaskId, TenantId } from '@opengewerk/domain'
 import {
+  claimMinutes,
   Database,
   MailDeliveryError,
   type MailTransport,
@@ -641,15 +642,22 @@ describe('a message and the deletion of what it names', () => {
     ],
     [
       'is marked failed',
-      (tx: Parameters<typeof outbox.markSent>[0], id: string) =>
-        // The attempt the row has: what keeps the deletion's mark is its
-        // status, not an attempt claimed after this one.
-        outbox.markFailed(
+      async (tx: Parameters<typeof outbox.markSent>[0], id: string) => {
+        // The attempt and next attempt the row has: what keeps the
+        // deletion's mark is its status, not an attempt claimed after this
+        // one. The deletion leaves the next attempt as it is.
+        const [row] = await tx
+          .select({ nextAttemptAt: mailOutbox.nextAttemptAt })
+          .from(mailOutbox)
+          .where(eq(mailOutbox.id, id as never))
+
+        return outbox.markFailed(
           tx,
-          { id: id as never, attempts: 0 },
+          { id: id as never, attempts: 0, nextAttemptAt: row!.nextAttemptAt },
           new MailDeliveryError('Der Server antwortet nicht.', 'ECONNECTION', null),
           morning,
-        ),
+        )
+      },
     ],
     [
       'is given up with its server',
@@ -1128,12 +1136,13 @@ describe('a message whose customer or ground changes on its way', () => {
 
     const nextAttempts = async () =>
       new Map(
+        // As text: a move by a microsecond is below what a `Date` holds.
         (
-          await client.query<{ id: string; next_attempt_at: Date }>(
-            'select id, next_attempt_at from mail_outbox where tenant_id = $1',
+          await client.query<{ id: string; at: string }>(
+            'select id, next_attempt_at::text as at from mail_outbox where tenant_id = $1',
             [north],
           )
-        ).rows.map((row) => [row.id, row.next_attempt_at.getTime()]),
+        ).rows.map((row) => [row.id, row.at]),
       )
 
     try {
@@ -1181,7 +1190,8 @@ describe('a message whose customer or ground changes on its way', () => {
     ).toEqual([{ status: 'pending' }])
 
     await runMailCycle({
-      ...job(post.transport, minutesLater(morning, 1)),
+      // Once the claim of the first pass ran out.
+      ...job(post.transport, minutesLater(morning, claimMinutes + 1)),
       attachments: () => Promise.resolve([]),
     })
 
