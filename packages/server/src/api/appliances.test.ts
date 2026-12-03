@@ -684,7 +684,7 @@ describe('the facts a test of an appliance is signed with', () => {
     const max = JSON.stringify({ userId: 'max', tenantId: north.id, roles: ['technician'] })
     const before = complete({ protective_conductor: 650 })
     const after = complete({ protective_conductor: 650, tester_signature: signature })
-    const drafts = [newId<'form-record'>(), newId<'form-record'>()]
+    const drafts = [newId<'form-record'>(), newId<'form-record'>(), newId<'form-record'>()]
 
     // A site of its own: Max stays on a job at the other one.
     const workshop = await post(
@@ -716,7 +716,7 @@ describe('the facts a test of an appliance is signed with', () => {
             drafts.map((id) => aTest(id, { applianceId: appliance }, before)),
           )
         ).receipts.map((receipt) => receipt.outcome),
-      ).toEqual(['applied', 'applied'])
+      ).toEqual(['applied', 'applied', 'applied'])
 
       // Taken off so long ago that the appliance is out of his sight; the
       // drafts are his own and stay in it.
@@ -736,6 +736,18 @@ describe('the facts a test of an appliance is signed with', () => {
       // The facts it was judged with and others: the same answer, nothing compared.
       expect(await signed(drafts[0], { cordLengthMilli: 25_000 })).toEqual(missing)
       expect(await signed(drafts[1], { cordLengthMilli: 9_000 })).toEqual(missing)
+      // Signed without the facts, as a device of an older version does: the
+      // signature would copy those of the appliance into the protocol.
+      expect(
+        (
+          await push(app, max, [
+            changed('form_records', String(drafts[2]), {
+              status: { from: 'draft', to: 'signed' },
+              values: { from: before, to: after },
+            }),
+          ])
+        ).receipts.map(({ outcome, reason, fields }) => [outcome, reason, fields]),
+      ).toEqual(missing)
     } finally {
       await admin.query(
         `update job_assignments set deleted_at = now() - interval '1 year' where id = $1`,

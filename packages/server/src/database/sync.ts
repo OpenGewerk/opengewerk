@@ -599,11 +599,7 @@ const signedPhotos: Check = async ({ tx, tenantId, operation, values, current, s
  * older version sends no facts; the trigger reads them all the same.
  */
 const signedFacts: Check = async ({ tx, tenantId, operation, values, current, sees, sender }) => {
-  if (
-    operation.entity !== 'form_records' ||
-    operation.kind === 'delete' ||
-    values['applianceFacts'] === undefined
-  ) {
+  if (operation.entity !== 'form_records' || operation.kind === 'delete') {
     return null
   }
 
@@ -611,9 +607,14 @@ const signedFacts: Check = async ({ tx, tenantId, operation, values, current, se
     return null
   }
 
-  const sent = readApplianceFacts(values['applianceFacts'])
+  // A device of an older version signs without the facts. Its appliance is
+  // asked about all the same: the signature writes the facts of the
+  // appliance into the protocol (migration 0146), and one out of sight would
+  // hand them over (GHSA-2g8f-93q4-fqj4).
+  const factsSent = values['applianceFacts'] !== undefined
+  const sent = factsSent ? readApplianceFacts(values['applianceFacts']) : null
 
-  if (sent === null) {
+  if (factsSent && sent === null) {
     return {
       kind: 'client',
       message: 'Die Angaben des Geräts sind keine, aus denen ein Grenzwert entsteht.',
@@ -668,6 +669,10 @@ const signedFacts: Check = async ({ tx, tenantId, operation, values, current, se
     return 'applianceId' in values
       ? null
       : { kind: 'conflict', reason: 'record_missing', fields: ['applianceId'] }
+  }
+
+  if (sent === null) {
+    return null
   }
 
   return sameApplianceFacts(sent, appliance)
