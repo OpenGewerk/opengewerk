@@ -7,6 +7,7 @@ import {
   type OperationReceipt,
   type RecordState,
   type SyncRules,
+  type SyncValue,
   type TenantId,
 } from '@opengewerk/platform-domain'
 import {
@@ -1051,6 +1052,23 @@ async function seenRecords(
 /** The most open conflicts one answer lists, the oldest first. */
 export const mostOpenConflicts = 200
 
+/** What a conflict keeps of the device: what it wanted to write and what it had seen. */
+export interface KeptOfTheDevice {
+  readonly wanted: Readonly<Record<string, SyncValue>>
+  readonly seen: Readonly<Record<string, SyncValue>>
+}
+
+/**
+ * How the conflicts are narrowed for the person: as a pull would narrow the
+ * records (`PullScope.narrow`), and, where whether the person sees a record
+ * depends on what it holds, whether what a conflict keeps of the device may
+ * go out with it (`shown`). The device may have sent it while the person saw
+ * more than now, such as a value they had the right to see then.
+ */
+export type ConflictNarrowing = ((entity: string) => SQL | undefined) & {
+  readonly shown?: (entity: string, current: RecordState, kept: KeptOfTheDevice) => boolean
+}
+
 /**
  * The conflicts one device and the person on it still have to decide, oldest
  * first.
@@ -1076,7 +1094,9 @@ export const mostOpenConflicts = 200
  * it: whether the person sees a record can depend on what it holds, and what
  * it held when the conflict came may be just what kept it from them then. A
  * record kept from somebody for a value it held when their device met it
- * showed that value in the list once it held it no longer.
+ * showed that value in the list once it held it no longer. What the conflict
+ * keeps of the device goes out only where the narrowing lets it (`shown`);
+ * otherwise the conflict comes without fields and values.
  */
 
 export async function openConflicts(
@@ -1085,10 +1105,7 @@ export async function openConflicts(
   tableFor: (entity: string) => PgTable | null,
   most = mostOpenConflicts,
   /** How a pull is narrowed for the person, asked only when there is a conflict to list. */
-  narrowing: () =>
-    Promise<(entity: string) => SQL | undefined> | ((entity: string) => SQL | undefined) = () =>
-    () =>
-      undefined,
+  narrowing: () => Promise<ConflictNarrowing> | ConflictNarrowing = () => () => undefined,
 ): Promise<SyncConflictRow[]> {
   // The oldest first and no more than `most`: each carries the values of the
   // fields it is about, and a device with thousands of them got them all in
@@ -1100,10 +1117,11 @@ export async function openConflicts(
     .where(and(isNull(syncConflicts.resolvedAt), ownedBy(owner)))
     .orderBy(asc(syncConflicts.recordedAt))
     .limit(most)
+  const narrowed = open.length === 0 ? null : await narrowing()
   const seen =
-    open.length === 0
+    narrowed === null
       ? new Map<string, RecordState>()
-      : await seenRecords(tx, open, tableFor, await narrowing())
+      : await seenRecords(tx, open, tableFor, narrowed)
 
   return open.map((conflict) => {
     const current = seen.get(`${conflict.entity}:${conflict.recordId}`)
@@ -1118,6 +1136,13 @@ export async function openConflicts(
               Object.entries(conflict.found).filter(([field]) => !leftOnTheServer.includes(field)),
             ),
           }
+    }
+
+    if (
+      narrowed?.shown !== undefined &&
+      !narrowed.shown(conflict.entity, current, { wanted: conflict.wanted, seen: conflict.seen })
+    ) {
+      return { ...conflict, fields: [], wanted: {}, seen: {}, found: {} }
     }
 
     // The fields it is about, with what the record holds now.

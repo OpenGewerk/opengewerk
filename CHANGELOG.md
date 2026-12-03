@@ -115,7 +115,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   dieser Seite unterschrieben ist, nur an einen mit „Kunden ansehen“. Ein Gerät, dem eines der beiden Rechte genommen
   wird, wirft die Protokolle weg und holt sie neu, ebenso, wenn ein Protokoll in seinem Bereich erst später den Kunden
   nennt oder ihn nicht mehr nennt. Die Liste der Konflikte zeigt den Stand des Servers so, wie der Datensatz heute ist
-  und die Person ihn sieht, nicht mehr so, wie er beim Konflikt war. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich
+  und die Person ihn sieht, nicht mehr so, wie er beim Konflikt war, und was ein Konflikt vom Gerät hält, misst sie bei
+  einem Protokoll an derselben Regel. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich
   verlangte nur „Anlagen ansehen“, und eine eigene Rolle bekam so Namen, Anschriften und Aufträge auf ihr Gerät, die er
   ihr sonst nicht gab. Ein Konflikt hielt dazu den Betreiber, den ein Protokoll hatte, als das Gerät es traf, und zeigte
   ihn, sobald das Protokoll ihn nicht mehr nannte.

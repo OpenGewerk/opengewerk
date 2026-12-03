@@ -44,6 +44,53 @@ function namesTheCustomer(): SQL {
 }
 
 /**
+ * Whether a value of a protocol names the customer, as `namesTheCustomer`
+ * asks it of a row, for a value no row holds: what a conflict keeps of the
+ * device. A value that is no text, no JSON object, or holds a character no
+ * row of JSON can hold (`\u0000`, which PostgreSQL refuses), is taken to name
+ * him, as a row would be.
+ */
+export function valuesNameTheCustomer(key: unknown, version: unknown, value: unknown): boolean {
+  const form = customerFields.find((entry) => entry.key === key && entry.version === version)
+
+  if (form === undefined || value === undefined || value === null) {
+    return false
+  }
+
+  if (
+    typeof value !== 'string' ||
+    /\\u0000/i.test(value) ||
+    value.includes(String.fromCharCode(0))
+  ) {
+    return true
+  }
+
+  let parsed: unknown
+
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    return true
+  }
+
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return true
+  }
+
+  const fields = parsed as Record<string, unknown>
+
+  return form.fields.some((field) => {
+    const named = fields[field]
+    const signature = fields[`${field}_signature`]
+
+    return (
+      (named !== undefined && named !== null && named !== '') ||
+      (typeof signature === 'object' && signature !== null && !Array.isArray(signature))
+    )
+  })
+}
+
+/**
  * The protocols a person reads with the right to see installations alone
  * (GHSA-cf5m-c47g-5jrv), as the prints show them (GHSA-3j7w-89qg-mfxh): an
  * acceptance of a job without an installation only with the right to see

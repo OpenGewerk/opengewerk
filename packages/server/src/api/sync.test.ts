@@ -9,11 +9,13 @@ import {
   syncEntities,
 } from '@opengewerk/domain'
 import { Database, longestSyncText, newId } from '@opengewerk/platform-server'
-import { sql } from 'drizzle-orm'
+import { and, inArray, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { readableFormRecords, valuesNameTheCustomer } from '../database/form-record-rights.js'
+import { formRecords } from '../database/schema/index.js'
 import { changesSince } from '../database/sync.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
@@ -1861,6 +1863,155 @@ describe('what a device gets back', () => {
       operator: '',
     })
     expect(JSON.stringify(shown)).not.toContain('Familie Berg')
+  })
+
+  // What a conflict keeps of the device it sent while the person still had
+  // the right to see customers may name the operator: what the device had
+  // seen, or what it wanted to write. Once the right is gone and the protocol
+  // names nobody any more, the protocol is in sight again, and the conflict
+  // still comes without fields and values (GHSA-cf5m-c47g-5jrv).
+  it('lists a conflict without what the device sent while it saw the operator, once the right is gone', async () => {
+    const wallbox = await installation('Wallbox, Recht entzogen')
+    const seenNamed = newId()
+    const wantedNamed = newId()
+    const person = (rights: readonly string[]) =>
+      onDevice(
+        JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights }),
+        'telefon-recht-entzogen',
+      )
+    const withCustomers = person([...permissionsOfRoles(['office'])])
+    const withoutCustomers = person(
+      [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    )
+    const empty = '{"operator":""}'
+    const berg = JSON.stringify({ operator: 'Familie Berg\nBirkenweg 7, 69214 Eppelheim' })
+    const lind = '{"operator":"Familie Lind"}'
+    const listed = async (who: string) =>
+      Object.fromEntries(
+        (
+          (await http().get('/sync/conflicts').set('x-test-identity', who).expect(200))
+            .body as Record<string, unknown>[]
+        )
+          .filter((entry) => [seenNamed, wantedNamed].includes(entry['recordId'] as string))
+          .map((entry) => [entry['recordId'], entry]),
+      )
+    const protocol = async (id: string, values: string, meanwhile: string) => {
+      await admin.query(
+        `insert into form_records
+           (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+         values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', $4)`,
+        [id, north.id, wallbox.id, values],
+      )
+      // The office writes it anew meanwhile.
+      await admin.query('update form_records set values = $2 where id = $1', [id, meanwhile])
+    }
+
+    await protocol(seenNamed, berg, JSON.stringify({ operator: 'Familie Berg, Birkenweg 9' }))
+    await protocol(wantedNamed, empty, JSON.stringify({ operator: '', remark: 'neu' }))
+
+    const answer = await push(withCustomers, 'telefon-recht-entzogen', [
+      change({
+        entity: 'form_records',
+        recordId: seenNamed,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: berg, to: empty }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: wantedNamed,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: empty, to: lind }],
+      }),
+    ])
+
+    expect(answer.receipts.map((receipt) => receipt.outcome)).toEqual(['conflict', 'conflict'])
+
+    // The office takes the operator out, and the person loses the right.
+    await admin.query('update form_records set values = $2 where id = $1', [seenNamed, empty])
+
+    const without = await listed(withoutCustomers)
+
+    expect(without).toMatchObject({
+      [seenNamed]: { fields: [], wanted: {}, seen: {}, found: {} },
+      [wantedNamed]: { fields: [], wanted: {}, seen: {}, found: {} },
+    })
+    expect(JSON.stringify(without)).not.toContain('Familie')
+    // With the right, each conflict shows what it keeps.
+    expect(await listed(withCustomers)).toMatchObject({
+      [seenNamed]: { fields: ['values'], seen: { values: berg }, wanted: { values: empty } },
+      [wantedNamed]: { fields: ['values'], seen: { values: empty }, wanted: { values: lind } },
+    })
+  })
+
+  // The rule a conflict is measured by in TypeScript is the one a row is
+  // measured by in SQL, value for value.
+  it('takes a value to name the customer in TypeScript exactly where SQL takes a row to', async () => {
+    const wallbox = await installation('Wallbox, Regel in zwei Sprachen')
+    const texts = [
+      '{"operator":""}',
+      '{"operator":"Familie Berg"}',
+      '{"operator":null}',
+      '{"operator":0}',
+      '{"operator":false}',
+      '{"operator":{}}',
+      '{"operator":[]}',
+      '{"operator":" "}',
+      '{"operator_signature":{"path":"M0,0"}}',
+      '{"operator_signature":{}}',
+      '{"operator_signature":[]}',
+      '{"operator_signature":null}',
+      '{"operator_signature":"Berg"}',
+      '{"operator":"","operator":"Familie Berg"}',
+      '{"operator":"Familie Berg","operator":""}',
+      '{"other":"Familie Berg"}',
+      '{}',
+      '[]',
+      '"Familie Berg"',
+      'null',
+      '42',
+      'kein JSON',
+      '',
+      '{"operator":"\\u0000"}',
+      // No JSON for PostgreSQL, but for JavaScript, and the operator is empty.
+      '{"other":"\\u0000","operator":""}',
+    ]
+    const rows = texts.flatMap((values) =>
+      ['vde-0100-722', 'vde-0100-600'].map((key) => ({ id: newId(), key, values })),
+    )
+
+    for (const row of rows) {
+      await admin.query(
+        `insert into form_records
+           (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+         values ($1, $2, $3, 1, $4, '2026-11-02', 'draft', $5)`,
+        [row.id, north.id, row.key, wallbox.id, row.values],
+      )
+    }
+
+    const readable = readableFormRecords({
+      userId: 'test',
+      tenantId: north.id,
+      roles: ['office'],
+      rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    } as never)
+    const shown = new Set(
+      (
+        await database.forTenant({ tenantId: north.id, userId: 'test' } as never, (tx) =>
+          tx
+            .select({ id: formRecords.id })
+            .from(formRecords)
+            .where(and(inArray(formRecords.id, rows.map((row) => row.id) as never[]), readable)),
+        )
+      ).map((row) => row.id as string),
+    )
+
+    expect(
+      rows
+        .filter((row) => valuesNameTheCustomer(row.key, 1, row.values) === shown.has(row.id))
+        .map((row) => `${row.key}: ${row.values}`),
+    ).toEqual([])
+    expect(shown.size).toBeGreaterThan(0)
+    expect(shown.size).toBeLessThan(rows.length)
   })
 
   it('sees a record that was deleted, which is why it is only marked', async () => {

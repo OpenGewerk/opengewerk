@@ -33,7 +33,11 @@ import {
   scopedEntities,
   sitesWithOpenJobs,
 } from '../database/device-scope.js'
-import { formRecordsNarrowedBy, readableFormRecords } from '../database/form-record-rights.js'
+import {
+  formRecordsNarrowedBy,
+  readableFormRecords,
+  valuesNameTheCustomer,
+} from '../database/form-record-rights.js'
 import {
   siteAccessDeliveries,
   contacts,
@@ -521,6 +525,23 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
           const away = restrictedOut(restricted, entity)
 
           return away === undefined ? narrowed : narrowed === undefined ? away : and(narrowed, away)
+        },
+        // What a conflict about a protocol keeps of the device, measured as
+        // the protocol is: the device may have sent it while the person still
+        // had the right to see customers, with the operator in it, and the
+        // protocol is in sight again once it names nobody (GHSA-cf5m-c47g-5jrv).
+        conflictShown(entity, current, kept) {
+          return (
+            entity !== 'form_records' ||
+            isAllowed(identity, 'customer.read') ||
+            ![kept.wanted, kept.seen].some((values) =>
+              valuesNameTheCustomer(
+                current['definitionKey'],
+                current['definitionVersion'],
+                values['values'],
+              ),
+            )
+          )
         },
         // What the answer was narrowed to, per entity whose rows depend on who
         // asks. The store on a device belongs to the business, not to a person,
