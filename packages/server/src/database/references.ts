@@ -43,15 +43,21 @@ const mayNameOutOfSight: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * The references that may name a record out of sight only in a record being
- * made; a change never moves a record to one out of sight. A job is made for
- * any customer of the business, as at the route: one taken on call (#293) for
- * a customer the device does not hold. A draft is made for a customer and a
- * site of the business, which whoever writes it reads with their right. What
- * hangs under them then names the job or the document the person made, which
- * their device holds.
+ * made; a change never moves a record to one out of sight. A draft is made for
+ * a customer and a site of the business, which whoever writes it reads with
+ * their right. A job is made for any customer of the business by whoever may
+ * make one at the route (`job.write`); a job taken on call (#293) names a
+ * customer the device holds, which its screen offers, or one made with it.
+ * What hangs under them then names the job or the document the person made,
+ * which their device holds.
  */
 const mayNameOutOfSightWhenMade: Readonly<Record<string, readonly string[]>> = {
   jobs: ['customerId'],
+  documents: ['customerId', 'siteId'],
+}
+
+/** The same without the customer of a job, for whoever makes one on call alone. */
+const mayNameOutOfSightWhenMadeOnCall: Readonly<Record<string, readonly string[]>> = {
   documents: ['customerId', 'siteId'],
 }
 
@@ -89,6 +95,19 @@ export const { missingReference, missingReferenceText } = referenceChecks({
   mayNameDeleted,
   mayNameOutOfSight,
   mayNameOutOfSightWhenMade,
+  called,
+  within: 'in diesem Betrieb',
+})
+
+/**
+ * `missingReference` for a device whose person may make a job on call and not
+ * at the route: the customer of the job has to be one in sight
+ * (GHSA-2g8f-93q4-fqj4).
+ */
+export const { missingReference: missingReferenceOnCall } = referenceChecks({
+  mayNameDeleted,
+  mayNameOutOfSight,
+  mayNameOutOfSightWhenMade: mayNameOutOfSightWhenMadeOnCall,
   called,
   within: 'in diesem Betrieb',
 })

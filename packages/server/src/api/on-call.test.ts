@@ -4,7 +4,13 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addDays, berlinClock, type EmergencyTariff, type TenantId } from '@opengewerk/domain'
+import {
+  addDays,
+  berlinClock,
+  closedJobsStayDays,
+  type EmergencyTariff,
+  type TenantId,
+} from '@opengewerk/domain'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
 import type { Pool, PoolClient } from 'pg'
 import request from 'supertest'
@@ -263,6 +269,10 @@ beforeAll(async () => {
 
   customer = (await post('/customers', { kind: 'private', name: 'Familie Arslan', ...invoiceable }))
     .id
+
+  for (const person of ['jonas', 'lena', 'max']) {
+    await heldBy(person, customer)
+  }
   // What the business charges at night and at the weekend, from the start of the year.
   await setting('emergency.night_flat_cents', 4500)
   await setting('emergency.weekend_basis_points', 5000)
@@ -282,6 +292,33 @@ afterAll(async () => {
   await admin.end()
   rmSync(storageRoot, { recursive: true, force: true })
 })
+
+/**
+ * A job of a customer the person is on, so that the device holds the customer
+ * a call is taken for, as its screen offers it (GHSA-2g8f-93q4-fqj4). Answers
+ * the assignment.
+ */
+async function heldBy(person: string, customerId: string): Promise<string> {
+  const { rows: jobs } = await admin.query<{ id: string }>(
+    `insert into jobs (tenant_id, customer_id, kind, status, designation)
+     values ($1, $2, 'service', 'active', 'Wartung') returning id`,
+    [north.id, customerId],
+  )
+  const { rows } = await admin.query<{ id: string }>(
+    'insert into job_assignments (tenant_id, job_id, user_id) values ($1, $2, $3) returning id',
+    [north.id, jobs[0]?.id, person],
+  )
+
+  return rows[0]?.id ?? ''
+}
+
+/** The person was taken off that job longer ago than a closed job stays on a device. */
+async function letGo(assignment: string): Promise<void> {
+  await admin.query(
+    'update job_assignments set deleted_at = now() - make_interval(days => $2) where id = $1',
+    [assignment, closedJobsStayDays + 1],
+  )
+}
 
 /** Whether the draft follows its call (#1097). */
 async function followsCallOf(invoice: string): Promise<boolean> {
@@ -481,7 +518,10 @@ describe('a service call made on call', () => {
   // what they write under it in a later transmission lands, measured against
   // what the device is given (GHSA-2g8f-93q4-fqj4).
   it('takes what the technician writes later under the job they took on call', async () => {
-    const call = aCall({ emergencyAt: hoursAgo(1) })
+    const elsewhere = (await post('/customers', { kind: 'private', name: 'Familie Yilmaz' })).id
+    const held = await heldBy('max', elsewhere)
+    const customer = elsewhere
+    const call = aCall({ customerId: elsewhere, emergencyAt: hoursAgo(1) })
     // A task and a contact name the customer of the job, as the screen of the
     // job writes them, though the device holds only the job; the contact names
     // no job at all.
@@ -502,6 +542,10 @@ describe('a service call made on call', () => {
         (receipt) => receipt.outcome,
       ),
     ).toEqual(['applied', 'applied', 'applied'])
+
+    // Taken off the job that brought the customer to the device: only the
+    // call keeps it in sight now.
+    await letGo(held)
 
     const later = await push(app, max(), [
       created('job_notes', newId(), {
@@ -528,11 +572,14 @@ describe('a service call made on call', () => {
         [installationId],
       )
     ).rows
+    const held = await heldBy('max', String(place?.customer_id))
     const call = aCall({ customerId: place?.customer_id, emergencyAt: hoursAgo(1) })
 
     expect((await push(app, max(), [call.operation])).receipts.map((r) => r.outcome)).toEqual([
       'applied',
     ])
+
+    await letGo(held)
 
     await admin.query('update jobs set site_id = $1, installation_id = $2 where id = $3', [
       place?.site_id,
@@ -554,6 +601,133 @@ describe('a service call made on call', () => {
     ])
 
     expect(report.receipts.map((receipt) => receipt.outcome)).toEqual(['applied'])
+  })
+
+  it('names a customer out of sight as one that is not there, without the right to make jobs', async () => {
+    const foreign = (await post('/customers', { kind: 'private', name: 'Familie Fremd' })).id
+    const answered = async (customerId: string) =>
+      (
+        await push(app, max(), [aCall({ customerId, emergencyAt: hoursAgo(1) }).operation])
+      ).receipts.map(({ outcome, reason, fields }) => [outcome, reason, fields])
+
+    expect(await answered(foreign)).toEqual(await answered(newId()))
+    expect(await answered(foreign)).toEqual([['conflict', 'record_missing', ['customerId']]])
+    // The office makes a job for any customer, as at the route.
+    expect(
+      (
+        await push(app, office(), [
+          aCall({ customerId: foreign, emergencyAt: hoursAgo(1) }).operation,
+        ])
+      ).receipts.map((receipt) => receipt.outcome),
+    ).toEqual(['applied'])
+  })
+
+  it('opens no place through a job made under its id', async () => {
+    const installationId = await installationOf(app, north.id)
+    const { rows } = await admin.query<{ customer_id: string; site_id: string }>(
+      'select s.customer_id, s.id as site_id from installations i join sites s on s.id = i.site_id where i.id = $1',
+      [installationId],
+    )
+    const siteId = rows[0]?.site_id ?? ''
+
+    // The office has a job there, which Max is not on.
+    await admin.query(
+      `insert into jobs (tenant_id, customer_id, site_id, installation_id, kind, status, designation)
+       values ($1, $2, $3, $4, 'service', 'active', 'Prüfung') returning id`,
+      [north.id, rows[0]?.customer_id, siteId, installationId],
+    )
+
+    const underTheId = (id: string) => ({
+      ...aCall({ emergencyAt: hoursAgo(1) }).operation,
+      recordId: id,
+    })
+    // In the order a device sends them: each job before what names its id.
+    const madeAtSite = underTheId(siteId)
+    const task = created('tasks', newId(), {
+      title: 'Ersatzteil bestellen',
+      dueOn: '2026-12-10',
+      assigneeUserId: 'max',
+      status: 'open',
+      siteId,
+    })
+    const madeAtInstallation = underTheId(installationId)
+    const protocol = created('form_records', newId(), {
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 1,
+      performedOn: '2026-12-03',
+      status: 'draft',
+      values: JSON.stringify({}),
+      installationId,
+    })
+    const operations = [madeAtSite, task, madeAtInstallation, protocol]
+    const sent = await push(app, max(), operations)
+    const answerTo = (operation: { id: string }) => {
+      const receipt = sent.receipts.find((each) => each.operationId === operation.id)
+
+      return [receipt?.outcome, receipt?.reason, receipt?.fields]
+    }
+
+    expect(operations.map(answerTo)).toEqual([
+      ['applied', null, []],
+      ['conflict', 'record_missing', ['siteId']],
+      ['applied', null, []],
+      ['conflict', 'record_missing', ['installationId']],
+    ])
+  })
+
+  it('keeps the site of a restricted customer out of sight beside the job of another one', async () => {
+    const installationId = await installationOf(app, north.id)
+    const { rows } = await admin.query<{ customer_id: string; site_id: string }>(
+      'select s.customer_id, s.id as site_id from installations i join sites s on s.id = i.site_id where i.id = $1',
+      [installationId],
+    )
+    const siteId = rows[0]?.site_id ?? ''
+    // A job of the customer Max holds, at the site of another one.
+    const { rows: jobs } = await admin.query<{ id: string }>(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, status, designation)
+       values ($1, $2, $3, 'service', 'active', 'Nachbarhaus') returning id`,
+      [north.id, customer, siteId],
+    )
+
+    await admin.query(
+      'insert into job_assignments (tenant_id, job_id, user_id) values ($1, $2, $3)',
+      [north.id, jobs[0]?.id, 'max'],
+    )
+
+    const taskAt = () =>
+      created('tasks', newId(), {
+        title: 'Zähler ablesen',
+        dueOn: '2026-12-10',
+        assigneeUserId: 'max',
+        status: 'open',
+        siteId,
+      })
+    const answered = async () =>
+      (await push(app, max(), [taskAt()])).receipts.map(({ outcome, reason, fields }) => [
+        outcome,
+        reason,
+        fields,
+      ])
+
+    expect(await answered()).toEqual([['applied', null, []]])
+
+    // As the office does it: the log names whoever restricted.
+    const restricting = await admin.connect()
+
+    try {
+      await restricting.query('begin')
+      await restricting.query("select set_config('app.user_id', 'test', true)")
+      await restricting.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         values ($1, $2, current_date, 'letter', 'restricted', now(), current_date, 'test')`,
+        [north.id, rows[0]?.customer_id],
+      )
+      await restricting.query('commit')
+    } finally {
+      restricting.release()
+    }
+
+    expect(await answered()).toEqual([['conflict', 'record_missing', ['siteId']]])
   })
 
   it('is refused as a conflict outside every time of the plan of that person', async () => {

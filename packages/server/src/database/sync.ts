@@ -74,7 +74,7 @@ import { assignNumber } from './number-ranges.js'
 import { ruleRefusal } from './record-rules.js'
 import { type DeviceScope, narrowedTo, restrictedOnDevices, restrictedOut } from './device-scope.js'
 import { readRights } from './read-rights.js'
-import { missingReference } from './references.js'
+import { missingReference, missingReferenceOnCall } from './references.js'
 import * as schema from './schema/index.js'
 
 // The sync on the server is the foundation's (ADR 0010): applying an
@@ -234,27 +234,33 @@ async function widened(tx: TenantTransaction, sees: Sees, sender: FoundIdentity)
        and (j.status in ('draft', 'active') or j.closed_at >= ${since})
      order by j.id`)
   const left = rows.map((row) => row.id)
-  const restricted = left.length === 0 ? null : await restrictedOnDevices(tx)
+  const restricted = await restrictedOnDevices(tx)
   const lately: DeviceScope = { userId, jobIds: left, openJobIds: [], value: '' }
 
   const seen: Sees = (entity, recordId) => {
     const own = sees(entity, recordId)
     const right = readRights[entity]
     const kept =
-      restricted === null ||
-      !keptAfterLeaving.includes(entity) ||
-      !right ||
-      !isAllowed(sender, right)
+      left.length === 0 || !keptAfterLeaving.includes(entity) || !right || !isAllowed(sender, right)
         ? undefined
         : narrowedTo(lately, entity)
 
-    if (own === undefined || restricted === null || kept === undefined) {
+    if (own === undefined || kept === undefined) {
       return own
     }
 
     const away = restrictedOut(restricted, entity)
 
     return or(own, away === undefined ? kept : and(kept, away))
+  }
+
+  // The jobs in sight, asked once and by the id of no record: a place is
+  // asked about by its own id, which may be the id of a job the transmission
+  // made, and that would take the condition off.
+  const jobsInSight = seen('jobs', '00000000-0000-0000-0000-000000000000')
+
+  if (jobsInSight === undefined) {
+    return seen
   }
 
   return (entity, recordId) => {
@@ -270,14 +276,13 @@ async function widened(tx: TenantTransaction, sees: Sees, sender: FoundIdentity)
       return own
     }
 
-    const jobs = seen('jobs', recordId)
+    // A place of a restricted customer stays out of sight beside the job of
+    // another one as well, as the pull keeps it off.
+    const away = restrictedOut(restricted, entity)
+    const beside = sql`exists (select 1 from ${schema.jobs}
+        where ${place} = ${recordId} and ${schema.jobs.deletedAt} is null and ${jobsInSight})`
 
-    return or(
-      own,
-      sql`exists (select 1 from ${schema.jobs}
-        where ${place} = ${recordId} and ${schema.jobs.deletedAt} is null
-          ${jobs === undefined ? sql`` : sql`and ${jobs}`})`,
-    )
+    return or(own, away === undefined ? beside : and(beside, away))
   }
 }
 
@@ -745,10 +750,13 @@ const versionFile: Check = attachmentVersionFiles([
  * asked right after this, by the check of the foundation.
  */
 const references: Check = async ({ tx, operation, table, values, current, sees, sender }) => {
+  // The customer of a job made on call, without the right to make one at the
+  // route, has to be in sight (GHSA-2g8f-93q4-fqj4).
+  const check = isAllowed(sender, 'job.write') ? missingReference : missingReferenceOnCall
   const missing =
     operation.kind === 'delete'
       ? null
-      : await missingReference(
+      : await check(
           tx,
           table,
           values,

@@ -117,18 +117,20 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 - Ein Gerät hängt, was es anlegt oder ändert, nur noch an Datensätze, die der Abgleich der Person gibt
   (GHSA-2g8f-93q4-fqj4): Eine Notiz, eine Zeit, eine Aufgabe oder ein Protokoll an einem Auftrag, einem Kunden oder
-  einer Anlage außer Sicht bekommt dieselbe Antwort wie an einem, den es nicht gibt, und wird nicht geschrieben; ebenso
-  eine Anfrage auf frühen Beginn und ein unterschriebenes Protokoll mit einem Gerät oder Foto außer Sicht. Was dieselbe
-  Übertragung oder die Person selbst angelegt hat, gilt dabei als sichtbar, ebenso Kunde, Objekt und Anlage jedes Auftrags,
-  den sie sieht: Was der Bildschirm eines Einsatzes aus der Bereitschaft für ihn schreibt, kommt an. Ein Auftrag, von dem
-  das Büro die Person genommen hat, bleibt dabei noch 30 Tage sichtbar, so lange, wie ein abgeschlossener Auftrag auf
-  dem Gerät bleibt, und mit ihm, was der Abgleich mit ihm gab: Anlagen und Geräte am Objekt, Fotos und Dateien. Was das
-  Gerät ohne Netz erfasst hat, als die Person noch zugeordnet war, kommt an; ein eingeschränkter Kunde bleibt außer Sicht.
-  Ausgenommen sind ein Artikel aus dem ganzen Katalog, den ein Gerät nur aus Platzgründen nicht hält, das Zeigen eines
-  Zugangswerts, das ankommen muss, auch wenn der Auftrag inzwischen abgeschlossen ist, und beim Anlegen der Kunde eines
-  Auftrags, wie an der Route (ein Einsatz aus der Bereitschaft entsteht auch für einen Kunden, den das Gerät nicht
-  hält), sowie Kunde und Objekt eines Entwurfs. Warum: Der Server fragte nur, ob es den Datensatz
-  im Betrieb gibt. Ein Monteur konnte so an einen fremden Auftrag schreiben und an der Antwort ablesen, ob es eine
+  einer Anlage außer Sicht bekommt dieselbe Antwort wie an einem, den es nicht gibt, und wird nicht geschrieben;
+  ebenso eine Anfrage auf frühen Beginn und ein unterschriebenes Protokoll mit einem Gerät oder Foto außer Sicht. Was
+  dieselbe Übertragung oder die Person selbst angelegt hat, gilt dabei als sichtbar, ebenso Kunde, Objekt und Anlage
+  jedes Auftrags, den sie sieht: Was der Bildschirm eines Einsatzes aus der Bereitschaft für ihn schreibt, kommt an.
+  Ein Auftrag, von dem das Büro die Person genommen hat, bleibt für diese Prüfung noch 30 Tage sichtbar (abholen kann
+  das Gerät ihn nicht), so lange, wie ein abgeschlossener Auftrag auf dem Gerät bleibt, und mit ihm, was der Abgleich
+  mit ihm gab: Anlagen und Geräte am Objekt, Fotos und Dateien. Was das Gerät ohne Netz erfasst hat, als die Person
+  noch zugeordnet war, kommt an. Ein eingeschränkter Kunde bleibt außer Sicht, auch sein Objekt neben dem Auftrag
+  eines anderen Kunden, und was ein fehlendes Leserecht verwehrt, öffnet sich nicht. Ausgenommen sind ein Artikel aus
+  dem ganzen Katalog, den ein Gerät nur aus Platzgründen nicht hält, das Zeigen eines Zugangswerts, das ankommen muss,
+  auch wenn der Auftrag inzwischen abgeschlossen ist, und beim Anlegen der Kunde eines Auftrags für alle, die Aufträge
+  anlegen dürfen, wie an der Route, sowie Kunde und Objekt eines Entwurfs. Ein Einsatz aus der Bereitschaft nennt
+  einen Kunden in Sicht, wie ihn sein Bildschirm anbietet. Warum: Der Server fragte nur, ob es den Datensatz im
+  Betrieb gibt. Ein Monteur konnte so an einen fremden Auftrag schreiben und an der Antwort ablesen, ob es eine
   Kennung gibt.
 - Das Löschen nach dem Löschkonzept leert jetzt auch die Konflikte aus dem Abgleich zu den Datensätzen, die es leert
   (GHSA-6c73-4mm5-wv3m). Das gilt für Kunden, Objekte und die Daten von Beschäftigten, für offene wie entschiedene
