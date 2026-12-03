@@ -36,6 +36,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Die Werkzeuge der Entwicklung nutzen minimatch 11.0.10 statt 11.0.4 und glob 15.0.0 statt 14.0.3 (Overrides in
+  `pnpm-workspace.yaml`), die Tests ws 8.23.1 statt 8.21.3 (#1200). Warum: Die alten Fassungen hatten Advisories, und
+  der Kommentar über den Overrides verspricht Fassungen ohne. Die Muster kommen aus der Konfiguration des Repositorys,
+  und keines der Pakete steckt im Abbild.
+- In der Sperrdatei stehen cross-spawn 7.1.2 statt 7.0.6 und terser 5.51.4 statt 5.51.2 (#1198). Warum: Die alten
+  Fassungen hatten Advisories, cross-spawn eine Befehlsinjektion unter Windows, über die eslint auf Rechnern der
+  Entwicklung `npm` startet, terser Quelltext in Sourcemaps; das gebaute Paket enthält keines von beiden.
 - Der Dienst für Aktualisierungen läuft auf der Docker CLI 29.10.1 statt 29.10.0 (#1196). Warum: Es ist die neueste
   Fassung, und der Dienst ist der einzige Teil des Stapels mit Rechten auf dem Host.
 - Der Renderer für die PDFs läuft auf browserless/chromium 2.65.0 statt 2.64.4, im Betrieb, in der Prüfung der

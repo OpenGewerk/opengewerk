@@ -31,10 +31,13 @@ allowBuilds:
 # version that is already fixed nor touches the untouched majors (minimatch
 # 5 under filelist). Remove an entry once its parent requires a fixed version.
 overrides:
-  # GHSA-g3hv-75wg-m249, under @eslint/config-array and typescript-estree.
-  'minimatch@>=7.0.0 <11.0.1': 11.0.4
-  # GHSA-3g3m-2fjr-6pw4, under workbox-build 7.4.1, which still asks for ^11.
-  'glob@>=9.0.0 <14.0.2': 14.0.3
+  # GHSA-g3hv-75wg-m249, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and
+  # GHSA-hqmv-qgp3-jx75, under @eslint/config-array, typescript-estree and
+  # workbox-build.
+  'minimatch@>=7.0.0 <11.0.8': 11.0.10
+  # GHSA-3g3m-2fjr-6pw4 and GHSA-qxr8-q827-836c, under workbox-build 7.4.1,
+  # which still asks for ^11.
+  'glob@>=9.0.0 <14.0.6': 15.0.0
   # GHSA-67mh-4wv8-2f99, under @esbuild-kit/core-utils of drizzle-kit. 0.25 is
   # the line drizzle-kit itself requires, so both resolve to one esbuild.
   'esbuild@<0.25.0': 0.25.12
