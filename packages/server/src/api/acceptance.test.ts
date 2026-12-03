@@ -275,6 +275,11 @@ describe('the PDF of an acceptance (#310)', () => {
     const id = await signedAcceptance(job, '2026-11-07', {
       result: 'accepted',
       client: 'Familie Arslan\nBirkenweg 7, 69214 Eppelheim',
+      client_signature: {
+        name: 'Aylin Arslan',
+        path: 'M10,10L200,120',
+        signedAt: '2026-11-07T10:00:00.000Z',
+      },
       work: 'Wallbox Garage montieren',
     })
     const answer = await http()
@@ -294,6 +299,9 @@ describe('the PDF of an acceptance (#310)', () => {
     // The client the form fills in from the customer, only with the right to
     // see customers.
     expect(without?.html).not.toContain('Familie Arslan')
+    // Nor who signed for the client, nor the drawing of it.
+    expect(without?.html).not.toContain('Aylin Arslan')
+    expect(without?.html).not.toContain('M10,10L200,120')
     expect(without?.html).toContain(
       'Kunden ansehen darf dieser Zugang nicht, deshalb steht hier nichts',
     )
@@ -311,6 +319,7 @@ describe('the PDF of an acceptance (#310)', () => {
     )
 
     expect(all?.html).toContain('Familie Arslan')
+    expect(all?.html).toContain('Aylin Arslan')
     expect(all?.html).not.toContain(
       'Kunden ansehen darf dieser Zugang nicht, deshalb steht hier nichts',
     )

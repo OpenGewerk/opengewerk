@@ -229,7 +229,11 @@ beforeAll(async () => {
     installation: battery,
     key: 'vde-ar-n-4105',
     on: '2026-11-02',
-    values: { operator: 'Familie Weber\nBirkenweg 7, 69214 Eppelheim' },
+    values: {
+      operator: 'Familie Weber\nBirkenweg 7, 69214 Eppelheim',
+      // Signed under the name the screen starts from the operator.
+      operator_signature: { ...signature, name: 'Familie Weber' },
+    },
   })
   await aProtocol({ installation: system, key: 'vde-0100-600', on: '2026-11-03', status: 'draft' })
 })

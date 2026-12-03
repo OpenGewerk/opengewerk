@@ -372,6 +372,7 @@ describe('the test of the electrical installation of a site', () => {
         verdict: 'passed',
         next_inspection_months: 48_000,
         operator: 'Hausverwaltung Süd GmbH\nRheinstraße 12, 68159 Mannheim',
+        operator_signature: { ...signature, name: 'Sven Süd' },
       },
     })
 
@@ -393,6 +394,7 @@ describe('the test of the electrical installation of a site', () => {
     expect(without).not.toContain('Hausverwaltung Süd GmbH')
     expect(theirs).toHaveLength(1)
     expect(theirs[0]?.html).not.toContain('Hausverwaltung Süd GmbH')
+    expect(theirs[0]?.html).not.toContain('Sven Süd')
     expect(theirs[0]?.html).toContain(
       'Kunden ansehen darf dieser Zugang nicht, deshalb steht hier nichts',
     )
@@ -404,6 +406,7 @@ describe('the test of the electrical installation of a site', () => {
 
     expect(seen).toContain('für Hausverwaltung Süd GmbH')
     expect(ours[0]?.html).toContain('Hausverwaltung Süd GmbH')
+    expect(ours[0]?.html).toContain('Sven Süd')
   })
 
   it('is not found for a site of another business, nor for one that is not there', async () => {
