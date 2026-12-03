@@ -224,7 +224,13 @@ beforeAll(async () => {
   // The test of the DC side twice, the newer counts; the commissioning at the battery; a draft counts not.
   await aProtocol({ installation: system, key: 'iec-62446-1', on: '2026-10-01' })
   await aProtocol({ installation: system, key: 'iec-62446-1', on: '2026-11-02' })
-  await aProtocol({ installation: battery, key: 'vde-ar-n-4105', on: '2026-11-02' })
+  // Its operator as the form fills it in from the customer of the site.
+  await aProtocol({
+    installation: battery,
+    key: 'vde-ar-n-4105',
+    on: '2026-11-02',
+    values: { operator: 'Familie Weber\nBirkenweg 7, 69214 Eppelheim' },
+  })
   await aProtocol({ installation: system, key: 'vde-0100-600', on: '2026-11-03', status: 'draft' })
 })
 
@@ -539,10 +545,17 @@ describe('the PV papers for an access that may not see sites or customers', () =
     expect(pages.length).toBeGreaterThan(1)
     expect(pages.filter((page) => page.html.includes('Wohnhaus'))).toEqual([])
     expect(pages.filter((page) => page.html.includes('Familie Weber'))).toEqual([])
+    // The operator of the protocol in it says what is missing.
+    expect(
+      pages.some((page) =>
+        page.html.includes('Kunden ansehen darf dieser Zugang nicht, deshalb steht hier nichts'),
+      ),
+    ).toBe(true)
 
     const seen = await printed(folder, reader('installation.read', 'site.read', 'customer.read'))
 
     expect(seen[0]?.html).toContain('Wohnhaus, Birkenweg 7, 69214 Eppelheim, für Familie Weber')
     expect(seen.slice(1).every((page) => page.html.includes('Wohnhaus'))).toBe(true)
+    expect(seen.slice(1).some((page) => page.html.includes('Familie Weber'))).toBe(true)
   })
 })

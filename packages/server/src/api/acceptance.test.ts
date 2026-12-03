@@ -272,7 +272,11 @@ describe('the PDF of an acceptance (#310)', () => {
   it('is refused to an access that may not see jobs, and names its site only with the right to see sites', async () => {
     const reader = (...rights: string[]) =>
       JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights })
-    const id = await signedAcceptance(job, '2026-11-07', { result: 'accepted' })
+    const id = await signedAcceptance(job, '2026-11-07', {
+      result: 'accepted',
+      client: 'Familie Arslan\nBirkenweg 7, 69214 Eppelheim',
+      work: 'Wallbox Garage montieren',
+    })
     const answer = await http()
       .get(`/form-records/${id}/pdf`)
       .set('x-test-identity', reader('installation.read', 'site.read'))
@@ -287,6 +291,12 @@ describe('the PDF of an acceptance (#310)', () => {
 
     expect(without?.html).toContain('Wallbox Garage montieren')
     expect(without?.html).not.toContain('Wohnhaus')
+    // The client the form fills in from the customer, only with the right to
+    // see customers.
+    expect(without?.html).not.toContain('Familie Arslan')
+    expect(without?.html).toContain(
+      'Kunden ansehen darf dieser Zugang nicht, deshalb steht hier nichts',
+    )
 
     const [seen] = await printed(
       `/form-records/${id}/pdf`,
@@ -294,6 +304,16 @@ describe('the PDF of an acceptance (#310)', () => {
     )
 
     expect(seen?.html).toContain('Wohnhaus')
+
+    const [all] = await printed(
+      `/form-records/${id}/pdf`,
+      reader('installation.read', 'job.read', 'site.read', 'customer.read'),
+    )
+
+    expect(all?.html).toContain('Familie Arslan')
+    expect(all?.html).not.toContain(
+      'Kunden ansehen darf dieser Zugang nicht, deshalb steht hier nichts',
+    )
   })
 
   it('says that a refused acceptance starts no warranty', async () => {

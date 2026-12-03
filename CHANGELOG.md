@@ -114,7 +114,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Prüfberichte nach DGUV Vorschrift 3 und eines Objekts verlangen zusätzlich „Objekte ansehen“ und nennen den Kunden nur
   mit „Kunden ansehen“. Das PDF eines Protokolls, Stringplan und Komponentenliste, die Mappe einer Übergabe, das
   Stromkreisverzeichnis und das QR-Etikett nennen Objekt und Kunde nur mit den Rechten dazu, und eine Abnahme ohne Anlage
-  druckt nur, wer Aufträge sehen darf. Die mitgelieferten Rollen betrifft das nicht. Warum: Diese Drucke verlangten nur
+  druckt nur, wer Aufträge sehen darf. Den Betreiber oder Auftraggeber, den ein Protokoll aus dem Kunden übernimmt, ersetzt
+  ohne „Kunden ansehen“ ein Hinweis. Die mitgelieferten Rollen betrifft das nicht. Warum: Diese Drucke verlangten nur
   „Anlagen ansehen“, und eine eigene Rolle las über sie Anschriften, Kunden und Aufträge, die sie sonst nirgends sah.
 - Wird ein Kunde auf einen Antrag auf Löschung eingeschränkt oder gelöscht, gibt die Datenbank die Mails auf, die noch
   für ihn warten (GHSA-f2jx-4jhv-f898). Eine, die in diesem Moment hinausgeht, hält ihre Zeile, die Änderung wartet, bis
