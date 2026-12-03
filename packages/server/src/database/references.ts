@@ -24,6 +24,26 @@ const mayNameDeleted: Readonly<Record<string, readonly string[]>> = {
   site_access_reveals: ['siteAccessId'],
 }
 
+/**
+ * The references that may name a record out of the sight of whoever writes,
+ * per table, in the sync (GHSA-2g8f-93q4-fqj4). Every other one has to name a
+ * record the device of the person is given, or one the same transmission
+ * made.
+ *
+ * The same showing of a value has to arrive when the job of the site was
+ * closed or the person taken off it before the next exchange: the device held
+ * the value then, and that it was shown is what the record keeps. A job taken
+ * on call (#293) and a draft are made for a customer and a site the device
+ * does not hold: whoever is on call or writes an offer finds them at the
+ * route, which asks its own right. Under them, everything else names the job
+ * or the document the transmission made, which it sees.
+ */
+const mayNameOutOfSight: Readonly<Record<string, readonly string[]>> = {
+  site_access_reveals: ['siteAccessId'],
+  jobs: ['customerId', 'siteId'],
+  documents: ['customerId', 'siteId'],
+}
+
 /** What a record of each table is called in a sentence, with its article. */
 const called: Readonly<Record<string, string>> = {
   customers: 'Den Kunden',
@@ -56,6 +76,7 @@ const called: Readonly<Record<string, string>> = {
  */
 export const { missingReference, missingReferenceText } = referenceChecks({
   mayNameDeleted,
+  mayNameOutOfSight,
   called,
   within: 'in diesem Betrieb',
 })

@@ -2220,6 +2220,69 @@ describe('what a device gets back', () => {
     expect(shownOf(listed[0])).toEqual(nothingShown)
   })
 
+  // A device hangs nothing on a record its person is not given: a note under
+  // a job somebody else is on is answered as one under a job that is not
+  // there, and nothing is written (GHSA-2g8f-93q4-fqj4). Under the job the
+  // person is on, the note lands.
+  it('hangs no note on a job out of sight, and answers it as one on a job that is not there', async () => {
+    const technician = 'monteur-mit-auftrag'
+    const who = onDevice(
+      JSON.stringify({ userId: technician, tenantId: north.id, roles: ['technician'] }),
+      'telefon-monteur',
+    )
+    const { rows: jobs } = await admin.query<{ id: string; designation: string }>(
+      `insert into jobs (tenant_id, customer_id, kind, status, designation)
+       values ($1, $2, 'service', 'active', 'Sein Auftrag'), ($1, $2, 'service', 'active', 'Fremder Auftrag')
+       returning id, designation`,
+      [north.id, customerId],
+    )
+    const own = jobs.find((job) => job.designation === 'Sein Auftrag')?.id ?? ''
+    const foreign = jobs.find((job) => job.designation === 'Fremder Auftrag')?.id ?? ''
+
+    await admin.query(
+      "insert into auth_users (id, name, email) values ($1, 'Monteur', 'monteur-mit-auftrag@x.de')",
+      [technician],
+    )
+    await admin.query(
+      "insert into memberships (tenant_id, user_id, roles) values ($1, $2, '{technician}')",
+      [north.id, technician],
+    )
+    await admin.query(
+      'insert into job_assignments (tenant_id, job_id, user_id) values ($1, $2, $3)',
+      [north.id, own, technician],
+    )
+
+    const note = (jobId: string) =>
+      change({
+        entity: 'job_notes',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'jobId', from: null, to: jobId },
+          { field: 'text', from: null, to: 'Zähler getauscht' },
+          { field: 'writtenAt', from: null, to: '2026-12-03T10:00:00.000Z' },
+        ],
+      })
+    const answered = async (jobId: string) =>
+      (
+        (await push(who, 'telefon-monteur', [note(jobId)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await answered(own)).toEqual([{ outcome: 'applied', reason: null, fields: [] }])
+    expect(await answered(foreign)).toEqual(await answered(newId()))
+    expect(await answered(foreign)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['jobId'] },
+    ])
+    expect(
+      (await admin.query('select count(*)::int as n from job_notes where job_id = $1', [foreign]))
+        .rows,
+    ).toEqual([{ n: 0 }])
+  })
+
   // A device without the right to see customers that sends a change to a
   // protocol naming the operator gets the answer it would get for a protocol
   // that is not there, whether or not it guessed the operator, and changes

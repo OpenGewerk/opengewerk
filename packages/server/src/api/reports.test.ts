@@ -730,6 +730,15 @@ describe('the declaration for the zero rate on a report', () => {
   beforeAll(async () => {
     const site = newId<'site'>()
 
+    // Whoever writes the reports works here, which an assignment to a job needs.
+    await admin.query(
+      "insert into auth_users (id, name, email) values ('test', 'Test', 'test@x.de') on conflict do nothing",
+    )
+    await admin.query(
+      "insert into memberships (tenant_id, user_id, roles) values ($1, 'test', '{technician}') on conflict do nothing",
+      [north.id],
+    )
+
     await admin.query(
       `insert into sites (id, tenant_id, customer_id, designation) values ($1, $2, $3, 'Berg, Dach')`,
       [site, north.id, customerId],
@@ -747,6 +756,11 @@ describe('the declaration for the zero rate on a report', () => {
         `insert into jobs (id, tenant_id, customer_id, site_id, installation_id, kind, status, designation)
          values ($1, $2, $3, $4, $5, 'service', 'active', 'Tausch')`,
         [job, north.id, customerId, site, installation],
+      )
+      // On the job, as whoever writes its report is, so that the device holds it.
+      await admin.query(
+        `insert into job_assignments (tenant_id, job_id, user_id) values ($1, $2, 'test')`,
+        [north.id, job],
       )
       jobOn[kind] = job
     }

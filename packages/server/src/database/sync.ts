@@ -558,11 +558,11 @@ const versionFile: Check = attachmentVersionFiles([
  * belongs to, at its own site (#300). A contact that names no parent at all is
  * asked right after this, by the check of the foundation.
  */
-const references: Check = async ({ tx, operation, table, values, current }) => {
+const references: Check = async ({ tx, operation, table, values, current, sees }) => {
   const missing =
     operation.kind === 'delete'
       ? null
-      : await missingReference(tx, table, values, operation.kind === 'create')
+      : await missingReference(tx, table, values, operation.kind === 'create', sees)
 
   if (missing) {
     return { kind: 'conflict', reason: 'record_missing', fields: [missing.field] }

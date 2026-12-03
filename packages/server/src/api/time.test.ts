@@ -128,6 +128,20 @@ beforeAll(async () => {
     .expect(201)
 
   jobId = (job.body as { id: string }).id
+
+  // Max and Jonas are on the job, so that their devices hold it and its
+  // customer, as members of the business, which an assignment needs.
+  await admin.query(
+    "insert into auth_users (id, name, email) values ('max', 'Max', 'max@x.de'), ('jonas', 'Jonas', 'jonas@x.de')",
+  )
+  await admin.query(
+    "insert into memberships (tenant_id, user_id, roles) values ($1, 'max', '{technician}'), ($1, 'jonas', '{technician}')",
+    [north.id],
+  )
+  await admin.query(
+    `insert into job_assignments (tenant_id, job_id, user_id) values ($1, $2, 'max'), ($1, $2, 'jonas')`,
+    [north.id, jobId],
+  )
 })
 
 afterAll(async () => {
