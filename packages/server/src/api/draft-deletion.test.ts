@@ -243,7 +243,42 @@ describe('a draft through the sync', () => {
     expect((await push([deleting(own)], max)).receipts?.[0]).toMatchObject({ outcome: 'applied' })
     expect(await deletedAt(own)).not.toBeNull()
 
-    const theirs = await draft(office, 'Entwurf des Büros auf dem Gerät')
+    // A draft of somebody else that the pull of Max does not hand him is one
+    // that is not there for his device, with the right as without, and the
+    // answer says no more than that (GHSA-qg23-8ww6-j93h).
+    const elsewhere = await draft(office, 'Entwurf des Büros ohne Auftrag')
+
+    for (const who of [max, maxWhoMayDelete]) {
+      expect((await push([deleting(elsewhere.id)], who)).receipts?.[0]).toMatchObject({
+        outcome: 'conflict',
+        reason: 'record_missing',
+      })
+    }
+
+    expect(await deletedAt(elsewhere.id)).toBeNull()
+
+    // One on a job Max is on, which his device holds, goes only with the right.
+    const { rows: jobs } = await admin.query<{ id: string }>(
+      `with made as (
+         insert into jobs (tenant_id, customer_id, kind, status, designation)
+         values ($1, $2, 'service', 'active', 'Auftrag von Max') returning id)
+       insert into job_assignments (tenant_id, job_id, user_id)
+       select $1, id, 'max' from made returning job_id as id`,
+      [north.id, customerId],
+    )
+    const theirs = (
+      await http()
+        .post('/documents')
+        .set('x-test-identity', office)
+        .send({
+          customerId,
+          jobId: jobs[0]?.id,
+          kind: 'time_and_material_report',
+          documentDate: '2026-10-30',
+          subject: 'Entwurf des Büros auf dem Gerät',
+        })
+        .expect(201)
+    ).body as { id: string }
     const refused = await push([deleting(theirs.id)], max, 400)
 
     expect(refused.message).toBe(notOwnDraft)

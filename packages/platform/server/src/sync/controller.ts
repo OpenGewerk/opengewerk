@@ -491,9 +491,23 @@ export class SyncController {
       : identity
 
     try {
-      return await this.database.forTenant({ ...identity, deviceId }, async (tx) => ({
-        receipts: await this.routes.sync.applyOperations(tx, identity.tenantId, operations, sender),
-      }))
+      return await this.database.forTenant({ ...identity, deviceId }, async (tx) => {
+        // What the person may see, as a pull narrows it: a change to a record
+        // outside it is answered as one to a record that is not there
+        // (`applyOperations`).
+        const scope: PullScope =
+          (await this.routes.scope?.({ tx, identity, query: {}, rowsOnly: true })) ?? {}
+
+        return {
+          receipts: await this.routes.sync.applyOperations(
+            tx,
+            identity.tenantId,
+            operations,
+            sender,
+            (entity) => scope.narrow?.(entity),
+          ),
+        }
+      })
     } catch (error) {
       if (error instanceof OperationRefused) {
         const answer =

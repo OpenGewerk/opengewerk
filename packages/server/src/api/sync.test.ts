@@ -1874,11 +1874,78 @@ describe('what a device gets back', () => {
 
     const [shown] = await listed()
 
-    expect(shown).toMatchObject({ fields: ['values'] })
+    // The push met a protocol kept from the person, which is one that is not
+    // there for it: no fields, and nothing of the server kept.
+    expect(shown).toMatchObject({ reason: 'record_missing', fields: [] })
     expect(JSON.parse(String((shown?.['found'] as Record<string, unknown>)['values']))).toEqual({
       operator: '',
     })
     expect(JSON.stringify(shown)).not.toContain('Familie Berg')
+  })
+
+  // A device without the right to see customers that sends a change to a
+  // protocol naming the operator gets the answer it would get for a protocol
+  // that is not there, whether or not it guessed the operator, and changes
+  // nothing (GHSA-qg23-8ww6-j93h).
+  it('answers a change to a protocol naming the operator alike, whatever the device guessed', async () => {
+    const wallbox = await installation('Wallbox, geraten')
+    const id: string = newId()
+    const noCustomers = onDevice(
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+      }),
+      'telefon-raten',
+    )
+    const berg = '{"operator":"Familie Berg"}'
+    const lind = '{"operator":"Familie Lind"}'
+
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', $4)`,
+      [id, north.id, wallbox.id, berg],
+    )
+
+    const answers = []
+
+    for (const guess of [berg, lind]) {
+      answers.push(
+        (
+          await push(noCustomers, 'telefon-raten', [
+            change({
+              entity: 'form_records',
+              recordId: id,
+              baseVersion: 1,
+              patches: [{ field: 'values', from: guess, to: guess }],
+            }),
+          ])
+        ).receipts[0],
+      )
+    }
+
+    answers.push(
+      (
+        await push(noCustomers, 'telefon-raten', [
+          change({ entity: 'form_records', recordId: id, kind: 'delete', baseVersion: 1 }),
+        ])
+      ).receipts[0],
+    )
+
+    expect(answers.map((receipt) => [receipt?.outcome, receipt?.reason])).toEqual([
+      ['conflict', 'record_missing'],
+      ['conflict', 'record_missing'],
+      ['conflict', 'record_missing'],
+    ])
+    expect(
+      (
+        await admin.query('select values, version, deleted_at from form_records where id = $1', [
+          id,
+        ])
+      ).rows,
+    ).toEqual([{ values: berg, version: 1, deleted_at: null }])
   })
 
   // What a conflict keeps of the device it sent while the person still had
@@ -2043,6 +2110,7 @@ describe('what a device gets back', () => {
     const inSightWork: string = newId()
     const inSightJob: string = newId()
     const inSightHarmless: string = newId()
+    const nowhereAtBoard: string = newId()
     const person = (rights: readonly string[]) =>
       onDevice(
         JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights }),
@@ -2053,7 +2121,14 @@ describe('what a device gets back', () => {
       [...permissionsOfRoles(['office'])].filter((right) => right !== 'job.read'),
     )
     const work = '{"work":"Badsanierung Obergeschoss, Auftrag 2026-117","client":""}'
-    const ids = [nowhereWithJob, nowhereHarmless, inSightWork, inSightJob, inSightHarmless]
+    const ids = [
+      nowhereWithJob,
+      nowhereHarmless,
+      inSightWork,
+      inSightJob,
+      inSightHarmless,
+      nowhereAtBoard,
+    ]
     const listed = async (who: string) =>
       Object.fromEntries(
         (
@@ -2112,9 +2187,20 @@ describe('what a device gets back', () => {
         baseVersion: 1,
         patches: [{ field: 'values', from: '{"tester":"Paul"}', to: '{"tester":"Paul Prüfer"}' }],
       }),
+      // A protocol the device put at the board, which is not there.
+      change({
+        entity: 'form_records',
+        recordId: nowhereAtBoard,
+        baseVersion: 1,
+        patches: [
+          { field: 'installationId', from: null, to: board.id },
+          { field: 'values', from: null, to: '{"tester":"Paul"}' },
+        ],
+      }),
     ])
 
     expect(answer.receipts.map((receipt) => receipt.outcome)).toEqual([
+      'conflict',
       'conflict',
       'conflict',
       'conflict',
@@ -2129,6 +2215,7 @@ describe('what a device gets back', () => {
     }
 
     expect(without).toMatchObject({
+      [nowhereAtBoard]: { wanted: { values: '{"tester":"Paul"}' } },
       [inSightHarmless]: {
         fields: ['values'],
         seen: { values: '{"tester":"Paul"}' },
@@ -2269,8 +2356,11 @@ describe('what a device gets back', () => {
       '{"operator":"","remark":1e1000000}',
       '{"operator":"","remark":-1e1000000}',
       '{"operator":"","remark":1e-1000000}',
-      `{"operator":"","remark":${'['.repeat(1500)}${']'.repeat(1500)}}`,
-      `{"operator":"","remark":${'['.repeat(900)}${']'.repeat(900)}}`,
+      `{"operator":"","remark":${'['.repeat(6000)}${']'.repeat(6000)}}`,
+      `{"operator":"","remark":${'['.repeat(4000)}${']'.repeat(4000)}}`,
+      // Texts and ids with an e and digits, which are no numbers.
+      '{"operator":"","defects":"Sicherung E1234 getauscht"}',
+      '{"operator":"","photo":"0e123456-4567-7abc-8def-0123456789ab"}',
       // A key written twice in an inner object, its first value one
       // PostgreSQL refuses, and an exponent in a text, which is only text.
       '{"operator":"","remark":{"a":"Familie Berg\\u0000","a":"ok"}}',

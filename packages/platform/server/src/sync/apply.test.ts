@@ -34,6 +34,7 @@ import {
   probeSyncRules,
   shelves,
 } from './probe-sync.js'
+import { syncConflicts } from '../database/schema/sync.js'
 import { syncTables } from './tables.js'
 
 /**
@@ -441,6 +442,101 @@ describe('applying what a device queued up', () => {
 
     expect(hidden).toMatchObject({ recordId: noteId, fields: [], wanted: {}, seen: {}, found: {} })
     expect(shown).toMatchObject({ recordId: noteId, found: { text: 'Zähler ablesen' } })
+  })
+
+  // A change or a deletion of a record the person may not see is answered as
+  // one of a record that is not there (GHSA-qg23-8ww6-j93h): not applied,
+  // nothing of the server in its conflict, and the same answer whatever the
+  // device thought the record held.
+  it('answers a change to a record kept from the person as one to a record that is not there', async () => {
+    const noteId = newId<'note'>()
+    const unknown = newId<'note'>()
+    const keptWhileNamed = (entity: string) =>
+      entity === 'notes' ? sql`${notes.text} not like '%Schlüssel%'` : undefined
+    const sendNarrowed = (operations: readonly Operation[]) =>
+      inTenant(north.id, (tx) =>
+        sync.applyOperations(tx, north.id, operations, courier, keptWhileNamed),
+      )
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        patches: [{ field: 'text', to: 'Schlüssel unter der Matte' }],
+      }),
+    ])
+
+    const guessed = await sendNarrowed([
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        kind: 'update',
+        patches: [
+          { field: 'text', from: 'Schlüssel unter der Matte', to: 'Schlüssel unter der Matte' },
+        ],
+      }),
+    ])
+    const wrong = await sendNarrowed([
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        kind: 'update',
+        patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler fehlt' }],
+      }),
+    ])
+    const gone = await sendNarrowed([
+      operation({ entity: 'notes', recordId: noteId, kind: 'delete' }),
+    ])
+    const never = await sendNarrowed([
+      operation({
+        entity: 'notes',
+        recordId: unknown,
+        kind: 'update',
+        patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler fehlt' }],
+      }),
+    ])
+    const missing = { outcome: 'conflict', reason: 'record_missing', fields: [] }
+
+    expect(
+      [...guessed, ...wrong, ...gone, ...never].map((receipt) => outcomes([receipt])[0]),
+    ).toEqual([missing, missing, missing, missing])
+
+    const [note] = await inTenant(north.id, (tx) =>
+      tx.select().from(notes).where(eq(notes.id, noteId)),
+    )
+
+    expect(note).toMatchObject({ text: 'Schlüssel unter der Matte', version: 1, deletedAt: null })
+
+    const kept = await inTenant(north.id, (tx) =>
+      tx.select().from(syncConflicts).where(eq(syncConflicts.recordId, noteId)),
+    )
+
+    expect(kept).toHaveLength(3)
+    expect(JSON.stringify(kept.map((conflict) => conflict.found))).not.toContain('Schlüssel')
+
+    // A record in sight takes the change as before.
+    const inSight = newId<'note'>()
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: inSight,
+        patches: [{ field: 'text', to: 'Zähler ablesen' }],
+      }),
+    ])
+
+    expect(
+      outcomes(
+        await sendNarrowed([
+          operation({
+            entity: 'notes',
+            recordId: inSight,
+            kind: 'update',
+            patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler abgelesen' }],
+          }),
+        ]),
+      ),
+    ).toEqual([{ outcome: 'applied', reason: null, fields: [] }])
   })
 
   // Whether a person sees a record can depend on what it holds: a note that

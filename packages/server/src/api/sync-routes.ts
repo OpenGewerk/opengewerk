@@ -536,16 +536,22 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
         // was never there (GHSA-cf5m-c47g-5jrv). Against every form that takes
         // the customer or the job, since a draft may have gone to another form
         // since. Without the right to see jobs, nothing of a protocol out of
-        // sight: an acceptance hangs on a job, whatever its values say.
+        // sight that the device did not put at an installation or an
+        // appliance: an acceptance hangs on a job, whatever its values say.
         conflictShown(entity, kept, inSight) {
           const values = [kept.wanted, kept.seen]
+          const atAnInstallation = values.some(
+            (one) =>
+              (one['installationId'] !== undefined && one['installationId'] !== null) ||
+              (one['applianceId'] !== undefined && one['applianceId'] !== null),
+          )
 
           return (
             entity !== 'form_records' ||
             ((isAllowed(identity, 'customer.read') ||
               !values.some((one) => keptNamesTheCustomer(one['values']))) &&
               (isAllowed(identity, 'job.read') ||
-                (inSight && !values.some((one) => keptNamesTheJob(one)))))
+                ((inSight || atAnInstallation) && !values.some((one) => keptNamesTheJob(one)))))
           )
         },
         // What the answer was narrowed to, per entity whose rows depend on who

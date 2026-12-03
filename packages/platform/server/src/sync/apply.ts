@@ -238,6 +238,16 @@ export interface ServerSync<Sender> {
     tenantId: TenantId,
     operations: readonly Operation[],
     sender: Sender,
+    /**
+     * What the person may see of an entity, as a pull narrows it for them
+     * (`PullScope.narrow`). A change or a deletion of a record outside it is
+     * answered as one of a record that is not there (GHSA-qg23-8ww6-j93h):
+     * not applied, without a value of the server in its conflict, and the
+     * same whatever the device thought the record held. Otherwise a device
+     * could write a record it may not read, and learn from the answer
+     * whether a value it guessed is the one there.
+     */
+    narrow?: (entity: string) => SQL | undefined,
   ): Promise<readonly OperationReceipt[]>
   /**
    * What has happened since the device last asked.
@@ -492,6 +502,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     sent: Operation,
     sender: Sender,
     locking: Locking,
+    narrow: ((entity: string) => SQL | undefined) | undefined,
   ): Promise<OperationReceipt> {
     // One at a time for one operation, until the transaction ends. The
     // question below was asked without it: a device that sent its queue again
@@ -597,7 +608,23 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // refuses the deleted row itself; leaving it out of the query would hide
       // it.
       const found = await tx.select().from(table).where(eq(id, operation.recordId))
-      const current = found[0] ? toRecordState(table, found[0] as Record<string, unknown>) : null
+      const stored = found[0] ? toRecordState(table, found[0] as Record<string, unknown>) : null
+      // A record the person may not see is one that is not there for a change
+      // or a deletion (`narrow`); a create keeps finding it, which is what
+      // makes a repeated create a skip.
+      const kept = narrow?.(operation.entity)
+      const current =
+        stored !== null &&
+        operation.kind !== 'create' &&
+        kept !== undefined &&
+        (
+          await tx
+            .select({ id })
+            .from(table)
+            .where(and(eq(id, operation.recordId), kept))
+        ).length === 0
+          ? null
+          : stored
       const parent = parentReference(operation, current)
 
       // A record that went to another parent while it was being written: the
@@ -787,7 +814,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
   return {
     tableFor,
 
-    async applyOperations(tx, tenantId, operations, sender) {
+    async applyOperations(tx, tenantId, operations, sender, narrow) {
       const receipts: OperationReceipt[] = []
       const ordered = inOutboxOrder(operations)
 
@@ -816,7 +843,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
 
       for (const operation of ordered) {
         try {
-          receipts.push(await applyOne(tx, tenantId, operation, sender, locking))
+          receipts.push(await applyOne(tx, tenantId, operation, sender, locking, narrow))
         } catch (error) {
           // Whatever stops one operation still stops the transmission. Which
           // one it was travels with it, so that the answer can say.

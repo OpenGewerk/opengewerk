@@ -17,13 +17,14 @@ const customerFields = fieldsTaking(['operator'])
 /**
  * The most brackets that open an object or a list in values the rules read.
  * PostgreSQL parses JSON on its stack and breaks off the whole statement
- * where it is nested deeper than the stack reaches, ten thousand deep or so,
+ * where it is nested deeper than the stack reaches, ten thousand deep or so
+ * with the stack it has by default,
  * `pg_input_is_valid` included; a protocol like that broke every pull it lay
  * in. Counting the brackets parses nothing, and their number bounds the
  * depth; a bracket in a text counts as well and only makes the rule
  * stricter. Values with more are taken to name the customer.
  */
-const mostBrackets = 1000
+const mostBrackets = 5000
 
 /**
  * The forms that take something of the job into a field, with those fields:
