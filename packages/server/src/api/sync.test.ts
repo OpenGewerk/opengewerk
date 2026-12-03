@@ -22,7 +22,7 @@ import { ApiModule } from './api.module.js'
 import { permissionFor, syncRoutes } from './sync-routes.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, issuableDraft, readyToInvoice } from './test-invoice.js'
-import { created, push as transmit } from './test-structure.js'
+import { created, installationOf, push as transmit } from './test-structure.js'
 
 /**
  * Two devices in a basement, one connection between them and the server, and
@@ -2400,6 +2400,72 @@ describe('what a device gets back', () => {
     expect(await tasked(customerId, own)).toEqual([
       { outcome: 'applied', reason: null, fields: [] },
     ])
+
+    // A time on the other job, and a protocol at an installation of another
+    // customer, are answered as ones on ids that are not there.
+    const time = (jobId: string) =>
+      change({
+        entity: 'time_entries',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'kind', from: null, to: 'work' },
+          { field: 'jobId', from: null, to: jobId },
+          { field: 'startedAt', from: null, to: '2026-12-03T07:00:00.000Z' },
+          { field: 'endedAt', from: null, to: '2026-12-03T09:00:00.000Z' },
+        ],
+      })
+    const timed = async (jobId: string) =>
+      (
+        (await push(who, 'telefon-monteur', [time(jobId)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await timed(foreign)).toEqual(await timed(newId()))
+    expect(await timed(foreign)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['jobId'] },
+    ])
+    expect(await timed(own)).toEqual([{ outcome: 'applied', reason: null, fields: [] }])
+
+    const elsewhere = await installationOf(app, north.id)
+    const protocol = (installationId: string) =>
+      change({
+        entity: 'form_records',
+        recordId: newId(),
+        kind: 'create',
+        patches: [
+          { field: 'definitionKey', from: null, to: 'vde-0100-600' },
+          { field: 'definitionVersion', from: null, to: 1 },
+          { field: 'performedOn', from: null, to: '2026-12-03' },
+          { field: 'status', from: null, to: 'draft' },
+          { field: 'installationId', from: null, to: installationId },
+          { field: 'values', from: null, to: JSON.stringify({}) },
+        ],
+      })
+    const recorded = async (installationId: string) =>
+      (
+        (await push(who, 'telefon-monteur', [protocol(installationId)])).receipts as unknown as {
+          outcome: string
+          reason: string
+          fields: string[]
+        }[]
+      ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
+
+    expect(await recorded(elsewhere)).toEqual(await recorded(newId()))
+    expect(await recorded(elsewhere)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['installationId'] },
+    ])
+    expect(
+      (
+        await admin.query(
+          'select count(*)::int as n from form_records where installation_id = $1',
+          [elsewhere],
+        )
+      ).rows,
+    ).toEqual([{ n: 0 }])
   })
 
   // A device without the right to see customers that sends a change to a
