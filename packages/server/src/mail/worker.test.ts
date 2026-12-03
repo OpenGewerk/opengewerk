@@ -876,8 +876,22 @@ describe('a message to a customer restricted or deleted on its way (GHSA-f2jx-4j
 
       expect(sent.filter((outgoing) => outgoing.to.address === 'berg@example.org')).toHaveLength(1)
       expect(
-        (await admin.query('select status from mail_outbox where id = $1', [mail])).rows,
-      ).toEqual([{ status: 'sent' }])
+        (await admin.query('select status, last_error from mail_outbox where id = $1', [mail]))
+          .rows,
+      ).toEqual([{ status: 'sent', last_error: null }])
+      // In this order (CodeRabbit): the change gives the mail up once it is
+      // out and holds the write locks while it does, so the mark of the pass,
+      // which takes them first, comes after it, and marks it sent all the same.
+      expect(
+        (
+          await admin.query<{ status: string }>(
+            `select new_value as status from audit_entries
+              where table_name = 'mail_outbox' and record_id = $1 and field = 'status'
+              order by sequence`,
+            [mail],
+          )
+        ).rows.map((row) => row.status),
+      ).toEqual(['pending', 'failed', 'sent'])
     },
   )
 
