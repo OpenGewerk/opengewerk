@@ -23,7 +23,11 @@ import {
   resetToMigrated,
   sessionWaitsForALock,
 } from '../database/test-database.js'
-import { deletedCustomerMail, restrictedCustomerMail } from './attachments.js'
+import {
+  deletedCustomerMail,
+  reassignedCustomerMail,
+  restrictedCustomerMail,
+} from './attachments.js'
 import { maximumAttempts, outbox } from './outbox.js'
 import { saveMailServer } from './server-settings.js'
 import { type MailJob, runMailCycle } from './worker.js'
@@ -1010,6 +1014,185 @@ describe('a message to a customer restricted or deleted on its way (GHSA-f2jx-4j
       [ofOther]: ['pending', null],
       [sentOfDeleted]: ['sent', null],
     })
+  })
+})
+
+/**
+ * A message goes out on what the pass found when it asked
+ * (GHSA-p46h-gvvf-m75x): a job, document or appointment given to another
+ * customer after the question, or the claim of the business to the transition
+ * for e-invoices, moves its next attempt, the pass does not hold it, and the
+ * next pass asks again. Until then the file made meanwhile, with the details
+ * of the other customer, went to the address of the first.
+ */
+describe('a message whose customer or ground changes on its way', () => {
+  /** Two customers, a job of each, an appointment and a draft of the first, and a mail about each. */
+  async function theirMails() {
+    const ids = {
+      first: newId(),
+      second: newId(),
+      job: newId(),
+      otherJob: newId(),
+      appointment: newId(),
+      document: newId(),
+      ofJob: newId(),
+      ofAppointment: newId(),
+      ofDocument: newId(),
+      ofInvoice: newId(),
+      sentOfJob: newId(),
+    }
+
+    await admin.query(
+      `begin;
+       select set_config('app.tenant_id', '${north}', true), set_config('app.user_id', 'britta', true),
+              set_config('app.reason', 'Testdaten', true);
+       insert into customers (id, tenant_id, kind, name, email)
+         values ('${ids.first}', '${north}', 'private', 'Familie Berg', 'berg@example.org'),
+                ('${ids.second}', '${north}', 'private', 'Familie Lind', 'lind@example.org');
+       insert into jobs (id, tenant_id, customer_id, kind, status, designation)
+         values ('${ids.job}', '${north}', '${ids.first}', 'service', 'active', 'Wallbox'),
+                ('${ids.otherJob}', '${north}', '${ids.second}', 'service', 'active', 'Zählerschrank');
+       insert into appointments (id, tenant_id, job_id, starts_at, ends_at)
+         values ('${ids.appointment}', '${north}', '${ids.job}', '2037-10-01 08:00+02', '2037-10-01 10:00+02');
+       insert into documents (id, tenant_id, customer_id, kind, status, document_date, subject)
+         values ('${ids.document}', '${north}', '${ids.first}', 'quote', 'draft', '2037-09-01', 'Wallbox');
+       insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, subject, body,
+                                customer_id, job_id, appointment_id, document_id)
+         values ('${ids.ofJob}', '${north}', 'job_instructions', 'job_instructions:${ids.ofJob}', 'Elektro Nord GmbH',
+                 'berg@example.org', 'Ihr Auftrag', 'Guten Tag', '${ids.first}', '${ids.job}', null, null),
+                ('${ids.ofAppointment}', '${north}', 'appointment_confirmation',
+                 'appointment_confirmation:${ids.ofAppointment}', 'Elektro Nord GmbH', 'berg@example.org',
+                 'Ihr Termin', 'Guten Tag', '${ids.first}', null, '${ids.appointment}', null),
+                ('${ids.ofDocument}', '${north}', 'document', 'document:${ids.ofDocument}', 'Elektro Nord GmbH',
+                 'berg@example.org', 'Ihr Angebot', 'Guten Tag', '${ids.first}', null, null, '${ids.document}');
+       -- The same document as a PDF, which the transition for e-invoices allows.
+       insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, subject, body,
+                                customer_id, document_id, attachment)
+         values ('${ids.ofInvoice}', '${north}', 'document', 'document:${ids.ofInvoice}', 'Elektro Nord GmbH',
+                 'berg@example.org', 'Ihre Rechnung', 'Guten Tag', '${ids.first}', '${ids.document}', 'pdf');
+       -- Out already: a change does not touch it.
+       insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, subject, body,
+                                customer_id, job_id, status, sent_at)
+         values ('${ids.sentOfJob}', '${north}', 'job_instructions', 'job_instructions:${ids.sentOfJob}',
+                 'Elektro Nord GmbH', 'berg@example.org', 'Ihr Auftrag', 'Guten Tag', '${ids.first}', '${ids.job}',
+                 'sent', now());
+       commit;`,
+    )
+
+    return ids
+  }
+
+  type Mails = Awaited<ReturnType<typeof theirMails>>
+
+  const changes: readonly (readonly [
+    string,
+    (mails: Mails) => string,
+    (mails: Mails) => readonly string[],
+  ])[] = [
+    [
+      'a job given to another customer',
+      (m) => `update jobs set customer_id = '${m.second}' where id = '${m.job}'`,
+      (m) => [m.ofJob, m.ofAppointment],
+    ],
+    [
+      'a document given to another customer',
+      (m) => `update documents set customer_id = '${m.second}' where id = '${m.document}'`,
+      (m) => [m.ofDocument, m.ofInvoice],
+    ],
+    [
+      'an appointment moved to a job of another customer',
+      (m) => `update appointments set job_id = '${m.otherJob}' where id = '${m.appointment}'`,
+      (m) => [m.ofAppointment],
+    ],
+    [
+      'the claim of the business to the transition for e-invoices',
+      () => `insert into tenant_parameters (tenant_id, key, valid_from, unit, value)
+               values ('${north}', 'e_invoice.transition_claimed', '2037-01-01', 'flag', 1)`,
+      (m) => [m.ofInvoice],
+    ],
+    [
+      'another setting of the business',
+      () => `insert into tenant_parameters (tenant_id, key, valid_from, unit, value)
+               values ('${north}', 'customer_reminder.mail', '2037-01-01', 'flag', 1)`,
+      () => [],
+    ],
+  ]
+
+  // Each change made in a transaction that is taken back.
+  it.each(changes)('is asked again only where it rests on %s', async (_, change, asked) => {
+    const mails = await theirMails()
+    const claimed = await database.forTenant({ tenantId: north, reason: 'mail' }, (tx) =>
+      outbox.claimDue(tx, morning),
+    )
+    const client = await admin.connect()
+
+    const nextAttempts = async () =>
+      new Map(
+        (
+          await client.query<{ id: string; next_attempt_at: Date }>(
+            'select id, next_attempt_at from mail_outbox where tenant_id = $1',
+            [north],
+          )
+        ).rows.map((row) => [row.id, row.next_attempt_at.getTime()]),
+      )
+
+    try {
+      await client.query('begin')
+
+      const before = await nextAttempts()
+
+      await client.query(change(mails))
+
+      const after = await nextAttempts()
+      const moved = [...after].filter(([id, at]) => before.get(id) !== at).map(([id]) => id)
+
+      expect(claimed).toHaveLength(4)
+      expect(before.size).toBe(5)
+      expect(moved.sort()).toEqual([...asked(mails)].sort())
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
+  })
+
+  // To the end: given to another customer while its files are made, the mail
+  // is not sent, and the next pass refuses it.
+  it('is not sent once its job goes to another customer while its files are made', async () => {
+    const mails = await theirMails()
+    const post = recording()
+
+    await admin.query('delete from mail_outbox where id <> $1', [mails.ofAppointment])
+    await runMailCycle({
+      ...job(post.transport, morning),
+      attachments: async () => {
+        await admin.query('update jobs set customer_id = $1 where id = $2', [
+          mails.second,
+          mails.job,
+        ])
+
+        return []
+      },
+    })
+
+    expect(post.sent).toEqual([])
+    expect(
+      (await admin.query('select status from mail_outbox where id = $1', [mails.ofAppointment]))
+        .rows,
+    ).toEqual([{ status: 'pending' }])
+
+    await runMailCycle({
+      ...job(post.transport, minutesLater(morning, 1)),
+      attachments: () => Promise.resolve([]),
+    })
+
+    expect(post.sent).toEqual([])
+    expect(
+      (
+        await admin.query('select status, last_error from mail_outbox where id = $1', [
+          mails.ofAppointment,
+        ])
+      ).rows,
+    ).toEqual([{ status: 'failed', last_error: `ECUSTOMER: ${reassignedCustomerMail}` }])
   })
 })
 

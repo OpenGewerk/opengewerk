@@ -110,6 +110,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Ändert sich etwas, worauf der Mail-Lauf die Prüfung einer wartenden Mail stützt, fragt der nächste Lauf neu
+  (GHSA-p46h-gvvf-m75x). Bei einer Erinnerung sind das Widerspruch, Bestätigung des Hinweises, Adresse, Vertrag und
+  Frist, bei jeder Mail der Kunde von Auftrag, Dokument oder Termin, bei einer Rechnung als PDF die Übergangsregel für
+  E-Rechnungen. Eine Mail, die gerade hinausgeht, hält ihre Zeile; die Änderung wartet, bis sie draußen ist. Warum: Der
+  Lauf fragte, bevor er die Dateien einer Mail machte, und hielt sie danach nur fest, solange sie wartete. Kam eine
+  solche Änderung dazwischen, ging die Mail trotzdem hinaus, etwa eine Erinnerung nach einem Widerspruch oder an die alte
+  Adresse, oder die Datei eines Auftrags, der inzwischen einem anderen Kunden gehört, an den ersten.
 - Wird ein Kunde auf einen Antrag auf Löschung eingeschränkt oder gelöscht, gibt die Datenbank die Mails auf, die noch
   für ihn warten (GHSA-f2jx-4jhv-f898). Eine, die in diesem Moment hinausgeht, hält ihre Zeile, die Änderung wartet, bis
   sie hinaus ist, und danach steht sie als versendet da. Mails an Mitarbeiter, etwa zu einer fälligen Aufgabe, bleiben.
