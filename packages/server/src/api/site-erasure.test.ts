@@ -9,6 +9,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { untilWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { ApiModule } from './api.module.js'
 import { testIdentities as identities } from './test-identity.js'
@@ -974,6 +975,64 @@ describe('deleting a site (#848)', () => {
       ).rows,
     ).toEqual(before.rows)
     expect(JSON.stringify(before.rows)).toContain(neighbourFamily)
+  })
+
+  // A transmission that holds an installation of the site and then writes a
+  // conflict waits for the counter the deletion holds, while the deletion
+  // waits for the installation. PostgreSQL breaks the deletion off, which says
+  // so in a sentence, and the transmission goes through (GHSA-6c73-4mm5-wv3m).
+  it('answers a deletion that meets a transmission with a conflict in a deadlock as busy, and the transmission goes through', async () => {
+    const { customer, site, cabinet } = await hollberg()
+
+    await deleteCustomer(customer)
+    await pass()
+
+    const client = await admin.connect()
+    let broken = false
+
+    try {
+      await client.query('begin')
+      // PostgreSQL breaks off the session that looks for the deadlock first,
+      // and each looks after its own deadlock_timeout. This one looks last, so
+      // that it is the deletion, as the test means.
+      await client.query("set local deadlock_timeout = '10s'")
+      await client.query('select id from installations where id = $1 for no key update', [cabinet])
+
+      const asked = eraseSites([site]).then((answer) => answer)
+
+      await untilWaiting(admin, asked)
+      await client.query(
+        `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at)
+           values ($1, uuidv7(), 'installations', $2, 'changed_elsewhere', '{designation}',
+                   '{}', '{}', '{}', 'telefon-tom', 'tom', now())`,
+        [north, cabinet],
+      )
+      await client.query('commit')
+
+      const answer = await asked
+
+      expect(answer.status).toBe(409)
+      expect(refusal(answer)).toContain('gleichzeitig wurde ein Eintrag dafür geschrieben')
+      expect(
+        (await admin.query("select count(*)::int as n from erasures where kind = 'site'")).rows,
+      ).toEqual([{ n: 0 }])
+      expect(
+        (
+          await admin.query('select count(*)::int as n from sync_conflicts where record_id = $1', [
+            cabinet,
+          ])
+        ).rows,
+      ).toEqual([{ n: 1 }])
+    } catch (error) {
+      await client.query('rollback').catch(() => {
+        broken = true
+      })
+
+      throw error
+    } finally {
+      client.release(broken)
+    }
   })
 
   it('reaches every device as an empty row marked as deleted', async () => {
