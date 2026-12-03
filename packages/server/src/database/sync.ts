@@ -191,7 +191,8 @@ const keptAfterLeaving: readonly string[] = [
  * answer of one that is not there.
  *
  * The customer, the site and the installation of every job in it are in it
- * beside the job, though the device does not hold them. A job taken on call
+ * beside the job, though the device does not hold them, each only with the
+ * right to read it. A job taken on call
  * (#293) is in sight because its person made it, and what it names is not
  * once no job assigned to the person names it: its customer, and the site and
  * installation the office adds later. What the screen of that job writes names
@@ -272,7 +273,10 @@ async function widened(tx: TenantTransaction, sees: Sees, sender: FoundIdentity)
       installations: schema.jobs.installationId,
     }[entity]
 
-    if (own === undefined || place === undefined) {
+    const right = readRights[entity]
+
+    // Never what a right keeps from the person, beside a job either.
+    if (own === undefined || place === undefined || !right || !isAllowed(sender, right)) {
       return own
     }
 

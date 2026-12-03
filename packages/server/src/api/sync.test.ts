@@ -2641,6 +2641,70 @@ describe('what a device gets back', () => {
     expect((await answered(restricted))[0]).toEqual(['conflict', 'record_missing', ['jobId']])
   })
 
+  it('opens the customer beside a job only with the right to read customers, however many are restricted', async () => {
+    const withoutCustomers = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: [],
+      rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    })
+
+    // A member of the business, whom a task falls to.
+    await admin.query(
+      "insert into auth_users (id, name, email) values ('test', 'Test', 'test@x.de') on conflict do nothing",
+    )
+    await admin.query(
+      "insert into memberships (tenant_id, user_id, roles) values ($1, 'test', '{office}') on conflict do nothing",
+      [north.id],
+    )
+    await admin.query(
+      `insert into jobs (tenant_id, customer_id, kind, status, designation)
+       values ($1, $2, 'service', 'active', 'Im Büro gesehen')`,
+      [north.id, customerId],
+    )
+
+    const task = () =>
+      created('tasks', newId(), {
+        title: 'Rückruf',
+        dueOn: '2026-12-10',
+        assigneeUserId: 'test',
+        status: 'open',
+        customerId,
+      })
+    const answered = async (who: string) =>
+      (await transmit(app, who, [task()])).receipts.map(({ outcome, reason, fields }) => [
+        outcome,
+        reason,
+        fields,
+      ])
+    const refused = [['conflict', 'record_missing', ['customerId']]]
+
+    expect(await answered(withoutCustomers)).toEqual(refused)
+
+    // Another customer restricted: the answer does not change with it.
+    const { rows } = await admin.query<{ id: string }>(
+      "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Gesperrt') returning id",
+      [north.id],
+    )
+    const restricting = await admin.connect()
+
+    try {
+      await restricting.query('begin')
+      await restricting.query("select set_config('app.user_id', 'test', true)")
+      await restricting.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         values ($1, $2, current_date, 'letter', 'restricted', now(), current_date, 'test')`,
+        [north.id, rows[0]?.id],
+      )
+      await restricting.query('commit')
+    } finally {
+      restricting.release()
+    }
+
+    expect(await answered(withoutCustomers)).toEqual(refused)
+    expect(await answered(as(north.id, 'office'))).toEqual([['applied', null, []]])
+  })
+
   // A device without the right to see customers that sends a change to a
   // protocol naming the operator gets the answer it would get for a protocol
   // that is not there, whether or not it guessed the operator, and changes
