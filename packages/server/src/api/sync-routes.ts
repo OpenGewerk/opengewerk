@@ -434,13 +434,22 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
       const restricted = await restrictedOnDevices(tx)
       // The years of the staff deleted for good (#846), which a device drops.
       const erasedYears = await staffYearsErased(tx)
-      // The protocols kept from the person (GHSA-cf5m-c47g-5jrv), by the
-      // rights missing and the last change of one kept.
-      const formRecordsKept = await formRecordsNarrowedBy(tx, identity)
       // What the ordinary routes would not let the person read (`readRights`).
       const unreadable = Object.entries(readRights).flatMap(([entity, right]) =>
         isAllowed(identity, right) ? [] : [entity],
       )
+      // The protocols kept from the person within their part of the business
+      // (GHSA-cf5m-c47g-5jrv), where they may read protocols at all.
+      const formRecordsKept = unreadable.includes('form_records')
+        ? null
+        : await formRecordsNarrowedBy(
+            tx,
+            identity,
+            and(
+              scope ? narrowedTo(scope, 'form_records') : undefined,
+              restrictedOut(restricted, 'form_records'),
+            ),
+          )
       // A contact goes with the right on what it is the contact of, as at
       // its routes: those of the suppliers with `supplier.read`, the others
       // with `customer.read`.

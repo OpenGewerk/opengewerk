@@ -113,8 +113,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Der Abgleich gibt ein Protokoll so heraus, wie die Drucke es zeigen (GHSA-cf5m-c47g-5jrv): eine Abnahme ohne Anlage nur
   an einen Zugang mit „Aufträge ansehen“, ein Protokoll, das den Kunden als Betreiber oder Auftraggeber nennt oder von
   dieser Seite unterschrieben ist, nur an einen mit „Kunden ansehen“. Ein Gerät, dem eines der beiden Rechte genommen
-  wird, wirft die Protokolle weg und holt sie neu, ebenso, wenn ein Protokoll erst später den Kunden nennt oder ein
-  verborgenes sich ändert. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich
+  wird, wirft die Protokolle weg und holt sie neu, ebenso, wenn ein Protokoll in seinem Bereich erst später den Kunden
+  nennt oder ihn nicht mehr nennt. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich
   verlangte nur „Anlagen ansehen“, und eine eigene Rolle bekam so Namen, Anschriften und Aufträge auf ihr Gerät, die er
   ihr sonst nicht gab.
 - Drucke rund um Anlagen nennen Objekt, Kunde und Auftrag nur noch mit den Rechten dazu (GHSA-3j7w-89qg-mfxh). Die

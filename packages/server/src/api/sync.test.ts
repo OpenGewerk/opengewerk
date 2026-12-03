@@ -1684,10 +1684,11 @@ describe('what a device gets back', () => {
   })
 
   // Whether a protocol is kept depends on its values (GHSA-cf5m-c47g-5jrv):
-  // one that comes to name the customer after a device took it, and one kept
-  // that is deleted, change what the device is told, so that it drops what it
-  // holds and lets go of it instead of holding it as it was.
-  it('tells a device to drop its protocols when one comes to name the customer, and when that one is deleted', async () => {
+  // one that comes to name the customer after a device took it, and one that
+  // names it no longer, change what the device is told, so that it drops what
+  // it holds and lets go of it instead of holding it as it was, and takes it
+  // again.
+  it('tells a device to drop its protocols when one comes to name the customer, and again when it names them no longer', async () => {
     const wallbox = await installation('Wallbox, später mit Betreiber')
     const id = newId()
     const noCustomers = JSON.stringify({
@@ -1729,11 +1730,19 @@ describe('what a device gets back', () => {
     expect(ids(named)).not.toContain(id)
     expect(named.narrowed['form_records']).not.toBe(before.narrowed['form_records'])
 
-    await admin.query('update form_records set deleted_at = now() where id = $1', [id])
+    // A change to the one kept changes nothing: the device holds none of them.
+    await admin.query('update form_records set performed_on = $2 where id = $1', [id, '2026-11-03'])
 
-    const deleted = await pulled()
+    const changed = await pulled()
 
-    expect(deleted.narrowed['form_records']).not.toBe(named.narrowed['form_records'])
+    expect(changed.narrowed['form_records']).toBe(named.narrowed['form_records'])
+
+    await admin.query(`update form_records set values = '{"operator":""}' where id = $1`, [id])
+
+    const cleared = await pulled()
+
+    expect(ids(cleared)).toContain(id)
+    expect(cleared.narrowed['form_records']).not.toBe(named.narrowed['form_records'])
   })
 
   // A conflict about a protocol kept from the person is narrowed like a pull,

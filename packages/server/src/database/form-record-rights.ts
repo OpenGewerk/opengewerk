@@ -1,6 +1,6 @@
 import { isAllowed } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, isNotNull, max, not, or, type SQL, sql } from 'drizzle-orm'
+import { and, isNotNull, not, or, type SQL, sql } from 'drizzle-orm'
 
 import { tradeFormDefinitions } from '../forms/registry.js'
 import { formRecords } from './schema/index.js'
@@ -64,16 +64,19 @@ export function readableFormRecords(identity: Parameters<typeof isAllowed>[0]): 
 /**
  * What the narrowing above depends on, for the value a device compares
  * (`narrowed`), or nothing where the person may read every protocol. The
- * rights that are missing, and the last change of a protocol kept from the
- * person: whether a protocol is kept depends on its values, so one that comes
- * to name the customer after a device took it, or one kept that changes or is
- * deleted, changes the value. The device then drops the protocols it holds
- * and asks for them again, and lets go of one it may no longer read instead
- * of holding it as it was.
+ * rights that are missing, and which protocols within what the device holds
+ * (`within`, its part of the business) are kept from the person: whether a
+ * protocol is kept depends on its values, so one that comes to name the
+ * customer after a device took it, or one that names it no longer, changes
+ * the value. The device then drops the protocols it holds and asks for them
+ * again, and lets go of one it may no longer read instead of holding it as it
+ * was. A change to a protocol kept already changes nothing: the device holds
+ * none of them.
  */
 export async function formRecordsNarrowedBy(
   tx: TenantTransaction,
   identity: Parameters<typeof isAllowed>[0],
+  within: SQL | undefined,
 ): Promise<string | null> {
   const readable = readableFormRecords(identity)
 
@@ -82,13 +85,17 @@ export async function formRecordsNarrowedBy(
   }
 
   const [kept] = await tx
-    .select({ last: max(formRecords.changeSequence) })
+    .select({
+      ids: sql<
+        string | null
+      >`md5(string_agg(${formRecords.id}::text, ',' order by ${formRecords.id}))`,
+    })
     .from(formRecords)
-    .where(not(readable))
+    .where(within === undefined ? not(readable) : and(within, not(readable)))
   const rights = [
     isAllowed(identity, 'job.read') ? '' : 'no-jobs',
     isAllowed(identity, 'customer.read') ? '' : 'no-customers',
   ].filter((part) => part !== '')
 
-  return `${rights.join(',')}:${String(kept?.last ?? 0)}`
+  return `${rights.join(',')}:${kept?.ids ?? 'none'}`
 }
