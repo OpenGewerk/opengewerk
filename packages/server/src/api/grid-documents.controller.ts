@@ -1,6 +1,7 @@
 import {
   ConflictException,
   Controller,
+  ForbiddenException,
   Get,
   Inject,
   NotFoundException,
@@ -12,7 +13,9 @@ import {
   type GridOperatorId,
   type InstallationId,
   inStructureOrder,
+  isAllowed,
   type IsoDate,
+  missingPermission,
   readFormValues,
   registrationFor,
   reportsToGridOperator,
@@ -385,10 +388,12 @@ async function papersOf(
  * Marktstammdatenregister (#306): "Anmeldung", "Fertigmeldung" with the signed
  * commissioning protocols behind it, and "Ausfüllhilfe".
  *
- * Under the installation and its rights: whoever may see it prints them, and
- * reads the name of its grid operator, without the right to the list of grid
- * operators. The application and the completion need a grid operator to go
- * to; the help for the register does not, it names none then.
+ * Under the installation and its rights: whoever may see it reads the name
+ * of its grid operator, without the right to the list of grid operators. The
+ * papers name the operator of the installation and its site as well, and
+ * print only for an access that may see customers and sites too. The
+ * application and the completion need a grid operator to go to; the help for
+ * the register does not, it names none then.
  */
 @Controller('installations/:installationId')
 export class GridDocumentsController {
@@ -532,6 +537,14 @@ export class GridDocumentsController {
     on: IsoDate,
     needsOperator: boolean,
   ): Promise<Gathered> {
+    // The papers name the operator of the installation and the site it stands
+    // at: only for an access that may see customers and sites.
+    for (const permission of ['customer.read', 'site.read'] as const) {
+      if (!isAllowed(identity, permission)) {
+        throw new ForbiddenException(missingPermission(permission))
+      }
+    }
+
     const gathered = await this.database.forTenant(identity, (tx) =>
       papersOf(tx, identity.tenantId, installationId, on),
     )

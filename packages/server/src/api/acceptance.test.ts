@@ -1,7 +1,7 @@
 import { PDFDocument } from '@cantoo/pdf-lib'
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { TenantId } from '@opengewerk/domain'
+import { missingPermission, type TenantId } from '@opengewerk/domain'
 import { Database, newId, type PrintJob, type Renderer } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -292,6 +292,32 @@ describe('the request to accept a job (#310)', () => {
     // The burden of proof turns with acceptance, and a consumer is told (#1027).
     expect(page?.html).toContain('Außerdem müssen dann Sie einen Mangel beweisen')
     expect(page?.landscape).toBe(false)
+  })
+
+  /** An access of its own, with these rights and no others. */
+  function access(...rights: string[]): string {
+    return JSON.stringify({ userId: 'gerd', tenantId: north.id, roles: ['office'], rights })
+  }
+
+  it('is refused to an access that may not see customers', async () => {
+    const answer = await http()
+      .get(`/jobs/${job}/acceptance-request?until=${until}`)
+      .set('x-test-identity', access('job.read', 'site.read'))
+      .expect(403)
+
+    expect(refusal(answer)).toBe(missingPermission('customer.read'))
+  })
+
+  it('names no site to an access that may not see sites', async () => {
+    const [named] = await printed(`/jobs/${job}/acceptance-request?until=${until}`)
+    const [page] = await printed(
+      `/jobs/${job}/acceptance-request?until=${until}`,
+      access('job.read', 'customer.read'),
+    )
+
+    expect(named?.html).toContain('Wohnhaus')
+    expect(page?.html).toContain('Familie Weber')
+    expect(page?.html).not.toContain('Wohnhaus')
   })
 
   it('leaves the notice out for a business, which the law does not owe it', async () => {

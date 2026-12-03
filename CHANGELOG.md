@@ -106,6 +106,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Förderunterlagen, Unterlagen für den Netzbetreiber, Aufforderung zur Abnahme und Mängelbericht drucken nur noch, was
+  der Zugang selbst lesen darf (GHSA-xcrg-3hmf-jfwm). Die Förderunterlagen verlangen neben „Förderprogramme ansehen“
+  jetzt „Anlagen ansehen“, „Kunden ansehen“ und „Objekte ansehen“, weil sie Anlage, Protokolle, Betreiber und Objekt
+  drucken. Fotos liegen nur mit „Dateien ansehen“ bei, Rechnungen nur mit „Belege ansehen“; fehlt eins der beiden
+  Rechte, sagt das Deckblatt an dieser Stelle, welches. Anmeldung, Fertigmeldung und die Ausfüllhilfe für das
+  Marktstammdatenregister verlangen zusätzlich „Kunden ansehen“ und „Objekte ansehen“, die Aufforderung zur Abnahme
+  „Kunden ansehen“, und das Objekt nennt sie nur mit „Objekte ansehen“. Der Mängelbericht druckt Kunde und Objekt nur mit
+  den Rechten dazu, die Fotos der Mängel nur mit „Dateien ansehen“ und Anlage, Abnahme und Gewährleistung nur mit
+  „Anlagen ansehen“. Die mitgelieferten Rollen betrifft das nicht, sie haben diese Rechte immer zusammen. Warum: Mit einer
+  eigenen Rolle ließen sich über diese Papiere Kunden, Objekte, Anlagen, Fotos und Rechnungen lesen, die dieser Zugang
+  sonst nirgends sah.
 - Nennt ein Push-Dienst in `Retry-After` eine Wartezeit, die über jedes Datum hinausreicht, gibt der Push-Lauf die
   Nachricht auf, statt abzubrechen (GHSA-v35c-q5rf-w293). Warum: Der nächste Versuch wurde zum ungültigen Datum, der
   Vermerk scheiterte, und die übrigen Nachrichten des Betriebs gingen in diesem Lauf nicht hinaus. Ein Mitglied mit

@@ -1,5 +1,6 @@
 import {
   Controller,
+  ForbiddenException,
   Get,
   Inject,
   NotFoundException,
@@ -16,7 +17,10 @@ import {
   filledDeclaration,
   type InstallationId,
   inStructureOrder,
+  isAllowed,
   type IsoDate,
+  missingPermission,
+  permissionLabel,
   readFormValues,
   type TenantId,
 } from '@opengewerk/domain'
@@ -95,6 +99,20 @@ function photosText(count: number): string {
   return `${String(count)} ${count === 1 ? 'Foto' : 'Fotos'}`
 }
 
+/**
+ * What the papers may lay in besides the installation: its photos are files,
+ * its invoices are documents, and each only for an access that may read them.
+ */
+interface MayLayIn {
+  readonly files: boolean
+  readonly documents: boolean
+}
+
+/** What the cover says of a proof the access may not read. */
+function withheld(permission: 'attachment.read' | 'document.read', what: string): string {
+  return `${permissionLabel[permission]} darf dieser Zugang nicht, ${what} liegen deshalb nicht bei`
+}
+
 /** What the papers print and what they bind behind the pages. */
 interface Gathered {
   readonly papers: FundingPapers
@@ -118,6 +136,7 @@ async function gather(
   installationId: string,
   programId: string,
   on: IsoDate,
+  may: MayLayIn,
 ): Promise<Gathered> {
   if (!isUuid(installationId) || !isUuid(programId)) {
     throw new NotFoundException()
@@ -190,27 +209,30 @@ async function gather(
     (protocols[0]?.performedOn as IsoDate | undefined) ??
     (installation.commissionedOn as IsoDate | null)
 
-  // The photos among the files of the installation, each in its newest version.
-  const files = await tx
-    .select({
-      id: attachments.id,
-      title: attachments.title,
-      fileName: attachmentVersions.fileName,
-      mediaType: attachmentVersions.mediaType,
-      sha256: attachmentVersions.sha256,
-      sizeBytes: attachmentVersions.sizeBytes,
-      createdAt: attachmentVersions.createdAt,
-    })
-    .from(attachments)
-    .innerJoin(attachmentVersions, eq(attachmentVersions.attachmentId, attachments.id))
-    .where(
-      and(
-        eq(attachments.installationId, installation.id),
-        isNull(attachments.deletedAt),
-        isNull(attachmentVersions.deletedAt),
-      ),
-    )
-    .orderBy(desc(attachmentVersions.createdAt), desc(attachmentVersions.id))
+  // The photos among the files of the installation, each in its newest
+  // version; none for an access that may not read files.
+  const files = !may.files
+    ? []
+    : await tx
+        .select({
+          id: attachments.id,
+          title: attachments.title,
+          fileName: attachmentVersions.fileName,
+          mediaType: attachmentVersions.mediaType,
+          sha256: attachmentVersions.sha256,
+          sizeBytes: attachmentVersions.sizeBytes,
+          createdAt: attachmentVersions.createdAt,
+        })
+        .from(attachments)
+        .innerJoin(attachmentVersions, eq(attachmentVersions.attachmentId, attachments.id))
+        .where(
+          and(
+            eq(attachments.installationId, installation.id),
+            isNull(attachments.deletedAt),
+            isNull(attachmentVersions.deletedAt),
+          ),
+        )
+        .orderBy(desc(attachmentVersions.createdAt), desc(attachmentVersions.id))
   const newestFile = new Map<string, (typeof files)[number]>()
 
   for (const file of files) {
@@ -235,26 +257,33 @@ async function gather(
     .select({ id: jobs.id })
     .from(jobs)
     .where(and(eq(jobs.installationId, installation.id), isNull(jobs.deletedAt)))
-  const invoices = await tx
-    .select({ id: documents.id, number: documents.number, documentDate: documents.documentDate })
-    .from(documents)
-    .where(
-      and(
-        inArray(documents.kind, [...invoiceKinds]),
-        eq(documents.status, 'issued'),
-        isNull(documents.deletedAt),
-        jobsAtIt.length === 0
-          ? eq(documents.installationId, installation.id)
-          : or(
-              eq(documents.installationId, installation.id),
-              inArray(
-                documents.jobId,
-                jobsAtIt.map((job) => job.id),
-              ),
-            ),
-      ),
-    )
-    .orderBy(documents.documentDate, documents.number)
+  // None for an access that may not read documents.
+  const invoices = !may.documents
+    ? []
+    : await tx
+        .select({
+          id: documents.id,
+          number: documents.number,
+          documentDate: documents.documentDate,
+        })
+        .from(documents)
+        .where(
+          and(
+            inArray(documents.kind, [...invoiceKinds]),
+            eq(documents.status, 'issued'),
+            isNull(documents.deletedAt),
+            jobsAtIt.length === 0
+              ? eq(documents.installationId, installation.id)
+              : or(
+                  eq(documents.installationId, installation.id),
+                  inArray(
+                    documents.jobId,
+                    jobsAtIt.map((job) => job.id),
+                  ),
+                ),
+          ),
+        )
+        .orderBy(documents.documentDate, documents.number)
 
   // The serial numbers of the installation, and of a PV system's inverters, modules and what belongs to it.
   const serials: FundingSerial[] = []
@@ -401,6 +430,14 @@ async function gather(
     const said = enclosedSaid[entry.source as Exclude<typeof entry.source, 'operator'>]
 
     if (entry.state === 'missing') {
+      if (entry.source === 'photos' && !may.files) {
+        return { ...entry, said: withheld('attachment.read', 'Fotos') }
+      }
+
+      if (entry.source === 'invoice' && !may.documents) {
+        return { ...entry, said: withheld('document.read', 'Rechnungen') }
+      }
+
       // Photos there are, but none fits into the papers.
       return {
         ...entry,
@@ -451,8 +488,10 @@ async function gather(
 /**
  * The papers of a funding programme at an installation (#307), as one PDF:
  * the list of proofs first, then what OpenGewerk lays in, in the order the
- * list says. With the right to the programmes, which the owner and the office
- * have: the papers lay in invoices.
+ * list says. With the right to the programmes and to see installations,
+ * customers and sites, which the owner and the office have; photos only for
+ * an access that may read files, invoices only for one that may read
+ * documents.
  */
 @Controller('installations/:installationId/funding')
 export class FundingPapersController {
@@ -470,9 +509,23 @@ export class FundingPapersController {
     @Param('programId') programId: string,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
+    // The papers print the installation and its protocols, its operator and
+    // the site it stands at: only for an access that may see installations,
+    // customers and sites. Its photos and invoices only for one that may read
+    // files and documents.
+    for (const permission of ['installation.read', 'customer.read', 'site.read'] as const) {
+      if (!isAllowed(identity, permission)) {
+        throw new ForbiddenException(missingPermission(permission))
+      }
+    }
+
     const on = todayInGermany()
+    const may = {
+      files: isAllowed(identity, 'attachment.read'),
+      documents: isAllowed(identity, 'document.read'),
+    }
     const gathered = await this.database.forTenant(identity, (tx) =>
-      gather(tx, identity.tenantId, installationId, programId, on),
+      gather(tx, identity.tenantId, installationId, programId, on, may),
     )
     const { papers, evidence } = gathered
     const asks = (source: FundingEvidence['source']) =>

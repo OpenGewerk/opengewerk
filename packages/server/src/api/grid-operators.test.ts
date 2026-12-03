@@ -1,7 +1,7 @@
 import { PDFDocument } from '@cantoo/pdf-lib'
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { TenantId } from '@opengewerk/domain'
+import { missingPermission, type TenantId } from '@opengewerk/domain'
 import { Database, newId, type PrintJob, type Renderer } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -402,6 +402,25 @@ describe('the papers for the grid operator', () => {
     expect(refusal(refused)).toBe(
       'Die Anlage nennt noch keinen Netzbetreiber. Unter „Bearbeiten“ lässt er sich wählen.',
     )
+  })
+
+  /** An access of its own, with these rights and no others. */
+  function access(...rights: string[]): string {
+    return JSON.stringify({ userId: 'gerd', tenantId: north.id, roles: ['office'], rights })
+  }
+
+  it.each([
+    ['customers', ['installation.read', 'site.read'], 'customer.read'],
+    ['sites', ['installation.read', 'customer.read'], 'site.read'],
+  ] as const)('are refused to an access that may not see %s', async (_, rights, missing) => {
+    for (const papers of ['grid-application', 'grid-completion', 'market-register']) {
+      const answer = await http()
+        .get(`/installations/${system}/${papers}`)
+        .set('x-test-identity', access(...rights))
+        .expect(403)
+
+      expect(refusal(answer)).toBe(missingPermission(missing))
+    }
   })
 
   it('print the application out of customer, site and structure, with the entry of the business', async () => {
