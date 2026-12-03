@@ -114,7 +114,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   (GHSA-6c73-4mm5-wv3m). Das gilt für Kunden, Objekte und die Daten von Beschäftigten, für offene wie entschiedene
   Konflikte. Sie bleiben ohne Felder und Werte stehen, so wie ein Gerät einen Konflikt über einen Datensatz bekommt, den
   es nicht sieht. Ein Konflikt, der danach oder während des Löschens zu einem dieser Datensätze entsteht, bleibt ebenso
-  ohne Werte, und Konflikte aus früheren Löschungen leert das Update. Warum: Ein Konflikt hält, was ein Gerät schreiben
+  ohne Werte, und Konflikte aus früheren Löschungen leert das Update. Trifft das Löschen eines Kunden oder Objekts dabei
+  auf eine gleichzeitige Übertragung, bricht es ab und sagt in einem Satz, dass es noch einmal versucht werden muss, wie
+  schon bei den Daten von Beschäftigten. Warum: Ein Konflikt hält, was ein Gerät schreiben
   wollte, was es gesehen hatte und was der Server hatte, etwa Name und Anschrift eines Kunden. Das Löschen ließ diese
   Werte stehen, und die Liste der Konflikte gab sie weiter heraus.
 - Drucke rund um Anlagen nennen Objekt, Kunde und Auftrag nur noch mit den Rechten dazu (GHSA-3j7w-89qg-mfxh). Die

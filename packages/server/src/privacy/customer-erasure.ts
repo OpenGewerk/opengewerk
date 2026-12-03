@@ -546,8 +546,9 @@ async function emptyConflicts(tx: TenantTransaction, touched: readonly Touched[]
  * records at once. Returns how many values it blacked out.
  *
  * The conflicts of the sync about those rows are emptied with it
- * (`emptyConflicts`), which every deletion under the concept passes through
- * here.
+ * (`emptyConflicts`): every deletion under the concept of rows that travel
+ * passes through here, those of customers, sites and the staff. Leads go
+ * through `redactRecord`; they do not travel and have no conflicts.
  */
 export async function redactRecords(
   tx: TenantTransaction,

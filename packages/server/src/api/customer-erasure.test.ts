@@ -1510,6 +1510,64 @@ describe('deleting a customer (#845)', () => {
     }
   })
 
+  // A transmission that holds a letter of the customer, as one holds the
+  // letter of the lines it brings (`lockDocumentsOf`), and then writes a
+  // conflict, waits for the counter the deletion holds, while the deletion
+  // waits for the letter. PostgreSQL breaks the deletion off, which says so in
+  // a sentence, and the transmission goes through.
+  it('answers a deletion that meets a transmission with a conflict in a deadlock as busy, and the transmission goes through', async () => {
+    const { customer, invoice } = await vossberg()
+
+    await record(customer).expect(201)
+
+    const client = await admin.connect()
+    let broken = false
+
+    try {
+      await client.query('begin')
+      // PostgreSQL breaks off the session that looks for the deadlock first,
+      // and each looks after its own deadlock_timeout. This one looks last, so
+      // that it is the deletion, as the test means.
+      await client.query("set local deadlock_timeout = '10s'")
+      await client.query('select id from documents where id = $1 for no key update', [invoice])
+
+      const asked = erase(customer).then((answer) => answer)
+
+      await untilWaiting(admin, asked)
+      await client.query(
+        `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at)
+           values ($1, uuidv7(), 'documents', $2, 'record_is_fixed', '{subject}',
+                   '{}', '{}', '{}', 'telefon-tom', 'tom', now())`,
+        [north, invoice],
+      )
+      await client.query('commit')
+
+      const answer = await asked
+
+      expect(answer.status).toBe(409)
+      expect(refusal(answer)).toContain('gleichzeitig wurde ein Eintrag dafür geschrieben')
+      expect(
+        (await admin.query("select count(*)::int as n from erasures where kind = 'customer'")).rows,
+      ).toEqual([{ n: 0 }])
+      expect(
+        (
+          await admin.query('select count(*)::int as n from sync_conflicts where record_id = $1', [
+            invoice,
+          ])
+        ).rows,
+      ).toEqual([{ n: 1 }])
+    } catch (error) {
+      await client.query('rollback').catch(() => {
+        broken = true
+      })
+
+      throw error
+    } finally {
+      client.release(broken)
+    }
+  })
+
   it('reaches every device as an empty row marked as deleted', async () => {
     const { customer } = await vossberg()
     const cursor = (

@@ -12,6 +12,13 @@
 -- name of its table. A conflict stays, open or resolved, as a device gets one
 -- about a record it may not see: without fields and values.
 --
+-- A row the deletion emptied without removing it counts as well, on purpose:
+-- the site of a deleted customer stays until its own deletion, without his
+-- notes, and a conflict about it comes without values from then on, also once
+-- the site went to another customer. A site travels as master data, which a
+-- device does not change, so such a conflict is rare, and it can still be
+-- closed.
+--
 -- A device that was away sends its change to a record after the deletion,
 -- and the conflict it meets is written without values. One that sends it while
 -- the deletion runs read the record before the deletion reached it, and the
