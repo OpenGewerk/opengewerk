@@ -1947,7 +1947,7 @@ describe('what a device gets back', () => {
 
     // The office writes the operator anew.
     await admin.query(
-      `begin; set local app.user_id = 'buero';
+      `begin; set local app.user_id = 'office-user';
        update form_records set values = '{"operator":"Familie Berg, Birkenweg 7"}' where id = '${id}';
        commit;`,
     )
