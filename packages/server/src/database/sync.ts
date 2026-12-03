@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import {
   chosenPhotos,
   type CustomerId,
@@ -218,9 +220,13 @@ function referenceSight(tx: TenantTransaction, sees: Sees, sender: FoundIdentity
 
 async function widened(tx: TenantTransaction, sees: Sees, sender: FoundIdentity): Promise<Sees> {
   const { userId } = sender
+  // The id of no record, asked for the jobs as a whole: drawn for this
+  // transmission, so that no job it made can carry it and take the condition
+  // off, whenever this is first asked.
+  const nobody = randomUUID()
 
   // Whoever sees every job has nothing to widen.
-  if (sees('jobs', '00000000-0000-0000-0000-000000000000') === undefined) {
+  if (sees('jobs', nobody) === undefined) {
     return sees
   }
 
@@ -258,7 +264,7 @@ async function widened(tx: TenantTransaction, sees: Sees, sender: FoundIdentity)
   // The jobs in sight, asked once and by the id of no record: a place is
   // asked about by its own id, which may be the id of a job the transmission
   // made, and that would take the condition off.
-  const jobsInSight = seen('jobs', '00000000-0000-0000-0000-000000000000')
+  const jobsInSight = seen('jobs', nobody)
 
   if (jobsInSight === undefined) {
     return seen
