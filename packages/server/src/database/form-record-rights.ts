@@ -309,11 +309,14 @@ export function keptNamesTheJob(kept: Readonly<Record<string, unknown>>): boolea
  * (GHSA-cf5m-c47g-5jrv), as the prints show them (GHSA-3j7w-89qg-mfxh): an
  * acceptance of a job without an installation only with the right to see
  * jobs, and a protocol that names the customer only with the right to see
- * customers, or for whoever changed it last. Somebody without that right who
- * enters the operator on site keeps the protocol and goes on with it: what
- * it holds then is what they wrote themselves. Once somebody else changes
- * it, it is kept from them again. Never unknown (`is not distinct from`),
- * like the rest of the rule. Undefined where the person may read them all.
+ * customers, or for whoever wrote it last without that right. Somebody who
+ * enters the operator on site without it keeps the protocol and goes on with
+ * it: what it holds then is what they wrote themselves. Once somebody else
+ * changes it, or they change it with the right, it is kept from them again,
+ * once the right is gone. The mark says how it was written, not the stamp
+ * alone: a change of the day of the test with the right leaves the operator
+ * the office entered. Never unknown (`is not distinct from`), like the rest of
+ * the rule. Undefined where the person may read them all.
  */
 export function readableFormRecords(
   identity: Parameters<typeof isAllowed>[0] & { readonly userId: string },
@@ -327,7 +330,10 @@ export function readableFormRecords(
       : [
           or(
             not(namesTheCustomer()),
-            sql`${formRecords.updatedBy} is not distinct from ${identity.userId}`,
+            and(
+              formRecords.writtenWithoutCustomers,
+              sql`${formRecords.updatedBy} is not distinct from ${identity.userId}`,
+            ),
           ),
         ]),
   ]

@@ -1967,6 +1967,90 @@ describe('what a device gets back', () => {
     ).toEqual([['conflict', 'record_missing']])
   })
 
+  // Only what the person wrote without the right to see customers stays in
+  // their sight: a change of the day of the test while they had the right,
+  // and a protocol they signed with it, are kept from them once it is gone,
+  // and so is one they entered without it and changed since by another way.
+  it('keeps no protocol with the operator for whoever wrote it last while they could see customers', async () => {
+    const wallbox = await installation('Wallbox, Betreiber im Büro')
+    const changed: string = newId()
+    const signed: string = newId()
+    const entered: string = newId()
+    const rights = [...permissionsOfRoles(['office'])]
+    const withCustomers = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: ['office'],
+      rights,
+    })
+    const withoutCustomers = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: ['office'],
+      rights: rights.filter((right) => right !== 'customer.read'),
+    })
+    const berg = '{"operator":"Familie Berg"}'
+    const pulled = async () =>
+      (
+        (
+          (await http().get('/sync?since=0').set('x-test-identity', withoutCustomers).expect(200))
+            .body as { changes: { entity: string; rows: Record<string, unknown>[] }[] }
+        ).changes.find((change) => change.entity === 'form_records')?.rows ?? []
+      ).map((row) => row['id'])
+
+    await admin.query(
+      `begin; set local app.user_id = 'office-user';
+       insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ('${changed}', '${north.id}', 'vde-0100-722', 1, '${wallbox.id}', '2026-11-02', 'draft', '${berg}'),
+              ('${entered}', '${north.id}', 'vde-0100-722', 1, '${wallbox.id}', '2026-11-02', 'draft', '{"operator":""}');
+       set local app.user_id = 'test';
+       insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ('${signed}', '${north.id}', 'vde-0100-722', 1, '${wallbox.id}', '2026-11-02', 'signed', '${berg}');
+       commit;`,
+    )
+
+    const withTheRight = await push(onDevice(withCustomers, 'telefon-office'), 'telefon-office', [
+      change({
+        entity: 'form_records',
+        recordId: changed,
+        baseVersion: 1,
+        patches: [{ field: 'performedOn', from: '2026-11-02', to: '2026-11-03' }],
+      }),
+    ])
+    const withoutTheRight = await push(
+      onDevice(withoutCustomers, 'telefon-vor-ort'),
+      'telefon-vor-ort',
+      [
+        change({
+          entity: 'form_records',
+          recordId: entered,
+          baseVersion: 1,
+          patches: [{ field: 'values', from: '{"operator":""}', to: berg }],
+        }),
+      ],
+    )
+
+    expect(
+      [...withTheRight.receipts, ...withoutTheRight.receipts].map((receipt) => receipt.outcome),
+    ).toEqual(['applied', 'applied'])
+    const before = await pulled()
+
+    expect(before).toContain(entered)
+    expect(before).not.toContain(changed)
+    expect(before).not.toContain(signed)
+
+    // The same person changes it by another way, which says nothing of the right.
+    await admin.query(
+      `begin; set local app.user_id = 'test';
+       update form_records set performed_on = '2026-11-04' where id = '${entered}';
+       commit;`,
+    )
+
+    expect(await pulled()).not.toContain(entered)
+  })
+
   // A device without the right to see customers that sends a change to a
   // protocol naming the operator gets the answer it would get for a protocol
   // that is not there, whether or not it guessed the operator, and changes
