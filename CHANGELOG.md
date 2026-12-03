@@ -120,7 +120,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   einer Anlage außer Sicht bekommt dieselbe Antwort wie an einem, den es nicht gibt, und wird nicht geschrieben. Was
   dieselbe Übertragung angelegt hat, gilt dabei als sichtbar. Ausgenommen sind Kunde und Objekt eines Einsatzes aus
   der Bereitschaft und eines Entwurfs, die das Gerät nicht hält, und das Zeigen eines Zugangswerts, das ankommen muss,
-  auch wenn der Auftrag inzwischen abgeschlossen ist. Warum: Der Server fragte nur, ob es den Datensatz im Betrieb gibt.
+  auch wenn der Auftrag inzwischen abgeschlossen ist. Wer einen Einsatz aus der Bereitschaft anlegt, ist ihm jetzt
+  zugeordnet, damit sein Gerät ihn hält und Bericht, Zeiten und Notizen dazu auch später ankommen. Warum: Der Server
+  fragte nur, ob es den Datensatz im Betrieb gibt.
   Ein Monteur konnte so an einen fremden Auftrag schreiben und an der Antwort ablesen, ob es eine Kennung gibt.
 - Das Löschen nach dem Löschkonzept leert jetzt auch die Konflikte aus dem Abgleich zu den Datensätzen, die es leert
   (GHSA-6c73-4mm5-wv3m). Das gilt für Kunden, Objekte und die Daten von Beschäftigten, für offene wie entschiedene

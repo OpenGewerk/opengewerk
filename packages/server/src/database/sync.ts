@@ -166,6 +166,33 @@ const onCall: Check = async ({ tx, operation, values, sender }) => {
 }
 
 /**
+ * Whoever takes a call on call (#293) is on the job they made, as whoever is
+ * sent out to one is: their device holds it then, and what they write under
+ * it in a later transmission is measured against what the device is given
+ * (GHSA-2g8f-93q4-fqj4). Only for a job made with the right of whoever is on
+ * call alone (`onCall`); the office assigns its jobs as before.
+ */
+async function assignTheCallTaker(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  operation: Operation,
+  sender: FoundIdentity,
+): Promise<void> {
+  if (
+    operation.entity !== 'jobs' ||
+    operation.kind !== 'create' ||
+    isAllowed(sender, 'job.write')
+  ) {
+    return
+  }
+
+  await tx
+    .insert(schema.jobAssignments)
+    .values({ tenantId, jobId: operation.recordId as never, userId: sender.userId })
+    .onConflictDoNothing()
+}
+
+/**
  * A named surcharge changed on a device without its tax (#1083) takes none
  * along (`namedTaxAlong`), before the rules of the job judge it and before it
  * is written: as the route does.
@@ -1228,8 +1255,10 @@ export const sync = serverSync<FoundIdentity>({
         ),
       ),
     ),
-  afterWrite: async ({ tx, operation, values, current }) =>
-    await afterSurchargeWrite(tx, operation, values, current),
+  afterWrite: async ({ tx, tenantId, operation, values, current, sender }) => {
+    await afterSurchargeWrite(tx, operation, values, current)
+    await assignTheCallTaker(tx, tenantId, operation, sender)
+  },
   beforeOperations: async ({ tx, operations, sender }) => {
     // Whether the person writes without the right to see customers, for the
     // mark a protocol takes at its write (`written_without_customers`). Said
