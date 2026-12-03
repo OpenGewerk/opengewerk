@@ -437,8 +437,9 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
       // narrowed alike in both parts at the exchange of either
       // (opengewerk#907).
       const restricted = await restrictedOnDevices(tx)
-      // The years of the staff deleted for good (#846), which a device drops.
-      const erasedYears = await staffYearsErased(tx)
+      // The years of the staff deleted for good (#846), which a device drops,
+      // for what the answer of a pull names alone (`rowsOnly`).
+      const erasedYears = rowsOnly === true ? 0 : await staffYearsErased(tx)
       // What the ordinary routes would not let the person read (`readRights`).
       const unreadable = Object.entries(readRights).flatMap(([entity, right]) =>
         isAllowed(identity, right) ? [] : [entity],
