@@ -5,7 +5,13 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { permissionCatalogue, type RoleKey, shippedRoles, type TenantId } from '@opengewerk/domain'
+import {
+  missingPermission,
+  permissionCatalogue,
+  type RoleKey,
+  shippedRoles,
+  type TenantId,
+} from '@opengewerk/domain'
 import {
   Database,
   FileStore,
@@ -912,6 +918,51 @@ describe('the report of a site after DGUV Vorschrift 3', () => {
     expect(html).toContain('<span class="outside">Mängel festgestellt</span>')
     expect(html).toContain('<span class="untested">noch nicht geprüft</span>')
     expect(html).toContain('3 Geräte: 1 ohne Mängel, 1 mit Mängeln, 1 noch nicht geprüft.')
+  })
+
+  // A report of the site, headed by it: refused without the right to see
+  // sites, its customer named only with the right to see customers
+  // (GHSA-3j7w-89qg-mfxh).
+  it('is refused without the right to see sites, and names the customer only with the right to see them', async () => {
+    const office = as(north.id, 'office')
+    const yard = await post(
+      '/sites',
+      {
+        customerId: customer,
+        designation: 'Lagerplatz',
+        street: 'Hafenstraße',
+        houseNumber: '4',
+        postalCode: '68159',
+        city: 'Mannheim',
+      },
+      office,
+    )
+    const reader = (...rights: string[]) =>
+      JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights })
+    const report = async (who: string) => {
+      await request(app.getHttpServer())
+        .get(`/sites/${yard}/appliance-report`)
+        .set('x-test-identity', who)
+        .buffer(true)
+        .parse(binary)
+        .expect(200)
+
+      return jobs.at(-1)?.html ?? ''
+    }
+    const answer = await request(app.getHttpServer())
+      .get(`/sites/${yard}/appliance-report`)
+      .set('x-test-identity', reader('installation.read', 'customer.read'))
+      .expect(403)
+
+    expect((answer.body as { message?: string }).message).toBe(missingPermission('site.read'))
+
+    const without = await report(reader('installation.read', 'site.read'))
+
+    expect(without).toContain('Lagerplatz, Hafenstraße 4, 68159 Mannheim</p>')
+    expect(without).not.toContain('Hausverwaltung Süd GmbH')
+    expect(await report(reader('installation.read', 'site.read', 'customer.read'))).toContain(
+      'Lagerplatz, Hafenstraße 4, 68159 Mannheim, für Hausverwaltung Süd GmbH',
+    )
   })
 
   it('is not found for a site of another business, nor for one that is not there', async () => {

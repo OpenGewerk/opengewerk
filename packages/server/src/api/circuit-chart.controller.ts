@@ -10,7 +10,7 @@ import {
   ServiceUnavailableException,
   StreamableFile,
 } from '@nestjs/common'
-import { type InstallationId, inStructureOrder, type TenantId } from '@opengewerk/domain'
+import { type InstallationId, inStructureOrder, isAllowed, type TenantId } from '@opengewerk/domain'
 import {
   addressLines,
   type ChartBoard,
@@ -73,7 +73,7 @@ export class CircuitChartController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
     const chart = await this.database.forTenant(identity, (tx) =>
-      chartOf(tx, identity.tenantId, installationId, board),
+      chartOf(tx, identity.tenantId, installationId, board, isAllowed(identity, 'site.read')),
     )
 
     let bytes: Uint8Array
@@ -114,6 +114,7 @@ async function chartOf(
   tenantId: TenantId,
   installationId: string,
   board: string | undefined,
+  seesSite: boolean,
 ): Promise<CircuitChart> {
   if (!isUuid(installationId) || (board !== undefined && !isUuid(board))) {
     throw new NotFoundException()
@@ -130,7 +131,11 @@ async function chartOf(
     throw new NotFoundException()
   }
 
-  const [site] = await tx.select().from(sites).where(eq(sites.id, installation.siteId))
+  // The place of the installation only for whoever may see sites
+  // (GHSA-3j7w-89qg-mfxh).
+  const [site] = seesSite
+    ? await tx.select().from(sites).where(eq(sites.id, installation.siteId))
+    : []
   const [letterhead] = await tx
     .select({ companyName: letterheads.companyName, phone: letterheads.phone })
     .from(letterheads)

@@ -50,6 +50,7 @@ import { tradeForms, tradeRules } from '../forms/registry.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles } from './document-files.js'
+import { readableValues } from './protocol-values.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import {
   collectionBudget,
@@ -59,7 +60,7 @@ import {
   rendererFault,
   withPhotosOf,
 } from './protocol-photos.js'
-import { siteHead } from './site-reports.js'
+import { readableHead, siteHead } from './site-reports.js'
 
 /** A handover as the office lists it. */
 export interface PvHandoverEntry {
@@ -313,8 +314,13 @@ export class PvDocumentsController {
     @Param('installationId') installationId: string,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
-    const dossier = await this.database.forTenant(identity, (tx) =>
-      dossierOf(tx, identity.tenantId, installationId),
+    // Site and customer as the person who prints may read them
+    // (GHSA-3j7w-89qg-mfxh).
+    const dossier = readableHead(
+      await this.database.forTenant(identity, (tx) =>
+        dossierOf(tx, identity.tenantId, installationId),
+      ),
+      identity,
     )
     const bytes = await this.printed(identity, [pvDocumentsJob(dossier, todayInGermany(), null)])
 
@@ -430,7 +436,9 @@ export class PvDocumentsController {
 
       return { row, content: row.content, records }
     })
-    const { content } = found
+    // Kept as it was handed over, printed as the person who prints may
+    // read it (GHSA-3j7w-89qg-mfxh).
+    const content = readableHead(found.content, identity)
     const on = found.row.handedOverOn as IsoDate
     const jobs: Page[] = [pvDocumentsJob(content, on, { protocols: content.protocols })]
     const budget = collectionBudget()
@@ -451,7 +459,7 @@ export class PvDocumentsController {
               this.files,
               {
                 definition,
-                values: readFormValues(record.values) ?? {},
+                values: readableValues(definition, readFormValues(record.values) ?? {}, identity),
                 performedOn: record.performedOn as IsoDate,
                 status: 'signed',
                 keeper: content.keeper,

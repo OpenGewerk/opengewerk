@@ -1,5 +1,6 @@
 import {
   installationDueOn,
+  isAllowed,
   type InstallationKind,
   installationKindLabel,
   type IsoDate,
@@ -173,6 +174,22 @@ export async function siteHead(
     site: [site.designation, ...addressLines(site, 'DE')].filter(present).join(', '),
     customer: customer?.name ?? '',
     on: todayInGermany(),
+  }
+}
+
+/**
+ * A head as the person who prints may read it (GHSA-3j7w-89qg-mfxh): the site
+ * only with the right to see sites, the customer only with the right to see
+ * customers, and the line left empty otherwise, as for a site without one.
+ */
+export function readableHead<Head extends { readonly site: string; readonly customer: string }>(
+  head: Head,
+  identity: Parameters<typeof isAllowed>[0],
+): Head {
+  return {
+    ...head,
+    site: isAllowed(identity, 'site.read') ? head.site : '',
+    customer: isAllowed(identity, 'customer.read') ? head.customer : '',
   }
 }
 

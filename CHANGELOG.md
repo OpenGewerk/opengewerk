@@ -116,6 +116,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   wird, wirft die Protokolle weg und holt sie neu. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich
   verlangte nur „Anlagen ansehen“, und eine eigene Rolle bekam so Namen, Anschriften und Aufträge auf ihr Gerät, die er
   ihr sonst nicht gab.
+- Drucke rund um Anlagen nennen Objekt, Kunde und Auftrag nur noch mit den Rechten dazu (GHSA-3j7w-89qg-mfxh). Die
+  Prüfberichte nach DGUV Vorschrift 3 und eines Objekts verlangen zusätzlich „Objekte ansehen“ und nennen den Kunden nur
+  mit „Kunden ansehen“. Das PDF eines Protokolls, Stringplan und Komponentenliste, die Mappe einer Übergabe, das
+  Stromkreisverzeichnis und das QR-Etikett nennen Objekt und Kunde nur mit den Rechten dazu, und eine Abnahme ohne Anlage
+  druckt nur, wer Aufträge sehen darf. Den Betreiber oder Auftraggeber, den ein Protokoll aus dem Kunden übernimmt, samt seiner
+  Unterschrift, ersetzt ohne „Kunden ansehen“ ein Hinweis. Die mitgelieferten Rollen betrifft das nicht. Warum: Diese Drucke verlangten nur
+  „Anlagen ansehen“, und eine eigene Rolle las über sie Anschriften, Kunden und Aufträge, die sie sonst nirgends sah.
 - Ändert sich etwas, worauf der Mail-Lauf die Prüfung einer wartenden Mail stützt, fragt er vor dem Versand neu
   (GHSA-p46h-gvvf-m75x). Bei einer Erinnerung sind das Widerspruch, Bestätigung des Hinweises, Adresse, Vertrag und
   Frist, bei jeder Mail der Kunde von Auftrag, Dokument oder Termin, bei einer Rechnung als PDF die Übergangsregel für

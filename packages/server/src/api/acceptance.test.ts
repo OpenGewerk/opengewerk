@@ -267,6 +267,64 @@ describe('the PDF of an acceptance (#310)', () => {
     )
   })
 
+  // The job is what it is about: printed only for whoever may see jobs, and
+  // its site only for whoever may see sites (GHSA-3j7w-89qg-mfxh).
+  it('is refused to an access that may not see jobs, and names its site only with the right to see sites', async () => {
+    const reader = (...rights: string[]) =>
+      JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights })
+    const id = await signedAcceptance(job, '2026-11-07', {
+      result: 'accepted',
+      client: 'Familie Arslan\nBirkenweg 7, 69214 Eppelheim',
+      client_signature: {
+        name: 'Aylin Arslan',
+        path: 'M10,10L200,120',
+        signedAt: '2026-11-07T10:00:00.000Z',
+      },
+      work: 'Wallbox Garage montieren',
+    })
+    const answer = await http()
+      .get(`/form-records/${id}/pdf`)
+      .set('x-test-identity', reader('installation.read', 'site.read'))
+      .expect(403)
+
+    expect(refusal(answer)).toBe(missingPermission('job.read'))
+
+    const [without] = await printed(
+      `/form-records/${id}/pdf`,
+      reader('installation.read', 'job.read'),
+    )
+
+    expect(without?.html).toContain('Wallbox Garage montieren')
+    expect(without?.html).not.toContain('Wohnhaus')
+    // The client the form fills in from the customer, only with the right to
+    // see customers.
+    expect(without?.html).not.toContain('Familie Arslan')
+    // Nor who signed for the client, nor the drawing of it.
+    expect(without?.html).not.toContain('Aylin Arslan')
+    expect(without?.html).not.toContain('M10,10L200,120')
+    expect(without?.html).toContain(
+      'Kunden ansehen darf dieser Zugang nicht, deshalb steht hier nichts',
+    )
+
+    const [seen] = await printed(
+      `/form-records/${id}/pdf`,
+      reader('installation.read', 'job.read', 'site.read'),
+    )
+
+    expect(seen?.html).toContain('Wohnhaus')
+
+    const [all] = await printed(
+      `/form-records/${id}/pdf`,
+      reader('installation.read', 'job.read', 'site.read', 'customer.read'),
+    )
+
+    expect(all?.html).toContain('Familie Arslan')
+    expect(all?.html).toContain('Aylin Arslan')
+    expect(all?.html).not.toContain(
+      'Kunden ansehen darf dieser Zugang nicht, deshalb steht hier nichts',
+    )
+  })
+
   it('says that a refused acceptance starts no warranty', async () => {
     const id = await signedAcceptance(serviceJob, '2026-11-06', { result: 'refused' })
     const [page] = await printed(`/form-records/${id}/pdf`)

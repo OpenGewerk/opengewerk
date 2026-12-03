@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PDFDocument } from '@cantoo/pdf-lib'
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { TenantId } from '@opengewerk/domain'
+import { missingPermission, type TenantId } from '@opengewerk/domain'
 import {
   Database,
   FileStore,
@@ -353,6 +353,60 @@ describe('the test of the electrical installation of a site', () => {
     expect(report).not.toContain('Die Protokolle der Anlagen folgen')
     expect(protocols).toEqual([])
     expect(pages).toBe(1)
+  })
+
+  // A report of the site, headed by it: refused without the right to see
+  // sites, its customer named only with the right to see customers
+  // (GHSA-3j7w-89qg-mfxh).
+  it('is refused without the right to see sites, and names the customer only with the right to see them', async () => {
+    const site = await aSite('Lager')
+    const wallbox = await anInstallation(site, 'wallbox', 'Wallbox Lager')
+
+    // Its operator as the form fills it in from the customer of the site.
+    await aProtocol({
+      installation: wallbox,
+      key: 'vde-0100-722',
+      version: 1,
+      on: '2026-11-02',
+      values: {
+        verdict: 'passed',
+        next_inspection_months: 48_000,
+        operator: 'Hausverwaltung Süd GmbH\nRheinstraße 12, 68159 Mannheim',
+        operator_signature: { ...signature, name: 'Sven Süd' },
+      },
+    })
+
+    const reader = (...rights: string[]) =>
+      JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights })
+    const answer = await request(app.getHttpServer())
+      .get(`/sites/${site}/inspection-report`)
+      .set('x-test-identity', reader('installation.read', 'customer.read'))
+      .expect(403)
+
+    expect((answer.body as { message?: string }).message).toBe(missingPermission('site.read'))
+
+    const { report: without, protocols: theirs } = await printed(
+      site,
+      reader('installation.read', 'site.read'),
+    )
+
+    expect(without).toContain('Lager, Rheinstraße 12')
+    expect(without).not.toContain('Hausverwaltung Süd GmbH')
+    expect(theirs).toHaveLength(1)
+    expect(theirs[0]?.html).not.toContain('Hausverwaltung Süd GmbH')
+    expect(theirs[0]?.html).not.toContain('Sven Süd')
+    expect(theirs[0]?.html).toContain(
+      'Kunden ansehen darf dieser Zugang nicht, deshalb steht hier nichts',
+    )
+
+    const { report: seen, protocols: ours } = await printed(
+      site,
+      reader('installation.read', 'site.read', 'customer.read'),
+    )
+
+    expect(seen).toContain('für Hausverwaltung Süd GmbH')
+    expect(ours[0]?.html).toContain('Hausverwaltung Süd GmbH')
+    expect(ours[0]?.html).toContain('Sven Süd')
   })
 
   it('is not found for a site of another business, nor for one that is not there', async () => {

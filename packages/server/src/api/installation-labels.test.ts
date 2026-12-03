@@ -284,6 +284,22 @@ describe('a label as a PDF', () => {
     expect(job?.html).toContain(printedLabelCode(label.code))
   })
 
+  // The site only for whoever may see sites (GHSA-3j7w-89qg-mfxh): a role of
+  // its own may see installations alone.
+  it('names the site only for an access that may see sites', async () => {
+    const installation = await installationOf(north.id, 'Zählerschrank, Keller')
+    const label = await makeLabel(installation)
+    const reader = (...rights: string[]) =>
+      JSON.stringify({ userId: 'test', tenantId: north.id, roles: ['office'], rights })
+
+    await pdf(installation, label.id, '', reader('installation.read')).expect(200)
+    expect(jobs.at(-1)?.html).toContain('Zählerschrank, Keller')
+    expect(jobs.at(-1)?.html).not.toContain('Rheinstraße 12')
+
+    await pdf(installation, label.id, '', reader('installation.read', 'site.read')).expect(200)
+    expect(jobs.at(-1)?.html).toContain('Rheinstraße 12')
+  })
+
   it('puts the address of the instance with the code of the label into the QR, and nothing else', async () => {
     const installation = await installationOf(north.id, 'Wechselrichter, Dach')
     const label = await makeLabel(installation)
