@@ -1,6 +1,7 @@
 import {
   BadGatewayException,
   Controller,
+  ForbiddenException,
   Get,
   Inject,
   NotFoundException,
@@ -9,6 +10,7 @@ import {
   ServiceUnavailableException,
   StreamableFile,
 } from '@nestjs/common'
+import { isAllowed, missingPermission } from '@opengewerk/domain'
 import {
   Database,
   isUuid,
@@ -21,7 +23,7 @@ import type { Response } from 'express'
 import { type ApplianceReport, applianceReportJob } from '../forms/appliance-report.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
-import { reportedAppliances, siteHead } from './site-reports.js'
+import { readableHead, reportedAppliances, siteHead } from './site-reports.js'
 
 /**
  * The report of a site after DGUV Vorschrift 3 (#303), as a PDF: every
@@ -46,6 +48,13 @@ export class ApplianceReportController {
       throw new NotFoundException()
     }
 
+    // A report of the site, headed by it: not printed without the right to
+    // see sites, and its customer only with the right to see customers
+    // (GHSA-3j7w-89qg-mfxh).
+    if (!isAllowed(identity, 'site.read')) {
+      throw new ForbiddenException(missingPermission('site.read'))
+    }
+
     const report = await this.database.forTenant(identity, async (tx): Promise<ApplianceReport> => {
       const head = await siteHead(tx, identity.tenantId, siteId)
 
@@ -53,7 +62,7 @@ export class ApplianceReportController {
         throw new NotFoundException()
       }
 
-      return { ...head, appliances: await reportedAppliances(tx, siteId) }
+      return { ...readableHead(head, identity), appliances: await reportedAppliances(tx, siteId) }
     })
 
     let bytes: Uint8Array

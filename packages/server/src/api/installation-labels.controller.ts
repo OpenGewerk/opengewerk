@@ -17,6 +17,7 @@ import {
 import {
   type InstallationId,
   type InstallationLabelId,
+  isAllowed,
   type LabelFormat,
   labelPrintProblem,
   type TenantId,
@@ -263,7 +264,7 @@ export class InstallationLabelsController {
     }
 
     const facts = await this.database.forTenant(identity, (tx) =>
-      labelFacts(tx, identity.tenantId, installationId, id),
+      labelFacts(tx, identity.tenantId, installationId, id, isAllowed(identity, 'site.read')),
     )
 
     if (facts.blocked) {
@@ -304,6 +305,7 @@ async function labelFacts(
   tenantId: TenantId,
   installationId: string,
   id: string,
+  seesSite: boolean,
 ) {
   const installation = await openInstallation(tx, installationId, false)
   const label = installation ? await labelOf(tx, installation.id, id, false) : undefined
@@ -312,10 +314,13 @@ async function labelFacts(
     throw new NotFoundException()
   }
 
-  const [site] = await tx
-    .select({ designation: sites.designation })
-    .from(sites)
-    .where(eq(sites.id, installation.siteId))
+  // The site only for whoever may see sites (GHSA-3j7w-89qg-mfxh).
+  const [site] = seesSite
+    ? await tx
+        .select({ designation: sites.designation })
+        .from(sites)
+        .where(eq(sites.id, installation.siteId))
+    : []
   const [letterhead] = await tx
     .select({ companyName: letterheads.companyName })
     .from(letterheads)

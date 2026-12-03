@@ -1,5 +1,6 @@
 import {
   Controller,
+  ForbiddenException,
   Get,
   Inject,
   NotFoundException,
@@ -7,6 +8,7 @@ import {
   Res,
   StreamableFile,
 } from '@nestjs/common'
+import { isAllowed, missingPermission } from '@opengewerk/domain'
 import { Database, isUuid, RENDERER, type Renderer } from '@opengewerk/platform-server'
 import type { Response } from 'express'
 
@@ -24,7 +26,12 @@ import {
   rendererFault,
   withPhotosOf,
 } from './protocol-photos.js'
-import { reportedAppliances, reportedInstallations, siteHead } from './site-reports.js'
+import {
+  readableHead,
+  reportedAppliances,
+  reportedInstallations,
+  siteHead,
+} from './site-reports.js'
 
 /**
  * The test of the electrical installation of a site (#302), as one PDF: the
@@ -52,6 +59,12 @@ export class InspectionReportController {
       throw new NotFoundException()
     }
 
+    // A report of the site, headed by it, as the one of the appliances
+    // (GHSA-3j7w-89qg-mfxh).
+    if (!isAllowed(identity, 'site.read')) {
+      throw new ForbiddenException(missingPermission('site.read'))
+    }
+
     const report = await this.database.forTenant(
       identity,
       async (tx): Promise<InspectionReport> => {
@@ -62,7 +75,7 @@ export class InspectionReportController {
         }
 
         return {
-          ...head,
+          ...readableHead(head, identity),
           installations: await reportedInstallations(tx, siteId),
           appliances: await reportedAppliances(tx, siteId),
         }
