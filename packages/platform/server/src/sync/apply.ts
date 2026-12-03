@@ -855,7 +855,16 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       }
 
       // What the person may see, asked now that the transmission holds its
-      // lock: an assignment taken away while it waited holds already.
+      // lock, and under the counter and the chain of the tenant, which every
+      // logged change takes before it commits: an assignment taken away while
+      // it waited holds already, and none is taken away before the
+      // transmission ends. `file_naming_lock` takes the two in the order every
+      // logged change does, and the first write of the transmission would take
+      // them anyway.
+      if (narrowing) {
+        await tx.execute(sql`select public.file_naming_lock(${tenantId}::uuid)`)
+      }
+
       const narrow = narrowing ? await narrowing() : undefined
       // What this transmission made itself is in sight within it, for a change
       // or a line that follows in the same queue: the narrowing was worked out
