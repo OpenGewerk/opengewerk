@@ -9,6 +9,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { untilWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { ApiModule } from './api.module.js'
 import { testIdentities as identities } from './test-identity.js'
@@ -379,7 +380,7 @@ beforeEach(async () => {
   // operation: without the redactions of an earlier test its chain breaks.
   await admin.query(
     `begin; set local session_replication_role = replica;
-     delete from erasures; delete from erasure_requests;
+     delete from erasures; delete from erasure_requests; delete from sync_conflicts;
      delete from erasure_automations; delete from deadlines; delete from tasks; delete from maintenance_contracts;
      delete from site_access_reveals; delete from site_access_deliveries; delete from secrets;
      delete from site_accesses; delete from site_tags; delete from tags; delete from pv_handovers;
@@ -911,6 +912,127 @@ describe('deleting a site (#848)', () => {
 
     expect(rows).toEqual([{ automatic: true, created_by: 'lena' }])
     expect(await tracesOf(family)).toEqual([])
+  })
+
+  // A conflict of the sync keeps values of its record, the operator of a
+  // protocol among them (GHSA-6c73-4mm5-wv3m): the deletion empties those
+  // about what it empties, and leaves those of another site.
+  it('empties the conflicts of the sync about what it empties, and leaves those of another site', async () => {
+    const { family, customer, site, cabinet, acceptance } = await hollberg()
+    // Its customer stays, and so its site does with every value.
+    const { family: neighbourFamily, site: neighbourSite } = await hollberg()
+
+    await deleteCustomer(customer)
+    await pass()
+
+    const conflict = async (entity: string, recordId: string, named: string) => {
+      const id = newId()
+
+      await admin.query(
+        `insert into sync_conflicts (id, tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at)
+           values ($1, $2, uuidv7(), $3, $4, 'changed_elsewhere', '{values}', $5, $6, $7,
+                   'telefon-tom', 'tom', now())`,
+        [
+          id,
+          north,
+          entity,
+          recordId,
+          JSON.stringify({ values: JSON.stringify({ operator: `Erika ${named} neu` }) }),
+          JSON.stringify({ values: JSON.stringify({ operator: `Erika ${named}` }) }),
+          JSON.stringify({ values: JSON.stringify({ operator: `Erika ${named}, Hollweg 7` }) }),
+        ],
+      )
+
+      return id
+    }
+    const emptied = [
+      await conflict('form_records', acceptance, family),
+      await conflict('installations', cabinet, family),
+      await conflict('sites', site, family),
+    ]
+    const other = await conflict('sites', neighbourSite, neighbourFamily)
+    const before = await admin.query(
+      'select fields, wanted, seen, found from sync_conflicts where id = $1',
+      [other],
+    )
+
+    await eraseSites([site]).expect(201)
+
+    const { rows } = await admin.query<{ id: string }>(
+      'select id, fields, wanted, seen, found from sync_conflicts where id = any($1) order by id',
+      [emptied],
+    )
+
+    expect(rows).toEqual(
+      [...emptied].sort().map((id) => ({ id, fields: [], wanted: {}, seen: {}, found: {} })),
+    )
+    expect(
+      (
+        await admin.query('select fields, wanted, seen, found from sync_conflicts where id = $1', [
+          other,
+        ])
+      ).rows,
+    ).toEqual(before.rows)
+    expect(JSON.stringify(before.rows)).toContain(neighbourFamily)
+  })
+
+  // A transmission that holds an installation of the site and then writes a
+  // conflict waits for the counter the deletion holds, while the deletion
+  // waits for the installation. PostgreSQL breaks the deletion off, which says
+  // so in a sentence, and the transmission goes through (GHSA-6c73-4mm5-wv3m).
+  it('answers a deletion that meets a transmission with a conflict in a deadlock as busy, and the transmission goes through', async () => {
+    const { customer, site, cabinet } = await hollberg()
+
+    await deleteCustomer(customer)
+    await pass()
+
+    const client = await admin.connect()
+    let broken = false
+
+    try {
+      await client.query('begin')
+      // PostgreSQL breaks off the session that looks for the deadlock first,
+      // and each looks after its own deadlock_timeout. This one looks last, so
+      // that it is the deletion, as the test means.
+      await client.query("set local deadlock_timeout = '10s'")
+      await client.query('select id from installations where id = $1 for no key update', [cabinet])
+
+      const asked = eraseSites([site]).then((answer) => answer)
+
+      await untilWaiting(admin, asked)
+      await client.query(
+        `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at)
+           values ($1, uuidv7(), 'installations', $2, 'changed_elsewhere', '{designation}',
+                   '{}', '{}', '{}', 'telefon-tom', 'tom', now())`,
+        [north, cabinet],
+      )
+      await client.query('commit')
+
+      const answer = await asked
+
+      expect(answer.status).toBe(409)
+      expect(refusal(answer)).toContain('gleichzeitig wurde ein Eintrag dafür geschrieben')
+      expect(
+        (await admin.query("select count(*)::int as n from erasures where kind = 'site'")).rows,
+      ).toEqual([{ n: 0 }])
+      expect(
+        (
+          await admin.query('select count(*)::int as n from sync_conflicts where record_id = $1', [
+            cabinet,
+          ])
+        ).rows,
+      ).toEqual([{ n: 1 }])
+    } catch (error) {
+      await client.query('rollback').catch(() => {
+        broken = true
+      })
+
+      throw error
+    } finally {
+      client.release(broken)
+    }
   })
 
   it('reaches every device as an empty row marked as deleted', async () => {

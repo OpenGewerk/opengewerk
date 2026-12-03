@@ -750,33 +750,37 @@ export function eraseRecords(
     readonly today: IsoDate
   },
 ): Promise<Erasure[]> {
+  // A write that met the deletion in a deadlock, and PostgreSQL broke the
+  // deletion off, so that nothing went: a transmission that holds the counter
+  // of the business and then waits for the lock of a year (0161,
+  // opengewerk#1043), or one that holds a row the deletion empties, a letter
+  // it writes to, and then writes a conflict, which waits for the counter the
+  // deletion holds (0173, GHSA-6c73-4mm5-wv3m).
+  const busy = (error: unknown): never => {
+    if (databaseCode(error) !== '40P01') {
+      throw error
+    }
+
+    throw new ErasureBusy(
+      input.automatic
+        ? `${erasureKindWords[input.kind].one}: gleichzeitig wurde ein Eintrag dafür geschrieben. ` +
+            'Gelöscht ist nichts; der nächste Lauf versucht es wieder.'
+        : `${erasureKindWords[input.kind].one}: gleichzeitig wurde ein Eintrag dafür geschrieben. ` +
+            'Gelöscht ist nichts; bitte noch einmal löschen.',
+    )
+  }
+
   switch (input.kind) {
     case 'prospect':
       return eraseProspects(tx, input)
     case 'customer':
-      return eraseCustomers(tx, input)
+      return eraseCustomers(tx, input).catch(busy)
     case 'sickness':
     case 'staff_year':
     case 'person':
-      // A write of a record of the year that met the deletion in a deadlock
-      // (0161, opengewerk#1043): a transmission that holds the counter of the
-      // business and then waits for the lock of the year. PostgreSQL broke the
-      // deletion off, and nothing went.
-      return eraseStaff(tx, input.kind, input).catch((error: unknown) => {
-        if (databaseCode(error) !== '40P01') {
-          throw error
-        }
-
-        throw new ErasureBusy(
-          input.automatic
-            ? `${erasureKindWords[input.kind].one}: gleichzeitig wurde ein Eintrag dafür geschrieben. ` +
-                'Gelöscht ist nichts; der nächste Lauf versucht es wieder.'
-            : `${erasureKindWords[input.kind].one}: gleichzeitig wurde ein Eintrag dafür geschrieben. ` +
-                'Gelöscht ist nichts; bitte noch einmal löschen.',
-        )
-      })
+      return eraseStaff(tx, input.kind, input).catch(busy)
     case 'site':
-      return eraseSites(tx, input)
+      return eraseSites(tx, input).catch(busy)
   }
 }
 

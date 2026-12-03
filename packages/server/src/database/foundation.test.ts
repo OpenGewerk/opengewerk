@@ -126,6 +126,9 @@ describe('the foundation in this database', () => {
         'deadlines.mail_asked_again',
         'deadlines.mail_asked_again_on_delete',
         'tenant_parameters.mail_asked_again',
+        // A conflict about a record a deletion emptied keeps none of its
+        // values (GHSA-6c73-4mm5-wv3m).
+        'sync_conflicts.conflicts_of_erased_records_kept_empty',
       ],
     })
 
