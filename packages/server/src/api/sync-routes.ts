@@ -536,7 +536,8 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
         // appliance: an acceptance hangs on a job, whatever its values say.
         // Measured as the conflict was written (`formRecordConflictMarks`),
         // so that the list reads no value; one from before the marks counts
-        // as naming both.
+        // as naming both. Nothing at all where the person may not read
+        // protocols (`readRights`), as a pull hands them none.
         conflictShown(entity, kept, inSight) {
           const values = [kept.wanted, kept.seen]
           const atAnInstallation = values.some(
@@ -548,7 +549,8 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
 
           return (
             entity !== 'form_records' ||
-            ((isAllowed(identity, 'customer.read') || !names('customer')) &&
+            (!unreadable.includes('form_records') &&
+              (isAllowed(identity, 'customer.read') || !names('customer')) &&
               (isAllowed(identity, 'job.read') || ((inSight || atAnInstallation) && !names('job'))))
           )
         },

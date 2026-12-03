@@ -2181,6 +2181,45 @@ describe('what a device gets back', () => {
     expect(shownOf((await listed())[0])).toEqual(nothingShown)
   })
 
+  // Whoever may not read protocols at all gets none by a pull, and their
+  // conflict about one shows nothing of what the device sent either, though
+  // it names nobody.
+  it('lists a conflict about a protocol without what the device sent, for whoever may not read protocols', async () => {
+    const id: string = newId()
+    const noInstallations = onDevice(
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: [...permissionsOfRoles(['office'])].filter(
+          (right) => right !== 'installation.read',
+        ),
+      }),
+      'telefon-ohne-anlagen',
+    )
+
+    const answer = await push(noInstallations, 'telefon-ohne-anlagen', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 1,
+        patches: [{ field: 'performedOn', from: null, to: '2026-11-03' }],
+      }),
+    ])
+
+    expect(answer.receipts.map((receipt) => [receipt.outcome, receipt.reason])).toEqual([
+      ['conflict', 'record_missing'],
+    ])
+
+    const listed = (
+      (await http().get('/sync/conflicts').set('x-test-identity', noInstallations).expect(200))
+        .body as Record<string, unknown>[]
+    ).filter((entry) => entry['recordId'] === id)
+
+    expect(listed).toHaveLength(1)
+    expect(shownOf(listed[0])).toEqual(nothingShown)
+  })
+
   // A device without the right to see customers that sends a change to a
   // protocol naming the operator gets the answer it would get for a protocol
   // that is not there, whether or not it guessed the operator, and changes
