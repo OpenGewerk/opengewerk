@@ -110,6 +110,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Wird ein Kunde auf einen Antrag auf Löschung eingeschränkt oder gelöscht, gibt die Datenbank die Mails auf, die noch
+  für ihn warten (GHSA-f2jx-4jhv-f898). Eine, die in diesem Moment hinausgeht, hält ihre Zeile, die Änderung wartet, bis
+  sie hinaus ist, und danach steht sie als versendet da. Mails an Mitarbeiter, etwa zu einer fälligen Aufgabe, bleiben.
+  Eine Mail, die noch aus einer älteren Fassung wartet und deshalb keinen Kunden nennt, bekommt beim Update den Kunden,
+  um den es in ihr geht (über Dokument, Auftrag, Termin oder den Anlass einer Erinnerung).
+  Warum: Der Mail-Lauf prüfte Einschränkung und Löschen, bevor er die Dateien einer Mail machte. Kam eines davon
+  zwischen dieser Prüfung und dem Versand, ging die Mail trotzdem an den Kunden.
 - Förderunterlagen, Unterlagen für den Netzbetreiber, Aufforderung zur Abnahme und Mängelbericht drucken nur noch, was
   der Zugang selbst lesen darf (GHSA-xcrg-3hmf-jfwm). Die Förderunterlagen verlangen neben „Förderprogramme ansehen“
   jetzt „Anlagen ansehen“, „Kunden ansehen“ und „Objekte ansehen“, weil sie Anlage, Protokolle, Betreiber und Objekt
