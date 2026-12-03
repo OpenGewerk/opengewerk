@@ -325,6 +325,33 @@ export function keptNamesTheJob(kept: Readonly<Record<string, unknown>>): boolea
 }
 
 /**
+ * What a conflict about a protocol keeps of the device, measured once as it
+ * is written (`conflictMarks` of the sync): `customer` where what the device
+ * wanted to write or had seen names the customer, `job` where it holds the
+ * work of a job. Against both, since the device may have sent it while the
+ * person still had the rights. The list of the conflicts goes by these marks
+ * alone and reads no value again.
+ */
+export function formRecordConflictMarks(
+  entity: string,
+  kept: {
+    readonly wanted: Readonly<Record<string, unknown>>
+    readonly seen: Readonly<Record<string, unknown>>
+  },
+): readonly string[] {
+  if (entity !== 'form_records') {
+    return []
+  }
+
+  const values = [kept.wanted, kept.seen]
+
+  return [
+    ...(values.some((one) => keptNamesTheCustomer(one['values'])) ? ['customer'] : []),
+    ...(values.some((one) => keptNamesTheJob(one)) ? ['job'] : []),
+  ]
+}
+
+/**
  * The protocols a person reads with the right to see installations alone
  * (GHSA-cf5m-c47g-5jrv), as the prints show them (GHSA-3j7w-89qg-mfxh): an
  * acceptance of a job without an installation only with the right to see

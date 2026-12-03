@@ -156,6 +156,16 @@ export interface SyncApplication<Sender> {
    * like any other error.
    */
   readonly afterOperations?: (context: SyncTransmissionContext<Sender>) => Promise<void> | void
+  /**
+   * What the application notes about what a conflict keeps of the device,
+   * measured once as the conflict is written and kept with it (`keptMarks`),
+   * for whatever its narrowing later asks of those values
+   * (`ConflictNarrowing.shown`). The list of the conflicts then reads no value
+   * again: a device may keep a megabyte in a conflict, and asking up to 200
+   * of them anew at every call held the process for seconds. The work falls
+   * to the transmission that sent the values, under its limits.
+   */
+  readonly conflictMarks?: (entity: string, kept: KeptOfTheDevice) => readonly string[]
 }
 
 /** A transmission as a whole, before its first operation or after its last. */
@@ -569,7 +579,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     const table = tableFor(sent.entity)
 
     if (!table) {
-      return await record(tx, tenantId, sent, {
+      return await record(application.conflictMarks, tx, tenantId, sent, {
         outcome: 'conflict',
         reason: 'unknown_entity',
         fields: [],
@@ -666,7 +676,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       const decision = rules.decideMerge(operation, current, parentRecord)
 
       if (decision.outcome === 'skip') {
-        return await record(tx, tenantId, operation, {
+        return await record(application.conflictMarks, tx, tenantId, operation, {
           outcome: 'skipped',
           reason: decision.reason,
           fields: [],
@@ -674,7 +684,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       }
 
       if (decision.outcome === 'conflict') {
-        return await record(tx, tenantId, operation, {
+        return await record(application.conflictMarks, tx, tenantId, operation, {
           outcome: 'conflict',
           reason: decision.reason,
           fields: decision.fields,
@@ -800,7 +810,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       }
 
       if (tried.kind === 'refused') {
-        return await record(tx, tenantId, operation, {
+        return await record(application.conflictMarks, tx, tenantId, operation, {
           outcome: 'conflict',
           reason: tried.reason,
           fields: tried.fields,
@@ -812,7 +822,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         await application.afterWrite({ ...tried.context, tx, values: tried.complete })
       }
 
-      return await record(tx, tenantId, operation, {
+      return await record(application.conflictMarks, tx, tenantId, operation, {
         outcome: 'applied',
         reason: null,
         fields: [],
@@ -977,6 +987,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
  * needs to decide it.
  */
 async function record(
+  marksOf: ((entity: string, kept: KeptOfTheDevice) => readonly string[]) | undefined,
   tx: TenantTransaction,
   tenantId: TenantId,
   operation: Operation,
@@ -992,6 +1003,8 @@ async function record(
   if (result.outcome === 'conflict') {
     const interesting =
       result.fields.length > 0 ? result.fields : operation.patches.map((p) => p.field)
+    const wanted = Object.fromEntries(operation.patches.map((patch) => [patch.field, patch.to]))
+    const seen = Object.fromEntries(operation.patches.map((patch) => [patch.field, patch.from]))
 
     await tx.insert(syncConflicts).values({
       tenantId,
@@ -1000,8 +1013,9 @@ async function record(
       recordId: operation.recordId,
       reason: result.reason as never,
       fields: result.fields,
-      wanted: Object.fromEntries(operation.patches.map((patch) => [patch.field, patch.to])),
-      seen: Object.fromEntries(operation.patches.map((patch) => [patch.field, patch.from])),
+      wanted,
+      seen,
+      keptMarks: marksOf ? marksOf(operation.entity, { wanted, seen }) : null,
       // Only the fields in question. The rest of the record is on the device
       // already, and a conflict list that repeats it buries the three values
       // somebody actually has to look at. Never the stamp, which no answer
@@ -1133,6 +1147,15 @@ export interface KeptOfTheDevice {
 }
 
 /**
+ * What a conflict keeps of the device, with what the application noted about
+ * it as it was written (`conflictMarks`): null where it noted nothing, for a
+ * conflict from before the marks as well.
+ */
+export interface KeptAndMarked extends KeptOfTheDevice {
+  readonly marks: readonly string[] | null
+}
+
+/**
  * How the conflicts are narrowed for the person: as a pull would narrow the
  * records (`PullScope.narrow`), and, where whether the person sees a record
  * depends on what it holds, whether what a conflict keeps of the device may
@@ -1140,7 +1163,7 @@ export interface KeptOfTheDevice {
  * more than now, such as a value they had the right to see then.
  */
 export type ConflictNarrowing = ((entity: string) => SQL | undefined) & {
-  readonly shown?: (entity: string, kept: KeptOfTheDevice, inSight: boolean) => boolean
+  readonly shown?: (entity: string, kept: KeptAndMarked, inSight: boolean) => boolean
 }
 
 /**
@@ -1203,7 +1226,7 @@ export async function openConflicts(
       narrowed?.shown === undefined ||
       narrowed.shown(
         conflict.entity,
-        { wanted: conflict.wanted, seen: conflict.seen },
+        { wanted: conflict.wanted, seen: conflict.seen, marks: conflict.keptMarks ?? null },
         current !== undefined,
       )
 

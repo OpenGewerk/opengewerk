@@ -126,8 +126,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   wird, wirft die Protokolle weg und holt sie neu, ebenso, wenn ein Protokoll in seinem Bereich erst später den Kunden
   nennt oder ihn nicht mehr nennt. Wer den Betreiber ohne „Kunden ansehen“ selbst einträgt, behält das Protokoll, bis
   jemand anders es ändert oder er selbst mit dem Recht.
-  Was ein Konflikt über ein Protokoll vom Gerät hält, misst die Liste der Konflikte an
-  derselben Regel. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich verlangte nur „Anlagen ansehen“, und
+  Was ein Konflikt über ein Protokoll vom Gerät hält, misst der Server beim Ablegen des Konflikts an
+  derselben Regel, und die Liste der Konflikte geht nach dieser Messung; ein Konflikt von vorher gilt als einer, der den
+  Kunden und einen Auftrag nennt. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich verlangte nur „Anlagen ansehen“, und
   eine eigene Rolle bekam so Namen, Anschriften und Aufträge auf ihr Gerät, die er ihr sonst nicht gab.
 - Eine Änderung oder Löschung, die ein Gerät an einen Datensatz schickt, den der Abgleich der Person vorenthält,
   beantwortet der Server jetzt wie eine an einen Datensatz, den es nicht gibt (GHSA-qg23-8ww6-j93h): Sie wird nicht

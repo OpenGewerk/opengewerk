@@ -100,6 +100,13 @@ export const syncConflicts = pgTable(
     fields: text('fields').array().notNull().$type<readonly string[]>(),
     wanted: jsonb('wanted').notNull().$type<Readonly<Record<string, SyncValue>>>(),
     seen: jsonb('seen').notNull().$type<Readonly<Record<string, SyncValue>>>(),
+    /**
+     * What the application noted about what the conflict keeps of the device
+     * (`SyncApplication.conflictMarks`), measured once as it was written, so
+     * that the list reads no value of it again. Null for a conflict from
+     * before the column, and where the application notes nothing.
+     */
+    keptMarks: text('kept_marks').array().$type<readonly string[]>(),
     found: jsonb('found').notNull().$type<Readonly<Record<string, SyncValue>>>(),
     deviceId: text('device_id').notNull().$type<DeviceId>(),
     /**

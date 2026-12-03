@@ -33,12 +33,7 @@ import {
   scopedEntities,
   sitesWithOpenJobs,
 } from '../database/device-scope.js'
-import {
-  formRecordsNarrowedBy,
-  keptNamesTheCustomer,
-  keptNamesTheJob,
-  readableFormRecords,
-} from '../database/form-record-rights.js'
+import { formRecordsNarrowedBy, readableFormRecords } from '../database/form-record-rights.js'
 import {
   siteAccessDeliveries,
   contacts,
@@ -539,6 +534,9 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
         // since. Without the right to see jobs, nothing of a protocol out of
         // sight that the device did not put at an installation or an
         // appliance: an acceptance hangs on a job, whatever its values say.
+        // Measured as the conflict was written (`formRecordConflictMarks`),
+        // so that the list reads no value; one from before the marks counts
+        // as naming both.
         conflictShown(entity, kept, inSight) {
           const values = [kept.wanted, kept.seen]
           const atAnInstallation = values.some(
@@ -546,13 +544,12 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
               (one['installationId'] !== undefined && one['installationId'] !== null) ||
               (one['applianceId'] !== undefined && one['applianceId'] !== null),
           )
+          const names = (mark: string) => kept.marks === null || kept.marks.includes(mark)
 
           return (
             entity !== 'form_records' ||
-            ((isAllowed(identity, 'customer.read') ||
-              !values.some((one) => keptNamesTheCustomer(one['values']))) &&
-              (isAllowed(identity, 'job.read') ||
-                ((inSight || atAnInstallation) && !values.some((one) => keptNamesTheJob(one)))))
+            ((isAllowed(identity, 'customer.read') || !names('customer')) &&
+              (isAllowed(identity, 'job.read') || ((inSight || atAnInstallation) && !names('job'))))
           )
         },
         // What the answer was narrowed to, per entity whose rows depend on who

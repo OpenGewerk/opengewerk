@@ -1,0 +1,12 @@
+-- What the application noted about what a conflict of the sync keeps of the
+-- device, measured once as the conflict is written (`conflictMarks`): here,
+-- whether a conflict about a protocol keeps values that name the customer or
+-- the work of a job. The list of the conflicts asked every value anew at
+-- every call, up to 200 conflicts of up to a megabyte each, and held the
+-- process for seconds; it now reads these marks alone.
+--
+-- **Fits the version before it**: the column takes null, and the older
+-- version writes and asks no marks. This version counts a conflict without
+-- them as one whose values name both, so that what a device kept goes out
+-- only to whoever holds both rights; so do the conflicts written before.
+ALTER TABLE "sync_conflicts" ADD COLUMN "kept_marks" text[];

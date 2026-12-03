@@ -37,7 +37,7 @@ import {
   type ChangedRows,
   type Changes,
   closeConflict,
-  type KeptOfTheDevice,
+  type KeptAndMarked,
   OperationRefused,
   openConflicts,
   type ServerSync,
@@ -91,9 +91,11 @@ export interface PullScope {
    * Whether a conflict may show what it keeps of the device, for an entity
    * whose records the person sees by what they hold (`ConflictNarrowing`),
    * told whether the person sees the record (`inSight`), and asked also where
-   * they do not. Shown where the application does not say.
+   * they do not. Shown where the application does not say. Asked with what
+   * the application noted as the conflict was written (`conflictMarks`),
+   * which is what it should go by: the values a device keeps may be large.
    */
-  conflictShown?(entity: string, kept: KeptOfTheDevice, inSight: boolean): boolean
+  conflictShown?(entity: string, kept: KeptAndMarked, inSight: boolean): boolean
 }
 
 /** What the scope of a pull is worked out from. */
@@ -601,7 +603,7 @@ export class SyncController {
           return scope.conflictShown === undefined
             ? narrow
             : Object.assign(narrow, {
-                shown: (entity: string, kept: KeptOfTheDevice, inSight: boolean) =>
+                shown: (entity: string, kept: KeptAndMarked, inSight: boolean) =>
                   scope.conflictShown?.(entity, kept, inSight) ?? true,
               })
         },
