@@ -110,6 +110,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Der Abgleich gibt ein Protokoll so heraus, wie die Drucke es zeigen (GHSA-cf5m-c47g-5jrv): eine Abnahme ohne Anlage nur
+  an einen Zugang mit „Aufträge ansehen“, ein Protokoll, das den Kunden als Betreiber oder Auftraggeber nennt oder von
+  dieser Seite unterschrieben ist, nur an einen mit „Kunden ansehen“. Ein Gerät, dem eines der beiden Rechte genommen
+  wird, wirft die Protokolle weg und holt sie neu. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich
+  verlangte nur „Anlagen ansehen“, und eine eigene Rolle bekam so Namen, Anschriften und Aufträge auf ihr Gerät, die er
+  ihr sonst nicht gab.
 - Ändert sich etwas, worauf der Mail-Lauf die Prüfung einer wartenden Mail stützt, fragt er vor dem Versand neu
   (GHSA-p46h-gvvf-m75x). Bei einer Erinnerung sind das Widerspruch, Bestätigung des Hinweises, Adresse, Vertrag und
   Frist, bei jeder Mail der Kunde von Auftrag, Dokument oder Termin, bei einer Rechnung als PDF die Übergangsregel für

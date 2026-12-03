@@ -1557,6 +1557,128 @@ describe('what a device gets back', () => {
     expect(allowed.narrowed['installations']).not.toBe('none')
   })
 
+  // A protocol goes as the prints show it (GHSA-cf5m-c47g-5jrv): one that
+  // names the customer, by a value or by the signature of that side, only
+  // with the right to see customers, an acceptance of a job alone only with
+  // the right to see jobs. A role of its own may see installations alone.
+  it('holds a protocol that names the customer only with the right to see customers, and an acceptance of a job only with the right to see jobs', async () => {
+    const wallbox = await installation('Wallbox der Protokolle')
+    const job = (
+      await http()
+        .post('/jobs')
+        .set('x-test-identity', office())
+        .send({ customerId, kind: 'service', designation: 'Abnahme der Protokolle' })
+        .expect(201)
+    ).body as { id: string }
+    const signature = {
+      name: 'Familie Berg',
+      path: 'M10,10L200,120',
+      signedAt: '2026-11-02T10:00:00.000Z',
+    }
+    const [named, signedOnly, bare, plain, acceptance, ofTheClient, broken, brokenPlain] = [
+      newId(),
+      newId(),
+      newId(),
+      newId(),
+      newId(),
+      newId(),
+      newId(),
+      newId(),
+    ]
+    const protocol = (
+      id: string,
+      key: string,
+      on: { installation?: string; job?: string },
+      values: Record<string, unknown> | string,
+    ) =>
+      admin.query(
+        `insert into form_records
+           (id, tenant_id, definition_key, definition_version, installation_id, job_id, performed_on, status, values)
+         values ($1, $2, $3, 1, $4, $5, '2026-11-02', 'draft', $6)`,
+        [
+          id,
+          north.id,
+          key,
+          on.installation ?? null,
+          on.job ?? null,
+          typeof values === 'string' ? values : JSON.stringify(values),
+        ],
+      )
+
+    await protocol(
+      named,
+      'vde-0100-722',
+      { installation: wallbox.id },
+      {
+        operator: 'Familie Berg\nBirkenweg 7, 69214 Eppelheim',
+      },
+    )
+    await protocol(
+      signedOnly,
+      'vde-0100-722',
+      { installation: wallbox.id },
+      {
+        operator_signature: signature,
+      },
+    )
+    await protocol(bare, 'vde-0100-722', { installation: wallbox.id }, { operator: '' })
+    await protocol(plain, 'vde-0100-600', { installation: wallbox.id }, { tester: 'Paul Prüfer' })
+    await protocol(acceptance, 'acceptance', { job: job.id }, { result: 'accepted' })
+    await protocol(
+      ofTheClient,
+      'acceptance',
+      { job: job.id },
+      {
+        result: 'accepted',
+        client: 'Familie Berg\nBirkenweg 7, 69214 Eppelheim',
+      },
+    )
+
+    // Values that are no JSON: of a form that takes the customer, taken to
+    // name them; of any other form, as they are.
+    await protocol(broken, 'vde-0100-722', { installation: wallbox.id }, 'kein JSON')
+    await protocol(brokenPlain, 'vde-0100-600', { installation: wallbox.id }, 'kein JSON')
+
+    const officeRights = [...permissionsOfRoles(['office'])]
+    const without = (right: string) =>
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['office'],
+        rights: officeRights.filter((each) => each !== right),
+      })
+    type Pulled = {
+      changes: { entity: string; rows: Record<string, unknown>[] }[]
+      narrowed: Record<string, string>
+    }
+    const pulled = async (who: string) =>
+      (await http().get('/sync?since=0').set('x-test-identity', who).expect(200)).body as Pulled
+    const ids = (body: Pulled) =>
+      (body.changes.find((change) => change.entity === 'form_records')?.rows ?? []).map(
+        (row) => row['id'],
+      )
+
+    const all = await pulled(office())
+    const noCustomers = await pulled(without('customer.read'))
+    const noJobs = await pulled(without('job.read'))
+
+    expect(ids(all)).toEqual(
+      expect.arrayContaining([named, signedOnly, bare, plain, acceptance, ofTheClient]),
+    )
+    expect(ids(noCustomers)).toEqual(expect.arrayContaining([bare, plain, acceptance, brokenPlain]))
+    expect(ids(noCustomers)).not.toContain(broken)
+    expect(ids(noCustomers)).not.toContain(named)
+    expect(ids(noCustomers)).not.toContain(signedOnly)
+    expect(ids(noCustomers)).not.toContain(ofTheClient)
+    expect(ids(noJobs)).toEqual(expect.arrayContaining([named, signedOnly, bare, plain]))
+    expect(ids(noJobs)).not.toContain(acceptance)
+    expect(ids(noJobs)).not.toContain(ofTheClient)
+    // A device told another value drops what it holds and asks again.
+    expect(
+      new Set([all, noCustomers, noJobs].map((body) => body.narrowed['form_records'])).size,
+    ).toBe(3)
+  })
+
   it('sees a record that was deleted, which is why it is only marked', async () => {
     const board = await installation('Wird gelöscht')
 
