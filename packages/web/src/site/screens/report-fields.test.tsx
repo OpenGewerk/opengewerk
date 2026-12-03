@@ -175,8 +175,12 @@ describe('the fields of a report on site (#78)', () => {
     await user.type(screen.getByLabelText('Anfahrt in km'), '25,5')
     expect(screen.getByText('Eine ganze Zahl, ohne Nachkommastellen.')).toBeTruthy()
     await user.tab()
-    // Not written: the draft keeps the last figure that read, 25 out of "25,".
-    expect(distance()).toBe(25_000)
+    // Not written: the draft keeps the last figure that read, 25 out of "25,",
+    // once it is written; the draft is not written in the same step
+    // (opengewerk#1184).
+    await waitFor(() => {
+      expect(distance()).toBe(25_000)
+    })
 
     await user.clear(screen.getByLabelText('Anfahrt in km'))
     await user.type(screen.getByLabelText('Anfahrt in km'), '26')
