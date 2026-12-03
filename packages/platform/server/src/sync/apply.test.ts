@@ -455,7 +455,7 @@ describe('applying what a device queued up', () => {
       entity === 'notes' ? sql`${notes.text} not like '%Schlüssel%'` : undefined
     const sendNarrowed = (operations: readonly Operation[]) =>
       inTenant(north.id, (tx) =>
-        sync.applyOperations(tx, north.id, operations, courier, keptWhileNamed),
+        sync.applyOperations(tx, north.id, operations, courier, () => keptWhileNamed),
       )
 
     await send(north.id, [
@@ -570,7 +570,9 @@ describe('applying what a device queued up', () => {
         )
       ).filter((conflict) => conflict.recordId === noteId)
 
-    expect(await listed()).toMatchObject([{ fields: [], wanted: {}, seen: {}, found: {} }])
+    expect(
+      (await listed()).map(({ fields, wanted, seen, found }) => ({ fields, wanted, seen, found })),
+    ).toEqual([{ fields: [], wanted: {}, seen: {}, found: {} }])
 
     await inTenant(north.id, (tx) =>
       tx.update(notes).set({ text: 'Zähler abgelesen' }).where(eq(notes.id, noteId)),

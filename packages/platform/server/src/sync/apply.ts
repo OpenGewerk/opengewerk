@@ -245,9 +245,12 @@ export interface ServerSync<Sender> {
      * not applied, without a value of the server in its conflict, and the
      * same whatever the device thought the record held. Otherwise a device
      * could write a record it may not read, and learn from the answer
-     * whether a value it guessed is the one there.
+     * whether a value it guessed is the one there. Asked once the
+     * transmission holds its lock, so that it says what holds when the
+     * operations are applied, not before the transmission waited.
      */
-    narrow?: (entity: string) => SQL | undefined,
+    narrow?: () =>
+      Promise<(entity: string) => SQL | undefined> | ((entity: string) => SQL | undefined),
   ): Promise<readonly OperationReceipt[]>
   /**
    * What has happened since the device last asked.
@@ -607,24 +610,19 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // the merge tell "never existed" apart from "deleted since". The merge
       // refuses the deleted row itself; leaving it out of the query would hide
       // it.
-      const found = await tx.select().from(table).where(eq(id, operation.recordId))
-      const stored = found[0] ? toRecordState(table, found[0] as Record<string, unknown>) : null
+      //
       // A record the person may not see is one that is not there for a change
-      // or a deletion (`narrow`); a create keeps finding it, which is what
-      // makes a repeated create a skip.
-      const kept = narrow?.(operation.entity)
-      const current =
-        stored !== null &&
-        operation.kind !== 'create' &&
-        kept !== undefined &&
-        (
-          await tx
-            .select({ id })
-            .from(table)
-            .where(and(eq(id, operation.recordId), kept))
-        ).length === 0
-          ? null
-          : stored
+      // or a deletion (`narrow`), read in the same statement as the record, so
+      // that what is decided on is what the person saw; a create keeps finding
+      // it, which is what makes a repeated create a skip.
+      const kept = operation.kind === 'create' ? undefined : narrow?.(operation.entity)
+      const found = await tx
+        .select()
+        .from(table)
+        .where(
+          kept === undefined ? eq(id, operation.recordId) : and(eq(id, operation.recordId), kept),
+        )
+      const current = found[0] ? toRecordState(table, found[0] as Record<string, unknown>) : null
       const parent = parentReference(operation, current)
 
       // A record that went to another parent while it was being written: the
@@ -814,7 +812,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
   return {
     tableFor,
 
-    async applyOperations(tx, tenantId, operations, sender, narrow) {
+    async applyOperations(tx, tenantId, operations, sender, narrowing) {
       const receipts: OperationReceipt[] = []
       const ordered = inOutboxOrder(operations)
 
@@ -840,6 +838,10 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       if (application.beforeOperations) {
         await application.beforeOperations({ tx, tenantId, operations: ordered, sender })
       }
+
+      // What the person may see, asked now that the transmission holds its
+      // lock: an assignment taken away while it waited holds already.
+      const narrow = narrowing ? await narrowing() : undefined
 
       for (const operation of ordered) {
         try {
