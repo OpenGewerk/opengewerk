@@ -14,7 +14,12 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import { type TenantTransaction } from '@opengewerk/platform-server'
-import { auditEntries, auditRedactions, deadlineSettings } from '@opengewerk/platform-server/schema'
+import {
+  auditEntries,
+  auditRedactions,
+  deadlineSettings,
+  syncConflicts,
+} from '@opengewerk/platform-server/schema'
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 
 import {
@@ -509,9 +514,40 @@ export async function emptyCustomer(
 const redactedAtOnce = 500
 
 /**
+ * Empties the conflicts of the sync about the rows a deletion touched
+ * (GHSA-6c73-4mm5-wv3m): a conflict keeps what a device wanted to write, what
+ * it had seen and what the server had, which are values of those rows as well.
+ * It stays, open or resolved, as a device gets one about a record it may not
+ * see: without fields and values. The entity of a conflict is the name of its
+ * table.
+ */
+async function emptyConflicts(tx: TenantTransaction, touched: readonly Touched[]): Promise<void> {
+  for (const { table, ids: recordIds } of touched) {
+    for (let start = 0; start < recordIds.length; start += redactedAtOnce) {
+      await tx
+        .update(syncConflicts)
+        .set({ fields: [], wanted: {}, seen: {}, found: {}, updatedAt: new Date() })
+        .where(
+          and(
+            eq(syncConflicts.entity, table),
+            inArray(
+              syncConflicts.recordId,
+              recordIds.slice(start, start + redactedAtOnce) as string[],
+            ),
+          ),
+        )
+    }
+  }
+}
+
+/**
  * Blacks out every value the change log holds of the rows a deletion
  * touched (ADR 0013), with the reason of its kind; `redactRecord` for many
  * records at once. Returns how many values it blacked out.
+ *
+ * The conflicts of the sync about those rows are emptied with it
+ * (`emptyConflicts`), which every deletion under the concept passes through
+ * here.
  */
 export async function redactRecords(
   tx: TenantTransaction,
@@ -523,6 +559,8 @@ export async function redactRecords(
   },
 ): Promise<number> {
   let count = 0
+
+  await emptyConflicts(tx, input.touched)
 
   for (const { table, ids: recordIds } of input.touched) {
     for (let start = 0; start < recordIds.length; start += redactedAtOnce) {

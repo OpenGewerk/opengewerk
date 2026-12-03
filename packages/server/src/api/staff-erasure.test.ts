@@ -401,7 +401,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await admin.query(
     `begin; set local session_replication_role = replica;
-     delete from audit_redactions; delete from erasures; delete from erasure_automations;
+     delete from audit_redactions; delete from erasures; delete from erasure_automations; delete from sync_conflicts;
      delete from deadlines; delete from tasks; delete from time_entries; delete from on_call_shifts;
      delete from absences; delete from leave_entitlements; delete from location_consents;
      delete from replaced_certificates; delete from qualifications; delete from working_times;
@@ -2340,6 +2340,54 @@ describe('a year of a person that is due', () => {
 
     expect(after['time_entries']).toBe('user:kurt:erased:1')
     expect(after['on_call_shifts']).not.toBe(before['on_call_shifts'])
+  })
+
+  // A conflict of the sync keeps the values of its record (GHSA-6c73-4mm5-wv3m):
+  // the deletion empties those about the records it takes, and leaves those of
+  // the year after.
+  it('empties the conflicts of the sync about the records it takes, and leaves those of the year after', async () => {
+    const dennis = await kraft()
+    const { rows: later } = await admin.query<{ id: string }>(
+      'select id from time_entries where note = $1 order by started_at desc limit 1',
+      [`Baustelle ${dennis.family}`],
+    )
+    const conflict = async (recordId: string) => {
+      const id = newId()
+
+      await admin.query(
+        `insert into sync_conflicts (id, tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at)
+           values ($1, $2, uuidv7(), 'time_entries', $3, 'changed_elsewhere', '{note}', $4, $5, $6,
+                   'telefon-kurt', 'kurt', now())`,
+        [
+          id,
+          north,
+          recordId,
+          JSON.stringify({ note: `Silvester bei ${dennis.family}, neu` }),
+          JSON.stringify({ note: `Silvester bei ${dennis.family}` }),
+          JSON.stringify({ note: `Silvester bei ${dennis.family}, berichtigt` }),
+        ],
+      )
+
+      return id
+    }
+    const emptied = [await conflict(dennis.lastEntry), await conflict(dennis.correction)]
+    const kept = await conflict(later[0]?.id ?? '')
+
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+
+    const { rows } = await admin.query<{ id: string }>(
+      'select id, fields, wanted, seen, found from sync_conflicts where id = any($1) order by id',
+      [emptied],
+    )
+
+    expect(rows).toEqual(
+      [...emptied].sort().map((id) => ({ id, fields: [], wanted: {}, seen: {}, found: {} })),
+    )
+    expect(
+      (await admin.query('select fields, found from sync_conflicts where id = $1', [kept])).rows,
+    ).toEqual([{ fields: ['note'], found: { note: `Silvester bei ${dennis.family}, berichtigt` } }])
   })
 })
 

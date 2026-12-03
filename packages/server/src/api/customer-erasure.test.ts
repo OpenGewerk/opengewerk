@@ -4,6 +4,7 @@ import {
   addDays,
   addMonths,
   berlinClock,
+  erasureKindWords,
   type IsoDate,
   syncEntities,
   type TenantId,
@@ -20,6 +21,7 @@ import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/te
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { documentToCustomer } from '../notifications/notify.js'
 import { recordPayment } from '../payments/payments.js'
+import { eraseRecords, erasureReason } from '../privacy/erasure.js'
 import { ApiModule } from './api.module.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
 import { testIdentities as identities } from './test-identity.js'
@@ -307,7 +309,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await admin.query(
     `begin; set local session_replication_role = replica;
-     delete from audit_redactions; delete from erasures; delete from erasure_requests;
+     delete from audit_redactions; delete from erasures; delete from erasure_requests; delete from sync_conflicts;
      delete from erasure_automations; delete from mail_outbox; delete from deadlines; delete from tasks;
      delete from payment_allocations; delete from payments; delete from document_files; delete from document_snapshots;
      delete from document_signatures; delete from document_lines; delete from documents;
@@ -1260,6 +1262,252 @@ describe('deleting a customer (#845)', () => {
 
     expect(rows).toEqual([{ automatic: true, created_by: 'lena' }])
     expect(await tracesOf(family)).toEqual(['sites.city', 'sites.designation', 'sites.street'])
+  })
+
+  // A conflict of the sync keeps what a device wanted to write, what it had
+  // seen and what the server had, values of its record as well
+  // (GHSA-6c73-4mm5-wv3m): the deletion empties those about what it empties,
+  // open or resolved, and leaves the others.
+  it('empties the conflicts of the sync about what it empties, and leaves the others', async () => {
+    const { family, customer, site, job, invoice } = await vossberg()
+    const neighbourFamily = `Nachbar${newId<'customer'>().slice(-6)}`
+    const neighbour = newId<'customer'>()
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name)
+         values ('${neighbour}', '${north}', 'private', 'Ingrid ${neighbourFamily}');
+       commit;`,
+    )
+    const conflict = async (entity: string, recordId: string, named: string, resolved = false) => {
+      const id = newId()
+
+      await admin.query(
+        `insert into sync_conflicts (id, tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at, resolved_at)
+           values ($1, $2, uuidv7(), $3, $4, 'changed_elsewhere', '{name}', $5, $6, $7,
+                   'telefon-tom', 'tom', now(), case when $8::boolean then now() end)`,
+        [
+          id,
+          north,
+          entity,
+          recordId,
+          JSON.stringify({ name: `Ingrid ${named} neu` }),
+          JSON.stringify({ name: `Ingrid ${named}` }),
+          JSON.stringify({ name: `Ingrid ${named}, Quitten${named} 3` }),
+          resolved,
+        ],
+      )
+
+      return id
+    }
+    const emptied = [
+      await conflict('customers', customer, family),
+      await conflict('jobs', job, family),
+      await conflict('documents', invoice, family, true),
+      await conflict('sites', site, family),
+    ]
+    const others = [
+      await conflict('customers', neighbour, neighbourFamily),
+      // The record of another table under the key of one it empties.
+      await conflict('jobs', customer, family),
+    ]
+    const before = await admin.query(
+      'select id, fields, wanted, seen, found from sync_conflicts where id = any($1)',
+      [others],
+    )
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    const { rows } = await admin.query<{
+      id: string
+      fields: string[]
+      wanted: unknown
+      seen: unknown
+      found: unknown
+    }>(
+      'select id, fields, wanted, seen, found from sync_conflicts where id = any($1) order by id',
+      [emptied],
+    )
+
+    expect(rows).toEqual(
+      [...emptied].sort().map((id) => ({ id, fields: [], wanted: {}, seen: {}, found: {} })),
+    )
+    expect(
+      (
+        await admin.query(
+          'select id, fields, wanted, seen, found from sync_conflicts where id = any($1)',
+          [others],
+        )
+      ).rows,
+    ).toEqual(before.rows)
+    expect(JSON.stringify(before.rows)).toContain(family)
+    expect(
+      JSON.stringify(
+        (
+          await admin.query('select wanted, seen, found from sync_conflicts where id = any($1)', [
+            emptied,
+          ])
+        ).rows,
+      ),
+    ).not.toContain(family)
+  })
+
+  /** A conflict of the phone of Tom about a record, written as a transmission writes it. */
+  function conflictOf(recordId: string, entity = 'customers', named = 'Ingrid Vossberg') {
+    return asApplication(
+      `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                   wanted, seen, found, device_id, user_id, recorded_at)
+         values ('${north}', uuidv7(), '${entity}', '${recordId}', 'changed_elsewhere', '{name}',
+                 '{"name":"${named} neu"}', '{"name":"${named}"}', '{"name":"${named}, Quittenweg 3"}',
+                 'telefon-tom', 'tom', now())
+       returning id`,
+      'tom',
+    )
+  }
+
+  async function keptOf(recordId: string, entity = 'customers') {
+    return (
+      await admin.query<{ fields: string[]; kept: string }>(
+        `select fields, wanted::text || seen::text || found::text as kept
+           from sync_conflicts where record_id = $1 and entity = $2`,
+        [recordId, entity],
+      )
+    ).rows
+  }
+
+  // A device that was away sends its change to the customer after the
+  // deletion: the conflict it meets keeps nothing of him (GHSA-6c73-4mm5-wv3m).
+  // One about a customer whose value somebody blacked out by hand keeps its
+  // values, as that customer does, and so does one under another table with
+  // the key of the customer, and one about a record of that key a deletion
+  // emptied in another business.
+  it('keeps a conflict that comes after it without fields and values, and leaves one about another customer', async () => {
+    const { family, customer, job } = await vossberg()
+    const other = newId<'customer'>()
+    const west = newId<'tenant'>()
+    const elsewhere = newId<'customer'>()
+    const westEntry = newId()
+
+    await admin.query(
+      `begin;
+       set local session_replication_role = replica;
+       insert into tenants (id, name) values ('${west}', 'Elektro West GmbH');
+       insert into audit_entries (id, tenant_id, change_id, table_name, record_id, operation, field,
+                                  new_value, sequence, hash, database_role)
+         values ('${westEntry}', '${west}', uuidv7(), 'customers', '${elsewhere}', 'insert', 'name',
+                 '"Ingrid Fern"', 1, 'hash', 'opengewerk_app');
+       insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
+         values ('${west}', '${westEntry}', 'new', '${erasureKindWords.customer.reason}', 'lena');
+       commit;`,
+    )
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Ingrid Nachbar');
+       commit;`,
+    )
+    await admin.query(
+      `begin;
+       set local session_replication_role = replica;
+       insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
+         select tenant_id, id, 'new', 'Auskunft der Person', 'lena' from audit_entries
+          where table_name = 'customers' and record_id = '${other}' and field = 'name';
+       commit;`,
+    )
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    await conflictOf(customer, 'customers', `Ingrid ${family}`)
+    await conflictOf(job, 'jobs', `Ingrid ${family}`)
+    await conflictOf(other, 'customers', 'Ingrid Nachbar')
+    await conflictOf(customer, 'jobs', `Ingrid ${family}`)
+    await conflictOf(elsewhere, 'customers', 'Ingrid Fern')
+
+    try {
+      expect(await keptOf(customer)).toEqual([{ fields: [], kept: '{}{}{}' }])
+      expect(await keptOf(job, 'jobs')).toEqual([{ fields: [], kept: '{}{}{}' }])
+
+      for (const [recordId, entity, named] of [
+        [other, 'customers', 'Ingrid Nachbar'],
+        [customer, 'jobs', `Ingrid ${family}`],
+        [elsewhere, 'customers', 'Ingrid Fern'],
+      ] as const) {
+        expect(await keptOf(recordId, entity)).toEqual([
+          { fields: ['name'], kept: expect.stringContaining(`${named}, Quittenweg 3`) as string },
+        ])
+      }
+    } finally {
+      await admin.query(
+        `begin;
+         set local session_replication_role = replica;
+         delete from audit_redactions where tenant_id = '${west}';
+         delete from audit_entries where tenant_id = '${west}';
+         delete from tenants where id = '${west}';
+         commit;`,
+      )
+    }
+  })
+
+  // A transmission that read the customer before the deletion reached him
+  // writes its conflict while the deletion runs, which does not see it: the
+  // conflict waits until the deletion is through and keeps nothing of him.
+  it('lets a conflict written while it runs wait, and keeps it without fields and values', async () => {
+    const { customer } = await vossberg()
+    let release = (): void => undefined
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let opened = (): void => undefined
+    const open = new Promise<void>((resolve) => {
+      opened = resolve
+    })
+
+    await record(customer).expect(201)
+
+    // The deletion, held open once it is done.
+    const erasing = database.forTenant(
+      { tenantId: north, userId: 'lena', reason: erasureReason },
+      async (tx) => {
+        await eraseRecords(tx, {
+          tenantId: north,
+          userId: 'lena',
+          kind: 'customer',
+          ids: [customer],
+          automatic: false,
+          today,
+        })
+        opened()
+        await released
+      },
+    )
+
+    try {
+      await Promise.race([open, erasing])
+
+      const writing = conflictOf(customer)
+      let finished = false
+
+      void writing.then(() => {
+        finished = true
+      })
+      await untilWaiting(admin, writing)
+
+      // Still waiting while the deletion runs.
+      expect(finished).toBe(false)
+
+      release()
+      await erasing
+      await writing
+
+      expect(await keptOf(customer)).toEqual([{ fields: [], kept: '{}{}{}' }])
+    } finally {
+      release()
+      await erasing.catch(() => undefined)
+    }
   })
 
   it('reaches every device as an empty row marked as deleted', async () => {
