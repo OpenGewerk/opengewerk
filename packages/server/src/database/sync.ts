@@ -22,6 +22,7 @@ import {
   readFormValues,
   type RecordState,
   sameApplianceFacts,
+  closedJobsStayDays,
   signaturePathIsValid,
   syncPolicies,
   type TenantId,
@@ -123,7 +124,7 @@ const signature: Check = async ({ tx, operation, values }) => {
  * report: signed under the instructions this server shows for its job, or
  * refused as a conflict.
  */
-const earlyStart: Check = async ({ tx, operation, values, sees }) => {
+const earlyStart: Check = async ({ tx, operation, values, sees, sender }) => {
   if (operation.kind !== 'create' || operation.entity !== 'early_start_requests') {
     return null
   }
@@ -131,7 +132,7 @@ const earlyStart: Check = async ({ tx, operation, values, sees }) => {
   // A job out of sight is left to the check of the references, which answers
   // it as one that is not there (GHSA-2g8f-93q4-fqj4): read here first, the
   // answer told whether it exists and whether it is a call of a consumer.
-  if (!(await jobInSight(tx, values['jobId'], sees))) {
+  if (!(await jobInSight(tx, values['jobId'], referenceSight(sees, sender.userId)))) {
     return null
   }
 
@@ -147,21 +148,50 @@ const earlyStart: Check = async ({ tx, operation, values, sees }) => {
 }
 
 /**
- * The sight of the reference check (GHSA-2g8f-93q4-fqj4) with the customer,
- * the site and the installation of every job the person sees beside it,
- * though the device does not hold them. A job taken on call (#293) is in sight
- * because its person made it, and what it names is not once no job assigned
- * to the person names it: its customer, and the site and installation the
- * office adds later. What the screen of that job writes names them: a task, a
- * photo, the contact who opened the door, a report of the work. A job out of
- * sight opens nothing, and neither does one marked as deleted. The id handed
- * on with the jobs only exempts what the transmission made; a job it made is
- * in sight by its first entry in the log, which names its person.
+ * The sight of the checks that ask about what a record names
+ * (GHSA-2g8f-93q4-fqj4), wider than the pull in two ways.
+ *
+ * A job stays in it for `closedJobsStayDays` after its person was taken off
+ * it. What the device recorded while it held the job, a time, a note, a
+ * protocol or a request signed at the door, happened then and arrives, as it
+ * did before the check asked about sight; somebody who never was on the job
+ * gets the answer of one that is not there.
+ *
+ * The customer, the site and the installation of every job in it are in it
+ * beside the job, though the device does not hold them. A job taken on call
+ * (#293) is in sight because its person made it, and what it names is not
+ * once no job assigned to the person names it: its customer, and the site and
+ * installation the office adds later. What the screen of that job writes names
+ * them: a task, a photo, the contact who opened the door, a report of the
+ * work. A job out of sight opens nothing, and neither does one marked as
+ * deleted. The id handed on with the jobs only exempts what the transmission
+ * made; a job it made is in sight by its first entry in the log, which names
+ * its person.
  */
-function besideJobsInSight(
+function referenceSight(
   sees: (entity: string, recordId: string) => SQL | undefined,
+  userId: string,
 ): (entity: string, recordId: string) => SQL | undefined {
+  const assignments = schema.jobAssignments
+  const jobs = (recordId: string): SQL | undefined => {
+    const own = sees('jobs', recordId)
+
+    return own === undefined
+      ? undefined
+      : or(
+          own,
+          sql`exists (select 1 from ${assignments}
+            where ${assignments.jobId} = ${schema.jobs.id} and ${assignments.userId} = ${userId}
+              and (${assignments.deletedAt} is null
+                or ${assignments.deletedAt} >= now() - make_interval(days => ${closedJobsStayDays})))`,
+        )
+  }
+
   return (entity, recordId) => {
+    if (entity === 'jobs') {
+      return jobs(recordId)
+    }
+
     const own = sees(entity, recordId)
 
     const place = {
@@ -174,13 +204,13 @@ function besideJobsInSight(
       return own
     }
 
-    const jobs = sees('jobs', recordId)
+    const seen = jobs(recordId)
 
     return or(
       own,
       sql`exists (select 1 from ${schema.jobs}
         where ${place} = ${recordId} and ${schema.jobs.deletedAt} is null
-          ${jobs === undefined ? sql`` : sql`and ${jobs}`})`,
+          ${seen === undefined ? sql`` : sql`and ${seen}`})`,
     )
   }
 }
@@ -648,7 +678,7 @@ const versionFile: Check = attachmentVersionFiles([
  * belongs to, at its own site (#300). A contact that names no parent at all is
  * asked right after this, by the check of the foundation.
  */
-const references: Check = async ({ tx, operation, table, values, current, sees }) => {
+const references: Check = async ({ tx, operation, table, values, current, sees, sender }) => {
   const missing =
     operation.kind === 'delete'
       ? null
@@ -657,7 +687,7 @@ const references: Check = async ({ tx, operation, table, values, current, sees }
           table,
           values,
           operation.kind === 'create',
-          besideJobsInSight(sees),
+          referenceSight(sees, sender.userId),
         )
 
   if (missing) {

@@ -120,7 +120,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   einer Anlage außer Sicht bekommt dieselbe Antwort wie an einem, den es nicht gibt, und wird nicht geschrieben; ebenso
   eine Anfrage auf frühen Beginn und ein unterschriebenes Protokoll mit einem Gerät oder Foto außer Sicht. Was dieselbe
   Übertragung oder die Person selbst angelegt hat, gilt dabei als sichtbar, ebenso Kunde, Objekt und Anlage jedes Auftrags,
-  den sie sieht: Was der Bildschirm eines Einsatzes aus der Bereitschaft für ihn schreibt, kommt an.
+  den sie sieht: Was der Bildschirm eines Einsatzes aus der Bereitschaft für ihn schreibt, kommt an. Ein Auftrag, von dem
+  das Büro die Person genommen hat, bleibt dabei noch 30 Tage sichtbar, so lange, wie ein abgeschlossener Auftrag auf
+  dem Gerät bleibt: Was es ohne Netz erfasst hat, als die Person noch zugeordnet war, kommt an.
   Ausgenommen sind ein Artikel aus dem ganzen Katalog, den ein Gerät nur aus Platzgründen nicht hält, das Zeigen eines
   Zugangswerts, das ankommen muss, auch wenn der Auftrag inzwischen abgeschlossen ist, und beim Anlegen der Kunde eines
   Auftrags, wie an der Route (ein Einsatz aus der Bereitschaft entsteht auch für einen Kunden, den das Gerät nicht

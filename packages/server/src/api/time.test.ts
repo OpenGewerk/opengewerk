@@ -1,6 +1,12 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { type IsoDate, retentionEndsOn, type RoleKey, shippedRules } from '@opengewerk/domain'
+import {
+  closedJobsStayDays,
+  type IsoDate,
+  retentionEndsOn,
+  type RoleKey,
+  shippedRules,
+} from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -284,6 +290,46 @@ describe('a time entry', () => {
       reason: 'record_missing',
       fields: ['correctsEntryId'],
     })
+  })
+
+  it('arrives for a while after the office took its person off the job, recorded before', async () => {
+    const job = await http()
+      .post('/jobs')
+      .set('x-test-identity', as('britta'))
+      .send({
+        customerId: (
+          await admin.query<{ customer_id: string }>('select customer_id from jobs where id = $1', [
+            jobId,
+          ])
+        ).rows[0]?.customer_id,
+        kind: 'service',
+        designation: 'Unterverteilung',
+      })
+      .expect(201)
+    const left = (job.body as { id: string }).id
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
+       values ($1, $2, 'jonas', now()) returning id`,
+      [north.id, left],
+    )
+    const sent = async (who: Person = 'jonas') =>
+      (await push([creating(newId<'time-entry'>(), aMorning({ jobId: left }))], who)).receipts.map(
+        ({ outcome, reason, fields }) => [outcome, reason, fields],
+      )
+
+    // Taken off today: what the device recorded while it held the job arrives.
+    expect(await sent()).toEqual([['applied', null, []]])
+    // Max never was on it: the job of a colleague taken off it is out of his sight.
+    expect(await sent('max')).toEqual([['conflict', 'record_missing', ['jobId']]])
+
+    // Taken off longer ago than a closed job stays on a device: the job is out
+    // of sight, as one Jonas never was on.
+    await admin.query(
+      `update job_assignments set deleted_at = now() - make_interval(days => $2) where id = $1`,
+      [rows[0]?.id, closedJobsStayDays + 1],
+    )
+
+    expect(await sent()).toEqual([['conflict', 'record_missing', ['jobId']]])
   })
 
   it('is kept two years from the seventh day after the work, and may go the day after', async () => {
