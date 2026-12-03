@@ -21,6 +21,7 @@ export * from './database/migrations.js'
 
 // References between the records of one tenant, read off the foreign keys.
 export * from './database/references.js'
+export * from './database/write-order.js'
 
 // The building blocks a schema is put together from: the columns every table
 // has, and the policies that keep tenants apart.

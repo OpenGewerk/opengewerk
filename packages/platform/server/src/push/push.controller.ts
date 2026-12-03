@@ -22,7 +22,9 @@ import { CurrentIdentity, type RequestIdentity } from '../api/identity.js'
 import type { AccessRules } from '../authentication/access.js'
 import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
+import { memberships } from '../database/schema/memberships.js'
 import { type PushTables, pushTestKind } from '../database/schema/push.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import { PUSH, type PushContext } from './context.js'
 import { type PushStore, type PushText, signedIn } from './outbox.js'
 import { endpointReachable } from './post.js'
@@ -271,7 +273,34 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
         // A browser somebody else signed up before is handed on, and nothing of
         // theirs goes along: their row goes, and with it, through the key,
         // every message still waiting for them. The new person gets a row of
-        // their own; the same person again keeps theirs.
+        // their own; the same person again keeps theirs. The write locks of
+        // the tenant come first: the messages go before the deletion is
+        // logged, and a pass over them holds the locks first (opengewerk#1176).
+        // Before them the membership the key of the new row checks: a change
+        // of roles locks the memberships before it writes, and the two would
+        // wait for each other with the write locks taken first.
+        await tx
+          .select({ userId: memberships.userId })
+          .from(memberships)
+          .where(
+            and(
+              eq(memberships.tenantId, identity.tenantId),
+              eq(memberships.userId, identity.userId),
+            ),
+          )
+          .for('key share')
+        // The rows of the browser before the write locks too, as the deletion
+        // of a person holds them before its first logged change
+        // (`holdPerson`) and taking a device off holds its own: the rows
+        // handed on, and the row of this person, which the insert below
+        // writes again.
+        await tx
+          .select({ id: pushSubscriptions.id })
+          .from(pushSubscriptions)
+          .where(eq(pushSubscriptions.endpoint, endpoint))
+          .orderBy(asc(pushSubscriptions.id))
+          .for('no key update')
+        await holdTenantWrites(tx)
         await tx
           .delete(pushSubscriptions)
           .where(
@@ -323,8 +352,30 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
       @Param('id') id: string,
     ): Promise<{ readonly id: PushSubscriptionId }> {
       const { pushSubscriptions } = this.tables
-      const [removed] = await this.database.forTenant(identity, (tx) =>
-        tx
+      const [removed] = await this.database.forTenant(identity, async (tx) => {
+        // The device first, as the deletion of a person holds it before its
+        // first logged change (`holdPerson`); then the write locks of the
+        // tenant, since its messages go with it, as in every pass over them
+        // (opengewerk#1176).
+        const [held] = await tx
+          .select({ id: pushSubscriptions.id })
+          .from(pushSubscriptions)
+          .where(
+            and(
+              eq(pushSubscriptions.id, id as PushSubscriptionId),
+              eq(pushSubscriptions.userId, identity.userId),
+            ),
+          )
+          .for('no key update')
+
+        // None of this person's by that name: nothing to wait for.
+        if (held === undefined) {
+          return []
+        }
+
+        await holdTenantWrites(tx)
+
+        return tx
           .delete(pushSubscriptions)
           .where(
             and(
@@ -332,8 +383,8 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
               eq(pushSubscriptions.userId, identity.userId),
             ),
           )
-          .returning({ id: pushSubscriptions.id }),
-      )
+          .returning({ id: pushSubscriptions.id })
+      })
 
       if (!removed) {
         throw new NotFoundException()
@@ -427,7 +478,7 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
           store: this.rules.store,
         },
         identity.tenantId,
-        now,
+        () => new Date(),
         written,
       )
 

@@ -24,6 +24,7 @@ import {
 import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { probePush } from '../database/probe-schema.js'
+import { standingInLine } from '../database/test-database.js'
 import { PUSH, type PushContext } from './context.js'
 import { pushStore } from './outbox.js'
 import { mostPushDevices, type PushOverview, pushParts } from './push.controller.js'
@@ -428,6 +429,250 @@ describe('a device', () => {
 
     await http().delete(`/push/subscriptions/${id}`).set(testIdentityHeader, as('lena')).expect(200)
     expect((await overview('lena')).devices).toEqual([])
+  })
+
+  // A pass over the outbox holds the write locks of the tenant first and
+  // comes to a waiting message after (opengewerk#1176). The device taken off
+  // or handed on takes its messages along: it waits for the pass, instead of
+  // the two waiting for each other.
+  for (const [name, takeOff] of [
+    [
+      'taken off by its person',
+      (id: string) => http().delete(`/push/subscriptions/${id}`).set(testIdentityHeader, as('mia')),
+    ],
+    ['handed on to another', (_: string, body: object) => subscribe('lena', body)],
+  ] as const) {
+    it(`${name} goes after a pass that holds the write locks, without the two waiting for each other`, async () => {
+      const { body } = subscription()
+      const id = ((await subscribe('mia', body)).body as { id: string }).id
+      const written = await admin.query<{ id: string }>(
+        `insert into push_outbox (tenant_id, kind, cause, subscription_id, title, body, url, expires_at)
+         values ($1, 'parcel_waiting', 'waiting-for-mia', $2, 'Für Mia', 'Nur für Mia', '/', now() + interval '1 day')
+         returning id`,
+        [north.id, id],
+      )
+      const pass = await admin.connect()
+      let answer: Promise<{ readonly status: number } | { readonly failed: unknown }> | null = null
+
+      try {
+        await pass.query('begin')
+        await pass.query(
+          `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'mia', true),
+                  set_config('app.reason', 'push', true)`,
+          [north.id],
+        )
+        await pass.query('select public.file_naming_lock($1)', [north.id])
+
+        answer = (async () => {
+          try {
+            return await takeOff(id, body)
+          } catch (error) {
+            return { failed: error }
+          }
+        })()
+
+        await standingInLine(admin, 1)
+        await pass.query(`update push_outbox set status = 'sent', sent_at = now() where id = $1`, [
+          written.rows[0]?.id,
+        ])
+        await pass.query('commit')
+
+        const taken = await answer
+
+        if ('failed' in taken) {
+          throw taken.failed
+        }
+
+        expect(taken.status).toBe(200)
+      } finally {
+        // Ends the transaction and gives the connection back whatever went
+        // wrong above, and lets the request end before the test does.
+        await pass.query('rollback').catch(() => undefined)
+        pass.release()
+        await answer
+      }
+
+      expect((await overview('mia')).devices).toEqual([])
+      expect(
+        (await admin.query("select id from push_outbox where cause = 'waiting-for-mia'")).rows,
+      ).toEqual([])
+    })
+  }
+
+  // Deleting a person holds the devices of the person before its first
+  // logged change (`holdPerson`) and takes the write locks after.
+  for (const [name, takeOff] of [
+    [
+      'taken off by its person',
+      (id: string) => http().delete(`/push/subscriptions/${id}`).set(testIdentityHeader, as('mia')),
+    ],
+    ['handed on to another', (_: string, body: object) => subscribe('lena', body)],
+  ] as const) {
+    it(`${name} goes after the deletion of its person that holds it first, without the two waiting for each other`, async () => {
+      const { body } = subscription()
+      const id = ((await subscribe('mia', body)).body as { id: string }).id
+      const person = await admin.connect()
+      let answer: Promise<{ readonly status: number } | { readonly failed: unknown }> | null = null
+
+      try {
+        await person.query('begin')
+        await person.query(
+          `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                  set_config('app.reason', 'Person gelöscht', true)`,
+          [north.id],
+        )
+        await person.query('select 1 from push_subscriptions where id = $1 for no key update', [id])
+
+        answer = (async () => {
+          try {
+            return await takeOff(id, body)
+          } catch (error) {
+            return { failed: error }
+          }
+        })()
+
+        await standingInLine(admin, 1)
+        await person.query('select public.file_naming_lock($1)', [north.id])
+        await person.query('commit')
+
+        const taken = await answer
+
+        if ('failed' in taken) {
+          throw taken.failed
+        }
+
+        expect(taken.status).toBe(200)
+      } finally {
+        await person.query('rollback').catch(() => undefined)
+        person.release()
+        await answer
+      }
+
+      expect((await overview('mia')).devices).toEqual([])
+    })
+  }
+
+  // Taking a device off holds its row before the write locks; signing the
+  // same browser up again holds it in the same order.
+  it('is signed up again by its person beside taking it off, without the two waiting for each other', async () => {
+    const { body } = subscription()
+    const id = ((await subscribe('mia', body)).body as { id: string }).id
+    const off = await admin.connect()
+    let answer: Promise<{ readonly status: number } | { readonly failed: unknown }> | null = null
+
+    try {
+      await off.query('begin')
+      await off.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'mia', true),
+                set_config('app.reason', 'Gerät abgemeldet', true)`,
+        [north.id],
+      )
+      // As the route does: the row of the device first.
+      await off.query('select 1 from push_subscriptions where id = $1 for no key update', [id])
+
+      answer = (async () => {
+        try {
+          return await subscribe('mia', body)
+        } catch (error) {
+          return { failed: error }
+        }
+      })()
+
+      await standingInLine(admin, 1)
+      await off.query('select public.file_naming_lock($1)', [north.id])
+      await off.query('delete from push_subscriptions where id = $1', [id])
+      await off.query('commit')
+
+      const signed = await answer
+
+      if ('failed' in signed) {
+        throw signed.failed
+      }
+
+      expect(signed.status).toBe(200)
+    } finally {
+      await off.query('rollback').catch(() => undefined)
+      off.release()
+      await answer
+    }
+
+    expect((await overview('mia')).devices).toHaveLength(1)
+  })
+
+  it('answers 404 for a device that is not there without waiting for a logged change of the tenant', async () => {
+    const change = await admin.connect()
+    let answer: Promise<number> | null = null
+
+    try {
+      await change.query('begin')
+      await change.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                set_config('app.reason', 'Lange Änderung', true)`,
+        [north.id],
+      )
+      await change.query('select public.file_naming_lock($1)', [north.id])
+
+      answer = http()
+        .delete(`/push/subscriptions/${newId()}`)
+        .set(testIdentityHeader, as('mia'))
+        .then((response) => response.status)
+
+      expect(
+        await Promise.race([
+          answer,
+          new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 2_000)),
+        ]),
+      ).toBe(404)
+    } finally {
+      await change.query('rollback').catch(() => undefined)
+      change.release()
+      // The request ends too, whatever the race said.
+      await answer?.catch(() => undefined)
+    }
+  })
+
+  // A change of roles locks the memberships of the tenant before it writes;
+  // the key of a new device checks the membership of its person.
+  it('is taken beside a change of roles that locks the memberships first, without the two waiting for each other', async () => {
+    const { body } = subscription('https://fcm.googleapis.com/fcm/send/rollen:abc')
+    const roles = await admin.connect()
+    let answer: Promise<{ readonly status: number } | { readonly failed: unknown }> | null = null
+
+    try {
+      await roles.query('begin')
+      await roles.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                set_config('app.reason', 'Rollen', true)`,
+        [north.id],
+      )
+      await roles.query('select 1 from memberships where tenant_id = $1 for update', [north.id])
+
+      answer = (async () => {
+        try {
+          return await subscribe('lena', body)
+        } catch (error) {
+          return { failed: error }
+        }
+      })()
+
+      await standingInLine(admin, 1)
+      await roles.query('select public.file_naming_lock($1)', [north.id])
+      await roles.query('commit')
+
+      const taken = await answer
+
+      if ('failed' in taken) {
+        throw taken.failed
+      }
+
+      expect(taken.status).toBe(200)
+    } finally {
+      // Ends the transaction and gives the connection back whatever went
+      // wrong above, and lets the request end before the test does.
+      await roles.query('rollback').catch(() => undefined)
+      roles.release()
+      await answer
+    }
   })
 
   it('is not listed once its session has ended', async () => {

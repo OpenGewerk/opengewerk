@@ -41,6 +41,7 @@ import {
 } from '../notifications/document-mail.js'
 import { notify } from '../notifications/occasions.js'
 import type { DocumentAttachment } from '../notifications/templates.js'
+import { whyNoMailTo } from '../privacy/customer-erasure.js'
 import { RequiresPermission } from './authorization.js'
 import { dutyOf } from './e-invoice.controller.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
@@ -195,6 +196,7 @@ export class DocumentMailController {
 
       return {
         documentId: document.id,
+        customerId: document.customerId,
         address,
         name: customer?.name ?? null,
         attachment: await attachmentFor(tx, content),
@@ -220,7 +222,13 @@ export class DocumentMailController {
     )
 
     if (!written) {
-      throw new ConflictException('Die Nachricht ließ sich nicht anlegen.')
+      // Erased or restricted by the time it was to be written, which the
+      // office is told; else the reason is not known here.
+      const reason = await this.database.forTenant(identity, (tx) =>
+        whyNoMailTo(tx, wish.customerId),
+      )
+
+      throw new ConflictException(reason ?? 'Die Nachricht ließ sich nicht anlegen.')
     }
 
     const names = await accountsOf(this.database, [identity.userId], identity.userId)

@@ -13,7 +13,8 @@ import { callOf } from '../service-calls/instructions.js'
 import { callSurchargeText } from '../service-calls/on-call.js'
 import { causeOf, nameOf, type Notification, signatureFor } from './notify.js'
 import { callInstructionsMessage } from './templates.js'
-import { customerDeleted, customerRestricted } from '../privacy/customer-erasure.js'
+import { customerDeleted, customerErased, customerRestricted } from '../privacy/customer-erasure.js'
+import { Overtaken, unlessOvertaken } from './overtaken.js'
 
 /**
  * How far back the job looks for requests signed at the door that have not
@@ -146,62 +147,75 @@ export async function signedEarlyStartMail(
   tenantId: TenantId,
   notification: Extract<Notification, { kind: 'early_start_signed' }>,
 ): Promise<readonly string[]> {
-  return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
-    const [request] = await tx
-      .select({
-        id: earlyStartRequests.id,
-        jobId: earlyStartRequests.jobId,
-        signerName: earlyStartRequests.signerName,
-        signedAt: earlyStartRequests.signedAt,
+  return unlessOvertaken(() =>
+    database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+      const [request] = await tx
+        .select({
+          id: earlyStartRequests.id,
+          jobId: earlyStartRequests.jobId,
+          signerName: earlyStartRequests.signerName,
+          signedAt: earlyStartRequests.signedAt,
+        })
+        .from(earlyStartRequests)
+        .where(eq(earlyStartRequests.id, notification.requestId as EarlyStartRequestId))
+
+      const call = request ? await callOf(tx, request.jobId) : null
+
+      // A customer restricted on a request for deletion gets no mail (#845),
+      // and a deleted one none written by itself (#1065).
+      if (
+        !request ||
+        !call?.customerEmail ||
+        (await customerRestricted(tx, call.customerId)) ||
+        (await customerDeleted(tx, call.customerId)) ||
+        (await customerErased(tx, call.customerId))
+      ) {
+        return []
+      }
+
+      const issuer = await issuerOf(tx, tenantId)
+      // Sent because somebody signed, and by nobody in the business.
+      const text = callInstructionsMessage({
+        call,
+        signed: { signerName: request.signerName, signedOn: berlinClock(request.signedAt).day },
+        surcharge: await callSurchargeText(tx, call),
+        issuer,
+        signature: await signatureFor(tx, tenantId, issuer, null),
       })
-      .from(earlyStartRequests)
-      .where(eq(earlyStartRequests.id, notification.requestId as EarlyStartRequestId))
 
-    const call = request ? await callOf(tx, request.jobId) : null
+      const written = await tx
+        .insert(mailOutbox)
+        .values({
+          tenantId,
+          kind: 'job_instructions',
+          cause: causeOf(notification),
+          jobId: call.id,
+          customerId: call.customerId,
+          earlyStartRequestId: request.id,
+          requestedBy: null,
+          senderName: issuer.name,
+          replyTo: issuer.email,
+          recipientAddress: call.customerEmail,
+          recipientName: call.customerName,
+          subject: text.subject,
+          body: text.body,
+        })
+        .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
+        .returning({ id: mailOutbox.id })
 
-    // A customer restricted on a request for deletion gets no mail (#845),
-    // and a deleted one none written by itself (#1065).
-    if (
-      !request ||
-      !call?.customerEmail ||
-      (await customerRestricted(tx, call.customerId)) ||
-      (await customerDeleted(tx, call.customerId))
-    ) {
-      return []
-    }
+      // Read again once written: writing waited for a deletion or restriction
+      // of the customer under way, and this sees it (GHSA-rwx6-q8x4-7q47).
+      if (
+        (await customerRestricted(tx, call.customerId)) ||
+        (await customerDeleted(tx, call.customerId)) ||
+        (await customerErased(tx, call.customerId))
+      ) {
+        throw new Overtaken()
+      }
 
-    const issuer = await issuerOf(tx, tenantId)
-    // Sent because somebody signed, and by nobody in the business.
-    const text = callInstructionsMessage({
-      call,
-      signed: { signerName: request.signerName, signedOn: berlinClock(request.signedAt).day },
-      surcharge: await callSurchargeText(tx, call),
-      issuer,
-      signature: await signatureFor(tx, tenantId, issuer, null),
-    })
-
-    const written = await tx
-      .insert(mailOutbox)
-      .values({
-        tenantId,
-        kind: 'job_instructions',
-        cause: causeOf(notification),
-        jobId: call.id,
-        customerId: call.customerId,
-        earlyStartRequestId: request.id,
-        requestedBy: null,
-        senderName: issuer.name,
-        replyTo: issuer.email,
-        recipientAddress: call.customerEmail,
-        recipientName: call.customerName,
-        subject: text.subject,
-        body: text.body,
-      })
-      .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
-      .returning({ id: mailOutbox.id })
-
-    return written.map((row) => row.id)
-  })
+      return written.map((row) => row.id)
+    }),
+  )
 }
 
 /**
@@ -216,49 +230,61 @@ export async function callInstructionsMail(
 ): Promise<readonly string[]> {
   const senderName = await nameOf(database, notification.requestedBy)
 
-  return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
-    const call = await callOf(tx, notification.jobId)
+  return unlessOvertaken(() =>
+    database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+      const call = await callOf(tx, notification.jobId)
 
-    // A customer restricted on a request for deletion gets no mail (#845).
-    // Nor does the address of a customer the job no longer belongs to: the
-    // route took it in a transaction before this one, and a job given to
-    // another customer in between sent that one's details to it.
-    if (
-      !call ||
-      call.customerId !== notification.customerId ||
-      (await customerRestricted(tx, call.customerId))
-    ) {
-      return []
-    }
+      // A customer restricted on a request for deletion gets no mail (#845), nor
+      // one erased. Nor does the address of a customer the job no longer
+      // belongs to: the route took it in a transaction before this one, and a
+      // job given to another customer in between sent that one's details to it.
+      if (
+        !call ||
+        call.customerId !== notification.customerId ||
+        (await customerRestricted(tx, call.customerId)) ||
+        (await customerErased(tx, call.customerId))
+      ) {
+        return []
+      }
 
-    const issuer = await issuerOf(tx, tenantId)
-    const text = callInstructionsMessage({
-      call,
-      signed: null,
-      surcharge: await callSurchargeText(tx, call),
-      issuer,
-      signature: await signatureFor(tx, tenantId, issuer, senderName),
-    })
-
-    const written = await tx
-      .insert(mailOutbox)
-      .values({
-        tenantId,
-        kind: 'job_instructions',
-        cause: causeOf(notification),
-        jobId: call.id,
-        customerId: call.customerId,
-        requestedBy: notification.requestedBy,
-        senderName: issuer.name,
-        replyTo: issuer.email,
-        recipientAddress: notification.to.address,
-        recipientName: notification.to.name,
-        subject: text.subject,
-        body: text.body,
+      const issuer = await issuerOf(tx, tenantId)
+      const text = callInstructionsMessage({
+        call,
+        signed: null,
+        surcharge: await callSurchargeText(tx, call),
+        issuer,
+        signature: await signatureFor(tx, tenantId, issuer, senderName),
       })
-      .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
-      .returning({ id: mailOutbox.id })
 
-    return written.map((row) => row.id)
-  })
+      const written = await tx
+        .insert(mailOutbox)
+        .values({
+          tenantId,
+          kind: 'job_instructions',
+          cause: causeOf(notification),
+          jobId: call.id,
+          customerId: call.customerId,
+          requestedBy: notification.requestedBy,
+          senderName: issuer.name,
+          replyTo: issuer.email,
+          recipientAddress: notification.to.address,
+          recipientName: notification.to.name,
+          subject: text.subject,
+          body: text.body,
+        })
+        .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
+        .returning({ id: mailOutbox.id })
+
+      // Read again once written: writing waited for a deletion or restriction
+      // of the customer under way, and this sees it (GHSA-rwx6-q8x4-7q47).
+      if (
+        (await customerRestricted(tx, call.customerId)) ||
+        (await customerErased(tx, call.customerId))
+      ) {
+        throw new Overtaken()
+      }
+
+      return written.map((row) => row.id)
+    }),
+  )
 }

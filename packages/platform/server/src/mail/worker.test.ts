@@ -1,16 +1,18 @@
 import type { Id, TenantId } from '@opengewerk/platform-domain'
+import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { hashToken } from '../authentication/invitation.js'
 import { type ProbeFoundation, probeFoundation } from '../authentication/probe-application.js'
+import { standingInLine } from '../database/test-database.js'
 import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { probeMailOutbox, probeSecrets } from '../database/probe-schema.js'
 import { SecretKey } from '../secrets/key.js'
 import { secretStore } from '../secrets/store.js'
 import { invitationLinkPlaceholder, invitationLinks } from './invitation-link.js'
-import { mailOutboxStore } from './outbox.js'
+import { claimMinutes, mailOutboxStore, maximumAttempts } from './outbox.js'
 import { mailServers } from './server-settings.js'
 import { aMailServer, testKey } from './test-mail-server.js'
 import { fakeSmtpServer } from './test-smtp.js'
@@ -357,6 +359,146 @@ describe('a mail server that does not answer', () => {
   })
 })
 
+describe('a message whose transaction ends badly after the server took it', () => {
+  it('stays sent and goes out once, with the connection to the database lost at the end', async () => {
+    waiting.set(north.id, ['P-0042'])
+    const post = recording()
+    let took = false
+    let lost = false
+    const transport: MailTransport = {
+      ...post.transport,
+      send: async (mail) => {
+        await post.transport.send(mail)
+        took = true
+      },
+    }
+    // The end of the transaction that held the message fails once the server
+    // took it, as when the connection to the database is lost.
+    const ending = new Proxy(database, {
+      get(target, property, receiver) {
+        if (property !== 'forTenant') {
+          return Reflect.get(target, property, receiver) as unknown
+        }
+
+        return async (...given: Parameters<typeof database.forTenant>) => {
+          const result: unknown = await target.forTenant(...given)
+
+          if (took && !lost) {
+            lost = true
+            throw new Error('Connection terminated unexpectedly')
+          }
+
+          return result
+        }
+      },
+    })
+    const now = soon()
+
+    expect(await runMailCycle(job(transport, now, { database: ending }))).toMatchObject({
+      sent: 1,
+      retried: 0,
+    })
+    expect((await messages())[0]?.status).toBe('sent')
+    expect(await runMailCycle(job(transport, minutesLater(now, 30)))).toMatchObject({ sent: 0 })
+    expect(post.sent).toHaveLength(1)
+  })
+})
+
+describe('a message whose hold fails before the server is asked', () => {
+  it('is not given up, not even on its last attempt, and goes once the database answers again', async () => {
+    const post = recording()
+    const now = soon()
+
+    await database.forTenant({ tenantId: north.id, reason: 'mail' }, (tx) =>
+      tx.insert(probeMailOutbox).values({
+        tenantId: north.id,
+        kind: 'parcel_waiting',
+        cause: 'parcel:P-0099',
+        parcelNumber: 'P-0099',
+        senderName: 'Empfang',
+        recipientAddress: 'p-0099@empfaenger.example.de',
+        subject: 'Ein Paket wartet',
+        body: 'Am Empfang wartet das Paket P-0099.',
+        attempts: maximumAttempts - 1,
+      }),
+    )
+
+    let failed = false
+    const holding: typeof outbox = {
+      ...outbox,
+      holdWaiting: (tx, message) => {
+        if (!failed) {
+          failed = true
+
+          return Promise.reject(new Error('Connection terminated unexpectedly'))
+        }
+
+        return outbox.holdWaiting(tx, message)
+      },
+    }
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+    expect(await runMailCycle(job(post.transport, now, { outbox: holding }))).toMatchObject({
+      sent: 0,
+      retried: 0,
+      failed: 0,
+    })
+    expect((await messages())[0]?.status).toBe('pending')
+    // Once the claim ran out, a later pass sends it.
+    expect(
+      await runMailCycle(
+        job(post.transport, minutesLater(now, claimMinutes + 1), { outbox: holding }),
+      ),
+    ).toMatchObject({ sent: 1 })
+    expect(post.sent).toHaveLength(1)
+  })
+})
+
+describe('a message whose mark fails once after the server took it', () => {
+  it('stays sent and goes out once', async () => {
+    waiting.set(north.id, ['P-0042'])
+    const post = recording()
+    let took = false
+    let failed = false
+    const transport: MailTransport = {
+      ...post.transport,
+      send: async (mail) => {
+        await post.transport.send(mail)
+        took = true
+      },
+    }
+    // The first transaction after the server took the message is its mark,
+    // and it fails once, as a lost connection would.
+    const marking = new Proxy(database, {
+      get(target, property, receiver) {
+        if (property !== 'forTenant') {
+          return Reflect.get(target, property, receiver) as unknown
+        }
+
+        return async (...given: Parameters<typeof database.forTenant>) => {
+          if (took && !failed) {
+            failed = true
+            throw new Error('Connection terminated unexpectedly')
+          }
+
+          const result: unknown = await target.forTenant(...given)
+
+          return result
+        }
+      },
+    })
+    const now = soon()
+
+    expect(await runMailCycle(job(transport, now, { database: marking }))).toMatchObject({
+      sent: 1,
+      retried: 0,
+    })
+    expect((await messages())[0]?.status).toBe('sent')
+    expect(await runMailCycle(job(transport, minutesLater(now, 30)))).toMatchObject({ sent: 0 })
+    expect(post.sent).toHaveLength(1)
+  })
+})
+
 describe('a message the server refuses for good', () => {
   it('is not tried again, and stays with the reason', async () => {
     waiting.set(north.id, ['P-0042'])
@@ -454,6 +596,243 @@ describe('a message about an invitation', () => {
     ).toBe(true)
     expect(rows[0]?.token_hash).toBe(hashToken(token))
     expect((await messages())[0]?.body).toContain(invitationLinkPlaceholder)
+  })
+
+  it('asks for its link only while the message waits as this attempt claimed it', async () => {
+    await aMessageAbout(await anInvitation())
+    const post = recording()
+    const made = invitationLinks(database, origin)
+    const conditions: unknown[] = []
+
+    await runMailCycle(
+      job(post.transport, soon(), {
+        invitationLinks: (message, waiting) => {
+          conditions.push(waiting)
+
+          return made(message, waiting)
+        },
+      }),
+    )
+
+    expect(post.calls()).toBe(1)
+    expect(conditions).toHaveLength(1)
+    expect(conditions[0]).toBeDefined()
+  })
+
+  it('keeps the link of the attempt that went out from one overtaken that comes late', async () => {
+    const invitationId = await anInvitation()
+    await aMessageAbout(invitationId)
+    const [message] = await database.forTenant({ tenantId: north.id, reason: 'mail' }, (tx) =>
+      outbox.claimDue(tx, soon()),
+    )
+
+    if (!message) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    const links = invitationLinks(database, origin)
+    const tokenHash = async () =>
+      (
+        await admin.query<{ token_hash: string }>(
+          'select token_hash from invitations where id = $1',
+          [invitationId],
+        )
+      ).rows[0]?.token_hash
+    // The attempt that goes out makes its link.
+    const link = await links(message, (tx) => outbox.holdWaiting(tx, message))
+    const token = /\/einladung\/([A-Za-z0-9_-]{43})$/.exec(link)?.[1] ?? ''
+
+    // One claimed before it, overtaken once its claim ran out, makes none.
+    await expect(
+      links(message, (tx) =>
+        outbox.holdWaiting(tx, { id: message.id, attempts: message.attempts - 1 }),
+      ),
+    ).rejects.toThrow(MailDeliveryError)
+    expect(await tokenHash()).toBe(hashToken(token))
+  })
+
+  // The question comes after the wait for the invitation: a claim made
+  // meanwhile leaves this attempt no link to make, which would take the token
+  // from the attempt that overtook it.
+  it('makes no link once a later claim took the message while it waited for the invitation', async () => {
+    const invitationId = await anInvitation()
+    await aMessageAbout(invitationId)
+    const actor = { tenantId: north.id, reason: 'mail' }
+    const [message] = await database.forTenant(actor, (tx) => outbox.claimDue(tx, soon()))
+
+    if (!message) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    const links = invitationLinks(database, origin)
+    // Somebody holds the invitation a moment, the office changing it perhaps.
+    const office = await admin.connect()
+    let making: Promise<string | { readonly failed: unknown }> | null = null
+
+    try {
+      await office.query('begin')
+      await office.query('select 1 from invitations where id = $1 for update', [invitationId])
+
+      making = links(message, (tx) => outbox.holdWaiting(tx, message)).catch((error: unknown) => ({
+        failed: error,
+      }))
+      await standingInLine(admin, 1)
+
+      // The claim of the attempt runs out meanwhile, and the next pass takes
+      // it; were the link to hold the write locks, it would wait for them,
+      // and this test would stop instead of waiting for good.
+      const claimed = await database.forTenant(actor, async (tx) => {
+        await tx.execute(sql`set local lock_timeout = '5s'`)
+
+        return outbox.claimDue(tx, new Date(Date.now() + 60 * 60_000))
+      })
+
+      expect(claimed.map((row) => row.id)).toEqual([message.id])
+      await office.query('commit')
+    } finally {
+      await office.query('rollback').catch(() => undefined)
+      office.release()
+      await making
+    }
+
+    expect(await making).toMatchObject({ failed: { code: 'EOVERTAKEN' } })
+
+    const { rows } = await admin.query<{ token_hash: string }>(
+      'select token_hash from invitations where id = $1',
+      [invitationId],
+    )
+
+    expect(rows[0]?.token_hash).toBe(`unused-token-${invitationId}`)
+  })
+
+  // Open as of the moment it is written, after the waits, not as of the
+  // start of its transaction.
+  it('makes no link for an invitation that runs out while it waits for it', async () => {
+    const invitationId = await anInvitation()
+    await aMessageAbout(invitationId)
+    const [message] = await database.forTenant({ tenantId: north.id, reason: 'mail' }, (tx) =>
+      outbox.claimDue(tx, soon()),
+    )
+
+    if (!message) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    await admin.query(
+      "update invitations set expires_at = clock_timestamp() + interval '2 seconds' where id = $1",
+      [invitationId],
+    )
+
+    const office = await admin.connect()
+    let making: Promise<string | { readonly failed: unknown }> | null = null
+
+    try {
+      await office.query('begin')
+      await office.query('select 1 from invitations where id = $1 for update', [invitationId])
+
+      making = invitationLinks(database, origin)(message, (tx) =>
+        outbox.holdWaiting(tx, message),
+      ).catch((error: unknown) => ({ failed: error }))
+      await standingInLine(admin, 1)
+      // The invitation runs out while the link waits for it.
+      await new Promise((resolve) => setTimeout(resolve, 2_500))
+      await office.query('commit')
+    } finally {
+      await office.query('rollback').catch(() => undefined)
+      office.release()
+      await making
+    }
+
+    expect(await making).toMatchObject({ failed: { code: 'EINVITATION' } })
+  })
+
+  // Calling an invitation back, inviting the address again and taking it up
+  // change the invitation as their first logged change: the row first, the
+  // write locks after, in the trigger.
+  it('makes no link beside calling the invitation back, without the two waiting for each other', async () => {
+    const invitationId = await anInvitation()
+    await aMessageAbout(invitationId)
+    const [message] = await database.forTenant({ tenantId: north.id, reason: 'mail' }, (tx) =>
+      outbox.claimDue(tx, soon()),
+    )
+
+    if (!message) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    const back = await admin.connect()
+    let making: Promise<string | { readonly failed: unknown }> | null = null
+
+    try {
+      await back.query('begin')
+      await back.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                set_config('app.reason', 'Einladung zurückgezogen', true)`,
+        [north.id],
+      )
+      // As the update of the route does: the row first.
+      await back.query('select 1 from invitations where id = $1 for no key update', [invitationId])
+
+      making = invitationLinks(database, origin)(message, (tx) =>
+        outbox.holdWaiting(tx, message),
+      ).catch((error: unknown) => ({ failed: error }))
+      await standingInLine(admin, 1)
+
+      await back.query('update invitations set revoked_at = now() where id = $1', [invitationId])
+      await back.query('commit')
+    } finally {
+      await back.query('rollback').catch(() => undefined)
+      back.release()
+      await making
+    }
+
+    expect(await making).toMatchObject({ failed: { code: 'EINVITATION' } })
+  })
+
+  // A deletion takes the write locks of the tenant before it empties the
+  // outbox; the link takes them before it holds the message.
+  it('makes the link beside a deletion that empties the message, without the two waiting for each other', async () => {
+    const invitationId = await anInvitation()
+    await aMessageAbout(invitationId)
+    const [message] = await database.forTenant({ tenantId: north.id, reason: 'mail' }, (tx) =>
+      outbox.claimDue(tx, soon()),
+    )
+
+    if (!message) {
+      throw new Error('Nothing was claimed.')
+    }
+
+    const deletion = await admin.connect()
+    let making: Promise<string | { readonly failed: unknown }> | null = null
+
+    try {
+      await deletion.query('begin')
+      await deletion.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'lena', true),
+                set_config('app.reason', 'Kunde gelöscht', true)`,
+        [north.id],
+      )
+      await deletion.query('select public.file_naming_lock($1)', [north.id])
+
+      making = invitationLinks(database, origin)(message, (tx) =>
+        outbox.holdWaiting(tx, message),
+      ).catch((error: unknown) => ({ failed: error }))
+      await standingInLine(admin, 1)
+
+      // As an erasure leaves it: emptied and given up.
+      await deletion.query(
+        "update mail_outbox set recipient_address = '', status = 'failed', last_error = 'Kunde gelöscht' where id = $1",
+        [message.id],
+      )
+      await deletion.query('commit')
+    } finally {
+      await deletion.query('rollback').catch(() => undefined)
+      deletion.release()
+      await making
+    }
+
+    // Given up meanwhile: no link, and no deadlock either.
+    expect(await making).toMatchObject({ failed: { code: 'EOVERTAKEN' } })
   })
 
   it('is given up on when the invitation is no longer open', async () => {
