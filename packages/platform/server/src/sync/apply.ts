@@ -1114,29 +1114,42 @@ async function seenRecords(
       continue
     }
 
-    const about = conflicts.filter((conflict) => conflict.entity === entity)
-    const ids = about.map((conflict) => conflict.recordId)
-    // The id and the fields the conflicts are about, and no more: what goes
+    // The id and the fields each conflict is about, and no more: what goes
     // out is what the record holds in them. A protocol may hold a megabyte,
     // and the whole rows of 200 conflicts were read for a few fields each.
+    // Asked once per set of fields, so that one conflict about the values
+    // does not read the values of every other record; a record that two
+    // conflicts ask about with different fields gets both.
     const columns = getTableColumns(table) as Record<string, PgColumn>
-    const fields = [...new Set(about.flatMap((conflict) => Object.keys(conflict.found)))]
-    const rows = await tx
-      .select(
-        Object.fromEntries([
-          ['id', id],
-          ...fields.flatMap((field) => {
-            const column = Object.hasOwn(columns, field) ? columns[field] : undefined
+    const bySelection = new Map<string, { fields: string[]; ids: string[] }>()
 
-            return field === 'id' || column === undefined ? [] : [[field, column] as const]
-          }),
-        ]) as Record<string, PgColumn>,
-      )
-      .from(table)
-      .where(and(inArray(id, ids), narrow(entity)))
+    for (const conflict of conflicts.filter((one) => one.entity === entity)) {
+      const fields = [...new Set(Object.keys(conflict.found))]
+        .filter((field) => field !== 'id' && Object.hasOwn(columns, field))
+        .sort()
+      const key = fields.join(',')
+      const group = bySelection.get(key) ?? { fields, ids: [] }
 
-    for (const row of rows as Record<string, unknown>[]) {
-      seen.set(`${entity}:${String(row['id'])}`, toRecordState(table, row))
+      group.ids.push(conflict.recordId)
+      bySelection.set(key, group)
+    }
+
+    for (const { fields, ids } of bySelection.values()) {
+      const rows = await tx
+        .select(
+          Object.fromEntries([
+            ['id', id],
+            ...fields.map((field) => [field, columns[field] as PgColumn] as const),
+          ]) as Record<string, PgColumn>,
+        )
+        .from(table)
+        .where(and(inArray(id, ids), narrow(entity)))
+
+      for (const row of rows as Record<string, unknown>[]) {
+        const key = `${entity}:${String(row['id'])}`
+
+        seen.set(key, { ...seen.get(key), ...toRecordState(table, row) })
+      }
     }
   }
 

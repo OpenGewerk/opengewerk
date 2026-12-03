@@ -783,6 +783,47 @@ describe('applying what a device queued up', () => {
   // Whether a person sees a record can depend on what it holds: a note that
   // holds a word is kept from them here. What the conflict found is just what
   // kept the note from them then, and the list shows what it holds now.
+  // The list reads each record only in the fields its conflicts are about,
+  // one set of fields at a time: two conflicts about different fields of the
+  // same record each show what it holds in theirs.
+  it('shows each conflict what a record holds in its own fields, though another asks for others', async () => {
+    const noteId = newId<'note'>()
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        patches: [
+          { field: 'text', to: 'Zähler ablesen' },
+          { field: 'tags', to: '["keller"]' },
+        ],
+      }),
+    ])
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        kind: 'update',
+        patches: [{ field: 'text', from: 'Zähler prüfen', to: 'Zähler fehlt' }],
+      }),
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        kind: 'update',
+        patches: [{ field: 'tags', from: '["dach"]', to: '["garage"]' }],
+      }),
+    ])
+
+    const listed = (
+      await inTenant(north.id, (tx) => openConflicts(tx, olgaOn('probe-phone'), tablesOfTheSync))
+    ).filter((conflict) => conflict.recordId === noteId)
+
+    expect(listed.map(({ found }) => found)).toEqual([
+      { text: 'Zähler ablesen' },
+      { tags: '["keller"]' },
+    ])
+  })
+
   it('shows what a record holds now, never the value its conflict found', async () => {
     const noteId = newId<'note'>()
 
