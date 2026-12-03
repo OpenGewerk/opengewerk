@@ -9,8 +9,8 @@ import {
   type SiteId,
   type TenantId,
 } from '@opengewerk/domain'
-import { Database, type ExpectedDeadline, newId } from '@opengewerk/platform-server'
-import { eq } from 'drizzle-orm'
+import { claimMinutes, Database, type ExpectedDeadline, newId } from '@opengewerk/platform-server'
+import { eq, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -22,6 +22,7 @@ import {
   applicationDatabaseUrl,
   connect,
   resetToMigrated,
+  sessionWaitsForALock,
   shipRoles,
 } from '../database/test-database.js'
 import { type DeadlineJob, runDeadlinesOf } from '../deadlines/engine.js'
@@ -33,6 +34,7 @@ import {
   lapsedReminderMail,
   refuseWithheldCustomerMail,
 } from '../mail/attachments.js'
+import { outbox } from '../mail/outbox.js'
 import { callNotes } from './customer-reminder.js'
 
 /**
@@ -450,6 +452,311 @@ describe('a reminder that waits to go out', () => {
         [covered[0]?.installations ?? []],
       )
     }
+  })
+})
+
+/**
+ * A reminder goes out on what the pass asked before it is held
+ * (GHSA-p46h-gvvf-m75x): a change to what it rests on after the question
+ * moves its next attempt, the pass does not hold it, and the next pass asks
+ * again with what holds then. The reminder of the other customer stays as it
+ * was claimed.
+ */
+describe('a reminder whose ground changes after the pass asked about it', () => {
+  const mail = { tenantId: north, reason: 'mail' }
+
+  /** Both reminders written and claimed by a pass, by customer. */
+  async function claimedReminders() {
+    await switchOn()
+    due.inspection = [inspectionOf('lehmann'), inspectionOf('vertrag')]
+    await runDeadlinesOf(engine(), north, now)
+
+    const claimed = await database.forTenant(mail, (tx) => outbox.claimDue(tx, now))
+    const of = (who: string) => {
+      const row = claimed.find((message) => message.customerId === customers[who])
+
+      if (!row) {
+        throw new Error(`no reminder to ${who}`)
+      }
+
+      return row
+    }
+
+    return { lehmann: of('lehmann'), vertrag: of('vertrag') }
+  }
+
+  /**
+   * Whether a claimed reminder still has the next attempt its claim set,
+   * asked in the database: a move by a microsecond is below what a `Date`
+   * holds.
+   */
+  async function keptAsClaimed(
+    through: Pick<Pool, 'query'>,
+    message: { readonly id: string; readonly nextAttemptAt: Date },
+  ) {
+    const { rows } = await through.query<{ kept: boolean }>(
+      'select next_attempt_at = $2 as kept from mail_outbox where id = $1',
+      [message.id, message.nextAttemptAt],
+    )
+
+    return rows[0]?.kept
+  }
+
+  /** The deadline a reminder names in its cause. */
+  const deadlineOf = (cause: string) => cause.split(':')[3] ?? ''
+
+  async function restoreLehmann() {
+    await admin.query(
+      `update customers set email = 'klaus.lehmann@example.com', reminder_ground = 'existing_customer',
+          objection_notice_address = 'klaus.lehmann@example.com'
+        where id = $1`,
+      [customers['lehmann']],
+    )
+  }
+
+  const changes: readonly (readonly [
+    string,
+    'lehmann' | 'vertrag',
+    (customer: string, cause: string) => readonly [string, readonly unknown[]],
+  ])[] = [
+    [
+      'an objection',
+      'lehmann',
+      (customer) => ["update customers set reminder_ground = 'objected' where id = $1", [customer]],
+    ],
+    [
+      'the confirmation of the notice taken back',
+      'lehmann',
+      (customer) => [
+        'update customers set objection_notice_address = null where id = $1',
+        [customer],
+      ],
+    ],
+    [
+      'another address',
+      'lehmann',
+      (customer) => [
+        "update customers set email = 'neu.lehmann@example.com' where id = $1",
+        [customer],
+      ],
+    ],
+    [
+      'its contract given notice',
+      'vertrag',
+      (customer) => [
+        `update maintenance_contracts set cancelled_on = '2037-06-01', ends_on = '2037-09-30'
+          where customer_id = $1`,
+        [customer],
+      ],
+    ],
+    [
+      'its contract deleted',
+      'vertrag',
+      (customer) => ['delete from maintenance_contracts where customer_id = $1', [customer]],
+    ],
+    [
+      'its deadline changed',
+      'vertrag',
+      (_, cause) => [
+        'update deadlines set source_id = gen_random_uuid() where id = $1',
+        [deadlineOf(cause)],
+      ],
+    ],
+    [
+      'its deadline deleted',
+      'vertrag',
+      (_, cause) => ['delete from deadlines where id = $1', [deadlineOf(cause)]],
+    ],
+  ]
+
+  // Each change made in a transaction that is taken back.
+  it.each(changes)('is asked again after %s', async (_, who, change) => {
+    const claimed = await claimedReminders()
+    const mine = claimed[who]
+    const other = who === 'lehmann' ? claimed.vertrag : claimed.lehmann
+    const [statement, values] = change(customers[who] ?? '', mine.cause)
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query(statement, [...values])
+
+      expect(await keptAsClaimed(client, mine)).toBe(false)
+      expect(await keptAsClaimed(client, other)).toBe(true)
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
+  })
+
+  it('stays as it was claimed after a change it does not rest on', async () => {
+    const { lehmann, vertrag } = await claimedReminders()
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query(
+        "update customers set name = 'Klaus Lehmann', phone = '0621 123456' where id = $1",
+        [customers['lehmann']],
+      )
+      // Saved whole, as the office saves a customer: address, ground and
+      // notice written with the values they had.
+      await client.query(
+        `update customers set email = email, reminder_ground = reminder_ground,
+            objection_notice_address = objection_notice_address
+          where id = $1`,
+        [customers['lehmann']],
+      )
+      await client.query("update deadlines set status = 'done', closed_at = now() where id = $1", [
+        deadlineOf(lehmann.cause),
+      ])
+      // Written with the values they had, as the reconciling of the
+      // deadlines writes them in every update of one.
+      await client.query(
+        'update deadlines set kind = kind, source_id = source_id, installation_id = installation_id where id = $1',
+        [deadlineOf(vertrag.cause)],
+      )
+      await client.query(
+        'update maintenance_contracts set number = number, ends_on = ends_on where customer_id = $1',
+        [customers['vertrag']],
+      )
+
+      expect(await keptAsClaimed(client, lehmann)).toBe(true)
+      expect(await keptAsClaimed(client, vertrag)).toBe(true)
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
+  })
+
+  // Waiting for its next attempt after a failure, it keeps that wait: being
+  // asked again makes it due no earlier and costs it no attempt.
+  it('keeps the wait for its next attempt when it is asked again', async () => {
+    const { lehmann } = await claimedReminders()
+    const retry = new Date(now.getTime() + 3 * 60 * 60_000)
+
+    // As a failed attempt leaves it.
+    await admin.query('update mail_outbox set next_attempt_at = $2 where id = $1', [
+      lehmann.id,
+      retry,
+    ])
+
+    try {
+      await admin.query("update customers set reminder_ground = 'objected' where id = $1", [
+        customers['lehmann'],
+      ])
+
+      const due = await database.forTenant(mail, (tx) =>
+        outbox.claimDue(tx, new Date(retry.getTime() - 60_000)),
+      )
+
+      expect(due.map((message) => message.id)).not.toContain(lehmann.id)
+    } finally {
+      await restoreLehmann()
+    }
+  })
+
+  // As the office records it, under the rules of the business: the pass does
+  // not hold the reminder it asked about, and the next pass refuses it.
+  it('is not held after an objection the office records, and the next pass refuses it', async () => {
+    const { lehmann } = await claimedReminders()
+
+    try {
+      await database.forTenant({ tenantId: north, userId: 'olga' }, (tx) =>
+        tx.execute(
+          sql`update customers set reminder_ground = 'objected' where id = ${customers['lehmann']}`,
+        ),
+      )
+
+      expect(await database.forTenant(mail, (tx) => outbox.holdWaiting(tx, lehmann))).toBe(false)
+
+      const again = await database.forTenant(mail, (tx) =>
+        outbox.claimDue(tx, new Date(now.getTime() + (claimMinutes + 1) * 60_000)),
+      )
+      const reminder = again.find((message) => message.id === lehmann.id)
+
+      expect(reminder).toBeDefined()
+      await expect(refuseWithheldCustomerMail(database, reminder!)).rejects.toThrow(
+        lapsedReminderMail,
+      )
+    } finally {
+      await restoreLehmann()
+    }
+  })
+
+  // Held while it goes out: the change waits until it is out, and the
+  // reminder stays sent.
+  it('is out before an objection that comes while it is sent, and stays sent', async () => {
+    const { lehmann } = await claimedReminders()
+    let changing: Promise<unknown> = Promise.resolve()
+
+    try {
+      const held = await database.forTenant(mail, async (tx) => {
+        const holds = await outbox.holdWaiting(tx, lehmann)
+
+        changing = admin.query("update customers set reminder_ground = 'objected' where id = $1", [
+          customers['lehmann'],
+        ])
+        await sessionWaitsForALock(admin, 'update customers%')
+
+        return holds
+      })
+
+      await changing
+      await database.forTenant(mail, (tx) => outbox.markSent(tx, lehmann, now))
+
+      expect(held).toBe(true)
+      expect(
+        (await admin.query('select status from mail_outbox where id = $1', [lehmann.id])).rows,
+      ).toEqual([{ status: 'sent' }])
+    } finally {
+      await changing.catch(() => undefined)
+      await restoreLehmann()
+    }
+  })
+
+  // The change holds the write locks of the business before it locks a row of
+  // the outbox, as a mark of the pass does: the mark holds them first here.
+  it('is asked again beside a mark of it, without the two waiting for each other', async () => {
+    const { vertrag } = await claimedReminders()
+    const marking = await admin.connect()
+    let changing: Promise<{ readonly failed: unknown } | null> | null = null
+
+    try {
+      await marking.query('begin')
+      await marking.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
+                set_config('app.reason', 'mail', true)`,
+        [north],
+      )
+      await marking.query('select public.file_naming_lock($1)', [north])
+
+      changing = admin
+        .query(
+          `update maintenance_contracts set cancelled_on = '2037-06-01', ends_on = '2037-09-30'
+            where customer_id = $1`,
+          [customers['vertrag']],
+        )
+        .then(
+          () => null,
+          (error: unknown) => ({ failed: error }),
+        )
+      await sessionWaitsForALock(admin, 'update maintenance_contracts%')
+      await marking.query('update mail_outbox set updated_at = now() where id = $1', [vertrag.id])
+      await marking.query('commit')
+    } finally {
+      await marking.query('rollback').catch(() => undefined)
+      marking.release()
+      await changing
+      await admin.query(
+        `update maintenance_contracts set cancelled_on = null, ends_on = null where customer_id = $1`,
+        [customers['vertrag']],
+      )
+    }
+
+    expect(await changing).toBeNull()
+
+    expect(await keptAsClaimed(admin, vertrag)).toBe(false)
   })
 })
 

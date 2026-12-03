@@ -73,8 +73,17 @@ export interface MailOutboxStore<Message extends OutboxMessage = OutboxMessage> 
    * meanwhile waits until it is out, unless the connection to the database
    * ends while it is sent and lets the row go; one that emptied it after the
    * claim leaves nothing to send (GHSA-rwx6-q8x4-7q47).
+   *
+   * As it was claimed means its attempt and the time its claim set for the
+   * next one. An application moves that time, if only by a microsecond, when
+   * something the message rests on changed after the pass asked about it:
+   * such a message is not held, and the pass that claims it once the claim
+   * runs out asks again (GHSA-p46h-gvvf-m75x).
    */
-  holdWaiting(tx: TenantTransaction, message: Pick<Message, 'id' | 'attempts'>): Promise<boolean>
+  holdWaiting(
+    tx: TenantTransaction,
+    message: Pick<Message, 'id' | 'attempts' | 'nextAttemptAt'>,
+  ): Promise<boolean>
   /**
    * The message went out. A deletion that emptied it meanwhile stays as the
    * deletion left it; anything else that gave it up while it went, the mail
@@ -99,12 +108,14 @@ export interface MailOutboxStore<Message extends OutboxMessage = OutboxMessage> 
    * change or it has been tried often enough. Either way the row stays, with
    * what went wrong, so that a message nobody received is a message somebody
    * can find. `overtaken` when the row is no longer this attempt's: a
-   * deletion gave it up, or another pass claimed it again once its claim ran
-   * out. Nothing is written then, and the pass counts and says nothing.
+   * deletion gave it up, another pass claimed it again once its claim ran
+   * out, or the application moved its next attempt to have it asked again
+   * (`holdWaiting`). Nothing is written then, and the pass counts and says
+   * nothing.
    */
   markFailed(
     tx: TenantTransaction,
-    row: Pick<Message, 'id' | 'attempts'>,
+    row: Pick<Message, 'id' | 'attempts' | 'nextAttemptAt'>,
     failure: MailDeliveryError,
     now: Date,
   ): Promise<'retry' | 'failed' | 'overtaken'>
@@ -188,6 +199,7 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
             eq(outbox.id, message.id),
             eq(outbox.status, 'pending'),
             eq(outbox.attempts, message.attempts),
+            eq(outbox.nextAttemptAt, message.nextAttemptAt),
           ),
         )
         .for('share')
@@ -226,12 +238,14 @@ export function mailOutboxStore<Message extends OutboxMessage>(table: {
         })
         // A deletion that gave the message up meanwhile stays, and so does an
         // attempt claimed after this one once its claim ran out: a failure
-        // that comes late is only that of its own attempt.
+        // that comes late is only that of its own attempt. One moved to be
+        // asked again waits for that, and its next claim, as it is.
         .where(
           and(
             eq(outbox.id, row.id),
             eq(outbox.status, 'pending'),
             eq(outbox.attempts, row.attempts),
+            eq(outbox.nextAttemptAt, row.nextAttemptAt),
           ),
         )
         .returning({ id: outbox.id })

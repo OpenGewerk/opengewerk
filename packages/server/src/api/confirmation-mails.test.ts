@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { berlinClock, instructionsSentence, type JobId, type TenantId } from '@opengewerk/domain'
 import {
+  claimMinutes,
   Database,
   FileStore,
   type MailTransport,
@@ -106,7 +107,8 @@ async function customersOfMails(column: 'appointment_id' | 'job_id', id: string)
   return [...new Set(rows.map((row) => row.customer_id))]
 }
 
-async function cycle() {
+/** A pass of the worker, `ahead` minutes after now. */
+async function cycle(ahead = 0) {
   const { sent, transport } = recording()
 
   await runMailCycle({
@@ -116,7 +118,7 @@ async function cycle() {
     origin: 'https://opengewerk.example.de',
     // The chain a running instance gives its worker.
     attachments: mailAttachments(files, database),
-    now: () => new Date(Date.now() + 1_000),
+    now: () => new Date(Date.now() + 1_000 + ahead * 60_000),
   })
 
   return sent
@@ -521,12 +523,24 @@ describe('a confirmation of an appointment (#315)', () => {
 
     expect(sent.map((mail) => mail.subject)).not.toContain('Ihr Termin, gleich bei anderen')
 
-    const { rows } = await admin.query<{ status: string; last_error: string | null }>(
-      'select status, last_error from mail_outbox where id = $1',
-      [written[0]?.id],
-    )
+    const state = async () =>
+      (
+        await admin.query<{ status: string; last_error: string | null }>(
+          'select status, last_error from mail_outbox where id = $1',
+          [written[0]?.id],
+        )
+      ).rows
 
-    expect(rows).toEqual([{ status: 'failed', last_error: `ECUSTOMER: ${reassignedCustomerMail}` }])
+    // Asked again since the job changed (GHSA-p46h-gvvf-m75x): this pass
+    // neither sends nor marks it, and the one after its claim refuses it.
+    expect(await state()).toEqual([{ status: 'pending', last_error: null }])
+
+    const later = await cycle(claimMinutes + 1)
+
+    expect(later.map((mail) => mail.subject)).not.toContain('Ihr Termin, gleich bei anderen')
+    expect(await state()).toEqual([
+      { status: 'failed', last_error: `ECUSTOMER: ${reassignedCustomerMail}` },
+    ])
   })
 
   it('goes to nobody for a customer without an address, and not about one that is over', async () => {
