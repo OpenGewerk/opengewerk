@@ -588,6 +588,9 @@ async function aWaitingMail(
         recipientName: 'Britta Büro',
         subject: 'Heute fällig: Zähler bei Familie Berg tauschen',
         body: 'Kunde: Familie Berg',
+        // Due, to the millisecond, as a claim sets it: a mark finds the row
+        // by the next attempt it read, which a `Date` holds no finer.
+        nextAttemptAt: new Date(Date.now() - 60_000),
       })
       .returning({ id: mailOutbox.id }),
   )
