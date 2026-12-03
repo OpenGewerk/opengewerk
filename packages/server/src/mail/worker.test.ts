@@ -1,4 +1,4 @@
-import type { IsoDate, TaskId, TenantId } from '@opengewerk/domain'
+import type { CustomerId, IsoDate, TaskId, TenantId } from '@opengewerk/domain'
 import {
   Database,
   MailDeliveryError,
@@ -13,8 +13,9 @@ import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { aMailServer, fakeSmtpServer, testKey } from '@opengewerk/platform-server/testing'
 
-import { mailOutbox, tasks } from '../database/schema/index.js'
+import { customers, mailOutbox, tasks } from '../database/schema/index.js'
 import { taskDue } from '../notifications/notify.js'
+import { restrictCustomer } from '../privacy/customer-erasure.js'
 import {
   applicationDatabaseUrl,
   connect,
@@ -937,6 +938,62 @@ describe('a message to a customer restricted or deleted on its way (GHSA-f2jx-4j
       ).toEqual([{ status: 'failed', last_error: reason }])
     },
   )
+
+  // As the application changes them, under the rules of the business and its
+  // rights on the outbox (the review): the route deletes with the statement
+  // of `customer.write`, the answer to the request restricts as whoever
+  // leads. The mail of another customer and one that went out stay.
+  it('is given up when the application deletes or restricts its customer', async () => {
+    const [deleted, restricted, other] = [newId(), newId(), newId()]
+    const [ofDeleted, ofRestricted, ofOther, sentOfDeleted] = [newId(), newId(), newId(), newId()]
+    const request = newId()
+
+    await admin.query(
+      `begin;
+       select set_config('app.tenant_id', '${west}', true), set_config('app.user_id', 'wera', true),
+              set_config('app.reason', 'Testdaten', true);
+       -- Who leads West: the owner, by the role a business is given.
+       insert into tenant_roles (tenant_id, key, label, rights, leads)
+         values ('${west}', 'owner', 'Inhaber', '{}', true) on conflict do nothing;
+       insert into customers (id, tenant_id, kind, name)
+         values ('${deleted}', '${west}', 'private', 'Familie Berg'),
+                ('${restricted}', '${west}', 'private', 'Familie Lind'),
+                ('${other}', '${west}', 'private', 'Familie Kern');
+       insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, subject, body,
+                                customer_id, status)
+         select m.id, '${west}', 'appointment_confirmation', 'appointment_confirmation:' || m.id, 'Elektro West',
+                'kunde@example.org', 'Ihr Termin', 'Guten Tag', m.customer, m.status::mail_status
+           from (values ('${ofDeleted}'::uuid, '${deleted}'::uuid, 'pending'),
+                        ('${ofRestricted}'::uuid, '${restricted}'::uuid, 'pending'),
+                        ('${ofOther}'::uuid, '${other}'::uuid, 'pending'),
+                        ('${sentOfDeleted}'::uuid, '${deleted}'::uuid, 'sent')) m (id, customer, status);
+       insert into erasure_requests (id, tenant_id, customer_id, received_on, channel, answer_due_on, created_by)
+         values ('${request}', '${west}', '${restricted}', current_date, 'letter', current_date, 'wera');
+       commit;`,
+    )
+
+    const lead = { tenantId: west, userId: 'wera' }
+
+    await database.forTenant(lead, (tx) =>
+      tx
+        .update(customers)
+        .set({ deletedAt: new Date() })
+        .where(eq(customers.id, deleted as CustomerId)),
+    )
+    expect(await database.forTenant(lead, (tx) => restrictCustomer(tx, request))).toBe(true)
+
+    const { rows } = await admin.query<{ id: string; status: string; last_error: string | null }>(
+      'select id, status, last_error from mail_outbox where tenant_id = $1',
+      [west],
+    )
+
+    expect(Object.fromEntries(rows.map((row) => [row.id, [row.status, row.last_error]]))).toEqual({
+      [ofDeleted]: ['failed', deletedCustomerMail],
+      [ofRestricted]: ['failed', restrictedCustomerMail],
+      [ofOther]: ['pending', null],
+      [sentOfDeleted]: ['sent', null],
+    })
+  })
 })
 
 describe('a message out while its mail server is removed', () => {
