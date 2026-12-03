@@ -820,14 +820,17 @@ describe('a message to a customer restricted or deleted on its way (GHSA-f2jx-4j
     await admin.query('update customers set deleted_at = now() where id = $1', [customer])
   }
 
+  // The reason as the pass writes it when it refuses one, code first.
+  const restrictedReason = `ERESTRICTED: ${restrictedCustomerMail}`
+  const deletedReason = `ECUSTOMER: ${deletedCustomerMail}`
   const changes = [
     [
       'restricted on a request for deletion',
       restrict,
-      restrictedCustomerMail,
+      restrictedReason,
       'update erasure_requests%',
     ],
-    ['deleted', remove, deletedCustomerMail, 'update customers%'],
+    ['deleted', remove, deletedReason, 'update customers%'],
   ] as const
 
   // Asked before its files are made; the change comes after the question.
@@ -1002,8 +1005,8 @@ describe('a message to a customer restricted or deleted on its way (GHSA-f2jx-4j
     )
 
     expect(Object.fromEntries(rows.map((row) => [row.id, [row.status, row.last_error]]))).toEqual({
-      [ofDeleted]: ['failed', deletedCustomerMail],
-      [ofRestricted]: ['failed', restrictedCustomerMail],
+      [ofDeleted]: ['failed', deletedReason],
+      [ofRestricted]: ['failed', restrictedReason],
       [ofOther]: ['pending', null],
       [sentOfDeleted]: ['sent', null],
     })

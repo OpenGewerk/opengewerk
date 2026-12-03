@@ -41,7 +41,7 @@ CREATE OR REPLACE FUNCTION "customer_deleted_gives_up_mail"() RETURNS trigger
 AS $$
 BEGIN
 	PERFORM public.give_up_mail_of_customer(new.tenant_id, new.id,
-		'Der Kunde ist inzwischen gelöscht. Die Nachricht geht deshalb nicht mehr hinaus.');
+		'ECUSTOMER: Der Kunde ist inzwischen gelöscht. Die Nachricht geht deshalb nicht mehr hinaus.');
 	RETURN NULL;
 END;
 $$;--> statement-breakpoint
@@ -51,7 +51,7 @@ CREATE OR REPLACE FUNCTION "customer_restricted_gives_up_mail"() RETURNS trigger
 AS $$
 BEGIN
 	PERFORM public.give_up_mail_of_customer(new.tenant_id, new.customer_id,
-		'Der Kunde ist auf einen Antrag auf Löschung eingeschränkt. Die Nachricht geht deshalb nicht mehr hinaus.');
+		'ERESTRICTED: Der Kunde ist auf einen Antrag auf Löschung eingeschränkt. Die Nachricht geht deshalb nicht mehr hinaus.');
 	RETURN NULL;
 END;
 $$;--> statement-breakpoint
