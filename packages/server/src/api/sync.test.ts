@@ -2271,6 +2271,11 @@ describe('what a device gets back', () => {
       '{"operator":"","remark":1e-1000000}',
       `{"operator":"","remark":${'['.repeat(1500)}${']'.repeat(1500)}}`,
       `{"operator":"","remark":${'['.repeat(900)}${']'.repeat(900)}}`,
+      // A key written twice in an inner object, its first value one
+      // PostgreSQL refuses, and an exponent in a text, which is only text.
+      '{"operator":"","remark":{"a":"Familie Berg\\u0000","a":"ok"}}',
+      '{"operator":"","remark":{"a":1e1000000,"a":1}}',
+      '{"operator":"","remark":"Prüfgerät E2026"}',
     ]
     const rows = texts.flatMap((values) =>
       ['vde-0100-722', 'vde-0100-600'].map((key) => ({ id: newId(), key, values })),

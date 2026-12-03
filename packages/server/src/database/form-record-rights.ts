@@ -69,23 +69,32 @@ function namesTheCustomer(): SQL {
 }
 
 /**
- * The keys of the top level of a JSON object as its text writes them, a key
- * written twice twice, each as JSON reads it (`\u006f` is `o`). Only for a
- * text `JSON.parse` read as an object.
+ * A text JSON read, gone through as it is written, without recursion: the
+ * keys of its top level, a key written twice twice, each as JSON reads it
+ * (`\u006f` is `o`), and whether PostgreSQL would take every text and number
+ * in it. `JSON.parse` keeps only the last of two values of one key, while
+ * PostgreSQL refuses the text for the first already, so every text is read
+ * where it is written. Only for a text `JSON.parse` read.
  */
-function keysAsWritten(text: string): string[] {
+function readWritten(text: string): { readonly keys: string[]; readonly sound: boolean } {
   const keys: string[] = []
   let depth = 0
   let at = 0
 
   while (at < text.length) {
-    const character = text[at]
+    const character = text[at] ?? ''
 
     if (character === '"') {
       let end = at + 1
 
       while (end < text.length && text[end] !== '"') {
         end += text[end] === '\\' ? 2 : 1
+      }
+
+      const decoded = JSON.parse(text.slice(at, end + 1)) as string
+
+      if (!storableText(decoded)) {
+        return { keys, sound: false }
       }
 
       let after = end + 1
@@ -95,10 +104,25 @@ function keysAsWritten(text: string): string[] {
       }
 
       if (depth === 1 && text[after] === ':') {
-        keys.push(JSON.parse(text.slice(at, end + 1)) as string)
+        keys.push(decoded)
       }
 
       at = end + 1
+      continue
+    }
+
+    if (character === '-' || (character >= '0' && character <= '9')) {
+      let end = at + 1
+
+      while (end < text.length && '0123456789+-.eE'.includes(text[end] ?? '')) {
+        end += 1
+      }
+
+      if (!storableNumber(text.slice(at, end))) {
+        return { keys, sound: false }
+      }
+
+      at = end
       continue
     }
 
@@ -111,7 +135,23 @@ function keysAsWritten(text: string): string[] {
     at += 1
   }
 
-  return keys
+  return { keys, sound: true }
+}
+
+/**
+ * Whether a number as JSON writes it could stand in PostgreSQL, which
+ * refuses one with too many digits or too large an exponent where JavaScript
+ * reads it as infinite or as zero. Stricter than PostgreSQL: a thousand
+ * characters and an exponent of a thousand at most.
+ */
+function storableNumber(token: string): boolean {
+  const exponent = /[eE]([+-]?[0-9]+)$/.exec(token)?.[1]
+
+  return (
+    token.length <= 1000 &&
+    Number.isFinite(Number(token)) &&
+    (exponent === undefined || Math.abs(Number(exponent)) <= 1000)
+  )
 }
 
 /**
@@ -135,39 +175,6 @@ function storableText(text: string): boolean {
       }
 
       at += 1
-    }
-  }
-
-  return true
-}
-
-/**
- * Whether every text in a value JSON read, its keys included, could stand in
- * PostgreSQL. Gone through without recursion, so that values nested deeper
- * than the stack reaches do not break the list they are asked for.
- */
-function storable(value: unknown): boolean {
-  const pending: unknown[] = [value]
-
-  while (pending.length > 0) {
-    const next = pending.pop()
-
-    if (typeof next === 'string') {
-      if (!storableText(next)) {
-        return false
-      }
-    } else if (Array.isArray(next)) {
-      for (const inner of next) {
-        pending.push(inner)
-      }
-    } else if (typeof next === 'object' && next !== null) {
-      for (const [key, inner] of Object.entries(next)) {
-        if (!storableText(key)) {
-          return false
-        }
-
-        pending.push(inner)
-      }
     }
   }
 
@@ -202,8 +209,7 @@ function fillsFields(fieldsOfTheForm: readonly string[], value: unknown): boolea
  * none, values nobody can look into (`opaque`), or the fields of a JSON
  * object. Opaque are values that are no text, have more brackets than the
  * rule in SQL reads, are no JSON object, hold a text or a number PostgreSQL
- * refuses (an exponent of four digits and more, which JavaScript reads as
- * infinite or zero), or write a key of their top level twice.
+ * refuses where it is written, or write a key of their top level twice.
  */
 type ReadValues = null | 'opaque' | Readonly<Record<string, unknown>>
 
@@ -224,7 +230,7 @@ function readValues(value: unknown): ReadValues {
     }
   }
 
-  if (brackets > mostBrackets || /[eE][+-]?[0-9]{4,}/.test(value)) {
+  if (brackets > mostBrackets) {
     return 'opaque'
   }
 
@@ -236,13 +242,13 @@ function readValues(value: unknown): ReadValues {
     return 'opaque'
   }
 
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) || !storable(parsed)) {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return 'opaque'
   }
 
-  const keys = keysAsWritten(value)
+  const written = readWritten(value)
 
-  if (new Set(keys).size !== keys.length) {
+  if (!written.sound || new Set(written.keys).size !== written.keys.length) {
     return 'opaque'
   }
 
