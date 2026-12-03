@@ -38,8 +38,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 - Die Werkzeuge der Entwicklung nutzen minimatch 11.0.10 statt 11.0.4 und glob 15.0.0 statt 14.0.3 (Overrides in
   `pnpm-workspace.yaml`), die Tests ws 8.23.1 statt 8.21.3 (#1200). Warum: Die alten Fassungen hatten Advisories, und
-  der Kommentar über den Overrides verspricht Fassungen ohne. Die Muster kommen aus der Konfiguration des Repositorys,
-  und minimatch und glob stecken nicht im Abbild. ws kommt mit den Werkzeugen der Tests über die optionale
+  der Kommentar über den Overrides verspricht Fassungen ohne. glob bringt minimatch 11.0.5 in einem eigenen Bündel mit;
+  ein Patch stellt es auf seine ungebündelten Dateien um, damit auch der Bau mit workbox minimatch 11.0.10 nutzt. Die
+  Muster kommen aus der Konfiguration des Repositorys, und minimatch und glob stecken nicht im Abbild. ws kommt mit den Werkzeugen der Tests über die optionale
   Peer-Abhängigkeit vitest von better-auth hinein (#1202).
 - In der Sperrdatei stehen cross-spawn 7.1.2 statt 7.0.6 und terser 5.51.4 statt 5.51.2 (#1198). Warum: Die alten
   Fassungen hatten Advisories, cross-spawn eine Befehlsinjektion unter Windows, über die eslint auf Rechnern der

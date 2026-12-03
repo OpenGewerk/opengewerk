@@ -171,6 +171,7 @@ overrides:
 
 patchedDependencies:
   '@rollup/plugin-node-resolve@16.0.3': be62dc9211d95e5034b7dc50fcd1c89993757756796f2f0b4e9386f191d50e53
+  glob@15.0.0: 88c50319b0c106aa75ed2f8c0ffe03c019bceb6e146c88b208f428f287657a29
 
 importers:
 
@@ -7441,7 +7442,7 @@ snapshots:
     dependencies:
       is-glob: 4.0.3
 
-  glob@15.0.0:
+  glob@15.0.0(patch_hash=88c50319b0c106aa75ed2f8c0ffe03c019bceb6e146c88b208f428f287657a29):
     dependencies:
       minimatch: 11.0.10
       path-scurry: 4.1.0
@@ -8750,7 +8751,7 @@ snapshots:
       eta: 4.6.0
       fast-json-stable-stringify: 2.1.0
       fs-extra: 9.1.0
-      glob: 15.0.0
+      glob: 15.0.0(patch_hash=88c50319b0c106aa75ed2f8c0ffe03c019bceb6e146c88b208f428f287657a29)
       pretty-bytes: 5.6.0
       rollup: 4.63.4
       source-map: 0.8.0

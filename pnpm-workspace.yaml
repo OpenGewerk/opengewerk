@@ -36,7 +36,9 @@ overrides:
   # workbox-build.
   'minimatch@>=7.0.0 <11.0.8': 11.0.10
   # GHSA-3g3m-2fjr-6pw4 and GHSA-qxr8-q827-836c, under workbox-build 7.4.1,
-  # which still asks for ^11.
+  # which still asks for ^11. glob loads a bundle with minimatch 11.0.5 built
+  # in; the patch below points it at its unbundled files, which require
+  # minimatch, so that the override above reaches workbox-build too.
   'glob@>=9.0.0 <14.0.6': 15.0.0
   # GHSA-67mh-4wv8-2f99, under @esbuild-kit/core-utils of drizzle-kit. 0.25 is
   # the line drizzle-kit itself requires, so both resolve to one esbuild.
@@ -51,3 +53,4 @@ overrides:
 
 patchedDependencies:
   '@rollup/plugin-node-resolve@16.0.3': patches/@rollup__plugin-node-resolve@16.0.3.patch
+  glob@15.0.0: patches/glob@15.0.0.patch
