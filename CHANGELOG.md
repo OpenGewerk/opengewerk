@@ -121,20 +121,20 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   ebenso eine Anfrage auf frühen Beginn und ein unterschriebenes Protokoll mit einem Gerät oder Foto außer Sicht. Was
   dieselbe Übertragung oder die Person selbst angelegt hat, gilt dabei als sichtbar, ebenso Kunde, Objekt und Anlage
   jedes Auftrags, den sie sieht: Was der Bildschirm eines Einsatzes aus der Bereitschaft für ihn schreibt, kommt an.
-  Ein Auftrag, von dem das Büro die Person genommen hat, bleibt für diese Prüfung noch 30 Tage sichtbar, nachdem das
-  Gerät ihn verloren hat (durch das Abziehen oder 30 Tage nach dem Abschluss, je nachdem, was früher kam; abholen kann
-  das Gerät ihn nicht), und mit ihm, was der Abgleich mit ihm gab: Anlagen und Geräte am Objekt, Fotos und Dateien.
-  Was das Gerät ohne Netz erfasst hat, als die Person noch zugeordnet war, eine Zeit, eine Notiz, ein Protokoll oder
-  eine Anfrage, kommt an; eine Unterschrift oder Zeile unter einem Beleg folgt weiter der Sicht auf den Beleg. Die
-  Korrektur oder Rücknahme einer eigenen Zeit darf den Auftrag des korrigierten Eintrags auch nach dieser Frist
-  nennen, solange es ihn gibt. Ein eingeschränkter Kunde bleibt außer Sicht, auch sein Objekt neben dem Auftrag eines
-  anderen Kunden, und was ein fehlendes Leserecht verwehrt, öffnet sich weder neben einem Auftrag noch im Fenster.
-  Ausgenommen sind ein Artikel aus dem ganzen Katalog, den ein Gerät nur aus Platzgründen nicht hält, das Zeigen eines
-  Zugangswerts, das ankommen muss, auch wenn der Auftrag inzwischen abgeschlossen ist, und beim Anlegen der Kunde
-  eines Auftrags für alle, die Aufträge anlegen dürfen, wie an der Route, sowie Kunde und Objekt eines Entwurfs. Ein
-  Einsatz aus der Bereitschaft nennt einen Kunden in Sicht, wie ihn sein Bildschirm anbietet. Warum: Der Server fragte
-  nur, ob es den Datensatz im Betrieb gibt. Ein Monteur konnte so an einen fremden Auftrag schreiben und an der
-  Antwort ablesen, ob es eine Kennung gibt.
+  Ein Auftrag bleibt für diese Prüfung noch 30 Tage sichtbar, nachdem das Gerät ihn verloren hat (weil das Büro die
+  Person abgezogen hat oder 30 Tage nach dem Abschluss, je nachdem, was früher kam; abholen kann das Gerät ihn nicht),
+  und mit ihm, was der Abgleich mit ihm gab: Anlagen und Geräte am Objekt, Fotos und Dateien. Was das Gerät ohne Netz
+  erfasst hat, als die Person noch zugeordnet war, eine Zeit, eine Notiz, ein Protokoll oder eine Anfrage, kommt an;
+  eine Unterschrift oder Zeile unter einem Beleg folgt weiter der Sicht auf den Beleg. Die Korrektur oder Rücknahme
+  einer eigenen Zeit darf den Auftrag des korrigierten Eintrags auch nach dieser Frist nennen, solange es ihn gibt.
+  Ein eingeschränkter Kunde bleibt außer Sicht, auch sein Objekt neben dem Auftrag eines anderen Kunden, und was ein
+  fehlendes Leserecht verwehrt, öffnet sich weder neben einem Auftrag noch im Fenster. Ausgenommen sind ein Artikel
+  aus dem ganzen Katalog, den ein Gerät nur aus Platzgründen nicht hält, das Zeigen eines Zugangswerts, das ankommen
+  muss, auch wenn der Auftrag inzwischen abgeschlossen ist, und beim Anlegen der Kunde eines Auftrags für alle, die
+  Aufträge anlegen dürfen, wie an der Route, sowie Kunde und Objekt eines Entwurfs. Ein Einsatz aus der Bereitschaft
+  nennt einen Kunden in Sicht, wie ihn sein Bildschirm anbietet. Warum: Der Server fragte nur, ob es den Datensatz im
+  Betrieb gibt. Ein Monteur konnte so an einen fremden Auftrag schreiben und an der Antwort ablesen, ob es eine
+  Kennung gibt.
 - Das Löschen nach dem Löschkonzept leert jetzt auch die Konflikte aus dem Abgleich zu den Datensätzen, die es leert
   (GHSA-6c73-4mm5-wv3m). Das gilt für Kunden, Objekte und die Daten von Beschäftigten, für offene wie entschiedene
   Konflikte. Sie bleiben ohne Felder und Werte stehen, so wie ein Gerät einen Konflikt über einen Datensatz bekommt, den

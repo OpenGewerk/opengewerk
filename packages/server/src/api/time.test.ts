@@ -338,7 +338,7 @@ describe('a time entry', () => {
         jobId,
       ])
     ).rows[0]?.customer_id
-    const closedOn = async (daysAgo: number) => {
+    const closedOn = async (daysAgo: number, takenOff = true) => {
       const job = (
         (
           await http()
@@ -371,11 +371,11 @@ describe('a time entry', () => {
       } finally {
         back.release(broken)
       }
-      // Taken off two days ago, after the job was closed.
+      // Taken off two days ago, after the job was closed, or still on it.
       await admin.query(
         `insert into job_assignments (tenant_id, job_id, user_id, deleted_at)
-         values ($1, $2, 'jonas', now() - interval '2 days')`,
-        [north.id, job],
+         values ($1, $2, 'jonas', case when $3 then now() - interval '2 days' end)`,
+        [north.id, job, takenOff],
       )
 
       return job
@@ -389,6 +389,13 @@ describe('a time entry', () => {
     expect(await sent(await closedOn(closedJobsStayDays + 10))).toEqual([['applied', null, []]])
     // Closed so long ago that the device let go of it more than 30 days ago.
     expect(await sent(await closedOn(2 * closedJobsStayDays + 1))).toEqual([
+      ['conflict', 'record_missing', ['jobId']],
+    ])
+    // Still on it: the device let go of it when it had been closed for 30 days.
+    expect(await sent(await closedOn(closedJobsStayDays + 10, false))).toEqual([
+      ['applied', null, []],
+    ])
+    expect(await sent(await closedOn(2 * closedJobsStayDays + 1, false))).toEqual([
       ['conflict', 'record_missing', ['jobId']],
     ])
   })

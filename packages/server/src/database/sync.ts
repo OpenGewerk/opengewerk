@@ -231,8 +231,9 @@ async function widened(tx: TenantTransaction, sees: Sees, sender: FoundIdentity)
   }
 
   // The device let go of the job at the earlier of two moments: when its
-  // person was taken off it, and `closedJobsStayDays` after it was closed.
-  // The window runs that long again from there.
+  // person was taken off it, and `closedJobsStayDays` after it was closed,
+  // whether or not the person is still on it. The window runs that long
+  // again from there.
   const day = 24 * 60 * 60 * 1000
   const since = new Date(Date.now() - closedJobsStayDays * day).toISOString()
   const closedSince = new Date(Date.now() - 2 * closedJobsStayDays * day).toISOString()
@@ -241,7 +242,7 @@ async function widened(tx: TenantTransaction, sees: Sees, sender: FoundIdentity)
       from jobs j
       join job_assignments a on a.job_id = j.id and a.tenant_id = j.tenant_id
      where a.user_id = ${userId}
-       and a.deleted_at >= ${since}
+       and (a.deleted_at is null or a.deleted_at >= ${since})
        and j.deleted_at is null
        and (j.status in ('draft', 'active') or j.closed_at >= ${closedSince})
      order by j.id`)
