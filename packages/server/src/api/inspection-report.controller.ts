@@ -17,6 +17,7 @@ import { protocolPrintJob } from '../forms/protocol-print.js'
 import { tradeRules } from '../forms/registry.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles } from './document-files.js'
+import { readableValues } from './protocol-values.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import {
   collectionBudget,
@@ -110,6 +111,7 @@ export class InspectionReportController {
                 this.files,
                 {
                   ...last,
+                  values: readableValues(last.definition, last.values, identity),
                   status: 'signed',
                   keeper: report.keeper,
                   installation: entry.designation,

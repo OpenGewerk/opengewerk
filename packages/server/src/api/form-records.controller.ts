@@ -48,6 +48,7 @@ import { type PrintedProtocol, protocolPrintJob } from '../forms/protocol-print.
 import { tradeForms, tradeRules } from '../forms/registry.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles } from './document-files.js'
+import { readableValues } from './protocol-values.js'
 import { type ProtocolPhotoSource, protocolPhotoSource, withPhotos } from './protocol-photos.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
@@ -163,7 +164,7 @@ export class FormRecordsController {
         return {
           source: await protocolPhotoSource(tx, identity, record, definition, values),
           definition,
-          values,
+          values: readableValues(definition, values, identity),
           performedOn: record.performedOn as IsoDate,
           status: record.status as FormRecordStatus,
           keeper: {

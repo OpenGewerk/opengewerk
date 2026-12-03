@@ -50,6 +50,7 @@ import { tradeForms, tradeRules } from '../forms/registry.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles } from './document-files.js'
+import { readableValues } from './protocol-values.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import {
   collectionBudget,
@@ -458,7 +459,7 @@ export class PvDocumentsController {
               this.files,
               {
                 definition,
-                values: readFormValues(record.values) ?? {},
+                values: readableValues(definition, readFormValues(record.values) ?? {}, identity),
                 performedOn: record.performedOn as IsoDate,
                 status: 'signed',
                 keeper: content.keeper,
