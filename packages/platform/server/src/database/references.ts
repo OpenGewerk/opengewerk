@@ -91,9 +91,11 @@ export interface ReferenceWords {
   readonly mayNameDeleted?: Readonly<Record<string, readonly string[]>>
   /**
    * The references that may name a record out of the sight of whoever writes,
-   * per table and by field, where a narrowing is asked at all (the sync). For
-   * a trace of what happened on a device that held the record then: it has to
-   * arrive though the record went out of its sight before the next exchange.
+   * per table and by field, where a narrowing is asked at all (the sync), in
+   * a record being made and never in a change: for a record that is made for
+   * one the device does not hold, and for a trace of what happened on a device
+   * that held the record then, which has to arrive though the record went out
+   * of its sight before the next exchange.
    */
   readonly mayNameOutOfSight?: Readonly<Record<string, readonly string[]>>
   /** What a record of each table is called in a sentence, with its article. */
@@ -159,7 +161,7 @@ export function referenceChecks(words: ReferenceWords): ReferenceChecks {
         }
 
         const kept =
-          isUuid(value) && !outOfSightToo.includes(field)
+          isUuid(value) && !(creating && outOfSightToo.includes(field))
             ? sees?.(getTableName(target), value)
             : undefined
 

@@ -274,6 +274,41 @@ describe('a draft through the sync', () => {
     ).toEqual([{ n: 0 }])
   })
 
+  // A draft is made for a customer the device does not hold, but a change
+  // does not move it to one: the customer is answered as one that is not
+  // there, and the draft keeps its own (GHSA-2g8f-93q4-fqj4).
+  it('moves no draft to a customer out of sight, and answers it as one that is not there', async () => {
+    const own = await draft(max, 'Entwurf von Max')
+    const { rows } = await admin.query<{ id: string }>(
+      "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Fremd') returning id",
+      [north.id],
+    )
+    const elsewhere = rows[0]?.id ?? ''
+    const moving = (to: string) => ({
+      id: newId<'operation'>(),
+      entity: 'documents',
+      recordId: own.id,
+      kind: 'update',
+      baseVersion: null,
+      patches: [{ field: 'customerId', from: customerId, to }],
+      recordedAt: new Date().toISOString(),
+    })
+    const answered = async (to: string) =>
+      (await push([moving(to)], max)).receipts?.map(({ outcome, reason, fields }) => ({
+        outcome,
+        reason,
+        fields,
+      }))
+
+    expect(await answered(elsewhere)).toEqual(await answered(newId<'customer'>()))
+    expect(await answered(elsewhere)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['customerId'] },
+    ])
+    expect(
+      (await admin.query('select customer_id from documents where id = $1', [own.id])).rows,
+    ).toEqual([{ customer_id: customerId }])
+  })
+
   it('is deleted from the device of whoever made it, and of somebody else only with the right', async () => {
     const own = newId<'document'>()
 

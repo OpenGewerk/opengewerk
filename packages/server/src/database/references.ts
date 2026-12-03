@@ -26,9 +26,10 @@ const mayNameDeleted: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * The references that may name a record out of the sight of whoever writes,
- * per table, in the sync (GHSA-2g8f-93q4-fqj4). Every other one has to name a
- * record the device of the person is given, or one the same transmission
- * made.
+ * per table, in the sync (GHSA-2g8f-93q4-fqj4), in a record being made; a
+ * change never moves a record to one out of sight. Every other one has to
+ * name a record the device of the person is given, or one the same
+ * transmission made.
  *
  * The same showing of a value has to arrive when the job of the site was
  * closed or the person taken off it before the next exchange: the device held
