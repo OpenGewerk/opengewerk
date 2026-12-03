@@ -532,6 +532,7 @@ describe('a version from a device', () => {
           values: { sha256: missing, sizeBytes: 1 },
           current: null,
           sender: null,
+          sees: () => undefined,
         }),
       )
 

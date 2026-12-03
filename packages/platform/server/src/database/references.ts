@@ -89,6 +89,13 @@ export interface ReferenceWords {
    * since a deleted row stays.
    */
   readonly mayNameDeleted?: Readonly<Record<string, readonly string[]>>
+  /**
+   * The references that may name a record out of the sight of whoever writes,
+   * per table and by field, where a narrowing is asked at all (the sync). For
+   * a trace of what happened on a device that held the record then: it has to
+   * arrive though the record went out of its sight before the next exchange.
+   */
+  readonly mayNameOutOfSight?: Readonly<Record<string, readonly string[]>>
   /** What a record of each table is called in a sentence, with its article. */
   readonly called: Readonly<Record<string, string>>
   /** How the sentence names the tenant it did not find the record in. */
@@ -113,12 +120,19 @@ export interface ReferenceChecks {
    * there either: the key would take it, the row exists, and the new record
    * would hang on something no list shows any more. Only a trace of what
    * happened may, in `mayNameDeleted`.
+   *
+   * Where the caller says what the person sees (`sees`, the narrowing of the
+   * sync), a record out of their sight is not there either: a device could
+   * otherwise hang a record on one it is not given, and learn from the answer
+   * that it exists (GHSA-2g8f-93q4-fqj4). Only a trace may, in
+   * `mayNameOutOfSight`.
    */
   missingReference(
     tx: TenantTransaction,
     table: PgTable,
     values: Readonly<Record<string, unknown>>,
     creating: boolean,
+    sees?: (entity: string, recordId: string) => SQL | undefined,
   ): Promise<MissingReference | null>
   /** The sentence a route refuses a missing reference with. */
   missingReferenceText(missing: MissingReference): string
@@ -126,10 +140,12 @@ export interface ReferenceChecks {
 
 export function referenceChecks(words: ReferenceWords): ReferenceChecks {
   const mayNameDeleted = words.mayNameDeleted ?? {}
+  const mayNameOutOfSight = words.mayNameOutOfSight ?? {}
 
   return {
-    async missingReference(tx, table, values, creating) {
+    async missingReference(tx, table, values, creating, sees) {
       const deletedToo = mayNameDeleted[getTableName(table)] ?? []
+      const outOfSightToo = mayNameOutOfSight[getTableName(table)] ?? []
 
       for (const { field, target, required } of referencesOf(table)) {
         const value = values[field]
@@ -142,7 +158,15 @@ export function referenceChecks(words: ReferenceWords): ReferenceChecks {
           continue
         }
 
-        if (!isUuid(value) || !(await exists(tx, target, value, deletedToo.includes(field)))) {
+        const kept =
+          isUuid(value) && !outOfSightToo.includes(field)
+            ? sees?.(getTableName(target), value)
+            : undefined
+
+        if (
+          !isUuid(value) ||
+          !(await exists(tx, target, value, deletedToo.includes(field), kept))
+        ) {
           return { field, target: getTableName(target) }
         }
       }
@@ -163,6 +187,7 @@ async function exists(
   target: PgTable,
   id: string,
   deletedToo: boolean,
+  kept: SQL | undefined,
 ): Promise<boolean> {
   const columns = getTableColumns(target) as Record<string, PgColumn>
   const key = columns['id']
@@ -172,8 +197,11 @@ async function exists(
     throw new Error(`The table ${getTableName(target)} has no id to find a record by`)
   }
 
-  const condition: SQL | undefined =
-    deletedAt && !deletedToo ? and(eq(key, id), isNull(deletedAt)) : eq(key, id)
+  const condition: SQL | undefined = and(
+    eq(key, id),
+    deletedAt && !deletedToo ? isNull(deletedAt) : undefined,
+    kept,
+  )
   const found = await tx.select({ id: key }).from(target).where(condition)
 
   return found.length > 0
