@@ -21,6 +21,7 @@ import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
+import { inTheMorningOf } from '../deadlines/test-clock.js'
 
 /**
  * The open items (#327): a payment of a customer spread over its open
@@ -2378,7 +2379,7 @@ describe('the deadline of an open invoice', () => {
     const watch = await business('Elektro Wacht GmbH', { chart: 'skr03' })
 
     await issued(watch)
-    await runDeadlinesOf({ database }, watch.id, new Date())
+    await runDeadlinesOf({ database }, watch.id, inTheMorningOf(today))
 
     const kinds = async (who: string) =>
       (
