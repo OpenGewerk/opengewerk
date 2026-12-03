@@ -166,6 +166,21 @@ const sync = serverSync<Courier>({
     closedShelf,
     privateText,
     shelfAlong,
+    // A line of 4711 pieces takes itself out of sight as it is checked, after
+    // it was read and before it is written, for the test of what a push does
+    // with a record that leaves the sight of the person meanwhile.
+    async ({ tx, operation }) => {
+      if (
+        operation.entity === 'letter_lines' &&
+        operation.patches.some((patch) => patch.field === 'quantity' && patch.to === 4711)
+      ) {
+        // Through a sequence, which a try taken back does not take back, as it
+        // does not a change another transaction committed.
+        await tx.execute(sql`select nextval('probe_out_of_sight')`)
+      }
+
+      return null
+    },
   ],
   complete: ({ operation, values, current, sender }) => {
     if (operation.entity === 'letter_seals') {
@@ -537,6 +552,75 @@ describe('applying what a device queued up', () => {
         ]),
       ),
     ).toEqual([{ outcome: 'applied', reason: null, fields: [] }])
+  })
+
+  // A line goes out of sight between the read and the write, as when an
+  // assignment is taken away meanwhile and the line keeps its version. The
+  // write finds it no longer in sight, reads it again, and answers it as one
+  // that is not there, as for a line that never was, also though its letter
+  // can no longer be compared.
+  it('reads a record again that goes out of sight between reading and writing, and answers it as one that is not there', async () => {
+    const letterId = newId<'letter'>()
+    const lineId = newId<'letter-line'>()
+    const outOfSight = () => (entity: string) =>
+      entity === 'letter_lines' ? sql`not (select is_called from probe_out_of_sight)` : undefined
+    const changing = (recordId: string) =>
+      inTenant(north.id, (tx) =>
+        sync.applyOperations(
+          tx,
+          north.id,
+          [
+            operation({
+              entity: 'letter_lines',
+              recordId,
+              kind: 'update',
+              patches: [{ field: 'quantity', from: 3, to: 4711 }],
+            }),
+          ],
+          courier,
+          outOfSight,
+        ),
+      )
+
+    await send(north.id, [
+      operation({
+        entity: 'letters',
+        recordId: letterId,
+        patches: [{ field: 'subject', to: 'Angebot' }],
+      }),
+      operation({
+        entity: 'letter_lines',
+        recordId: lineId,
+        patches: [
+          { field: 'letterId', to: letterId },
+          { field: 'quantity', to: 3 },
+        ],
+      }),
+    ])
+    await admin.query(
+      'create sequence probe_out_of_sight; grant usage, select on sequence probe_out_of_sight to public',
+    )
+
+    try {
+      const goneMeanwhile = await changing(lineId)
+      const never = await changing(newId<'letter-line'>())
+
+      expect(outcomes(goneMeanwhile)).toEqual(outcomes(never))
+      expect(outcomes(goneMeanwhile)).toMatchObject([
+        { outcome: 'conflict', reason: 'record_missing' },
+      ])
+    } finally {
+      await admin.query('drop sequence probe_out_of_sight')
+    }
+
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx
+          .select({ quantity: letterLines.quantity })
+          .from(letterLines)
+          .where(eq(letterLines.id, lineId)),
+      ),
+    ).toEqual([{ quantity: 3 }])
   })
 
   // Whether a person sees a record can depend on what it holds: a note that

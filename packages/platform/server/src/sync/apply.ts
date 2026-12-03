@@ -629,10 +629,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // lock of the first is held, and waiting for the second as well could
       // wait in a circle with a transmission that holds the second and wants
       // the first. The transmission goes back to the device, which sends it
-      // again (CodeRabbit on #1074).
+      // again (CodeRabbit on #1074). A record gone out of sight since the
+      // first try has no parent to compare; it is one that is not there.
       if (attempt === 1) {
         firstParent = parent
-      } else if (parent !== firstParent) {
+      } else if (current !== null && parent !== firstParent) {
         throw new Error(
           `The record ${operation.recordId} went to another parent while it was being written`,
         )
@@ -731,11 +732,16 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
           await db.insert(table).values({ ...complete, id: operation.recordId, tenantId } as never)
         } else {
           const decidedOn = current?.['version']
+          // Still in sight as well (`narrow`): an assignment taken away after
+          // the read leaves the version as it was, and the write would land on
+          // a record the person no longer sees. It is then read again, and is
+          // one that is not there.
           const unchanged = and(
             eq(id, operation.recordId),
             columns['version'] && typeof decidedOn === 'number'
               ? eq(columns['version'], decidedOn)
               : undefined,
+            kept,
           )
           const written = await db
             .update(table)
