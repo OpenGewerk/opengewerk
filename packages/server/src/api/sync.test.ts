@@ -1883,6 +1883,90 @@ describe('what a device gets back', () => {
     expect(JSON.stringify(shown)).not.toContain('Familie Berg')
   })
 
+  // Somebody without the right to see customers who enters the operator on
+  // site keeps the protocol and goes on with it, in the same transmission
+  // and in the next: what it holds is what they wrote. Once the office
+  // changes it, it is kept from them again.
+  it('keeps a protocol for whoever entered the operator, until somebody else changes it', async () => {
+    const wallbox = await installation('Wallbox, Betreiber vor Ort')
+    const id: string = newId()
+    const identity = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: ['office'],
+      rights: [...permissionsOfRoles(['office'])].filter((right) => right !== 'customer.read'),
+    })
+    const noCustomers = onDevice(identity, 'telefon-vor-ort')
+    const empty = '{"operator":""}'
+    const berg = '{"operator":"Familie Berg"}'
+    const pulled = async () =>
+      (
+        (
+          (await http().get('/sync?since=0').set('x-test-identity', identity).expect(200)).body as {
+            changes: { entity: string; rows: Record<string, unknown>[] }[]
+          }
+        ).changes.find((change) => change.entity === 'form_records')?.rows ?? []
+      ).map((row) => row['id'])
+
+    await admin.query(
+      `insert into form_records
+         (id, tenant_id, definition_key, definition_version, installation_id, performed_on, status, values)
+       values ($1, $2, 'vde-0100-722', 1, $3, '2026-11-02', 'draft', $4)`,
+      [id, north.id, wallbox.id, empty],
+    )
+
+    const onSite = await push(noCustomers, 'telefon-vor-ort', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 1,
+        patches: [{ field: 'values', from: empty, to: berg }],
+      }),
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 2,
+        patches: [{ field: 'performedOn', from: '2026-11-02', to: '2026-11-03' }],
+      }),
+    ])
+    const later = await push(noCustomers, 'telefon-vor-ort', [
+      change({
+        entity: 'form_records',
+        recordId: id,
+        baseVersion: 3,
+        patches: [{ field: 'performedOn', from: '2026-11-03', to: '2026-11-04' }],
+      }),
+    ])
+
+    expect([...onSite.receipts, ...later.receipts].map((receipt) => receipt.outcome)).toEqual([
+      'applied',
+      'applied',
+      'applied',
+    ])
+    expect(await pulled()).toContain(id)
+
+    // The office writes the operator anew.
+    await admin.query(
+      `begin; set local app.user_id = 'buero';
+       update form_records set values = '{"operator":"Familie Berg, Birkenweg 7"}' where id = '${id}';
+       commit;`,
+    )
+
+    expect(await pulled()).not.toContain(id)
+    expect(
+      (
+        await push(noCustomers, 'telefon-vor-ort', [
+          change({
+            entity: 'form_records',
+            recordId: id,
+            baseVersion: 5,
+            patches: [{ field: 'performedOn', from: '2026-11-04', to: '2026-11-05' }],
+          }),
+        ])
+      ).receipts.map((receipt) => [receipt.outcome, receipt.reason]),
+    ).toEqual([['conflict', 'record_missing']])
+  })
+
   // A device without the right to see customers that sends a change to a
   // protocol naming the operator gets the answer it would get for a protocol
   // that is not there, whether or not it guessed the operator, and changes

@@ -309,14 +309,27 @@ export function keptNamesTheJob(kept: Readonly<Record<string, unknown>>): boolea
  * (GHSA-cf5m-c47g-5jrv), as the prints show them (GHSA-3j7w-89qg-mfxh): an
  * acceptance of a job without an installation only with the right to see
  * jobs, and a protocol that names the customer only with the right to see
- * customers. Undefined where the person may read them all.
+ * customers, or for whoever changed it last. Somebody without that right who
+ * enters the operator on site keeps the protocol and goes on with it: what
+ * it holds then is what they wrote themselves. Once somebody else changes
+ * it, it is kept from them again. Never unknown (`is not distinct from`),
+ * like the rest of the rule. Undefined where the person may read them all.
  */
-export function readableFormRecords(identity: Parameters<typeof isAllowed>[0]): SQL | undefined {
+export function readableFormRecords(
+  identity: Parameters<typeof isAllowed>[0] & { readonly userId: string },
+): SQL | undefined {
   const parts = [
     ...(isAllowed(identity, 'job.read')
       ? []
       : [or(isNotNull(formRecords.installationId), isNotNull(formRecords.applianceId))]),
-    ...(isAllowed(identity, 'customer.read') ? [] : [not(namesTheCustomer())]),
+    ...(isAllowed(identity, 'customer.read')
+      ? []
+      : [
+          or(
+            not(namesTheCustomer()),
+            sql`${formRecords.updatedBy} is not distinct from ${identity.userId}`,
+          ),
+        ]),
   ]
 
   return parts.length === 0 ? undefined : and(...parts)
@@ -338,7 +351,7 @@ export function readableFormRecords(identity: Parameters<typeof isAllowed>[0]): 
  */
 export async function formRecordsNarrowedBy(
   tx: TenantTransaction,
-  identity: Parameters<typeof isAllowed>[0],
+  identity: Parameters<typeof isAllowed>[0] & { readonly userId: string },
   within: SQL | undefined,
 ): Promise<string | null> {
   const readable = readableFormRecords(identity)

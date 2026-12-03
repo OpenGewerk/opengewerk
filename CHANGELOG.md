@@ -124,7 +124,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   an einen Zugang mit „Aufträge ansehen“, ein Protokoll, das den Kunden als Betreiber oder Auftraggeber nennt oder von
   dieser Seite unterschrieben ist, nur an einen mit „Kunden ansehen“. Ein Gerät, dem eines der beiden Rechte genommen
   wird, wirft die Protokolle weg und holt sie neu, ebenso, wenn ein Protokoll in seinem Bereich erst später den Kunden
-  nennt oder ihn nicht mehr nennt. Was ein Konflikt über ein Protokoll vom Gerät hält, misst die Liste der Konflikte an
+  nennt oder ihn nicht mehr nennt. Wer den Betreiber selbst einträgt, behält das Protokoll, bis jemand anders es ändert.
+  Was ein Konflikt über ein Protokoll vom Gerät hält, misst die Liste der Konflikte an
   derselben Regel. Die mitgelieferten Rollen betrifft das nicht. Warum: Der Abgleich verlangte nur „Anlagen ansehen“, und
   eine eigene Rolle bekam so Namen, Anschriften und Aufträge auf ihr Gerät, die er ihr sonst nicht gab.
 - Eine Änderung oder Löschung, die ein Gerät an einen Datensatz schickt, den der Abgleich der Person vorenthält,
