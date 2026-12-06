@@ -573,17 +573,33 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     await tx.execute(sql`savepoint opengewerk_sync_stand_in`)
 
     let stood: OperationReceipt
+    let left: RecordState | null = null
+    const shadowId = newId<'record'>()
 
     try {
+      const apart = new Proxy(tx, {})
+
       stood = await applyOne(
-        new Proxy(tx, {}),
+        apart,
         tenantId,
-        { ...sent, id: newId<'operation'>(), recordId: newId<'record'>() },
+        { ...sent, id: newId<'operation'>(), recordId: shadowId },
         sender,
         locking,
         sees,
         true,
       )
+
+      // The row the create left under the fresh id, before it is taken back:
+      // what a second create of the id in this transmission is decided on,
+      // as one of a record made here would be (`stoodIn`).
+      const table = tableFor(operation.entity)
+      const id = table ? (getTableColumns(table) as Record<string, PgColumn>)['id'] : undefined
+
+      if (stood.outcome === 'applied' && table && id) {
+        const [row] = await apart.select().from(table).where(eq(id, shadowId))
+
+        left = row ? toRecordState(table, row as Record<string, unknown>) : null
+      }
     } finally {
       await tx.execute(sql`rollback to savepoint opengewerk_sync_stand_in`)
       await tx.execute(sql`release savepoint opengewerk_sync_stand_in`)
@@ -599,6 +615,10 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
 
     standIns.add(receipt)
 
+    if (left !== null) {
+      standingStates.set(receipt, left)
+    }
+
     return receipt
   }
 
@@ -610,7 +630,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     locking: Locking,
     sees: Sees,
     standingIn = false,
-    stoodIn: ReadonlySet<string> = new Set(),
+    stoodIn: ReadonlyMap<string, RecordState> = new Map(),
   ): Promise<OperationReceipt> {
     // One at a time for one operation, until the transaction ends. The
     // question below was asked without it: a device that sent its queue again
@@ -754,9 +774,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
 
       // A create of an id this transmission stood in for already: as a create
       // of a record it made itself would be, the record found again.
-      const repeated =
-        operation.kind === 'create' &&
-        stoodIn.has(`${operation.entity}:${operation.recordId.toLowerCase()}`)
+      const stood =
+        operation.kind === 'create'
+          ? stoodIn.get(`${operation.entity}:${operation.recordId.toLowerCase()}`)
+          : undefined
+      const repeated = stood !== undefined
 
       // A create under an id the tenant has, out of the person's sight: not
       // the device's own create arriving twice, which it sees.
@@ -775,14 +797,22 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         return await standIn(tx, tenantId, sent, operation, sender, locking, sees)
       }
 
-      const parentRecord = await parentFor(tx, operation, current, sees)
+      // A repeated create is decided on the row the create that stood in
+      // left, and never on the one that has the id: nothing of that row, not
+      // even the parent it hangs on, goes into the answer.
+      const parentRecord = await parentFor(tx, operation, repeated ? stood : current, sees)
 
       // The lock of the parent may have been waited for, and under read
       // committed the record, read before it, is then older than the parent
       // read after it: a line read in one letter, judged by the letter it has
       // left since (CodeRabbit on #1074). A record that changed meanwhile is
       // read again.
-      if (parentRecord !== null && current !== null && (await changedSinceRead(tx, current))) {
+      if (
+        !repeated &&
+        parentRecord !== null &&
+        current !== null &&
+        (await changedSinceRead(tx, current))
+      ) {
         if (attempt >= mostAttempts) {
           throw changedEveryTime()
         }
@@ -790,11 +820,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         continue
       }
 
-      // Decided on a record that is there and holds nothing: the one that has
-      // the id is not what a create of the transmission's own would find, and
-      // nothing of it goes into a conflict.
+      // Decided on the row the create that stood in left, as a second create
+      // of a record made here is decided on that record, and nothing of the
+      // row that has the id goes into a conflict.
       if (repeated) {
-        const again = rules.decideMerge(operation, {}, parentRecord)
+        const again = rules.decideMerge(operation, stood, parentRecord)
 
         return await record(
           application.conflictMarks,
@@ -1039,7 +1069,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // before, and may name the records it holds by key. A create sent again
       // made nothing now; its record is seen as any other.
       const made = new Set<string>()
-      const stoodIn = new Set<string>()
+      const stoodIn = new Map<string, RecordState>()
       const sees: Sees = (entity, recordId) =>
         made.has(`${entity}:${recordId.toLowerCase()}`) ? undefined : narrow?.(entity)
 
@@ -1065,9 +1095,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
             // A create that stood in for an id taken out of sight made
             // nothing: its id stays out of sight, and a second create of it
             // in this transmission is answered as one of a record made here.
-            if (standIns.has(receipt)) {
-              stoodIn.add(key)
-            } else {
+            const left = standingStates.get(receipt)
+
+            if (left !== undefined) {
+              stoodIn.set(key, left)
+            } else if (!standIns.has(receipt)) {
               made.add(key)
             }
           }
@@ -1364,6 +1396,12 @@ type Sees = (entity: string, recordId: string) => SQL | undefined
  * applied as far as the device is told, and made by nobody.
  */
 const standIns = new WeakSet<OperationReceipt>()
+
+/**
+ * The row an applied create that stood in left under its fresh id, read
+ * before it was taken back, by its receipt (`standIn`).
+ */
+const standingStates = new WeakMap<OperationReceipt, RecordState>()
 
 /** Whether the record under an id is in sight, as `kept` narrows it. */
 async function inSight(

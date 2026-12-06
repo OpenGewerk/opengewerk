@@ -758,6 +758,80 @@ describe('applying what a device queued up', () => {
     ])
   })
 
+  // A line hangs on its letter (`gateFrom`), and a second create of it that
+  // does not name the letter is decided on the line the first one left, not
+  // on the one that has the id, nor on the letter that one hangs on.
+  describe('a second create of a taken line in the same transmission', () => {
+    const lineOn = (lineId: string, letterId?: string) =>
+      operation({
+        entity: 'letter_lines',
+        recordId: lineId,
+        patches: [
+          ...(letterId ? [{ field: 'letterId', to: letterId }] : []),
+          { field: 'quantity', to: 2 },
+        ],
+      })
+    const letterIn = async (tenantId: TenantId) => {
+      const letterId = newId<'letter'>()
+
+      await send(tenantId, [
+        operation({
+          entity: 'letters',
+          recordId: letterId,
+          patches: [{ field: 'subject', to: 'Angebot' }],
+        }),
+      ])
+
+      return letterId
+    }
+    const twice = (
+      lineId: string,
+      draft: string,
+      narrowing?: () => (entity: string) => ReturnType<typeof sql> | undefined,
+    ) =>
+      inTenant(north.id, (tx) =>
+        sync.applyOperations(
+          tx,
+          north.id,
+          [lineOn(lineId, draft), lineOn(lineId)],
+          courier,
+          narrowing,
+        ),
+      ).then(outcomes)
+    const asForAFreeId = [
+      { outcome: 'applied', reason: null, fields: [] },
+      { outcome: 'skipped', reason: 'already_there', fields: [] },
+    ]
+
+    it('is answered as for a free id when another tenant has the id', async () => {
+      const taken = newId<'letter-line'>()
+
+      await send(south.id, [lineOn(taken, await letterIn(south.id))])
+
+      const draft = await letterIn(north.id)
+
+      expect(await twice(newId<'letter-line'>(), draft)).toEqual(asForAFreeId)
+      expect(await twice(taken, draft)).toEqual(asForAFreeId)
+    })
+
+    it('is answered as for a free id when a line out of sight under a fixed letter has the id', async () => {
+      const taken = newId<'letter-line'>()
+      const fixed = await letterIn(north.id)
+
+      await send(north.id, [lineOn(taken, fixed)])
+      await inTenant(north.id, (tx) =>
+        tx.update(letters).set({ status: 'sent' }).where(eq(letters.id, fixed)),
+      )
+
+      const draft = await letterIn(north.id)
+      const withoutTheFixedOne = () => (entity: string) =>
+        entity === 'letter_lines' ? sql`${letterLines.letterId} <> ${fixed}` : undefined
+
+      expect(await twice(newId<'letter-line'>(), draft, withoutTheFixedOne)).toEqual(asForAFreeId)
+      expect(await twice(taken, draft, withoutTheFixedOne)).toEqual(asForAFreeId)
+    })
+  })
+
   it('still answers a create the person sent twice, in sight, as already there', async () => {
     const noteId = newId<'note'>()
     const create = () =>
