@@ -1022,7 +1022,11 @@ describe('applying what a device queued up', () => {
       }),
     ])
 
-    const sealedTwice = async (sealId: string, spelt: (id: string) => string = (id) => id) => {
+    const sealedTwice = async (
+      sealId: string,
+      spelt: (id: string) => string = (id) => id,
+      narrowing?: () => (entity: string) => ReturnType<typeof sql> | undefined,
+    ) => {
       const letterId = newId<'letter'>()
       const seal = (named: string) =>
         operation({
@@ -1042,7 +1046,17 @@ describe('applying what a device queued up', () => {
         }),
       ])
 
-      return outcomes(await send(north.id, [seal(letterId), seal(spelt(letterId))]))
+      return outcomes(
+        await inTenant(north.id, (tx) =>
+          sync.applyOperations(
+            tx,
+            north.id,
+            [seal(letterId), seal(spelt(letterId))],
+            courier,
+            narrowing,
+          ),
+        ),
+      )
     }
 
     expect(await sealedTwice(takenSeal)).toEqual(await sealedTwice(newId<'seal'>()))
@@ -1051,6 +1065,15 @@ describe('applying what a device queued up', () => {
 
     expect(await sealedTwice(takenSeal, inCapitals)).toEqual(
       await sealedTwice(newId<'seal'>(), inCapitals),
+    )
+
+    // A device that holds only open letters: the seal takes its letter out of
+    // sight, and the second seal finds none, whichever id it names.
+    const openLettersOnly = () => (entity: string) =>
+      entity === 'letters' ? sql`${letters.status} = 'draft'` : undefined
+
+    expect(await sealedTwice(takenSeal, undefined, openLettersOnly)).toEqual(
+      await sealedTwice(newId<'seal'>(), undefined, openLettersOnly),
     )
   })
 

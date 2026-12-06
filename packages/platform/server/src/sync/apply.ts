@@ -1475,10 +1475,15 @@ function asLeft(stood: StandingState, now: RecordState | null): RecordState | nu
   if (
     now === null ||
     stood.before === null ||
-    stood.after === null ||
     !sameValue(now['id'] ?? null, stood.before['id'] ?? null)
   ) {
     return now
+  }
+
+  // The create took its parent out of sight, or away: so it stays for the
+  // repeat, as it would after a create that stayed.
+  if (stood.after === null) {
+    return null
   }
 
   const merged: Record<string, unknown> = { ...now }
