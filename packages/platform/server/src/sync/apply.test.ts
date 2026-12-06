@@ -1022,14 +1022,14 @@ describe('applying what a device queued up', () => {
       }),
     ])
 
-    const sealedTwice = async (sealId: string) => {
+    const sealedTwice = async (sealId: string, spelt: (id: string) => string = (id) => id) => {
       const letterId = newId<'letter'>()
-      const seal = () =>
+      const seal = (named: string) =>
         operation({
           entity: 'letter_seals',
           recordId: sealId,
           patches: [
-            { field: 'letterId', to: letterId },
+            { field: 'letterId', to: named },
             { field: 'sealedBy', to: 'Olga' },
           ],
         })
@@ -1042,10 +1042,16 @@ describe('applying what a device queued up', () => {
         }),
       ])
 
-      return outcomes(await send(north.id, [seal(), seal()]))
+      return outcomes(await send(north.id, [seal(letterId), seal(spelt(letterId))]))
     }
 
     expect(await sealedTwice(takenSeal)).toEqual(await sealedTwice(newId<'seal'>()))
+    // The second names the letter in capitals: the same letter all the same.
+    const inCapitals = (id: string) => id.toUpperCase()
+
+    expect(await sealedTwice(takenSeal, inCapitals)).toEqual(
+      await sealedTwice(newId<'seal'>(), inCapitals),
+    )
   })
 
   it('sends no version back for a create that stood in, once the record that has the id is in sight', async () => {

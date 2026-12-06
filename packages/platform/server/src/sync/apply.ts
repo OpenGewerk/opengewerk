@@ -832,10 +832,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // even the parent it hangs on, goes into the answer.
       const parentRecord = !repeated
         ? await parentFor(tx, operation, current, sees)
-        : parentReference(operation, stood.row) ===
-            parentReference({ ...operation, patches: [] }, stood.row)
-          ? asLeft(stood, await parentFor(tx, operation, stood.row, sees))
-          : await parentFor(tx, operation, stood.row, sees)
+        : asLeft(stood, await parentFor(tx, operation, stood.row, sees))
 
       // The lock of the parent may have been waited for, and under read
       // committed the record, read before it, is then older than the parent
@@ -1473,7 +1470,14 @@ interface StandingState {
  * as it would be after a create that stayed.
  */
 function asLeft(stood: StandingState, now: RecordState | null): RecordState | null {
-  if (now === null || stood.before === null || stood.after === null) {
+  // Another parent than the one the create that stood in hung on, whatever
+  // spelling names it, is read as it is.
+  if (
+    now === null ||
+    stood.before === null ||
+    stood.after === null ||
+    !sameValue(now['id'] ?? null, stood.before['id'] ?? null)
+  ) {
     return now
   }
 
