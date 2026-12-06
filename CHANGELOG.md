@@ -136,7 +136,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   weitere Schritt mit ihr kann sie zeigen. Eine Änderung oder ein Datensatz darunter bekommt `record_missing` statt
   `applied`, auch in derselben Übertragung; ein Anlegen derselben Kennung in einer späteren Übertragung bekommt
   `applied` statt `already_there`; dasselbe Anlegen unter derselben Vorgangskennung kommt ohne Version zurück; beim
-  nächsten Abholen fehlt der Datensatz; und was das Anlegen an anderen Datensätzen bewirkt hätte (ein Beleg, der mit
+  nächsten Abholen fehlt der Datensatz, und die Liste der Konflikte kann andere Werte zeigen; und was das Anlegen an anderen Datensätzen bewirkt hätte (ein Beleg, der mit
   der Unterschrift `signed` wird), bleibt aus, sodass eine Operation daran danach anders beantwortet werden kann. Nur
   die Antwort auf das Anlegen selbst sagt nichts mehr. Sendet die Person ihr eigenes Anlegen noch einmal, heißt die
   Antwort weiter `already_there`, solange sie den Datensatz sieht.
