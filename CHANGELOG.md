@@ -131,7 +131,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   scheiterte die ganze Übertragung am Primärschlüssel. Jetzt läuft in beiden Fällen dasselbe Anlegen unter einer
   frischen Kennung mit allen Prüfungen, wird wieder zurückgenommen, und seine Antwort geht an das Gerät, samt Version
   oder Konflikt. Geschrieben wird nichts, auch nicht von einer Änderung, die in derselben Übertragung folgt. Ein
-  zweites Anlegen derselben Kennung in derselben Übertragung heißt `already_there`, wie bei einer freien. Ganz verbergen
+  zweites Anlegen derselben Kennung in derselben Übertragung wird beantwortet wie bei einer freien, meist mit
+  `already_there`. Ganz verbergen
   lässt sich eine vergebene Kennung damit nicht, und das ist so entschieden: Jeder weitere Schritt mit ihr kann sie
   zeigen. Eine Änderung oder ein Datensatz darunter bekommt `record_missing` statt `applied`, auch in derselben
   Übertragung; ein Anlegen derselben Kennung in einer späteren Übertragung bekommt `applied` statt `already_there`;

@@ -657,6 +657,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     standingIn = false,
     stoodIn: ReadonlyMap<string, StandingState> = new Map(),
   ): Promise<OperationReceipt> {
+    // The marks of a conflict, measured once: a create that stands in writes
+    // its conflict only to take it back, and `standIn` keeps the one that
+    // stays, measured then.
+    const marksOf = standingIn ? undefined : application.conflictMarks
+
     // One at a time for one operation, until the transaction ends. The
     // question below was asked without it: a device that sent its queue again
     // while the first transmission was still being applied found no receipt,
@@ -718,7 +723,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     const table = tableFor(sent.entity)
 
     if (!table) {
-      return await record(application.conflictMarks, tx, tenantId, sent, {
+      return await record(marksOf, tx, tenantId, sent, {
         outcome: 'conflict',
         reason: 'unknown_entity',
         fields: [],
@@ -857,7 +862,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         const again = rules.decideMerge(operation, stood.row, parentRecord)
 
         return await record(
-          application.conflictMarks,
+          marksOf,
           tx,
           tenantId,
           operation,
@@ -874,7 +879,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       const decision = rules.decideMerge(operation, current, parentRecord)
 
       if (decision.outcome === 'skip') {
-        return await record(application.conflictMarks, tx, tenantId, operation, {
+        return await record(marksOf, tx, tenantId, operation, {
           outcome: 'skipped',
           reason: decision.reason,
           fields: [],
@@ -882,7 +887,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       }
 
       if (decision.outcome === 'conflict') {
-        return await record(application.conflictMarks, tx, tenantId, operation, {
+        return await record(marksOf, tx, tenantId, operation, {
           outcome: 'conflict',
           reason: decision.reason,
           fields: decision.fields,
@@ -1054,7 +1059,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       }
 
       if (tried.kind === 'refused') {
-        return await record(application.conflictMarks, tx, tenantId, operation, {
+        return await record(marksOf, tx, tenantId, operation, {
           outcome: 'conflict',
           reason: tried.reason,
           fields: tried.fields,
@@ -1066,7 +1071,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         await application.afterWrite({ ...tried.context, tx, values: tried.complete })
       }
 
-      return await record(application.conflictMarks, tx, tenantId, operation, {
+      return await record(marksOf, tx, tenantId, operation, {
         outcome: 'applied',
         reason: null,
         fields: [],
