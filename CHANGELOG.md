@@ -125,6 +125,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Legt ein Gerät über den Abgleich einen Datensatz unter einer Kennung an, die schon vergeben ist, verrät die Antwort
+  das nicht mehr (GHSA-w67h-gjjv-8499, GHSA-g352-hcgf-h75m). Bisher hieß es `already_there`, wenn der Datensatz im
+  Betrieb außerhalb der Sicht der Person lag, und bei einer Kennung aus einem anderen Betrieb scheiterte die ganze
+  Übertragung am Primärschlüssel. Wer eine Kennung kannte, konnte so in einem Schritt ablesen, ob es sie gibt. Jetzt
+  läuft in beiden Fällen dasselbe Anlegen unter einer frischen Kennung mit allen Prüfungen, wird wieder zurückgenommen,
+  und seine Antwort geht an das Gerät, samt Version oder Konflikt. Geschrieben wird nichts, auch nicht von einer
+  Änderung, die in derselben Übertragung folgt. Ganz verbergen lässt sich eine vergebene Kennung damit nicht: Der
+  Datensatz kommt beim nächsten Abholen nicht mit. Dafür braucht es aber einen zweiten Schritt. Sendet die Person ihr
+  eigenes Anlegen noch einmal, heißt die Antwort weiter `already_there`.
 - Ein Gerät hängt, was es anlegt oder ändert, nur noch an Datensätze, die der Abgleich der Person gibt
   (GHSA-2g8f-93q4-fqj4): Eine Notiz, eine Zeit, eine Aufgabe oder ein Protokoll an einem Auftrag, einem Kunden oder
   einer Anlage außer Sicht bekommt dieselbe Antwort wie an einem, den es nicht gibt, und wird nicht geschrieben;

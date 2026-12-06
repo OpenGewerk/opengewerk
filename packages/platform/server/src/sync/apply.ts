@@ -25,6 +25,7 @@ import {
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core'
 
 import type { TenantTransaction } from '../database/database.js'
+import { newId } from '../database/identifier.js'
 import { syncConflicts, syncOperations, syncSequences } from '../database/schema/sync.js'
 import { leftOnTheServer } from './stamp.js'
 import { carriesJson, forColumn, inJsonText, toRecordState, travellingRows } from './tables.js'
@@ -529,6 +530,65 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     return typeof row?.version === 'number' ? row.version : undefined
   }
 
+  /**
+   * The answer to a create under an id that is taken where the person cannot
+   * look: by a record of the tenant out of their sight, or by one of another
+   * tenant, which the key over every tenant finds (GHSA-w67h-gjjv-8499,
+   * GHSA-g352-hcgf-h75m). Answered as the same create under an id nobody has
+   * would be: that create is applied under a fresh id, with every check,
+   * trigger and `afterWrite` it would meet, and taken back whole, and its
+   * receipt is kept for the operation the device sent. Nothing of it stays,
+   * and nothing is written to the record that holds the id.
+   *
+   * This does not hide the id for good. The record is not in the next pull,
+   * a change to it is answered as one to a record that is not there, and the
+   * same operation sent again finds no version. What it takes away is the
+   * answer to the create itself, which until now said in one step whether
+   * the id was taken.
+   *
+   * Kept apart from what the transmission made (`standIns`): a record out of
+   * sight does not come into sight because the device pretended to make it.
+   */
+  async function standIn(
+    tx: TenantTransaction,
+    tenantId: TenantId,
+    sent: Operation,
+    operation: Operation,
+    sender: Sender,
+    locking: Locking,
+    sees: Sees,
+  ): Promise<OperationReceipt> {
+    await tx.execute(sql`savepoint opengewerk_sync_stand_in`)
+
+    let stood: OperationReceipt
+
+    try {
+      stood = await applyOne(
+        tx,
+        tenantId,
+        { ...sent, id: newId<'operation'>(), recordId: newId<'record'>() },
+        sender,
+        locking,
+        sees,
+      )
+    } finally {
+      await tx.execute(sql`rollback to savepoint opengewerk_sync_stand_in`)
+      await tx.execute(sql`release savepoint opengewerk_sync_stand_in`)
+    }
+
+    const receipt = await record(application.conflictMarks, tx, tenantId, operation, {
+      outcome: stood.outcome,
+      reason: stood.reason,
+      fields: stood.fields,
+      current: null,
+      version: stood.version,
+    })
+
+    standIns.add(receipt)
+
+    return receipt
+  }
+
   async function applyOne(
     tx: TenantTransaction,
     tenantId: TenantId,
@@ -677,6 +737,22 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         )
       }
 
+      // A create under an id the tenant has, out of the person's sight: not
+      // the device's own create arriving twice, which it sees.
+      if (
+        operation.kind === 'create' &&
+        current !== null &&
+        !(await inSight(
+          tx,
+          table,
+          id,
+          operation.recordId,
+          sees(operation.entity, operation.recordId),
+        ))
+      ) {
+        return await standIn(tx, tenantId, sent, operation, sender, locking, sees)
+      }
+
       const parentRecord = await parentFor(tx, operation, current, sees)
 
       // The lock of the parent may have been waited for, and under read
@@ -802,7 +878,24 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       let tried: Tried<Sender>
 
       if (operation.kind === 'create') {
-        tried = await tryWrite(tx)
+        // In a savepoint of its own, for the one refusal that is about no
+        // value the device sent: the id is taken in another tenant.
+        await tx.execute(sql`savepoint opengewerk_sync_create`)
+
+        try {
+          tried = await tryWrite(tx)
+        } catch (error) {
+          if (!isUniqueViolation(error, `${getTableName(table)}_pkey`)) {
+            throw error
+          }
+
+          await tx.execute(sql`rollback to savepoint opengewerk_sync_create`)
+          await tx.execute(sql`release savepoint opengewerk_sync_create`)
+
+          return await standIn(tx, tenantId, sent, operation, sender, locking, sees)
+        }
+
+        await tx.execute(sql`release savepoint opengewerk_sync_create`)
       } else {
         await tx.execute(sql`savepoint opengewerk_sync_try`)
 
@@ -908,7 +1001,8 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
           if (
             operation.kind === 'create' &&
             receipt.outcome === 'applied' &&
-            receipt.reason !== 'already_seen'
+            receipt.reason !== 'already_seen' &&
+            !standIns.has(receipt)
           ) {
             made.add(`${operation.entity}:${operation.recordId.toLowerCase()}`)
           }
@@ -925,7 +1019,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       const written = ordered.filter((_, index) => {
         const receipt = receipts[index]
 
-        return receipt?.outcome === 'applied' && receipt.reason !== 'already_seen'
+        return (
+          receipt?.outcome === 'applied' &&
+          receipt.reason !== 'already_seen' &&
+          !standIns.has(receipt)
+        )
       })
 
       if (application.afterOperations && written.length > 0) {
@@ -1195,6 +1293,48 @@ async function seenRecords(
  * is.
  */
 type Sees = (entity: string, recordId: string) => SQL | undefined
+
+/**
+ * The receipts of creates answered for an id taken out of sight (`standIn`):
+ * applied as far as the device is told, and made by nobody.
+ */
+const standIns = new WeakSet<OperationReceipt>()
+
+/** Whether the record under an id is in sight, as `kept` narrows it. */
+async function inSight(
+  tx: TenantTransaction,
+  table: PgTable,
+  id: PgColumn,
+  recordId: string,
+  kept: SQL | undefined,
+): Promise<boolean> {
+  if (kept === undefined) {
+    return true
+  }
+
+  const found = await tx
+    .select({ id })
+    .from(table)
+    .where(and(eq(id, recordId), kept))
+
+  return found.length > 0
+}
+
+/**
+ * Whether the database refused a row for the named unique key. Drizzle keeps
+ * the error of the driver, which names the key, as the cause.
+ */
+function isUniqueViolation(error: unknown, constraint: string): boolean {
+  for (const candidate of [error, (error as { cause?: unknown } | undefined)?.cause]) {
+    const found = candidate as { code?: unknown; constraint?: unknown } | undefined
+
+    if (found?.code === '23505' && found.constraint === constraint) {
+      return true
+    }
+  }
+
+  return false
+}
 
 /** The most open conflicts one answer lists, the oldest first. */
 export const mostOpenConflicts = 200
