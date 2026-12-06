@@ -814,6 +814,44 @@ describe('applying what a device queued up', () => {
       expect(await twice(taken, draft)).toEqual(asForAFreeId)
     })
 
+    it('is answered as for a free id when the letter is closed between the two creates', async () => {
+      const taken = newId<'letter-line'>()
+
+      await send(south.id, [lineOn(taken, await letterIn(south.id))])
+
+      const closedBetween = async (lineId: string) => {
+        const draft = await letterIn(north.id)
+        const seal = operation({
+          entity: 'letter_seals',
+          recordId: newId<'seal'>(),
+          patches: [
+            { field: 'letterId', to: draft },
+            { field: 'sealedBy', to: 'Olga' },
+          ],
+        })
+
+        // In this order on the device: the line, the seal, the line again.
+        const queued = [lineOn(lineId, draft), seal, lineOn(lineId, draft)].map(
+          (queuedOperation, place) => ({
+            ...queuedOperation,
+            recordedAt: new Date(Date.UTC(2026, 11, 6, 9, 0, place)),
+          }),
+        )
+
+        return outcomes(await send(north.id, queued))
+      }
+
+      const onFree = await closedBetween(newId<'letter-line'>())
+
+      // The seal closes the letter, and the second line finds it closed.
+      expect(onFree).toEqual([
+        { outcome: 'applied', reason: null, fields: [] },
+        { outcome: 'applied', reason: null, fields: [] },
+        { outcome: 'conflict', reason: 'record_is_fixed', fields: ['status'] },
+      ])
+      expect(await closedBetween(taken)).toEqual(onFree)
+    })
+
     it('is answered as for a free id when a line out of sight under a fixed letter has the id', async () => {
       const taken = newId<'letter-line'>()
       const fixed = await letterIn(north.id)

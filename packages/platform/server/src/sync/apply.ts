@@ -6,6 +6,7 @@ import {
   type OperationOutcome,
   type OperationReceipt,
   type RecordState,
+  sameValue,
   type SyncRules,
   type SyncValue,
   type TenantId,
@@ -573,6 +574,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     locking: Locking,
     sees: Sees,
   ): Promise<OperationReceipt> {
+    // The parent as it is before, read and locked outside the savepoint: a
+    // create of its own holds that lock to the end of the transaction, and
+    // so does this one.
+    const before = await parentFor(tx, operation, null, sees)
+
     await tx.execute(sql`savepoint opengewerk_sync_stand_in`)
 
     let stood: OperationReceipt
@@ -607,16 +613,12 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         left =
           state === null
             ? null
-            : { row: state, parent: await parentFor(apart, operation, state, sees) }
+            : { row: state, before, after: await parentFor(apart, operation, state, sees) }
       }
     } finally {
       await tx.execute(sql`rollback to savepoint opengewerk_sync_stand_in`)
       await tx.execute(sql`release savepoint opengewerk_sync_stand_in`)
     }
-
-    // The lock on the parent went with the savepoint; a create of its own
-    // holds it to the end of the transaction, and so does this one.
-    await parentFor(tx, operation, null, sees)
 
     // An applied create is kept under the fresh id: sent again, it finds no
     // version, even once the record that has the id comes into sight, since
@@ -827,7 +829,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         ? await parentFor(tx, operation, current, sees)
         : parentReference(operation, stood.row) ===
             parentReference({ ...operation, patches: [] }, stood.row)
-          ? stood.parent
+          ? asLeft(stood, await parentFor(tx, operation, stood.row, sees))
           : await parentFor(tx, operation, stood.row, sees)
 
       // The lock of the parent may have been waited for, and under read
@@ -1010,10 +1012,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
           await tx.execute(sql`rollback to savepoint opengewerk_sync_create`)
           await tx.execute(sql`release savepoint opengewerk_sync_create`)
 
-          // Taken in this tenant since it was read: another transmission made
-          // the record and committed in between. Read and decided again, as
-          // a record that is there, in sight or out of it; only an id no row
-          // of the tenant has is one of another tenant.
+          // Taken by a row the policies show since it was read: another
+          // transmission made the record and committed in between. Read and
+          // decided again, as a record that is there, in sight or out of it.
+          // A row the policies hide, of another tenant or of an area the
+          // person is not in, stands in as before.
           const [here] = await tx.select({ id }).from(table).where(eq(id, operation.recordId))
 
           if (here !== undefined && attempt < mostAttempts) {
@@ -1451,8 +1454,33 @@ const standIns = new WeakSet<OperationReceipt>()
 interface StandingState {
   /** The row it made under its fresh id. */
   readonly row: RecordState
-  /** The parent the row hangs on, as the create and its hooks left it. */
-  readonly parent: RecordState | null
+  /** The parent the row hangs on, before the create. */
+  readonly before: RecordState | null
+  /** The same parent as the create and its hooks left it. */
+  readonly after: RecordState | null
+}
+
+/**
+ * The parent a repeated create is decided on: as it is now, with whatever
+ * the create that stood in changed on it and nothing changed since, as if
+ * that create had stayed. A seal that closed its letter keeps it closed; an
+ * operation in between that closed the letter, or opened it again, is seen
+ * as it would be after a create that stayed.
+ */
+function asLeft(stood: StandingState, now: RecordState | null): RecordState | null {
+  if (now === null || stood.before === null || stood.after === null) {
+    return now
+  }
+
+  const merged: Record<string, unknown> = { ...now }
+
+  for (const [field, value] of Object.entries(stood.after)) {
+    if (!sameValue(value, stood.before[field]) && sameValue(now[field], stood.before[field])) {
+      merged[field] = value
+    }
+  }
+
+  return merged as RecordState
 }
 
 /** The state an applied create that stood in left, by its receipt (`standIn`). */
