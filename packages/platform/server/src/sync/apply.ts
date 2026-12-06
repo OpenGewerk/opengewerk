@@ -123,13 +123,21 @@ export interface SyncApplication<Sender> {
    * Its checks, in the order they are asked. The first that refuses decides
    * the answer, so the order is behaviour: an operation that breaks two rules
    * is answered with the first of them.
+   *
+   * A check, like `complete`, may be asked for a try that is taken back
+   * afterwards: a change whose record changed meanwhile, a create whose id
+   * turns out taken in another tenant (`standIn`). What it writes to the
+   * database goes back with the try; what it notes anywhere else it notes for
+   * the operation it was handed, and not under the transaction for the end of
+   * the transmission, which would keep it for a try that never landed.
    */
   readonly checks?: readonly SyncCheck<Sender>[]
   /**
    * The values the server puts in on the way to the database, after every
    * check has passed: a figure it works out, a number it draws. Drawn in the
    * same transaction as the write, so that a transmission refused afterwards
-   * takes it back with it.
+   * takes it back with it. Asked for a try that may be taken back, as the
+   * checks are.
    */
   readonly complete?: (
     context: SyncCheckContext<Sender>,
@@ -574,6 +582,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         sender,
         locking,
         sees,
+        true,
       )
     } finally {
       await tx.execute(sql`rollback to savepoint opengewerk_sync_stand_in`)
@@ -600,6 +609,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     sender: Sender,
     locking: Locking,
     sees: Sees,
+    standingIn = false,
   ): Promise<OperationReceipt> {
     // One at a time for one operation, until the transaction ends. The
     // question below was asked without it: a device that sent its queue again
@@ -889,7 +899,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         try {
           tried = await tryWrite(tx)
         } catch (error) {
-          if (!isUniqueViolation(error, `${getTableName(table)}_pkey`)) {
+          // Never inside a create that stands in already: a row some check,
+          // `complete` or trigger writes under a taken id is refused again
+          // there, under the fresh id of the record, and then refuses the
+          // transmission as it did before, instead of standing in for ever.
+          if (standingIn || !isUniqueViolation(error, `${getTableName(table)}_pkey`)) {
             throw error
           }
 
@@ -1326,7 +1340,9 @@ async function inSight(
 
 /**
  * Whether the database refused a row for the named unique key. Drizzle keeps
- * the error of the driver, which names the key, as the cause.
+ * the error of the driver, which names the key, as the cause. The value that
+ * is taken it does not name: PostgreSQL leaves it out of the detail of a
+ * table under row level security.
  */
 function isUniqueViolation(error: unknown, constraint: string): boolean {
   for (const candidate of [error, (error as { cause?: unknown } | undefined)?.cause]) {

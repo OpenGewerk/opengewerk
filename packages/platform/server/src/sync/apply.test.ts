@@ -1417,6 +1417,50 @@ describe('applying what a device queued up', () => {
     expect(shown).toEqual([[note]])
   })
 
+  it('refuses the transmission, and does not stand in again, when a write beside the record hits a taken id', async () => {
+    const elsewhere = newId<'note'>()
+
+    await send(south.id, [
+      operation({
+        entity: 'notes',
+        recordId: elsewhere,
+        patches: [{ field: 'text', to: 'Süden' }],
+      }),
+    ])
+
+    let asked = 0
+    const besides = serverSync<Courier>({
+      rules: probeSyncRules,
+      tables: syncTables({ shelves, notes, letters, letterLines }),
+      // A broken application: every note it completes writes a second one
+      // under an id another tenant has.
+      complete: async ({ tx, tenantId, values }) => {
+        asked += 1
+        await tx.insert(notes).values({ id: elsewhere, tenantId, text: 'Daneben' } as never)
+
+        return values
+      },
+    })
+    const error = await inTenant(north.id, (tx) =>
+      besides.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'notes',
+            recordId: newId<'note'>(),
+            patches: [{ field: 'text', to: 'Norden' }],
+          }),
+        ],
+        courier,
+      ),
+    ).catch((thrown: unknown) => thrown)
+
+    expect(error).toBeInstanceOf(OperationRefused)
+    // The try, and the one create that stood in for it.
+    expect(asked).toBe(2)
+  })
+
   it('marks a deleted record instead of removing it, so that a device that was away hears of it', async () => {
     const noteId = newId<'note'>()
 
