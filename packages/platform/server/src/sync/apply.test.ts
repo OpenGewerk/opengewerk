@@ -601,6 +601,553 @@ describe('applying what a device queued up', () => {
     ).toEqual([])
   })
 
+  // A create under an id the tenant has, out of the person's sight, is
+  // answered as the same create under a free id (GHSA-w67h-gjjv-8499): the
+  // receipt does not say the id is taken, and nothing is written to the
+  // record that has it, nor by a change that follows in the same queue.
+  it('answers a create under an id taken out of sight as one under a free id', async () => {
+    const noteId = newId<'note'>()
+    const keptWhileNamed = (entity: string) =>
+      entity === 'notes' ? sql`${notes.text} not like '%Schlüssel%'` : undefined
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        patches: [{ field: 'text', to: 'Schlüssel unter der Matte' }],
+      }),
+    ])
+
+    const [taken, free, changed] = await inTenant(north.id, (tx) =>
+      sync.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'notes',
+            recordId: noteId,
+            patches: [{ field: 'text', to: 'Zähler ablesen' }],
+          }),
+          operation({
+            entity: 'notes',
+            recordId: newId<'note'>(),
+            patches: [{ field: 'text', to: 'Zähler ablesen' }],
+          }),
+          operation({
+            entity: 'notes',
+            recordId: noteId,
+            kind: 'update',
+            patches: [{ field: 'text', from: 'Zähler ablesen', to: 'Zähler abgelesen' }],
+          }),
+        ],
+        courier,
+        () => keptWhileNamed,
+      ),
+    )
+
+    expect(taken).toMatchObject({ outcome: 'applied', reason: null, fields: [], version: 1 })
+    expect(taken?.version).toBe(free?.version)
+    expect(Object.keys(taken ?? {}).sort()).toEqual(Object.keys(free ?? {}).sort())
+    // Made by nobody, so the change after it finds no record in sight.
+    expect(outcomes(changed ? [changed] : [])).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: [] },
+    ])
+
+    const [note] = await inTenant(north.id, (tx) =>
+      tx.select().from(notes).where(eq(notes.id, noteId)),
+    )
+
+    expect(note).toMatchObject({ text: 'Schlüssel unter der Matte', version: 1 })
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx.select().from(notes).where(eq(notes.text, 'Zähler abgelesen')),
+      ),
+    ).toEqual([])
+    // The create that stood in is taken back: the one under the free id stays.
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx.select({ id: notes.id }).from(notes).where(eq(notes.text, 'Zähler ablesen')),
+      ),
+    ).toHaveLength(1)
+  })
+
+  it('answers a refused create under an id taken out of sight as one under a free id', async () => {
+    const noteId = newId<'note'>()
+    const shelfId = newId<'shelf'>()
+    const cellarId = newId<'shelf'>()
+    const hidden = () => (entity: string) => (entity === 'notes' ? sql`false` : undefined)
+
+    await send(north.id, [
+      operation({
+        entity: 'shelves',
+        recordId: shelfId,
+        patches: [{ field: 'label', to: 'Archiv' }],
+      }),
+      operation({
+        entity: 'shelves',
+        recordId: cellarId,
+        patches: [{ field: 'label', to: 'Keller' }],
+      }),
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        patches: [
+          { field: 'text', to: 'Vorher' },
+          { field: 'shelfId', to: cellarId },
+        ],
+      }),
+    ])
+    await inTenant(north.id, (tx) =>
+      tx.update(shelves).set({ closed: true }).where(eq(shelves.id, shelfId)),
+    )
+
+    const onTheShelf = (recordId: string) =>
+      operation({
+        entity: 'notes',
+        recordId,
+        patches: [
+          { field: 'text', to: 'Zähler ablesen' },
+          { field: 'shelfId', to: shelfId },
+        ],
+      })
+    const answer = await inTenant(north.id, (tx) =>
+      sync.applyOperations(
+        tx,
+        north.id,
+        [onTheShelf(noteId), onTheShelf(newId<'note'>())],
+        courier,
+        hidden,
+      ),
+    )
+    const fixed = { outcome: 'conflict', reason: 'record_is_fixed', fields: ['shelfId'] }
+
+    expect(outcomes(answer)).toEqual([fixed, fixed])
+
+    const kept = await inTenant(north.id, (tx) =>
+      tx.select().from(syncConflicts).where(eq(syncConflicts.recordId, noteId)),
+    )
+
+    // Kept as for a free id: nothing of the record that has the id.
+    expect(kept).toHaveLength(1)
+    expect(kept[0]?.reason).toBe('record_is_fixed')
+    expect(kept[0]?.found).toEqual({ shelfId: null })
+    expect(JSON.stringify(kept)).not.toContain('Vorher')
+  })
+
+  it('answers a second create of a taken id in the same transmission as one of a free id', async () => {
+    const taken = newId<'note'>()
+    const free = newId<'note'>()
+
+    await send(south.id, [
+      operation({ entity: 'notes', recordId: taken, patches: [{ field: 'text', to: 'Süden' }] }),
+    ])
+
+    const twice = (recordId: string) => [
+      operation({ entity: 'notes', recordId, patches: [{ field: 'text', to: 'Norden' }] }),
+      operation({ entity: 'notes', recordId, patches: [{ field: 'text', to: 'Norden' }] }),
+    ]
+    const [onTaken, onFree] = [
+      await send(north.id, twice(taken)),
+      await send(north.id, twice(free)),
+    ]
+
+    expect(outcomes(onTaken)).toEqual(outcomes(onFree))
+    expect(outcomes(onTaken)).toEqual([
+      { outcome: 'applied', reason: null, fields: [] },
+      { outcome: 'skipped', reason: 'already_there', fields: [] },
+    ])
+  })
+
+  // A line hangs on its letter (`gateFrom`), and a second create of it that
+  // does not name the letter is decided on the line the first one left, not
+  // on the one that has the id, nor on the letter that one hangs on.
+  describe('a second create of a taken line in the same transmission', () => {
+    const lineOn = (lineId: string, letterId?: string) =>
+      operation({
+        entity: 'letter_lines',
+        recordId: lineId,
+        patches: [
+          ...(letterId ? [{ field: 'letterId', to: letterId }] : []),
+          { field: 'quantity', to: 2 },
+        ],
+      })
+    const letterIn = async (tenantId: TenantId) => {
+      const letterId = newId<'letter'>()
+
+      await send(tenantId, [
+        operation({
+          entity: 'letters',
+          recordId: letterId,
+          patches: [{ field: 'subject', to: 'Angebot' }],
+        }),
+      ])
+
+      return letterId
+    }
+    const twice = (
+      lineId: string,
+      draft: string,
+      narrowing?: () => (entity: string) => ReturnType<typeof sql> | undefined,
+    ) =>
+      inTenant(north.id, (tx) =>
+        sync.applyOperations(
+          tx,
+          north.id,
+          [lineOn(lineId, draft), lineOn(lineId)],
+          courier,
+          narrowing,
+        ),
+      ).then(outcomes)
+    const asForAFreeId = [
+      { outcome: 'applied', reason: null, fields: [] },
+      { outcome: 'skipped', reason: 'already_there', fields: [] },
+    ]
+
+    it('is answered as for a free id when another tenant has the id', async () => {
+      const taken = newId<'letter-line'>()
+
+      await send(south.id, [lineOn(taken, await letterIn(south.id))])
+
+      const draft = await letterIn(north.id)
+
+      expect(await twice(newId<'letter-line'>(), draft)).toEqual(asForAFreeId)
+      expect(await twice(taken, draft)).toEqual(asForAFreeId)
+    })
+
+    it('is answered as for a free id when the letter is closed between the two creates', async () => {
+      const taken = newId<'letter-line'>()
+
+      await send(south.id, [lineOn(taken, await letterIn(south.id))])
+
+      const closedBetween = async (lineId: string) => {
+        const draft = await letterIn(north.id)
+        const seal = operation({
+          entity: 'letter_seals',
+          recordId: newId<'seal'>(),
+          patches: [
+            { field: 'letterId', to: draft },
+            { field: 'sealedBy', to: 'Olga' },
+          ],
+        })
+
+        // In this order on the device: the line, the seal, the line again.
+        const queued = [lineOn(lineId, draft), seal, lineOn(lineId, draft)].map(
+          (queuedOperation, place) => ({
+            ...queuedOperation,
+            recordedAt: new Date(Date.UTC(2026, 11, 6, 9, 0, place)),
+          }),
+        )
+
+        return outcomes(await send(north.id, queued))
+      }
+
+      const onFree = await closedBetween(newId<'letter-line'>())
+
+      // The seal closes the letter, and the second line finds it closed.
+      expect(onFree).toEqual([
+        { outcome: 'applied', reason: null, fields: [] },
+        { outcome: 'applied', reason: null, fields: [] },
+        { outcome: 'conflict', reason: 'record_is_fixed', fields: ['status'] },
+      ])
+      expect(await closedBetween(taken)).toEqual(onFree)
+    })
+
+    it('is answered as for a free id when a line out of sight under a fixed letter has the id', async () => {
+      const taken = newId<'letter-line'>()
+      const fixed = await letterIn(north.id)
+
+      await send(north.id, [lineOn(taken, fixed)])
+      await inTenant(north.id, (tx) =>
+        tx.update(letters).set({ status: 'sent' }).where(eq(letters.id, fixed)),
+      )
+
+      const draft = await letterIn(north.id)
+      const withoutTheFixedOne = () => (entity: string) =>
+        entity === 'letter_lines' ? sql`${letterLines.letterId} <> ${fixed}` : undefined
+
+      expect(await twice(newId<'letter-line'>(), draft, withoutTheFixedOne)).toEqual(asForAFreeId)
+      expect(await twice(taken, draft, withoutTheFixedOne)).toEqual(asForAFreeId)
+    })
+  })
+
+  // Two transmissions make the same record: the second read it as free, and
+  // the first committed it before the second wrote. That id is taken in this
+  // tenant and in sight, and the answer is the one to a record that is there.
+  it('answers a create whose id another transmission took meanwhile as already there', async () => {
+    const noteId = newId<'note'>()
+    const racing = serverSync<Courier>({
+      rules: probeSyncRules,
+      tables: syncTables({ shelves, notes, letters, letterLines }),
+      checks: [
+        async ({ operation }) => {
+          if (operation.recordId === noteId) {
+            await admin.query('insert into notes (id, tenant_id, text) values ($1, $2, $3)', [
+              noteId,
+              north.id,
+              'Schneller',
+            ])
+          }
+
+          return null
+        },
+      ],
+    })
+    const answer = await inTenant(north.id, (tx) =>
+      racing.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'notes',
+            recordId: noteId,
+            patches: [{ field: 'text', to: 'Langsamer' }],
+          }),
+        ],
+        courier,
+      ),
+    )
+
+    expect(outcomes(answer)).toEqual([{ outcome: 'skipped', reason: 'already_there', fields: [] }])
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx.select({ text: notes.text }).from(notes).where(eq(notes.id, noteId)),
+      ),
+    ).toEqual([{ text: 'Schneller' }])
+  })
+
+  it('knows a taken id again in another spelling within the transmission', async () => {
+    const taken = newId<'note'>()
+    const free = newId<'note'>()
+
+    await send(south.id, [
+      operation({ entity: 'notes', recordId: taken, patches: [{ field: 'text', to: 'Süden' }] }),
+    ])
+
+    const spelt = (recordId: string) => [
+      operation({ entity: 'notes', recordId, patches: [{ field: 'text', to: 'Norden' }] }),
+      operation({
+        entity: 'notes',
+        recordId: recordId.toUpperCase(),
+        patches: [{ field: 'text', to: 'Norden' }],
+      }),
+      operation({
+        entity: 'notes',
+        recordId: `{${recordId.replaceAll('-', '')}}`,
+        patches: [{ field: 'text', to: 'Norden' }],
+      }),
+    ]
+
+    expect(outcomes(await send(north.id, spelt(taken)))).toEqual(
+      outcomes(await send(north.id, spelt(free))),
+    )
+  })
+
+  it('keeps the letter of a line locked after a create that stood in', async () => {
+    const taken = newId<'letter-line'>()
+    const other = newId<'letter'>()
+    const draft = newId<'letter'>()
+
+    // A line of the tenant under another letter, which the device does not hold.
+    await send(north.id, [
+      operation({
+        entity: 'letters',
+        recordId: other,
+        patches: [{ field: 'subject', to: 'Intern' }],
+      }),
+      operation({
+        entity: 'letters',
+        recordId: draft,
+        patches: [{ field: 'subject', to: 'Angebot' }],
+      }),
+      operation({
+        entity: 'letter_lines',
+        recordId: taken,
+        patches: [
+          { field: 'letterId', to: other },
+          { field: 'quantity', to: 1 },
+        ],
+      }),
+    ])
+
+    const withoutTheOther = () => (entity: string) =>
+      entity === 'letter_lines' ? sql`${letterLines.letterId} <> ${other}` : undefined
+    const locked = await inTenant(north.id, async (tx) => {
+      const [receipt] = await sync.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'letter_lines',
+            recordId: taken,
+            patches: [
+              { field: 'letterId', to: draft },
+              { field: 'quantity', to: 2 },
+            ],
+          }),
+        ],
+        courier,
+        withoutTheOther,
+      )
+
+      expect(receipt?.outcome).toBe('applied')
+
+      // From another connection, while this transaction still runs: the
+      // letter is held as a create of a line of its own would hold it.
+      return admin.query('select 1 from letters where id = $1 for update nowait', [draft]).then(
+        () => false,
+        (error: { code?: string }) => error.code === '55P03',
+      )
+    })
+
+    expect(locked).toBe(true)
+  })
+
+  it('answers a second seal of a taken id as for a free one, after its hook closed the letter', async () => {
+    const takenSeal = newId<'seal'>()
+    const southern = newId<'letter'>()
+
+    await send(south.id, [
+      operation({
+        entity: 'letters',
+        recordId: southern,
+        patches: [{ field: 'subject', to: 'Süden' }],
+      }),
+      operation({
+        entity: 'letter_seals',
+        recordId: takenSeal,
+        patches: [
+          { field: 'letterId', to: southern },
+          { field: 'sealedBy', to: 'Susi' },
+        ],
+      }),
+    ])
+
+    const sealedTwice = async (
+      sealId: string,
+      spelt: (id: string) => string = (id) => id,
+      narrowing?: () => (entity: string) => ReturnType<typeof sql> | undefined,
+    ) => {
+      const letterId = newId<'letter'>()
+      const seal = (named: string) =>
+        operation({
+          entity: 'letter_seals',
+          recordId: sealId,
+          patches: [
+            { field: 'letterId', to: named },
+            { field: 'sealedBy', to: 'Olga' },
+          ],
+        })
+
+      await send(north.id, [
+        operation({
+          entity: 'letters',
+          recordId: letterId,
+          patches: [{ field: 'subject', to: 'Angebot' }],
+        }),
+      ])
+
+      return outcomes(
+        await inTenant(north.id, (tx) =>
+          sync.applyOperations(
+            tx,
+            north.id,
+            [seal(letterId), seal(spelt(letterId))],
+            courier,
+            narrowing,
+          ),
+        ),
+      )
+    }
+
+    expect(await sealedTwice(takenSeal)).toEqual(await sealedTwice(newId<'seal'>()))
+    // The second names the letter in capitals: the same letter all the same.
+    const inCapitals = (id: string) => id.toUpperCase()
+
+    expect(await sealedTwice(takenSeal, inCapitals)).toEqual(
+      await sealedTwice(newId<'seal'>(), inCapitals),
+    )
+
+    // A device that holds only open letters: the seal takes its letter out of
+    // sight, and the second seal finds none, whichever id it names.
+    const openLettersOnly = () => (entity: string) =>
+      entity === 'letters' ? sql`${letters.status} = 'draft'` : undefined
+
+    expect(await sealedTwice(takenSeal, undefined, openLettersOnly)).toEqual(
+      await sealedTwice(newId<'seal'>(), undefined, openLettersOnly),
+    )
+  })
+
+  it('sends no version back for a create that stood in, once the record that has the id is in sight', async () => {
+    const noteId = newId<'note'>()
+    const keptWhileNamed = () => (entity: string) =>
+      entity === 'notes' ? sql`${notes.text} not like '%Schlüssel%'` : undefined
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        patches: [{ field: 'text', to: 'Schlüssel unter der Matte' }],
+      }),
+    ])
+
+    const create = operation({
+      entity: 'notes',
+      recordId: noteId,
+      patches: [{ field: 'text', to: 'Zähler ablesen' }],
+    })
+
+    await inTenant(north.id, (tx) =>
+      sync.applyOperations(tx, north.id, [create], courier, keptWhileNamed),
+    )
+
+    // The same operation again, from a device that now sees every note.
+    const [again] = await send(north.id, [create])
+
+    expect(again).toMatchObject({ outcome: 'applied', reason: 'already_seen' })
+    expect(again).not.toHaveProperty('version')
+  })
+
+  it('still answers a create the person sent twice, in sight, as already there', async () => {
+    const noteId = newId<'note'>()
+    const create = () =>
+      operation({ entity: 'notes', recordId: noteId, patches: [{ field: 'text', to: 'Zähler' }] })
+
+    await send(north.id, [create()])
+
+    expect(outcomes(await send(north.id, [create()]))).toEqual([
+      { outcome: 'skipped', reason: 'already_there', fields: [] },
+    ])
+  })
+
+  // The key over the ids holds for every tenant, and the policies only hide
+  // the row of another one (GHSA-g352-hcgf-h75m): a create under its id is
+  // answered as one under a free id, and nothing of either tenant changes.
+  it('answers a create under an id of another tenant as one under a free id', async () => {
+    const noteId = newId<'note'>()
+
+    await send(south.id, [
+      operation({ entity: 'notes', recordId: noteId, patches: [{ field: 'text', to: 'Süden' }] }),
+    ])
+
+    const [taken, free] = await send(north.id, [
+      operation({ entity: 'notes', recordId: noteId, patches: [{ field: 'text', to: 'Norden' }] }),
+      operation({
+        entity: 'notes',
+        recordId: newId<'note'>(),
+        patches: [{ field: 'text', to: 'Norden' }],
+      }),
+    ])
+
+    expect(taken).toMatchObject({ outcome: 'applied', reason: null, fields: [], version: 1 })
+    expect(taken?.version).toBe(free?.version)
+    expect(
+      await inTenant(north.id, (tx) => tx.select().from(notes).where(eq(notes.id, noteId))),
+    ).toEqual([])
+    expect(
+      await inTenant(south.id, (tx) => tx.select().from(notes).where(eq(notes.id, noteId))),
+    ).toMatchObject([{ text: 'Süden', version: 1 }])
+  })
+
   // What a transmission made itself is in sight within it, though the
   // narrowing worked out before does not name it: a letter it made takes a
   // line, and a note it made takes a change, in the same queue.
@@ -1159,6 +1706,16 @@ describe('applying what a device queued up', () => {
       },
     })
     const note = newId<'note'>()
+    const elsewhere = newId<'note'>()
+
+    await send(south.id, [
+      operation({
+        entity: 'notes',
+        recordId: elsewhere,
+        patches: [{ field: 'text', to: 'Süden' }],
+      }),
+    ])
+
     const transmission = [
       operation({
         entity: 'notes',
@@ -1167,6 +1724,13 @@ describe('applying what a device queued up', () => {
       }),
       // Kept as a conflict: nothing was written for it.
       operation({ entity: 'cellars', recordId: newId<'note'>() }),
+      // Answered as applied under an id of another tenant, and written by
+      // nobody (GHSA-g352-hcgf-h75m).
+      operation({
+        entity: 'notes',
+        recordId: elsewhere,
+        patches: [{ field: 'text', to: 'Norden' }],
+      }),
     ]
 
     await inTenant(north.id, (tx) => following.applyOperations(tx, north.id, transmission, courier))
@@ -1178,6 +1742,97 @@ describe('applying what a device queued up', () => {
     await inTenant(north.id, (tx) => following.applyOperations(tx, north.id, transmission, courier))
 
     expect(shown).toEqual([[note]])
+  })
+
+  it('leaves nothing a hook notes under the transaction from a create that stood in (GHSA-g352-hcgf-h75m)', async () => {
+    const noted = new WeakMap<object, string[]>()
+    const shown: string[][] = []
+    const noting = serverSync<Courier>({
+      rules: probeSyncRules,
+      tables: syncTables({ shelves, notes, letters, letterLines }),
+      afterWrite: ({ tx, operation }) => {
+        noted.set(tx, [...(noted.get(tx) ?? []), operation.recordId])
+      },
+      afterOperations: ({ tx }) => {
+        shown.push(noted.get(tx) ?? [])
+      },
+    })
+    const note = newId<'note'>()
+    const elsewhere = newId<'note'>()
+
+    await send(south.id, [
+      operation({
+        entity: 'notes',
+        recordId: elsewhere,
+        patches: [{ field: 'text', to: 'Süden' }],
+      }),
+    ])
+    await inTenant(north.id, (tx) =>
+      noting.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'notes',
+            recordId: elsewhere,
+            patches: [{ field: 'text', to: 'Norden' }],
+          }),
+          operation({
+            entity: 'notes',
+            recordId: note,
+            patches: [{ field: 'text', to: 'Norden' }],
+          }),
+        ],
+        courier,
+      ),
+    )
+
+    expect(shown).toEqual([[note]])
+  })
+
+  it('refuses the transmission, and does not stand in, when a write beside the record hits a taken id', async () => {
+    const elsewhere = newId<'note'>()
+
+    await send(south.id, [
+      operation({
+        entity: 'notes',
+        recordId: elsewhere,
+        patches: [{ field: 'text', to: 'Süden' }],
+      }),
+    ])
+
+    let asked = 0
+    const besides = serverSync<Courier>({
+      rules: probeSyncRules,
+      tables: syncTables({ shelves, notes, letters, letterLines }),
+      // A broken application: every note it completes writes a second one
+      // under an id another tenant has.
+      complete: async ({ tx, tenantId, values }) => {
+        asked += 1
+        await tx.insert(notes).values({ id: elsewhere, tenantId, text: 'Daneben' } as never)
+
+        return values
+      },
+    })
+    const error = await inTenant(north.id, (tx) =>
+      besides.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'notes',
+            recordId: newId<'note'>(),
+            patches: [{ field: 'text', to: 'Norden' }],
+          }),
+        ],
+        courier,
+      ),
+    ).catch((thrown: unknown) => thrown)
+
+    // Refused as it always was: the id of the record itself is free, and only
+    // a conflict on that id stands in.
+    expect(error).toBeInstanceOf(OperationRefused)
+    expect(asked).toBe(1)
   })
 
   it('marks a deleted record instead of removing it, so that a device that was away hears of it', async () => {

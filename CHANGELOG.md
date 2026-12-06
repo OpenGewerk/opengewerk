@@ -128,6 +128,21 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Legt ein Gerät über den Abgleich einen Datensatz unter einer Kennung an, die schon vergeben ist, verrät die Antwort
+  auf dieses Anlegen das nicht mehr (GHSA-w67h-gjjv-8499, GHSA-g352-hcgf-h75m). Bisher hieß es `already_there`, wenn
+  der Datensatz im Betrieb außerhalb der Sicht der Person lag, und bei einer Kennung aus einem anderen Betrieb
+  scheiterte die ganze Übertragung am Primärschlüssel. Jetzt läuft in beiden Fällen dasselbe Anlegen unter einer
+  frischen Kennung mit allen Prüfungen, wird wieder zurückgenommen, und seine Antwort geht an das Gerät, samt Version
+  oder Konflikt. Geschrieben wird nichts, auch nicht von einer Änderung, die in derselben Übertragung folgt. Ein
+  zweites Anlegen derselben Kennung in derselben Übertragung wird beantwortet wie bei einer freien, meist mit
+  `already_there`. Ganz verbergen lässt sich eine vergebene Kennung damit nicht, und das ist so entschieden: Jeder
+  weitere Schritt mit ihr kann sie zeigen. Eine Änderung oder ein Datensatz darunter bekommt `record_missing` statt
+  `applied`, auch in derselben Übertragung; ein Anlegen derselben Kennung in einer späteren Übertragung bekommt
+  `applied` statt `already_there`; dasselbe Anlegen unter derselben Vorgangskennung kommt ohne Version zurück; beim
+  nächsten Abholen fehlt der Datensatz, und die Liste der Konflikte kann andere Werte zeigen; und was das Anlegen an anderen Datensätzen bewirkt hätte (ein Beleg, der mit
+  der Unterschrift `signed` wird), bleibt aus, sodass eine Operation daran danach anders beantwortet werden kann. Nur
+  die Antwort auf das Anlegen selbst sagt nichts mehr. Sendet die Person ihr eigenes Anlegen noch einmal, heißt die
+  Antwort weiter `already_there`, solange sie den Datensatz sieht.
 - Eine neue Fassung einer Datei, die ein Gerät über den Abgleich anlegt, nennt fremde Bytes nur noch aus einer Fassung,
   die das Gerät selbst hält (GHSA-ghj8-7hg6-r32m). Bisher reichte jede Fassung im Betrieb, die die Person lesen darf:
   Wer den Hash einer Datei an einem fremden Auftrag kannte, konnte sie an einen eigenen Anhang hängen und danach
