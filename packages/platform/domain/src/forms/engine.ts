@@ -959,7 +959,6 @@ export function formEngine<T extends FormTerms>(setup: FormEngineSetup<T>): Form
       }
 
       const entry = block as Record<string, unknown>
-
       const id = entry[keys.id]
       const item = entry[keys.item]
 
