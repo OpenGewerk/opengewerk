@@ -10,7 +10,13 @@ import {
   type MeasurementField,
 } from './definition.js'
 import { formEngine, lowerEnd, measuredNumber, type RepeatList } from './engine.js'
-import { formValuesText, type FormValues, type GroupBlock } from './values.js'
+import {
+  deepestFormValues,
+  formValuesText,
+  type FormValues,
+  type GroupBlock,
+  readFormValues,
+} from './values.js'
 
 /**
  * The form engine for an application that belongs to nobody (ADR 0010): the
@@ -374,6 +380,53 @@ describe('the values of a filled form', () => {
         signature: { ...signature, signedAt: '2026-10-04T10:00:00.000Z' },
       }),
     ).toBeNull()
+  })
+
+  it('refuse a signature and a block that hold anything beside what they hold (#1191)', () => {
+    expect(
+      engine.valuesProblem(inspection, {
+        ...filled,
+        signature: { ...signature, hidden: { deeper: [] } },
+      }),
+    ).toBe('Unterschrift: eine Unterschrift hält Namen, Pfad und Zeitpunkt, sonst nichts.')
+    expect(
+      engine.valuesProblem(inspection, {
+        ...filled,
+        loads: [{ itemId: 'shelf-1', item: keller, values: { load: 95_000 }, hidden: 'x' }],
+      }),
+    ).toBe('Regale: ein Block hält seinen Eintrag und seine Werte, sonst nichts.')
+    expect(
+      engine.valuesProblem(inspection, {
+        ...filled,
+        findings: [{ values: { finding: 'Lampe flackert' }, hidden: [[]] }],
+      }),
+    ).toBe('Weitere Befunde: ein Block hält seinen Eintrag und seine Werte, sonst nichts.')
+  })
+
+  it('are read only as deep as a form nests, the brackets inside a text not counted (#1191)', () => {
+    const nested = (depth: number) =>
+      `{"inspector":${'['.repeat(depth - 1)}${']'.repeat(depth - 1)}}`
+
+    expect(readFormValues(nested(deepestFormValues))).not.toBeNull()
+    expect(readFormValues(nested(deepestFormValues + 1))).toBeNull()
+    expect(readFormValues(`{"inspector":"${'['.repeat(100)}"}`)).toEqual({
+      inspector: '['.repeat(100),
+    })
+    // A quote written in the text does not end it.
+    expect(readFormValues(`{"inspector":"\\"${'{'.repeat(100)}"}`)).not.toBeNull()
+    // A filled form with blocks and their items reads as it was written.
+    expect(readFormValues(formValuesText(filled))).toEqual(filled)
+
+    const registry = formRegistry([inspection])
+
+    expect(
+      engine.formRecordProblem(registry, {
+        definitionKey: 'shelf-inspection',
+        definitionVersion: 1,
+        status: 'draft',
+        values: nested(deepestFormValues + 1),
+      }),
+    ).toBe('Die Werte eines Formulars kommen als JSON-Text eines Objekts.')
   })
 
   it('take a day of the calendar for a date, and refuse one that is not on it', () => {

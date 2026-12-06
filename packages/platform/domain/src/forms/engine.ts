@@ -351,6 +351,9 @@ export function lowerEnd(
     : { above: false, milli: fromMilli }
 }
 
+/** What a signature holds: a value with anything beside these is refused as it is saved. */
+const signatureKeys: readonly string[] = ['name', 'path', 'signedAt']
+
 function isSignature(value: unknown): value is SignatureValue {
   return (
     typeof value === 'object' &&
@@ -923,6 +926,10 @@ export function formEngine<T extends FormTerms>(setup: FormEngineSetup<T>): Form
           return `${field.label}: eine Unterschrift mit Namen.`
         }
 
+        if (Object.keys(value).some((key) => !signatureKeys.includes(key))) {
+          return `${field.label}: eine Unterschrift hält Namen, Pfad und Zeitpunkt, sonst nichts.`
+        }
+
         return (
           signerNameProblem(value.name) ??
           (signaturePathIsValid(value.path)
@@ -952,6 +959,7 @@ export function formEngine<T extends FormTerms>(setup: FormEngineSetup<T>): Form
       }
 
       const entry = block as Record<string, unknown>
+
       const id = entry[keys.id]
       const item = entry[keys.item]
 
@@ -963,6 +971,14 @@ export function formEngine<T extends FormTerms>(setup: FormEngineSetup<T>): Form
         return `${field.label}: diese Gruppe wiederholt über eine Liste, die es nicht gibt.`
       } else if ((id !== undefined && id !== null) || (item !== undefined && item !== null)) {
         return freeBlockWithItem(field.label)
+      }
+
+      // A block holds its item and its values, nothing beside them: what a
+      // screen never writes is refused rather than kept unread in the record.
+      if (
+        Object.keys(entry).some((key) => key !== keys.id && key !== keys.item && key !== 'values')
+      ) {
+        return `${field.label}: ein Block hält seinen Eintrag und seine Werte, sonst nichts.`
       }
 
       const values = entry['values']

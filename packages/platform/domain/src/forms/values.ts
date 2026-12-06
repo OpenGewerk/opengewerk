@@ -74,14 +74,51 @@ export function formValuesText(values: FormValues): string {
 }
 
 /**
+ * How deep the values of a filled form may nest: the values, a group, its
+ * block, the values of the block and a signature or a check point in them are
+ * five. Deeper values are no form, and text nested deep enough stops
+ * PostgreSQL from reading it as JSON at all.
+ */
+export const deepestFormValues = 8
+
+/** How deep the objects and lists of a JSON text nest, the brackets inside its strings not counted. */
+function nestingOf(text: string): number {
+  let depth = 0
+  let deepest = 0
+  let inString = false
+
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index]
+
+    if (inString) {
+      if (character === '\\') {
+        index += 1
+      } else if (character === '"') {
+        inString = false
+      }
+    } else if (character === '"') {
+      inString = true
+    } else if (character === '{' || character === '[') {
+      depth += 1
+      deepest = Math.max(deepest, depth)
+    } else if (character === '}' || character === ']') {
+      depth -= 1
+    }
+  }
+
+  return deepest
+}
+
+/**
  * The values of a filled form read from the text a record carries, or null
- * when it is not the text of an object. Whether the values fit their
- * definition is `valuesProblem` of the engine, asked after this.
+ * when it is not the text of an object or nests deeper than any form
+ * (`deepestFormValues`). Whether the values fit their definition is
+ * `valuesProblem` of the engine, asked after this.
  */
 export function readFormValues<Values extends FormValues = FormValues>(
   text: unknown,
 ): Values | null {
-  if (typeof text !== 'string') {
+  if (typeof text !== 'string' || nestingOf(text) > deepestFormValues) {
     return null
   }
 

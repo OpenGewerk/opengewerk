@@ -159,6 +159,8 @@ describe('a circuit as a block keeps it', () => {
     expect(isBlockCircuit({ ...b16, designation: undefined })).toBe(false)
     expect(isBlockCircuit({ ...b16, designation: 'F'.repeat(201) })).toBe(false)
     expect(isBlockCircuit({ ...b16, consumer: 3 })).toBe(false)
+    // Anything a block does not keep of its circuit (#1191).
+    expect(isBlockCircuit({ ...b16, note: { deeper: [] } })).toBe(false)
     expect(isBlockCircuit({ ...b16, consumer: 'x'.repeat(201) })).toBe(false)
     expect(isBlockCircuit({ ...b16, tripCharacteristic: 'q' })).toBe(false)
     expect(isBlockCircuit({ ...b16, ratedCurrentMilli: -1 })).toBe(false)
