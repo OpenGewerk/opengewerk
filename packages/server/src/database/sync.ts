@@ -177,6 +177,7 @@ const keptAfterLeaving: readonly string[] = [
   'defects',
   'documents',
   'attachments',
+  'attachment_versions',
 ]
 
 /**
@@ -774,13 +775,25 @@ const timeEntry: Check = async ({ tx, operation, values }) => {
  * version of a file still in the records, which whoever may read the records
  * opens anyway; and is the size the one it has. Asked by the foundation,
  * where the versions of a file are kept (opengewerk-haustechnik#97).
+ *
+ * The version that names the file has to be in sight of the device, as the
+ * records it names are (GHSA-ghj8-7hg6-r32m): a file of a job the device
+ * never held is not opened by its hash, and is answered as one never stored.
  */
-const versionFile: Check = attachmentVersionFiles([
+const versionFiles: Check = attachmentVersionFiles([
   attachmentVersionPlace({
     attachments: schema.attachments,
     attachmentVersions: schema.attachmentVersions,
   }),
 ])
+
+const versionFile: Check = async (context) =>
+  context.operation.entity !== 'attachment_versions' || context.operation.kind !== 'create'
+    ? null
+    : versionFiles({
+        ...context,
+        sees: await referenceSight(context.tx, context.sees, context.sender),
+      })
 
 /**
  * A parent that is gone, or that belongs to another business, is a conflict
