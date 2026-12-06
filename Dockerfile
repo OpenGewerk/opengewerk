@@ -16,7 +16,9 @@ RUN corepack enable
 # Manifests first, everything else after. When only source changes, the
 # install layer stays cached, and that is the difference between a twenty
 # second build and a three minute one.
-COPY pnpm-workspace.yaml pnpm-lock.yaml package.json turbo.json tsconfig.base.json ./
+# .pnpmfile.cjs reads better-auth without its peer on vitest (#1202); the
+# lockfile carries its checksum, and a frozen install without it fails.
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json turbo.json tsconfig.base.json .pnpmfile.cjs ./
 COPY packages/platform/domain/package.json packages/platform/domain/
 COPY packages/platform/server/package.json packages/platform/server/
 COPY packages/platform/web/package.json packages/platform/web/

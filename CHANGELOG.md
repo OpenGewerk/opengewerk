@@ -36,16 +36,19 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Das Abbild enthält keine Werkzeuge der Tests mehr: vitest, vite, happy-dom, ws und terser fehlen jetzt (#1202).
+  Warum: better-auth nennt vitest als optionale Peer-Abhängigkeit für seine Testhilfen, die die Anwendung nicht lädt.
+  pnpm löste sie mit dem vitest der Entwicklung auf, und `pnpm deploy --prod` nahm alles mit, was daran hängt. Ein
+  Override erreicht keine Peer-Abhängigkeit, deshalb liest `.pnpmfile.cjs` das Manifest von better-auth ohne diesen
+  Eintrag. Das Dockerfile kopiert die Datei mit, weil die Sperrdatei ihre Prüfsumme trägt.
 - Die Werkzeuge der Entwicklung nutzen minimatch 11.0.10 statt 11.0.4 und glob 15.0.0 statt 14.0.3 (Overrides in
   `pnpm-workspace.yaml`), die Tests ws 8.23.1 statt 8.21.3 (#1200). Warum: Die alten Fassungen hatten Advisories, und
   der Kommentar über den Overrides verspricht Fassungen ohne. glob bringt minimatch 11.0.5 in einem eigenen Bündel
   mit; ein Patch stellt es auf seine ungebündelten Dateien um, damit auch der Bau mit workbox minimatch 11.0.10 nutzt.
-  Die Muster kommen aus der Konfiguration des Repositorys, und minimatch und glob stecken nicht im Abbild. ws kommt
-  mit den Werkzeugen der Tests über die optionale Peer-Abhängigkeit vitest von better-auth ins Abbild (#1202).
+  Die Muster kommen aus der Konfiguration des Repositorys, und minimatch, glob und ws stecken nicht im Abbild.
 - In der Sperrdatei stehen cross-spawn 7.1.2 statt 7.0.6 und terser 5.51.4 statt 5.51.2 (#1198). Warum: Die alten
   Fassungen hatten Advisories, cross-spawn eine Befehlsinjektion unter Windows, über die eslint auf Rechnern der
-  Entwicklung `npm` startet, terser Quelltext in Sourcemaps. cross-spawn steckt nicht im Abbild, terser kommt wie ws
-  über vitest ins Abbild (#1202).
+  Entwicklung `npm` startet, terser Quelltext in Sourcemaps. Beide stecken nicht im Abbild.
 - Der Dienst für Aktualisierungen läuft auf der Docker CLI 29.10.1 statt 29.10.0 (#1196). Warum: Es ist die neueste
   Fassung, und der Dienst ist der einzige Teil des Stapels mit Rechten auf dem Host.
 - Der Renderer für die PDFs läuft auf browserless/chromium 2.65.0 statt 2.64.4, im Betrieb, in der Prüfung der
