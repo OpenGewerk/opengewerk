@@ -103,6 +103,15 @@ export type DeadlineActionHandler<Kind extends DeadlineKind, Row = KeptDeadline>
   context: DeadlineActionContext<Kind, Row>,
 ) => Promise<void>
 
+/** What the application is given to lock before a deadline is claimed (`lockAhead`). */
+export interface DeadlineLockContext<Kind extends DeadlineKind, Row = KeptDeadline> {
+  readonly tx: TenantTransaction
+  readonly tenantId: TenantId
+  readonly kind: Kind
+  /** The deadline as the pass read it, not yet claimed. */
+  readonly deadline: Row
+}
+
 /** The actions of a kind that the application carries out: every one but the reminder. */
 export type ApplicationDeadlineActions<Kind extends DeadlineKind> = Exclude<
   Kind['actions'][number],
@@ -121,6 +130,19 @@ export interface DeadlineEngine<
   readonly registry: DeadlineRegistry<Kind>
   /** Every source a kind may name, by that name. */
   readonly sources: Readonly<Record<Kind['source'], SourceQuery<Values>>>
+  /**
+   * Locks, before a deadline is claimed, the rows its actions key onto or
+   * lock for update, in the transaction of the claim. The claim marks the
+   * deadline, and with that first logged change it takes the write locks of
+   * the tenant. A transaction that locks one of those rows for update before
+   * its first logged change, as a deletion locks what it deletes, would then
+   * wait for the pass while the pass waits for the row, as soon as an action
+   * keys onto it (opengewerk#1174). Locked first, the row comes before the
+   * write locks here as it does there.
+   */
+  readonly lockAhead?: (
+    context: DeadlineLockContext<Kind, DeadlinesTable<Own>['$inferSelect']>,
+  ) => Promise<void>
   /** What each action does, by its name; the reminder is written by the notifications. */
   readonly actions: Readonly<
     Record<
@@ -317,6 +339,12 @@ async function remindOne<
   now: Date,
 ): Promise<boolean> {
   const table = engine.table as unknown as DeadlinesTable
+
+  await (
+    engine.lockAhead as
+      ((context: DeadlineLockContext<Kind, KeptDeadline>) => Promise<void>) | undefined
+  )?.({ tx, tenantId, kind, deadline })
+
   const [claimed] = (await tx
     .update(table)
     .set({ remindedFor: deadline.dueOn, remindedAt: now, updatedAt: now })

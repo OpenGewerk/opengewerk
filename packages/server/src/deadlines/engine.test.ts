@@ -19,6 +19,7 @@ import {
   resetToMigrated,
   shipRoles,
 } from '../database/test-database.js'
+import { untilWaiting } from '../database/test-locks.js'
 import { runMailCycle } from '../mail/worker.js'
 import { deadlineDue, dueDeadlines } from '../notifications/notify.js'
 import { type DeadlineJob, type DeadlineRow, runDeadlineCycle, runDeadlinesOf } from './engine.js'
@@ -63,14 +64,20 @@ function engine(over: Partial<DeadlineJob> = {}): DeadlineJob {
 }
 
 async function aQuote(
-  over: { tenant?: TenantId; number?: string; issuedBy?: string | null; issuedAt?: Date } = {},
+  over: {
+    tenant?: TenantId
+    number?: string
+    issuedBy?: string | null
+    issuedAt?: Date
+    site?: string
+  } = {},
 ): Promise<DocumentId> {
   const tenant = over.tenant ?? north
   const id = newId<'document'>() as DocumentId
 
   await admin.query(
-    `insert into documents (id, tenant_id, customer_id, kind, status, number, document_date, issued_at, issued_by, subject)
-     values ($1, $2, $3, 'quote', 'issued', $4, $5, $6, $7, 'Wallbox in der Garage')`,
+    `insert into documents (id, tenant_id, customer_id, kind, status, number, document_date, issued_at, issued_by, subject, site_id)
+     values ($1, $2, $3, 'quote', 'issued', $4, $5, $6, $7, 'Wallbox in der Garage', $8)`,
     [
       id,
       tenant,
@@ -79,6 +86,7 @@ async function aQuote(
       (over.issuedAt ?? issued).toISOString().slice(0, 10),
       over.issuedAt ?? issued,
       over.issuedBy === undefined ? 'britta' : over.issuedBy,
+      over.site ?? null,
     ],
   )
 
@@ -615,6 +623,112 @@ describe('the actions', () => {
         tx.select().from(mailOutbox).where(eq(mailOutbox.kind, 'deadline_due')),
       ),
     ).toEqual([])
+  })
+
+  /**
+   * A deletion of a customer by hand, as `eraseRecords` goes: it locks him for
+   * update, takes the write locks of the business with its first logged change
+   * and then writes on. Held open in a session of its own, which looks for a
+   * deadlock last, so that the pass is the one broken off if there is one.
+   */
+  async function aDeletionOf(customer: string, table: 'customers' | 'sites' = 'customers') {
+    const deleting = await admin.connect()
+
+    await deleting.query('begin')
+    await deleting.query("set local deadlock_timeout = '10s'")
+    await deleting.query(
+      `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
+              set_config('app.reason', 'Gelöscht', true)`,
+      [north],
+    )
+    await deleting.query(`select id from ${table} where id = $1 for update`, [customer])
+
+    return deleting
+  }
+
+  // The pass claims the deadline, which locks it and then takes the write
+  // locks; the deletion holds those and labels the deadlines of the customer
+  // (opengewerk#1174). The pass waits for the customer before the claim.
+  it('waits for a deletion of the customer before it claims the deadline, and both go through (#1174)', async () => {
+    await aQuote()
+    await runDeadlinesOf(engine(), north, before)
+
+    const deleting = await aDeletionOf(customers[north] as string)
+
+    try {
+      await deleting.query('select public.file_naming_lock($1::uuid)', [north])
+
+      const running = runDeadlinesOf(engine(), north, dueDay)
+
+      await untilWaiting(admin, running)
+      await deleting.query(
+        `update deadlines set source_label = 'Gelöscht' where customer_id = $1`,
+        [customers[north]],
+      )
+      await deleting.query('commit')
+
+      expect(await running).toMatchObject({ reminded: 1 })
+    } finally {
+      await deleting.query('rollback')
+      deleting.release()
+    }
+
+    expect(await only()).toMatchObject({ sourceLabel: 'Gelöscht', remindedFor: '2037-09-24' })
+  })
+
+  // The task of the reminder keys onto the customer, which checks him with a
+  // share lock after the claim took the write locks; the deletion locked him
+  // and waits for those (opengewerk#1174).
+  it('waits for a deletion of the customer before the task of its reminder keys onto him (#1174)', async () => {
+    await aQuote()
+    await runDeadlinesOf(engine(), north, before)
+
+    const deleting = await aDeletionOf(customers[north] as string)
+
+    try {
+      const running = runDeadlinesOf(engine(), north, dueDay)
+
+      await untilWaiting(admin, running)
+      await deleting.query('select public.file_naming_lock($1::uuid)', [north])
+      await deleting.query('commit')
+
+      expect(await running).toMatchObject({ reminded: 1 })
+    } finally {
+      await deleting.query('rollback')
+      deleting.release()
+    }
+
+    expect(await tasksOf()).toMatchObject([{ customerId: customers[north] }])
+  })
+
+  // The same with the site the task names, which a deletion of the site locks
+  // first (opengewerk#1174).
+  it('waits for a deletion of the site before the task of its reminder keys onto it (#1174)', async () => {
+    const site = newId<'site'>()
+
+    await admin.query(
+      'insert into sites (id, tenant_id, customer_id, designation) values ($1, $2, $3, $4)',
+      [site, north, customers[north], 'Garage'],
+    )
+    await aQuote({ site })
+    await runDeadlinesOf(engine(), north, before)
+
+    const deleting = await aDeletionOf(site, 'sites')
+
+    try {
+      const running = runDeadlinesOf(engine(), north, dueDay)
+
+      await untilWaiting(admin, running)
+      await deleting.query('select public.file_naming_lock($1::uuid)', [north])
+      await deleting.query('commit')
+
+      expect(await running).toMatchObject({ reminded: 1 })
+    } finally {
+      await deleting.query('rollback')
+      deleting.release()
+    }
+
+    expect(await tasksOf()).toMatchObject([{ siteId: site }])
   })
 
   it('roll back together when one of them fails, and try again the next time', async () => {

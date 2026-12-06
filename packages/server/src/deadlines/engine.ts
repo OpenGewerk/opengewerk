@@ -33,7 +33,7 @@ import { assignNumber } from '../database/number-ranges.js'
 import type { ApplicationDeadlineColumns } from '../database/schema/deadlines.js'
 import { deadlines, jobs, maintenanceContracts, sites, tasks } from '../database/schema/index.js'
 import { remindCustomer } from '../notifications/customer-reminder.js'
-import { eraseByItself } from '../privacy/erasure.js'
+import { eraseByItself, lockErasureTarget } from '../privacy/erasure.js'
 import { finishErasedAccounts } from '../privacy/staff-erasure.js'
 import { deadlineKinds } from './registry.js'
 import { deadlineSourceQueries, type DeadlineValues } from './sources.js'
@@ -117,6 +117,32 @@ function bound(
     sources: (job.sources ?? deadlineSourceQueries) as Readonly<
       Record<DeadlineKind['source'], SourceQuery<DeadlineValues>>
     >,
+    lockAhead: async ({ tx, kind, deadline }) => {
+      // An automatic deletion locks what it deletes for update: first, as a
+      // deletion by hand does, and before the share locks below.
+      const erasureKind = (kind.actions as readonly string[]).includes('erasure')
+        ? erasureKindOfDeadline(kind.key)
+        : null
+
+      if (erasureKind !== null) {
+        await lockErasureTarget(tx, erasureKind, deadline.sourceId)
+      }
+
+      // The customer and the site a task, a service job, a mail or a document
+      // of the actions keys onto. A deadline of a job or a document carries
+      // its customer, so this is also the customer whose deletion labels it.
+      if (deadline.customerId !== null) {
+        await tx.execute(
+          sql`select id from customers where id = ${deadline.customerId}::uuid for key share`,
+        )
+      }
+
+      if (deadline.siteId !== null) {
+        await tx.execute(
+          sql`select id from sites where id = ${deadline.siteId}::uuid for key share`,
+        )
+      }
+    },
     actions: {
       task: async ({ tx, tenantId, kind, deadline, responsible }) => {
         if (responsible === null) {

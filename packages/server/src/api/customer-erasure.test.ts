@@ -1264,6 +1264,51 @@ describe('deleting a customer (#845)', () => {
     expect(await tracesOf(family)).toEqual(['sites.city', 'sites.designation', 'sites.street'])
   })
 
+  // A mail to the customer checks its key onto him with a share lock and then
+  // waits for the write locks of the business. The pass claimed the deadline
+  // of the deletion with those, and would then wait for the customer
+  // (opengewerk#1174). It locks him first, as a deletion by hand does.
+  it('goes by itself without a deadlock against a mail to the customer that is being written (#1174)', async () => {
+    const { customer } = await vossberg()
+
+    await http().put('/privacy/automations/customer').set('x-test-identity', owner).expect(200)
+
+    const mailing = await admin.connect()
+    let broken = false
+
+    try {
+      await mailing.query('begin')
+      // The pass looks for a deadlock first, so that it is the one broken off.
+      await mailing.query("set local deadlock_timeout = '10s'")
+      await mailing.query("select set_config('app.tenant_id', $1, true)", [north])
+      await mailing.query('select id from customers where id = $1 for key share', [customer])
+
+      const running = runDeadlinesOf({ database }, north, inTheMorningOf(today))
+
+      await untilWaiting(admin, running)
+      await mailing.query('select public.file_naming_lock($1::uuid)', [north])
+      await mailing.query('commit')
+      await running
+    } catch (error) {
+      await mailing.query('rollback').catch(() => {
+        broken = true
+      })
+
+      throw error
+    } finally {
+      mailing.release(broken)
+    }
+
+    expect(
+      (
+        await admin.query<{ automatic: boolean }>(
+          "select automatic from erasures where kind = 'customer' and record_id = $1",
+          [customer],
+        )
+      ).rows,
+    ).toEqual([{ automatic: true }])
+  })
+
   // A conflict of the sync keeps what a device wanted to write, what it had
   // seen and what the server had, values of its record as well
   // (GHSA-6c73-4mm5-wv3m): the deletion empties those about what it empties,

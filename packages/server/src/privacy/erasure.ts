@@ -978,6 +978,38 @@ export async function automationsOf(tx: TenantTransaction): Promise<ErasureAutom
  * person and the reason are set for this transaction and no other. Otherwise
  * nothing happens, and the deadline waits under "Datenschutz".
  */
+/**
+ * Locks for update what the deletion of a record of a kind locks first: the
+ * lead, the customer or the site. The pass of the deadlines takes it before it
+ * claims the deadline of an automatic deletion (`lockAhead`, opengewerk#1174),
+ * so that it holds the record before the write locks of the business, as a
+ * deletion by hand does. The other kinds lock no record of their own first.
+ */
+export async function lockErasureTarget(
+  tx: TenantTransaction,
+  kind: ErasureKind,
+  id: string,
+): Promise<void> {
+  const key = id.toLowerCase()
+
+  switch (kind) {
+    case 'prospect':
+      await tx.execute(sql`select id from prospects where id = ${key}::uuid for update`)
+
+      return
+    case 'customer':
+      await tx.execute(sql`select id from customers where id = ${key}::uuid for update`)
+
+      return
+    case 'site':
+      await tx.execute(sql`select id from sites where id = ${key}::uuid for update`)
+
+      return
+    default:
+      return
+  }
+}
+
 export async function eraseByItself(
   tx: TenantTransaction,
   input: {
