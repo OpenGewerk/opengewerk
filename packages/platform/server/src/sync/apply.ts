@@ -548,6 +548,10 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
    *
    * Kept apart from what the transmission made (`standIns`): a record out of
    * sight does not come into sight because the device pretended to make it.
+   * And run on a transaction object of its own over the same connection: the
+   * savepoint takes back what it wrote in the database, and whatever a check
+   * or a hook of the application notes under the transaction object, a draft
+   * to refresh at the end, stays with that object and goes with it.
    */
   async function standIn(
     tx: TenantTransaction,
@@ -564,7 +568,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
 
     try {
       stood = await applyOne(
-        tx,
+        new Proxy(tx, {}),
         tenantId,
         { ...sent, id: newId<'operation'>(), recordId: newId<'record'>() },
         sender,

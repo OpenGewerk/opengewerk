@@ -1371,6 +1371,52 @@ describe('applying what a device queued up', () => {
     expect(shown).toEqual([[note]])
   })
 
+  it('leaves nothing a hook notes under the transaction from a create that stood in (GHSA-g352-hcgf-h75m)', async () => {
+    const noted = new WeakMap<object, string[]>()
+    const shown: string[][] = []
+    const noting = serverSync<Courier>({
+      rules: probeSyncRules,
+      tables: syncTables({ shelves, notes, letters, letterLines }),
+      afterWrite: ({ tx, operation }) => {
+        noted.set(tx, [...(noted.get(tx) ?? []), operation.recordId])
+      },
+      afterOperations: ({ tx }) => {
+        shown.push(noted.get(tx) ?? [])
+      },
+    })
+    const note = newId<'note'>()
+    const elsewhere = newId<'note'>()
+
+    await send(south.id, [
+      operation({
+        entity: 'notes',
+        recordId: elsewhere,
+        patches: [{ field: 'text', to: 'Süden' }],
+      }),
+    ])
+    await inTenant(north.id, (tx) =>
+      noting.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'notes',
+            recordId: elsewhere,
+            patches: [{ field: 'text', to: 'Norden' }],
+          }),
+          operation({
+            entity: 'notes',
+            recordId: note,
+            patches: [{ field: 'text', to: 'Norden' }],
+          }),
+        ],
+        courier,
+      ),
+    )
+
+    expect(shown).toEqual([[note]])
+  })
+
   it('marks a deleted record instead of removing it, so that a device that was away hears of it', async () => {
     const noteId = newId<'note'>()
 
