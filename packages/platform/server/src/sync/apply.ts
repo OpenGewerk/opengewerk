@@ -610,6 +610,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     locking: Locking,
     sees: Sees,
     standingIn = false,
+    stoodIn: ReadonlySet<string> = new Set(),
   ): Promise<OperationReceipt> {
     // One at a time for one operation, until the transaction ends. The
     // question below was asked without it: a device that sent its queue again
@@ -751,10 +752,17 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         )
       }
 
+      // A create of an id this transmission stood in for already: as a create
+      // of a record it made itself would be, the record found again.
+      const repeated =
+        operation.kind === 'create' &&
+        stoodIn.has(`${operation.entity}:${operation.recordId.toLowerCase()}`)
+
       // A create under an id the tenant has, out of the person's sight: not
       // the device's own create arriving twice, which it sees.
       if (
         operation.kind === 'create' &&
+        !repeated &&
         current !== null &&
         !(await inSight(
           tx,
@@ -782,6 +790,27 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         continue
       }
 
+      // Decided on a record that is there and holds nothing: the one that has
+      // the id is not what a create of the transmission's own would find, and
+      // nothing of it goes into a conflict.
+      if (repeated) {
+        const again = rules.decideMerge(operation, {}, parentRecord)
+
+        return await record(
+          application.conflictMarks,
+          tx,
+          tenantId,
+          operation,
+          again.outcome === 'conflict'
+            ? { outcome: 'conflict', reason: again.reason, fields: again.fields, current: null }
+            : {
+                outcome: 'skipped',
+                reason: again.outcome === 'skip' ? again.reason : 'already_there',
+                fields: [],
+              },
+        )
+      }
+
       const decision = rules.decideMerge(operation, current, parentRecord)
 
       if (decision.outcome === 'skip') {
@@ -804,11 +833,12 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // Checked, completed and written in a savepoint of its own (CodeRabbit
       // on #1074): a try that finds the record changed is taken back whole,
       // with whatever the checks and `complete` wrote for it, a number drawn
-      // included, before the next one reads again. A create is never tried
-      // twice and needs none. The savepoint is set in SQL and in the same
-      // transaction object: the transaction of a tenant is a connection with
-      // its own BEGIN, on which a nested transaction of drizzle would commit
-      // it, and the hooks keep what they note under that object.
+      // included, before the next one reads again. A create has a savepoint
+      // of its own below, for an id taken in another tenant. The savepoint is
+      // set in SQL and in the same transaction object: the transaction of a
+      // tenant is a connection with its own BEGIN, on which a nested
+      // transaction of drizzle would commit it, and the hooks keep what they
+      // note under that object.
       const tryWrite = async (db: TenantTransaction): Promise<Tried<Sender>> => {
         const patched = columnsFor(
           table,
@@ -1009,20 +1039,37 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // before, and may name the records it holds by key. A create sent again
       // made nothing now; its record is seen as any other.
       const made = new Set<string>()
+      const stoodIn = new Set<string>()
       const sees: Sees = (entity, recordId) =>
         made.has(`${entity}:${recordId.toLowerCase()}`) ? undefined : narrow?.(entity)
 
       for (const operation of ordered) {
         try {
-          const receipt = await applyOne(tx, tenantId, operation, sender, locking, sees)
+          const receipt = await applyOne(
+            tx,
+            tenantId,
+            operation,
+            sender,
+            locking,
+            sees,
+            false,
+            stoodIn,
+          )
+          const key = `${operation.entity}:${operation.recordId.toLowerCase()}`
 
           if (
             operation.kind === 'create' &&
             receipt.outcome === 'applied' &&
-            receipt.reason !== 'already_seen' &&
-            !standIns.has(receipt)
+            receipt.reason !== 'already_seen'
           ) {
-            made.add(`${operation.entity}:${operation.recordId.toLowerCase()}`)
+            // A create that stood in for an id taken out of sight made
+            // nothing: its id stays out of sight, and a second create of it
+            // in this transmission is answered as one of a record made here.
+            if (standIns.has(receipt)) {
+              stoodIn.add(key)
+            } else {
+              made.add(key)
+            }
           }
 
           receipts.push(receipt)

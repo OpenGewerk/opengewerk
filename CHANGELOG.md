@@ -130,11 +130,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   der Datensatz im Betrieb außerhalb der Sicht der Person lag, und bei einer Kennung aus einem anderen Betrieb
   scheiterte die ganze Übertragung am Primärschlüssel. Jetzt läuft in beiden Fällen dasselbe Anlegen unter einer
   frischen Kennung mit allen Prüfungen, wird wieder zurückgenommen, und seine Antwort geht an das Gerät, samt Version
-  oder Konflikt. Geschrieben wird nichts, auch nicht von einer Änderung, die in derselben Übertragung folgt. Ganz
-  verbergen lässt sich eine vergebene Kennung damit nicht, und das ist so entschieden: Wer an das Anlegen eine Änderung
-  oder einen Datensatz darunter hängt, bekommt dafür `record_missing` statt `applied`, auch in derselben Übertragung,
-  und der Datensatz kommt beim nächsten Abholen nicht mit. Das Anlegen allein sagt nichts mehr. Sendet die Person ihr
-  eigenes Anlegen noch einmal, heißt die Antwort weiter `already_there`.
+  oder Konflikt. Geschrieben wird nichts, auch nicht von einer Änderung, die in derselben Übertragung folgt. Ein
+  zweites Anlegen derselben Kennung in derselben Übertragung heißt `already_there`, wie bei einer freien. Ganz verbergen
+  lässt sich eine vergebene Kennung damit nicht, und das ist so entschieden: Jeder weitere Schritt mit ihr kann sie
+  zeigen. Eine Änderung oder ein Datensatz darunter bekommt `record_missing` statt `applied`, auch in derselben
+  Übertragung; ein Anlegen derselben Kennung in einer späteren Übertragung bekommt `applied` statt `already_there`;
+  dasselbe Anlegen unter derselben Vorgangskennung kommt ohne Version zurück; und beim nächsten Abholen fehlt der
+  Datensatz. Nur die Antwort auf das Anlegen selbst sagt nichts mehr. Sendet die Person ihr eigenes Anlegen noch
+  einmal, heißt die Antwort weiter `already_there`.
 - Ein Gerät hängt, was es anlegt oder ändert, nur noch an Datensätze, die der Abgleich der Person gibt
   (GHSA-2g8f-93q4-fqj4): Eine Notiz, eine Zeit, eine Aufgabe oder ein Protokoll an einem Auftrag, einem Kunden oder
   einer Anlage außer Sicht bekommt dieselbe Antwort wie an einem, den es nicht gibt, und wird nicht geschrieben;

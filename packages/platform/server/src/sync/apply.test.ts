@@ -734,6 +734,30 @@ describe('applying what a device queued up', () => {
     expect(JSON.stringify(kept)).not.toContain('Vorher')
   })
 
+  it('answers a second create of a taken id in the same transmission as one of a free id', async () => {
+    const taken = newId<'note'>()
+    const free = newId<'note'>()
+
+    await send(south.id, [
+      operation({ entity: 'notes', recordId: taken, patches: [{ field: 'text', to: 'Süden' }] }),
+    ])
+
+    const twice = (recordId: string) => [
+      operation({ entity: 'notes', recordId, patches: [{ field: 'text', to: 'Norden' }] }),
+      operation({ entity: 'notes', recordId, patches: [{ field: 'text', to: 'Norden' }] }),
+    ]
+    const [onTaken, onFree] = [
+      await send(north.id, twice(taken)),
+      await send(north.id, twice(free)),
+    ]
+
+    expect(outcomes(onTaken)).toEqual(outcomes(onFree))
+    expect(outcomes(onTaken)).toEqual([
+      { outcome: 'applied', reason: null, fields: [] },
+      { outcome: 'skipped', reason: 'already_there', fields: [] },
+    ])
+  })
+
   it('still answers a create the person sent twice, in sight, as already there', async () => {
     const noteId = newId<'note'>()
     const create = () =>
