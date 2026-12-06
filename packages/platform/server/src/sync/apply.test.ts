@@ -832,6 +832,51 @@ describe('applying what a device queued up', () => {
     })
   })
 
+  // Two transmissions make the same record: the second read it as free, and
+  // the first committed it before the second wrote. That id is taken in this
+  // tenant and in sight, and the answer is the one to a record that is there.
+  it('answers a create whose id another transmission took meanwhile as already there', async () => {
+    const noteId = newId<'note'>()
+    const racing = serverSync<Courier>({
+      rules: probeSyncRules,
+      tables: syncTables({ shelves, notes, letters, letterLines }),
+      checks: [
+        async ({ operation }) => {
+          if (operation.recordId === noteId) {
+            await admin.query('insert into notes (id, tenant_id, text) values ($1, $2, $3)', [
+              noteId,
+              north.id,
+              'Schneller',
+            ])
+          }
+
+          return null
+        },
+      ],
+    })
+    const answer = await inTenant(north.id, (tx) =>
+      racing.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'notes',
+            recordId: noteId,
+            patches: [{ field: 'text', to: 'Langsamer' }],
+          }),
+        ],
+        courier,
+      ),
+    )
+
+    expect(outcomes(answer)).toEqual([{ outcome: 'skipped', reason: 'already_there', fields: [] }])
+    expect(
+      await inTenant(north.id, (tx) =>
+        tx.select({ text: notes.text }).from(notes).where(eq(notes.id, noteId)),
+      ),
+    ).toEqual([{ text: 'Schneller' }])
+  })
+
   it('still answers a create the person sent twice, in sight, as already there', async () => {
     const noteId = newId<'note'>()
     const create = () =>

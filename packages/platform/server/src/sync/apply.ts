@@ -953,7 +953,8 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
 
       if (operation.kind === 'create') {
         // In a savepoint of its own, for the one refusal that is about no
-        // value the device sent: the id is taken in another tenant.
+        // value the device sent: the id is taken, in another tenant or by a
+        // transmission that committed since the record was read.
         await tx.execute(sql`savepoint opengewerk_sync_create`)
 
         try {
@@ -969,6 +970,16 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
 
           await tx.execute(sql`rollback to savepoint opengewerk_sync_create`)
           await tx.execute(sql`release savepoint opengewerk_sync_create`)
+
+          // Taken in this tenant since it was read: another transmission made
+          // the record and committed in between. Read and decided again, as
+          // a record that is there, in sight or out of it; only an id no row
+          // of the tenant has is one of another tenant.
+          const [here] = await tx.select({ id }).from(table).where(eq(id, operation.recordId))
+
+          if (here !== undefined && attempt < mostAttempts) {
+            continue
+          }
 
           return await standIn(tx, tenantId, sent, operation, sender, locking, sees)
         }
