@@ -6,7 +6,7 @@ import {
   fileSizeProblem,
   type TenantId,
 } from '@opengewerk/platform-domain'
-import { and, eq, isNull, or } from 'drizzle-orm'
+import { and, eq, getTableName, isNull, or } from 'drizzle-orm'
 
 import type { TenantTransaction } from '../database/database.js'
 import type {
@@ -15,7 +15,7 @@ import type {
   OwnAttachmentColumns,
 } from '../database/schema/attachments.js'
 import { files } from '../database/schema/files.js'
-import { type FilePlace, mayNameFile } from '../files/naming.js'
+import { type FilePlace, type FileSight, mayNameFile, sightOver } from '../files/naming.js'
 import type { SyncCheck, SyncRefusal } from '../sync/apply.js'
 import type { RecordRule, RecordRules } from '../sync/record-rules.js'
 
@@ -84,12 +84,17 @@ export const attachmentVersionSizeMismatch = 'Die Größe der Fassung passt nich
  * application lists): the preview as much as the file, since both are handed
  * out through the version. One the person may not name is answered like one
  * that is missing.
+ *
+ * The sight of the device (`sight`), where there is one, keeps the places to
+ * the rows it holds: a hash read anywhere opens no file of a row the device
+ * was never handed (GHSA-ghj8-7hg6-r32m).
  */
 export async function attachmentVersionFileRefusal(
   tx: TenantTransaction,
   tenantId: TenantId,
   values: Readonly<Record<string, unknown>>,
   places: readonly FilePlace[] = [],
+  sight?: FileSight,
 ): Promise<SyncRefusal | null> {
   const stored = async (hash: unknown) => {
     const [row] = await tx
@@ -97,7 +102,7 @@ export async function attachmentVersionFileRefusal(
       .from(files)
       .where(and(eq(files.tenantId, tenantId), eq(files.sha256, String(hash))))
 
-    return row && (await mayNameFile(tx, String(hash), places)) ? row : null
+    return row && (await mayNameFile(tx, String(hash), places, sight)) ? row : null
   }
 
   const file = await stored(values['sha256'])
@@ -125,7 +130,8 @@ export async function attachmentVersionFileRefusal(
  * from the records, that has these bytes as its file or as its preview. That
  * is what the routes of the files hand out (`attachmentParts`), so a file
  * laid over one document may be laid over another by whoever can open it
- * there.
+ * there. In the sync, only a version the device holds counts, of a file it
+ * holds: the sight of the device over both tables (GHSA-ghj8-7hg6-r32m).
  *
  * An application whose routes ask more than the policies before they hand
  * out a file (`readable`) names a question of its own instead, one that asks
@@ -141,7 +147,7 @@ export function attachmentVersionPlace<
   const attachments = tables.attachments as unknown as AttachmentsTable
   const versions = tables.attachmentVersions as unknown as AttachmentVersionsTable
 
-  return async (tx, sha256) => {
+  return async (tx, sha256, sight) => {
     const [named] = await tx
       .select({ id: versions.id })
       .from(versions)
@@ -153,6 +159,8 @@ export function attachmentVersionPlace<
         and(
           isNull(attachments.deletedAt),
           or(eq(versions.sha256, sha256), eq(versions.previewSha256, sha256)),
+          sightOver(sight, getTableName(attachments)),
+          sightOver(sight, getTableName(versions)),
         ),
       )
       .limit(1)
@@ -174,14 +182,18 @@ export function attachmentVersionPlace<
  * fewer people than its policies let see it, the application names its
  * versions as a question that asks the same.
  *
+ * Every place is asked in the sight of the device that sent the version
+ * (`sees`), so that a file is named only from a row the device holds
+ * (GHSA-ghj8-7hg6-r32m).
+ *
  * An application puts it in front of its check of the references, so that a
  * version whose file is missing is answered about the file.
  */
 export function attachmentVersionFiles<Sender>(
   places: readonly FilePlace[] = [],
 ): SyncCheck<Sender> {
-  return ({ tx, tenantId, operation, values }) =>
+  return ({ tx, tenantId, operation, values, sees }) =>
     operation.entity !== attachmentVersionEntity || operation.kind !== 'create'
       ? null
-      : attachmentVersionFileRefusal(tx, tenantId, values, places)
+      : attachmentVersionFileRefusal(tx, tenantId, values, places, sees)
 }

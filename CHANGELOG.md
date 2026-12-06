@@ -138,6 +138,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   dasselbe Anlegen unter derselben Vorgangskennung kommt ohne Version zurück; und beim nächsten Abholen fehlt der
   Datensatz. Nur die Antwort auf das Anlegen selbst sagt nichts mehr. Sendet die Person ihr eigenes Anlegen noch
   einmal, heißt die Antwort weiter `already_there`.
+- Eine neue Fassung einer Datei, die ein Gerät über den Abgleich anlegt, nennt fremde Bytes nur noch aus einer Fassung,
+  die das Gerät selbst hält (GHSA-ghj8-7hg6-r32m). Bisher reichte jede Fassung im Betrieb, die die Person lesen darf:
+  Wer den Hash einer Datei an einem fremden Auftrag kannte, konnte sie an einen eigenen Anhang hängen und danach
+  abrufen, und an der Antwort ablesen, ob es sie gibt. Jetzt bekommt eine solche Datei dieselbe Antwort wie eine, die
+  nie hochgeladen wurde, für die Vorschau genauso. Was die Person selbst hochgeladen hat, bleibt nennbar, und ein
+  Auftrag zählt dabei wie bei den Bezügen noch 30 Tage, nachdem das Gerät ihn verloren hat. An den Routen, über die das
+  Büro Dateien anhängt, ändert sich nichts.
 - Ein Gerät hängt, was es anlegt oder ändert, nur noch an Datensätze, die der Abgleich der Person gibt
   (GHSA-2g8f-93q4-fqj4): Eine Notiz, eine Zeit, eine Aufgabe oder ein Protokoll an einem Auftrag, einem Kunden oder
   einer Anlage außer Sicht bekommt dieselbe Antwort wie an einem, den es nicht gibt, und wird nicht geschrieben;

@@ -9,6 +9,7 @@ import {
   type TenantId,
 } from '@opengewerk/platform-domain'
 import { probeAttachmentRules, probePolicies } from '@opengewerk/platform-domain/testing'
+import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -82,6 +83,25 @@ const syncNamingVersions = serverSync<null>({
         attachmentVersions: probeAttachmentVersions,
       }),
     ]),
+  ],
+})
+
+/** The same application, naming a file from its versions by their column alone. */
+const syncNamingByColumn = serverSync<null>({
+  rules: syncRules({
+    ...probePolicies,
+    attachments: { create: true, change: 'merge' },
+    attachment_versions: attachmentVersionPolicy,
+  }),
+  tables: syncTables({
+    shelves,
+    letters,
+    attachments: probeAttachments,
+    attachmentVersions: probeAttachmentVersions,
+  }),
+  checks: [
+    recordRulesCheck(attachmentRecordRules(probeAttachmentRules)),
+    attachmentVersionFiles([probeAttachmentVersions.sha256]),
   ],
 })
 
@@ -351,6 +371,15 @@ describe('a file from a device', () => {
   })
 })
 
+/** A device that holds only the files at a letter, and their versions, as its pull is narrowed. */
+const atLetters = () => (entity: string) =>
+  entity === 'attachments'
+    ? sql`"attachments"."letter_id" is not null`
+    : entity === 'attachment_versions'
+      ? sql`"attachment_versions"."attachment_id" in
+          (select id from attachments where letter_id is not null)`
+      : undefined
+
 describe('a version from a device', () => {
   let attachmentId: string
 
@@ -450,6 +479,103 @@ describe('a version from a device', () => {
     ]
 
     expect(outcomes(await send(again, 'olga', syncNamingVersions))).toEqual([
+      { outcome: 'applied', reason: null, fields: [] },
+      { outcome: 'applied', reason: null, fields: [] },
+    ])
+  })
+
+  it('finds no bytes in a version the device does not hold, its preview neither (GHSA-ghj8-7hg6-r32m)', async () => {
+    // Mia lays her file over the document on the shelf, with a preview. Olga
+    // may read it, but her device holds only the files at a letter.
+    await send(
+      [
+        aVersion(attachmentId, {
+          sha256: colleagues.sha256,
+          sizeBytes: colleagues.sizeBytes,
+          previewSha256: colleaguesPreview.sha256,
+        }),
+      ],
+      'mia',
+    )
+
+    const elsewhere = newId<'attachment'>()
+    const receipts = await inTenant((tx) =>
+      syncNamingVersions.applyOperations(
+        tx,
+        north.id,
+        [
+          aFile({ letterId: letter, title: 'Brief' }, elsewhere),
+          aVersion(elsewhere, { sha256: colleagues.sha256, sizeBytes: colleagues.sizeBytes }),
+          aVersion(elsewhere, { previewSha256: colleaguesPreview.sha256 }),
+        ],
+        null,
+        atLetters,
+      ),
+    )
+
+    // Answered like bytes that were never stored, and nothing of them lands.
+    expect(outcomes(receipts)).toEqual([
+      { outcome: 'applied', reason: null, fields: [] },
+      { outcome: 'conflict', reason: 'record_missing', fields: ['sha256'] },
+      { outcome: 'conflict', reason: 'record_missing', fields: ['previewSha256'] },
+    ])
+    expect((await keptVersions()).filter((row) => row.attachmentId === elsewhere)).toEqual([])
+  })
+
+  it('finds no bytes in a column of rows the device does not hold', async () => {
+    await send(
+      [aVersion(attachmentId, { sha256: colleagues.sha256, sizeBytes: colleagues.sizeBytes })],
+      'mia',
+    )
+
+    const elsewhere = newId<'attachment'>()
+    const tried = [
+      aFile({ letterId: letter, title: 'Brief' }, elsewhere),
+      aVersion(elsewhere, { sha256: colleagues.sha256, sizeBytes: colleagues.sizeBytes }),
+    ]
+    const receipts = await inTenant((tx) =>
+      syncNamingByColumn.applyOperations(tx, north.id, tried, null, atLetters),
+    )
+
+    expect(outcomes(receipts)).toEqual([
+      { outcome: 'applied', reason: null, fields: [] },
+      { outcome: 'conflict', reason: 'record_missing', fields: ['sha256'] },
+    ])
+  })
+
+  it('lands with bytes of a version the device holds, under the same sight', async () => {
+    const atLetter = newId<'attachment'>()
+    await send([aFile({ letterId: letter, title: 'Brief' }, atLetter)], 'mia')
+    await send(
+      [
+        aVersion(atLetter, {
+          sha256: colleagues.sha256,
+          sizeBytes: colleagues.sizeBytes,
+          previewSha256: colleaguesPreview.sha256,
+        }),
+      ],
+      'mia',
+    )
+
+    const elsewhere = newId<'attachment'>()
+    const receipts = await inTenant((tx) =>
+      syncNamingVersions.applyOperations(
+        tx,
+        north.id,
+        [
+          aFile({ letterId: letter, title: 'Brief' }, elsewhere),
+          aVersion(elsewhere, {
+            sha256: colleagues.sha256,
+            sizeBytes: colleagues.sizeBytes,
+            previewSha256: colleaguesPreview.sha256,
+          }),
+        ],
+        null,
+        atLetters,
+      ),
+    )
+
+    expect(outcomes(receipts)).toEqual([
       { outcome: 'applied', reason: null, fields: [] },
       { outcome: 'applied', reason: null, fields: [] },
     ])
