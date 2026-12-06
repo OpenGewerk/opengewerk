@@ -877,6 +877,169 @@ describe('applying what a device queued up', () => {
     ).toEqual([{ text: 'Schneller' }])
   })
 
+  it('knows a taken id again in another spelling within the transmission', async () => {
+    const taken = newId<'note'>()
+    const free = newId<'note'>()
+
+    await send(south.id, [
+      operation({ entity: 'notes', recordId: taken, patches: [{ field: 'text', to: 'Süden' }] }),
+    ])
+
+    const spelt = (recordId: string) => [
+      operation({ entity: 'notes', recordId, patches: [{ field: 'text', to: 'Norden' }] }),
+      operation({
+        entity: 'notes',
+        recordId: recordId.toUpperCase(),
+        patches: [{ field: 'text', to: 'Norden' }],
+      }),
+      operation({
+        entity: 'notes',
+        recordId: `{${recordId.replaceAll('-', '')}}`,
+        patches: [{ field: 'text', to: 'Norden' }],
+      }),
+    ]
+
+    expect(outcomes(await send(north.id, spelt(taken)))).toEqual(
+      outcomes(await send(north.id, spelt(free))),
+    )
+  })
+
+  it('keeps the letter of a line locked after a create that stood in', async () => {
+    const taken = newId<'letter-line'>()
+    const other = newId<'letter'>()
+    const draft = newId<'letter'>()
+
+    // A line of the tenant under another letter, which the device does not hold.
+    await send(north.id, [
+      operation({
+        entity: 'letters',
+        recordId: other,
+        patches: [{ field: 'subject', to: 'Intern' }],
+      }),
+      operation({
+        entity: 'letters',
+        recordId: draft,
+        patches: [{ field: 'subject', to: 'Angebot' }],
+      }),
+      operation({
+        entity: 'letter_lines',
+        recordId: taken,
+        patches: [
+          { field: 'letterId', to: other },
+          { field: 'quantity', to: 1 },
+        ],
+      }),
+    ])
+
+    const withoutTheOther = () => (entity: string) =>
+      entity === 'letter_lines' ? sql`${letterLines.letterId} <> ${other}` : undefined
+    const locked = await inTenant(north.id, async (tx) => {
+      const [receipt] = await sync.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'letter_lines',
+            recordId: taken,
+            patches: [
+              { field: 'letterId', to: draft },
+              { field: 'quantity', to: 2 },
+            ],
+          }),
+        ],
+        courier,
+        withoutTheOther,
+      )
+
+      expect(receipt?.outcome).toBe('applied')
+
+      // From another connection, while this transaction still runs: the
+      // letter is held as a create of a line of its own would hold it.
+      return admin.query('select 1 from letters where id = $1 for update nowait', [draft]).then(
+        () => false,
+        (error: { code?: string }) => error.code === '55P03',
+      )
+    })
+
+    expect(locked).toBe(true)
+  })
+
+  it('answers a second seal of a taken id as for a free one, after its hook closed the letter', async () => {
+    const takenSeal = newId<'seal'>()
+    const southern = newId<'letter'>()
+
+    await send(south.id, [
+      operation({
+        entity: 'letters',
+        recordId: southern,
+        patches: [{ field: 'subject', to: 'Süden' }],
+      }),
+      operation({
+        entity: 'letter_seals',
+        recordId: takenSeal,
+        patches: [
+          { field: 'letterId', to: southern },
+          { field: 'sealedBy', to: 'Susi' },
+        ],
+      }),
+    ])
+
+    const sealedTwice = async (sealId: string) => {
+      const letterId = newId<'letter'>()
+      const seal = () =>
+        operation({
+          entity: 'letter_seals',
+          recordId: sealId,
+          patches: [
+            { field: 'letterId', to: letterId },
+            { field: 'sealedBy', to: 'Olga' },
+          ],
+        })
+
+      await send(north.id, [
+        operation({
+          entity: 'letters',
+          recordId: letterId,
+          patches: [{ field: 'subject', to: 'Angebot' }],
+        }),
+      ])
+
+      return outcomes(await send(north.id, [seal(), seal()]))
+    }
+
+    expect(await sealedTwice(takenSeal)).toEqual(await sealedTwice(newId<'seal'>()))
+  })
+
+  it('sends no version back for a create that stood in, once the record that has the id is in sight', async () => {
+    const noteId = newId<'note'>()
+    const keptWhileNamed = () => (entity: string) =>
+      entity === 'notes' ? sql`${notes.text} not like '%Schlüssel%'` : undefined
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        patches: [{ field: 'text', to: 'Schlüssel unter der Matte' }],
+      }),
+    ])
+
+    const create = operation({
+      entity: 'notes',
+      recordId: noteId,
+      patches: [{ field: 'text', to: 'Zähler ablesen' }],
+    })
+
+    await inTenant(north.id, (tx) =>
+      sync.applyOperations(tx, north.id, [create], courier, keptWhileNamed),
+    )
+
+    // The same operation again, from a device that now sees every note.
+    const [again] = await send(north.id, [create])
+
+    expect(again).toMatchObject({ outcome: 'applied', reason: 'already_seen' })
+    expect(again).not.toHaveProperty('version')
+  })
+
   it('still answers a create the person sent twice, in sight, as already there', async () => {
     const noteId = newId<'note'>()
     const create = () =>
@@ -1560,7 +1723,7 @@ describe('applying what a device queued up', () => {
     expect(shown).toEqual([[note]])
   })
 
-  it('refuses the transmission, and does not stand in again, when a write beside the record hits a taken id', async () => {
+  it('refuses the transmission, and does not stand in, when a write beside the record hits a taken id', async () => {
     const elsewhere = newId<'note'>()
 
     await send(south.id, [
@@ -1599,9 +1762,10 @@ describe('applying what a device queued up', () => {
       ),
     ).catch((thrown: unknown) => thrown)
 
+    // Refused as it always was: the id of the record itself is free, and only
+    // a conflict on that id stands in.
     expect(error).toBeInstanceOf(OperationRefused)
-    // The try, and the one create that stood in for it.
-    expect(asked).toBe(2)
+    expect(asked).toBe(1)
   })
 
   it('marks a deleted record instead of removing it, so that a device that was away hears of it', async () => {

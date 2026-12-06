@@ -230,6 +230,9 @@ type Locking = 'each' | 'tenant'
 /** A try that found its record changed since it was read (opengewerk#1074). */
 class ChangedMeanwhile extends Error {}
 
+/** The id a create names is taken, by a row its insert did not write. */
+class IdTaken extends Error {}
+
 /** What one try to write an operation came to: turned down by a check, or written. */
 type Tried<Sender> =
   | {
@@ -573,7 +576,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     await tx.execute(sql`savepoint opengewerk_sync_stand_in`)
 
     let stood: OperationReceipt
-    let left: RecordState | null = null
+    let left: StandingState | null = null
     const shadowId = newId<'record'>()
 
     try {
@@ -597,21 +600,41 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
 
       if (stood.outcome === 'applied' && table && id) {
         const [row] = await apart.select().from(table).where(eq(id, shadowId))
+        const state = row ? toRecordState(table, row as Record<string, unknown>) : null
 
-        left = row ? toRecordState(table, row as Record<string, unknown>) : null
+        // And its parent as the create and its hooks left it: a seal that
+        // closes its letter, as a create of a record made here would have.
+        left =
+          state === null
+            ? null
+            : { row: state, parent: await parentFor(apart, operation, state, sees) }
       }
     } finally {
       await tx.execute(sql`rollback to savepoint opengewerk_sync_stand_in`)
       await tx.execute(sql`release savepoint opengewerk_sync_stand_in`)
     }
 
-    const receipt = await record(application.conflictMarks, tx, tenantId, operation, {
-      outcome: stood.outcome,
-      reason: stood.reason,
-      fields: stood.fields,
-      current: null,
-      version: stood.version,
-    })
+    // The lock on the parent went with the savepoint; a create of its own
+    // holds it to the end of the transaction, and so does this one.
+    await parentFor(tx, operation, null, sees)
+
+    // An applied create is kept under the fresh id: sent again, it finds no
+    // version, even once the record that has the id comes into sight, since
+    // nothing of it was written there. A conflict is kept under the id the
+    // device sent, which is where its list shows it.
+    const receipt = await record(
+      application.conflictMarks,
+      tx,
+      tenantId,
+      stood.outcome === 'applied' ? { ...operation, recordId: shadowId } : operation,
+      {
+        outcome: stood.outcome,
+        reason: stood.reason,
+        fields: stood.fields,
+        current: null,
+        version: stood.version,
+      },
+    )
 
     standIns.add(receipt)
 
@@ -630,7 +653,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
     locking: Locking,
     sees: Sees,
     standingIn = false,
-    stoodIn: ReadonlyMap<string, RecordState> = new Map(),
+    stoodIn: ReadonlyMap<string, StandingState> = new Map(),
   ): Promise<OperationReceipt> {
     // One at a time for one operation, until the transaction ends. The
     // question below was asked without it: a device that sent its queue again
@@ -776,7 +799,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // of a record it made itself would be, the record found again.
       const stood =
         operation.kind === 'create'
-          ? stoodIn.get(`${operation.entity}:${operation.recordId.toLowerCase()}`)
+          ? stoodIn.get(keyOf(operation.entity, operation.recordId))
           : undefined
       const repeated = stood !== undefined
 
@@ -800,7 +823,12 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // A repeated create is decided on the row the create that stood in
       // left, and never on the one that has the id: nothing of that row, not
       // even the parent it hangs on, goes into the answer.
-      const parentRecord = await parentFor(tx, operation, repeated ? stood : current, sees)
+      const parentRecord = !repeated
+        ? await parentFor(tx, operation, current, sees)
+        : parentReference(operation, stood.row) ===
+            parentReference({ ...operation, patches: [] }, stood.row)
+          ? stood.parent
+          : await parentFor(tx, operation, stood.row, sees)
 
       // The lock of the parent may have been waited for, and under read
       // committed the record, read before it, is then older than the parent
@@ -824,7 +852,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // of a record made here is decided on that record, and nothing of the
       // row that has the id goes into a conflict.
       if (repeated) {
-        const again = rules.decideMerge(operation, stood, parentRecord)
+        const again = rules.decideMerge(operation, stood.row, parentRecord)
 
         return await record(
           application.conflictMarks,
@@ -918,7 +946,20 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         const complete = application.complete ? await application.complete(context) : values
 
         if (operation.kind === 'create') {
-          await db.insert(table).values({ ...complete, id: operation.recordId, tenantId } as never)
+          // Only a conflict on the id of this very row: the key holds for
+          // every tenant, and a row of another one, or one another
+          // transmission committed since it was read, leaves nothing written
+          // and no error. Any other write that runs into a key is refused as
+          // it always was.
+          const inserted = await db
+            .insert(table)
+            .values({ ...complete, id: operation.recordId, tenantId } as never)
+            .onConflictDoNothing({ target: id })
+            .returning({ id })
+
+          if (inserted.length === 0) {
+            throw new IdTaken()
+          }
         } else {
           const decidedOn = current?.['version']
           // Still in sight as well (`narrow`): an assignment taken away after
@@ -960,11 +1001,9 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
         try {
           tried = await tryWrite(tx)
         } catch (error) {
-          // Never inside a create that stands in already: a row some check,
-          // `complete` or trigger writes under a taken id is refused again
-          // there, under the fresh id of the record, and then refuses the
-          // transmission as it did before, instead of standing in for ever.
-          if (standingIn || !isUniqueViolation(error, `${getTableName(table)}_pkey`)) {
+          // Never inside a create that stands in already, under an id drawn
+          // for it, which nothing can have taken.
+          if (standingIn || !(error instanceof IdTaken)) {
             throw error
           }
 
@@ -1080,9 +1119,9 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       // before, and may name the records it holds by key. A create sent again
       // made nothing now; its record is seen as any other.
       const made = new Set<string>()
-      const stoodIn = new Map<string, RecordState>()
+      const stoodIn = new Map<string, StandingState>()
       const sees: Sees = (entity, recordId) =>
-        made.has(`${entity}:${recordId.toLowerCase()}`) ? undefined : narrow?.(entity)
+        made.has(keyOf(entity, recordId)) ? undefined : narrow?.(entity)
 
       for (const operation of ordered) {
         try {
@@ -1096,7 +1135,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
             false,
             stoodIn,
           )
-          const key = `${operation.entity}:${operation.recordId.toLowerCase()}`
+          const key = keyOf(operation.entity, operation.recordId)
 
           if (
             operation.kind === 'create' &&
@@ -1408,11 +1447,16 @@ type Sees = (entity: string, recordId: string) => SQL | undefined
  */
 const standIns = new WeakSet<OperationReceipt>()
 
-/**
- * The row an applied create that stood in left under its fresh id, read
- * before it was taken back, by its receipt (`standIn`).
- */
-const standingStates = new WeakMap<OperationReceipt, RecordState>()
+/** What an applied create that stood in left, read before it was taken back. */
+interface StandingState {
+  /** The row it made under its fresh id. */
+  readonly row: RecordState
+  /** The parent the row hangs on, as the create and its hooks left it. */
+  readonly parent: RecordState | null
+}
+
+/** The state an applied create that stood in left, by its receipt (`standIn`). */
+const standingStates = new WeakMap<OperationReceipt, StandingState>()
 
 /** Whether the record under an id is in sight, as `kept` narrows it. */
 async function inSight(
@@ -1435,21 +1479,18 @@ async function inSight(
 }
 
 /**
- * Whether the database refused a row for the named unique key. Drizzle keeps
- * the error of the driver, which names the key, as the cause. The value that
- * is taken it does not name: PostgreSQL leaves it out of the detail of a
- * table under row level security.
+ * The key of a record within a transmission: the entity and the id as
+ * PostgreSQL reads it, whatever spelling the device sent. A uuid in capitals,
+ * in braces or without its dashes names the same row, and a set keyed by the
+ * spelling would tell two of them apart where the database does not.
  */
-function isUniqueViolation(error: unknown, constraint: string): boolean {
-  for (const candidate of [error, (error as { cause?: unknown } | undefined)?.cause]) {
-    const found = candidate as { code?: unknown; constraint?: unknown } | undefined
+function keyOf(entity: string, recordId: string): string {
+  const digits = recordId.toLowerCase().replace(/[{}-]/g, '')
+  const id = /^[0-9a-f]{32}$/.test(digits)
+    ? `${digits.slice(0, 8)}-${digits.slice(8, 12)}-${digits.slice(12, 16)}-${digits.slice(16, 20)}-${digits.slice(20)}`
+    : recordId.toLowerCase()
 
-    if (found?.code === '23505' && found.constraint === constraint) {
-      return true
-    }
-  }
-
-  return false
+  return `${entity}:${id}`
 }
 
 /** The most open conflicts one answer lists, the oldest first. */
