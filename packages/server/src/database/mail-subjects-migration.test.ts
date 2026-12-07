@@ -186,6 +186,13 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
     )
 
     expect(await subjectsOf(written)).toEqual(sorted([`customer:${fourth}`, `site:${elsewhere}`]))
+
+    // One that gives it another task adds what that task names now.
+    await admin.query(`update mail_outbox set task_id = $2 where id = $1`, [written, task])
+
+    expect(await subjectsOf(written)).toEqual(
+      sorted([`customer:${fourth}`, `site:${elsewhere}`, `customer:${second}`, `site:${site}`]),
+    )
   })
 
   it('lets the application change and remove none, and add none beside a mail of another business', async () => {
