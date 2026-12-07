@@ -23,7 +23,6 @@ import {
   runDeadlinesOf as runFoundationDeadlinesOf,
   type SourceQuery,
   everyTenant,
-  idArray,
   startRepeating,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
@@ -162,27 +161,32 @@ function bound(
     // the order of their ids, before the first write (#1208). The task of a
     // request for deletion `complete` closes names no customer.
     lockAheadOfWrites: async (tx, rows) => {
-      const idsOf = (column: string) => [
-        ...new Set(
-          rows
-            .map((row) => row[column])
-            .filter((id): id is string => typeof id === 'string')
-            .map((id) => id.toLowerCase()),
-        ),
-      ]
+      // One parameter per list, however many deadlines a pass writes.
+      const idsOf = (column: string) =>
+        sql`${`{${[
+          ...new Set(
+            rows
+              .map((row) => row[column])
+              .filter((id): id is string => typeof id === 'string')
+              .map((id) => id.toLowerCase()),
+          ),
+        ].join(',')}}`}::uuid[]`
       const closed = sql`(select d.id, d.customer_id, d.site_id from ${deadlines} d
                            join ${tasks} t on t.id = d.task_id and t.tenant_id = d.tenant_id
                           where t.status = 'done' and d.status = 'open' and d.reminded_for = d.due_on)`
 
       await tx.execute(sql`
         select id from customers
-         where id = any(${idArray(idsOf('customerId'))})
+         where id = any(${idsOf('customerId')})
+            -- The customer of a deadline that hangs on a document alone, as
+            -- an overdue invoice does: a deletion of him reaches it by it.
+            or id in (select customer_id from documents where id = any(${idsOf('documentId')}))
             or id in (select customer_id from ${closed} as c)
          order by id
            for key share`)
       await tx.execute(sql`
         select id from sites
-         where id = any(${idArray(idsOf('siteId'))})
+         where id = any(${idsOf('siteId')})
             or id in (select site_id from ${closed} as c)
          order by id
            for key share`)
@@ -195,8 +199,8 @@ function bound(
       // two at once, waits here instead of meeting this one on the update.
       await tx.execute(sql`
         select id from ${deadlines}
-         where id = any(${idArray(idsOf('id'))})
-            or task_id = any(${idArray(idsOf('taskId'))})
+         where id = any(${idsOf('id')})
+            or task_id = any(${idsOf('taskId')})
             or id in (select id from ${closed} as c)
          order by id
            for no key update`)
@@ -205,7 +209,7 @@ function bound(
       // a device or a person writes a task the same way round.
       await tx.execute(sql`
         select id from ${tasks}
-         where id = any(${idArray(idsOf('taskId'))})
+         where id = any(${idsOf('taskId')})
             or id in (select d.task_id from ${deadlines} d
                        join ${tasks} t on t.id = d.task_id and t.tenant_id = d.tenant_id
                        where d.kind = 'privacy.erasure_request' and d.status = 'dropped'
