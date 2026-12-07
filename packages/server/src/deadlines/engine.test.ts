@@ -833,6 +833,31 @@ describe('the actions', () => {
     return id
   }
 
+  // The same rows in another order are the same plan: the sources and the
+  // deadlines come without one (#1208).
+  it('takes the same deadlines in another order as the same plan, and writes them (#1208)', async () => {
+    let calls = 0
+    const turning = {
+      ...deadlineSourceQueries,
+      quote: async (tx: Parameters<typeof deadlineSourceQueries.quote>[0]) => {
+        const rows = [...(await deadlineSourceQueries.quote(tx))].sort((one, other) =>
+          one.sourceLabel.localeCompare(other.sourceLabel),
+        )
+
+        calls += 1
+
+        return calls % 2 === 0 ? rows.reverse() : rows
+      },
+    }
+
+    await aQuote()
+    await aQuote({ number: 'A-2037-0002' })
+
+    expect(await runDeadlinesOf(engine({ sources: turning }), north, before)).toMatchObject({
+      created: 2,
+    })
+  })
+
   // The first deadline of the pass takes the write locks; the second keys
   // onto a customer a deletion has locked, and that deletion waits for those
   // locks (opengewerk#1208). The pass locks both customers first.

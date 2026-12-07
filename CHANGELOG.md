@@ -98,8 +98,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
-- Entfällt eine Frist, weil ihre Quelle sie nicht mehr verlangt, ist auch die Aufgabe erledigt, die ihre Erinnerung
-  angelegt hat (#1166). Kommt die Frist für denselben Tag zurück, ist die Aufgabe wieder offen. Eine Aufgabe, die sie
+- Entfällt eine Frist, weil ihre Quelle sie nicht mehr verlangt, ist auch die Aufgabe erledigt, die ihre Erinnerung für
+  ihren Tag angelegt hat (#1166). Kommt die Frist für denselben Tag zurück, ist die Aufgabe wieder offen. Eine Aufgabe, die sie
   mit einer noch offenen Frist am selben Objekt teilt, bleibt offen. Warum: Bisher blieb „Zahlung nachgehen“ nach dem
   Zahlungseingang offen, ebenso „Angebot nachfassen“ nach der Auftragsbestätigung, und wer sie sah, ging einer
   erledigten Sache nach. Ein Update schließt die Aufgaben von Fristen, die schon vorher entfallen sind (Migration 0176).

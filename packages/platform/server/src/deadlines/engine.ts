@@ -259,6 +259,15 @@ function differs(current: KeptDeadline, next: Record<string, unknown>): boolean 
  * over from a new day; the tenant changing the interval of the kind moves only
  * the open ones, since a done deadline was done for its day.
  */
+/**
+ * The rows a plan touches as one text, in no order: the sources and the
+ * deadlines come without one, and the same rows in another order are the
+ * same plan.
+ */
+function rowsKey(rows: readonly Record<string, unknown>[]): string {
+  return JSON.stringify(rows.map((row) => JSON.stringify(row)).sort())
+}
+
 export async function reconcileDeadlines<
   Kind extends DeadlineKind,
   Own extends OwnDeadlineColumns,
@@ -397,7 +406,7 @@ export async function reconcileDeadlines<
   // next one tries again.
   for (let round = 0; lockAhead && planned.touched.length > 0; round += 1) {
     const again = await plan()
-    const settled = JSON.stringify(again.touched) === JSON.stringify(planned.touched)
+    const settled = rowsKey(again.touched) === rowsKey(planned.touched)
 
     planned = again
 
