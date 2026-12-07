@@ -7,7 +7,7 @@ import {
 } from '@opengewerk/domain'
 import { Database, type MailTransport, newId, type OutgoingMail } from '@opengewerk/platform-server'
 import { eq } from 'drizzle-orm'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { aMailServer, testKey } from '@opengewerk/platform-server/testing'
 
@@ -122,6 +122,16 @@ async function only(tenant: TenantId = north): Promise<DeadlineRow> {
 
 async function tasksOf(tenant: TenantId = north) {
   return database.forTenant({ tenantId: tenant }, (tx) => tx.select().from(tasks))
+}
+
+/** Ends a session of a test, rolled back, and drops it from the pool where that fails. */
+async function ended(client: PoolClient): Promise<void> {
+  let broken = false
+
+  await client.query('rollback').catch(() => {
+    broken = true
+  })
+  client.release(broken)
 }
 
 beforeAll(async () => {
@@ -681,8 +691,7 @@ describe('the actions', () => {
     } finally {
       // Ends the transaction also when a check above failed; after the commit
       // it only warns.
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
     }
 
     expect(
@@ -701,14 +710,20 @@ describe('the actions', () => {
   async function aDeletionOf(customer: string, table: 'customers' | 'sites' = 'customers') {
     const deleting = await admin.connect()
 
-    await deleting.query('begin')
-    await deleting.query("set local deadlock_timeout = '10s'")
-    await deleting.query(
-      `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
-              set_config('app.reason', 'Gelöscht', true)`,
-      [north],
-    )
-    await deleting.query(`select id from ${table} where id = $1 for update`, [customer])
+    try {
+      await deleting.query('begin')
+      await deleting.query("set local deadlock_timeout = '10s'")
+      await deleting.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
+                set_config('app.reason', 'Gelöscht', true)`,
+        [north],
+      )
+      await deleting.query(`select id from ${table} where id = $1 for update`, [customer])
+    } catch (error) {
+      await ended(deleting)
+
+      throw error
+    }
 
     return deleting
   }
@@ -736,8 +751,7 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ reminded: 1 })
     } finally {
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
     }
 
     expect(await only()).toMatchObject({ sourceLabel: 'Gelöscht', remindedFor: '2037-09-24' })
@@ -761,8 +775,7 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ reminded: 1 })
     } finally {
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
     }
 
     expect(await tasksOf()).toMatchObject([{ customerId: customers[north] }])
@@ -791,8 +804,7 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ reminded: 1 })
     } finally {
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
     }
 
     expect(await tasksOf()).toMatchObject([{ siteId: site }])
@@ -841,8 +853,7 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ created: 2 })
     } finally {
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
     }
   })
 
@@ -868,8 +879,7 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ created: 2 })
     } finally {
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
     }
   })
 
@@ -906,8 +916,7 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ moved: 0, dropped: 1 })
     } finally {
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
     }
 
     expect(await only()).toMatchObject({ status: 'dropped', sourceLabel: 'Gelöscht' })
@@ -942,8 +951,7 @@ describe('the actions', () => {
       await deleting.query('commit')
       await running
     } finally {
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
     }
 
     expect(await only()).toMatchObject({ status: 'done', sourceLabel: 'Gelöscht' })
@@ -981,8 +989,7 @@ describe('the actions', () => {
       await deleting.query('commit')
       await running
     } finally {
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
     }
 
     expect(await only()).toMatchObject({ status: 'done', sourceLabel: 'Gelöscht' })
@@ -1053,8 +1060,7 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ dropped: 1 })
     } finally {
-      await office.query('rollback')
-      office.release()
+      await ended(office)
     }
 
     expect(one?.taskId).toBe(other?.taskId)
@@ -1095,8 +1101,7 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ dropped: 0 })
     } finally {
-      await office.query('rollback')
-      office.release()
+      await ended(office)
     }
 
     expect(await only()).toMatchObject({ status: 'done', closedBy: 'olga' })
@@ -1110,14 +1115,20 @@ describe('the actions', () => {
   async function aPersonAt(table: 'tasks' | 'deadlines', id: unknown) {
     const person = await admin.connect()
 
-    await person.query('begin')
-    await person.query("set local deadlock_timeout = '10s'")
-    await person.query(
-      `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
-              set_config('app.reason', 'deadline', true)`,
-      [north],
-    )
-    await person.query(`select id from ${table} where id = $1 for no key update`, [id])
+    try {
+      await person.query('begin')
+      await person.query("set local deadlock_timeout = '10s'")
+      await person.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
+                set_config('app.reason', 'deadline', true)`,
+        [north],
+      )
+      await person.query(`select id from ${table} where id = $1 for no key update`, [id])
+    } catch (error) {
+      await ended(person)
+
+      throw error
+    }
 
     return person
   }
@@ -1146,8 +1157,7 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ dropped: 1 })
     } finally {
-      await person.query('rollback')
-      person.release()
+      await ended(person)
     }
 
     expect(await tasksOf()).toMatchObject([
@@ -1180,8 +1190,7 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ reopened: 1 })
     } finally {
-      await person.query('rollback')
-      person.release()
+      await ended(person)
     }
 
     expect(await tasksOf()).toMatchObject([
@@ -1219,8 +1228,7 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ created: 1 })
     } finally {
-      await person.query('rollback')
-      person.release()
+      await ended(person)
     }
 
     expect((await kept()).find((row) => row.id === deadline?.id)).toMatchObject({

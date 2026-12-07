@@ -391,10 +391,11 @@ export async function reconcileDeadlines<
   await lockAhead?.(tx, planned.touched)
 
   // The pass may have waited for those locks while a deletion emptied a
-  // source or a deadline: what it writes is planned again under them, so that
-  // it writes nothing it read before, and whatever the new plan names besides
-  // is locked as well, still before the first write.
-  for (let round = 0; lockAhead && planned.touched.length > 0 && round < 2; round += 1) {
+  // source or a deadline: what it writes is planned again under them, until a
+  // plan names nothing it did not lock, so that it writes nothing it read
+  // before a wait. Sources that keep changing meanwhile fail the pass, and the
+  // next one tries again.
+  for (let round = 0; lockAhead && planned.touched.length > 0; round += 1) {
     const again = await plan()
     const settled = JSON.stringify(again.touched) === JSON.stringify(planned.touched)
 
@@ -402,6 +403,10 @@ export async function reconcileDeadlines<
 
     if (settled) {
       break
+    }
+
+    if (round === 2) {
+      throw new Error('The sources of the deadlines kept changing while the pass locked them')
     }
 
     await lockAhead(tx, planned.touched)

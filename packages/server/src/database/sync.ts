@@ -1525,8 +1525,9 @@ export const sync = serverSync<FoundIdentity>({
     await tx.execute(
       sql`select set_config('app.sees_customers', ${isAllowed(sender, 'customer.read') ? 'on' : 'off'}, true)`,
     )
-    await lockDocumentsOf(tx, operations)
+    // The tasks first: locking the documents may already write.
     await lockTasksOf(tx, operations)
+    await lockDocumentsOf(tx, operations)
   },
   afterOperations: async ({ tx }) => await refreshTouchedDrafts(tx),
   conflictMarks: formRecordConflictMarks,

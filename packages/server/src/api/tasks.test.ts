@@ -472,8 +472,12 @@ describe('a transmission that changes a task (#1208)', () => {
         receipts: [{ outcome: 'applied' }, { outcome: 'applied' }],
       })
     } finally {
-      await pass.query('rollback')
-      pass.release()
+      let broken = false
+
+      await pass.query('rollback').catch(() => {
+        broken = true
+      })
+      pass.release(broken)
       await sent?.catch(() => undefined)
     }
 
