@@ -9,6 +9,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Unter „Einstellungen, Datenschutz“ steht ein Hinweis, wenn Löschungen von früher nicht vollständig sind, und wer den
+  Betrieb führt, schwärzt die Reste mit „Reste schwärzen“ in eigenem Namen (#1171). Warum: Migration 0170 holte das
+  Leeren der Mails nur für Löschungen nach, deren Löschende den Betrieb noch führten, weil das Protokoll nennt, wer
+  schwärzt. Bei den anderen standen die Mails zu Aufgaben und Fristen weiter mit Namen im Postausgang. Gefunden werden
+  sie wie in 0170 (Funktion `erasure_mails`, Migration 0177).
 - Offene Posten im Büro unter „Buchhaltung“ (#327): jede festgeschriebene Rechnung, bis sie bezahlt oder storniert ist,
   mit Fälligkeit, überfälligen Tagen und dem, was offen ist, dazu die Guthaben von Kunden. Eine Zahlung verteilt sich
   auf die offenen Rechnungen ihres Kunden, die am längsten fällige zuerst, und was darüber hinausgeht, wird Guthaben,

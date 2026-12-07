@@ -59,6 +59,7 @@ function signedInAs(...roles: RoleKey[]) {
     automations: [],
     requests: [],
     leads: true,
+    unfinished: [],
   })
 }
 

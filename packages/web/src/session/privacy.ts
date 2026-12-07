@@ -30,6 +30,23 @@ export interface PrivacyOverview {
   readonly requests: readonly ErasureRequestView[] | null
   /** Whether the person asking leads the business, and so may delete and switch. */
   readonly leads: boolean
+  /** Deletions whose mails still name what they deleted, to finish in one's own name (#1171). */
+  readonly unfinished: readonly UnfinishedErasure[]
+}
+
+export interface UnfinishedErasure {
+  readonly id: string
+  readonly kind: 'customer' | 'site'
+  readonly label: string
+  readonly erasedAt: string
+  readonly mails: number
+}
+
+/** Finishes those deletions in the name of whoever leads (#1171). */
+export function finishErasures(): Promise<{ readonly emptied: number }> {
+  return request<{ readonly emptied: number }>('/privacy/unfinished-erasures', {
+    method: 'POST',
+  })
 }
 
 export const privacyKey = ['privacy'] as const

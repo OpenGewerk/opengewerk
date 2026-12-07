@@ -53,8 +53,12 @@ import {
   ErasureRefused,
   erasureReason,
   erasuresOf,
+  finishErasures,
+  finishingLeadersOnly,
   leadersOnly,
   personLeads,
+  type UnfinishedErasure,
+  unfinishedErasuresOf,
 } from '../privacy/erasure.js'
 import { runningRequestsOf } from '../privacy/requests.js'
 import { RequiresPermission } from './authorization.js'
@@ -79,6 +83,11 @@ export interface PrivacyOverview {
   readonly requests: readonly ErasureRequestView[] | null
   /** Whether the person asking leads the business, and so may delete and switch. */
   readonly leads: boolean
+  /**
+   * Deletions whose mails still name what they deleted (#1171), for whoever
+   * leads now to finish in their own name.
+   */
+  readonly unfinished: readonly UnfinishedErasure[]
 }
 
 /** Why a request is refused while one runs for the customer. */
@@ -131,7 +140,32 @@ export class PrivacyController {
       // file of a customer (GHSA-pp52-55hm-2pv7).
       requests: isAllowed(identity, 'customer.write') ? await runningRequestsOf(tx, day) : null,
       leads: await personLeads(tx, identity.userId, day),
+      unfinished: await unfinishedErasuresOf(tx),
     }))
+  }
+
+  /**
+   * Finishes the deletions whose mails still name what they deleted (#1171),
+   * in the name of whoever asks: done by somebody who no longer leads, they
+   * wait for somebody who does, as blacking out is for whoever leads and the
+   * log names who did.
+   */
+  @Post('unfinished-erasures')
+  @RequiresPermission('settings.read')
+  finishUnfinished(
+    @CurrentIdentity() identity: RequestIdentity,
+  ): Promise<{ readonly emptied: number }> {
+    const erasing = { tenantId: identity.tenantId, userId: identity.userId, reason: erasureReason }
+
+    return this.database.forTenant(erasing, async (tx) => {
+      if (!(await personLeads(tx, identity.userId, today()))) {
+        throw new ForbiddenException(finishingLeadersOnly)
+      }
+
+      return {
+        emptied: await finishErasures(tx, { tenantId: identity.tenantId, userId: identity.userId }),
+      }
+    })
   }
 
   /**

@@ -19,6 +19,7 @@ import {
 } from '@opengewerk/domain'
 import {
   databaseCode,
+  holdTenantWrites,
   idArray,
   leadsItsTenant,
   type TenantTransaction,
@@ -62,6 +63,10 @@ export const erasureReason = 'privacy.erase'
 export const automationReason = 'privacy.automation'
 
 /** Why a deletion is refused to somebody who does not lead the business. */
+/** Why somebody who does not lead finishes no deletion of somebody else (#1171). */
+export const finishingLeadersOnly =
+  'Die Reste einer Löschung schwärzen darf nur, wer den Betrieb führt.'
+
 export const leadersOnly =
   'Löschen nach dem Löschkonzept und es auf automatisch stellen darf nur, wer den Betrieb führt.'
 
@@ -1083,4 +1088,105 @@ export async function eraseByItself(
 
     throw error
   }
+}
+
+/**
+ * A deletion of a customer or a site whose mails in the outbox still name
+ * what it deleted (#1171): one done before 0170 by somebody who no longer
+ * led the business when it ran, which finished only the deletions of those
+ * who did. How many mails are left, and nothing of them.
+ */
+export interface UnfinishedErasure {
+  readonly id: string
+  readonly kind: 'customer' | 'site'
+  readonly label: string
+  readonly erasedAt: string
+  readonly mails: number
+}
+
+/** A mail of the outbox that still holds something of whom it was written to. */
+const unemptied = sql`(o.recipient_address <> '' or o.recipient_name is not null or o.subject <> ''
+  or o.body <> '' or o.attachment is not null or o.status = 'pending')`
+
+async function unfinishedRows(tx: TenantTransaction) {
+  const { rows } = await tx.execute<{
+    id: string
+    kind: 'customer' | 'site'
+    record_id: string
+    label: string
+    created_at: string
+    mails: number
+  }>(sql`
+    select e.id, e.kind::text as kind, e.record_id, e.label, e.created_at::text as created_at,
+           count(*)::int as mails
+      from erasures e
+     cross join lateral erasure_mails(e.kind::text, e.record_id, e.created_at) as m (id)
+      join mail_outbox o on o.id = m.id
+     where e.kind::text in ('customer', 'site') and ${unemptied}
+     group by e.id
+     order by e.created_at, e.id`)
+
+  return rows
+}
+
+/** The deletions whose mails still name what they deleted, oldest first (#1171). */
+export async function unfinishedErasuresOf(
+  tx: TenantTransaction,
+): Promise<readonly UnfinishedErasure[]> {
+  return (await unfinishedRows(tx)).map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    label: row.label,
+    erasedAt: row.created_at,
+    mails: row.mails,
+  }))
+}
+
+/**
+ * Finishes the deletions whose mails still name what they deleted (#1171), in
+ * the name of whoever asks, who has to lead the business: their mails are
+ * emptied, one still waiting is given up, and every value of them in the log
+ * is blacked out, as the deletion does today and 0170 did for the others.
+ * The write locks of the business come first, before a row of the outbox, as
+ * every pass over the outbox takes them (opengewerk#1172). Returns how many
+ * mails it emptied.
+ */
+export async function finishErasures(
+  tx: TenantTransaction,
+  input: { readonly tenantId: TenantId; readonly userId: string },
+): Promise<number> {
+  await holdTenantWrites(tx)
+
+  let emptied = 0
+
+  for (const row of await unfinishedRows(tx)) {
+    const gone = row.kind === 'customer' ? 'Kunde gelöscht' : 'Objekt gelöscht'
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      update mail_outbox o
+         set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
+             status = case when o.status = 'pending' then 'failed' else o.status end,
+             last_error = case when o.status = 'pending' then ${gone} else o.last_error end
+       where o.id in (select m.id from erasure_mails(${row.kind}, ${row.record_id}::uuid,
+                                                     ${row.created_at}::timestamptz) as m (id))
+         and ${unemptied}
+      returning o.id`)
+    const mails = rows.map((mail) => mail.id)
+
+    if (mails.length === 0) {
+      continue
+    }
+
+    // Every value of these mails in the log, the ones just written included.
+    await tx.execute(sql`
+      insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
+      select a.tenant_id, a.id, s.side, ${erasureKindWords[row.kind].reason}, ${input.userId}
+        from audit_entries a
+       cross join lateral (values ('old', a.old_value is not null), ('new', a.new_value is not null))
+         as s (side, filled)
+       where a.table_name = 'mail_outbox' and a.record_id = any(${idArray(mails)}) and s.filled
+      on conflict (entry_id, side) do nothing`)
+    emptied += mails.length
+  }
+
+  return emptied
 }

@@ -21,7 +21,7 @@ import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/te
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { documentToCustomer } from '../notifications/notify.js'
 import { recordPayment } from '../payments/payments.js'
-import { eraseRecords, erasureReason } from '../privacy/erasure.js'
+import { eraseRecords, erasureReason, finishingLeadersOnly } from '../privacy/erasure.js'
 import { ApiModule } from './api.module.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
 import { testIdentities as identities } from './test-identity.js'
@@ -1651,6 +1651,86 @@ describe('deleting a customer (#845)', () => {
       device.release(broken)
       await erasing?.catch(() => undefined)
     }
+  })
+
+  // A deletion done before 0170 by somebody who no longer leads: 0170 left
+  // its mails as they were, and whoever leads now finishes it in their own
+  // name (#1171). Made here by putting back what the deletion emptied, and
+  // the deletion in the name of the office.
+  it('is finished in the name of whoever leads now, where somebody who no longer leads did it (#1171)', async () => {
+    const { family, customer } = await vossberg()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    const mails = (
+      await admin.query<{ id: string }>(
+        `select id from mail_outbox where kind = 'task_due' and task_id in (select id from tasks where customer_id = $1)`,
+        [customer],
+      )
+    ).rows.map((row) => row.id)
+
+    expect(mails).toHaveLength(1)
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update mail_outbox set recipient_address = 'bruno@nord.example', subject = 'Fällig: ${family} anrufen',
+              body = 'Kunde: Ingrid ${family}', status = 'pending', last_error = null
+        where id = any($1::uuid[]);
+       delete from audit_redactions where entry_id in
+         (select id from audit_entries where table_name = 'mail_outbox' and record_id = any($1::uuid[]));
+       update erasures set created_by = 'bruno' where kind = 'customer' and record_id = $2;
+       commit;`
+        .replaceAll('$1', `'{${mails.join(',')}}'`)
+        .replaceAll('$2', `'${customer}'`),
+    )
+
+    const listed = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
+      .body as { unfinished: { kind: string; mails: number }[] }
+
+    expect(listed.unfinished).toEqual([expect.objectContaining({ kind: 'customer', mails: 1 })])
+
+    // Only whoever leads blacks out, and the route says so before the database refuses.
+    const refused = await http()
+      .post('/privacy/unfinished-erasures')
+      .set('x-test-identity', office)
+      .expect(403)
+
+    expect(refusal(refused)).toBe(finishingLeadersOnly)
+
+    const done = await http()
+      .post('/privacy/unfinished-erasures')
+      .set('x-test-identity', owner)
+      .expect(201)
+
+    expect(done.body).toEqual({ emptied: 1 })
+    expect(
+      (
+        await admin.query(
+          'select recipient_address, subject, body, status from mail_outbox where id = any($1::uuid[])',
+          [mails],
+        )
+      ).rows,
+    ).toEqual([{ recipient_address: '', subject: '', body: '', status: 'failed' }])
+
+    const redactions = await admin.query<{ redacted_by: string }>(
+      `select distinct redacted_by from audit_redactions where entry_id in
+         (select id from audit_entries where table_name = 'mail_outbox' and record_id = any($1::uuid[]))`,
+      [mails],
+    )
+
+    expect(redactions.rows).toEqual([{ redacted_by: 'lena' }])
+    expect(
+      (
+        (await http().get('/privacy').set('x-test-identity', owner).expect(200)).body as {
+          unfinished: unknown[]
+        }
+      ).unfinished,
+    ).toEqual([])
+    // Nothing left: a second time empties nothing.
+    expect(
+      (await http().post('/privacy/unfinished-erasures').set('x-test-identity', owner).expect(201))
+        .body,
+    ).toEqual({ emptied: 0 })
   })
 
   it('reaches every device as an empty row marked as deleted', async () => {
