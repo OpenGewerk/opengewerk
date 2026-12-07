@@ -12,8 +12,10 @@
 -- 0170 takes them, one the run of mails wrote while the deletion ran included:
 -- none is written for a deleted task later. A deadline outlives the deletion
 -- as "Gelöscht" and may remind again, from what the deletion left, so of its
--- mails only one written within the hour after the deletion, which takes in
--- the run that crossed it and leaves the reminders of a later day. All
+-- mails written after the deletion only one within the hour, which takes in
+-- the run that crossed it and leaves the reminders of a later day, and none
+-- whose subject already names the deadline as "Gelöscht", which a run that
+-- crossed a deletion of today writes again once it is done. All
 -- deletions at once, joined by sets: one pass per deletion over every mail of
 -- the business grew with each deletion ever made. Of the business of the
 -- transaction alone, and with the rights of whoever asks.
@@ -141,7 +143,9 @@ AS $$
 		  FROM erased e
 		  JOIN deadline_customers d ON d.record_id = e.record_id AND d.created_at <= e.created_at
 		  JOIN public.mail_outbox o ON o.deadline_id = d.deadline_id
-		                         AND o.created_at < e.created_at + interval '1 hour', tenant
+		                         AND (o.created_at <= e.created_at
+		                           OR (o.created_at < e.created_at + interval '1 hour'
+		                               AND o.subject NOT LIKE '%, Gelöscht')), tenant
 		 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
 		UNION
 		SELECT e.id, o.id
@@ -154,7 +158,9 @@ AS $$
 		  FROM erased e
 		  JOIN deadline_sites d ON d.record_id = e.record_id AND d.created_at <= e.created_at
 		  JOIN public.mail_outbox o ON o.deadline_id = d.deadline_id
-		                         AND o.created_at < e.created_at + interval '1 hour', tenant
+		                         AND (o.created_at <= e.created_at
+		                           OR (o.created_at < e.created_at + interval '1 hour'
+		                               AND o.subject NOT LIKE '%, Gelöscht')), tenant
 		 WHERE e.kind = 'site' AND o.tenant_id = tenant.id
 	)
 	SELECT p.erasure_id, p.mail_id FROM pairs p

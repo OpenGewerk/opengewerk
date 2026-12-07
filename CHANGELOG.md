@@ -15,7 +15,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   schwärzt. Bei den anderen standen die Mails zu Aufgaben und Fristen weiter mit Namen im Postausgang. Gefunden werden
   sie wie in 0170 (Funktion `erasure_mails`, Migration 0177), nur bei Fristen anders: Eine Frist bleibt nach dem Löschen
   als „Gelöscht“ stehen und kann wieder erinnern, ohne Namen. Von ihren Mails zählen deshalb nur die, die bis eine
-  Stunde nach der Löschung geschrieben wurden; das schließt einen Mail-Lauf ein, der sich mit der Löschung kreuzte.
+  Stunde nach der Löschung geschrieben wurden; das schließt einen Mail-Lauf ein, der sich mit der Löschung kreuzte. Eine
+  Erinnerung, deren Betreff die Frist schon als „Gelöscht“ nennt, zählt nicht.
 - Offene Posten im Büro unter „Buchhaltung“ (#327): jede festgeschriebene Rechnung, bis sie bezahlt oder storniert ist,
   mit Fälligkeit, überfälligen Tagen und dem, was offen ist, dazu die Guthaben von Kunden. Eine Zahlung verteilt sich
   auf die offenen Rechnungen ihres Kunden, die am längsten fällige zuerst, und was darüber hinausgeht, wird Guthaben,

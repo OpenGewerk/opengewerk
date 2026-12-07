@@ -831,8 +831,8 @@ describe('deleting a site (#848)', () => {
 
   // A deletion done before 0170 by somebody who no longer leads (#1171), as
   // in the test of the customer: its mails are put back as they were, with
-  // two the run of mails wrote while it ran, and a reminder of a later day,
-  // written from what it left, is none of its own.
+  // two the run of mails wrote while it ran. A reminder written from what it
+  // left, that day or a later one, is none of its own.
   it('is finished in the name of whoever leads now, its mails of then and no later reminder (#1171)', async () => {
     const { family, customer, site } = await hollberg()
 
@@ -885,6 +885,12 @@ describe('deleting a site (#848)', () => {
                 'Fällig: Prüfung ${family}', 'Objekt: Haus ${family}', d.id, e.created_at + interval '1 minute'
            from deadlines d, erasures e
           where d.site_id = '${site}' and d.kind = 'installation.inspection' and e.kind = 'site' and e.record_id = '${site}';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                deadline_id, created_at)
+         select '${north}', 'deadline_due', 'deadline_due:again:' || d.id, 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Frist am ${today}: Prüfung, Gelöscht', 'Prüfung: Gelöscht', d.id, e.created_at + interval '2 minutes'
+           from deadlines d, erasures e
+          where d.site_id = '${site}' and d.kind = 'installation.inspection' and e.kind = 'site' and e.record_id = '${site}';
        insert into tasks (tenant_id, title, due_on, assignee_user_id, site_id, deleted_at, created_at)
          select '${north}', 'Früher bei ${family}', '${today}', 'bruno', '${site}', created_at,
                 created_at - interval '1 day'
@@ -926,6 +932,12 @@ describe('deleting a site (#848)', () => {
       { kind: 'deadline_due', subject: '', status: 'failed', last_error: 'Objekt gelöscht' },
       { kind: 'task_due', subject: '', status: 'failed', last_error: 'Objekt gelöscht' },
       { kind: 'deadline_due', subject: '', status: 'failed', last_error: 'Objekt gelöscht' },
+      {
+        kind: 'deadline_due',
+        subject: `Frist am ${today}: Prüfung, Gelöscht`,
+        status: 'pending',
+        last_error: null,
+      },
       { kind: 'deadline_due', subject: 'Fällig: Gelöscht', status: 'pending', last_error: null },
     ])
     expect(
