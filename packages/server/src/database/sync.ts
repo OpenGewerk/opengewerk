@@ -36,12 +36,13 @@ import {
   circuitAlong,
   contactWithoutParent,
   databaseCode,
+  idArray,
   isUuid,
-  serverSync,
-  type SyncCheck,
   sectionRefusal,
   selectiveRefusal,
+  serverSync,
   structureProblem,
+  type SyncCheck,
   syncTables,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
@@ -1217,6 +1218,66 @@ async function lockDocumentsOf(
   })
 }
 
+/**
+ * The tasks a transmission changes or deletes, locked before its first
+ * operation writes, in the order of their ids (opengewerk#1208). The pass of
+ * the deadlines locks the tasks it closes or opens before it writes; a
+ * transmission that wrote first and came to such a task later would wait for
+ * it in a circle.
+ *
+ * Before them the customers and sites it keys onto, for key share: those its
+ * operations name and those of the tasks it changes. A deletion locks the
+ * customer or site first and the tasks after; a transmission that held a
+ * task and then wrote a row keyed onto that customer would wait for it in a
+ * circle as well.
+ */
+async function lockTasksOf(tx: TenantTransaction, operations: readonly Operation[]): Promise<void> {
+  const named = [
+    ...new Set(
+      operations
+        .filter((operation) => operation.entity === 'tasks' && operation.kind !== 'create')
+        .map((operation) => canonical(operation.recordId))
+        // One that is no id is refused by its operation, which names it.
+        .filter(isUuid),
+    ),
+  ]
+  const keyedOnto = (field: string) => [
+    ...new Set(
+      operations
+        .flatMap((operation) => operation.patches)
+        .filter((patch) => patch.field === field && typeof patch.to === 'string')
+        .map((patch) => canonical(patch.to as string))
+        .filter(isUuid),
+    ),
+  ]
+  const customers = keyedOnto('customerId')
+  const sites = keyedOnto('siteId')
+
+  if (customers.length > 0 || named.length > 0) {
+    await tx.execute(sql`
+      select id from customers
+       where id = any(${idArray(customers)})
+          or id in (select customer_id from tasks where id = any(${idArray(named)}))
+       order by id
+         for key share`)
+  }
+
+  if (sites.length > 0 || named.length > 0) {
+    await tx.execute(sql`
+      select id from sites
+       where id = any(${idArray(sites)})
+          or id in (select site_id from tasks where id = any(${idArray(named)}))
+       order by id
+         for key share`)
+  }
+
+  if (named.length > 0) {
+    await tx.execute(
+      sql`select id from tasks where id = any(${idArray(named)}) order by id for no key update`,
+    )
+  }
+}
+
 /** How often `lockDocumentsOf` locks what it found before it gives up. */
 const lockRounds = 4
 
@@ -1501,6 +1562,8 @@ export const sync = serverSync<FoundIdentity>({
     await tx.execute(
       sql`select set_config('app.sees_customers', ${isAllowed(sender, 'customer.read') ? 'on' : 'off'}, true)`,
     )
+    // The tasks first: locking the documents may already write.
+    await lockTasksOf(tx, operations)
     await lockDocumentsOf(tx, operations)
   },
   afterOperations: async ({ tx }) => await refreshTouchedDrafts(tx),

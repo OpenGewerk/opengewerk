@@ -16,7 +16,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { restrictedOut } from '../database/device-scope.js'
-import { untilWaiting } from '../database/test-locks.js'
+import { untilWaiting, whileWaiting } from '../database/test-locks.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { documentToCustomer } from '../notifications/notify.js'
@@ -1610,6 +1610,46 @@ describe('deleting a customer (#845)', () => {
       throw error
     } finally {
       client.release(broken)
+    }
+  })
+
+  // A transmission that changes a task of the customer locks it before its
+  // first write (#1208), and writes after. The deletion locks the tasks it
+  // empties before its own first write as well, and waits for it.
+  it('locks the tasks it empties before it writes, beside a transmission that holds one (#1208)', async () => {
+    const { family, customer } = await vossberg()
+
+    await record(customer).expect(201)
+
+    const [task] = (
+      await admin.query<{ id: string }>('select id from tasks where title = $1', [
+        `${family} anrufen`,
+      ])
+    ).rows
+    const device = await admin.connect()
+    let broken = false
+    let erasing: Promise<{ status: number }> | undefined
+
+    try {
+      await device.query('begin')
+      await device.query("set local deadlock_timeout = '10s'")
+      await device.query("select set_config('app.tenant_id', $1, true)", [north])
+      await device.query('select id from tasks where id = $1 for no key update', [task?.id])
+
+      erasing = Promise.resolve(erase(customer)).then((answer) => ({ status: answer.status }))
+
+      await whileWaiting(admin, erasing, device)
+      // The first write of the transmission.
+      await device.query('select public.file_naming_lock($1::uuid)', [north])
+      await device.query('commit')
+
+      expect(await erasing).toEqual({ status: 201 })
+    } finally {
+      await device.query('rollback').catch(() => {
+        broken = true
+      })
+      device.release(broken)
+      await erasing?.catch(() => undefined)
     }
   })
 

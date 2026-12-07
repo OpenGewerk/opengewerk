@@ -7,7 +7,7 @@ import {
 } from '@opengewerk/domain'
 import { Database, type MailTransport, newId, type OutgoingMail } from '@opengewerk/platform-server'
 import { eq } from 'drizzle-orm'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { aMailServer, testKey } from '@opengewerk/platform-server/testing'
 
@@ -19,11 +19,12 @@ import {
   resetToMigrated,
   shipRoles,
 } from '../database/test-database.js'
-import { untilWaiting } from '../database/test-locks.js'
+import { whileWaiting } from '../database/test-locks.js'
 import { runMailCycle } from '../mail/worker.js'
 import { deadlineDue, dueDeadlines } from '../notifications/notify.js'
 import { type DeadlineJob, type DeadlineRow, runDeadlineCycle, runDeadlinesOf } from './engine.js'
 import { deadlineKinds } from './registry.js'
+import { deadlineSourceQueries } from './sources.js'
 
 /**
  * The deadline engine of #283, run against a database.
@@ -70,6 +71,7 @@ async function aQuote(
     issuedBy?: string | null
     issuedAt?: Date
     site?: string
+    customer?: string
   } = {},
 ): Promise<DocumentId> {
   const tenant = over.tenant ?? north
@@ -81,7 +83,7 @@ async function aQuote(
     [
       id,
       tenant,
-      customers[tenant],
+      over.customer ?? customers[tenant],
       over.number ?? 'A-2037-0001',
       (over.issuedAt ?? issued).toISOString().slice(0, 10),
       over.issuedAt ?? issued,
@@ -120,6 +122,16 @@ async function only(tenant: TenantId = north): Promise<DeadlineRow> {
 
 async function tasksOf(tenant: TenantId = north) {
   return database.forTenant({ tenantId: tenant }, (tx) => tx.select().from(tasks))
+}
+
+/** Ends a session of a test, rolled back, and drops it from the pool where that fails. */
+async function ended(client: PoolClient): Promise<void> {
+  let broken = false
+
+  await client.query('rollback').catch(() => {
+    broken = true
+  })
+  client.release(broken)
 }
 
 beforeAll(async () => {
@@ -348,6 +360,94 @@ describe('a quote that went out', () => {
       reminded: 1,
     })
     expect(await only()).toMatchObject({ status: 'open', closedAt: null })
+  })
+
+  it('closes the task of its day when it drops out, and opens it again when it comes back (#1166)', async () => {
+    const quote = await aQuote()
+
+    await runDeadlinesOf(engine(), north, dueDay)
+    expect(await tasksOf()).toMatchObject([{ status: 'open' }])
+
+    const confirmation = await follow(quote)
+
+    expect(await runDeadlinesOf(engine(), north, dueDay)).toMatchObject({ dropped: 1 })
+    expect(await tasksOf()).toMatchObject([{ status: 'done' }])
+
+    await admin.query('update documents set deleted_at = now() where id = $1', [confirmation])
+
+    expect(await runDeadlinesOf(engine(), north, dueDay)).toMatchObject({
+      reopened: 1,
+      reminded: 0,
+    })
+    expect(await only()).toMatchObject({ status: 'open', remindedFor: '2037-09-24' })
+    expect(await tasksOf()).toMatchObject([{ status: 'open' }])
+  })
+
+  /** One task for every quote at the same site that is due the same day, and that site. */
+  async function quotesSharingTasks() {
+    const job = engine({
+      registry: deadlineRegistry([
+        {
+          key: 'probe.site_follow_up',
+          trade: null,
+          title: 'Angebote am Objekt',
+          about: 'Angebote eines Objekts, gemeinsam nachgefasst.',
+          source: 'quote',
+          intervalDays: 14,
+          leadDays: 0,
+          responsible: 'source',
+          actions: ['task', 'reminder'],
+          taskTitle: 'Angebote am Objekt {objekt} nachfassen',
+        },
+      ]),
+    })
+    const site = newId<'site'>()
+
+    await admin.query(
+      'insert into sites (id, tenant_id, customer_id, designation) values ($1, $2, $3, $4)',
+      [site, north, customers[north], 'Garage'],
+    )
+
+    return { job, site }
+  }
+
+  it('leaves a task it shares with a deadline still open, and closes it with the last one (#1166)', async () => {
+    const { job, site } = await quotesSharingTasks()
+    const first = await aQuote({ site })
+    const second = await aQuote({ site, number: 'A-2037-0002' })
+
+    await runDeadlinesOf(job, north, dueDay)
+
+    const [task] = await tasksOf()
+
+    expect(await tasksOf()).toHaveLength(1)
+    expect((await kept()).map((row) => row.taskId)).toEqual([task?.id, task?.id])
+
+    await follow(first)
+    expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ dropped: 1 })
+    expect(await tasksOf()).toMatchObject([{ status: 'open' }])
+
+    await follow(second)
+    expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ dropped: 1 })
+    expect(await tasksOf()).toMatchObject([{ status: 'done' }])
+  })
+
+  // The task is that of the old day, and nothing would close it later.
+  it('closes a task it shared with a deadline that moved to another day since (#1166)', async () => {
+    const { job, site } = await quotesSharingTasks()
+    const first = await aQuote({ site })
+    const second = await aQuote({ site, number: 'A-2037-0002' })
+
+    await runDeadlinesOf(job, north, dueDay)
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update documents set issued_at = issued_at + interval '7 days' where id = '${second}'; commit;`,
+    )
+    expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ moved: 1 })
+
+    await follow(first)
+    expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ dropped: 1 })
+    expect(await tasksOf()).toMatchObject([{ status: 'done' }])
   })
 
   it('drops out when a maintenance contract is made out of the quote (#312)', async () => {
@@ -614,8 +714,7 @@ describe('the actions', () => {
     } finally {
       // Ends the transaction also when a check above failed; after the commit
       // it only warns.
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
     }
 
     expect(
@@ -634,14 +733,20 @@ describe('the actions', () => {
   async function aDeletionOf(customer: string, table: 'customers' | 'sites' = 'customers') {
     const deleting = await admin.connect()
 
-    await deleting.query('begin')
-    await deleting.query("set local deadlock_timeout = '10s'")
-    await deleting.query(
-      `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
-              set_config('app.reason', 'Gelöscht', true)`,
-      [north],
-    )
-    await deleting.query(`select id from ${table} where id = $1 for update`, [customer])
+    try {
+      await deleting.query('begin')
+      await deleting.query("set local deadlock_timeout = '10s'")
+      await deleting.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
+                set_config('app.reason', 'Gelöscht', true)`,
+        [north],
+      )
+      await deleting.query(`select id from ${table} where id = $1 for update`, [customer])
+    } catch (error) {
+      await ended(deleting)
+
+      throw error
+    }
 
     return deleting
   }
@@ -655,12 +760,14 @@ describe('the actions', () => {
 
     const deleting = await aDeletionOf(customers[north] as string)
 
+    let running: Promise<unknown> | undefined
+
     try {
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
 
-      const running = runDeadlinesOf(engine(), north, dueDay)
+      running = runDeadlinesOf(engine(), north, dueDay)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running, deleting)
       await deleting.query(
         `update deadlines set source_label = 'Gelöscht' where customer_id = $1`,
         [customers[north]],
@@ -669,8 +776,8 @@ describe('the actions', () => {
 
       expect(await running).toMatchObject({ reminded: 1 })
     } finally {
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
+      await running?.catch(() => undefined)
     }
 
     expect(await only()).toMatchObject({ sourceLabel: 'Gelöscht', remindedFor: '2037-09-24' })
@@ -685,17 +792,19 @@ describe('the actions', () => {
 
     const deleting = await aDeletionOf(customers[north] as string)
 
-    try {
-      const running = runDeadlinesOf(engine(), north, dueDay)
+    let running: Promise<unknown> | undefined
 
-      await untilWaiting(admin, running)
+    try {
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, deleting)
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
       await deleting.query('commit')
 
       expect(await running).toMatchObject({ reminded: 1 })
     } finally {
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
+      await running?.catch(() => undefined)
     }
 
     expect(await tasksOf()).toMatchObject([{ customerId: customers[north] }])
@@ -715,20 +824,758 @@ describe('the actions', () => {
 
     const deleting = await aDeletionOf(site, 'sites')
 
-    try {
-      const running = runDeadlinesOf(engine(), north, dueDay)
+    let running: Promise<unknown> | undefined
 
-      await untilWaiting(admin, running)
+    try {
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, deleting)
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
       await deleting.query('commit')
 
       expect(await running).toMatchObject({ reminded: 1 })
     } finally {
-      await deleting.query('rollback')
-      deleting.release()
+      await ended(deleting)
+      await running?.catch(() => undefined)
     }
 
     expect(await tasksOf()).toMatchObject([{ siteId: site }])
+  })
+
+  /**
+   * The quotes in the order of their numbers, so that the pass writes the
+   * deadline of the first before it writes that of the second.
+   */
+  const quotesInOrder = {
+    ...deadlineSourceQueries,
+    quote: async (tx: Parameters<typeof deadlineSourceQueries.quote>[0]) =>
+      [...(await deadlineSourceQueries.quote(tx))].sort((one, other) =>
+        one.sourceLabel.localeCompare(other.sourceLabel),
+      ),
+  }
+
+  async function anotherCustomer(): Promise<string> {
+    const id = newId<'customer'>()
+
+    await admin.query(
+      `insert into customers (id, tenant_id, kind, name) values ($1, $2, 'private', 'Familie Kern')`,
+      [id, north],
+    )
+
+    return id
+  }
+
+  // The same rows in another order are the same plan: the sources and the
+  // deadlines come without one (#1208).
+  it('takes the same deadlines in another order as the same plan, and writes them (#1208)', async () => {
+    let calls = 0
+    const turning = {
+      ...deadlineSourceQueries,
+      quote: async (tx: Parameters<typeof deadlineSourceQueries.quote>[0]) => {
+        const rows = [...(await deadlineSourceQueries.quote(tx))].sort((one, other) =>
+          one.sourceLabel.localeCompare(other.sourceLabel),
+        )
+
+        calls += 1
+
+        return calls % 2 === 0 ? rows.reverse() : rows
+      },
+    }
+
+    await aQuote()
+    await aQuote({ number: 'A-2037-0002' })
+
+    expect(await runDeadlinesOf(engine({ sources: turning }), north, before)).toMatchObject({
+      created: 2,
+    })
+  })
+
+  // A plan that changed under the locks would want other locks, taken under
+  // the tasks the pass holds: out of order. The pass starts over in a new
+  // transaction instead (#1208).
+  it('starts over in a new transaction when its plan changed under the locks (#1208)', async () => {
+    const seen: object[] = []
+    const emptiedOnce = {
+      ...deadlineSourceQueries,
+      quote: async (tx: Parameters<typeof deadlineSourceQueries.quote>[0]) => {
+        seen.push(tx)
+
+        // Planned again under the locks of the first transaction: gone.
+        return seen.length === 2 ? [] : deadlineSourceQueries.quote(tx)
+      },
+    }
+
+    await aQuote()
+
+    expect(await runDeadlinesOf(engine({ sources: emptiedOnce }), north, before)).toMatchObject({
+      created: 1,
+    })
+    // Planned and planned again in the first, then both again in a second.
+    expect(seen).toHaveLength(4)
+    expect(seen[1]).toBe(seen[0])
+    expect(seen[2]).not.toBe(seen[0])
+    expect(seen[3]).toBe(seen[2])
+  })
+
+  // The first deadline of the pass takes the write locks; the second keys
+  // onto a customer a deletion has locked, and that deletion waits for those
+  // locks (opengewerk#1208). The pass locks both customers first.
+  it('locks the customers of the deadlines it writes before the first, beside a deletion (#1208)', async () => {
+    const kern = await anotherCustomer()
+
+    await aQuote()
+    await aQuote({ number: 'A-2037-0002', customer: kern })
+
+    const deleting = await aDeletionOf(kern)
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+
+      await whileWaiting(admin, running, deleting)
+      await deleting.query('select public.file_naming_lock($1::uuid)', [north])
+      await deleting.query('commit')
+
+      expect(await running).toMatchObject({ created: 2 })
+    } finally {
+      await ended(deleting)
+      await running?.catch(() => undefined)
+    }
+  })
+
+  // The same with the site the second deadline names (#1208).
+  it('locks the sites of the deadlines it writes before the first, beside a deletion (#1208)', async () => {
+    const site = newId<'site'>()
+
+    await admin.query(
+      'insert into sites (id, tenant_id, customer_id, designation) values ($1, $2, $3, $4)',
+      [site, north, customers[north], 'Garage'],
+    )
+    await aQuote()
+    await aQuote({ number: 'A-2037-0002', site })
+
+    const deleting = await aDeletionOf(site, 'sites')
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+
+      await whileWaiting(admin, running, deleting)
+      await deleting.query('select public.file_naming_lock($1::uuid)', [north])
+      await deleting.query('commit')
+
+      expect(await running).toMatchObject({ created: 2 })
+    } finally {
+      await ended(deleting)
+      await running?.catch(() => undefined)
+    }
+  })
+
+  // The pass planned to move the deadline to the new number of its quote and
+  // then waited for the deletion of the customer, which labelled the deadline
+  // and ended the quote. Planned again under the locks, it writes nothing it
+  // read before the wait (#1208).
+  it('plans again after it waited for a deletion, and writes back nothing the deletion emptied (#1208)', async () => {
+    const quote = await aQuote()
+
+    await runDeadlinesOf(engine(), north, before)
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update documents set number = 'A-2037-0009' where id = '${quote}'; commit;`,
+    )
+
+    const deleting = await aDeletionOf(customers[north] as string)
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      await deleting.query('select public.file_naming_lock($1::uuid)', [north])
+
+      running = runDeadlinesOf(engine(), north, before)
+
+      await whileWaiting(admin, running, deleting)
+      await deleting.query(
+        `insert into offer_declines (tenant_id, document_id, declined_on) values ($1, $2, '2037-09-11')`,
+        [north, quote],
+      )
+      await deleting.query(
+        `update deadlines set source_label = 'Gelöscht' where customer_id = $1`,
+        [customers[north]],
+      )
+      await deleting.query('commit')
+
+      expect(await running).toMatchObject({ moved: 0, dropped: 1 })
+    } finally {
+      await ended(deleting)
+      await running?.catch(() => undefined)
+    }
+
+    expect(await only()).toMatchObject({ status: 'dropped', sourceLabel: 'Gelöscht' })
+  })
+
+  // A deadline whose task is done is done as well (`complete`), which locks
+  // its row and then takes the write locks; the deletion of its customer holds
+  // those and labels his deadlines (opengewerk#1208).
+  it('locks the customer of a deadline it closes after its task before it closes it (#1208)', async () => {
+    await aQuote()
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [task] = await tasksOf()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update tasks set status = 'done' where id = '${String(task?.id)}'; commit;`,
+    )
+
+    const deleting = await aDeletionOf(customers[north] as string)
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      await deleting.query('select public.file_naming_lock($1::uuid)', [north])
+
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, deleting)
+      await deleting.query(
+        `update deadlines set source_label = 'Gelöscht' where customer_id = $1`,
+        [customers[north]],
+      )
+      await deleting.query('commit')
+      await running
+    } finally {
+      await ended(deleting)
+      await running?.catch(() => undefined)
+    }
+
+    expect(await only()).toMatchObject({ status: 'done', sourceLabel: 'Gelöscht' })
+  })
+
+  // A task done after the pass locked what `complete` closes leaves its
+  // deadline to the next pass: its customer is not locked, and a deletion of
+  // him may wait for this one (#1208).
+  it('closes no deadline after its task that it did not lock first, and the next pass does (#1208)', async () => {
+    await aQuote()
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [task] = await tasksOf()
+
+    if (!task) {
+      throw new Error('The pass made no task')
+    }
+
+    let calls = 0
+    const doneMeanwhile = {
+      ...deadlineSourceQueries,
+      quote: async (tx: Parameters<typeof deadlineSourceQueries.quote>[0]) => {
+        calls += 1
+
+        // Planned again under the locks: the task is done after them.
+        if (calls === 2) {
+          await tx.update(tasks).set({ status: 'done' }).where(eq(tasks.id, task.id))
+        }
+
+        return deadlineSourceQueries.quote(tx)
+      },
+    }
+
+    await aQuote({ number: 'A-2037-0002' })
+
+    expect(await runDeadlinesOf(engine({ sources: doneMeanwhile }), north, dueDay)).toMatchObject({
+      created: 1,
+    })
+    expect(calls).toBe(2)
+    const ofTask = async () => (await kept()).find((row) => row.taskId === task.id)
+
+    expect(await ofTask()).toMatchObject({ status: 'open' })
+
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    expect(await ofTask()).toMatchObject({ status: 'done' })
+  })
+
+  // The same with the deletion of the site of that deadline (#1208).
+  it('locks the site of a deadline it closes after its task before it closes it (#1208)', async () => {
+    const site = newId<'site'>()
+
+    await admin.query(
+      'insert into sites (id, tenant_id, customer_id, designation) values ($1, $2, $3, $4)',
+      [site, north, customers[north], 'Garage'],
+    )
+    await aQuote({ site })
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [task] = await tasksOf()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update tasks set status = 'done' where id = '${String(task?.id)}'; commit;`,
+    )
+
+    const deleting = await aDeletionOf(site, 'sites')
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      await deleting.query('select public.file_naming_lock($1::uuid)', [north])
+
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, deleting)
+      await deleting.query(`update deadlines set source_label = 'Gelöscht' where site_id = $1`, [
+        site,
+      ])
+      await deleting.query('commit')
+      await running
+    } finally {
+      await ended(deleting)
+      await running?.catch(() => undefined)
+    }
+
+    expect(await only()).toMatchObject({ status: 'done', sourceLabel: 'Gelöscht' })
+  })
+
+  // Whether a task shared with another deadline is done depends on that
+  // deadline being open. Opened again while the pass drops the first one, it
+  // must not find the task closed under it (opengewerk#1208, from #1166).
+  it('waits for a deadline opened again that shares the task of one it drops, and leaves the task open (#1208)', async () => {
+    const job = engine({
+      registry: deadlineRegistry([
+        {
+          key: 'probe.site_follow_up',
+          trade: null,
+          title: 'Angebote am Objekt',
+          about: 'Angebote eines Objekts, gemeinsam nachgefasst.',
+          source: 'quote',
+          intervalDays: 14,
+          leadDays: 0,
+          responsible: 'source',
+          actions: ['task', 'reminder'],
+          taskTitle: 'Angebote am Objekt {objekt} nachfassen',
+        },
+      ]),
+    })
+    const site = newId<'site'>()
+
+    await admin.query(
+      'insert into sites (id, tenant_id, customer_id, designation) values ($1, $2, $3, $4)',
+      [site, north, customers[north], 'Garage'],
+    )
+
+    const first = await aQuote({ site })
+
+    await aQuote({ site, number: 'A-2037-0002' })
+    await runDeadlinesOf(job, north, dueDay)
+
+    const [one, other] = (await kept()).sort((a, b) => a.sourceLabel.localeCompare(b.sourceLabel))
+
+    // The second was ticked off as done, and its task opened again by hand.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update deadlines set status = 'done', closed_at = now() where id = '${String(other?.id)}'; commit;`,
+    )
+    await follow(first)
+
+    const office = await admin.connect()
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      await office.query('begin')
+      await office.query("set local deadlock_timeout = '10s'")
+      await office.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
+                set_config('app.reason', 'deadline', true)`,
+        [north],
+      )
+      // Opening it again: the row first, as an update locks it.
+      await office.query('select id from deadlines where id = $1 for no key update', [other?.id])
+
+      running = runDeadlinesOf(job, north, dueDay)
+
+      await whileWaiting(admin, running, office)
+      await office.query(
+        `update deadlines set status = 'open', closed_at = null, closed_by = null where id = $1`,
+        [other?.id],
+      )
+      await office.query('commit')
+
+      expect(await running).toMatchObject({ dropped: 1 })
+    } finally {
+      await ended(office)
+      await running?.catch(() => undefined)
+    }
+
+    expect(one?.taskId).toBe(other?.taskId)
+    expect(await tasksOf()).toMatchObject([{ status: 'open' }])
+  })
+
+  // Somebody marks the deadline done while the pass, which read it open,
+  // drops it because its quote was followed: it stays done (#1208).
+  it('leaves a deadline done that somebody marked done after the pass read it (#1208)', async () => {
+    const quote = await aQuote()
+
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [deadline] = await kept()
+
+    await follow(quote)
+
+    const office = await admin.connect()
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      await office.query('begin')
+      await office.query("set local deadlock_timeout = '10s'")
+      await office.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
+                set_config('app.reason', 'deadline', true)`,
+        [north],
+      )
+      await office.query('select id from deadlines where id = $1 for no key update', [deadline?.id])
+
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, office)
+      await office.query(
+        `update deadlines set status = 'done', closed_at = now(), closed_by = 'olga' where id = $1`,
+        [deadline?.id],
+      )
+      await office.query('commit')
+
+      expect(await running).toMatchObject({ dropped: 0 })
+    } finally {
+      await ended(office)
+      await running?.catch(() => undefined)
+    }
+
+    expect(await only()).toMatchObject({ status: 'done', closedBy: 'olga' })
+  })
+
+  /**
+   * A person who changes a row, in a session of their own: the row first, as
+   * an update locks it, and the write locks of the business with the change.
+   * It looks for a deadlock last, so that the pass is the one broken off.
+   */
+  async function aPersonAt(table: 'tasks' | 'deadlines', id: unknown) {
+    const person = await admin.connect()
+
+    try {
+      await person.query('begin')
+      await person.query("set local deadlock_timeout = '10s'")
+      await person.query(
+        `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
+                set_config('app.reason', 'deadline', true)`,
+        [north],
+      )
+      await person.query(`select id from ${table} where id = $1 for no key update`, [id])
+    } catch (error) {
+      await ended(person)
+
+      throw error
+    }
+
+    return person
+  }
+
+  // The pass drops the deadline of a paid invoice and closes the task of its
+  // day, while somebody changes that task (#1208, from the review of #1166).
+  it('locks the task of a deadline it drops before its first write, beside a person who changes it (#1208)', async () => {
+    const quote = await aQuote()
+
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [task] = await tasksOf()
+
+    await follow(quote)
+
+    const person = await aPersonAt('tasks', task?.id)
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, person)
+      await person.query(`update tasks set title = 'Angebot nachfassen, angerufen' where id = $1`, [
+        task?.id,
+      ])
+      await person.query('commit')
+
+      expect(await running).toMatchObject({ dropped: 1 })
+    } finally {
+      await ended(person)
+      await running?.catch(() => undefined)
+    }
+
+    expect(await tasksOf()).toMatchObject([
+      { title: 'Angebot nachfassen, angerufen', status: 'done' },
+    ])
+  })
+
+  // The same when the deadline comes back and the pass opens its task again.
+  it('locks the task of a deadline that comes back before its first write (#1208)', async () => {
+    const quote = await aQuote()
+
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [task] = await tasksOf()
+    const confirmation = await follow(quote)
+
+    await runDeadlinesOf(engine(), north, dueDay)
+    await admin.query('update documents set deleted_at = now() where id = $1', [confirmation])
+
+    const person = await aPersonAt('tasks', task?.id)
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, person)
+      await person.query(`update tasks set title = 'Angebot nachfassen, angerufen' where id = $1`, [
+        task?.id,
+      ])
+      await person.query('commit')
+
+      expect(await running).toMatchObject({ reopened: 1 })
+    } finally {
+      await ended(person)
+      await running?.catch(() => undefined)
+    }
+
+    expect(await tasksOf()).toMatchObject([
+      { title: 'Angebot nachfassen, angerufen', status: 'open' },
+    ])
+  })
+
+  // `complete` closes a deadline whose task is done, after the pass wrote a
+  // new deadline; somebody ticks the same one off at the same time.
+  it('locks a deadline it closes after its task before its first write, beside a person who marks it done (#1208)', async () => {
+    await aQuote()
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [task] = await tasksOf()
+    const [deadline] = await kept()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update tasks set status = 'done' where id = '${String(task?.id)}'; commit;`,
+    )
+    // Something for the pass to write first: a deadline of a second quote.
+    await aQuote({ number: 'A-2037-0002' })
+
+    const person = await aPersonAt('deadlines', deadline?.id)
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, person)
+      await person.query(
+        `update deadlines set status = 'done', closed_at = now(), closed_by = 'olga' where id = $1`,
+        [deadline?.id],
+      )
+      await person.query('commit')
+
+      expect(await running).toMatchObject({ created: 1 })
+    } finally {
+      await ended(person)
+      await running?.catch(() => undefined)
+    }
+
+    expect((await kept()).find((row) => row.id === deadline?.id)).toMatchObject({
+      status: 'done',
+      closedBy: 'olga',
+    })
+  })
+
+  // A deadline without a task that the pass moves after it wrote a new one,
+  // while somebody marks it done (#1208).
+  it('locks a deadline it moves before its first write, beside a person who marks it done (#1208)', async () => {
+    const quote = await aQuote({ number: 'A-2037-0009' })
+
+    await runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+
+    const [deadline] = await kept()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update documents set number = 'A-2037-0008' where id = '${quote}'; commit;`,
+    )
+    await aQuote({ number: 'A-2037-0001' })
+
+    const person = await aPersonAt('deadlines', deadline?.id)
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+
+      await whileWaiting(admin, running, person)
+      await person.query(
+        `update deadlines set status = 'done', closed_at = now(), closed_by = 'olga' where id = $1`,
+        [deadline?.id],
+      )
+      await person.query('commit')
+
+      expect(await running).toMatchObject({ created: 1 })
+    } finally {
+      await ended(person)
+      await running?.catch(() => undefined)
+    }
+  })
+
+  // `complete` closes the open task of a request for deletion whose deadline
+  // dropped with the answer, after the pass wrote a new deadline; somebody
+  // changes that task at the same time (#1208).
+  it('locks the task of an answered request for deletion before its first write (#1208)', async () => {
+    const task = newId<'task'>()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id)
+         values ('${task}', '${north}', 'Löschanfrage beantworten', '2037-09-24', 'olga');
+       insert into deadlines (tenant_id, kind, source_id, source_label, anchor_on, due_on, reminded_for,
+                              task_id, status, closed_at)
+         values ('${north}', 'privacy.erasure_request', '${newId()}', 'Löschanfrage', '2037-09-10',
+                 '2037-09-24', '2037-09-24', '${task}', 'dropped', now());
+       commit;`,
+    )
+    // Something for the pass to write first: the deadline of a quote.
+    await aQuote()
+
+    const person = await aPersonAt('tasks', task)
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      running = runDeadlinesOf(engine(), north, before)
+
+      await whileWaiting(admin, running, person)
+      await person.query(`update tasks set title = 'Löschanfrage beantwortet' where id = $1`, [
+        task,
+      ])
+      await person.query('commit')
+
+      expect(await running).toMatchObject({ created: 1 })
+    } finally {
+      await ended(person)
+      await running?.catch(() => undefined)
+    }
+
+    expect((await tasksOf()).find((row) => row.id === task)).toMatchObject({
+      title: 'Löschanfrage beantwortet',
+      status: 'done',
+    })
+  })
+
+  // A task of an answered request for deletion opened again after the pass
+  // locked the tasks `complete` closes: its customer of old aside, the pass
+  // holds no lock on it, and a person who holds it would wait for the write
+  // locks of the pass. The next pass closes it (#1208).
+  it('closes no task of an answered request for deletion that it did not lock first (#1208)', async () => {
+    const task = newId<'task'>()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, status)
+         values ('${task}', '${north}', 'Löschanfrage beantworten', '2037-09-24', 'olga', 'done');
+       insert into deadlines (tenant_id, kind, source_id, source_label, anchor_on, due_on, reminded_for,
+                              task_id, status, closed_at)
+         values ('${north}', 'privacy.erasure_request', '${newId()}', 'Löschanfrage', '2037-09-10',
+                 '2037-09-24', '2037-09-24', '${task}', 'dropped', now());
+       commit;`,
+    )
+    await aQuote()
+
+    let calls = 0
+    const openedMeanwhile = {
+      ...deadlineSourceQueries,
+      quote: async (tx: Parameters<typeof deadlineSourceQueries.quote>[0]) => {
+        calls += 1
+
+        // Planned again under the locks: the task is open again after them.
+        if (calls === 2) {
+          await tx.update(tasks).set({ status: 'open' }).where(eq(tasks.id, task))
+        }
+
+        return deadlineSourceQueries.quote(tx)
+      },
+    }
+    const taskNow = async () => (await tasksOf()).find((row) => row.id === task)
+
+    expect(await runDeadlinesOf(engine({ sources: openedMeanwhile }), north, before)).toMatchObject(
+      { created: 1 },
+    )
+    expect(calls).toBe(2)
+    expect(await taskNow()).toMatchObject({ status: 'open' })
+
+    await runDeadlinesOf(engine(), north, before)
+
+    expect(await taskNow()).toMatchObject({ status: 'done' })
+  })
+
+  // A deadline that hangs on a document alone, as an overdue invoice does,
+  // whose task is done: `complete` closes it, and a deletion of the customer of
+  // the document reaches it by the document. The pass locks that customer
+  // first (#1208). Its kind is none the pass follows here, so only `complete`
+  // writes it.
+  it('locks the customer of the document of a deadline it closes after its task (#1208)', async () => {
+    // No quote, so that the pass, which follows quotes here, plans nothing.
+    const quote = newId<'document'>()
+
+    await admin.query(
+      `insert into documents (id, tenant_id, customer_id, kind, status, number, document_date, issued_at, issued_by, subject)
+       values ($1, $2, $3, 'delivery_note', 'issued', 'LS-2037-0001', '2037-09-10', $4, 'britta', 'Wallbox in der Garage')`,
+      [quote, north, customers[north], issued],
+    )
+    const task = newId<'task'>()
+    const deadline = newId()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, status)
+         values ('${task}', '${north}', 'Zahlung nachgehen', '2037-09-24', 'olga', 'done');
+       insert into deadlines (id, tenant_id, kind, source_id, source_label, anchor_on, due_on, reminded_for,
+                              task_id, document_id, status)
+         values ('${deadline}', '${north}', 'invoice.overdue', '${quote}', 'RE-2037-0001', '2037-09-10',
+                 '2037-09-24', '2037-09-24', '${task}', '${quote}', 'open');
+       commit;`,
+    )
+
+    const job = engine({
+      registry: deadlineRegistry(coreDeadlineKinds.filter((kind) => kind.source === 'quote')),
+    })
+    const deleting = await aDeletionOf(customers[north] as string)
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      await deleting.query('select public.file_naming_lock($1::uuid)', [north])
+
+      running = runDeadlinesOf(job, north, dueDay)
+
+      await whileWaiting(admin, running, deleting)
+      await deleting.query(
+        `update deadlines set source_label = 'Gelöscht' where document_id = $1`,
+        [quote],
+      )
+      await deleting.query('commit')
+      await running
+    } finally {
+      await ended(deleting)
+      await running?.catch(() => undefined)
+    }
+
+    expect((await kept()).find((row) => row.id === deadline)).toMatchObject({
+      status: 'done',
+      sourceLabel: 'Gelöscht',
+    })
   })
 
   it('roll back together when one of them fails, and try again the next time', async () => {

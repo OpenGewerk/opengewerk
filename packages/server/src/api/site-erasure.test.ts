@@ -9,7 +9,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
-import { untilWaiting } from '../database/test-locks.js'
+import { untilWaiting, whileWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { ApiModule } from './api.module.js'
 import { testIdentities as identities } from './test-identity.js'
@@ -605,6 +605,52 @@ describe('deleting a site (#848)', () => {
         )
       ).rows,
     ).toEqual([{ title: 'Stecker', sha256: sha }])
+  })
+
+  // A transmission that changes a task at the site locks it before its first
+  // write (#1208); the deletion locks the tasks it empties before its own.
+  it('locks the tasks it empties before it writes, beside a transmission that holds one (#1208)', async () => {
+    const { family, customer, site } = await hollberg()
+
+    await deleteCustomer(customer)
+    await pass()
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into tasks (tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${north}', 'Zähler bei ${family}', '${today}', 'bruno', '${site}');
+       commit;`,
+    )
+
+    const [task] = (
+      await admin.query<{ id: string }>('select id from tasks where title = $1', [
+        `Zähler bei ${family}`,
+      ])
+    ).rows
+    const device = await admin.connect()
+    let broken = false
+    let erasing: Promise<{ status: number }> | undefined
+
+    try {
+      await device.query('begin')
+      await device.query("set local deadlock_timeout = '10s'")
+      await device.query("select set_config('app.tenant_id', $1, true)", [north])
+      await device.query('select id from tasks where id = $1 for no key update', [task?.id])
+
+      erasing = Promise.resolve(eraseSites([site])).then((answer) => ({ status: answer.status }))
+
+      await whileWaiting(admin, erasing, device)
+      await device.query('select public.file_naming_lock($1::uuid)', [north])
+      await device.query('commit')
+
+      expect(await erasing).toEqual({ status: 201 })
+    } finally {
+      await device.query('rollback').catch(() => {
+        broken = true
+      })
+      device.release(broken)
+      await erasing?.catch(() => undefined)
+    }
   })
 
   it('empties it and everything that hangs on it, and leaves its name and address nowhere', async () => {

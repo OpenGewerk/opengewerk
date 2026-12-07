@@ -380,6 +380,38 @@ describe('a source the application has', () => {
     })
   })
 
+  // Marked done by a person after the pass read it and before it drops it,
+  // because its source asks no more: it stays done (opengewerk#1208).
+  it('leaves a deadline done that a person marked done while the pass planned to drop it', async () => {
+    parcels
+      .get(north.id)
+      ?.set(parcelOne, { arrivedOn: '2037-03-02', takenInBy: 'tom', number: 'P-0042' })
+    await runDeadlinesOf(engine(), north.id, at('2037-03-02'))
+    parcels.get(north.id)?.delete(parcelOne)
+
+    const markingDone = engine({
+      sources: {
+        door: doorSource,
+        // Asked after the pass read the deadlines: a person marks it done meanwhile.
+        parcel: async (tx) => {
+          await database.forTenant({ tenantId: north.id, userId: 'tom' }, (other) =>
+            other
+              .update(probeDeadlines)
+              .set({ status: 'done', closedAt: new Date(), closedBy: 'tom' })
+              .where(eq(probeDeadlines.sourceId, parcelOne)),
+          )
+
+          return parcelSource(tx)
+        },
+      },
+    })
+
+    expect(await runDeadlinesOf(markingDone, north.id, at('2037-03-03'))).toMatchObject({
+      dropped: 0,
+    })
+    expect((await deadlinesOf(north.id))[0]).toMatchObject({ status: 'done', closedBy: 'tom' })
+  })
+
   it('asks the application what follows once the sources are in, on every pass', async () => {
     await runDeadlinesOf(engine(), north.id, at('2037-03-02'))
     await runDeadlinesOf(engine(), north.id, at('2037-03-02', 3))
