@@ -350,6 +350,71 @@ describe('a quote that went out', () => {
     expect(await only()).toMatchObject({ status: 'open', closedAt: null })
   })
 
+  it('closes the task of its day when it drops out, and opens it again when it comes back (#1166)', async () => {
+    const quote = await aQuote()
+
+    await runDeadlinesOf(engine(), north, dueDay)
+    expect(await tasksOf()).toMatchObject([{ status: 'open' }])
+
+    const confirmation = await follow(quote)
+
+    expect(await runDeadlinesOf(engine(), north, dueDay)).toMatchObject({ dropped: 1 })
+    expect(await tasksOf()).toMatchObject([{ status: 'done' }])
+
+    await admin.query('update documents set deleted_at = now() where id = $1', [confirmation])
+
+    expect(await runDeadlinesOf(engine(), north, dueDay)).toMatchObject({
+      reopened: 1,
+      reminded: 0,
+    })
+    expect(await only()).toMatchObject({ status: 'open', remindedFor: '2037-09-24' })
+    expect(await tasksOf()).toMatchObject([{ status: 'open' }])
+  })
+
+  it('leaves a task it shares with a deadline still open, and closes it with the last one (#1166)', async () => {
+    // One task for every quote at the same site that is due the same day.
+    const job = engine({
+      registry: deadlineRegistry([
+        {
+          key: 'probe.site_follow_up',
+          trade: null,
+          title: 'Angebote am Objekt',
+          about: 'Angebote eines Objekts, gemeinsam nachgefasst.',
+          source: 'quote',
+          intervalDays: 14,
+          leadDays: 0,
+          responsible: 'source',
+          actions: ['task', 'reminder'],
+          taskTitle: 'Angebote am Objekt {objekt} nachfassen',
+        },
+      ]),
+    })
+    const site = newId<'site'>()
+
+    await admin.query(
+      'insert into sites (id, tenant_id, customer_id, designation) values ($1, $2, $3, $4)',
+      [site, north, customers[north], 'Garage'],
+    )
+
+    const first = await aQuote({ site })
+    const second = await aQuote({ site, number: 'A-2037-0002' })
+
+    await runDeadlinesOf(job, north, dueDay)
+
+    const [task] = await tasksOf()
+
+    expect(await tasksOf()).toHaveLength(1)
+    expect((await kept()).map((row) => row.taskId)).toEqual([task?.id, task?.id])
+
+    await follow(first)
+    expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ dropped: 1 })
+    expect(await tasksOf()).toMatchObject([{ status: 'open' }])
+
+    await follow(second)
+    expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ dropped: 1 })
+    expect(await tasksOf()).toMatchObject([{ status: 'done' }])
+  })
+
   it('drops out when a maintenance contract is made out of the quote (#312)', async () => {
     const quote = await aQuote()
     await runDeadlinesOf(engine(), north, before)

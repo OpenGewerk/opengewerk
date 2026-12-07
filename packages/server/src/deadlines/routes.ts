@@ -21,7 +21,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 
 import type { ApplicationDeadlineColumns } from '../database/schema/deadlines.js'
 import { customers, deadlines, tasks } from '../database/schema/index.js'
-import type { DeadlineRow } from './engine.js'
+import { type DeadlineRow, taskOfTheDay } from './engine.js'
 import { deadlineKinds } from './registry.js'
 
 /** One deadline as the office of a business reads it in the list "Fristen". */
@@ -44,14 +44,6 @@ export interface BusinessDeadlineEntry extends Omit<DeadlineEntry, 'source'> {
 /** A kind of deadline as the office of a business reads it, with its trade. */
 export interface BusinessDeadlineKindEntry extends DeadlineKindEntry {
   readonly trade: string | null
-}
-
-/**
- * The task the reminder of a deadline made for the due day it has now. An
- * older one was for an older day and is left as it is.
- */
-function taskOfTheDay(row: DeadlineRow): DeadlineRow['taskId'] {
-  return row.taskId !== null && row.remindedFor === row.dueOn ? row.taskId : null
 }
 
 /** Hands the open task of a deadline to whoever answers for it now. */

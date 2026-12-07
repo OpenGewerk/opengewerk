@@ -26,7 +26,7 @@ import {
   startRepeating,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { and, eq, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 
 import { contractInvoice } from '../contracts/recurring.js'
 import { assignNumber } from '../database/number-ranges.js'
@@ -41,6 +41,14 @@ import { deadlineSourceQueries, type DeadlineValues } from './sources.js'
 export type { DeadlineReport } from '@opengewerk/platform-server'
 
 export type DeadlineRow = typeof deadlines.$inferSelect
+
+/**
+ * The task the reminder of a deadline made for the due day it has now. An
+ * older one was for an older day and is left as it is.
+ */
+export function taskOfTheDay(row: DeadlineRow): DeadlineRow['taskId'] {
+  return row.taskId !== null && row.remindedFor === row.dueOn ? row.taskId : null
+}
 
 /**
  * What the action `status` does for a kind: a change of state at its source,
@@ -117,6 +125,36 @@ function bound(
     sources: (job.sources ?? deadlineSourceQueries) as Readonly<
       Record<DeadlineKind['source'], SourceQuery<DeadlineValues>>
     >,
+    // The task a reminder made for its day, when the deadline drops out: done,
+    // unless a deadline that is still open shares it; and open again when the
+    // deadline comes back for the same day (#1166).
+    afterDropped: async (tx, rows) => {
+      const done = rows.map(taskOfTheDay).filter((task) => task !== null)
+
+      if (done.length > 0) {
+        await tx
+          .update(tasks)
+          .set({ status: 'done' })
+          .where(
+            and(
+              inArray(tasks.id, done),
+              eq(tasks.status, 'open'),
+              sql`not exists (select 1 from ${deadlines} shared
+                               where shared.task_id = ${tasks.id} and shared.status = 'open')`,
+            ),
+          )
+      }
+    },
+    afterReopened: async (tx, row) => {
+      const task = taskOfTheDay(row)
+
+      if (task !== null) {
+        await tx
+          .update(tasks)
+          .set({ status: 'open' })
+          .where(and(eq(tasks.id, task), eq(tasks.status, 'done')))
+      }
+    },
     lockAhead: async ({ tx, kind, deadline }) => {
       // An automatic deletion locks what it deletes for update: first, as a
       // deletion by hand does, and before the share locks below.

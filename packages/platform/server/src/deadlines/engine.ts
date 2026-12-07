@@ -143,6 +143,24 @@ export interface DeadlineEngine<
   readonly lockAhead?: (
     context: DeadlineLockContext<Kind, DeadlinesTable<Own>['$inferSelect']>,
   ) => Promise<void>
+  /**
+   * What follows when a pass drops open deadlines because their sources ask
+   * for them no more, in its transaction, with the rows as they were before:
+   * the task a reminder made for one is still open, and nobody need see to a
+   * thing that is settled (opengewerk#1166).
+   */
+  readonly afterDropped?: (
+    tx: TenantTransaction,
+    rows: readonly DeadlinesTable<Own>['$inferSelect'][],
+  ) => Promise<void>
+  /**
+   * What follows when a pass opens a deadline again, dropped or done before,
+   * in its transaction, with the row as it is now.
+   */
+  readonly afterReopened?: (
+    tx: TenantTransaction,
+    row: DeadlinesTable<Own>['$inferSelect'],
+  ) => Promise<void>
   /** What each action does, by its name; the reminder is written by the notifications. */
   readonly actions: Readonly<
     Record<
@@ -278,10 +296,19 @@ export async function reconcileDeadlines<
         (current.status === 'done' && current.anchorOn !== next['anchorOn'])
 
       if (reopen) {
-        await tx
+        const [reopened] = (await tx
           .update(table)
           .set({ ...next, status: 'open', closedAt: null, closedBy: null, updatedAt: now })
           .where(eq(table.id, current.id))
+          .returning()) as KeptDeadline[]
+
+        if (reopened) {
+          await (
+            engine.afterReopened as
+              ((tx: TenantTransaction, row: KeptDeadline) => Promise<void>) | undefined
+          )?.(tx, reopened)
+        }
+
         report.reopened += 1
       } else if (current.status === 'open' && differs(current, next)) {
         await tx
@@ -304,6 +331,10 @@ export async function reconcileDeadlines<
             gone.map((row) => row.id),
           ),
         )
+      await (
+        engine.afterDropped as
+          ((tx: TenantTransaction, rows: readonly KeptDeadline[]) => Promise<void>) | undefined
+      )?.(tx, gone)
       report.dropped += gone.length
     }
   }
