@@ -8,7 +8,7 @@ import {
 import { Button } from '@opengewerk/platform-web'
 import { date, euros, percent } from '@opengewerk/platform-web/format'
 import { NoteBox } from '@opengewerk/platform-web/office'
-import { maybeText, useRecord, useSync, useSyncStatus } from '@opengewerk/platform-web/sync'
+import { useRecord, useSync, useSyncStatus } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Check, RotateCcw, TriangleAlert } from 'lucide-react'
@@ -86,9 +86,10 @@ function issuedSentence(changes: readonly RecurringChange[]): string {
  * Feature-Gliederung 3.5), above its frame: in a draft the values it took
  * from its contract and customer, with the button that takes over today's;
  * at an issued invoice a rate the running version knows otherwise for its
- * day of supply, with the step that cancels it and lays its period out
- * again. Asked of the server, which knows the contract; without a
- * connection there is nothing to say.
+ * day of supply. That one is cancelled and laid out again from the head of
+ * the page (`RenewPanel`), as any issued one of a contract can be (#1130).
+ * Asked of the server, which knows the contract; without a connection there
+ * is nothing to say.
  */
 export function RecurringNotice({ document }: { readonly document: RecordState }) {
   const documentId = String(document['id'])
@@ -96,20 +97,13 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   const { online, lastSyncedAt } = useSyncStatus()
   const client = useSync()
   const queries = useQueryClient()
-  const navigate = useNavigate()
   const writes = useMay('document.write')
-  const issues = useMay('document.issue')
   const [working, setWorking] = useState(false)
-  const [renewing, setRenewing] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   // The version of the draft that took over on the server while this device
   // still holds it: the screen says so until the exchange brings the new one.
   const [takenAt, setTakenAt] = useState<unknown>(null)
   const waiting = takenAt !== null && takenAt === document['version']
-  // The new draft of a period laid out again, kept for when a later exchange
-  // brings it here: the screen then offers the way to it.
-  const [renewedId, setRenewedId] = useState<string | null>(null)
-  const renewedHere = useRecord('documents', renewedId ?? undefined)
   const asked = status === 'draft' || status === 'issued'
   const check = useQuery({
     // Asked again after every exchange too: the contract or the customer may
@@ -126,14 +120,6 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   const alert = trouble ? (
     <p role="alert" className="text-body font-semibold text-conflict">
       {trouble}
-      {renewedHere && renewedId ? (
-        <>
-          {' '}
-          <Link to={`/belege/${renewedId}`} className="text-copper-text underline">
-            Zum neuen Entwurf
-          </Link>
-        </>
-      ) : null}
     </p>
   ) : null
 
@@ -187,49 +173,6 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
     }
   }
 
-  async function renew() {
-    setWorking(true)
-    setTrouble(null)
-
-    let renewed: RecordState
-
-    try {
-      renewed = (await renewRecurring(documentId)).renewed
-    } catch (error) {
-      setTrouble(
-        reasonOf(
-          error,
-          'Keine Verbindung. Storniert wird mit Verbindung, weil der Server dabei die nächste ' +
-            'Rechnungsnummer vergibt.',
-        ),
-      )
-      setWorking(false)
-
-      return
-    }
-
-    // Done on the server. The screen moves on to the new draft once the
-    // exchange has brought it here; until then it stays and says so. An
-    // exchange that fails does not throw, it leaves the draft away.
-    const created = String(renewed['id'])
-
-    await client.synchronise().catch(() => undefined)
-    setWorking(false)
-
-    if (client.get('documents', created) === null) {
-      setRenewing(false)
-      setRenewedId(created)
-      setTrouble(
-        'Storniert und neu angelegt. Den neuen Entwurf bringt der Abgleich, sobald er wieder ' +
-          'durchgeht.',
-      )
-
-      return
-    }
-
-    await navigate({ to: `/belege/${created}` })
-  }
-
   if (status === 'draft') {
     return (
       <div className="flex flex-col gap-2">
@@ -266,61 +209,123 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   return (
     <div className="flex flex-col gap-2">
       <div role="status">
-        <NoteBox
-          tone="conflict"
-          icon={TriangleAlert}
-          action={
-            // Laid out again only out of its contract; one made by hand is
-            // cancelled at the top of the page like any invoice.
-            issues && !renewing && maybeText(document, 'maintenanceContractId') !== null ? (
-              <Button
-                tone="danger"
-                onClick={() => {
-                  setRenewing(true)
-                }}
-              >
-                Stornieren und neu anlegen
-              </Button>
-            ) : null
-          }
-        >
+        <NoteBox tone="conflict" icon={TriangleAlert}>
           {sentence}
         </NoteBox>
       </div>
-      {renewing ? (
-        <StepPanel
-          title="Stornieren und neu anlegen"
-          icon={RotateCcw}
-          tone="danger"
-          actions={
-            <>
-              <Button tone="danger" disabled={working} onClick={() => void renew()}>
-                {working ? 'Wird storniert' : 'Jetzt stornieren und neu anlegen'}
-              </Button>
-              <Button
-                disabled={working}
-                onClick={() => {
-                  setRenewing(false)
-                }}
-              >
-                Abbrechen
-              </Button>
-            </>
-          }
-          after={alert}
-        >
-          <StepText>
-            Stornieren schreibt eine Stornorechnung mit der nächsten Rechnungsnummer, die jeden
-            Betrag dieser Rechnung mit umgekehrtem Vorzeichen wiederholt. Danach entsteht die
-            Dauerrechnung für denselben Zeitraum neu als Entwurf, mit allem, was an dieser Rechnung
-            steht, und dem Tag der Leistung nach dem Vertrag von heute. Was Vertrag und Kunde heute
-            anders nennen, sagt danach der Hinweis im Entwurf. Prüfe sie und schreibe sie fest; der
-            Kunde bekommt sie wie jede Rechnung.
-          </StepText>
-        </StepPanel>
-      ) : (
-        alert
-      )}
+      {alert}
     </div>
+  )
+}
+
+/**
+ * Cancels an issued recurring invoice of a contract and lays its period out
+ * again as a draft (#1037), opened from the head of the page at every one of
+ * them, whatever changed or did not (#1130). The server gives the
+ * cancellation its number, so the step waits for a connection.
+ */
+export function RenewPanel({
+  document,
+  onClose,
+}: {
+  readonly document: RecordState
+  readonly onClose: () => void
+}) {
+  const documentId = String(document['id'])
+  const client = useSync()
+  const navigate = useNavigate()
+  const [working, setWorking] = useState(false)
+  const [trouble, setTrouble] = useState<string | null>(null)
+  // The new draft of a period laid out again, kept for when a later exchange
+  // brings it here: the screen then offers the way to it.
+  const [renewedId, setRenewedId] = useState<string | null>(null)
+  const renewedHere = useRecord('documents', renewedId ?? undefined)
+  const alert = trouble ? (
+    <p role="alert" className="text-body font-semibold text-conflict">
+      {trouble}
+      {renewedHere && renewedId ? (
+        <>
+          {' '}
+          <Link to={`/belege/${renewedId}`} className="text-copper-text underline">
+            Zum neuen Entwurf
+          </Link>
+        </>
+      ) : null}
+    </p>
+  ) : null
+
+  async function renew() {
+    setWorking(true)
+    setTrouble(null)
+
+    let renewed: RecordState
+
+    try {
+      renewed = (await renewRecurring(documentId)).renewed
+    } catch (error) {
+      setTrouble(
+        reasonOf(
+          error,
+          'Keine Verbindung. Storniert wird mit Verbindung, weil der Server dabei die nächste ' +
+            'Rechnungsnummer vergibt.',
+        ),
+      )
+      setWorking(false)
+
+      return
+    }
+
+    // Done on the server. The screen moves on to the new draft once the
+    // exchange has brought it here; until then it stays and says so. An
+    // exchange that fails does not throw, it leaves the draft away.
+    const created = String(renewed['id'])
+
+    await client.synchronise().catch(() => undefined)
+    setWorking(false)
+
+    if (client.get('documents', created) === null) {
+      // The step stays open as the sentence and the way to the new draft.
+      setRenewedId(created)
+      setTrouble(
+        'Storniert und neu angelegt. Den neuen Entwurf bringt der Abgleich, sobald er wieder ' +
+          'durchgeht.',
+      )
+
+      return
+    }
+
+    await navigate({ to: `/belege/${created}` })
+  }
+
+  if (renewedId !== null) {
+    return alert
+  }
+
+  return (
+    <StepPanel
+      title="Stornieren und neu anlegen"
+      icon={RotateCcw}
+      tone="danger"
+      actions={
+        <>
+          <Button tone="danger" disabled={working} onClick={() => void renew()}>
+            {working ? 'Wird storniert' : 'Jetzt stornieren und neu anlegen'}
+          </Button>
+          <Button disabled={working} onClick={onClose}>
+            Abbrechen
+          </Button>
+        </>
+      }
+      after={alert}
+    >
+      <StepText>
+        Stornieren schreibt eine Stornorechnung mit der nächsten Rechnungsnummer, die jeden Betrag
+        dieser Rechnung mit umgekehrtem Vorzeichen wiederholt. Danach entsteht die Dauerrechnung für
+        denselben Zeitraum neu als Entwurf, mit allem, was an dieser Rechnung steht, und dem Tag der
+        Leistung nach dem Vertrag von heute. Was Vertrag und Kunde heute anders nennen, sagt danach
+        der Hinweis im Entwurf. Prüfe sie und schreibe sie fest; der Kunde bekommt sie wie jede
+        Rechnung.
+      </StepText>
+    </StepPanel>
   )
 }

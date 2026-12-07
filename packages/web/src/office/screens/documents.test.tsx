@@ -3800,6 +3800,44 @@ describe('what has changed for a recurring invoice (#1037)', () => {
     expect(way.getAttribute('href')).toBe('/belege/d-3')
   })
 
+  // The board "Dauerrechnung festgeschrieben" (#1130): laid out again from
+  // the head of the page, also when nothing about it changed.
+  it('lays the period of an issued invoice out again when nothing about it changed (#1130)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: { changes: [] },
+    }))
+    serverSays('POST', '/documents/d-1/renewal', () => {
+      const renewed = recurring({ id: 'd-3', status: 'draft', number: null })
+
+      server.put('documents', renewed)
+      server.put('documents', { ...server.row('documents', 'd-1'), status: 'cancelled' })
+
+      return { status: 201, body: { cancellation: { id: 'd-2' }, renewed } }
+    })
+
+    await mount('/belege/d-1', {
+      documents: [
+        recurring({
+          status: 'issued',
+          number: 'RE-2026-0241',
+          serviceFrom: '2026-11-01',
+          serviceUntil: '2026-11-30',
+          issuedTotals: frozenAt(3_900),
+        }),
+      ],
+      document_lines: [line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 3_900 })],
+    })
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Stornieren und neu anlegen' }))
+    expect(screen.queryByText(/Diese Rechnung weist/)).toBeNull()
+    await person.click(screen.getByRole('button', { name: 'Jetzt stornieren und neu anlegen' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Dauerrechnung' })).toBeDefined()
+    expect(calls.filter((call) => call.path === '/documents/d-1/renewal')).toHaveLength(1)
+  })
+
   it('offers to lay an issued invoice out again only to whoever issues documents', async () => {
     serverSays('GET', '/documents/d-1/recurring-check', () => ({
       status: 200,
