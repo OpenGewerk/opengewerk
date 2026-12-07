@@ -1799,7 +1799,9 @@ describe('deleting a customer (#845)', () => {
   // Deletions only grow, and every visit to the privacy settings asks what is
   // left of them (#1171): three hundred of them with ten mails each, of which
   // ten still name somebody, are answered in moments, not one pass over all
-  // mails per deletion. Made without their customers, so without the checks.
+  // mails per deletion; three thousand reminders from before 0136, named by
+  // their cause alone, as well. Made without their customers, so without the
+  // checks.
   it('finds what is left of hundreds of deletions in moments (#1171)', async () => {
     await admin.query(
       `begin; set local session_replication_role = replica;
@@ -1817,6 +1819,13 @@ describe('deleting a customer (#845)', () => {
                 case when row_number() over (order by t.id) <= 10 then 'bruno@nord.example' else '' end,
                 null, '', '', 'failed', 'Kunde gelöscht', t.id, now() - interval '3 days'
            from tasks t where t.title = 'Gelöscht' and t.customer_id in (select customer from many);
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, last_error, created_at)
+         select '${north}', 'customer_reminder',
+                'customer_reminder:maintenance:' || case when k <= 5 then customer else gen_random_uuid() end
+                  || ':' || gen_random_uuid() || ':${today}',
+                'Elektro Nord', '', null, '', '', 'failed', 'Kunde gelöscht', now() - interval '3 days'
+           from many, generate_series(1, 10) as k;
        commit;`,
     )
 

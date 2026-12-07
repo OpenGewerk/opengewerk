@@ -157,12 +157,13 @@ AS $$
 		  JOIN public.mail_outbox o ON o.customer_id = e.record_id, tenant
 		 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
 		UNION
-		-- A reminder to him from before 0136 names him in its cause alone, as
-		-- the deletion finds it.
+		-- A reminder to him from before 0136 names him in its cause alone,
+		-- customer_reminder:<kind>:<customer>:..., as the deletion finds it; read
+		-- as its third part, so that it joins by sets as well.
 		SELECT e.id, o.id
 		  FROM erased e
 		  JOIN public.mail_outbox o ON o.kind = 'customer_reminder' AND o.customer_id IS NULL
-		                         AND o.cause LIKE 'customer_reminder:%:' || e.record_id::text || ':%', tenant
+		                         AND split_part(o.cause, ':', 3) = e.record_id::text, tenant
 		 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
 		UNION
 		SELECT e.id, o.id
