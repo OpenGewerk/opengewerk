@@ -1860,7 +1860,7 @@ describe('deleting a customer (#845)', () => {
     const listed = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
       .body as { unfinished: { label: string; mails: number }[] }
 
-    expect(Date.now() - started).toBeLessThan(5_000)
+    expect(Date.now() - started).toBeLessThan(3_000)
     expect(
       listed.unfinished
         .filter((row) => row.label.startsWith('Umzug '))
@@ -1974,6 +1974,64 @@ describe('deleting a customer (#845)', () => {
   // the site itself went to another customer: a mail names him where every
   // link to him held when it was written, and nobody else's goes with him
   // (opengewerk#1215).
+  // Two changes, the second from a transaction that began before the first:
+  // its time in the log is earlier than its place. The value it set holds
+  // from the change before it, so a mail written before that change is not
+  // his (opengewerk#1215).
+  it('takes a value from the change before it where a later change began earlier (#1215)', async () => {
+    const [first, second, third] = [newId<'customer'>(), newId<'customer'>(), newId<'customer'>()]
+    const task = newId<'task'>()
+    const erasure = newId<'erasure'>()
+    const step = (statements: string) =>
+      admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
+
+    await step(
+      `insert into customers (id, tenant_id, kind, name) values
+         ('${first}', '${north}', 'private', 'Erste'), ('${second}', '${north}', 'private', 'Zweite'),
+         ('${third}', '${north}', 'private', 'Dritte');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, customer_id)
+         values ('${task}', '${north}', 'Anrufen', '${today}', 'bruno', '${first}')`,
+    )
+    await step(`update tasks set customer_id = '${second}' where id = '${task}'`)
+    await step(`update tasks set customer_id = '${third}' where id = '${task}'`)
+    // The change to the third as from a transaction that began an hour before
+    // the change to the second, and a mail from that hour, written while the
+    // task was the first's.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update audit_entries set changed_at = changed_at - interval '1 hour'
+        where table_name = 'tasks' and record_id = '${task}' and field = 'customer_id'
+          and new_value = '${third}';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                task_id, created_at)
+         select '${north}', 'task_due', 'task_due:${task}:early', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Fällig: Anrufen', 'Kunde: Erste', '${task}', changed_at + interval '1 minute'
+           from audit_entries
+          where table_name = 'tasks' and record_id = '${task}' and field = 'customer_id' and new_value = '${third}';
+       insert into erasures (id, tenant_id, kind, record_id, label, automatic, redactions, created_by)
+         values ('${erasure}', '${north}', 'customer', '${third}', 'Dritte', false, 0, 'bruno');
+       commit;`,
+    )
+
+    const reader = await admin.connect()
+    let counted: { n: number }[]
+
+    try {
+      await reader.query('begin')
+      await reader.query("select set_config('app.tenant_id', $1, true)", [north])
+      counted = (
+        await reader.query<{ n: number }>('select count(*)::int as n from erasure_mails($1)', [
+          erasure,
+        ])
+      ).rows
+      await reader.query('commit')
+    } finally {
+      reader.release()
+    }
+
+    expect(counted).toEqual([{ n: 0 }])
+  })
+
   it('keeps to the time a task was his, over a site that moved after it (#1215)', async () => {
     const { family, customer, site } = await vossberg()
     const before = newId<'customer'>()
