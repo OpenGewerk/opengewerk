@@ -1679,6 +1679,19 @@ describe('deleting a customer (#845)', () => {
        delete from audit_redactions where entry_id in
          (select id from audit_entries where table_name = 'mail_outbox' and record_id = any($1::uuid[]));
        update erasures set created_by = 'bruno' where kind = 'customer' and record_id = $2;
+       insert into deadlines (tenant_id, kind, source_id, source_label, customer_id, anchor_on, due_on, created_at)
+         select tenant_id, 'installation.inspection', gen_random_uuid(), 'Gelöscht', record_id, '${today}', '${today}',
+                created_at - interval '1 day'
+           from erasures where kind = 'customer' and record_id = $2;
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                deadline_id, created_at)
+         select d.tenant_id, 'deadline_due', 'deadline_due:' || d.id || ':' || m.at, 'Elektro Nord', 'bruno@nord.example',
+                'Bruno', 'Frist am ${today}: Prüfung, ' || m.source, 'Kunde: ' || m.source, d.id, e.created_at + m.at::interval
+           from deadlines d
+           join erasures e on e.kind = 'customer' and e.record_id = d.customer_id
+          cross join (values ('-1 hour', 'Haus ${family}'), ('1 minute', 'Haus ${family}'),
+                             ('2 minutes', 'Gelöscht'), ('1 day', 'Haus ${family}')) as m (at, source)
+          where d.customer_id = $2 and d.source_label = 'Gelöscht';
        commit;`
         .replaceAll('$1', `'{${mails.join(',')}}'`)
         .replaceAll('$2', `'${customer}'`),
@@ -1687,7 +1700,10 @@ describe('deleting a customer (#845)', () => {
     const listed = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
       .body as { unfinished: { kind: string; mails: number }[] }
 
-    expect(listed.unfinished).toEqual([expect.objectContaining({ kind: 'customer', mails: 1 })])
+    // With two reminders of a deadline of his, one from before the deletion and
+    // one of a run that crossed it; not one written from what the deletion left
+    // (it says "Gelöscht"), nor one of a later day.
+    expect(listed.unfinished).toEqual([expect.objectContaining({ kind: 'customer', mails: 3 })])
 
     // Only whoever leads blacks out, and the route says so before the database refuses.
     const refused = await http()
@@ -1702,7 +1718,7 @@ describe('deleting a customer (#845)', () => {
       .set('x-test-identity', owner)
       .expect(201)
 
-    expect(done.body).toEqual({ emptied: 1 })
+    expect(done.body).toEqual({ emptied: 3 })
     expect(
       (
         await admin.query(
