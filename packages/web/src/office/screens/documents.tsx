@@ -82,7 +82,7 @@ import { LinesPanel, useDocumentFigures } from './document-lines.js'
 import { DocumentMarker } from './document-marker.js'
 import { PaymentsCard } from './document-payments.js'
 import { CancelPanel, IssuePanel, reasonOf } from './document-steps.js'
-import { RecurringNotice } from './recurring-notice.js'
+import { RecurringNotice, RenewPanel } from './recurring-notice.js'
 import { claimableTransitions } from './taxes.js'
 
 /** Oldest first, the order the chain was written in. The id breaks a tie. */
@@ -601,6 +601,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
   const [issuing, setIssuing] = useState(false)
   const [issueThen, setIssueThen] = useState<DocumentKind | undefined>(undefined)
   const [cancelling, setCancelling] = useState(false)
+  const [renewing, setRenewing] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   const [following, setFollowing] = useState(false)
   const figures = useDocumentFigures(document)
@@ -635,6 +636,13 @@ function DocumentView({ document }: { readonly document: RecordState }) {
   // Cancelling is issuing the other way round, so it takes the same right: a
   // cancellation goes into the books like the invoice did.
   const cancellable = status === 'issued' && isCancellable(kind) && mayIssue
+  // Every issued recurring invoice of a contract is laid out again on the
+  // way (#1130), not only one whose rate changed; one made by hand is only
+  // cancelled.
+  const renewable =
+    cancellable &&
+    kind === 'recurring_invoice' &&
+    maybeText(document, 'maintenanceContractId') !== null
   const report = kind === 'time_and_material_report'
   const delivery = kind === 'delivery_note'
 
@@ -717,12 +725,24 @@ function DocumentView({ document }: { readonly document: RecordState }) {
       {cancellable ? (
         <Button
           tone="danger"
-          disabled={cancelling}
+          // One of the two steps at a time: the server takes only the first.
+          disabled={cancelling || renewing}
           onClick={() => {
             setCancelling(true)
           }}
         >
           Stornieren
+        </Button>
+      ) : null}
+      {renewable ? (
+        <Button
+          tone="danger"
+          disabled={renewing || cancelling}
+          onClick={() => {
+            setRenewing(true)
+          }}
+        >
+          Stornieren und neu anlegen
         </Button>
       ) : null}
       {next.map((successor, index) => (
@@ -932,6 +952,16 @@ function DocumentView({ document }: { readonly document: RecordState }) {
       ) : null}
 
       {kind === 'recurring_invoice' ? <RecurringNotice document={document} /> : null}
+
+      {renewing && kind === 'recurring_invoice' ? (
+        <RenewPanel
+          document={document}
+          open={renewable}
+          onClose={() => {
+            setRenewing(false)
+          }}
+        />
+      ) : null}
 
       {issuing && issuable ? (
         <IssuePanel
