@@ -107,8 +107,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   bevor er sie vermerkt, und bei einer Frist, die automatisch löscht, den Datensatz, den sie löscht. Warum: Das Löschen
   sperrt zuerst den Kunden und nimmt erst danach die Schreibsperren des Betriebs. Der Lauf nahm sie in umgekehrter
   Reihenfolge, beim Vermerk der Frist, bei der Aufgabe oder Mail an den Kunden und beim automatischen Löschen. Trafen
-  beide aufeinander, brach PostgreSQL eine Seite ab. Daten gingen dabei nicht verloren. Der Abgleich der Fristen mit
-  ihren Quellen kann noch auf dieselbe Weise auf ein Löschen treffen, das kommt mit #1208.
+  beide aufeinander, brach PostgreSQL eine Seite ab. Daten gingen dabei nicht verloren.
+- Auch der Abgleich der Fristen mit ihren Quellen verklemmt sich nicht mehr mit einem Löschen (#1208). Er plant jetzt
+  zuerst, was er schreibt, und sperrt vor dem ersten Schreiben die Kunden und Objekte dieser Fristen und der Fristen,
+  die er nach ihrer erledigten Aufgabe schließt, dazu die Fristen, die sich eine Aufgabe mit einer entfallenden teilen.
+  Warum: Mit dem ersten Schreiben nahm er die Schreibsperren des Betriebs, und jede weitere Frist prüfte ihren Kunden
+  danach, in umgekehrter Reihenfolge zum Löschen. Eine Frist, die jemand erledigt, während der Lauf sie entfallen
+  lässt, bleibt jetzt erledigt; bisher setzte er sie trotzdem auf „entfallen“.
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.

@@ -23,6 +23,7 @@ import {
   runDeadlinesOf as runFoundationDeadlinesOf,
   type SourceQuery,
   everyTenant,
+  idArray,
   startRepeating,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
@@ -154,6 +155,44 @@ function bound(
           .set({ status: 'open' })
           .where(and(eq(tasks.id, task), eq(tasks.status, 'done')))
       }
+    },
+    // The customers and sites of the deadlines the pass writes and of those
+    // `complete` closes, then the deadlines sharing a task with them, each in
+    // the order of their ids, before the first write (#1208). The task of a
+    // request for deletion `complete` closes names no customer.
+    lockAheadOfWrites: async (tx, rows) => {
+      const idsOf = (column: string) => [
+        ...new Set(
+          rows
+            .map((row) => row[column])
+            .filter((id): id is string => typeof id === 'string')
+            .map((id) => id.toLowerCase()),
+        ),
+      ]
+      const closed = sql`(select d.customer_id, d.site_id from ${deadlines} d
+                           join ${tasks} t on t.id = d.task_id and t.tenant_id = d.tenant_id
+                          where t.status = 'done' and d.status = 'open' and d.reminded_for = d.due_on)`
+
+      await tx.execute(sql`
+        select id from customers
+         where id = any(${idArray(idsOf('customerId'))})
+            or id in (select customer_id from ${closed} as c)
+         order by id
+           for key share`)
+      await tx.execute(sql`
+        select id from sites
+         where id = any(${idArray(idsOf('siteId'))})
+            or id in (select site_id from ${closed} as c)
+         order by id
+           for key share`)
+      // The deadlines that share a task with one the pass drops: whether one
+      // of them is open decides whether the task is done (`afterDropped`),
+      // and one opened again meanwhile must not find the task closed under it.
+      await tx.execute(sql`
+        select id from ${deadlines}
+         where task_id = any(${idArray(idsOf('taskId'))})
+         order by id
+           for share`)
     },
     lockAhead: async ({ tx, kind, deadline }) => {
       // An automatic deletion locks what it deletes for update: first, as a

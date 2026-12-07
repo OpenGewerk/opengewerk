@@ -144,6 +144,20 @@ export interface DeadlineEngine<
     context: DeadlineLockContext<Kind, DeadlinesTable<Own>['$inferSelect']>,
   ) => Promise<void>
   /**
+   * Locks, before the pass that follows the sources writes its first row, what
+   * those writes and `complete` key onto or close, in its transaction. The
+   * first write takes the write locks of the tenant; a transaction that locks
+   * one of these rows for update before its first logged change, as a
+   * deletion locks what it deletes, would then wait for the pass while the
+   * pass waits for the row (opengewerk#1208). Given the deadlines the pass
+   * writes, as they are and as they will be, and called also when there are
+   * none, since `complete` may still close some.
+   */
+  readonly lockAheadOfWrites?: (
+    tx: TenantTransaction,
+    rows: readonly Readonly<Record<string, unknown>>[],
+  ) => Promise<void>
+  /**
    * What follows when a pass drops open deadlines because their sources ask
    * for them no more, in its transaction, with the rows as they were before:
    * the task a reminder made for one is still open, and nobody need see to a
@@ -262,6 +276,11 @@ export async function reconcileDeadlines<
   const settings = await deadlineSettingsOf(tx)
   const kept = (await tx.select().from(table)) as KeptDeadline[]
 
+  // What the pass will write, planned first and written after the locks
+  // (`lockAheadOfWrites`), and the rows it writes about.
+  const writes: (() => Promise<void>)[] = []
+  const touched: Record<string, unknown>[] = []
+
   for (const kind of engine.registry.kinds) {
     const query = engine.sources[kind.source as Kind['source']] as SourceQuery<Values> | undefined
 
@@ -280,12 +299,15 @@ export async function reconcileDeadlines<
       bySource.delete(expected.sourceId)
 
       if (!current) {
-        await tx.insert(table).values({
-          ...next,
-          tenantId,
-          kind: kind.key,
-          sourceId: expected.sourceId,
-        } as DeadlinesTable['$inferInsert'])
+        touched.push(next)
+        writes.push(async () => {
+          await tx.insert(table).values({
+            ...next,
+            tenantId,
+            kind: kind.key,
+            sourceId: expected.sourceId,
+          } as DeadlinesTable['$inferInsert'])
+        })
         report.created += 1
 
         continue
@@ -296,25 +318,30 @@ export async function reconcileDeadlines<
         (current.status === 'done' && current.anchorOn !== next['anchorOn'])
 
       if (reopen) {
-        const [reopened] = (await tx
-          .update(table)
-          .set({ ...next, status: 'open', closedAt: null, closedBy: null, updatedAt: now })
-          .where(eq(table.id, current.id))
-          .returning()) as KeptDeadline[]
+        touched.push(current, next)
+        writes.push(async () => {
+          const [reopened] = (await tx
+            .update(table)
+            .set({ ...next, status: 'open', closedAt: null, closedBy: null, updatedAt: now })
+            .where(eq(table.id, current.id))
+            .returning()) as KeptDeadline[]
 
-        if (reopened) {
-          await (
-            engine.afterReopened as
-              ((tx: TenantTransaction, row: KeptDeadline) => Promise<void>) | undefined
-          )?.(tx, reopened)
-        }
-
+          if (reopened) {
+            await (
+              engine.afterReopened as
+                ((tx: TenantTransaction, row: KeptDeadline) => Promise<void>) | undefined
+            )?.(tx, reopened)
+          }
+        })
         report.reopened += 1
       } else if (current.status === 'open' && differs(current, next)) {
-        await tx
-          .update(table)
-          .set({ ...next, updatedAt: now })
-          .where(eq(table.id, current.id))
+        touched.push(current, next)
+        writes.push(async () => {
+          await tx
+            .update(table)
+            .set({ ...next, updatedAt: now })
+            .where(eq(table.id, current.id))
+        })
         report.moved += 1
       }
     }
@@ -322,21 +349,45 @@ export async function reconcileDeadlines<
     const gone = [...bySource.values()].filter((row) => row.status === 'open')
 
     if (gone.length > 0) {
-      await tx
-        .update(table)
-        .set({ status: 'dropped', closedAt: now, closedBy: null, updatedAt: now })
-        .where(
-          inArray(
-            table.id,
-            gone.map((row) => row.id),
-          ),
-        )
-      await (
-        engine.afterDropped as
-          ((tx: TenantTransaction, rows: readonly KeptDeadline[]) => Promise<void>) | undefined
-      )?.(tx, gone)
-      report.dropped += gone.length
+      touched.push(...gone)
+      writes.push(async () => {
+        // Only what is still open: one somebody marked done since it was read
+        // stays done.
+        const dropped = (await tx
+          .update(table)
+          .set({ status: 'dropped', closedAt: now, closedBy: null, updatedAt: now })
+          .where(
+            and(
+              inArray(
+                table.id,
+                gone.map((row) => row.id),
+              ),
+              eq(table.status, 'open'),
+            ),
+          )
+          .returning()) as KeptDeadline[]
+
+        await (
+          engine.afterDropped as
+            ((tx: TenantTransaction, rows: readonly KeptDeadline[]) => Promise<void>) | undefined
+        )?.(tx, dropped)
+        report.dropped += dropped.length
+      })
     }
+  }
+
+  // The rows come before the write locks of the tenant, as a deletion takes
+  // them (opengewerk#1208): the first write takes those locks, and a key that
+  // a later write checks, or a row `complete` closes, would otherwise wait for
+  // a deletion that waits for the pass.
+  await (
+    engine.lockAheadOfWrites as
+      | ((tx: TenantTransaction, rows: readonly Record<string, unknown>[]) => Promise<void>)
+      | undefined
+  )?.(tx, touched)
+
+  for (const write of writes) {
+    await write()
   }
 
   await engine.complete?.(tx, now)
