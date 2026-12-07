@@ -1664,6 +1664,8 @@ describe('deleting a customer (#845)', () => {
     const bounced = newId<'mail'>()
     const bouncedDocument = newId<'document'>()
     const bouncedJob = newId<'job'>()
+    const bouncedAppointment = newId<'appointment'>()
+    const bouncedRequest = newId<'early-start-request'>()
 
     await record(customer).expect(201)
     await admin.query(
@@ -1716,6 +1718,21 @@ describe('deleting a customer (#845)', () => {
           cross join (values ('${bouncedDocument}', '${bouncedDocument}'::uuid, null::uuid),
                              ('${bouncedJob}', null::uuid, '${bouncedJob}'::uuid)) as m (cause, document, job)
           where e.kind = 'customer' and e.record_id = $2;
+       -- And two that named him only by an appointment or an early start of his job.
+       insert into appointments (id, tenant_id, job_id, starts_at, ends_at)
+         values ('${bouncedAppointment}', '${north}', '${bouncedJob}', now() - interval '10 days',
+                 now() - interval '10 days' + interval '1 hour');
+       insert into early_start_requests (id, tenant_id, job_id, signer_name, signed_at, path, content_fingerprint)
+         values ('${bouncedRequest}', '${north}', '${bouncedJob}', 'Gelöscht', now() - interval '10 days', 'M1,1L2,2', 'gone');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, last_error, appointment_id, early_start_request_id, created_at)
+         select '${north}', 'appointment_confirmation', 'appointment:' || m.cause, 'Elektro Nord', '', null, '', '',
+                'failed', '550 5.1.1 <ingrid@vossberg.example>: Recipient address rejected', m.appointment, m.request,
+                e.created_at - interval '1 day'
+           from erasures e
+          cross join (values ('${bouncedAppointment}', '${bouncedAppointment}'::uuid, null::uuid),
+                             ('${bouncedRequest}', null::uuid, '${bouncedRequest}'::uuid)) as m (cause, appointment, request)
+          where e.kind = 'customer' and e.record_id = $2;
        insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                                 status, last_error, created_at)
          select '${north}', 'customer_reminder', 'customer_reminder:maintenance:' || $2 || ':' || gen_random_uuid() || ':${today}',
@@ -1746,8 +1763,8 @@ describe('deleting a customer (#845)', () => {
     // With two reminders of a deadline of his, one from before the deletion and
     // one of a run that crossed it; not one written from what the deletion left
     // (it says "Gelöscht"), nor one of a later day. And the mail to him whose
-    // failure still names his address, and three older ones like it.
-    expect(listed.unfinished).toEqual([expect.objectContaining({ kind: 'customer', mails: 7 })])
+    // failure still names his address, and five older ones like it.
+    expect(listed.unfinished).toEqual([expect.objectContaining({ kind: 'customer', mails: 9 })])
 
     // Only whoever leads blacks out, and the route says so before the database refuses.
     const refused = await http()
@@ -1762,7 +1779,7 @@ describe('deleting a customer (#845)', () => {
       .set('x-test-identity', owner)
       .expect(201)
 
-    expect(done.body).toEqual({ emptied: 7 })
+    expect(done.body).toEqual({ emptied: 9 })
     expect(
       (await admin.query('select last_error from mail_outbox where id = $1', [bounced])).rows,
     ).toEqual([{ last_error: 'Kunde gelöscht' }])

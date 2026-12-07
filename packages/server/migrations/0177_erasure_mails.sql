@@ -148,10 +148,11 @@ AS $$
 		                               AND o.subject NOT LIKE '%, Gelöscht')), tenant
 		 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
 		UNION
-		-- Every mail to the customer, by him, his documents and his jobs: the
-		-- deletion empties them, and the answer of a mail server that refused
-		-- one names his address (opengewerk#1214). One about a document or job
-		-- of his written after the deletion went to somebody else.
+		-- Every mail to the customer, by him, his documents, his jobs and their
+		-- appointments and early starts: the deletion empties them, and the
+		-- answer of a mail server that refused one names his address
+		-- (opengewerk#1214). One about a document or job of his written after
+		-- the deletion went to somebody else.
 		SELECT e.id, o.id
 		  FROM erased e
 		  JOIN public.mail_outbox o ON o.customer_id = e.record_id, tenant
@@ -178,6 +179,24 @@ AS $$
 		  FROM erased e
 		  JOIN public.jobs j ON j.customer_id = e.record_id
 		  JOIN public.mail_outbox o ON o.tenant_id = j.tenant_id AND o.job_id = j.id
+		                         AND o.created_at <= e.created_at, tenant
+		 WHERE e.kind = 'customer' AND j.tenant_id = tenant.id
+		UNION
+		-- A confirmation of an appointment or of an early start names the job
+		-- only through them, as the deletion finds them.
+		SELECT e.id, o.id
+		  FROM erased e
+		  JOIN public.jobs j ON j.customer_id = e.record_id
+		  JOIN public.appointments a ON a.tenant_id = j.tenant_id AND a.job_id = j.id
+		  JOIN public.mail_outbox o ON o.tenant_id = a.tenant_id AND o.appointment_id = a.id
+		                         AND o.created_at <= e.created_at, tenant
+		 WHERE e.kind = 'customer' AND j.tenant_id = tenant.id
+		UNION
+		SELECT e.id, o.id
+		  FROM erased e
+		  JOIN public.jobs j ON j.customer_id = e.record_id
+		  JOIN public.early_start_requests r ON r.tenant_id = j.tenant_id AND r.job_id = j.id
+		  JOIN public.mail_outbox o ON o.tenant_id = r.tenant_id AND o.early_start_request_id = r.id
 		                         AND o.created_at <= e.created_at, tenant
 		 WHERE e.kind = 'customer' AND j.tenant_id = tenant.id
 		UNION
