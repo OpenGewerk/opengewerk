@@ -958,6 +958,60 @@ describe('deleting a site (#848)', () => {
     ).toEqual([{ redacted_by: 'lena' }])
   })
 
+  // A task at the site moved to another site before it was deleted: a mail
+  // written about it while it was here names the site, one written since
+  // names the other (opengewerk#1215).
+  it('empties the mails about a task from before it moved to another site, and no later one (#1215)', async () => {
+    const { family, customer, site } = await hollberg()
+    const elsewhere = newId<'site'>()
+    const task = newId<'task'>()
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name) values ('${newId<'customer'>()}', '${north}', 'private', 'Paul Lindner');
+       insert into sites (id, tenant_id, customer_id, designation)
+         select '${elsewhere}', '${north}', id, 'Lindenweg 1' from customers where name = 'Paul Lindner' limit 1;
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${task}', '${north}', 'Zähler bei ${family}', '${today}', 'bruno', '${site}');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                task_id, created_at)
+         values ('${north}', 'task_due', 'task_due:${task}:before', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                 'Fällig: Zähler bei ${family}', 'Objekt: Haus ${family}', '${task}', now() - interval '1 day');
+       commit;`,
+    )
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       update tasks set site_id = '${elsewhere}' where id = '${task}';
+       commit;`,
+    )
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                task_id, created_at)
+         values ('${north}', 'task_due', 'task_due:${task}:after', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                 'Fällig: Zähler am Lindenweg', 'Objekt: Lindenweg 1', '${task}', now() + interval '1 minute');
+       commit;`,
+    )
+
+    await deleteCustomer(customer)
+    await pass()
+    await eraseSites([site]).expect(201)
+
+    expect(
+      (
+        await admin.query(
+          `select cause, subject, last_error from mail_outbox where cause like 'task_due:${task}:%' order by cause`,
+        )
+      ).rows,
+    ).toEqual([
+      { cause: `task_due:${task}:after`, subject: 'Fällig: Zähler am Lindenweg', last_error: null },
+      { cause: `task_due:${task}:before`, subject: '', last_error: 'Objekt gelöscht' },
+    ])
+  })
+
   it('is for whoever leads the business, at the route and in the database', async () => {
     const { customer, site } = await hollberg()
 

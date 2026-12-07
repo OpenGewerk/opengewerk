@@ -177,6 +177,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Die Löschung eines Kunden oder Objekts leert auch Mails über das, was ihm gehörte, als sie geschrieben wurden, und
+  seitdem zu einem anderen umgezogen ist (#1215): ein Objekt oder Auftrag bei einem anderen Kunden, eine Aufgabe, ein
+  Auftrag oder eine Anlage an einem anderen Objekt. Bisher suchte sie nur über die Bezüge von heute, und solche Mails
+  nannten den Gelöschten weiter. Den Zeitpunkt des Umzugs nimmt sie aus dem Änderungsprotokoll; was danach geschrieben
+  wurde, nennt den neuen und bleibt. „Reste schwärzen“ holt das für frühere Löschungen nach (Migration 0178).
 - Die Löschung eines Kunden oder Objekts leert jetzt auch den Fehlertext einer Mail, die vorher fehlgeschlagen war
   (#1214, GHSA-5fh3-qwjq-hmm2). Das ist die Antwort des Mailservers, und bei einer abgelehnten Adresse nennt sie diese.
   Bisher blieb sie im Postausgang stehen. Für frühere Löschungen holt „Reste schwärzen“ unter „Einstellungen,

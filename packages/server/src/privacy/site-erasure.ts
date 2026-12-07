@@ -216,6 +216,11 @@ export async function emptySite(tx: TenantTransaction, siteId: string): Promise<
            status = case when status = 'pending' then 'failed' else status end,
            last_error = case when status = 'sent' then last_error else 'Objekt gelöscht' end
      where task_id in ${tasksOf} or deadline_id in ${deadlinesOf}
+        -- A mail about what was at the site when it was written and moved to
+        -- another since, as erasure_mails() finds it from the log
+        -- (opengewerk#1215); the line of this deletion is already written.
+        or id in (select m.mail_id from erasure_mails() m join erasures e on e.id = m.erasure_id
+                   where e.kind = 'site' and e.record_id = ${k})
     returning id`,
   )
 

@@ -1854,6 +1854,73 @@ describe('deleting a customer (#845)', () => {
     expect(listed.unfinished.reduce((sum, row) => sum + row.mails, 0)).toBe(10)
   })
 
+  // His site and his job went to another customer before he was deleted: a
+  // mail written about them while they were his names him, one written since
+  // names the other (opengewerk#1215).
+  it('empties the mails about what was his before it moved to another customer, and no later one (#1215)', async () => {
+    const { family, customer, site, job } = await vossberg()
+    const other = {
+      customer: newId<'customer'>(),
+      family: `Lindner${newId<'customer'>().slice(-6)}`,
+    }
+    const task = newId<'task'>()
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name)
+         values ('${other.customer}', '${north}', 'private', 'Paul ${other.family}');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${task}', '${north}', 'Zähler bei ${family}', '${today}', 'bruno', '${site}');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                task_id, created_at)
+         values ('${north}', 'task_due', 'task_due:${task}:before', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                 'Fällig: Zähler bei ${family}', 'Objekt: Quitten${family} 3', '${task}', now() - interval '1 day');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                job_id, created_at)
+         values ('${north}', 'job_instructions', 'job_instructions:${job}:before', 'Elektro Nord',
+                 'ingrid@${family.toLowerCase()}.example', 'Ingrid ${family}', 'Ihr Auftrag', 'Guten Tag Ingrid ${family}',
+                 '${job}', now() - interval '1 day');
+       commit;`,
+    )
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       update sites set customer_id = '${other.customer}' where id = '${site}';
+       update jobs set customer_id = '${other.customer}' where id = '${job}';
+       commit;`,
+    )
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                task_id, created_at)
+         values ('${north}', 'task_due', 'task_due:${task}:after', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                 'Fällig: Zähler bei ${other.family}', 'Objekt: Quitten${family} 3', '${task}', now() + interval '1 minute');
+       commit;`,
+    )
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    expect(
+      (
+        await admin.query(
+          `select cause, subject, status from mail_outbox where cause like '%:${task}:%' or cause like '%:${job}:%'
+            order by cause`,
+        )
+      ).rows,
+    ).toEqual([
+      { cause: `job_instructions:${job}:before`, subject: '', status: 'failed' },
+      {
+        cause: `task_due:${task}:after`,
+        subject: `Fällig: Zähler bei ${other.family}`,
+        status: 'pending',
+      },
+      { cause: `task_due:${task}:before`, subject: '', status: 'failed' },
+    ])
+  })
+
   it('reaches every device as an empty row marked as deleted', async () => {
     const { customer } = await vossberg()
     const cursor = (
