@@ -971,16 +971,9 @@ export async function automationsOf(tx: TenantTransaction): Promise<ErasureAutom
 }
 
 /**
- * Deletes the source of a deadline of a kind of erasure, as the action of the
- * engine (#317): only where the business set the kind to go by itself, and
- * only while who did so leads it. The deletion then happens in that person's
- * name, in the transaction of the action, which is the pass's alone; the
- * person and the reason are set for this transaction and no other. Otherwise
- * nothing happens, and the deadline waits under "Datenschutz".
- */
-/**
- * Locks for update what the deletion of a record of a kind locks first: the
- * lead, the customer or the site. The pass of the deadlines takes it before it
+ * Locks for update what the deletion of a record of a kind locks first, where
+ * the business set the kind to go by itself: the lead, the customer or the
+ * site. The pass of the deadlines takes it before it
  * claims the deadline of an automatic deletion (`lockAhead`, opengewerk#1174),
  * so that it holds the record before the write locks of the business, as a
  * deletion by hand does. The other kinds lock no record of their own first.
@@ -990,6 +983,17 @@ export async function lockErasureTarget(
   kind: ErasureKind,
   id: string,
 ): Promise<void> {
+  const [automation] = await tx
+    .select({ kind: erasureAutomations.kind })
+    .from(erasureAutomations)
+    .where(eq(erasureAutomations.kind, kind))
+    .limit(1)
+
+  // Without the setting nothing is deleted, and nothing need be held.
+  if (automation === undefined) {
+    return
+  }
+
   const key = id.toLowerCase()
 
   switch (kind) {
@@ -1010,6 +1014,14 @@ export async function lockErasureTarget(
   }
 }
 
+/**
+ * Deletes the source of a deadline of a kind of erasure, as the action of the
+ * engine (#317): only where the business set the kind to go by itself, and
+ * only while who did so leads it. The deletion then happens in that person's
+ * name, in the transaction of the action, which is the pass's alone; the
+ * person and the reason are set for this transaction and no other. Otherwise
+ * nothing happens, and the deadline waits under "Datenschutz".
+ */
 export async function eraseByItself(
   tx: TenantTransaction,
   input: {
