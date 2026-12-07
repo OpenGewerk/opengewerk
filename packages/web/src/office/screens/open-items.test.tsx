@@ -843,6 +843,8 @@ describe('the open items', () => {
     const table = await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
 
     expect(within(table).getByText('Kunde gesperrt')).toBeDefined()
+    // His file is on no device, so his name leads nowhere.
+    expect(within(table).queryByRole('link', { name: 'Familie Kern' })).toBeNull()
     expect(
       within(table).getByRole('button', { name: 'Guthaben von Familie Kern zurückzahlen' }),
     ).toBeDefined()

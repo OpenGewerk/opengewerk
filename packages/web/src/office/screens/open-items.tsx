@@ -569,7 +569,12 @@ function ItemsTable({
               </span>
               {credit.restricted ? <RestrictedMark /> : null}
             </Cell>
-            <Cell>{customerLink(credit.customerId, credit.customerName)}</Cell>
+            <Cell>
+              {/* A restricted customer is on no device: his file would not be found. */}
+              {credit.restricted
+                ? credit.customerName
+                : customerLink(credit.customerId, credit.customerName)}
+            </Cell>
             <Cell>{date(credit.receivedOn)}</Cell>
             <Cell>{''}</Cell>
             <Cell numeric>{''}</Cell>
