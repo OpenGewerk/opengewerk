@@ -1848,6 +1848,64 @@ describe('restricting a customer while a credit comes in (#327)', () => {
     expect(left.credits.filter((credit) => credit.paymentId === mixed)).toEqual([])
   })
 
+  // A final invoice takes off what the payment paid on his progress invoice:
+  // the list says so without naming either, and the reversal stays refused
+  // (#1169).
+  it('says of the credit of a restricted customer that a final invoice keeps it, naming no invoice (#1169)', async () => {
+    const { customer, request } = await restrictable()
+
+    await http()
+      .post(`/privacy/requests/${request}/restriction`)
+      .set('x-test-identity', owner)
+      .expect(201)
+
+    const progress = newId<'document'>()
+    const final = newId<'document'>()
+    const payment = newId<'payment'>()
+    const number = `AR-2026-${progress.slice(-6)}`
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into documents (id, tenant_id, customer_id, kind, status, number, document_date)
+         values ('${progress}', '${north}', '${customer}', 'progress_invoice', 'issued', '${number}', '${today}');
+       insert into documents (id, tenant_id, customer_id, kind, status, number, document_date)
+         values ('${final}', '${north}', '${customer}', 'final_invoice', 'issued', 'SR-2026-${final.slice(-6)}', '${today}');
+       insert into document_snapshots (tenant_id, document_id, content)
+         values ('${north}', '${final}', '{"deductions": [{"number": "${number}"}]}');
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ('${payment}', '${north}', '${customer}', 5000, '${today}', 'outside');
+       insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ('${north}', '${payment}', 'invoice', '${progress}', 2000, '${today}');
+       commit;`,
+    )
+
+    const listed = (
+      await http().get('/payments/open-items').set('x-test-identity', owner).expect(200)
+    ).body as {
+      credits: {
+        paymentId: string
+        keptByFinal: boolean
+        restricted: boolean
+        onInvoice: boolean
+        spread: { invoices: unknown[] }
+      }[]
+    }
+
+    expect(listed.credits.filter((credit) => credit.paymentId === payment)).toEqual([
+      expect.objectContaining({
+        restricted: true,
+        keptByFinal: true,
+        onInvoice: true,
+        spread: expect.objectContaining({ invoices: [] }),
+      }),
+    ])
+    await http()
+      .post(`/payments/${payment}/reversal`)
+      .set('x-test-identity', owner)
+      .send({ creditCents: 3000 })
+      .expect(422)
+  })
+
   it('waits for a payment that writes a credit, and then counts the credit', async () => {
     const { customer, request } = await restrictable()
     let release = (): void => undefined
