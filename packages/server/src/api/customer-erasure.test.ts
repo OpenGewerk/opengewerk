@@ -1875,12 +1875,12 @@ describe('deleting a customer (#845)', () => {
        insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                                 task_id, created_at)
          values ('${north}', 'task_due', 'task_due:${task}:before', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
-                 'Fällig: Zähler bei ${family}', 'Objekt: Quitten${family} 3', '${task}', now() - interval '1 day');
+                 'Fällig: Zähler bei ${family}', 'Objekt: Quitten${family} 3', '${task}', now());
        insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                                 job_id, created_at)
          values ('${north}', 'job_instructions', 'job_instructions:${job}:before', 'Elektro Nord',
                  'ingrid@${family.toLowerCase()}.example', 'Ingrid ${family}', 'Ihr Auftrag', 'Guten Tag Ingrid ${family}',
-                 '${job}', now() - interval '1 day');
+                 '${job}', now());
        commit;`,
     )
     await admin.query(
@@ -1896,7 +1896,7 @@ describe('deleting a customer (#845)', () => {
        insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                                 task_id, created_at)
          values ('${north}', 'task_due', 'task_due:${task}:after', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
-                 'Fällig: Zähler bei ${other.family}', 'Objekt: Quitten${family} 3', '${task}', now() + interval '1 minute');
+                 'Fällig: Zähler bei ${other.family}', 'Objekt: Quitten${family} 3', '${task}', now());
        commit;`,
     )
 
@@ -1918,6 +1918,67 @@ describe('deleting a customer (#845)', () => {
         status: 'pending',
       },
       { cause: `task_due:${task}:before`, subject: '', status: 'failed' },
+    ])
+  })
+
+  // A task that was his only for a while, and one that left his site before
+  // the site itself went to another customer: a mail names him where every
+  // link to him held when it was written, and nobody else's goes with him
+  // (opengewerk#1215).
+  it('keeps to the time a task was his, over a site that moved after it (#1215)', async () => {
+    const { family, customer, site } = await vossberg()
+    const before = newId<'customer'>()
+    const after = newId<'customer'>()
+    const elsewhere = newId<'site'>()
+    const passing = newId<'task'>()
+    const leaving = newId<'task'>()
+    const arriving = newId<'task'>()
+    const step = (statements: string) =>
+      admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
+    const mail = (task: string, cause: string) =>
+      `insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)
+       values ('${north}', 'task_due', 'task_due:${task}:${cause}', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+               'Fällig: ${cause}', 'Kunde: ${cause}', '${task}')`
+
+    await step(
+      `insert into customers (id, tenant_id, kind, name) values
+         ('${before}', '${north}', 'private', 'Erna Vorher'), ('${after}', '${north}', 'private', 'Otto Nachher');
+       insert into sites (id, tenant_id, customer_id, designation) values ('${elsewhere}', '${north}', '${before}', 'Anderswo 1');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, customer_id)
+         values ('${passing}', '${north}', 'Anrufen', '${today}', 'bruno', '${before}');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${leaving}', '${north}', 'Zähler bei ${family}', '${today}', 'bruno', '${site}'),
+                ('${arriving}', '${north}', 'Anderswo prüfen', '${today}', 'bruno', '${elsewhere}');
+       ${mail(passing, 'vorher')}; ${mail(leaving, 'damals')}; ${mail(arriving, 'anderswo')}`,
+    )
+    await step(`update tasks set customer_id = '${customer}' where id = '${passing}'`)
+    await step(
+      `${mail(passing, 'seiner')}; update tasks set site_id = '${elsewhere}' where id = '${leaving}'`,
+    )
+    await step(`update tasks set customer_id = '${after}' where id = '${passing}'`)
+    await step(
+      `${mail(passing, 'nachher')}; update sites set customer_id = '${after}' where id = '${site}'`,
+    )
+    // Onto his old site only after it went to another: nothing of it was his.
+    await step(`update tasks set site_id = '${site}' where id = '${arriving}'`)
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    expect(
+      (
+        await admin.query(
+          `select split_part(cause, ':', 3) as cause, subject from mail_outbox
+            where task_id in ($1, $2, $3) order by 1`,
+          [passing, leaving, arriving],
+        )
+      ).rows.map((row: { cause: string; subject: string }) => [row.cause, row.subject]),
+    ).toEqual([
+      ['anderswo', 'Fällig: anderswo'],
+      ['damals', ''],
+      ['nachher', 'Fällig: nachher'],
+      ['seiner', ''],
+      ['vorher', 'Fällig: vorher'],
     ])
   })
 

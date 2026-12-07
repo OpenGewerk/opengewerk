@@ -1,12 +1,15 @@
 -- The mails of a deletion include those about what was the customer's or the
 -- site's when they were written and has moved since (opengewerk#1215): a site
 -- given to another customer, a job, task, document or deadline moved to
--- another customer, or a task, job, installation, appliance, contract or
--- deadline moved to another site. The log keeps every move, the value it had
--- and when it changed; a mail written by then names the one it was moved from.
--- One written afterwards names the one it was moved to, and stays. The
--- deletion takes these mails as well (`emptyCustomer`, `emptySite`), and
--- finishing a deletion of before finds them.
+-- another customer, or a task, job, installation, appliance, defect, contract
+-- or deadline moved to another site, one step or two (a task moved off a site
+-- that went to another customer since). The log writes every field when a row
+-- is made and each change after it, so it holds which key a field had from
+-- when until when. A mail belongs to the deleted one where every link of its
+-- way to him held when it was written; one written before a row came to him
+-- or after it went names another, and stays. The deletion takes these mails
+-- as well (`emptyCustomer`, `emptySite`), and finishing a deletion of before
+-- finds them.
 --
 -- The rest is 0177 as it was.
 CREATE OR REPLACE FUNCTION "erasure_mails"() RETURNS TABLE (erasure_id uuid, mail_id uuid)
@@ -116,63 +119,126 @@ AS $$
 		  JOIN public.installations i ON i.tenant_id = c.tenant_id AND i.id = ci.id, tenant
 		 WHERE d.tenant_id = tenant.id
 	),
-	-- What moved away from a deleted customer or site before it was
-	-- deleted, and when. The log of a move holds the key it had.
-	moved AS (
-		SELECT e.id AS erasure_id, e.kind, a.table_name, a.record_id, a.changed_at
-		  FROM erased e
-		  JOIN public.audit_entries a ON a.old_value = e.record_id::text, tenant
+	-- Which key a field held, from when until when, for each field that ever
+	-- changed (opengewerk#1215): the log writes every field when a row is
+	-- made and every change after, so the entries of a field in order are its
+	-- history. A field that never changed holds its value today for all time.
+	moved_keys AS (
+		SELECT DISTINCT a.table_name, a.record_id, a.field
+		  FROM public.audit_entries a, tenant
 		 WHERE a.tenant_id = tenant.id AND a.operation = 'update'
-		   AND a.changed_at <= e.created_at
-		   AND ((e.kind = 'customer' AND a.field = 'customer_id'
-		         AND a.table_name IN ('sites', 'jobs', 'tasks', 'documents', 'deadlines'))
-		     OR (e.kind = 'site' AND a.field = 'site_id'
-		         AND a.table_name IN ('tasks', 'jobs', 'deadlines', 'installations', 'appliances',
-		                              'maintenance_contracts')))
+		   AND a.field IN ('customer_id', 'site_id', 'job_id', 'installation_id', 'document_id')
+		   AND a.table_name IN ('sites', 'jobs', 'tasks', 'documents', 'deadlines', 'installations',
+		                        'appliances', 'defects', 'maintenance_contracts')
 	),
-	-- The tasks and deadlines that hung on it then, through what moved.
-	moved_tasks AS (
-		SELECT m.erasure_id, t.id AS task_id, m.changed_at
-		  FROM moved m
-		  JOIN public.tasks t ON t.id = m.record_id
-		 WHERE m.table_name = 'tasks'
-		UNION
-		SELECT m.erasure_id, t.id, m.changed_at
-		  FROM moved m
-		  JOIN public.tasks t ON t.job_id = m.record_id
-		 WHERE m.table_name = 'jobs'
-		UNION
-		SELECT m.erasure_id, t.id, m.changed_at
-		  FROM moved m
-		  JOIN public.tasks t ON t.site_id = m.record_id
-		 WHERE m.table_name = 'sites'
+	held AS (
+		SELECT a.table_name AS tbl, a.record_id AS id, a.field AS fld,
+		       nullif(a.new_value, '')::uuid AS val, a.changed_at AS since,
+		       lead(a.changed_at) OVER (PARTITION BY a.table_name, a.record_id, a.field
+		                                ORDER BY a.sequence) AS until
+		  FROM public.audit_entries a
+		  JOIN moved_keys k ON k.table_name = a.table_name AND k.record_id = a.record_id
+		                   AND k.field = a.field, tenant
+		 WHERE a.tenant_id = tenant.id AND a.operation IN ('insert', 'update')
 	),
-	moved_deadlines AS (
-		SELECT m.erasure_id, d.id AS deadline_id, m.changed_at
-		  FROM moved m
-		  JOIN public.deadlines d ON d.id = m.record_id
-		 WHERE m.table_name = 'deadlines'
-		UNION
-		SELECT m.erasure_id, d.id, m.changed_at
-		  FROM moved m
-		  JOIN public.deadlines d ON d.job_id = m.record_id
-		 WHERE m.table_name = 'jobs'
-		UNION
-		SELECT m.erasure_id, d.id, m.changed_at
-		  FROM moved m
-		  JOIN public.deadlines d ON d.document_id = m.record_id
-		 WHERE m.table_name = 'documents'
-		UNION
-		SELECT m.erasure_id, d.id, m.changed_at
-		  FROM moved m
-		  JOIN public.deadlines d ON d.installation_id = m.record_id
-		 WHERE m.table_name = 'installations'
-		UNION
-		SELECT m.erasure_id, d.id, m.changed_at
-		  FROM moved m
-		  JOIN public.deadlines d ON d.source_id = m.record_id
-		 WHERE m.table_name IN ('appliances', 'maintenance_contracts')
+	today AS (
+		SELECT 'tasks' AS tbl, t.id, 'customer_id' AS fld, t.customer_id AS val FROM public.tasks t, tenant WHERE t.tenant_id = tenant.id
+		UNION ALL SELECT 'tasks', t.id, 'site_id', t.site_id FROM public.tasks t, tenant WHERE t.tenant_id = tenant.id
+		UNION ALL SELECT 'tasks', t.id, 'job_id', t.job_id FROM public.tasks t, tenant WHERE t.tenant_id = tenant.id
+		UNION ALL SELECT 'jobs', j.id, 'customer_id', j.customer_id FROM public.jobs j, tenant WHERE j.tenant_id = tenant.id
+		UNION ALL SELECT 'jobs', j.id, 'site_id', j.site_id FROM public.jobs j, tenant WHERE j.tenant_id = tenant.id
+		UNION ALL SELECT 'sites', s.id, 'customer_id', s.customer_id FROM public.sites s, tenant WHERE s.tenant_id = tenant.id
+		UNION ALL SELECT 'documents', c.id, 'customer_id', c.customer_id FROM public.documents c, tenant WHERE c.tenant_id = tenant.id
+		UNION ALL SELECT 'deadlines', d.id, 'customer_id', d.customer_id FROM public.deadlines d, tenant WHERE d.tenant_id = tenant.id
+		UNION ALL SELECT 'deadlines', d.id, 'job_id', d.job_id FROM public.deadlines d, tenant WHERE d.tenant_id = tenant.id
+		UNION ALL SELECT 'deadlines', d.id, 'document_id', d.document_id FROM public.deadlines d, tenant WHERE d.tenant_id = tenant.id
+		UNION ALL SELECT 'deadlines', d.id, 'site_id', d.site_id FROM public.deadlines d, tenant WHERE d.tenant_id = tenant.id
+		UNION ALL SELECT 'deadlines', d.id, 'installation_id', d.installation_id FROM public.deadlines d, tenant WHERE d.tenant_id = tenant.id
+		UNION ALL SELECT 'installations', i.id, 'site_id', i.site_id FROM public.installations i, tenant WHERE i.tenant_id = tenant.id
+		UNION ALL SELECT 'appliances', p.id, 'site_id', p.site_id FROM public.appliances p, tenant WHERE p.tenant_id = tenant.id
+		UNION ALL SELECT 'defects', f.id, 'installation_id', f.installation_id FROM public.defects f, tenant WHERE f.tenant_id = tenant.id
+		UNION ALL SELECT 'defects', f.id, 'job_id', f.job_id FROM public.defects f, tenant WHERE f.tenant_id = tenant.id
+		UNION ALL SELECT 'maintenance_contracts', c.id, 'site_id', c.site_id FROM public.maintenance_contracts c, tenant WHERE c.tenant_id = tenant.id
 	),
+	-- A link from a row to a key, with the time it held: from the history for
+	-- a field that changed, for all time otherwise. Only a path with at least
+	-- one link that changed is new here; the rest the branches above find.
+	link AS (
+		SELECT h.tbl, h.id, h.fld, h.val, h.since, h.until, true AS moved
+		  FROM held h WHERE h.val IS NOT NULL
+		UNION ALL
+		SELECT t.tbl, t.id, t.fld, t.val, NULL::timestamptz, NULL::timestamptz, false
+		  FROM today t
+		 WHERE t.val IS NOT NULL
+		   AND NOT EXISTS (SELECT 1 FROM moved_keys k
+		                    WHERE k.table_name = t.tbl AND k.record_id = t.id AND k.field = t.fld)
+	),
+	-- The tasks, deadlines, jobs and documents that were the deleted
+	-- customer's or at the deleted site, with the time they were, through at
+	-- least one link that changed.
+	owned AS (
+		-- Of a customer: his own, through his job, through his site.
+		SELECT e.id AS erasure_id, e.created_at AS erased_at, x.tbl, x.id,
+		       x.since AS since1, x.until AS until1, NULL::timestamptz AS since2, NULL::timestamptz AS until2,
+		       x.moved AS moved
+		  FROM erased e
+		  JOIN link x ON x.fld = 'customer_id' AND x.val = e.record_id
+		                 AND x.tbl IN ('tasks', 'deadlines', 'jobs', 'documents')
+		 WHERE e.kind = 'customer'
+		UNION ALL
+		SELECT e.id, e.created_at, x.tbl, x.id, x.since, x.until, y.since, y.until, x.moved OR y.moved
+		  FROM erased e
+		  JOIN link y ON y.tbl = 'jobs' AND y.fld = 'customer_id' AND y.val = e.record_id
+		  JOIN link x ON x.fld = 'job_id' AND x.val = y.id AND x.tbl IN ('tasks', 'deadlines')
+		 WHERE e.kind = 'customer'
+		UNION ALL
+		SELECT e.id, e.created_at, x.tbl, x.id, x.since, x.until, y.since, y.until, x.moved OR y.moved
+		  FROM erased e
+		  JOIN link y ON y.tbl = 'sites' AND y.fld = 'customer_id' AND y.val = e.record_id
+		  JOIN link x ON x.tbl = 'tasks' AND x.fld = 'site_id' AND x.val = y.id
+		 WHERE e.kind = 'customer'
+		UNION ALL
+		SELECT e.id, e.created_at, x.tbl, x.id, x.since, x.until, y.since, y.until, x.moved OR y.moved
+		  FROM erased e
+		  JOIN link y ON y.tbl = 'documents' AND y.fld = 'customer_id' AND y.val = e.record_id
+		  JOIN link x ON x.tbl = 'deadlines' AND x.fld = 'document_id' AND x.val = y.id
+		 WHERE e.kind = 'customer'
+		UNION ALL
+		-- Of a site: what is there, through its job, through its installation,
+		-- appliance or contract, and a defect through its installation or job.
+		SELECT e.id, e.created_at, x.tbl, x.id, x.since, x.until, NULL, NULL, x.moved
+		  FROM erased e
+		  JOIN link x ON x.fld = 'site_id' AND x.val = e.record_id AND x.tbl IN ('tasks', 'deadlines')
+		 WHERE e.kind = 'site'
+		UNION ALL
+		SELECT e.id, e.created_at, x.tbl, x.id, x.since, x.until, y.since, y.until, x.moved OR y.moved
+		  FROM erased e
+		  JOIN link y ON y.tbl = 'jobs' AND y.fld = 'site_id' AND y.val = e.record_id
+		  JOIN link x ON x.fld = 'job_id' AND x.val = y.id AND x.tbl IN ('tasks', 'deadlines')
+		 WHERE e.kind = 'site'
+		UNION ALL
+		SELECT e.id, e.created_at, x.tbl, x.id, x.since, x.until, y.since, y.until, x.moved OR y.moved
+		  FROM erased e
+		  JOIN link y ON y.tbl = 'installations' AND y.fld = 'site_id' AND y.val = e.record_id
+		  JOIN link x ON x.tbl = 'deadlines' AND x.fld = 'installation_id' AND x.val = y.id
+		 WHERE e.kind = 'site'
+		UNION ALL
+		SELECT e.id, e.created_at, 'deadlines', d.id, y.since, y.until, NULL, NULL, y.moved
+		  FROM erased e
+		  JOIN link y ON y.tbl IN ('appliances', 'maintenance_contracts') AND y.fld = 'site_id'
+		                 AND y.val = e.record_id
+		  JOIN public.deadlines d ON d.source_id = y.id
+		 WHERE e.kind = 'site'
+		UNION ALL
+		SELECT e.id, e.created_at, 'deadlines', d.id, f.since, f.until, y.since, y.until, f.moved OR y.moved
+		  FROM erased e
+		  JOIN link y ON y.tbl IN ('installations', 'jobs') AND y.fld = 'site_id' AND y.val = e.record_id
+		  JOIN link f ON f.tbl = 'defects' AND f.fld IN ('installation_id', 'job_id') AND f.val = y.id
+		                 AND (f.fld = 'installation_id') = (y.tbl = 'installations')
+		  JOIN public.deadlines d ON d.source_id = f.id
+		 WHERE e.kind = 'site'
+	),
+	moved_owned AS (SELECT * FROM owned WHERE moved),
 	pairs AS (
 		SELECT e.id AS erasure_id, o.id AS mail_id
 		  FROM erased e
@@ -262,39 +328,52 @@ AS $$
 		                               AND o.subject NOT LIKE '%, Gelöscht')), tenant
 		 WHERE e.kind = 'site' AND o.tenant_id = tenant.id
 		UNION
-		-- What moved away, by a mail written while it still hung on the
-		-- deleted customer or site.
-		SELECT t.erasure_id, o.id
-		  FROM moved_tasks t
-		  JOIN public.mail_outbox o ON o.task_id = t.task_id AND o.created_at <= t.changed_at, tenant
-		 WHERE o.tenant_id = tenant.id
+		-- What was the deleted one's through a link that changed since, by a
+		-- mail written while every link held and before the deletion: one
+		-- written before the row came to him or after it went names another.
+		SELECT w.erasure_id, o.id
+		  FROM moved_owned w
+		  JOIN public.mail_outbox o ON w.tbl = 'tasks' AND o.task_id = w.id, tenant
+		 WHERE o.tenant_id = tenant.id AND o.created_at <= w.erased_at
+		   AND o.created_at >= coalesce(w.since1, '-infinity') AND o.created_at < coalesce(w.until1, 'infinity')
+		   AND o.created_at >= coalesce(w.since2, '-infinity') AND o.created_at < coalesce(w.until2, 'infinity')
 		UNION
-		SELECT d.erasure_id, o.id
-		  FROM moved_deadlines d
-		  JOIN public.mail_outbox o ON o.deadline_id = d.deadline_id AND o.created_at <= d.changed_at, tenant
-		 WHERE o.tenant_id = tenant.id
+		SELECT w.erasure_id, o.id
+		  FROM moved_owned w
+		  JOIN public.mail_outbox o ON w.tbl = 'deadlines' AND o.deadline_id = w.id, tenant
+		 WHERE o.tenant_id = tenant.id AND o.created_at <= w.erased_at
+		   AND o.created_at >= coalesce(w.since1, '-infinity') AND o.created_at < coalesce(w.until1, 'infinity')
+		   AND o.created_at >= coalesce(w.since2, '-infinity') AND o.created_at < coalesce(w.until2, 'infinity')
 		UNION
-		SELECT m.erasure_id, o.id
-		  FROM moved m
-		  JOIN public.mail_outbox o ON o.job_id = m.record_id AND o.created_at <= m.changed_at, tenant
-		 WHERE m.kind = 'customer' AND m.table_name = 'jobs' AND o.tenant_id = tenant.id
+		SELECT w.erasure_id, o.id
+		  FROM moved_owned w
+		  JOIN public.mail_outbox o ON w.tbl = 'jobs' AND o.job_id = w.id, tenant
+		 WHERE o.tenant_id = tenant.id AND o.created_at <= w.erased_at
+		   AND o.created_at >= coalesce(w.since1, '-infinity') AND o.created_at < coalesce(w.until1, 'infinity')
+		   AND o.created_at >= coalesce(w.since2, '-infinity') AND o.created_at < coalesce(w.until2, 'infinity')
 		UNION
-		SELECT m.erasure_id, o.id
-		  FROM moved m
-		  JOIN public.appointments a ON a.job_id = m.record_id
-		  JOIN public.mail_outbox o ON o.appointment_id = a.id AND o.created_at <= m.changed_at, tenant
-		 WHERE m.kind = 'customer' AND m.table_name = 'jobs' AND o.tenant_id = tenant.id
+		SELECT w.erasure_id, o.id
+		  FROM moved_owned w
+		  JOIN public.mail_outbox o ON w.tbl = 'documents' AND o.document_id = w.id, tenant
+		 WHERE o.tenant_id = tenant.id AND o.created_at <= w.erased_at
+		   AND o.created_at >= coalesce(w.since1, '-infinity') AND o.created_at < coalesce(w.until1, 'infinity')
+		   AND o.created_at >= coalesce(w.since2, '-infinity') AND o.created_at < coalesce(w.until2, 'infinity')
 		UNION
-		SELECT m.erasure_id, o.id
-		  FROM moved m
-		  JOIN public.early_start_requests r ON r.job_id = m.record_id
-		  JOIN public.mail_outbox o ON o.early_start_request_id = r.id AND o.created_at <= m.changed_at, tenant
-		 WHERE m.kind = 'customer' AND m.table_name = 'jobs' AND o.tenant_id = tenant.id
+		-- An appointment or early start stays with its job, so its mail goes
+		-- with the job as it was then.
+		SELECT w.erasure_id, o.id
+		  FROM moved_owned w
+		  JOIN public.appointments a ON w.tbl = 'jobs' AND a.job_id = w.id
+		  JOIN public.mail_outbox o ON o.appointment_id = a.id, tenant
+		 WHERE o.tenant_id = tenant.id AND o.created_at <= w.erased_at
+		   AND o.created_at >= coalesce(w.since1, '-infinity') AND o.created_at < coalesce(w.until1, 'infinity')
 		UNION
-		SELECT m.erasure_id, o.id
-		  FROM moved m
-		  JOIN public.mail_outbox o ON o.document_id = m.record_id AND o.created_at <= m.changed_at, tenant
-		 WHERE m.kind = 'customer' AND m.table_name = 'documents' AND o.tenant_id = tenant.id
+		SELECT w.erasure_id, o.id
+		  FROM moved_owned w
+		  JOIN public.early_start_requests r ON w.tbl = 'jobs' AND r.job_id = w.id
+		  JOIN public.mail_outbox o ON o.early_start_request_id = r.id, tenant
+		 WHERE o.tenant_id = tenant.id AND o.created_at <= w.erased_at
+		   AND o.created_at >= coalesce(w.since1, '-infinity') AND o.created_at < coalesce(w.until1, 'infinity')
 	)
 	SELECT p.erasure_id, p.mail_id FROM pairs p
 $$;

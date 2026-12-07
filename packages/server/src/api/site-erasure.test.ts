@@ -977,7 +977,7 @@ describe('deleting a site (#848)', () => {
        insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                                 task_id, created_at)
          values ('${north}', 'task_due', 'task_due:${task}:before', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
-                 'Fällig: Zähler bei ${family}', 'Objekt: Haus ${family}', '${task}', now() - interval '1 day');
+                 'Fällig: Zähler bei ${family}', 'Objekt: Haus ${family}', '${task}', now());
        commit;`,
     )
     await admin.query(
@@ -992,7 +992,7 @@ describe('deleting a site (#848)', () => {
        insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                                 task_id, created_at)
          values ('${north}', 'task_due', 'task_due:${task}:after', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
-                 'Fällig: Zähler am Lindenweg', 'Objekt: Lindenweg 1', '${task}', now() + interval '1 minute');
+                 'Fällig: Zähler am Lindenweg', 'Objekt: Lindenweg 1', '${task}', now());
        commit;`,
     )
 
@@ -1009,6 +1009,60 @@ describe('deleting a site (#848)', () => {
     ).toEqual([
       { cause: `task_due:${task}:after`, subject: 'Fällig: Zähler am Lindenweg', last_error: null },
       { cause: `task_due:${task}:before`, subject: '', last_error: 'Objekt gelöscht' },
+    ])
+  })
+
+  // An installation went to another site, with a deadline of its own and
+  // one of a defect of it: their mails from before name this site, their
+  // mails since the other (opengewerk#1215).
+  it('empties the mails about an installation from before it moved to another site (#1215)', async () => {
+    const { customer, site } = await hollberg()
+    const elsewhere = newId<'site'>()
+    const meter = newId<'installation'>()
+    const defect = newId<'defect'>()
+    const step = (statements: string) =>
+      admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
+    const mail = (cause: string) =>
+      `insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                deadline_id)
+       select '${north}', 'deadline_due', 'deadline_due:' || id || ':${cause}', 'Elektro Nord', 'bruno@nord.example',
+              'Bruno', 'Fällig: ${cause}', 'Objekt: ${cause}', id
+         from deadlines where installation_id = '${meter}' or source_id = '${defect}'`
+
+    await step(
+      `insert into customers (id, tenant_id, kind, name) values ('${newId<'customer'>()}', '${north}', 'private', 'Paul Lindner');
+       insert into sites (id, tenant_id, customer_id, designation)
+         select '${elsewhere}', '${north}', id, 'Lindenweg 1' from customers where name = 'Paul Lindner' limit 1;
+       insert into installations (id, tenant_id, site_id, kind, designation)
+         values ('${meter}', '${north}', '${site}', 'meter_cabinet', 'Zählerschrank Garage');
+       insert into defects (id, tenant_id, installation_id, description, reported_at)
+         values ('${defect}', '${north}', '${meter}', 'Abdeckung fehlt', now());
+       insert into deadlines (tenant_id, kind, source_id, source_label, installation_id, anchor_on, due_on)
+         values ('${north}', 'installation.inspection', '${meter}', 'Zählerschrank Garage', '${meter}', '${today}', '${today}'),
+                ('${north}', 'defect.repair', '${defect}', 'Abdeckung fehlt', null, '${today}', '${today}');
+       ${mail('vorher')}`,
+    )
+    await step(`update installations set site_id = '${elsewhere}' where id = '${meter}'`)
+    await step(mail('nachher'))
+
+    await deleteCustomer(customer)
+    await pass()
+    await eraseSites([site]).expect(201)
+
+    expect(
+      (
+        await admin.query(
+          `select split_part(o.cause, ':', 3) as cause, d.kind, o.subject from mail_outbox o
+             join deadlines d on d.id = o.deadline_id
+            where d.installation_id = $1 or d.source_id = $2 order by 1, 2`,
+          [meter, defect],
+        )
+      ).rows,
+    ).toEqual([
+      { cause: 'nachher', kind: 'defect.repair', subject: 'Fällig: nachher' },
+      { cause: 'nachher', kind: 'installation.inspection', subject: 'Fällig: nachher' },
+      { cause: 'vorher', kind: 'defect.repair', subject: '' },
+      { cause: 'vorher', kind: 'installation.inspection', subject: '' },
     ])
   })
 
