@@ -1999,14 +1999,14 @@ describe('deleting a customer (#845)', () => {
     // task was the first's.
     await admin.query(
       `begin; set local session_replication_role = replica;
-       update audit_entries set changed_at = changed_at - interval '1 hour'
+       update key_moves set changed_at = changed_at - interval '1 hour'
         where table_name = 'tasks' and record_id = '${task}' and field = 'customer_id'
           and new_value = '${third}';
        insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                                 task_id, created_at)
          select '${north}', 'task_due', 'task_due:${task}:early', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
                 'Fällig: Anrufen', 'Kunde: Erste', '${task}', changed_at + interval '1 minute'
-           from audit_entries
+           from key_moves
           where table_name = 'tasks' and record_id = '${task}' and field = 'customer_id' and new_value = '${third}';
        insert into erasures (id, tenant_id, kind, record_id, label, automatic, redactions, created_by)
          values ('${erasure}', '${north}', 'customer', '${third}', 'Dritte', false, 0, 'bruno');
@@ -2030,6 +2030,42 @@ describe('deleting a customer (#845)', () => {
     }
 
     expect(counted).toEqual([{ n: 0 }])
+  })
+
+  // His site went to a customer deleted before him, after a task had left
+  // it: that deletion blacked out the history of the site in the change log,
+  // and his own still finds the mail from his time, from the moves of the
+  // keys (opengewerk#1215, decided by Moritz on 07.12.2026).
+  it('finds a mail over two steps after a deletion blacked out the step between (#1215)', async () => {
+    const { customer, site } = await vossberg()
+    const later = newId<'customer'>()
+    const third = newId<'customer'>()
+    const elsewhere = newId<'site'>()
+    const task = newId<'task'>()
+    const step = (statements: string) =>
+      admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
+
+    await step(
+      `insert into customers (id, tenant_id, kind, name) values
+         ('${later}', '${north}', 'private', 'Erna Später'), ('${third}', '${north}', 'private', 'Otto Dritter');
+       insert into sites (id, tenant_id, customer_id, designation) values ('${elsewhere}', '${north}', '${third}', 'Anderswo 2');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${task}', '${north}', 'Zähler', '${today}', 'bruno', '${site}');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)
+         values ('${north}', 'task_due', 'task_due:${task}:damals', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                 'Fällig: damals', 'Kunde: damals', '${task}')`,
+    )
+    await step(`update tasks set site_id = '${elsewhere}' where id = '${task}'`)
+    await step(`update sites set customer_id = '${later}' where id = '${site}'`)
+
+    await record(later).expect(201)
+    await erase(later).expect(201)
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    expect(
+      (await admin.query('select subject from mail_outbox where task_id = $1', [task])).rows,
+    ).toEqual([{ subject: '' }])
   })
 
   it('keeps to the time a task was his, over a site that moved after it (#1215)', async () => {

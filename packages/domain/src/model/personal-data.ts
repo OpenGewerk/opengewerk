@@ -249,6 +249,9 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   // the lines of an opening are reached from no customer.
   journal_lines: { about: ['customer'], columns: ['entry_id'] },
   journal_periods: ofPerson('locked_by'),
+  // The moves of keys between customers and sites (opengewerk#1215): keys
+  // and times, no name; `table_name` names a table of the database.
+  key_moves: business('table_name'),
   leave_entitlements: ofPerson('person_id', 'entitled_half_days', 'carried_half_days'),
   letterheads: business(
     'company_name',

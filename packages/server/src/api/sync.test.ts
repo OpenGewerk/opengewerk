@@ -381,6 +381,8 @@ describe('the tables', () => {
       // themselves (#317), kept at the desk.
       name === 'erasures' ||
       name === 'erasure_automations' ||
+      // The moves of keys a deletion reads (opengewerk#1215).
+      name === 'key_moves' ||
       // The requests for deletion (#845), recorded and answered at the desk.
       name === 'erasure_requests' ||
       // The requests for access (#318) as well.
