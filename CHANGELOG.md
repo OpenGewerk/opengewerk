@@ -102,6 +102,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Das Guthaben eines Kunden, der nach einer Löschanfrage gesperrt ist, steht wieder unter „Offene Posten“, mit
+  „Kunde gesperrt“, und lässt sich zurückzahlen; Verrechnen lehnt der Server ab (#1169). Eine falsch erfasste Zahlung, etwa eine doppelt erfasste, lässt sich stornieren wie jede andere; was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen, außerhalb der Liste. Die Nummern seiner Rechnungen nennt die Liste nicht. Warum:
+  Ein gesperrter Kunde fehlte mit allem in jeder Liste, auch mit einem Guthaben aus einer doppelten Zahlung von vor den
+  offenen Posten. Das Büro konnte es weder sehen noch zurückzahlen, und es hielt den Kunden auf Dauer vor dem Löschen
+  fest. Der Betrieb schuldet ihm das Geld, und das darf er trotz der Sperre auszahlen (Art. 18 Abs. 2 DSGVO).
 - Entfällt eine Frist, weil ihre Quelle sie nicht mehr verlangt, ist auch die Aufgabe erledigt, die ihre Erinnerung für
   ihren Tag angelegt hat (#1166). Kommt die Frist für denselben Tag zurück, ist die Aufgabe wieder offen. Eine Aufgabe, die sie
   mit einer noch offenen Frist am selben Objekt für denselben Tag teilt, bleibt offen. Warum: Bisher blieb „Zahlung nachgehen“ nach dem

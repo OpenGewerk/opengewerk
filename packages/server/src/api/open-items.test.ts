@@ -2282,7 +2282,7 @@ describe('a final invoice cancelled after it took a late payment', () => {
 })
 
 describe('a customer restricted on a request for deletion', () => {
-  it('is in no list of open items, with its invoices and credits', async () => {
+  it('is in no list of open items with its invoices, and his credit stands marked (#1169)', async () => {
     const quiet = await business('Elektro Stille GmbH', { chart: 'skr03' })
     const invoice = await issued(quiet)
     const { payment } = await paid(quiet, { amountCents: 3_000, shares: [] })
@@ -2317,7 +2317,10 @@ describe('a customer restricted on a request for deletion', () => {
     const items = await openItemsOf(quiet)
 
     expect(items.invoices.some((item) => item.documentId === invoice.id)).toBe(false)
-    expect(items.credits.some((credit) => credit.paymentId === payment.id)).toBe(false)
+    // The business owes him his credit: it stands, marked, to be paid back (#1169).
+    expect(items.credits.filter((credit) => credit.paymentId === payment.id)).toEqual([
+      expect.objectContaining({ restricted: true }),
+    ])
 
     const open = (
       await http().get('/payments/open').set('x-test-identity', quiet.office).expect(200)
@@ -2325,8 +2328,9 @@ describe('a customer restricted on a request for deletion', () => {
 
     expect(open.some((item) => item.documentId === invoice.id)).toBe(false)
 
-    // Nor does it get a new credit, which no list would show: not at the
-    // card of an invoice, not on its own. What the invoice asks for is paid.
+    // Nor does it get a new credit, which would only be paid back to him:
+    // not at the card of an invoice, not on its own. What the invoice asks
+    // for is paid.
     const beyond =
       'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben.'
     const atCard = await http()

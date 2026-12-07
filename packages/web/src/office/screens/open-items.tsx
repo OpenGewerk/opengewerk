@@ -25,7 +25,7 @@ import { Chip, Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
 import { RequestRefused, useRecords } from '@opengewerk/platform-web/sync'
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Check, Plus } from 'lucide-react'
+import { Check, Lock, Plus } from 'lucide-react'
 import { type FormEvent, useMemo, useState } from 'react'
 import { uuidv7 } from 'uuidv7'
 
@@ -324,6 +324,7 @@ export function OpenItemsScreen() {
             receivedOn: asking.credit.receivedOn,
             paymentCents: asking.credit.paymentCents,
             spread: asking.credit.spread,
+            onHiddenInvoices: asking.credit.restricted && asking.credit.onInvoice,
           }}
           onClose={close}
           onDone={close}
@@ -364,6 +365,17 @@ const note =
   'Schlussrechnung abzieht, fordert ihren Rest über die Schlussrechnung. Zahlt ein Kunde mehr, als offen ist, wird der ' +
   'Rest sein Guthaben: es wird mit einer späteren Rechnung verrechnet oder zurückgezahlt.'
 
+/** The mark of a credit whose customer is restricted on a request for deletion (#1169). */
+function RestrictedMark() {
+  return (
+    <span className="mt-1 block">
+      <Status tone="neutral" icon={Lock}>
+        Kunde gesperrt
+      </Status>
+    </span>
+  )
+}
+
 function CreditActions({
   credit,
   onSetOff,
@@ -378,15 +390,18 @@ function CreditActions({
 }) {
   return (
     <span className="inline-flex flex-wrap justify-end gap-1.5">
-      <Button
-        size="small"
-        aria-label={`Guthaben von ${credit.customerName} verrechnen`}
-        onClick={() => {
-          onSetOff(credit)
-        }}
-      >
-        Verrechnen
-      </Button>
+      {/* Restricted on a request for deletion: owed to him, and only paid back (#1169). */}
+      {credit.restricted ? null : (
+        <Button
+          size="small"
+          aria-label={`Guthaben von ${credit.customerName} verrechnen`}
+          onClick={() => {
+            onSetOff(credit)
+          }}
+        >
+          Verrechnen
+        </Button>
+      )}
       <Button
         size="small"
         aria-label={`Guthaben von ${credit.customerName} zurückzahlen`}
@@ -396,7 +411,10 @@ function CreditActions({
       >
         Zurückzahlen
       </Button>
-      {onReverse ? (
+      {/* Of a restricted customer too: an entry made wrong is corrected (#1169). One a final
+          invoice keeps is not offered for him: his invoices, which the question would name, are
+          in no list. */}
+      {onReverse && !(credit.restricted && credit.keptByFinal) ? (
         <Button
           size="small"
           aria-label={`Zahlung vom ${date(credit.receivedOn)} über ${euros(credit.paymentCents)} stornieren`}
@@ -473,7 +491,12 @@ function ItemsTable({
         ...credits.map((credit) => ({
           key: credit.paymentId,
           title: `Guthaben, ${credit.customerName}`,
-          sub: `aus der Zahlung vom ${date(credit.receivedOn)}`,
+          sub: (
+            <>
+              {`aus der Zahlung vom ${date(credit.receivedOn)}`}
+              {credit.restricted ? <RestrictedMark /> : null}
+            </>
+          ),
           right: (
             <span className="numeric font-semibold text-done">{euros(-credit.creditCents)}</span>
           ),
@@ -548,8 +571,14 @@ function ItemsTable({
               <span className="block text-[12px] text-ink-faint">
                 {`aus der Zahlung vom ${date(credit.receivedOn)}`}
               </span>
+              {credit.restricted ? <RestrictedMark /> : null}
             </Cell>
-            <Cell>{customerLink(credit.customerId, credit.customerName)}</Cell>
+            <Cell>
+              {/* A restricted customer is on no device: his file would not be found. */}
+              {credit.restricted
+                ? credit.customerName
+                : customerLink(credit.customerId, credit.customerName)}
+            </Cell>
             <Cell>{date(credit.receivedOn)}</Cell>
             <Cell>{''}</Cell>
             <Cell numeric>{''}</Cell>
@@ -1261,6 +1290,8 @@ export function ReversePaymentDialog({
     readonly receivedOn: IsoDate
     readonly paymentCents: number
     readonly spread: Spread
+    /** Whether it went to invoices of a restricted customer, which the spread does not name (#1169). */
+    readonly onHiddenInvoices?: boolean
   }
   readonly onClose: () => void
   readonly onDone: () => void
@@ -1314,6 +1345,7 @@ function reversalSentence(payment: {
   readonly receivedOn: IsoDate
   readonly paymentCents: number
   readonly spread: Spread
+  readonly onHiddenInvoices?: boolean
 }): string {
   const { invoices, refundedCents, creditCents } = payment.spread
   const went = [
@@ -1323,8 +1355,9 @@ function reversalSentence(payment: {
     ...(refundedCents > 0 ? [`zurückgezahlt ${euros(refundedCents)}`] : []),
     ...(creditCents > 0 ? [`Guthaben ${euros(creditCents)}`] : []),
   ]
-  const opened =
-    invoices.length === 0
+  const opened = payment.onHiddenInvoices
+    ? 'Was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen, und das Guthaben entfällt.'
+    : invoices.length === 0
       ? 'Das Guthaben entfällt.'
       : invoices.length === 1
         ? 'Die Rechnung ist danach wieder um ihren Betrag offen.'
@@ -1425,6 +1458,7 @@ export function OpenItemsCard({ customerId }: { readonly customerId: string }) {
                 </div>
                 <div className="text-[12px] text-ink-faint">
                   {`aus der Zahlung vom ${date(credit.receivedOn)}`}
+                  {credit.restricted ? <RestrictedMark /> : null}
                 </div>
                 {mayWrite && credits.length > 1 ? (
                   <div className="mt-1.5">
@@ -1449,14 +1483,16 @@ export function OpenItemsCard({ customerId }: { readonly customerId: string }) {
           <div className="flex flex-wrap gap-1.5">
             {single ? (
               <>
-                <Button
-                  size="small"
-                  onClick={() => {
-                    setAsking({ kind: 'set-off', credit: single })
-                  }}
-                >
-                  Verrechnen
-                </Button>
+                {single.restricted ? null : (
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setAsking({ kind: 'set-off', credit: single })
+                    }}
+                  >
+                    Verrechnen
+                  </Button>
+                )}
                 <Button
                   size="small"
                   onClick={() => {

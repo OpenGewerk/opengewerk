@@ -112,6 +112,9 @@ const credit = {
     refundedCents: 0,
     creditCents: 5_000,
   },
+  restricted: false,
+  onInvoice: true,
+  keptByFinal: false,
 } as const
 
 const items: OpenItems = { invoices: [final, later], credits: [credit], bankAccount: '1200' }
@@ -827,6 +830,121 @@ describe('the open items', () => {
     expect(await screen.findByRole('button', { name: /verrechnen/i })).toBeDefined()
     expect(screen.getByRole('button', { name: /zurückzahlen/i })).toBeDefined()
     expect(screen.queryByRole('button', { name: /stornieren/i })).toBeNull()
+  })
+
+  // A customer restricted on a request for deletion (#1169): his credit is
+  // owed to him and paid back, not set off; a payment entered wrong is
+  // reversed like any other.
+  it('mark the credit of a restricted customer and offer to pay it back, not to set it off', async () => {
+    const restricted = {
+      invoices: [],
+      credits: [
+        {
+          ...credit,
+          customerName: 'Familie Kern',
+          customerId: 'c-9',
+          // The server names no invoice of his.
+          spread: { ...credit.spread, invoices: [] },
+          restricted: true,
+        },
+      ],
+      bankAccount: '1200',
+    }
+
+    signedInAs()
+    // The server says the same as the cache, whichever comes first.
+    serverSays('GET', '/payments/open-items', restricted)
+    mount(restricted)
+
+    const table = await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
+
+    expect(within(table).getByText('Kunde gesperrt')).toBeDefined()
+    // His file is on no device, so his name leads nowhere.
+    expect(within(table).queryByRole('link', { name: 'Familie Kern' })).toBeNull()
+    expect(
+      within(table).getByRole('button', { name: 'Guthaben von Familie Kern zurückzahlen' }),
+    ).toBeDefined()
+    expect(within(table).queryByRole('button', { name: /verrechnen/ })).toBeNull()
+
+    // The reversal says his invoices open again, which it does not name.
+    await userEvent.setup().click(within(table).getByRole('button', { name: /stornieren/ }))
+
+    expect(
+      await screen.findByText(/Was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen/),
+    ).toBeDefined()
+  })
+
+  // An entry made twice for a payment that came once: on no invoice, so its
+  // reversal opens nothing and takes nothing from the bank (#1169).
+  it('offer to reverse a payment of a restricted customer that is on no invoice', async () => {
+    const madeTwice = {
+      invoices: [],
+      credits: [
+        {
+          ...credit,
+          customerName: 'Familie Kern',
+          customerId: 'c-9',
+          paymentCents: 5_000,
+          spread: { invoices: [], refundedCents: 0, creditCents: 5_000 },
+          restricted: true,
+          onInvoice: false,
+        },
+      ],
+      bankAccount: '1200',
+    }
+
+    signedInAs()
+    serverSays('GET', '/payments/open-items', madeTwice)
+    mount(madeTwice)
+
+    const table = await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
+
+    expect(within(table).getByRole('button', { name: /stornieren/ })).toBeDefined()
+    expect(within(table).queryByRole('button', { name: /verrechnen/ })).toBeNull()
+  })
+
+  // A final invoice keeps the payment: its reversal would be refused with
+  // the numbers of his invoices, which are in no list (#1169).
+  it('offer no reversal of a payment of a restricted customer that a final invoice keeps', async () => {
+    const kept = {
+      invoices: [],
+      credits: [
+        {
+          ...credit,
+          customerName: 'Familie Kern',
+          customerId: 'c-9',
+          spread: { ...credit.spread, invoices: [] },
+          restricted: true,
+          keptByFinal: true,
+        },
+      ],
+      bankAccount: '1200',
+    }
+
+    signedInAs()
+    serverSays('GET', '/payments/open-items', kept)
+    mount(kept)
+
+    const table = await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
+
+    expect(
+      within(table).getByRole('button', { name: 'Guthaben von Familie Kern zurückzahlen' }),
+    ).toBeDefined()
+    expect(within(table).queryByRole('button', { name: /stornieren/ })).toBeNull()
+  })
+
+  it('mark the credit of a restricted customer in his file too, and offer only to pay it back', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items?customerId=c-2', {
+      invoices: [],
+      credits: [{ ...credit, restricted: true }],
+      bankAccount: '1200',
+    })
+    mount(undefined, 'card')
+
+    expect(await screen.findByText('Kunde gesperrt')).toBeDefined()
+    expect(screen.getByRole('button', { name: /zurückzahlen/i })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /verrechnen/i })).toBeNull()
   })
 
   it('offer nothing to press to whoever may only read payments', async () => {
