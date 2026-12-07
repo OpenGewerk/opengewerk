@@ -411,8 +411,10 @@ function CreditActions({
       >
         Zurückzahlen
       </Button>
-      {/* Of a restricted customer too: an entry made wrong is corrected (#1169). */}
-      {onReverse ? (
+      {/* Of a restricted customer too: an entry made wrong is corrected (#1169). One a final
+          invoice keeps is not offered for him: his invoices, which the question would name, are
+          in no list. */}
+      {onReverse && !(credit.restricted && credit.keptByFinal) ? (
         <Button
           size="small"
           aria-label={`Zahlung vom ${date(credit.receivedOn)} über ${euros(credit.paymentCents)} stornieren`}

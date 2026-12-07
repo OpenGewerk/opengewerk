@@ -1742,6 +1742,7 @@ describe('restricting a customer while a credit comes in (#327)', () => {
         restricted: boolean
         creditCents: number
         onInvoice: boolean
+        keptByFinal: boolean
         spread: { invoices: unknown[] }
       }[]
     }
@@ -1752,6 +1753,7 @@ describe('restricting a customer while a credit comes in (#327)', () => {
         restricted: true,
         creditCents: 3000,
         onInvoice: true,
+        keptByFinal: false,
         spread: expect.objectContaining({ invoices: [] }),
       }),
     ])

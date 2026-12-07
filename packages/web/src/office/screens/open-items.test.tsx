@@ -114,6 +114,7 @@ const credit = {
   },
   restricted: false,
   onInvoice: true,
+  keptByFinal: false,
 } as const
 
 const items: OpenItems = { invoices: [final, later], credits: [credit], bankAccount: '1200' }
@@ -900,6 +901,36 @@ describe('the open items', () => {
 
     expect(within(table).getByRole('button', { name: /stornieren/ })).toBeDefined()
     expect(within(table).queryByRole('button', { name: /verrechnen/ })).toBeNull()
+  })
+
+  // A final invoice keeps the payment: its reversal would be refused with
+  // the numbers of his invoices, which are in no list (#1169).
+  it('offer no reversal of a payment of a restricted customer that a final invoice keeps', async () => {
+    const kept = {
+      invoices: [],
+      credits: [
+        {
+          ...credit,
+          customerName: 'Familie Kern',
+          customerId: 'c-9',
+          spread: { ...credit.spread, invoices: [] },
+          restricted: true,
+          keptByFinal: true,
+        },
+      ],
+      bankAccount: '1200',
+    }
+
+    signedInAs()
+    serverSays('GET', '/payments/open-items', kept)
+    mount(kept)
+
+    const table = await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
+
+    expect(
+      within(table).getByRole('button', { name: 'Guthaben von Familie Kern zurückzahlen' }),
+    ).toBeDefined()
+    expect(within(table).queryByRole('button', { name: /stornieren/ })).toBeNull()
   })
 
   it('mark the credit of a restricted customer in his file too, and offer only to pay it back', async () => {

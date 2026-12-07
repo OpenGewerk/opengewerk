@@ -1613,8 +1613,13 @@ export interface Credit {
    * stay out of the list then, their numbers in the spread as well.
    */
   readonly restricted: boolean
-  /** Whether the payment went to an invoice too, which keeps a restricted customer's from its reversal. */
+  /** Whether the payment went to an invoice too, which its reversal opens again, named or not. */
   readonly onInvoice: boolean
+  /**
+   * Whether a final invoice takes off what it paid, which keeps it from its
+   * reversal: said for a restricted customer, whose spread names no invoice.
+   */
+  readonly keptByFinal: boolean
 }
 
 export interface OpenItems {
@@ -1768,6 +1773,7 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
             spread: row.restricted ? { ...spread, invoices: [] } : spread,
             restricted: row.restricted,
             onInvoice: spread.invoices.length > 0,
+            keptByFinal: spread.invoices.some((invoice) => invoice.takenOffBy !== null),
           },
         ]
   })
