@@ -38,8 +38,9 @@ export type FormValues = Readonly<Record<string, FormValue>>
 
 /**
  * The values of a filled form read from the text the record carries, or null
- * when it is not the text of an object. Whether the values fit their
- * definition is `valuesProblem`, asked after this.
+ * when it is not the text of an object or nests deeper than any form
+ * (`deepestFormValues`). Whether the values fit their definition is
+ * `valuesProblem`, asked after this.
  */
 export function readFormValues(text: unknown): FormValues | null {
   return readGeneralFormValues<FormValues>(text)

@@ -36,6 +36,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Protokolle nehmen beim Speichern nur noch an, was ein Formular selbst schreibt (#1191). Eine Unterschrift hält
+  Namen, Pfad und Zeitpunkt, ein Block seinen Eintrag und seine Werte, der Stromkreis eines Blocks die Felder aus dem
+  Stromkreisplan. Alles darüber hinaus wird abgelehnt, im Abgleich ebenso wie bei den Feldern eines Berichts. Werte,
+  die tiefer als acht Ebenen verschachtelt sind, liest OpenGewerk nicht mehr als Formular. Warum: Die Anwendung schreibt
+  solche Eigenschaften nie, und sehr tief verschachtelte Werte hatten jede Abfrage gestört, die PostgreSQL die Werte als
+  JSON lesen lässt. Ein schon gespeichertes Protokoll mit so tiefen Werten erscheint wie eines ohne Werte.
 - Das Abbild enthält keine Werkzeuge der Tests mehr: vitest, vite, happy-dom, ws und terser fehlen jetzt (#1202).
   Warum: better-auth nennt vitest als optionale Peer-Abhängigkeit für seine Testhilfen, die die Anwendung nicht lädt.
   pnpm löste sie mit dem vitest der Entwicklung auf, und `pnpm deploy --prod` nahm alles mit, was daran hängt. Ein

@@ -44,13 +44,29 @@ export interface BlockCircuit extends CircuitFacts {
   readonly consumer: string | null
 }
 
-/** Whether a value is a circuit as a block keeps it. */
+/** What a block keeps of its circuit, and nothing beside it. */
+const blockCircuitKeys: readonly string[] = [
+  'designation',
+  'consumer',
+  'tripCharacteristic',
+  'ratedCurrentMilli',
+  'ratedResidualCurrentMilli',
+  'voltageClass',
+  'rcdSelective',
+]
+
+/** Whether a value is a circuit as a block keeps it, with nothing it does not keep. */
 export function isBlockCircuit(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) {
     return false
   }
 
   const circuit = value as Record<string, unknown>
+
+  if (Object.keys(circuit).some((key) => !blockCircuitKeys.includes(key))) {
+    return false
+  }
+
   const count = (entry: unknown) =>
     entry === null || (typeof entry === 'number' && Number.isInteger(entry) && entry >= 0)
 
