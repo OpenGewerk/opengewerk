@@ -31,6 +31,7 @@ const [task, blackedTask, laterTask] = [newId<'task'>(), newId<'task'>(), newId<
 const [early, late, between] = [newId(), newId(), newId()]
 const [meter, contract, visit] = [newId(), newId(), newId()]
 const [listed, unlisted] = [newId(), newId()]
+const [overlapping, ahead] = [newId(), newId()]
 
 let admin: Pool
 let folder: string | undefined
@@ -100,6 +101,15 @@ beforeAll(async () => {
               ${entry(900002, 'sites', blacked, 'customer_id', first, null, '2026-11-02 08:00+01')},
               ${entry(900003, 'sites', blacked, 'customer_id', third, fourth, '2026-11-04 08:00+01')},
               ${entry(900004, 'maintenance_contracts', contract, 'installation_ids', `["${meter}"]`, '[]', '2026-11-02 08:00+01')};
+     -- A mail whose transaction began before the site moved and wrote after:
+     -- its place in the log comes after the move, its time before. And one
+     -- the other way round, written before the move but stamped after it.
+     insert into audit_entries (tenant_id, change_id, table_name, record_id, operation, field, old_value, new_value,
+                                changed_at, sequence, hash, database_role)
+       values ('${tenant}', gen_random_uuid(), 'mail_outbox', '${overlapping}', 'insert', 'id', null, '${overlapping}',
+               '2026-11-01 09:00+01', 900010, 'x', 'opengewerk_app'),
+              ('${tenant}', gen_random_uuid(), 'mail_outbox', '${ahead}', 'insert', 'id', null, '${ahead}',
+               '2026-11-02 09:00+01', 899999, 'x', 'opengewerk_app');
      insert into installations (id, tenant_id, site_id, kind, designation)
        values ('${meter}', '${tenant}', '${elsewhere}', 'meter_cabinet', 'Zählerschrank');
      insert into maintenance_contracts (id, tenant_id, number, designation, customer_id, quote_id, starts_on,
@@ -118,6 +128,7 @@ beforeAll(async () => {
      insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                               task_id, created_at)
        values ${mail(early, task, '2026-11-01 08:00+01')}, ${mail(late, task, '2026-11-03 08:00+01')},
+              ${mail(overlapping, task, '2026-11-01 09:00+01')}, ${mail(ahead, task, '2026-11-02 09:00+01')},
               ${mail(between, blackedTask, '2026-11-03 08:00+01')};
      commit;`,
   )
@@ -142,6 +153,11 @@ describe('what the mails from before 0178 were about (opengewerk#1215)', () => {
   it('takes the installations a contract listed when a mail about it was written', async () => {
     expect(await subjectsOf(listed)).toEqual([`site:${elsewhere}`])
     expect(await subjectsOf(unlisted)).toEqual([])
+  })
+
+  it('places a mail by its entry in the log where it has one, not by its time', async () => {
+    expect(await subjectsOf(overlapping)).toEqual(sorted([`customer:${second}`, `site:${site}`]))
+    expect(await subjectsOf(ahead)).toEqual(sorted([`customer:${first}`, `site:${site}`]))
   })
 
   it('takes a side of a change a deletion blacked out from the change after it', async () => {

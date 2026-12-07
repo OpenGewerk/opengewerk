@@ -186,12 +186,16 @@ ALTER TABLE "erasure_requests" NO FORCE ROW LEVEL SECURITY;--> statement-breakpo
 ALTER TABLE "mail_outbox" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 -- What every mail written before this update was about, from the history of
 -- its keys in the change log as far as that still holds it: which key a
--- field held from when until when. Since when a value held is the latest
--- time among the changes up to it in their order. A side of a change that a
--- deletion blacked out takes the other side of its neighbour, or the value
--- of today after the last change. A field that never changed holds its
--- value of today for all time. As the owner, past the policies of the tables
--- it reads; the change log is open to the owner.
+-- field held from which place in the log until which. A logged write waits
+-- for every other of the business until it commits, so the places keep the
+-- order in which a mail and a move saw each other; the times are when their
+-- transactions began. A mail is placed by its own first entry; one without
+-- an entry falls back on its time, and the time since a value held is then
+-- the latest among the changes up to it. A side of a change that a deletion
+-- blacked out takes the other side of its neighbour, or the value of today
+-- after the last change. A field that never changed holds its value of today
+-- for all time. As the owner, past the policies of the tables it reads; the
+-- change log is open to the owner.
 CREATE TEMPORARY TABLE mail_subject_links AS
 	WITH moves AS (
 		SELECT a.tenant_id, a.table_name AS tbl, a.record_id AS id, a.field AS fld, a.sequence,
@@ -234,13 +238,15 @@ CREATE TEMPORARY TABLE mail_subject_links AS
 		SELECT s.tenant_id, s.tbl, s.id, s.fld,
 		       coalesce(s.val, s.next_old, CASE WHEN s.next_sequence IS NULL THEN t.val END) AS val,
 		       s.since,
-		       lead(s.since) OVER (PARTITION BY s.tenant_id, s.tbl, s.id, s.fld ORDER BY s.sequence) AS until
+		       lead(s.since) OVER (PARTITION BY s.tenant_id, s.tbl, s.id, s.fld ORDER BY s.sequence) AS until,
+		       s.sequence AS from_seq, s.next_sequence AS to_seq
 		  FROM steps s
 		  LEFT JOIN today t ON t.tenant_id = s.tenant_id AND t.tbl = s.tbl AND t.id = s.id AND t.fld = s.fld
 	)
-	SELECT h.tenant_id, h.tbl, h.id, h.fld, h.val, h.since, h.until FROM held h WHERE h.val IS NOT NULL
+	SELECT h.tenant_id, h.tbl, h.id, h.fld, h.val, h.since, h.until, h.from_seq, h.to_seq
+	  FROM held h WHERE h.val IS NOT NULL
 	UNION ALL
-	SELECT t.tenant_id, t.tbl, t.id, t.fld, t.val, '-infinity'::timestamptz, NULL::timestamptz
+	SELECT t.tenant_id, t.tbl, t.id, t.fld, t.val, '-infinity'::timestamptz, NULL::timestamptz, 0, NULL::bigint
 	  FROM today t
 	 WHERE t.val IS NOT NULL
 	   AND NOT EXISTS (SELECT 1 FROM moves m
@@ -272,21 +278,31 @@ CREATE TEMPORARY TABLE mail_subject_lists AS
 		       coalesce(s.val, s.next_old,
 		                CASE WHEN s.next_sequence IS NULL THEN to_jsonb(c.installation_ids)::text END) AS val,
 		       s.since,
-		       lead(s.since) OVER (PARTITION BY s.tenant_id, s.id ORDER BY s.sequence) AS until
+		       lead(s.since) OVER (PARTITION BY s.tenant_id, s.id ORDER BY s.sequence) AS until,
+		       s.sequence AS from_seq, s.next_sequence AS to_seq
 		  FROM steps s
 		  LEFT JOIN maintenance_contracts c ON c.tenant_id = s.tenant_id AND c.id = s.id
 	)
-	SELECT h.tenant_id, h.id AS contract_id, i.value::uuid AS installation_id, h.since, h.until
+	SELECT h.tenant_id, h.id AS contract_id, i.value::uuid AS installation_id, h.since, h.until, h.from_seq, h.to_seq
 	  FROM held h
 	 CROSS JOIN LATERAL jsonb_array_elements_text(h.val::jsonb) AS i (value)
 	 WHERE h.val IS NOT NULL AND jsonb_typeof(h.val::jsonb) = 'array'
 	UNION ALL
-	SELECT c.tenant_id, c.id, ci.id, '-infinity'::timestamptz, NULL::timestamptz
+	SELECT c.tenant_id, c.id, ci.id, '-infinity'::timestamptz, NULL::timestamptz, 0, NULL::bigint
 	  FROM maintenance_contracts c
 	 CROSS JOIN LATERAL unnest(c.installation_ids) AS ci (id)
 	 WHERE NOT EXISTS (SELECT 1 FROM moves m WHERE m.tenant_id = c.tenant_id AND m.id = c.id);--> statement-breakpoint
 CREATE INDEX ON mail_subject_lists (tenant_id, contract_id);--> statement-breakpoint
 ANALYZE mail_subject_lists;--> statement-breakpoint
+-- Every mail with the place of its first entry in the change log, if any.
+CREATE TEMPORARY TABLE mail_subject_mails AS
+	SELECT o.id, o.tenant_id, o.task_id, o.deadline_id, o.document_id, o.created_at,
+	       (SELECT min(a.sequence) FROM audit_entries a
+	         WHERE a.tenant_id = o.tenant_id AND a.table_name = 'mail_outbox' AND a.record_id = o.id
+	           AND a.operation = 'insert') AS seq
+	  FROM mail_outbox o;--> statement-breakpoint
+CREATE INDEX ON mail_subject_mails (id);--> statement-breakpoint
+ANALYZE mail_subject_mails;--> statement-breakpoint
 WITH mail_jobs AS (
 	SELECT o.id AS mail_id, o.job_id FROM mail_outbox o WHERE o.job_id IS NOT NULL
 	UNION
@@ -299,97 +315,97 @@ INSERT INTO "mail_subjects" ("tenant_id", "mail_id", "kind", "record_id")
 SELECT DISTINCT s.tenant_id, s.mail_id, s.kind, s.record_id
   FROM (
 	SELECT o.tenant_id, o.id, 'customer', x.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'customer_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'customer_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'customer', y.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'job_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
-	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'customer_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'job_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'customer_id' AND (CASE WHEN o.seq IS NOT NULL THEN y.from_seq <= o.seq AND (y.to_seq IS NULL OR o.seq < y.to_seq) ELSE y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'customer', y.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
-	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'sites' AND y.id = x.val AND y.fld = 'customer_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'sites' AND y.id = x.val AND y.fld = 'customer_id' AND (CASE WHEN o.seq IS NOT NULL THEN y.from_seq <= o.seq AND (y.to_seq IS NULL OR o.seq < y.to_seq) ELSE y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'site', x.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'site', y.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'job_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
-	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'site_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'job_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN y.from_seq <= o.seq AND (y.to_seq IS NULL OR o.seq < y.to_seq) ELSE y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'customer', x.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'customer_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'customer_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'customer', y.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'job_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
-	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'customer_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'job_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'customer_id' AND (CASE WHEN o.seq IS NOT NULL THEN y.from_seq <= o.seq AND (y.to_seq IS NULL OR o.seq < y.to_seq) ELSE y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'customer', y.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'document_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
-	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'documents' AND y.id = x.val AND y.fld = 'customer_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'document_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'documents' AND y.id = x.val AND y.fld = 'customer_id' AND (CASE WHEN o.seq IS NOT NULL THEN y.from_seq <= o.seq AND (y.to_seq IS NULL OR o.seq < y.to_seq) ELSE y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'site', x.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'site', y.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'installation_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
-	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'installations' AND y.id = x.val AND y.fld = 'site_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'installation_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'installations' AND y.id = x.val AND y.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN y.from_seq <= o.seq AND (y.to_seq IS NULL OR o.seq < y.to_seq) ELSE y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'site', y.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'job_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
-	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'site_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'job_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN y.from_seq <= o.seq AND (y.to_seq IS NULL OR o.seq < y.to_seq) ELSE y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'site', x.val
-	  FROM mail_outbox o
+	  FROM mail_subject_mails o
 	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.id = o.deadline_id
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'appliances' AND x.id = d.source_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'appliances' AND x.id = d.source_id AND x.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'site', y.val
-	  FROM mail_outbox o
+	  FROM mail_subject_mails o
 	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.id = o.deadline_id
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'defects' AND x.id = d.source_id AND x.fld = 'installation_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
-	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'installations' AND y.id = x.val AND y.fld = 'site_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'defects' AND x.id = d.source_id AND x.fld = 'installation_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'installations' AND y.id = x.val AND y.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN y.from_seq <= o.seq AND (y.to_seq IS NULL OR o.seq < y.to_seq) ELSE y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'site', y.val
-	  FROM mail_outbox o
+	  FROM mail_subject_mails o
 	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.id = o.deadline_id
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'defects' AND x.id = d.source_id AND x.fld = 'job_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
-	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'site_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'defects' AND x.id = d.source_id AND x.fld = 'job_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN y.from_seq <= o.seq AND (y.to_seq IS NULL OR o.seq < y.to_seq) ELSE y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'site', x.val
-	  FROM mail_outbox o
+	  FROM mail_subject_mails o
 	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.id = o.deadline_id
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'maintenance_contracts' AND x.id = d.source_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'maintenance_contracts' AND x.id = d.source_id AND x.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'site', x.val
-	  FROM mail_outbox o
+	  FROM mail_subject_mails o
 	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.id = o.deadline_id
-	  JOIN mail_subject_lists l ON l.tenant_id = d.tenant_id AND l.contract_id = d.source_id AND l.since <= o.created_at AND (l.until IS NULL OR o.created_at < l.until)
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'installations' AND x.id = l.installation_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_lists l ON l.tenant_id = d.tenant_id AND l.contract_id = d.source_id AND (CASE WHEN o.seq IS NOT NULL THEN l.from_seq <= o.seq AND (l.to_seq IS NULL OR o.seq < l.to_seq) ELSE l.since <= o.created_at AND (l.until IS NULL OR o.created_at < l.until) END)
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'installations' AND x.id = l.installation_id AND x.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'customer', x.val
-	  FROM mail_outbox o
+	  FROM mail_subject_mails o
 	  JOIN mail_jobs mj ON mj.mail_id = o.id
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'jobs' AND x.id = mj.job_id AND x.fld = 'customer_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'jobs' AND x.id = mj.job_id AND x.fld = 'customer_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'site', x.val
-	  FROM mail_outbox o
+	  FROM mail_subject_mails o
 	  JOIN mail_jobs mj ON mj.mail_id = o.id
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'jobs' AND x.id = mj.job_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'jobs' AND x.id = mj.job_id AND x.fld = 'site_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'customer', x.val
-	  FROM mail_outbox o
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'documents' AND x.id = o.document_id AND x.fld = 'customer_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  FROM mail_subject_mails o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'documents' AND x.id = o.document_id AND x.fld = 'customer_id' AND (CASE WHEN o.seq IS NOT NULL THEN x.from_seq <= o.seq AND (x.to_seq IS NULL OR o.seq < x.to_seq) ELSE x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until) END)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'customer', r.customer_id
 	  FROM mail_outbox o
@@ -401,6 +417,7 @@ SELECT DISTINCT s.tenant_id, s.mail_id, s.kind, s.record_id
  WHERE s.record_id IS NOT NULL;--> statement-breakpoint
 DROP TABLE mail_subject_links;--> statement-breakpoint
 DROP TABLE mail_subject_lists;--> statement-breakpoint
+DROP TABLE mail_subject_mails;--> statement-breakpoint
 ALTER TABLE "tasks" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "jobs" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "sites" FORCE ROW LEVEL SECURITY;--> statement-breakpoint

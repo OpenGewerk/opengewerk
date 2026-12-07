@@ -190,9 +190,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   die Zeitpunkte von Mail und Umzug beieinander liegen. Das Schwärzen erreicht die Tabelle nicht: Eine spätere Löschung
   findet die Mail auch dann, wenn eine frühere die Historie im Änderungsprotokoll geschwärzt hat (ADR 0013, Nachtrag
   vom 07.12.2026). Neu geht eine Mail über einen Auftrag auch mit der Löschung seines Objekts. „Reste schwärzen“ holt
-  das für frühere Löschungen nach. Einschränkung: Für Mails von vor diesem Update rechnet Migration 0178 die Bezüge
-  einmal aus dem Änderungsprotokoll nach. Dort gilt der Beginn einer Transaktion als Zeitpunkt des Umzugs, und wo eine
-  Löschung den Wert vor einem Umzug schon geschwärzt hat, fehlt der Bezug, solange keine spätere Änderung ihn nennt. Die
+  das für frühere Löschungen nach. Für Mails von vor diesem Update rechnet Migration 0178 die Bezüge einmal aus dem
+  Änderungsprotokoll nach, in der Reihenfolge seiner Einträge. Einschränkung: Wo eine Löschung den Wert vor einem Umzug
+  schon geschwärzt hat, fehlt der Bezug, solange keine spätere Änderung ihn nennt. Die
   Auskunft an einen Kunden nennt die Mails, die ihn oder eines seiner Objekte betrafen, mit ihren Kennungen.
 - Die Löschung eines Kunden oder Objekts leert jetzt auch den Fehlertext einer Mail, die vorher fehlgeschlagen war
   (#1214, GHSA-5fh3-qwjq-hmm2). Das ist die Antwort des Mailservers, und bei einer abgelehnten Adresse nennt sie diese.
