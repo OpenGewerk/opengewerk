@@ -148,6 +148,29 @@ AS $$
 		                               AND o.subject NOT LIKE '%, Gelöscht')), tenant
 		 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
 		UNION
+		-- Every mail to the customer, by him, his documents and his jobs: the
+		-- deletion empties them, and the answer of a mail server that refused
+		-- one names his address (opengewerk#1214). One about a document or job
+		-- of his written after the deletion went to somebody else.
+		SELECT e.id, o.id
+		  FROM erased e
+		  JOIN public.mail_outbox o ON o.customer_id = e.record_id, tenant
+		 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
+		UNION
+		SELECT e.id, o.id
+		  FROM erased e
+		  JOIN public.documents c ON c.customer_id = e.record_id
+		  JOIN public.mail_outbox o ON o.tenant_id = c.tenant_id AND o.document_id = c.id
+		                         AND o.created_at <= e.created_at, tenant
+		 WHERE e.kind = 'customer' AND c.tenant_id = tenant.id
+		UNION
+		SELECT e.id, o.id
+		  FROM erased e
+		  JOIN public.jobs j ON j.customer_id = e.record_id
+		  JOIN public.mail_outbox o ON o.tenant_id = j.tenant_id AND o.job_id = j.id
+		                         AND o.created_at <= e.created_at, tenant
+		 WHERE e.kind = 'customer' AND j.tenant_id = tenant.id
+		UNION
 		SELECT e.id, o.id
 		  FROM erased e
 		  JOIN task_sites t ON t.record_id = e.record_id AND t.deleted_at <= e.created_at

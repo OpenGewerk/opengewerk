@@ -10,4 +10,4 @@ Was nach dem Löschkonzept fällig ist, Löschanfragen und Auskunftsanfragen nac
 
 ## Gut zu wissen
 
-- Steht oben „Löschungen von früher sind nicht vollständig“, hat vor dem Update jemand gelöscht, der den Betrieb heute nicht mehr führt. Die Mails zu den Aufgaben und Fristen des Gelöschten stehen dann noch im Postausgang. Wer den Betrieb jetzt führt, schwärzt sie mit „Reste schwärzen“ in eigenem Namen; das Änderungsprotokoll nennt diese Person.
+- Steht oben „Löschungen von früher sind nicht vollständig“, nennen Mails im Postausgang noch, wen eine frühere Löschung gelöscht hat. Meist hat vor dem Update jemand gelöscht, der den Betrieb heute nicht mehr führt, und die Mails zu den Aufgaben und Fristen des Gelöschten sind nicht geleert. Oder eine Mail an ihn war fehlgeschlagen, und die Antwort des Mailservers nennt noch seine Adresse. Wer den Betrieb jetzt führt, schwärzt sie mit „Reste schwärzen“ in eigenem Namen; das Änderungsprotokoll nennt diese Person.

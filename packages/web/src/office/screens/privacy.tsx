@@ -182,10 +182,9 @@ function counted(count: number, one: string, many: string): string {
 }
 
 /**
- * Deletions from before 0170 whose mails still name what they deleted, done by
- * somebody who no longer leads the business (#1171): whoever leads now
- * blacks out what is left in their own name, and the log names them. Shown
- * only while there is any.
+ * Deletions whose mails still name what they deleted (#1171, opengewerk#1214):
+ * whoever leads now blacks out what is left in their own name, and the log
+ * names them. Shown only while there is any.
  */
 function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
   const queries = useQueryClient()
@@ -198,6 +197,8 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
 
   const finish = async () => {
     setBusy(true)
+    // What the last try said goes, a refusal included: this one says its own.
+    setSaid(null)
 
     try {
       const { emptied } = await finishErasures()
@@ -243,7 +244,7 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
       >
         {`${counted(erasures, 'Löschung', 'Löschungen')} von früher ${erasures === 1 ? 'ist' : 'sind'} nicht vollständig: ` +
           `${counted(mails, 'Mail', 'Mails')} im Postausgang ${mails === 1 ? 'nennt' : 'nennen'} noch, wen sie gelöscht ` +
-          `${erasures === 1 ? 'hat' : 'haben'}. Wer damals gelöscht hat, führt den Betrieb nicht mehr. ` +
+          `${erasures === 1 ? 'hat' : 'haben'}. ` +
           (overview.leads
             ? 'Schwärze die Reste in deinem Namen; das Protokoll nennt dich.'
             : 'Schwärzen kann, wer den Betrieb führt.')}

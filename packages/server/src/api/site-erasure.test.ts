@@ -670,6 +670,12 @@ describe('deleting a site (#848)', () => {
          select '${north}', 'task_due', 'task_due:' || id || ':${today}', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
                 'Fällig: Zähler bei ${family}', 'Objekt: Haus ${family}', id
            from tasks where title = 'Zähler bei ${family}';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, last_error, task_id)
+         select '${north}', 'task_due', 'task_due:' || id || ':failed', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Fällig: Zähler bei ${family}', 'Objekt: Haus ${family}', 'failed',
+                '550 5.1.1 <bruno@nord.example>: Recipient address rejected', id
+           from tasks where title = 'Zähler bei ${family}';
        insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, deadline_id)
          select '${north}', 'deadline_due', 'deadline_due:' || id, 'Elektro Nord', 'bruno@nord.example', 'Bruno',
                 'Fällig: Prüfung ${family}', 'Objekt: Haus ${family}', id
@@ -690,7 +696,8 @@ describe('deleting a site (#848)', () => {
     ])
     expect((answer.body as { redactions: number }[])[0]?.redactions).toBeGreaterThan(30)
     expect(await tracesOf(family)).toEqual([])
-    // Both mails stay, empty, and go nowhere.
+    // The mails stay, empty, and go nowhere; what a failed one said goes too,
+    // the mail server named an address in it (opengewerk#1214).
     expect(
       (
         await admin.query(
@@ -701,6 +708,7 @@ describe('deleting a site (#848)', () => {
         )
       ).rows,
     ).toEqual([
+      { kind: 'task_due', status: 'failed', last_error: 'Objekt gelöscht' },
       { kind: 'task_due', status: 'failed', last_error: 'Objekt gelöscht' },
       { kind: 'deadline_due', status: 'failed', last_error: 'Objekt gelöscht' },
     ])

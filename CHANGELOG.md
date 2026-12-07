@@ -172,6 +172,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Die Löschung eines Kunden oder Objekts leert jetzt auch den Fehlertext einer Mail, die vorher fehlgeschlagen war
+  (#1214, GHSA-5fh3-qwjq-hmm2). Das ist die Antwort des Mailservers, und bei einer abgelehnten Adresse nennt sie diese.
+  Bisher blieb sie im Postausgang stehen. Für frühere Löschungen holt „Reste schwärzen“ unter „Einstellungen,
+  Datenschutz“ das nach; dafür findet es bei einem Kunden auch seine eigenen Mails, über ihn, seine Belege und Aufträge.
 - Legt ein Gerät über den Abgleich einen Datensatz unter einer Kennung an, die schon vergeben ist, verrät die Antwort
   auf dieses Anlegen das nicht mehr (GHSA-w67h-gjjv-8499, GHSA-g352-hcgf-h75m). Bisher hieß es `already_there`, wenn
   der Datensatz im Betrieb außerhalb der Sicht der Person lag, und bei einer Kennung aus einem anderen Betrieb

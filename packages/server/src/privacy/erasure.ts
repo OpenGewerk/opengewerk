@@ -1094,7 +1094,9 @@ export async function eraseByItself(
  * A deletion of a customer or a site whose mails in the outbox still name
  * what it deleted (#1171): one done before 0170 by somebody who no longer
  * led the business when it ran, which finished only the deletions of those
- * who did. How many mails are left, and nothing of them.
+ * who did, or one that left the answer of a mail server naming his address
+ * on a failed mail (opengewerk#1214). How many mails are left, and nothing
+ * of them.
  */
 export interface UnfinishedErasure {
   readonly id: string
@@ -1104,9 +1106,14 @@ export interface UnfinishedErasure {
   readonly mails: number
 }
 
-/** A mail of the outbox that still holds something of whom it was written to. */
+/**
+ * A mail of the outbox that still holds something of whom it was written to,
+ * the answer of a mail server that refused it included, which names the
+ * address (opengewerk#1214): a deletion leaves only its own words there.
+ */
 const unemptied = sql`(o.recipient_address <> '' or o.recipient_name is not null or o.subject <> ''
-  or o.body <> '' or o.attachment is not null or o.status = 'pending')`
+  or o.body <> '' or o.attachment is not null or o.status = 'pending'
+  or (o.status = 'failed' and o.last_error not in ('Kunde gelöscht', 'Objekt gelöscht')))`
 
 /**
  * Every mail of a deletion, with the deletion made first where a customer and
@@ -1170,9 +1177,8 @@ export async function finishErasures(
     update mail_outbox o
        set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
            status = case when o.status = 'pending' then 'failed' else o.status end,
-           last_error = case when o.status = 'pending'
-                             then case f.kind when 'customer' then 'Kunde gelöscht' else 'Objekt gelöscht' end
-                             else o.last_error end
+           last_error = case when o.status = 'sent' then o.last_error
+                             when f.kind = 'customer' then 'Kunde gelöscht' else 'Objekt gelöscht' end
       from ${firstErasures} as f
      where o.id = f.mail_id and ${unemptied}
     returning o.id, f.kind`)

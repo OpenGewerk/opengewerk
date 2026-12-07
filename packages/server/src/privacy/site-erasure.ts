@@ -214,7 +214,7 @@ export async function emptySite(tx: TenantTransaction, siteId: string): Promise<
     sql`update mail_outbox
        set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
            status = case when status = 'pending' then 'failed' else status end,
-           last_error = case when status = 'pending' then 'Objekt gelöscht' else last_error end
+           last_error = case when status = 'sent' then last_error else 'Objekt gelöscht' end
      where task_id in ${tasksOf} or deadline_id in ${deadlinesOf}
     returning id`,
   )
