@@ -613,6 +613,7 @@ Die ersten beiden Zeilen und die letzte sind keine Einzelentscheidungen, sondern
 ## Änderungsprotokoll v2.102 → v2.103
 
 - Präzisiert: Das Guthaben eines Kunden, der nach einer Löschanfrage gesperrt ist, steht weiter unter den offenen Posten, als gesperrt gekennzeichnet, und lässt sich nur zurückzahlen (4.8, #1169). Festgelegt von Moritz am 07.12.2026. Bisher fehlte es wie alles des Kunden in jeder Liste; ein Guthaben aus einer doppelten Zahlung von vor den offenen Posten (Migration 0167) stand so an keiner Stelle und hielt den Kunden auf Dauer vor dem Löschen fest.
+
 ## Änderungsprotokoll v2.101 → v2.102
 
 - Präzisiert: „Stornieren und neu anlegen“ steht an jeder festgeschriebenen Dauerrechnung eines Wartungsvertrags, nicht nur an einer, deren Satz eine neue Fassung anders kennt (3.5, #1130). Festgelegt von Moritz am 07.12.2026. Sonst ließ sich der Zeitraum einer Dauerrechnung, die aus einem anderen Grund falsch war, nur von Hand neu abrechnen, ohne Vertrag und mit dem Satz vom Ende des Zeitraums.
