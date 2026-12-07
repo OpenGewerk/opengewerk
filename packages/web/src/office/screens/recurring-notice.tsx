@@ -223,12 +223,18 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
  * again as a draft (#1037), opened from the head of the page at every one of
  * them, whatever changed or did not (#1130). The server gives the
  * cancellation its number, so the step waits for a connection.
+ *
+ * `open` says whether the invoice may still be laid out again. Once the
+ * server has done it, the sentence and the way to the new draft stay even
+ * when the exchange brings the invoice back cancelled.
  */
 export function RenewPanel({
   document,
+  open,
   onClose,
 }: {
   readonly document: RecordState
+  readonly open: boolean
   readonly onClose: () => void
 }) {
   const documentId = String(document['id'])
@@ -299,6 +305,10 @@ export function RenewPanel({
 
   if (renewedId !== null) {
     return alert
+  }
+
+  if (!open) {
+    return null
   }
 
   return (

@@ -952,9 +952,10 @@ function DocumentView({ document }: { readonly document: RecordState }) {
 
       {kind === 'recurring_invoice' ? <RecurringNotice document={document} /> : null}
 
-      {renewing && renewable ? (
+      {renewing && kind === 'recurring_invoice' ? (
         <RenewPanel
           document={document}
+          open={renewable}
           onClose={() => {
             setRenewing(false)
           }}
