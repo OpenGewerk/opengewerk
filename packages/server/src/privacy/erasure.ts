@@ -971,6 +971,50 @@ export async function automationsOf(tx: TenantTransaction): Promise<ErasureAutom
 }
 
 /**
+ * Locks for update what the deletion of a record of a kind locks first, where
+ * the business set the kind to go by itself: the lead, the customer or the
+ * site. The pass of the deadlines takes it before it
+ * claims the deadline of an automatic deletion (`lockAhead`, opengewerk#1174),
+ * so that it holds the record before the write locks of the business, as a
+ * deletion by hand does. The other kinds lock no record of their own first.
+ */
+export async function lockErasureTarget(
+  tx: TenantTransaction,
+  kind: ErasureKind,
+  id: string,
+): Promise<void> {
+  const [automation] = await tx
+    .select({ kind: erasureAutomations.kind })
+    .from(erasureAutomations)
+    .where(eq(erasureAutomations.kind, kind))
+    .limit(1)
+
+  // Without the setting nothing is deleted, and nothing need be held.
+  if (automation === undefined) {
+    return
+  }
+
+  const key = id.toLowerCase()
+
+  switch (kind) {
+    case 'prospect':
+      await tx.execute(sql`select id from prospects where id = ${key}::uuid for update`)
+
+      return
+    case 'customer':
+      await tx.execute(sql`select id from customers where id = ${key}::uuid for update`)
+
+      return
+    case 'site':
+      await tx.execute(sql`select id from sites where id = ${key}::uuid for update`)
+
+      return
+    default:
+      return
+  }
+}
+
+/**
  * Deletes the source of a deadline of a kind of erasure, as the action of the
  * engine (#317): only where the business set the kind to go by itself, and
  * only while who did so leads it. The deletion then happens in that person's

@@ -98,6 +98,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Fristenlauf und Löschen verklemmen sich nicht mehr (#1174). Der Lauf sperrt jetzt den Kunden und den Ort einer Frist,
+  bevor er sie vermerkt, und bei einer Frist, die automatisch löscht, den Datensatz, den sie löscht. Warum: Das Löschen
+  sperrt zuerst den Kunden und nimmt erst danach die Schreibsperren des Betriebs. Der Lauf nahm sie in umgekehrter
+  Reihenfolge, beim Vermerk der Frist, bei der Aufgabe oder Mail an den Kunden und beim automatischen Löschen. Trafen
+  beide aufeinander, brach PostgreSQL eine Seite ab. Daten gingen dabei nicht verloren. Der Abgleich der Fristen mit
+  ihren Quellen kann noch auf dieselbe Weise auf ein Löschen treffen, das kommt mit #1208.
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.
