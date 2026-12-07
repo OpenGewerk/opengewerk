@@ -250,6 +250,15 @@ function differs(current: KeptDeadline, next: Record<string, unknown>): boolean 
 }
 
 /**
+ * The rows a plan touches as one text, in no order: the sources and the
+ * deadlines come without one, and the same rows in another order are the
+ * same plan.
+ */
+function rowsKey(rows: readonly Record<string, unknown>[]): string {
+  return JSON.stringify(rows.map((row) => JSON.stringify(row)).sort())
+}
+
+/**
  * Brings the deadlines of one tenant in line with their sources.
  *
  * A source that asks for a deadline nobody keeps gets one. An open deadline
@@ -259,15 +268,6 @@ function differs(current: KeptDeadline, next: Record<string, unknown>): boolean 
  * over from a new day; the tenant changing the interval of the kind moves only
  * the open ones, since a done deadline was done for its day.
  */
-/**
- * The rows a plan touches as one text, in no order: the sources and the
- * deadlines come without one, and the same rows in another order are the
- * same plan.
- */
-function rowsKey(rows: readonly Record<string, unknown>[]): string {
-  return JSON.stringify(rows.map((row) => JSON.stringify(row)).sort())
-}
-
 export async function reconcileDeadlines<
   Kind extends DeadlineKind,
   Own extends OwnDeadlineColumns,

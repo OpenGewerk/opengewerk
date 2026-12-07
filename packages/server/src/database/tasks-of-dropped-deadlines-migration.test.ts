@@ -21,6 +21,7 @@ const tenant = newId<'tenant'>()
 const paid = newId<'task'>()
 const sharedWithOpen = newId<'task'>()
 const sharedAllDropped = newId<'task'>()
+const sharedWithMoved = newId<'task'>()
 const ofAnotherDay = newId<'task'>()
 const ofDoneDeadline = newId<'task'>()
 const deletedTask = newId<'task'>()
@@ -55,6 +56,7 @@ beforeAll(async () => {
        values ${task(paid, 'Zahlung nachgehen: RE-2026-0001')},
               ${task(sharedWithOpen, 'Geräte prüfen am Objekt Haus Lind')},
               ${task(sharedAllDropped, 'Geräte prüfen am Objekt Haus Berg')},
+              ${task(sharedWithMoved, 'Geräte prüfen am Objekt Haus Eck')},
               ${task(ofAnotherDay, 'Zahlung nachgehen: RE-2026-0002')},
               ${task(ofDoneDeadline, 'Zahlung nachgehen: RE-2026-0003')},
               ${task(deletedTask, 'Zahlung nachgehen: RE-2026-0004')};
@@ -65,6 +67,9 @@ beforeAll(async () => {
               ${deadline(sharedWithOpen, 'open')},
               ${deadline(sharedAllDropped, 'dropped')},
               ${deadline(sharedAllDropped, 'dropped')},
+              ${deadline(sharedWithMoved, 'dropped')},
+              -- Open, but moved to another day since: the task is not of its day.
+              ${deadline(sharedWithMoved, 'open', '2026-10-26')},
               -- Moved to a later day after its reminder: the task is of an older one.
               ${deadline(ofAnotherDay, 'dropped', '2026-10-26')},
               ${deadline(ofDoneDeadline, 'done')},
@@ -91,6 +96,7 @@ describe('the tasks of deadlines dropped before the correction', () => {
       [paid]: 'done',
       [sharedWithOpen]: 'open',
       [sharedAllDropped]: 'done',
+      [sharedWithMoved]: 'done',
       [ofAnotherDay]: 'open',
       [ofDoneDeadline]: 'open',
       // Deleted, and left as it was.

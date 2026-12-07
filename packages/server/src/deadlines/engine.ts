@@ -129,8 +129,10 @@ function bound(
       Record<DeadlineKind['source'], SourceQuery<DeadlineValues>>
     >,
     // The task a reminder made for its day, when the deadline drops out: done,
-    // unless a deadline that is still open shares it; and open again when the
-    // deadline comes back for the same day (#1166).
+    // unless a deadline that is still open shares it for that day; and open
+    // again when the deadline comes back for the same day (#1166). One that
+    // moved to another day since is no longer reminded for its day, and the
+    // task of the old day would otherwise stay open for good.
     afterDropped: async (tx, rows) => {
       const done = rows.map(taskOfTheDay).filter((task) => task !== null)
 
@@ -144,7 +146,8 @@ function bound(
               eq(tasks.status, 'open'),
               isNull(tasks.deletedAt),
               sql`not exists (select 1 from ${deadlines} shared
-                               where shared.task_id = ${tasks.id} and shared.status = 'open')`,
+                               where shared.task_id = ${tasks.id} and shared.status = 'open'
+                                 and shared.reminded_for = shared.due_on)`,
             ),
           )
       }

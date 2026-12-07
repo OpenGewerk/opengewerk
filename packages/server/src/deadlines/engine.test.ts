@@ -425,6 +425,26 @@ describe('a quote that went out', () => {
     await follow(second)
     expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ dropped: 1 })
     expect(await tasksOf()).toMatchObject([{ status: 'done' }])
+
+    // A deadline that shared the task and moved to another day keeps it open
+    // no longer: the task is that of the old day, and nothing closes it later
+    // (#1166).
+    await admin.query('delete from deadlines')
+    await admin.query('delete from tasks')
+
+    const third = await aQuote({ site, number: 'A-2037-0003' })
+    const fourth = await aQuote({ site, number: 'A-2037-0004' })
+
+    await runDeadlinesOf(job, north, dueDay)
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update documents set issued_at = issued_at + interval '7 days' where id = '${fourth}'; commit;`,
+    )
+    expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ moved: 1 })
+
+    await follow(third)
+    expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ dropped: 1 })
+    expect(await tasksOf()).toMatchObject([{ status: 'done' }])
   })
 
   it('drops out when a maintenance contract is made out of the quote (#312)', async () => {
