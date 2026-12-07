@@ -760,12 +760,14 @@ describe('the actions', () => {
 
     const deleting = await aDeletionOf(customers[north] as string)
 
+    let running: Promise<unknown> | undefined
+
     try {
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
 
-      const running = runDeadlinesOf(engine(), north, dueDay)
+      running = runDeadlinesOf(engine(), north, dueDay)
 
-      await whileWaiting(admin, running)
+      await whileWaiting(admin, running, deleting)
       await deleting.query(
         `update deadlines set source_label = 'Gelöscht' where customer_id = $1`,
         [customers[north]],
@@ -775,6 +777,7 @@ describe('the actions', () => {
       expect(await running).toMatchObject({ reminded: 1 })
     } finally {
       await ended(deleting)
+      await running?.catch(() => undefined)
     }
 
     expect(await only()).toMatchObject({ sourceLabel: 'Gelöscht', remindedFor: '2037-09-24' })
@@ -789,16 +792,19 @@ describe('the actions', () => {
 
     const deleting = await aDeletionOf(customers[north] as string)
 
-    try {
-      const running = runDeadlinesOf(engine(), north, dueDay)
+    let running: Promise<unknown> | undefined
 
-      await whileWaiting(admin, running)
+    try {
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, deleting)
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
       await deleting.query('commit')
 
       expect(await running).toMatchObject({ reminded: 1 })
     } finally {
       await ended(deleting)
+      await running?.catch(() => undefined)
     }
 
     expect(await tasksOf()).toMatchObject([{ customerId: customers[north] }])
@@ -818,16 +824,19 @@ describe('the actions', () => {
 
     const deleting = await aDeletionOf(site, 'sites')
 
-    try {
-      const running = runDeadlinesOf(engine(), north, dueDay)
+    let running: Promise<unknown> | undefined
 
-      await whileWaiting(admin, running)
+    try {
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, deleting)
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
       await deleting.query('commit')
 
       expect(await running).toMatchObject({ reminded: 1 })
     } finally {
       await ended(deleting)
+      await running?.catch(() => undefined)
     }
 
     expect(await tasksOf()).toMatchObject([{ siteId: site }])
@@ -919,16 +928,19 @@ describe('the actions', () => {
 
     const deleting = await aDeletionOf(kern)
 
-    try {
-      const running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+    let running: Promise<unknown> | undefined
 
-      await whileWaiting(admin, running)
+    try {
+      running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+
+      await whileWaiting(admin, running, deleting)
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
       await deleting.query('commit')
 
       expect(await running).toMatchObject({ created: 2 })
     } finally {
       await ended(deleting)
+      await running?.catch(() => undefined)
     }
   })
 
@@ -945,16 +957,19 @@ describe('the actions', () => {
 
     const deleting = await aDeletionOf(site, 'sites')
 
-    try {
-      const running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+    let running: Promise<unknown> | undefined
 
-      await whileWaiting(admin, running)
+    try {
+      running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+
+      await whileWaiting(admin, running, deleting)
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
       await deleting.query('commit')
 
       expect(await running).toMatchObject({ created: 2 })
     } finally {
       await ended(deleting)
+      await running?.catch(() => undefined)
     }
   })
 
@@ -973,12 +988,14 @@ describe('the actions', () => {
 
     const deleting = await aDeletionOf(customers[north] as string)
 
+    let running: Promise<unknown> | undefined
+
     try {
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
 
-      const running = runDeadlinesOf(engine(), north, before)
+      running = runDeadlinesOf(engine(), north, before)
 
-      await whileWaiting(admin, running)
+      await whileWaiting(admin, running, deleting)
       await deleting.query(
         `insert into offer_declines (tenant_id, document_id, declined_on) values ($1, $2, '2037-09-11')`,
         [north, quote],
@@ -992,6 +1009,7 @@ describe('the actions', () => {
       expect(await running).toMatchObject({ moved: 0, dropped: 1 })
     } finally {
       await ended(deleting)
+      await running?.catch(() => undefined)
     }
 
     expect(await only()).toMatchObject({ status: 'dropped', sourceLabel: 'Gelöscht' })
@@ -1013,12 +1031,14 @@ describe('the actions', () => {
 
     const deleting = await aDeletionOf(customers[north] as string)
 
+    let running: Promise<unknown> | undefined
+
     try {
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
 
-      const running = runDeadlinesOf(engine(), north, dueDay)
+      running = runDeadlinesOf(engine(), north, dueDay)
 
-      await whileWaiting(admin, running)
+      await whileWaiting(admin, running, deleting)
       await deleting.query(
         `update deadlines set source_label = 'Gelöscht' where customer_id = $1`,
         [customers[north]],
@@ -1027,6 +1047,7 @@ describe('the actions', () => {
       await running
     } finally {
       await ended(deleting)
+      await running?.catch(() => undefined)
     }
 
     expect(await only()).toMatchObject({ status: 'done', sourceLabel: 'Gelöscht' })
@@ -1095,12 +1116,14 @@ describe('the actions', () => {
 
     const deleting = await aDeletionOf(site, 'sites')
 
+    let running: Promise<unknown> | undefined
+
     try {
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
 
-      const running = runDeadlinesOf(engine(), north, dueDay)
+      running = runDeadlinesOf(engine(), north, dueDay)
 
-      await whileWaiting(admin, running)
+      await whileWaiting(admin, running, deleting)
       await deleting.query(`update deadlines set source_label = 'Gelöscht' where site_id = $1`, [
         site,
       ])
@@ -1108,6 +1131,7 @@ describe('the actions', () => {
       await running
     } finally {
       await ended(deleting)
+      await running?.catch(() => undefined)
     }
 
     expect(await only()).toMatchObject({ status: 'done', sourceLabel: 'Gelöscht' })
@@ -1156,6 +1180,8 @@ describe('the actions', () => {
 
     const office = await admin.connect()
 
+    let running: Promise<unknown> | undefined
+
     try {
       await office.query('begin')
       await office.query("set local deadlock_timeout = '10s'")
@@ -1167,9 +1193,9 @@ describe('the actions', () => {
       // Opening it again: the row first, as an update locks it.
       await office.query('select id from deadlines where id = $1 for no key update', [other?.id])
 
-      const running = runDeadlinesOf(job, north, dueDay)
+      running = runDeadlinesOf(job, north, dueDay)
 
-      await whileWaiting(admin, running)
+      await whileWaiting(admin, running, office)
       await office.query(
         `update deadlines set status = 'open', closed_at = null, closed_by = null where id = $1`,
         [other?.id],
@@ -1179,6 +1205,7 @@ describe('the actions', () => {
       expect(await running).toMatchObject({ dropped: 1 })
     } finally {
       await ended(office)
+      await running?.catch(() => undefined)
     }
 
     expect(one?.taskId).toBe(other?.taskId)
@@ -1198,6 +1225,8 @@ describe('the actions', () => {
 
     const office = await admin.connect()
 
+    let running: Promise<unknown> | undefined
+
     try {
       await office.query('begin')
       await office.query("set local deadlock_timeout = '10s'")
@@ -1208,9 +1237,9 @@ describe('the actions', () => {
       )
       await office.query('select id from deadlines where id = $1 for no key update', [deadline?.id])
 
-      const running = runDeadlinesOf(engine(), north, dueDay)
+      running = runDeadlinesOf(engine(), north, dueDay)
 
-      await whileWaiting(admin, running)
+      await whileWaiting(admin, running, office)
       await office.query(
         `update deadlines set status = 'done', closed_at = now(), closed_by = 'olga' where id = $1`,
         [deadline?.id],
@@ -1220,6 +1249,7 @@ describe('the actions', () => {
       expect(await running).toMatchObject({ dropped: 0 })
     } finally {
       await ended(office)
+      await running?.catch(() => undefined)
     }
 
     expect(await only()).toMatchObject({ status: 'done', closedBy: 'olga' })
@@ -1264,10 +1294,12 @@ describe('the actions', () => {
 
     const person = await aPersonAt('tasks', task?.id)
 
-    try {
-      const running = runDeadlinesOf(engine(), north, dueDay)
+    let running: Promise<unknown> | undefined
 
-      await whileWaiting(admin, running)
+    try {
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, person)
       await person.query(`update tasks set title = 'Angebot nachfassen, angerufen' where id = $1`, [
         task?.id,
       ])
@@ -1276,6 +1308,7 @@ describe('the actions', () => {
       expect(await running).toMatchObject({ dropped: 1 })
     } finally {
       await ended(person)
+      await running?.catch(() => undefined)
     }
 
     expect(await tasksOf()).toMatchObject([
@@ -1297,10 +1330,12 @@ describe('the actions', () => {
 
     const person = await aPersonAt('tasks', task?.id)
 
-    try {
-      const running = runDeadlinesOf(engine(), north, dueDay)
+    let running: Promise<unknown> | undefined
 
-      await whileWaiting(admin, running)
+    try {
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, person)
       await person.query(`update tasks set title = 'Angebot nachfassen, angerufen' where id = $1`, [
         task?.id,
       ])
@@ -1309,6 +1344,7 @@ describe('the actions', () => {
       expect(await running).toMatchObject({ reopened: 1 })
     } finally {
       await ended(person)
+      await running?.catch(() => undefined)
     }
 
     expect(await tasksOf()).toMatchObject([
@@ -1334,10 +1370,12 @@ describe('the actions', () => {
 
     const person = await aPersonAt('deadlines', deadline?.id)
 
-    try {
-      const running = runDeadlinesOf(engine(), north, dueDay)
+    let running: Promise<unknown> | undefined
 
-      await whileWaiting(admin, running)
+    try {
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, person)
       await person.query(
         `update deadlines set status = 'done', closed_at = now(), closed_by = 'olga' where id = $1`,
         [deadline?.id],
@@ -1347,6 +1385,7 @@ describe('the actions', () => {
       expect(await running).toMatchObject({ created: 1 })
     } finally {
       await ended(person)
+      await running?.catch(() => undefined)
     }
 
     expect((await kept()).find((row) => row.id === deadline?.id)).toMatchObject({
@@ -1372,10 +1411,12 @@ describe('the actions', () => {
 
     const person = await aPersonAt('deadlines', deadline?.id)
 
-    try {
-      const running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+    let running: Promise<unknown> | undefined
 
-      await whileWaiting(admin, running)
+    try {
+      running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+
+      await whileWaiting(admin, running, person)
       await person.query(
         `update deadlines set status = 'done', closed_at = now(), closed_by = 'olga' where id = $1`,
         [deadline?.id],
@@ -1385,6 +1426,7 @@ describe('the actions', () => {
       expect(await running).toMatchObject({ created: 1 })
     } finally {
       await ended(person)
+      await running?.catch(() => undefined)
     }
   })
 
@@ -1409,10 +1451,12 @@ describe('the actions', () => {
 
     const person = await aPersonAt('tasks', task)
 
-    try {
-      const running = runDeadlinesOf(engine(), north, before)
+    let running: Promise<unknown> | undefined
 
-      await whileWaiting(admin, running)
+    try {
+      running = runDeadlinesOf(engine(), north, before)
+
+      await whileWaiting(admin, running, person)
       await person.query(`update tasks set title = 'Löschanfrage beantwortet' where id = $1`, [
         task,
       ])
@@ -1421,11 +1465,116 @@ describe('the actions', () => {
       expect(await running).toMatchObject({ created: 1 })
     } finally {
       await ended(person)
+      await running?.catch(() => undefined)
     }
 
     expect((await tasksOf()).find((row) => row.id === task)).toMatchObject({
       title: 'Löschanfrage beantwortet',
       status: 'done',
+    })
+  })
+
+  // A task of an answered request for deletion opened again after the pass
+  // locked the tasks `complete` closes: its customer of old aside, the pass
+  // holds no lock on it, and a person who holds it would wait for the write
+  // locks of the pass. The next pass closes it (#1208).
+  it('closes no task of an answered request for deletion that it did not lock first (#1208)', async () => {
+    const task = newId<'task'>()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, status)
+         values ('${task}', '${north}', 'Löschanfrage beantworten', '2037-09-24', 'olga', 'done');
+       insert into deadlines (tenant_id, kind, source_id, source_label, anchor_on, due_on, reminded_for,
+                              task_id, status, closed_at)
+         values ('${north}', 'privacy.erasure_request', '${newId()}', 'Löschanfrage', '2037-09-10',
+                 '2037-09-24', '2037-09-24', '${task}', 'dropped', now());
+       commit;`,
+    )
+    await aQuote()
+
+    let calls = 0
+    const openedMeanwhile = {
+      ...deadlineSourceQueries,
+      quote: async (tx: Parameters<typeof deadlineSourceQueries.quote>[0]) => {
+        calls += 1
+
+        // Planned again under the locks: the task is open again after them.
+        if (calls === 2) {
+          await tx.update(tasks).set({ status: 'open' }).where(eq(tasks.id, task))
+        }
+
+        return deadlineSourceQueries.quote(tx)
+      },
+    }
+    const taskNow = async () => (await tasksOf()).find((row) => row.id === task)
+
+    expect(await runDeadlinesOf(engine({ sources: openedMeanwhile }), north, before)).toMatchObject(
+      { created: 1 },
+    )
+    expect(calls).toBe(2)
+    expect(await taskNow()).toMatchObject({ status: 'open' })
+
+    await runDeadlinesOf(engine(), north, before)
+
+    expect(await taskNow()).toMatchObject({ status: 'done' })
+  })
+
+  // A deadline that hangs on a document alone, as an overdue invoice does,
+  // whose task is done: `complete` closes it, and a deletion of the customer of
+  // the document reaches it by the document. The pass locks that customer
+  // first (#1208). Its kind is none the pass follows here, so only `complete`
+  // writes it.
+  it('locks the customer of the document of a deadline it closes after its task (#1208)', async () => {
+    // No quote, so that the pass, which follows quotes here, plans nothing.
+    const quote = newId<'document'>()
+
+    await admin.query(
+      `insert into documents (id, tenant_id, customer_id, kind, status, number, document_date, issued_at, issued_by, subject)
+       values ($1, $2, $3, 'delivery_note', 'issued', 'LS-2037-0001', '2037-09-10', $4, 'britta', 'Wallbox in der Garage')`,
+      [quote, north, customers[north], issued],
+    )
+    const task = newId<'task'>()
+    const deadline = newId()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, status)
+         values ('${task}', '${north}', 'Zahlung nachgehen', '2037-09-24', 'olga', 'done');
+       insert into deadlines (id, tenant_id, kind, source_id, source_label, anchor_on, due_on, reminded_for,
+                              task_id, document_id, status)
+         values ('${deadline}', '${north}', 'invoice.overdue', '${quote}', 'RE-2037-0001', '2037-09-10',
+                 '2037-09-24', '2037-09-24', '${task}', '${quote}', 'open');
+       commit;`,
+    )
+
+    const job = engine({
+      registry: deadlineRegistry(coreDeadlineKinds.filter((kind) => kind.source === 'quote')),
+    })
+    const deleting = await aDeletionOf(customers[north] as string)
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      await deleting.query('select public.file_naming_lock($1::uuid)', [north])
+
+      running = runDeadlinesOf(job, north, dueDay)
+
+      await whileWaiting(admin, running, deleting)
+      await deleting.query(
+        `update deadlines set source_label = 'Gelöscht' where document_id = $1`,
+        [quote],
+      )
+      await deleting.query('commit')
+      await running
+    } finally {
+      await ended(deleting)
+      await running?.catch(() => undefined)
+    }
+
+    expect((await kept()).find((row) => row.id === deadline)).toMatchObject({
+      status: 'done',
+      sourceLabel: 'Gelöscht',
     })
   })
 

@@ -639,7 +639,7 @@ describe('deleting a site (#848)', () => {
 
       erasing = Promise.resolve(eraseSites([site])).then((answer) => ({ status: answer.status }))
 
-      await whileWaiting(admin, erasing)
+      await whileWaiting(admin, erasing, device)
       await device.query('select public.file_naming_lock($1::uuid)', [north])
       await device.query('commit')
 

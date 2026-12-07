@@ -464,7 +464,7 @@ describe('a transmission that changes a task (#1208)', () => {
         { ...changing(first, {}), patches: [{ field: 'status', from: 'open', to: 'done' }] },
       ])
 
-      await whileWaiting(admin, sent)
+      await whileWaiting(admin, sent, pass)
       await pass.query('select public.file_naming_lock($1::uuid)', [north.id])
       await pass.query('commit')
 
@@ -509,7 +509,7 @@ describe('a transmission that changes a task (#1208)', () => {
         { ...changing(kept, {}), patches: [{ field: 'status', from: 'open', to: 'done' }] },
       ])
 
-      await whileWaiting(admin, sent)
+      await whileWaiting(admin, sent, deleting)
       await deleting.query('select id from tasks where id = $1 for no key update', [kept])
       await deleting.query('commit')
 

@@ -1638,7 +1638,7 @@ describe('deleting a customer (#845)', () => {
 
       erasing = Promise.resolve(erase(customer)).then((answer) => ({ status: answer.status }))
 
-      await whileWaiting(admin, erasing)
+      await whileWaiting(admin, erasing, device)
       // The first write of the transmission.
       await device.query('select public.file_naming_lock($1::uuid)', [north])
       await device.query('commit')

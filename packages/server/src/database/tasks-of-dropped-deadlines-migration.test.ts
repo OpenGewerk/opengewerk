@@ -27,7 +27,7 @@ const ofDoneDeadline = newId<'task'>()
 const deletedTask = newId<'task'>()
 
 let admin: Pool
-let folder: string
+let folder: string | undefined
 
 /** A task the reminder of a deadline made, open as that release left it. */
 function task(id: string, title: string) {
@@ -81,8 +81,14 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  rmSync(folder, { recursive: true, force: true })
-  await admin.end()
+  // Also after a setup that failed half way.
+  try {
+    if (folder !== undefined) {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  } finally {
+    await (admin as Pool | undefined)?.end()
+  }
 })
 
 describe('the tasks of deadlines dropped before the correction', () => {

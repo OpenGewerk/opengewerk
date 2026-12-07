@@ -120,6 +120,8 @@ function bound(
   // The deadlines `complete` may close, per pass: those `lockAheadOfWrites`
   // locked along with their customers and sites.
   const closing = new WeakMap<TenantTransaction, Set<string>>()
+  // And the tasks of requests for deletion it may close: those it locked.
+  const answering = new WeakMap<TenantTransaction, Set<string>>()
 
   return {
     database: job.database,
@@ -192,8 +194,26 @@ function bound(
 
       closing.set(tx, locked)
 
-      const closed = sql`(select id, customer_id, site_id from ${deadlines}
+      const closed = sql`(select id, customer_id, site_id, document_id from ${deadlines}
                           where id = any(${`{${[...locked].join(',')}}`}::uuid[]))`
+      // The tasks of answered requests for deletion `complete` will close,
+      // read once as well, with the tasks of the deadlines the pass writes:
+      // it drops a request answered meanwhile itself. One opened again after
+      // this is closed by the next pass.
+      const { rows: open } = await tx.execute<{ id: string }>(sql`
+        select d.task_id as id from ${deadlines} d
+          join ${tasks} t on t.id = d.task_id and t.tenant_id = d.tenant_id
+         where d.kind = 'privacy.erasure_request' and d.status = 'dropped' and t.status = 'open'`)
+      const tasksToClose = answering.get(tx) ?? new Set<string>()
+
+      for (const id of [
+        ...open.map((row) => row.id),
+        ...rows.map((row) => row['taskId']).filter((id): id is string => typeof id === 'string'),
+      ]) {
+        tasksToClose.add(id.toLowerCase())
+      }
+
+      answering.set(tx, tasksToClose)
 
       await tx.execute(sql`
         select id from customers
@@ -202,6 +222,8 @@ function bound(
             -- an overdue invoice does: a deletion of him reaches it by it.
             or id in (select customer_id from documents where id = any(${idsOf('documentId')}))
             or id in (select customer_id from ${closed} as c)
+            or id in (select customer_id from documents
+                       where id in (select document_id from ${closed} as c))
          order by id
            for key share`)
       await tx.execute(sql`
@@ -229,11 +251,7 @@ function bound(
       // a device or a person writes a task the same way round.
       await tx.execute(sql`
         select id from ${tasks}
-         where id = any(${idsOf('taskId')})
-            or id in (select d.task_id from ${deadlines} d
-                       join ${tasks} t on t.id = d.task_id and t.tenant_id = d.tenant_id
-                       where d.kind = 'privacy.erasure_request' and d.status = 'dropped'
-                         and t.status = 'open')
+         where id = any(${`{${[...tasksToClose].join(',')}}`}::uuid[])
          order by id
            for no key update`)
     },
@@ -395,8 +413,10 @@ function bound(
     },
     complete: async (tx, now) => {
       const locked = [...(closing.get(tx) ?? [])]
+      const lockedTasks = [...(answering.get(tx) ?? [])]
 
       closing.delete(tx)
+      answering.delete(tx)
       // The task its reminder made is done: so is the deadline, by whoever did
       // it. Only one `lockAheadOfWrites` locked with its customer and site
       // (#1208); the next pass closes the others.
@@ -426,6 +446,7 @@ function bound(
            and answered.kind = 'privacy.erasure_request'
            and answered.status = 'dropped'
            and ${tasks.status} = 'open'
+           and ${tasks.id} = any(${`{${lockedTasks.join(',')}}`}::uuid[])
       `)
       // A task of a request for deletion on a customer, made by the version
       // before 0169 while the update ran, loses him here, logged, so that a

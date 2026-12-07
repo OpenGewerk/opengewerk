@@ -125,7 +125,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   sperrt vor seinem ersten Schreiben auch die Fristen, die er schreibt oder nach ihrer erledigten Aufgabe schließt, und
   die Aufgaben, die er schließt oder wieder öffnet. Eine Übertragung vom Gerät sperrt die Aufgaben, die sie ändert, vor
   ihrer ersten Operation und davor die Kunden und Objekte, auf die sie sich bezieht, und das Löschen eines Kunden oder Objekts die Aufgaben, die es leert, vor seinem ersten
-  Schreiben. Eine Frist, deren Aufgabe erst nach diesen Sperren erledigt wird, schließt der nächste Lauf. Warum: Wer
+  Schreiben. Eine Frist, deren Aufgabe erst nach diesen Sperren erledigt wird, schließt der nächste Lauf, ebenso die Aufgabe einer beantworteten Löschanfrage, die erst danach wieder geöffnet wird. Warum: Wer
   eine Frist im Büro erledigte oder eine Aufgabe änderte, sperrte die Zeile zuerst und die Schreibsperren danach, der
   Lauf in umgekehrter Reihenfolge.
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
