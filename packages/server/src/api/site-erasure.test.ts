@@ -1020,6 +1020,8 @@ describe('deleting a site (#848)', () => {
     const elsewhere = newId<'site'>()
     const meter = newId<'installation'>()
     const defect = newId<'defect'>()
+    const contract = newId<'maintenance-contract'>()
+    const holder = newId<'customer'>()
     const step = (statements: string) =>
       admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
     const mail = (cause: string) =>
@@ -1027,8 +1029,20 @@ describe('deleting a site (#848)', () => {
                                 deadline_id)
        select '${north}', 'deadline_due', 'deadline_due:' || id || ':${cause}', 'Elektro Nord', 'bruno@nord.example',
               'Bruno', 'Fällig: ${cause}', 'Objekt: ${cause}', id
-         from deadlines where installation_id = '${meter}' or source_id = '${defect}'`
+         from deadlines where installation_id = '${meter}' or source_id in ('${defect}', '${contract}')`
 
+    // A contract with no site of its own that lists the installation, of
+    // another customer and made without its quote.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into customers (id, tenant_id, kind, name) values ('${holder}', '${north}', 'private', 'Vertrag Garage');
+       insert into maintenance_contracts (id, tenant_id, number, designation, customer_id, quote_id, starts_on,
+                                          first_visit_on, interval_months, term_months, renewal, notice_months,
+                                          price_kind, installation_ids)
+         values ('${contract}', '${north}', 'WV-${contract.slice(-6)}', 'Wartung Garage', '${holder}', gen_random_uuid(),
+                 '${today}', '${today}', 12, 12, 'none', 1, 'effort', array['${meter}']::uuid[]);
+       commit;`,
+    )
     await step(
       `insert into customers (id, tenant_id, kind, name) values ('${newId<'customer'>()}', '${north}', 'private', 'Paul Lindner');
        insert into sites (id, tenant_id, customer_id, designation)
@@ -1039,7 +1053,8 @@ describe('deleting a site (#848)', () => {
          values ('${defect}', '${north}', '${meter}', 'Abdeckung fehlt', now());
        insert into deadlines (tenant_id, kind, source_id, source_label, installation_id, anchor_on, due_on)
          values ('${north}', 'installation.inspection', '${meter}', 'Zählerschrank Garage', '${meter}', '${today}', '${today}'),
-                ('${north}', 'defect.repair', '${defect}', 'Abdeckung fehlt', null, '${today}', '${today}');
+                ('${north}', 'defect.repair', '${defect}', 'Abdeckung fehlt', null, '${today}', '${today}'),
+                ('${north}', 'maintenance.visit', '${contract}', 'Wartung Garage', null, '${today}', '${today}');
        ${mail('vorher')}`,
     )
     await step(`update installations set site_id = '${elsewhere}' where id = '${meter}'`)
@@ -1054,15 +1069,17 @@ describe('deleting a site (#848)', () => {
         await admin.query(
           `select split_part(o.cause, ':', 3) as cause, d.kind, o.subject from mail_outbox o
              join deadlines d on d.id = o.deadline_id
-            where d.installation_id = $1 or d.source_id = $2 order by 1, 2`,
-          [meter, defect],
+            where d.installation_id = $1 or d.source_id in ($2, $3) order by 1, 2`,
+          [meter, defect, contract],
         )
       ).rows,
     ).toEqual([
       { cause: 'nachher', kind: 'defect.repair', subject: 'Fällig: nachher' },
       { cause: 'nachher', kind: 'installation.inspection', subject: 'Fällig: nachher' },
+      { cause: 'nachher', kind: 'maintenance.visit', subject: 'Fällig: nachher' },
       { cause: 'vorher', kind: 'defect.repair', subject: '' },
       { cause: 'vorher', kind: 'installation.inspection', subject: '' },
+      { cause: 'vorher', kind: 'maintenance.visit', subject: '' },
     ])
   })
 

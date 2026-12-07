@@ -218,7 +218,8 @@ AS $$
 		 WHERE e.kind = 'customer'
 		UNION ALL
 		-- Of a site: what is there, through its job, through its installation,
-		-- appliance or contract, and a defect through its installation or job.
+		-- appliance or contract, a contract through an installation it lists,
+		-- and a defect through its installation or job.
 		SELECT e.id, e.created_at, x.tbl, x.id, x.since, x.until, NULL, NULL, x.moved
 		  FROM erased e
 		  JOIN link x ON x.fld = 'site_id' AND x.val = e.record_id AND x.tbl IN ('tasks', 'deadlines')
@@ -241,6 +242,15 @@ AS $$
 		  JOIN link y ON y.tbl IN ('appliances', 'maintenance_contracts') AND y.fld = 'site_id'
 		                 AND y.val = e.record_id
 		  JOIN public.deadlines d ON d.source_id = y.id
+		 WHERE e.kind = 'site'
+		UNION ALL
+		SELECT e.id, e.created_at, 'deadlines', d.id, y.since, y.until, NULL, NULL, y.moved
+		  FROM erased e
+		  JOIN link y ON y.tbl = 'installations' AND y.fld = 'site_id' AND y.val = e.record_id
+		  JOIN (SELECT c.id AS contract_id, ci.id AS installation_id
+		          FROM public.maintenance_contracts c
+		         CROSS JOIN LATERAL unnest(c.installation_ids) AS ci (id)) c ON c.installation_id = y.id
+		  JOIN public.deadlines d ON d.source_id = c.contract_id
 		 WHERE e.kind = 'site'
 		UNION ALL
 		SELECT e.id, e.created_at, 'deadlines', d.id, f.since, f.until, y.since, y.until, f.moved OR y.moved
