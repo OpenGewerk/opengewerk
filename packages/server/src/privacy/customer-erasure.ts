@@ -308,42 +308,18 @@ export async function emptyCustomer(
   const documentsOf = sql`(select id from documents where customer_id = ${k})`
   const sitesOf = sql`(select id from sites where customer_id = ${k})`
   const appointmentsOf = sql`(select id from appointments where job_id in ${jobsOf})`
-  const requestsOf = sql`(select id from early_start_requests where job_id in ${jobsOf})`
   const deadlinesOf = sql`(select id from deadlines
     where customer_id = ${k} or job_id in ${jobsOf} or document_id in ${documentsOf})`
   const tasksOf = sql`(select id from tasks
     where customer_id = ${k} or job_id in ${jobsOf} or site_id in ${sitesOf})`
-  // The task of a request for deletion hangs on no customer since
-  // GHSA-pp52-55hm-2pv7; a mail written for it before that names him.
-  const requestTasksOf = sql`(select d.task_id from deadlines d
-    join erasure_requests r on r.tenant_id = d.tenant_id and r.id = d.source_id
-    where d.kind = 'privacy.erasure_request' and r.customer_id = ${k} and d.task_id is not null)`
   const touched: Touched[] = []
   const take = async (table: string, query: ReturnType<typeof sql>) => {
     touched.push({ table, ids: await ids(tx, query) })
   }
 
-  // The outbox belongs to the foundation: what it holds of the customer is
-  // emptied, and a mail still waiting is given up, so that none goes out.
-  // What a failed one said goes as well: the answer of a mail server that
-  // refused it names the address (opengewerk#1214).
-  await take(
-    'mail_outbox',
-    sql`update mail_outbox
-       set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
-           status = case when status = 'pending' then 'failed' else status end,
-           last_error = case when status = 'sent' then last_error else 'Kunde gelöscht' end
-     where document_id in ${documentsOf} or job_id in ${jobsOf} or appointment_id in ${appointmentsOf}
-        or early_start_request_id in ${requestsOf} or deadline_id in ${deadlinesOf}
-        or customer_id = ${k}
-        -- The mail of a task due names the customer, its site or its job, and
-        -- hangs on the task alone (GHSA-vjv2-xvpr-pp34).
-        or task_id in ${tasksOf} or task_id in ${requestTasksOf}
-        -- A reminder written before its customer was kept with it names the
-        -- customer in its cause and nothing else (opengewerk#896).
-        or (kind = 'customer_reminder' and cause like 'customer_reminder:%:' || ${k} || ':%')
-    returning id`,
-  )
+  // The outbox belongs to the foundation. Its mails about the customer are
+  // emptied once for the whole confirmation, by what each was about when it
+  // was written (`emptyMails`, opengewerk#1215).
 
   // What stays on the server goes.
   // A payment that booked into the journal stays with its bookings, which are

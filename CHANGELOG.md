@@ -178,18 +178,18 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Sicherheit
 
 - Die Löschung eines Kunden oder Objekts leert auch Mails über das, was ihm gehörte, als sie geschrieben wurden, und
-  seitdem zu einem anderen umgezogen ist (#1215, GHSA-82h8-4fj7-889r): ein Objekt oder Auftrag bei einem anderen Kunden, eine Aufgabe, ein
-  Auftrag oder eine Anlage an einem anderen Objekt, auch über zwei Schritte. Bisher suchte sie nur über die Bezüge von
-  heute, und solche Mails nannten den Gelöschten weiter. Aus den Umzügen der Schlüssel nimmt sie, von wann bis wann ein
-  Bezug galt; eine Mail aus der Zeit davor oder danach nennt einen anderen und bleibt. „Reste schwärzen“ holt das für
-  frühere Löschungen nach (Migrationen 0178 und 0179). Die Umzüge der Schlüssel hält eine eigene Tabelle `key_moves`
-  ohne Namen fest, die das Schwärzen nicht erreicht; sonst fände eine Löschung den Weg nicht mehr, wenn eine frühere
-  die Historie eines Objekts im Änderungsprotokoll geschwärzt hat (ADR 0013, Nachtrag vom 07.12.2026). Einschränkung:
-  Umzüge, die eine Löschung vor diesem Update schon geschwärzt hat, kann die Migration nicht mehr übernehmen, und eine
-  Mail, die geschrieben wird, während eine länger laufende Transaktion denselben Bezug umhängt, kann dem neuen Bezug
-  zufallen, weil der Zeitpunkt eines Umzugs der Beginn seiner Transaktion ist. Ändert sich die Liste der Anlagen eines
-  Wartungsvertrags, hält das keine Tabelle als Umzug fest. Die Auskunft an einen Kunden nennt seine
-  Umzüge, mit Kennungen nur dort, wo sie seine eigenen sind.
+  seitdem zu einem anderen gegangen ist (#1215, GHSA-82h8-4fj7-889r): ein Objekt oder Auftrag bei einem anderen Kunden,
+  eine Aufgabe, ein Auftrag oder eine Anlage an einem anderen Objekt, auch über zwei Schritte. Bisher suchte sie nur
+  über die Bezüge von heute, und solche Mails nannten den Gelöschten weiter. Jetzt hält die Tabelle `mail_subjects`
+  beim Einreihen einer Mail fest, welche Kunden und Objekte sie betrifft, mit Kennungen und ohne Namen, und die
+  Löschung liest nur noch dort. Eine Mail über das, was erst später zu ihm kam, bleibt stehen (#1217), egal wie nah
+  die Zeitpunkte von Mail und Umzug beieinander liegen. Das Schwärzen erreicht die Tabelle nicht: Eine spätere Löschung
+  findet die Mail auch dann, wenn eine frühere die Historie im Änderungsprotokoll geschwärzt hat (ADR 0013, Nachtrag
+  vom 07.12.2026). Neu geht eine Mail über einen Auftrag auch mit der Löschung seines Objekts. „Reste schwärzen“ holt
+  das für frühere Löschungen nach. Einschränkung: Für Mails von vor diesem Update rechnet Migration 0178 die Bezüge
+  einmal aus dem Änderungsprotokoll nach. Dort gilt der Beginn einer Transaktion als Zeitpunkt des Umzugs, Umzüge, die
+  eine Löschung schon geschwärzt hat, fehlen, und die Anlagen eines Wartungsvertrags zählen so, wie die Liste heute
+  ist. Die Auskunft an einen Kunden nennt die Mails, die ihn oder eines seiner Objekte betrafen, mit ihren Kennungen.
 - Die Löschung eines Kunden oder Objekts leert jetzt auch den Fehlertext einer Mail, die vorher fehlgeschlagen war
   (#1214, GHSA-5fh3-qwjq-hmm2). Das ist die Antwort des Mailservers, und bei einer abgelehnten Adresse nennt sie diese.
   Bisher blieb sie im Postausgang stehen. Für frühere Löschungen holt „Reste schwärzen“ unter „Einstellungen,

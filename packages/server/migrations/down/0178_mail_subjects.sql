@@ -1,5 +1,7 @@
--- Takes back 0178: the mails of a deletion are found as 0177 found them,
--- without what moved away before it. What was emptied with it stays emptied.
+-- Takes back 0178: the mails of a deletion are found as 0177 found them, over
+-- the links of today. What was emptied with it stays emptied.
+DROP TRIGGER "record_mail_subjects" ON "mail_outbox";--> statement-breakpoint
+DROP FUNCTION "record_mail_subjects"();--> statement-breakpoint
 DROP FUNCTION IF EXISTS "erasure_mails"(uuid);--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "erasure_mails"() RETURNS TABLE (erasure_id uuid, mail_id uuid)
 	LANGUAGE sql
@@ -198,4 +200,5 @@ AS $$
 		 WHERE e.kind = 'site' AND o.tenant_id = tenant.id
 	)
 	SELECT p.erasure_id, p.mail_id FROM pairs p
-$$;
+$$;--> statement-breakpoint
+DROP TABLE "mail_subjects";

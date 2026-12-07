@@ -471,6 +471,7 @@ describe('the answer to a customer', () => {
         'job_notes',
         'jobs',
         'mail_outbox',
+        'mail_subjects',
         'sites',
       ].sort(),
     )
@@ -509,79 +510,54 @@ describe('the answer to a customer', () => {
     expect(text).not.toContain('paul@')
   })
 
-  // A site of his went to another customer and one of another came to him:
-  // the answer says what moved and when, and names the other side only where
-  // it is his own (opengewerk#1215).
-  it('gives the moves of his keys, and no key of somebody else', async () => {
-    const { family, customer } = await seidel()
+  // The answer says which mails were about him or one of his sites when they
+  // were written, by their keys, and none about somebody else
+  // (opengewerk#1215).
+  it('gives which mails were about him, and none about somebody else', async () => {
+    const { customer } = await seidel()
     const other = newId<'customer'>()
-    const [gone, come] = [newId<'site'>(), newId<'site'>()]
-    const meter = newId<'installation'>()
-    const step = (statements: string) =>
-      admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
+    const theirs = newId<'site'>()
+    const [mine, notMine] = [newId<'task'>(), newId<'task'>()]
+    const [aboutHim, aboutThem] = [newId(), newId()]
+    const mail = (id: string, task: string) =>
+      `insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject,
+                                body, task_id)
+       values ('${id}', '${north}', 'task_due', 'task_due:${id}', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+               'Fällig', 'Objekt', '${task}')`
 
-    // Moves of another business first, so that the count of the table runs
-    // ahead of the numbers of this answer.
-    const [elsewhere, theirs] = [newId<'customer'>(), newId<'site'>()]
-
-    await step(
-      `insert into customers (id, tenant_id, kind, name)
-         values ('${elsewhere}', '${south}', 'private', 'Sven Süd'), ('${newId<'customer'>()}', '${south}', 'private', 'Sara Süd');
-       insert into sites (id, tenant_id, customer_id, designation) values ('${theirs}', '${south}', '${elsewhere}', 'Süd 1');
-       update sites set customer_id = (select id from customers where name = 'Sara Süd' and tenant_id = '${south}')
-        where id = '${theirs}';
-       update sites set customer_id = '${elsewhere}' where id = '${theirs}'`,
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Otto Andere');
+       insert into sites (id, tenant_id, customer_id, designation) values ('${theirs}', '${north}', '${other}', 'Scheune');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         select '${mine}', '${north}', 'Zähler', current_date, 'bruno', id from sites
+          where customer_id = '${customer}' limit 1;
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${notMine}', '${north}', 'Zähler', current_date, 'bruno', '${theirs}');
+       ${mail(aboutHim, mine)};
+       ${mail(aboutThem, notMine)};
+       commit;`,
     )
-    await step(
-      `insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Otto Andere');
-       insert into sites (id, tenant_id, customer_id, designation)
-         values ('${gone}', '${north}', '${customer}', 'Laube ${family}'), ('${come}', '${north}', '${other}', 'Scheune');
-       insert into installations (id, tenant_id, site_id, kind, designation)
-         select '${meter}', '${north}', id, 'meter_cabinet', 'Zählerschrank' from sites
-          where customer_id = '${customer}' and id not in ('${gone}') limit 1`,
-    )
-    const [ofHis] = (
-      await admin.query<{ site_id: string }>('select site_id from installations where id = $1', [
-        meter,
-      ])
+    const [hisSite] = (
+      await admin.query<{ site_id: string }>('select site_id from tasks where id = $1', [mine])
     ).rows
-    await step(
-      `update sites set customer_id = '${other}' where id = '${gone}';
-       update sites set customer_id = '${customer}' where id = '${come}';
-       update installations set site_id = '${come}' where id = '${meter}';
-       update installations set site_id = '${gone}' where id = '${meter}'`,
-    )
 
     const id = (await record('customer', customer).expect(201)).body.request.id as string
     const { json } = await answerOf(id)
 
     expect(
-      (json.tables['key_moves'] ?? [])
-        .map((row) => [
-          row['table_name'],
-          row['field'],
-          row['record_id'],
-          row['old_value'],
-          row['new_value'],
-        ])
-        .sort((left, right) => String(left[2]).localeCompare(String(right[2]))),
+      (json.tables['mail_subjects'] ?? [])
+        .map(
+          (row) => `${String(row['mail_id'])}:${String(row['kind'])}:${String(row['record_id'])}`,
+        )
+        .filter((row) => row.startsWith(aboutHim) || row.startsWith(aboutThem))
+        .sort(),
     ).toEqual(
-      [
-        ['sites', 'customer_id', come, null, customer],
-        ['sites', 'customer_id', null, customer, null],
-        // An installation of his site went to the site that came to him, and
-        // on to the one that went: neither the installation nor that site is
-        // his any more.
-        ['installations', 'site_id', null, ofHis?.site_id, come],
-        ['installations', 'site_id', null, come, null],
-      ].sort((left, right) => String(left[2]).localeCompare(String(right[2]))),
+      [`${aboutHim}:customer:${customer}`, `${aboutHim}:site:${hisSite?.site_id ?? ''}`].sort(),
     )
-    // Numbered within the answer, not by the count of every business.
-    expect((json.tables['key_moves'] ?? []).map((row) => row['sequence'])).toEqual([1, 2, 3, 4])
-    // The rows of the moves name neither the other customer nor the site that
-    // went to him.
-    expect(JSON.stringify(json.tables['key_moves'])).not.toContain(other)
-    expect(JSON.stringify(json.tables['key_moves'])).not.toContain(gone)
+    expect(JSON.stringify(json.tables['mail_subjects'])).not.toContain(other)
+    expect(JSON.stringify(json.tables['mail_subjects'])).not.toContain(theirs)
   })
 
   it('stands in the change log with who drew it, and comes again on request', async () => {

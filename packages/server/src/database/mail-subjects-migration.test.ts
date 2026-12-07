@@ -1,0 +1,204 @@
+import { rmSync } from 'node:fs'
+
+import { newId } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { runMigrations } from './migrations.js'
+import { connect, migrationsFolderUpTo, ownerDatabaseUrl, resetSchema } from './test-database.js'
+
+/**
+ * Migration 0178 with what the mails written before it were about
+ * (opengewerk#1215), tested the way an installation goes through it: a
+ * database on 0177 with mails and the moves of their keys in the change log,
+ * one side of a move blacked out, then the migrations of this release as the
+ * owner, and mails written after them.
+ */
+
+/** The migrations up to 0177, the last before `mail_subjects`. */
+const beforeSubjects = 178
+
+const tenant = newId<'tenant'>()
+const otherTenant = newId<'tenant'>()
+const [first, second, third, fourth] = [
+  newId<'customer'>(),
+  newId<'customer'>(),
+  newId<'customer'>(),
+  newId<'customer'>(),
+]
+const [site, blacked, elsewhere] = [newId<'site'>(), newId<'site'>(), newId<'site'>()]
+const [task, blackedTask, laterTask] = [newId<'task'>(), newId<'task'>(), newId<'task'>()]
+const [early, late, between] = [newId(), newId(), newId()]
+
+let admin: Pool
+let folder: string | undefined
+
+/** An entry of the log as the trigger wrote it, its fingerprint aside. */
+function entry(
+  sequence: number,
+  table: string,
+  record: string,
+  field: string,
+  before: string | null,
+  after: string | null,
+  at: string,
+) {
+  const value = (text: string | null) => (text === null ? 'null' : `'${text}'`)
+
+  return `('${tenant}', gen_random_uuid(), '${table}', '${record}', 'update', '${field}',
+           ${value(before)}, ${value(after)}, '${at}', ${String(sequence)}, 'x', 'opengewerk_app')`
+}
+
+/** A mail about a task, written at a time. */
+function mail(id: string, about: string, at: string) {
+  return `('${id}', '${tenant}', 'task_due', 'task_due:${id}', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+           'Fällig', 'Kunde', '${about}', '${at}')`
+}
+
+/** The subjects of a mail, sorted. */
+async function subjectsOf(mailId: string): Promise<string[]> {
+  const { rows } = await admin.query<{ kind: string; record_id: string }>(
+    'select kind, record_id from mail_subjects where mail_id = $1 order by kind, record_id',
+    [mailId],
+  )
+
+  return rows.map((row) => `${row.kind}:${row.record_id}`)
+}
+
+const sorted = (subjects: string[]) => [...subjects].sort()
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetSchema(admin)
+  folder = migrationsFolderUpTo(beforeSubjects)
+  await runMigrations(ownerDatabaseUrl(), folder)
+
+  // The rows and the log as that release wrote them, past the triggers that
+  // would want a chain: the migration reads only these columns. The site went
+  // from the first customer to the second; the other site from the first to
+  // the third, the new side of that change blacked out by a deletion, and on
+  // to the fourth.
+  await admin.query(
+    `begin;
+     set local session_replication_role = replica;
+     insert into tenants (id, name) values ('${tenant}', 'Elektro Nord GmbH'), ('${otherTenant}', 'Elektro Süd GmbH');
+     insert into customers (id, tenant_id, kind, name) values
+       ('${first}', '${tenant}', 'private', 'Erste'), ('${second}', '${tenant}', 'private', 'Zweite'),
+       ('${third}', '${tenant}', 'private', 'Dritte'), ('${fourth}', '${tenant}', 'private', 'Vierte');
+     insert into sites (id, tenant_id, customer_id, designation) values
+       ('${site}', '${tenant}', '${second}', 'Hof'), ('${blacked}', '${tenant}', '${fourth}', 'Scheune'),
+       ('${elsewhere}', '${tenant}', '${fourth}', 'Anderswo');
+     insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id) values
+       ('${task}', '${tenant}', 'Zähler', current_date, 'bruno', '${site}'),
+       ('${blackedTask}', '${tenant}', 'Zähler', current_date, 'bruno', '${blacked}'),
+       ('${laterTask}', '${tenant}', 'Zähler', current_date, 'bruno', '${elsewhere}');
+     insert into audit_entries (tenant_id, change_id, table_name, record_id, operation, field, old_value, new_value,
+                                changed_at, sequence, hash, database_role)
+       values ${entry(900001, 'sites', site, 'customer_id', first, second, '2026-11-02 08:00+01')},
+              ${entry(900002, 'sites', blacked, 'customer_id', first, null, '2026-11-02 08:00+01')},
+              ${entry(900003, 'sites', blacked, 'customer_id', third, fourth, '2026-11-04 08:00+01')};
+     insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                              task_id, created_at)
+       values ${mail(early, task, '2026-11-01 08:00+01')}, ${mail(late, task, '2026-11-03 08:00+01')},
+              ${mail(between, blackedTask, '2026-11-03 08:00+01')};
+     commit;`,
+  )
+
+  await runMigrations(ownerDatabaseUrl())
+})
+
+afterAll(async () => {
+  await admin.end()
+
+  if (folder !== undefined) {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+describe('what the mails from before 0178 were about (opengewerk#1215)', () => {
+  it('takes the customer a mail was about from the history of its keys', async () => {
+    expect(await subjectsOf(early)).toEqual(sorted([`customer:${first}`, `site:${site}`]))
+    expect(await subjectsOf(late)).toEqual(sorted([`customer:${second}`, `site:${site}`]))
+  })
+
+  it('takes a side of a change a deletion blacked out from the change after it', async () => {
+    expect(await subjectsOf(between)).toEqual(sorted([`customer:${third}`, `site:${blacked}`]))
+  })
+})
+
+describe('what a mail written since is about (opengewerk#1215)', () => {
+  it('is what its links name when it is written, and stays when they move', async () => {
+    const written = newId()
+
+    await admin.query(
+      `begin;
+       set local role opengewerk_app;
+       select set_config('app.tenant_id', '${tenant}', true);
+       select set_config('app.user_id', 'bruno', true);
+       insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject,
+                                body, task_id)
+         values ('${written}', '${tenant}', 'task_due', 'task_due:${written}', 'Elektro Nord', 'bruno@nord.example',
+                 'Bruno', 'Fällig', 'Kunde', '${laterTask}');
+       commit;`,
+    )
+
+    expect(await subjectsOf(written)).toEqual(sorted([`customer:${fourth}`, `site:${elsewhere}`]))
+
+    await admin.query(
+      `begin;
+       set local role opengewerk_app;
+       select set_config('app.tenant_id', '${tenant}', true);
+       select set_config('app.user_id', 'bruno', true);
+       update tasks set site_id = '${site}' where id = '${laterTask}';
+       update sites set customer_id = '${first}' where id = '${elsewhere}';
+       commit;`,
+    )
+
+    expect(await subjectsOf(written)).toEqual(sorted([`customer:${fourth}`, `site:${elsewhere}`]))
+  })
+
+  it('lets the application change and remove none, and add none beside a mail of another business', async () => {
+    const attempt = async (statement: string) => {
+      const application = await admin.connect()
+
+      try {
+        await application.query('begin')
+        await application.query('set local role opengewerk_app')
+        await application.query("select set_config('app.tenant_id', $1, true)", [tenant])
+        await application.query(statement)
+
+        return ''
+      } catch (error) {
+        return (error as Error).message
+      } finally {
+        await application.query('rollback')
+        application.release()
+      }
+    }
+
+    const southern = newId()
+
+    await admin.query(
+      `begin;
+       set local session_replication_role = replica;
+       insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body)
+         values ('${southern}', '${otherTenant}', 'task_due', 'task_due:${southern}', 'Elektro Süd', 'sven@sued.example',
+                 'Sven', 'Fällig', 'Kunde');
+       commit;`,
+    )
+
+    expect(await attempt(`delete from mail_subjects where mail_id = '${early}'`)).toContain(
+      'permission denied',
+    )
+    expect(
+      await attempt(`update mail_subjects set record_id = '${fourth}' where mail_id = '${early}'`),
+    ).toContain('permission denied')
+    expect(
+      await attempt(
+        `insert into mail_subjects (tenant_id, mail_id, kind, record_id)
+         values ('${tenant}', '${southern}', 'customer', '${first}')`,
+      ),
+    ).toContain('row-level security')
+    expect(await subjectsOf(early)).toEqual(sorted([`customer:${first}`, `site:${site}`]))
+  })
+})

@@ -1,0 +1,394 @@
+CREATE TABLE "mail_subjects" (
+	"tenant_id" uuid NOT NULL,
+	"mail_id" uuid NOT NULL,
+	"kind" text NOT NULL,
+	"record_id" uuid NOT NULL,
+	CONSTRAINT "mail_subjects_mail_id_kind_record_id_pk" PRIMARY KEY("mail_id","kind","record_id"),
+	CONSTRAINT "mail_subjects_kind" CHECK ("mail_subjects"."kind" in ('customer', 'site'))
+);
+--> statement-breakpoint
+ALTER TABLE "mail_subjects" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "mail_subjects" ADD CONSTRAINT "mail_subjects_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "mail_subjects_record_idx" ON "mail_subjects" USING btree ("tenant_id","kind","record_id");--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "mail_subjects" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("mail_subjects"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("mail_subjects"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "beside_a_mail_of_its_tenant" ON "mail_subjects" AS RESTRICTIVE FOR INSERT TO "opengewerk_app" WITH CHECK (exists (select 1 from mail_outbox m
+        where m.tenant_id = "mail_subjects"."tenant_id" and m.id = "mail_subjects"."mail_id"));--> statement-breakpoint
+GRANT SELECT, INSERT ON "mail_subjects" TO "opengewerk_app";--> statement-breakpoint
+-- Which customers and sites a mail is about, from the rows the transaction
+-- that writes it sees (opengewerk#1215): of its task, its own, its job's and
+-- its site's customer, its site and its job's; of its deadline, its own, its
+-- job's and its document's customer, and every site it hangs on; of its job,
+-- the job of its appointment or of its early start, the job's customer and
+-- site; of its document, its customer; and the customer it went to. As the
+-- role that writes the mail: what it reads, the mail names. The paths are
+-- those a deletion empties a mail by.
+CREATE FUNCTION "record_mail_subjects"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	INSERT INTO public.mail_subjects (tenant_id, mail_id, kind, record_id)
+	SELECT DISTINCT new.tenant_id, new.id, s.kind, s.record_id
+	  FROM (
+		SELECT 'customer' AS kind, t.customer_id AS record_id
+		  FROM public.tasks t WHERE t.tenant_id = new.tenant_id AND t.id = new.task_id
+		UNION ALL
+		SELECT 'customer', j.customer_id
+		  FROM public.tasks t JOIN public.jobs j ON j.tenant_id = t.tenant_id AND j.id = t.job_id
+		 WHERE t.tenant_id = new.tenant_id AND t.id = new.task_id
+		UNION ALL
+		SELECT 'customer', p.customer_id
+		  FROM public.tasks t JOIN public.sites p ON p.tenant_id = t.tenant_id AND p.id = t.site_id
+		 WHERE t.tenant_id = new.tenant_id AND t.id = new.task_id
+		UNION ALL
+		SELECT 'site', t.site_id
+		  FROM public.tasks t WHERE t.tenant_id = new.tenant_id AND t.id = new.task_id
+		UNION ALL
+		SELECT 'site', j.site_id
+		  FROM public.tasks t JOIN public.jobs j ON j.tenant_id = t.tenant_id AND j.id = t.job_id
+		 WHERE t.tenant_id = new.tenant_id AND t.id = new.task_id
+		UNION ALL
+		-- The task of a request for deletion names its customer.
+		SELECT 'customer', r.customer_id
+		  FROM public.deadlines d JOIN public.erasure_requests r ON r.tenant_id = d.tenant_id AND r.id = d.source_id
+		 WHERE d.tenant_id = new.tenant_id AND d.kind = 'privacy.erasure_request' AND d.task_id = new.task_id
+		UNION ALL
+		SELECT 'customer', d.customer_id
+		  FROM public.deadlines d WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		UNION ALL
+		SELECT 'customer', j.customer_id
+		  FROM public.deadlines d JOIN public.jobs j ON j.tenant_id = d.tenant_id AND j.id = d.job_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		UNION ALL
+		SELECT 'customer', c.customer_id
+		  FROM public.deadlines d JOIN public.documents c ON c.tenant_id = d.tenant_id AND c.id = d.document_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		UNION ALL
+		SELECT 'site', d.site_id
+		  FROM public.deadlines d WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		UNION ALL
+		SELECT 'site', i.site_id
+		  FROM public.deadlines d JOIN public.installations i ON i.tenant_id = d.tenant_id AND i.id = d.installation_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		UNION ALL
+		SELECT 'site', j.site_id
+		  FROM public.deadlines d JOIN public.jobs j ON j.tenant_id = d.tenant_id AND j.id = d.job_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		UNION ALL
+		-- The appliance, defect or maintenance contract it comes from, and an
+		-- installation such a contract lists.
+		SELECT 'site', a.site_id
+		  FROM public.deadlines d JOIN public.appliances a ON a.tenant_id = d.tenant_id AND a.id = d.source_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		UNION ALL
+		SELECT 'site', i.site_id
+		  FROM public.deadlines d
+		  JOIN public.defects f ON f.tenant_id = d.tenant_id AND f.id = d.source_id
+		  JOIN public.installations i ON i.tenant_id = f.tenant_id AND i.id = f.installation_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		UNION ALL
+		SELECT 'site', j.site_id
+		  FROM public.deadlines d
+		  JOIN public.defects f ON f.tenant_id = d.tenant_id AND f.id = d.source_id
+		  JOIN public.jobs j ON j.tenant_id = f.tenant_id AND j.id = f.job_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		UNION ALL
+		SELECT 'site', c.site_id
+		  FROM public.deadlines d JOIN public.maintenance_contracts c ON c.tenant_id = d.tenant_id AND c.id = d.source_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		UNION ALL
+		SELECT 'site', i.site_id
+		  FROM public.deadlines d
+		  JOIN public.maintenance_contracts c ON c.tenant_id = d.tenant_id AND c.id = d.source_id
+		  CROSS JOIN LATERAL unnest(c.installation_ids) AS ci (id)
+		  JOIN public.installations i ON i.tenant_id = c.tenant_id AND i.id = ci.id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		UNION ALL
+		SELECT x.kind, x.record_id
+		  FROM public.jobs j
+		  CROSS JOIN LATERAL (VALUES ('customer', j.customer_id), ('site', j.site_id)) AS x (kind, record_id)
+		 WHERE j.tenant_id = new.tenant_id
+		   AND (j.id = new.job_id
+		     OR j.id = (SELECT a.job_id FROM public.appointments a
+		                 WHERE a.tenant_id = new.tenant_id AND a.id = new.appointment_id)
+		     OR j.id = (SELECT r.job_id FROM public.early_start_requests r
+		                 WHERE r.tenant_id = new.tenant_id AND r.id = new.early_start_request_id))
+		UNION ALL
+		SELECT 'customer', c.customer_id
+		  FROM public.documents c WHERE c.tenant_id = new.tenant_id AND c.id = new.document_id
+		UNION ALL
+		SELECT 'customer', new.customer_id
+	  ) AS s (kind, record_id)
+	 WHERE s.record_id IS NOT NULL
+	ON CONFLICT DO NOTHING;
+
+	RETURN NULL;
+END;
+$$;--> statement-breakpoint
+-- Also for a mail written past the checks, as a test or a repair writes it:
+-- what it is about is known only while it is written.
+CREATE TRIGGER "record_mail_subjects"
+	AFTER INSERT OR UPDATE OF "task_id", "deadline_id", "job_id", "document_id", "appointment_id",
+	                          "early_start_request_id", "customer_id" ON "mail_outbox"
+	FOR EACH ROW EXECUTE FUNCTION "record_mail_subjects"();--> statement-breakpoint
+ALTER TABLE "mail_outbox" ENABLE ALWAYS TRIGGER "record_mail_subjects";--> statement-breakpoint
+ALTER TABLE "tasks" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "jobs" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "sites" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "documents" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "deadlines" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "installations" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "appliances" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "defects" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "maintenance_contracts" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "appointments" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "early_start_requests" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "erasure_requests" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "mail_outbox" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+-- What every mail written before this update was about, from the history of
+-- its keys in the change log as far as that still holds it: which key a
+-- field held from when until when. Since when a value held is the latest
+-- time among the changes up to it in their order. A side of a change that a
+-- deletion blacked out takes the other side of its neighbour, or the value
+-- of today after the last change. A field that never changed holds its
+-- value of today for all time. As the owner, past the policies of the tables
+-- it reads; the change log is open to the owner.
+CREATE TEMPORARY TABLE mail_subject_links AS
+	WITH moves AS (
+		SELECT a.tenant_id, a.table_name AS tbl, a.record_id AS id, a.field AS fld, a.sequence,
+		       nullif(a.old_value, '')::uuid AS old_value, nullif(a.new_value, '')::uuid AS new_value, a.changed_at
+		  FROM audit_entries a
+		 WHERE a.operation = 'update' AND ((a.table_name = 'sites' AND a.field IN ('customer_id')) OR (a.table_name = 'jobs' AND a.field IN ('customer_id', 'site_id')) OR (a.table_name = 'tasks' AND a.field IN ('customer_id', 'site_id', 'job_id')) OR (a.table_name = 'documents' AND a.field IN ('customer_id')) OR (a.table_name = 'deadlines' AND a.field IN ('customer_id', 'site_id', 'job_id', 'document_id', 'installation_id')) OR (a.table_name = 'installations' AND a.field IN ('site_id')) OR (a.table_name = 'appliances' AND a.field IN ('site_id')) OR (a.table_name = 'defects' AND a.field IN ('installation_id', 'job_id')) OR (a.table_name = 'maintenance_contracts' AND a.field IN ('site_id')))
+	),
+	today (tenant_id, tbl, id, fld, val) AS (
+		SELECT r.tenant_id, 'sites', r.id, 'customer_id', r.customer_id FROM sites r
+		UNION ALL SELECT r.tenant_id, 'jobs', r.id, 'customer_id', r.customer_id FROM jobs r
+		UNION ALL SELECT r.tenant_id, 'jobs', r.id, 'site_id', r.site_id FROM jobs r
+		UNION ALL SELECT r.tenant_id, 'tasks', r.id, 'customer_id', r.customer_id FROM tasks r
+		UNION ALL SELECT r.tenant_id, 'tasks', r.id, 'site_id', r.site_id FROM tasks r
+		UNION ALL SELECT r.tenant_id, 'tasks', r.id, 'job_id', r.job_id FROM tasks r
+		UNION ALL SELECT r.tenant_id, 'documents', r.id, 'customer_id', r.customer_id FROM documents r
+		UNION ALL SELECT r.tenant_id, 'deadlines', r.id, 'customer_id', r.customer_id FROM deadlines r
+		UNION ALL SELECT r.tenant_id, 'deadlines', r.id, 'site_id', r.site_id FROM deadlines r
+		UNION ALL SELECT r.tenant_id, 'deadlines', r.id, 'job_id', r.job_id FROM deadlines r
+		UNION ALL SELECT r.tenant_id, 'deadlines', r.id, 'document_id', r.document_id FROM deadlines r
+		UNION ALL SELECT r.tenant_id, 'deadlines', r.id, 'installation_id', r.installation_id FROM deadlines r
+		UNION ALL SELECT r.tenant_id, 'installations', r.id, 'site_id', r.site_id FROM installations r
+		UNION ALL SELECT r.tenant_id, 'appliances', r.id, 'site_id', r.site_id FROM appliances r
+		UNION ALL SELECT r.tenant_id, 'defects', r.id, 'installation_id', r.installation_id FROM defects r
+		UNION ALL SELECT r.tenant_id, 'defects', r.id, 'job_id', r.job_id FROM defects r
+		UNION ALL SELECT r.tenant_id, 'maintenance_contracts', r.id, 'site_id', r.site_id FROM maintenance_contracts r
+	),
+	steps AS (
+		SELECT m.tenant_id, m.tbl, m.id, m.fld, m.sequence, m.new_value AS val,
+		       lead(m.old_value) OVER w AS next_old, lead(m.sequence) OVER w AS next_sequence,
+		       max(m.changed_at) OVER w AS since
+		  FROM moves m
+		WINDOW w AS (PARTITION BY m.tenant_id, m.tbl, m.id, m.fld ORDER BY m.sequence)
+		UNION ALL
+		(SELECT DISTINCT ON (m.tenant_id, m.tbl, m.id, m.fld)
+		        m.tenant_id, m.tbl, m.id, m.fld, 0, m.old_value, NULL::uuid, m.sequence, '-infinity'::timestamptz
+		   FROM moves m
+		  ORDER BY m.tenant_id, m.tbl, m.id, m.fld, m.sequence)
+	),
+	held AS (
+		SELECT s.tenant_id, s.tbl, s.id, s.fld,
+		       coalesce(s.val, s.next_old, CASE WHEN s.next_sequence IS NULL THEN t.val END) AS val,
+		       s.since,
+		       lead(s.since) OVER (PARTITION BY s.tenant_id, s.tbl, s.id, s.fld ORDER BY s.sequence) AS until
+		  FROM steps s
+		  LEFT JOIN today t ON t.tenant_id = s.tenant_id AND t.tbl = s.tbl AND t.id = s.id AND t.fld = s.fld
+	)
+	SELECT h.tenant_id, h.tbl, h.id, h.fld, h.val, h.since, h.until FROM held h WHERE h.val IS NOT NULL
+	UNION ALL
+	SELECT t.tenant_id, t.tbl, t.id, t.fld, t.val, '-infinity'::timestamptz, NULL::timestamptz
+	  FROM today t
+	 WHERE t.val IS NOT NULL
+	   AND NOT EXISTS (SELECT 1 FROM moves m
+	                    WHERE m.tenant_id = t.tenant_id AND m.tbl = t.tbl AND m.id = t.id AND m.fld = t.fld);--> statement-breakpoint
+CREATE INDEX ON mail_subject_links (tenant_id, tbl, id, fld);--> statement-breakpoint
+ANALYZE mail_subject_links;--> statement-breakpoint
+WITH mail_jobs AS (
+	SELECT o.id AS mail_id, o.job_id FROM mail_outbox o WHERE o.job_id IS NOT NULL
+	UNION
+	SELECT o.id, a.job_id FROM mail_outbox o JOIN appointments a ON a.tenant_id = o.tenant_id AND a.id = o.appointment_id
+	UNION
+	SELECT o.id, r.job_id FROM mail_outbox o
+	  JOIN early_start_requests r ON r.tenant_id = o.tenant_id AND r.id = o.early_start_request_id
+)
+INSERT INTO "mail_subjects" ("tenant_id", "mail_id", "kind", "record_id")
+SELECT DISTINCT s.tenant_id, s.mail_id, s.kind, s.record_id
+  FROM (
+	SELECT o.tenant_id, o.id, 'customer', x.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'customer_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'customer', y.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'job_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'customer_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'customer', y.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'sites' AND y.id = x.val AND y.fld = 'customer_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'site', x.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'site', y.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'tasks' AND x.id = o.task_id AND x.fld = 'job_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'site_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'customer', x.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'customer_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'customer', y.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'job_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'customer_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'customer', y.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'document_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'documents' AND y.id = x.val AND y.fld = 'customer_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'site', x.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'site', y.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'installation_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'installations' AND y.id = x.val AND y.fld = 'site_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'site', y.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'deadlines' AND x.id = o.deadline_id AND x.fld = 'job_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'site_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'site', x.val
+	  FROM mail_outbox o
+	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.id = o.deadline_id
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'appliances' AND x.id = d.source_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'site', y.val
+	  FROM mail_outbox o
+	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.id = o.deadline_id
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'defects' AND x.id = d.source_id AND x.fld = 'installation_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'installations' AND y.id = x.val AND y.fld = 'site_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'site', y.val
+	  FROM mail_outbox o
+	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.id = o.deadline_id
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'defects' AND x.id = d.source_id AND x.fld = 'job_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_links y ON y.tenant_id = o.tenant_id AND y.tbl = 'jobs' AND y.id = x.val AND y.fld = 'site_id' AND y.since <= o.created_at AND (y.until IS NULL OR o.created_at < y.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'site', x.val
+	  FROM mail_outbox o
+	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.id = o.deadline_id
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'maintenance_contracts' AND x.id = d.source_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'site', x.val
+	  FROM mail_outbox o
+	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.id = o.deadline_id
+	  JOIN maintenance_contracts c ON c.tenant_id = d.tenant_id AND c.id = d.source_id
+	  CROSS JOIN LATERAL unnest(c.installation_ids) AS ci (id)
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'installations' AND x.id = ci.id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'customer', x.val
+	  FROM mail_outbox o
+	  JOIN mail_jobs mj ON mj.mail_id = o.id
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'jobs' AND x.id = mj.job_id AND x.fld = 'customer_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'site', x.val
+	  FROM mail_outbox o
+	  JOIN mail_jobs mj ON mj.mail_id = o.id
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'jobs' AND x.id = mj.job_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'customer', x.val
+	  FROM mail_outbox o
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'documents' AND x.id = o.document_id AND x.fld = 'customer_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'customer', r.customer_id
+	  FROM mail_outbox o
+	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.kind = 'privacy.erasure_request' AND d.task_id = o.task_id
+	  JOIN erasure_requests r ON r.tenant_id = d.tenant_id AND r.id = d.source_id
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'customer', o.customer_id FROM mail_outbox o WHERE o.customer_id IS NOT NULL
+  ) AS s (tenant_id, mail_id, kind, record_id)
+ WHERE s.record_id IS NOT NULL;--> statement-breakpoint
+DROP TABLE mail_subject_links;--> statement-breakpoint
+ALTER TABLE "tasks" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "jobs" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "sites" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "documents" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "deadlines" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "installations" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "appliances" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "defects" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "maintenance_contracts" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "appointments" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "early_start_requests" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "erasure_requests" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "mail_outbox" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "mail_subjects" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+-- The mails of a deletion: every mail that was about the deleted customer or
+-- site when it was written, as `mail_subjects` holds it, and written before
+-- the deletion; one about a task deleted by then whenever it was written, and
+-- one about a deadline up to an hour after it, unless it says the deletion.
+-- Then every mail to the customer, every reminder to him from before 0136,
+-- named by its cause alone, and the mails about the task of a request to
+-- delete him. A mail about what was his and has moved since goes with him,
+-- one about what came to him later does not, whatever the times of the mail
+-- and the move say (opengewerk#1215). With an erasure, only its own mails.
+DROP FUNCTION IF EXISTS "erasure_mails"();--> statement-breakpoint
+CREATE FUNCTION "erasure_mails"(p_erasure uuid DEFAULT NULL) RETURNS TABLE (erasure_id uuid, mail_id uuid)
+	LANGUAGE sql
+	STABLE
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+	WITH tenant AS (SELECT nullif(current_setting('app.tenant_id', true), '')::uuid AS id),
+	erased AS (
+		SELECT e.id, e.kind::text AS kind, e.record_id, e.created_at
+		  FROM public.erasures e, tenant
+		 WHERE e.tenant_id = tenant.id AND e.kind::text IN ('customer', 'site')
+		   AND (p_erasure IS NULL OR e.id = p_erasure)
+	)
+	SELECT e.id, o.id
+	  FROM erased e
+	  JOIN public.mail_subjects s ON s.kind = e.kind AND s.record_id = e.record_id
+	  JOIN public.mail_outbox o ON o.tenant_id = s.tenant_id AND o.id = s.mail_id, tenant
+	 WHERE s.tenant_id = tenant.id
+	   AND (o.created_at <= e.created_at
+	     OR EXISTS (SELECT 1 FROM public.tasks t
+	                 WHERE t.tenant_id = o.tenant_id AND t.id = o.task_id AND t.deleted_at <= e.created_at)
+	     OR (o.deadline_id IS NOT NULL AND o.created_at < e.created_at + interval '1 hour'
+	         AND o.subject NOT LIKE '%, Gelöscht'))
+	UNION
+	SELECT e.id, o.id
+	  FROM erased e
+	  JOIN public.erasure_requests r ON r.customer_id = e.record_id
+	  JOIN public.deadlines d ON d.tenant_id = r.tenant_id AND d.source_id = r.id
+	                         AND d.kind = 'privacy.erasure_request' AND d.task_id IS NOT NULL
+	  JOIN public.mail_outbox o ON o.tenant_id = d.tenant_id AND o.task_id = d.task_id, tenant
+	 WHERE e.kind = 'customer' AND r.tenant_id = tenant.id
+	UNION
+	SELECT e.id, o.id
+	  FROM erased e
+	  JOIN public.mail_outbox o ON o.customer_id = e.record_id, tenant
+	 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
+	UNION
+	-- A reminder to him from before 0136 names him in its cause alone,
+	-- customer_reminder:<kind>:<customer>:..., read as its third part. Its kind
+	-- as text: an update from before 0125 adds the value in the same
+	-- transaction.
+	SELECT e.id, o.id
+	  FROM erased e
+	  JOIN public.mail_outbox o ON o.kind::text = 'customer_reminder' AND o.customer_id IS NULL
+	                         AND split_part(o.cause, ':', 3) = e.record_id::text, tenant
+	 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
+$$;

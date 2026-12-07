@@ -373,7 +373,7 @@ async function eraseCustomers(
     written.push(erasureOf(counted ?? line))
   }
 
-  return emptyMovedMails(tx, input, written)
+  return emptyMails(tx, input, written)
 }
 
 /** One record of the staff that is due (#846), as the list shows it and the deletion takes it. */
@@ -761,18 +761,21 @@ async function eraseSites(
     written.push(erasureOf(counted ?? line))
   }
 
-  return emptyMovedMails(tx, input, written)
+  return emptyMails(tx, input, written)
 }
 
 /**
- * Empties the mails about what was a deleted customer's or site's when they
- * were written and has moved since (opengewerk#1215), for every line of one
- * confirmation at once: `erasure_mails()` reads the moves of the whole
- * business, so asked once per line it cost a confirmation of two hundred
- * as much again. Each mail goes with the line made first, its values in the
- * log are blacked out for it, and its line counts them.
+ * Empties the mails of every line of one confirmation at once: each mail that
+ * was about the deleted customer or site when it was written, as
+ * `mail_subjects` holds it, whatever has moved since (opengewerk#1215), with
+ * the mails to him and about the task of a request to delete him
+ * (`erasure_mails()`). A mail still waiting is given up, so that none goes
+ * out, and what a failed one said goes as well: the answer of a mail server
+ * that refused it names the address (opengewerk#1214). Each mail goes with
+ * the line made first, its values in the log are blacked out with the reason
+ * of that line's kind, and that line counts them.
  */
-async function emptyMovedMails(
+async function emptyMails(
   tx: TenantTransaction,
   input: { readonly tenantId: TenantId; readonly userId: string },
   written: readonly Erasure[],

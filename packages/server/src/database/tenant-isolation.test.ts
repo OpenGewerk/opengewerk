@@ -171,8 +171,6 @@ describe('the tables', () => {
         'the certificate of a qualification goes with the file of its person, and the application may not delete files (#846)',
       'replaced_certificate_takes_its_file()':
         'a certificate a qualification named before goes with the file of its person, and the application may not delete files (#802)',
-      'record_key_moves()':
-        'a move of a key is kept whichever role makes it, a migration of the owner too, and the application may not write the moves (opengewerk#1215)',
       'conflict_of_erased_record_kept_empty()':
         'a conflict waits for a deletion that runs and keeps no value of a record it emptied, and the application has no right on the counters (GHSA-6c73-4mm5-wv3m)',
     })

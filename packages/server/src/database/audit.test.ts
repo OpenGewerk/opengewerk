@@ -39,7 +39,7 @@ let database: Database
  */
 const outsideTheLog = {
   prefixes: [...foundationOutsideTheLog.prefixes],
-  tables: [...foundationOutsideTheLog.tables, 'secrets', 'article_search', 'key_moves'],
+  tables: [...foundationOutsideTheLog.tables, 'secrets', 'article_search', 'mail_subjects'],
 }
 
 /** The log's own error class. */
@@ -123,8 +123,8 @@ describe('the tables', () => {
     // suppliers' numbers say, written by their triggers; the log has every
     // change at those rows already.
     //
-    // `key_moves` (opengewerk#1215) repeats the moves of keys the log holds
-    // as changes of their rows, written by the trigger alone. It is there to
+    // `mail_subjects` (opengewerk#1215) holds which customers and sites a
+    // mail was about, written by its trigger with the mail. It is there to
     // outlive the blacking out of the log (ADR 0013); in the log, its keys
     // would stand where a deletion blacks them out again.
     //

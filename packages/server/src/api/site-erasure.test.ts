@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addMonths, berlinClock, type TenantId } from '@opengewerk/domain'
+import { addMonths, berlinClock, erasureKindWords, type TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
@@ -1013,6 +1013,76 @@ describe('deleting a site (#848)', () => {
       { cause: `task_due:${task}:after`, subject: 'Fällig: Zähler am Lindenweg', last_error: null },
       { cause: `task_due:${task}:before`, subject: '', last_error: 'Objekt gelöscht' },
     ])
+
+    // Their values in the log are blacked out with the reason of the deletion,
+    // those of the mail from after it are not, and its line counts every
+    // value it blacked out.
+    const reason = erasureKindWords.site.reason
+    const log = await admin.query<{ cause: string; open: number; redacted: number }>(
+      `select o.cause,
+              count(*) filter (where (a.old_value is not null and old_side.entry_id is null)
+                                  or (a.new_value is not null and new_side.entry_id is null))::int as open,
+              count(old_side.entry_id) filter (where old_side.reason = $1)::int
+                + count(new_side.entry_id) filter (where new_side.reason = $1)::int as redacted
+         from mail_outbox o
+         join audit_entries a on a.table_name = 'mail_outbox' and a.record_id = o.id
+         left join audit_redactions old_side on old_side.entry_id = a.id and old_side.side = 'old'
+         left join audit_redactions new_side on new_side.entry_id = a.id and new_side.side = 'new'
+        where o.cause like 'task_due:${task}:%'
+        group by o.id, o.cause order by o.cause`,
+      [reason],
+    )
+
+    expect(log.rows.length).toBeGreaterThan(1)
+
+    for (const row of log.rows) {
+      if (row.cause.endsWith(':after')) {
+        expect([row.cause, row.redacted]).toEqual([row.cause, 0])
+        expect(row.open).toBeGreaterThan(0)
+      } else {
+        expect([row.cause, row.open]).toEqual([row.cause, 0])
+        expect(row.redacted).toBeGreaterThan(0)
+      }
+    }
+
+    const counted = await admin.query<{ redactions: number; total: number }>(
+      `select e.redactions, (select count(*)::int from audit_redactions r where r.reason = $1 and r.created_at = e.created_at) as total
+         from erasures e where e.kind = 'site' and e.record_id = $2`,
+      [reason, site],
+    )
+
+    expect(counted.rows).toHaveLength(1)
+    expect(counted.rows[0]?.redactions).toBe(counted.rows[0]?.total)
+  })
+
+  // A job of another customer at the site: its mail names the site and goes
+  // with it, though that customer stays (opengewerk#1215).
+  it('empties the mails about a job at the site of another customer (#1215)', async () => {
+    const { customer, site } = await hollberg()
+    const other = newId<'customer'>()
+    const job = newId<'job'>()
+
+    await deleteCustomer(customer)
+    await pass()
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Paul Lindner');
+       insert into jobs (id, tenant_id, customer_id, site_id, kind, designation)
+         values ('${job}', '${north}', '${other}', '${site}', 'service', 'Wallbox');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                job_id)
+         values ('${north}', 'job_instructions', 'job_instructions:${job}', 'Elektro Nord', 'paul@lindner.example',
+                 'Paul Lindner', 'Ihr Auftrag', 'Objekt: Haus', '${job}');
+       commit;`,
+    )
+
+    await eraseSites([site]).expect(201)
+
+    expect(
+      (await admin.query('select subject, last_error from mail_outbox where job_id = $1', [job]))
+        .rows,
+    ).toEqual([{ subject: '', last_error: 'Objekt gelöscht' }])
   })
 
   // An installation went to another site, with a deadline of its own and

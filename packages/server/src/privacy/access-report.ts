@@ -98,7 +98,7 @@ export const accessRoots: Readonly<Record<PersonalSubject, string>> = {
  * (`user_id`, `…_by`) is read by that column as well (`accountColumns`).
  */
 export const accessWays: Readonly<Record<PersonalSubject, readonly string[]>> = {
-  customer: ['audit_entries', 'key_moves', 'mail_outbox', 'secrets', 'sync_conflicts'],
+  customer: ['audit_entries', 'mail_outbox', 'mail_subjects', 'secrets', 'sync_conflicts'],
   contact: ['access_requests', 'audit_entries', 'communications', 'mail_outbox'],
   prospect: ['audit_entries', 'mail_outbox'],
   person: ['audit_entries', 'invitations', 'memberships'],
@@ -677,9 +677,8 @@ async function customerReport(
 
   await walk(tx, schema, reached, ['customers'], customerWalksInto, ours)
 
-  // The sealed ways into its sites, the conflicts and the moves of its
-  // records, by the record they belong to; the mails to it by its address as
-  // well. Its
+  // The sealed ways into its sites and the conflicts of its records, by the
+  // record they belong to; the mails to it by its address as well. Its
   // contacts are people of their own (Art. 15 (4) DSGVO): the catalogue does
   // not count them as the customer's, and each gets an answer of its own.
   const ids = reached.ids()
@@ -687,36 +686,11 @@ async function customerReport(
   reached.add('secrets', await rowsWhere(tx, schema, 'secrets', 'record_id', ids))
   reached.add('sync_conflicts', await rowsWhere(tx, schema, 'sync_conflicts', 'record_id', ids))
   reached.add('mail_outbox', await mailsTo(tx, schema, [customer['email']]))
-  // Which of its rows moved, and what came to it or to one of its rows or
-  // went from them, with when (opengewerk#1215). A key on the other side names somebody else's row and
-  // stays out: where a row came from or went to is given only where that is
-  // the customer's own.
-  const own = new Set([customerId, ...ids])
-  const keyOfHis = (value: unknown) => (typeof value === 'string' && own.has(value) ? value : null)
-
-  const moves = new Map<number, ReportRow>()
-
-  for (const row of [
-    ...(await rowsWhere(tx, schema, 'key_moves', 'record_id', ids)),
-    ...(await rowsWhere(tx, schema, 'key_moves', 'old_value', [customerId, ...ids])),
-    ...(await rowsWhere(tx, schema, 'key_moves', 'new_value', [customerId, ...ids])),
-  ]) {
-    moves.set(Number(row['sequence']), row)
-  }
-
-  // In their order, numbered within this answer: the number of the table
-  // counts the moves of every business of the instance.
+  // Which mails were about it or one of its sites when they were written
+  // (opengewerk#1215): keys alone, by the customer or site they name.
   reached.add(
-    'key_moves',
-    [...moves.entries()]
-      .sort(([one], [other]) => one - other)
-      .map(([, row], index) => ({
-        ...row,
-        sequence: index + 1,
-        record_id: keyOfHis(row['record_id']),
-        old_value: keyOfHis(row['old_value']),
-        new_value: keyOfHis(row['new_value']),
-      })),
+    'mail_subjects',
+    await rowsWhere(tx, schema, 'mail_subjects', 'record_id', [customerId, ...ids]),
   )
 
   return finish(tx, 'customer', customerId, reached, [])

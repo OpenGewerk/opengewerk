@@ -205,19 +205,10 @@ export async function emptySite(tx: TenantTransaction, siteId: string): Promise<
     touched.push({ table, ids: await ids(tx, query) })
   }
 
-  // The outbox belongs to the foundation: a mail about a task or a deadline
-  // at the site names it, and is emptied; one still waiting is given up. The
-  // site outlives its customer, so both can come after he was deleted
-  // (GHSA-vjv2-xvpr-pp34). The mails of its jobs went with the customer.
-  await take(
-    'mail_outbox',
-    sql`update mail_outbox
-       set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
-           status = case when status = 'pending' then 'failed' else status end,
-           last_error = case when status = 'sent' then last_error else 'Objekt gelöscht' end
-     where task_id in ${tasksOf} or deadline_id in ${deadlinesOf}
-    returning id`,
-  )
+  // The outbox belongs to the foundation. Its mails about the site are
+  // emptied once for the whole confirmation, by what each was about when it
+  // was written (`emptyMails`, opengewerk#1215). The site outlives its
+  // customer, so they can come after he was deleted (GHSA-vjv2-xvpr-pp34).
 
   // What stays on the server goes: who saw an access, to which device it went,
   // the handovers of a PV documentation, and the sealed values.
