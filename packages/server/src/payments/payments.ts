@@ -715,9 +715,10 @@ export async function recordPayment(
     )
   }
 
-  // Restricted on a request for deletion (Art. 18 DSGVO), it is in no list:
-  // a credit of it could be neither seen nor set off nor paid back, and it
-  // would hold the customer for ever. What its invoices ask for is paid.
+  // Restricted on a request for deletion (Art. 18 DSGVO), a customer's credit
+  // is only paid back to him (#1169): a new one would be money taken only to
+  // be sent back, and it would hold the customer until it is. What its
+  // invoices ask for is paid.
   if (spread < amountCents && (await customerRestricted(tx, customer.id))) {
     throw new PaymentRefused(
       'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
@@ -1618,9 +1619,12 @@ export interface Credit {
   readonly spread: Spread
   /**
    * Whether its customer is restricted on a request for deletion (#1169):
-   * the business owes him the credit, and it is only paid back.
+   * the business owes him the credit, and it is only paid back. His invoices
+   * stay out of the list then, their numbers in the spread as well.
    */
   readonly restricted: boolean
+  /** Whether the payment went to an invoice too, which keeps a restricted customer's from its reversal. */
+  readonly onInvoice: boolean
 }
 
 export interface OpenItems {
@@ -1771,8 +1775,9 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
             receivedOn: row.received_on as IsoDate,
             paymentCents: row.amount_cents,
             creditCents: spread.creditCents,
-            spread,
+            spread: row.restricted ? { ...spread, invoices: [] } : spread,
             restricted: row.restricted,
+            onInvoice: spread.invoices.length > 0,
           },
         ]
   })

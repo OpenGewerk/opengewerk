@@ -411,7 +411,7 @@ function CreditActions({
         Zurückzahlen
       </Button>
       {/* Of a restricted customer only a payment on no invoice, an entry made wrong. */}
-      {onReverse && (!credit.restricted || credit.spread.invoices.length === 0) ? (
+      {onReverse && (!credit.restricted || !credit.onInvoice) ? (
         <Button
           size="small"
           aria-label={`Zahlung vom ${date(credit.receivedOn)} über ${euros(credit.paymentCents)} stornieren`}

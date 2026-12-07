@@ -1737,11 +1737,23 @@ describe('restricting a customer while a credit comes in (#327)', () => {
       await http().get('/payments/open-items').set('x-test-identity', owner).expect(200)
     ).body as {
       invoices: { customerId: string }[]
-      credits: { paymentId: string; restricted: boolean; creditCents: number }[]
+      credits: {
+        paymentId: string
+        restricted: boolean
+        creditCents: number
+        onInvoice: boolean
+        spread: { invoices: unknown[] }
+      }[]
     }
 
+    // Marked, with no number of his invoices, which stay out of the list.
     expect(listed.credits.filter((credit) => credit.paymentId === payment)).toEqual([
-      expect.objectContaining({ restricted: true, creditCents: 3000 }),
+      expect.objectContaining({
+        restricted: true,
+        creditCents: 3000,
+        onInvoice: true,
+        spread: expect.objectContaining({ invoices: [] }),
+      }),
     ])
     expect(listed.invoices.filter((invoice) => invoice.customerId === customer)).toEqual([])
 

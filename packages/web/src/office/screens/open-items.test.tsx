@@ -113,6 +113,7 @@ const credit = {
     creditCents: 5_000,
   },
   restricted: false,
+  onInvoice: true,
 } as const
 
 const items: OpenItems = { invoices: [final, later], credits: [credit], bankAccount: '1200' }
@@ -835,7 +836,16 @@ describe('the open items', () => {
   it('mark the credit of a restricted customer and offer only to pay it back', async () => {
     const restricted = {
       invoices: [],
-      credits: [{ ...credit, customerName: 'Familie Kern', customerId: 'c-9', restricted: true }],
+      credits: [
+        {
+          ...credit,
+          customerName: 'Familie Kern',
+          customerId: 'c-9',
+          // The server names no invoice of his.
+          spread: { ...credit.spread, invoices: [] },
+          restricted: true,
+        },
+      ],
       bankAccount: '1200',
     }
 
@@ -869,6 +879,7 @@ describe('the open items', () => {
           paymentCents: 5_000,
           spread: { invoices: [], refundedCents: 0, creditCents: 5_000 },
           restricted: true,
+          onInvoice: false,
         },
       ],
       bankAccount: '1200',

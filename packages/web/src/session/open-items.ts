@@ -31,6 +31,8 @@ export interface Credit {
   readonly spread: Spread
   /** Whether its customer is restricted on a request for deletion: then it is only paid back (#1169). */
   readonly restricted: boolean
+  /** Whether the payment went to an invoice too; the spread of a restricted customer's names none. */
+  readonly onInvoice: boolean
 }
 
 export interface OpenItems {
