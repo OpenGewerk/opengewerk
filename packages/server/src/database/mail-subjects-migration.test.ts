@@ -29,6 +29,8 @@ const [first, second, third, fourth] = [
 const [site, blacked, elsewhere] = [newId<'site'>(), newId<'site'>(), newId<'site'>()]
 const [task, blackedTask, laterTask] = [newId<'task'>(), newId<'task'>(), newId<'task'>()]
 const [early, late, between] = [newId(), newId(), newId()]
+const [meter, contract, visit] = [newId(), newId(), newId()]
+const [listed, unlisted] = [newId(), newId()]
 
 let admin: Pool
 let folder: string | undefined
@@ -96,7 +98,23 @@ beforeAll(async () => {
                                 changed_at, sequence, hash, database_role)
        values ${entry(900001, 'sites', site, 'customer_id', first, second, '2026-11-02 08:00+01')},
               ${entry(900002, 'sites', blacked, 'customer_id', first, null, '2026-11-02 08:00+01')},
-              ${entry(900003, 'sites', blacked, 'customer_id', third, fourth, '2026-11-04 08:00+01')};
+              ${entry(900003, 'sites', blacked, 'customer_id', third, fourth, '2026-11-04 08:00+01')},
+              ${entry(900004, 'maintenance_contracts', contract, 'installation_ids', `["${meter}"]`, '[]', '2026-11-02 08:00+01')};
+     insert into installations (id, tenant_id, site_id, kind, designation)
+       values ('${meter}', '${tenant}', '${elsewhere}', 'meter_cabinet', 'Zählerschrank');
+     insert into maintenance_contracts (id, tenant_id, number, designation, customer_id, quote_id, starts_on,
+                                        first_visit_on, interval_months, term_months, renewal, notice_months,
+                                        price_kind, installation_ids)
+       values ('${contract}', '${tenant}', 'WV-1', 'Wartung', '${first}', gen_random_uuid(), current_date,
+               current_date, 12, 12, 'none', 1, 'effort', array[]::uuid[]);
+     insert into deadlines (id, tenant_id, kind, source_id, source_label, anchor_on, due_on)
+       values ('${visit}', '${tenant}', 'maintenance.visit', '${contract}', 'Wartung', current_date, current_date);
+     insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                              deadline_id, created_at)
+       values ('${listed}', '${tenant}', 'deadline_due', 'deadline_due:${listed}', 'Elektro Nord', 'bruno@nord.example',
+               'Bruno', 'Fällig', 'Wartung', '${visit}', '2026-11-01 08:00+01'),
+              ('${unlisted}', '${tenant}', 'deadline_due', 'deadline_due:${unlisted}', 'Elektro Nord',
+               'bruno@nord.example', 'Bruno', 'Fällig', 'Wartung', '${visit}', '2026-11-03 08:00+01');
      insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                               task_id, created_at)
        values ${mail(early, task, '2026-11-01 08:00+01')}, ${mail(late, task, '2026-11-03 08:00+01')},
@@ -119,6 +137,11 @@ describe('what the mails from before 0178 were about (opengewerk#1215)', () => {
   it('takes the customer a mail was about from the history of its keys', async () => {
     expect(await subjectsOf(early)).toEqual(sorted([`customer:${first}`, `site:${site}`]))
     expect(await subjectsOf(late)).toEqual(sorted([`customer:${second}`, `site:${site}`]))
+  })
+
+  it('takes the installations a contract listed when a mail about it was written', async () => {
+    expect(await subjectsOf(listed)).toEqual([`site:${elsewhere}`])
+    expect(await subjectsOf(unlisted)).toEqual([])
   })
 
   it('takes a side of a change a deletion blacked out from the change after it', async () => {
@@ -152,6 +175,14 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
        update tasks set site_id = '${site}' where id = '${laterTask}';
        update sites set customer_id = '${first}' where id = '${elsewhere}';
        commit;`,
+    )
+
+    expect(await subjectsOf(written)).toEqual(sorted([`customer:${fourth}`, `site:${elsewhere}`]))
+
+    // A change of the mail that leaves its links adds nothing they name today.
+    await admin.query(
+      `update mail_outbox set task_id = task_id, subject = 'Fällig!' where id = $1`,
+      [written],
     )
 
     expect(await subjectsOf(written)).toEqual(sorted([`customer:${fourth}`, `site:${elsewhere}`]))

@@ -21,103 +21,124 @@ GRANT SELECT, INSERT ON "mail_subjects" TO "opengewerk_app";--> statement-breakp
 -- the job of its appointment or of its early start, the job's customer and
 -- site; of its document, its customer; and the customer it went to. As the
 -- role that writes the mail: what it reads, the mail names. The paths are
--- those a deletion empties a mail by.
+-- those a deletion empties a mail by. A change of the mail adds what a link
+-- it changed names now, and nothing over a link it left as it was: what that
+-- names today the mail never was about.
 CREATE FUNCTION "record_mail_subjects"() RETURNS trigger
 	LANGUAGE plpgsql
 	SET search_path = pg_catalog, public, pg_temp
 AS $$
+DECLARE
+	v_task uuid := new.task_id;
+	v_deadline uuid := new.deadline_id;
+	v_job uuid := new.job_id;
+	v_appointment uuid := new.appointment_id;
+	v_early_start uuid := new.early_start_request_id;
+	v_document uuid := new.document_id;
+	v_customer uuid := new.customer_id;
 BEGIN
+	IF tg_op = 'UPDATE' THEN
+		v_task := CASE WHEN new.task_id IS DISTINCT FROM old.task_id THEN new.task_id END;
+		v_deadline := CASE WHEN new.deadline_id IS DISTINCT FROM old.deadline_id THEN new.deadline_id END;
+		v_job := CASE WHEN new.job_id IS DISTINCT FROM old.job_id THEN new.job_id END;
+		v_appointment := CASE WHEN new.appointment_id IS DISTINCT FROM old.appointment_id THEN new.appointment_id END;
+		v_early_start := CASE WHEN new.early_start_request_id IS DISTINCT FROM old.early_start_request_id
+		                      THEN new.early_start_request_id END;
+		v_document := CASE WHEN new.document_id IS DISTINCT FROM old.document_id THEN new.document_id END;
+		v_customer := CASE WHEN new.customer_id IS DISTINCT FROM old.customer_id THEN new.customer_id END;
+	END IF;
+
 	INSERT INTO public.mail_subjects (tenant_id, mail_id, kind, record_id)
 	SELECT DISTINCT new.tenant_id, new.id, s.kind, s.record_id
 	  FROM (
 		SELECT 'customer' AS kind, t.customer_id AS record_id
-		  FROM public.tasks t WHERE t.tenant_id = new.tenant_id AND t.id = new.task_id
+		  FROM public.tasks t WHERE t.tenant_id = new.tenant_id AND t.id = v_task
 		UNION ALL
 		SELECT 'customer', j.customer_id
 		  FROM public.tasks t JOIN public.jobs j ON j.tenant_id = t.tenant_id AND j.id = t.job_id
-		 WHERE t.tenant_id = new.tenant_id AND t.id = new.task_id
+		 WHERE t.tenant_id = new.tenant_id AND t.id = v_task
 		UNION ALL
 		SELECT 'customer', p.customer_id
 		  FROM public.tasks t JOIN public.sites p ON p.tenant_id = t.tenant_id AND p.id = t.site_id
-		 WHERE t.tenant_id = new.tenant_id AND t.id = new.task_id
+		 WHERE t.tenant_id = new.tenant_id AND t.id = v_task
 		UNION ALL
 		SELECT 'site', t.site_id
-		  FROM public.tasks t WHERE t.tenant_id = new.tenant_id AND t.id = new.task_id
+		  FROM public.tasks t WHERE t.tenant_id = new.tenant_id AND t.id = v_task
 		UNION ALL
 		SELECT 'site', j.site_id
 		  FROM public.tasks t JOIN public.jobs j ON j.tenant_id = t.tenant_id AND j.id = t.job_id
-		 WHERE t.tenant_id = new.tenant_id AND t.id = new.task_id
+		 WHERE t.tenant_id = new.tenant_id AND t.id = v_task
 		UNION ALL
 		-- The task of a request for deletion names its customer.
 		SELECT 'customer', r.customer_id
 		  FROM public.deadlines d JOIN public.erasure_requests r ON r.tenant_id = d.tenant_id AND r.id = d.source_id
-		 WHERE d.tenant_id = new.tenant_id AND d.kind = 'privacy.erasure_request' AND d.task_id = new.task_id
+		 WHERE d.tenant_id = new.tenant_id AND d.kind = 'privacy.erasure_request' AND d.task_id = v_task
 		UNION ALL
 		SELECT 'customer', d.customer_id
-		  FROM public.deadlines d WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		  FROM public.deadlines d WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
 		UNION ALL
 		SELECT 'customer', j.customer_id
 		  FROM public.deadlines d JOIN public.jobs j ON j.tenant_id = d.tenant_id AND j.id = d.job_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
 		UNION ALL
 		SELECT 'customer', c.customer_id
 		  FROM public.deadlines d JOIN public.documents c ON c.tenant_id = d.tenant_id AND c.id = d.document_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
 		UNION ALL
 		SELECT 'site', d.site_id
-		  FROM public.deadlines d WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		  FROM public.deadlines d WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
 		UNION ALL
 		SELECT 'site', i.site_id
 		  FROM public.deadlines d JOIN public.installations i ON i.tenant_id = d.tenant_id AND i.id = d.installation_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
 		UNION ALL
 		SELECT 'site', j.site_id
 		  FROM public.deadlines d JOIN public.jobs j ON j.tenant_id = d.tenant_id AND j.id = d.job_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
 		UNION ALL
 		-- The appliance, defect or maintenance contract it comes from, and an
 		-- installation such a contract lists.
 		SELECT 'site', a.site_id
 		  FROM public.deadlines d JOIN public.appliances a ON a.tenant_id = d.tenant_id AND a.id = d.source_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
 		UNION ALL
 		SELECT 'site', i.site_id
 		  FROM public.deadlines d
 		  JOIN public.defects f ON f.tenant_id = d.tenant_id AND f.id = d.source_id
 		  JOIN public.installations i ON i.tenant_id = f.tenant_id AND i.id = f.installation_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
 		UNION ALL
 		SELECT 'site', j.site_id
 		  FROM public.deadlines d
 		  JOIN public.defects f ON f.tenant_id = d.tenant_id AND f.id = d.source_id
 		  JOIN public.jobs j ON j.tenant_id = f.tenant_id AND j.id = f.job_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
 		UNION ALL
 		SELECT 'site', c.site_id
 		  FROM public.deadlines d JOIN public.maintenance_contracts c ON c.tenant_id = d.tenant_id AND c.id = d.source_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
 		UNION ALL
 		SELECT 'site', i.site_id
 		  FROM public.deadlines d
 		  JOIN public.maintenance_contracts c ON c.tenant_id = d.tenant_id AND c.id = d.source_id
 		  CROSS JOIN LATERAL unnest(c.installation_ids) AS ci (id)
 		  JOIN public.installations i ON i.tenant_id = c.tenant_id AND i.id = ci.id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = new.deadline_id
+		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
 		UNION ALL
 		SELECT x.kind, x.record_id
 		  FROM public.jobs j
 		  CROSS JOIN LATERAL (VALUES ('customer', j.customer_id), ('site', j.site_id)) AS x (kind, record_id)
 		 WHERE j.tenant_id = new.tenant_id
-		   AND (j.id = new.job_id
+		   AND (j.id = v_job
 		     OR j.id = (SELECT a.job_id FROM public.appointments a
-		                 WHERE a.tenant_id = new.tenant_id AND a.id = new.appointment_id)
+		                 WHERE a.tenant_id = new.tenant_id AND a.id = v_appointment)
 		     OR j.id = (SELECT r.job_id FROM public.early_start_requests r
-		                 WHERE r.tenant_id = new.tenant_id AND r.id = new.early_start_request_id))
+		                 WHERE r.tenant_id = new.tenant_id AND r.id = v_early_start))
 		UNION ALL
 		SELECT 'customer', c.customer_id
-		  FROM public.documents c WHERE c.tenant_id = new.tenant_id AND c.id = new.document_id
+		  FROM public.documents c WHERE c.tenant_id = new.tenant_id AND c.id = v_document
 		UNION ALL
-		SELECT 'customer', new.customer_id
+		SELECT 'customer', v_customer
 	  ) AS s (kind, record_id)
 	 WHERE s.record_id IS NOT NULL
 	ON CONFLICT DO NOTHING;
@@ -208,6 +229,46 @@ CREATE TEMPORARY TABLE mail_subject_links AS
 	                    WHERE m.tenant_id = t.tenant_id AND m.tbl = t.tbl AND m.id = t.id AND m.fld = t.fld);--> statement-breakpoint
 CREATE INDEX ON mail_subject_links (tenant_id, tbl, id, fld);--> statement-breakpoint
 ANALYZE mail_subject_links;--> statement-breakpoint
+-- Which installations a maintenance contract listed from when until when,
+-- from the changes of its list in the change log, the same way; a contract
+-- whose list never changed lists today's for all time.
+CREATE TEMPORARY TABLE mail_subject_lists AS
+	WITH moves AS (
+		SELECT a.tenant_id, a.record_id AS id, a.sequence, a.old_value, a.new_value, a.changed_at
+		  FROM audit_entries a
+		 WHERE a.operation = 'update' AND a.table_name = 'maintenance_contracts' AND a.field = 'installation_ids'
+	),
+	steps AS (
+		SELECT m.tenant_id, m.id, m.sequence, m.new_value AS val, lead(m.old_value) OVER w AS next_old,
+		       lead(m.sequence) OVER w AS next_sequence, max(m.changed_at) OVER w AS since
+		  FROM moves m
+		WINDOW w AS (PARTITION BY m.tenant_id, m.id ORDER BY m.sequence)
+		UNION ALL
+		(SELECT DISTINCT ON (m.tenant_id, m.id)
+		        m.tenant_id, m.id, 0, m.old_value, NULL::text, m.sequence, '-infinity'::timestamptz
+		   FROM moves m
+		  ORDER BY m.tenant_id, m.id, m.sequence)
+	),
+	held AS (
+		SELECT s.tenant_id, s.id,
+		       coalesce(s.val, s.next_old,
+		                CASE WHEN s.next_sequence IS NULL THEN to_jsonb(c.installation_ids)::text END) AS val,
+		       s.since,
+		       lead(s.since) OVER (PARTITION BY s.tenant_id, s.id ORDER BY s.sequence) AS until
+		  FROM steps s
+		  LEFT JOIN maintenance_contracts c ON c.tenant_id = s.tenant_id AND c.id = s.id
+	)
+	SELECT h.tenant_id, h.id AS contract_id, i.value::uuid AS installation_id, h.since, h.until
+	  FROM held h
+	 CROSS JOIN LATERAL jsonb_array_elements_text(h.val::jsonb) AS i (value)
+	 WHERE h.val IS NOT NULL AND jsonb_typeof(h.val::jsonb) = 'array'
+	UNION ALL
+	SELECT c.tenant_id, c.id, ci.id, '-infinity'::timestamptz, NULL::timestamptz
+	  FROM maintenance_contracts c
+	 CROSS JOIN LATERAL unnest(c.installation_ids) AS ci (id)
+	 WHERE NOT EXISTS (SELECT 1 FROM moves m WHERE m.tenant_id = c.tenant_id AND m.id = c.id);--> statement-breakpoint
+CREATE INDEX ON mail_subject_lists (tenant_id, contract_id);--> statement-breakpoint
+ANALYZE mail_subject_lists;--> statement-breakpoint
 WITH mail_jobs AS (
 	SELECT o.id AS mail_id, o.job_id FROM mail_outbox o WHERE o.job_id IS NOT NULL
 	UNION
@@ -295,9 +356,8 @@ SELECT DISTINCT s.tenant_id, s.mail_id, s.kind, s.record_id
 	SELECT o.tenant_id, o.id, 'site', x.val
 	  FROM mail_outbox o
 	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.id = o.deadline_id
-	  JOIN maintenance_contracts c ON c.tenant_id = d.tenant_id AND c.id = d.source_id
-	  CROSS JOIN LATERAL unnest(c.installation_ids) AS ci (id)
-	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'installations' AND x.id = ci.id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
+	  JOIN mail_subject_lists l ON l.tenant_id = d.tenant_id AND l.contract_id = d.source_id AND l.since <= o.created_at AND (l.until IS NULL OR o.created_at < l.until)
+	  JOIN mail_subject_links x ON x.tenant_id = o.tenant_id AND x.tbl = 'installations' AND x.id = l.installation_id AND x.fld = 'site_id' AND x.since <= o.created_at AND (x.until IS NULL OR o.created_at < x.until)
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'customer', x.val
 	  FROM mail_outbox o
@@ -322,6 +382,7 @@ SELECT DISTINCT s.tenant_id, s.mail_id, s.kind, s.record_id
   ) AS s (tenant_id, mail_id, kind, record_id)
  WHERE s.record_id IS NOT NULL;--> statement-breakpoint
 DROP TABLE mail_subject_links;--> statement-breakpoint
+DROP TABLE mail_subject_lists;--> statement-breakpoint
 ALTER TABLE "tasks" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "jobs" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "sites" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
