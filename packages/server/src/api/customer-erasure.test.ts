@@ -1718,12 +1718,19 @@ describe('restricting a customer while a credit comes in (#327)', () => {
       .set('x-test-identity', owner)
       .expect(201)
 
+    // A payment of 50 euros, 20 of them on his invoice, 30 left as credit.
+    const paidInvoice = newId<'document'>()
     const payment = newId<'payment'>()
 
     await admin.query(
-      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
-       values ($1, $2, $3, 5000, $4, 'outside')`,
-      [payment, north, customer, today],
+      `begin; set local session_replication_role = replica;
+       insert into documents (id, tenant_id, customer_id, kind, status, number, document_date)
+         values ('${paidInvoice}', '${north}', '${customer}', 'final_invoice', 'issued', 'RE-2026-${paidInvoice.slice(-6)}', '${today}');
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ('${payment}', '${north}', '${customer}', 5000, '${today}', 'outside');
+       insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ('${north}', '${payment}', 'invoice', '${paidInvoice}', 2000, '${today}');
+       commit;`,
     )
 
     const listed = (
@@ -1734,7 +1741,7 @@ describe('restricting a customer while a credit comes in (#327)', () => {
     }
 
     expect(listed.credits.filter((credit) => credit.paymentId === payment)).toEqual([
-      expect.objectContaining({ restricted: true, creditCents: 5000 }),
+      expect.objectContaining({ restricted: true, creditCents: 3000 }),
     ])
     expect(listed.invoices.filter((invoice) => invoice.customerId === customer)).toEqual([])
 
@@ -1759,7 +1766,7 @@ describe('restricting a customer while a credit comes in (#327)', () => {
     await http()
       .post(`/payments/${payment}/refunds`)
       .set('x-test-identity', owner)
-      .send({ amountCents: 5000, on: today })
+      .send({ amountCents: 3000, on: today })
       .expect(201)
 
     const after = (
@@ -1785,6 +1792,22 @@ describe('restricting a customer while a credit comes in (#327)', () => {
     )
     await http()
       .post(`/payments/${allOnInvoice}/reversal`)
+      .set('x-test-identity', owner)
+      .send({})
+      .expect(200)
+
+    // A payment of his on no invoice at all, an entry made twice for one
+    // that came once: reversed, it opens nothing and takes no money from the
+    // bank that never came (decided by Moritz on 07.12.2026).
+    const madeTwice = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+       values ($1, $2, $3, 5000, $4, 'outside')`,
+      [madeTwice, north, customer, today],
+    )
+    await http()
+      .post(`/payments/${madeTwice}/reversal`)
       .set('x-test-identity', owner)
       .send({})
       .expect(200)

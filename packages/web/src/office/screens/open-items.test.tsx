@@ -833,12 +833,16 @@ describe('the open items', () => {
   // A customer restricted on a request for deletion (#1169): his credit is
   // owed to him and only paid back.
   it('mark the credit of a restricted customer and offer only to pay it back', async () => {
-    signedInAs()
-    mount({
+    const restricted = {
       invoices: [],
       credits: [{ ...credit, customerName: 'Familie Kern', customerId: 'c-9', restricted: true }],
       bankAccount: '1200',
-    })
+    }
+
+    signedInAs()
+    // The server says the same as the cache, whichever comes first.
+    serverSays('GET', '/payments/open-items', restricted)
+    mount(restricted)
 
     const table = await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
 
@@ -850,6 +854,34 @@ describe('the open items', () => {
     ).toBeDefined()
     expect(within(table).queryByRole('button', { name: /verrechnen/ })).toBeNull()
     expect(within(table).queryByRole('button', { name: /stornieren/ })).toBeNull()
+  })
+
+  // An entry made twice for a payment that came once: on no invoice, so its
+  // reversal opens nothing and takes nothing from the bank (#1169).
+  it('offer to reverse a payment of a restricted customer that is on no invoice', async () => {
+    const madeTwice = {
+      invoices: [],
+      credits: [
+        {
+          ...credit,
+          customerName: 'Familie Kern',
+          customerId: 'c-9',
+          paymentCents: 5_000,
+          spread: { invoices: [], refundedCents: 0, creditCents: 5_000 },
+          restricted: true,
+        },
+      ],
+      bankAccount: '1200',
+    }
+
+    signedInAs()
+    serverSays('GET', '/payments/open-items', madeTwice)
+    mount(madeTwice)
+
+    const table = await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
+
+    expect(within(table).getByRole('button', { name: /stornieren/ })).toBeDefined()
+    expect(within(table).queryByRole('button', { name: /verrechnen/ })).toBeNull()
   })
 
   it('mark the credit of a restricted customer in his file too, and offer only to pay it back', async () => {

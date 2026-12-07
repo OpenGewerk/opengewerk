@@ -1286,11 +1286,20 @@ export async function reversePayment(
     .where(eq(paymentAllocations.paymentId, found.id))
   const credit = found.amountCents - Number(taken?.cents ?? 0)
 
-  // The credit of a restricted customer is only paid back (#1169). A payment
-  // that holds none is reversed as before: an entry made wrong is corrected.
-  // A customer with a credit is not restricted anew, so a restriction cannot
-  // come between this and the reversal.
-  if (credit > 0 && (await customerRestricted(tx, found.customerId))) {
+  const [onInvoice] = await tx
+    .select({ id: paymentAllocations.id })
+    .from(paymentAllocations)
+    .where(and(eq(paymentAllocations.paymentId, found.id), eq(paymentAllocations.kind, 'invoice')))
+    .limit(1)
+
+  // The credit of a restricted customer is only paid back (#1169), where its
+  // payment also went to his invoices: reversed, it would open them again.
+  // A payment that holds no credit, or one on no invoice at all, an entry
+  // made twice for one, is reversed as before: an entry made wrong is
+  // corrected, and no money leaves that never came. A customer with a credit
+  // is not restricted anew, so a restriction cannot come between this and the
+  // reversal.
+  if (credit > 0 && onInvoice !== undefined && (await customerRestricted(tx, found.customerId))) {
     throw new PaymentRefused(restrictedCreditSentence)
   }
 
