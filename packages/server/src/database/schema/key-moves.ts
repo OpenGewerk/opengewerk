@@ -1,4 +1,4 @@
-import { tenantIsolation } from '@opengewerk/platform-server'
+import { writtenByTriggerOnly } from '@opengewerk/platform-server'
 import { tenantColumn } from '@opengewerk/platform-server/schema'
 import { bigint, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 
@@ -6,7 +6,8 @@ import { bigint, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-co
  * Every move of a key that ties a row to a customer, a site, a job, a
  * document or an installation (opengewerk#1215): which row, which field, the
  * key before and after, and when. Written by the trigger `record_key_moves`
- * on the tables whose rows move, never by the application itself.
+ * on the tables whose rows move, as its definer, whichever role moved the
+ * row; the application only reads it (`writtenByTriggerOnly`).
  *
  * It holds keys and times and no name, and it outlives the deletion of a
  * customer or a site: the change log blacks out every value of what a
@@ -28,7 +29,9 @@ export const keyMoves = pgTable(
     changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    tenantIsolation(table.tenantId),
+    // Written by the trigger alone, as its definer; the application reads
+    // the moves of its own tenant and writes none.
+    ...writtenByTriggerOnly(table.tenantId),
     index('key_moves_record_idx').on(table.tenantId, table.tableName, table.recordId, table.field),
   ],
 )

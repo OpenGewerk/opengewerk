@@ -6,7 +6,8 @@
 -- about it was written: a task that left a site before the site went to a
 -- customer deleted since. The table holds keys and times and no name, and
 -- only the trigger below writes it; `erasure_mails()` reads its history from
--- here instead of from the log.
+-- here instead of from the log. Only the trigger writes it, as its definer,
+-- for every role that moves a row; the application reads its own tenant.
 CREATE TABLE "key_moves" (
 	"sequence" bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "key_moves_sequence_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"tenant_id" uuid NOT NULL,
@@ -21,11 +22,16 @@ CREATE TABLE "key_moves" (
 ALTER TABLE "key_moves" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "key_moves" ADD CONSTRAINT "key_moves_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "key_moves_record_idx" ON "key_moves" USING btree ("tenant_id","table_name","record_id","field");--> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "key_moves" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("key_moves"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("key_moves"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "written_by_trigger" ON "key_moves" AS PERMISSIVE FOR ALL TO public USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "key_moves" AS RESTRICTIVE FOR ALL TO "opengewerk_app" USING ("key_moves"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK (false);--> statement-breakpoint
 ALTER TABLE "key_moves" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
-GRANT SELECT, INSERT ON "key_moves" TO "opengewerk_app";--> statement-breakpoint
+GRANT SELECT ON "key_moves" TO "opengewerk_app";--> statement-breakpoint
+-- As its definer, like the trigger of the change log: a move is kept
+-- whichever role made it, a migration of the owner too, and the application
+-- writes the table only through it.
 CREATE FUNCTION "record_key_moves"() RETURNS trigger
 	LANGUAGE plpgsql
+	SECURITY DEFINER
 	SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
@@ -46,6 +52,7 @@ BEGIN
 	RETURN NULL;
 END;
 $$;--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION "record_key_moves"() FROM PUBLIC;--> statement-breakpoint
 CREATE TRIGGER "record_key_moves" AFTER UPDATE OF "customer_id" ON "sites"
 	FOR EACH ROW EXECUTE FUNCTION "record_key_moves"('customer_id');--> statement-breakpoint
 CREATE TRIGGER "record_key_moves" AFTER UPDATE OF "customer_id", "site_id" ON "jobs"
@@ -65,18 +72,14 @@ CREATE TRIGGER "record_key_moves" AFTER UPDATE OF "installation_id", "job_id" ON
 CREATE TRIGGER "record_key_moves" AFTER UPDATE OF "site_id" ON "maintenance_contracts"
 	FOR EACH ROW EXECUTE FUNCTION "record_key_moves"('site_id');--> statement-breakpoint
 -- What moved before, as far as the log still holds it: a move whose values a
--- deletion has blacked out is gone with them. As the owner, which no policy
--- binds while the tables are not forced.
-ALTER TABLE "key_moves" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
-ALTER TABLE "audit_entries" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+-- deletion has blacked out is gone with them. As the owner, through the open
+-- policy of both tables.
 INSERT INTO "key_moves" ("tenant_id", "table_name", "record_id", "field", "old_value", "new_value", "changed_at")
 SELECT a.tenant_id, a.table_name, a.record_id, a.field, nullif(a.old_value, '')::uuid, nullif(a.new_value, '')::uuid,
        a.changed_at
   FROM "audit_entries" a
  WHERE a.operation = 'update' AND ((a.table_name = 'sites' AND a.field IN ('customer_id')) OR (a.table_name = 'jobs' AND a.field IN ('customer_id', 'site_id')) OR (a.table_name = 'tasks' AND a.field IN ('customer_id', 'site_id', 'job_id')) OR (a.table_name = 'documents' AND a.field IN ('customer_id')) OR (a.table_name = 'deadlines' AND a.field IN ('customer_id', 'site_id', 'job_id', 'document_id', 'installation_id')) OR (a.table_name = 'installations' AND a.field IN ('site_id')) OR (a.table_name = 'appliances' AND a.field IN ('site_id')) OR (a.table_name = 'defects' AND a.field IN ('installation_id', 'job_id')) OR (a.table_name = 'maintenance_contracts' AND a.field IN ('site_id')))
  ORDER BY a.sequence;--> statement-breakpoint
-ALTER TABLE "audit_entries" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
-ALTER TABLE "key_moves" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "erasure_mails"(p_erasure uuid DEFAULT NULL) RETURNS TABLE (erasure_id uuid, mail_id uuid)
 	LANGUAGE sql
 	STABLE

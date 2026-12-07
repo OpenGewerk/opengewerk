@@ -1,5 +1,5 @@
 {
-  "id": "872cfbe2-7239-4a26-8ac9-218a420db763",
+  "id": "8f7ba262-0a81-463d-ac35-932a8cfe15c4",
   "prevId": "6f6510ed-0b25-49ae-b87e-2fb92a9e1ea8",
   "version": "7",
   "dialect": "postgresql",
@@ -16226,15 +16226,25 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {
+        "written_by_trigger": {
+          "name": "written_by_trigger",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "true",
+          "withCheck": "true"
+        },
         "tenant_isolation": {
           "name": "tenant_isolation",
-          "as": "PERMISSIVE",
+          "as": "RESTRICTIVE",
           "for": "ALL",
           "to": [
             "opengewerk_app"
           ],
           "using": "\"key_moves\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid",
-          "withCheck": "\"key_moves\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid"
+          "withCheck": "false"
         }
       },
       "checkConstraints": {},

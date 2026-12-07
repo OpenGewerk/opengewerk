@@ -2060,6 +2060,12 @@ describe('deleting a customer (#845)', () => {
 
     await record(later).expect(201)
     await erase(later).expect(201)
+
+    // That deletion left the mail: it was never the later customer's.
+    expect(
+      (await admin.query('select subject from mail_outbox where task_id = $1', [task])).rows,
+    ).toEqual([{ subject: 'Fällig: damals' }])
+
     await record(customer).expect(201)
     await erase(customer).expect(201)
 

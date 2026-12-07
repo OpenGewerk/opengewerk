@@ -139,4 +139,66 @@ describe('the moves of keys from before 0179 (opengewerk#1215)', () => {
 
     expect(rows).toEqual([{ field: 'customer_id', old_value: third, new_value: first }])
   })
+  it('keeps a move whichever role makes it, a migration of the owner too, and lets the application write none itself', async () => {
+    // As a migration that ties data anew: the owner, past the policies of the
+    // table it changes, but not past those of the moves.
+    await admin.query(
+      `begin;
+       set local role opengewerk_owner;
+       alter table sites no force row level security;
+       update sites set customer_id = '${third}' where id = '${laterSite}';
+       alter table sites force row level security;
+       commit;`,
+    )
+
+    const { rows } = await admin.query(
+      `select old_value, new_value from key_moves
+        where tenant_id = $1 and table_name = 'sites' and record_id = $2 order by sequence`,
+      [tenant, laterSite],
+    )
+
+    expect(rows.at(-1)).toEqual({ old_value: first, new_value: third })
+
+    // The application moves a row through the trigger.
+    await admin.query(
+      `begin;
+       set local role opengewerk_app;
+       select set_config('app.tenant_id', '${tenant}', true);
+       select set_config('app.user_id', 'lena', true);
+       update sites set customer_id = '${first}' where id = '${laterSite}';
+       commit;`,
+    )
+
+    expect(
+      (
+        await admin.query(
+          `select old_value, new_value from key_moves
+            where tenant_id = $1 and table_name = 'sites' and record_id = $2 order by sequence`,
+          [tenant, laterSite],
+        )
+      ).rows.at(-1),
+    ).toEqual({ old_value: third, new_value: first })
+
+    // And writes no move itself.
+    const application = await admin.connect()
+    let refused = ''
+
+    try {
+      await application.query('begin')
+      await application.query('set local role opengewerk_app')
+      await application.query("select set_config('app.tenant_id', $1, true)", [tenant])
+      await application.query(
+        `insert into key_moves (tenant_id, table_name, record_id, field, old_value, new_value)
+         values ($1, 'sites', $2, 'customer_id', $3, $4)`,
+        [tenant, laterSite, third, first],
+      )
+    } catch (error) {
+      refused = (error as Error).message
+    } finally {
+      await application.query('rollback')
+      application.release()
+    }
+
+    expect(refused).toContain('permission denied')
+  })
 })

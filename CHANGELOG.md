@@ -180,7 +180,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Die Löschung eines Kunden oder Objekts leert auch Mails über das, was ihm gehörte, als sie geschrieben wurden, und
   seitdem zu einem anderen umgezogen ist (#1215, GHSA-82h8-4fj7-889r): ein Objekt oder Auftrag bei einem anderen Kunden, eine Aufgabe, ein
   Auftrag oder eine Anlage an einem anderen Objekt, auch über zwei Schritte. Bisher suchte sie nur über die Bezüge von
-  heute, und solche Mails nannten den Gelöschten weiter. Aus dem Änderungsprotokoll nimmt sie, von wann bis wann ein
+  heute, und solche Mails nannten den Gelöschten weiter. Aus den Umzügen der Schlüssel nimmt sie, von wann bis wann ein
   Bezug galt; eine Mail aus der Zeit davor oder danach nennt einen anderen und bleibt. „Reste schwärzen“ holt das für
   frühere Löschungen nach (Migrationen 0178 und 0179). Die Umzüge der Schlüssel hält eine eigene Tabelle `key_moves`
   ohne Namen fest, die das Schwärzen nicht erreicht; sonst fände eine Löschung den Weg nicht mehr, wenn eine frühere

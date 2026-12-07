@@ -217,7 +217,7 @@ export async function emptySite(tx: TenantTransaction, siteId: string): Promise<
            last_error = case when status = 'sent' then last_error else 'Objekt gelöscht' end
      where task_id in ${tasksOf} or deadline_id in ${deadlinesOf}
         -- A mail about what was at the site when it was written and moved to
-        -- another since, as erasure_mails() finds it from the log
+        -- another since, as erasure_mails() finds it from the moves of keys
         -- (opengewerk#1215); the line of this deletion is already written.
         or id in (select m.mail_id from erasures e cross join lateral erasure_mails(e.id) m
                    where e.kind = 'site' and e.record_id = ${k})
