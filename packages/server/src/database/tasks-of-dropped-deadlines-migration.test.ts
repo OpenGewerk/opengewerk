@@ -23,6 +23,7 @@ const sharedWithOpen = newId<'task'>()
 const sharedAllDropped = newId<'task'>()
 const ofAnotherDay = newId<'task'>()
 const ofDoneDeadline = newId<'task'>()
+const deletedTask = newId<'task'>()
 
 let admin: Pool
 let folder: string
@@ -55,7 +56,9 @@ beforeAll(async () => {
               ${task(sharedWithOpen, 'Geräte prüfen am Objekt Haus Lind')},
               ${task(sharedAllDropped, 'Geräte prüfen am Objekt Haus Berg')},
               ${task(ofAnotherDay, 'Zahlung nachgehen: RE-2026-0002')},
-              ${task(ofDoneDeadline, 'Zahlung nachgehen: RE-2026-0003')};
+              ${task(ofDoneDeadline, 'Zahlung nachgehen: RE-2026-0003')},
+              ${task(deletedTask, 'Zahlung nachgehen: RE-2026-0004')};
+     update tasks set deleted_at = now() where id = '${deletedTask}';
      insert into deadlines (tenant_id, kind, source_id, source_label, anchor_on, due_on, reminded_for, task_id, status, closed_at)
        values ${deadline(paid, 'dropped')},
               ${deadline(sharedWithOpen, 'dropped')},
@@ -64,7 +67,8 @@ beforeAll(async () => {
               ${deadline(sharedAllDropped, 'dropped')},
               -- Moved to a later day after its reminder: the task is of an older one.
               ${deadline(ofAnotherDay, 'dropped', '2026-10-26')},
-              ${deadline(ofDoneDeadline, 'done')};
+              ${deadline(ofDoneDeadline, 'done')},
+              ${deadline(deletedTask, 'dropped')};
      commit;`,
   )
 
@@ -89,6 +93,8 @@ describe('the tasks of deadlines dropped before the correction', () => {
       [sharedAllDropped]: 'done',
       [ofAnotherDay]: 'open',
       [ofDoneDeadline]: 'open',
+      // Deleted, and left as it was.
+      [deletedTask]: 'open',
     })
   })
 })

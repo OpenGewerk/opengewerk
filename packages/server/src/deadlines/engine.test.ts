@@ -1237,6 +1237,80 @@ describe('the actions', () => {
     })
   })
 
+  // A deadline without a task that the pass moves after it wrote a new one,
+  // while somebody marks it done (#1208).
+  it('locks a deadline it moves before its first write, beside a person who marks it done (#1208)', async () => {
+    const quote = await aQuote({ number: 'A-2037-0009' })
+
+    await runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+
+    const [deadline] = await kept()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update documents set number = 'A-2037-0008' where id = '${quote}'; commit;`,
+    )
+    await aQuote({ number: 'A-2037-0001' })
+
+    const person = await aPersonAt('deadlines', deadline?.id)
+
+    try {
+      const running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
+
+      await untilWaiting(admin, running)
+      await person.query(
+        `update deadlines set status = 'done', closed_at = now(), closed_by = 'olga' where id = $1`,
+        [deadline?.id],
+      )
+      await person.query('commit')
+
+      expect(await running).toMatchObject({ created: 1 })
+    } finally {
+      await ended(person)
+    }
+  })
+
+  // `complete` closes the open task of a request for deletion whose deadline
+  // dropped with the answer, after the pass wrote a new deadline; somebody
+  // changes that task at the same time (#1208).
+  it('locks the task of an answered request for deletion before its first write (#1208)', async () => {
+    const task = newId<'task'>()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id)
+         values ('${task}', '${north}', 'Löschanfrage beantworten', '2037-09-24', 'olga');
+       insert into deadlines (tenant_id, kind, source_id, source_label, anchor_on, due_on, reminded_for,
+                              task_id, status, closed_at)
+         values ('${north}', 'privacy.erasure_request', '${newId()}', 'Löschanfrage', '2037-09-10',
+                 '2037-09-24', '2037-09-24', '${task}', 'dropped', now());
+       commit;`,
+    )
+    // Something for the pass to write first: the deadline of a quote.
+    await aQuote()
+
+    const person = await aPersonAt('tasks', task)
+
+    try {
+      const running = runDeadlinesOf(engine(), north, before)
+
+      await untilWaiting(admin, running)
+      await person.query(`update tasks set title = 'Löschanfrage beantwortet' where id = $1`, [
+        task,
+      ])
+      await person.query('commit')
+
+      expect(await running).toMatchObject({ created: 1 })
+    } finally {
+      await ended(person)
+    }
+
+    expect((await tasksOf()).find((row) => row.id === task)).toMatchObject({
+      title: 'Löschanfrage beantwortet',
+      status: 'done',
+    })
+  })
+
   it('roll back together when one of them fails, and try again the next time', async () => {
     // A kind that changes a status and has nobody to change it.
     const job = engine({ registry: deadlineRegistry([everything]), statusHandlers: {} })

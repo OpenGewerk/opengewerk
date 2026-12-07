@@ -159,7 +159,7 @@ export interface DeadlineEngine<
   ) => Promise<void>
   /**
    * What follows when a pass drops open deadlines because their sources ask
-   * for them no more, in its transaction, with the rows as they were before:
+   * for them no more, in its transaction, with the rows it dropped:
    * the task a reminder made for one is still open, and nobody need see to a
    * thing that is settled (opengewerk#1166).
    */

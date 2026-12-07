@@ -14,7 +14,7 @@ ALTER TABLE "audit_entries" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 SELECT set_config('app.reason', 'migration', true);--> statement-breakpoint
 UPDATE "tasks" t
    SET "status" = 'done'
- WHERE t."status" = 'open'
+ WHERE t."status" = 'open' AND t."deleted_at" IS NULL
    AND EXISTS (SELECT 1 FROM "deadlines" d
                 WHERE d."tenant_id" = t."tenant_id" AND d."task_id" = t."id"
                   AND d."status" = 'dropped' AND d."reminded_for" = d."due_on")
