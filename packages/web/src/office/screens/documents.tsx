@@ -725,7 +725,8 @@ function DocumentView({ document }: { readonly document: RecordState }) {
       {cancellable ? (
         <Button
           tone="danger"
-          disabled={cancelling}
+          // One of the two steps at a time: the server takes only the first.
+          disabled={cancelling || renewing}
           onClick={() => {
             setCancelling(true)
           }}
@@ -736,7 +737,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
       {renewable ? (
         <Button
           tone="danger"
-          disabled={renewing}
+          disabled={renewing || cancelling}
           onClick={() => {
             setRenewing(true)
           }}

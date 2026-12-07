@@ -3834,6 +3834,10 @@ describe('what has changed for a recurring invoice (#1037)', () => {
 
     await person.click(await screen.findByRole('button', { name: 'Stornieren und neu anlegen' }))
     expect(screen.queryByText(/Diese Rechnung weist/)).toBeNull()
+    // One step at a time: the plain cancellation waits.
+    expect((screen.getByRole('button', { name: 'Stornieren' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
     await person.click(screen.getByRole('button', { name: 'Jetzt stornieren und neu anlegen' }))
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Dauerrechnung' })).toBeDefined()
