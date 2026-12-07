@@ -62,11 +62,11 @@ import {
 export const erasureReason = 'privacy.erase'
 export const automationReason = 'privacy.automation'
 
-/** Why a deletion is refused to somebody who does not lead the business. */
 /** Why somebody who does not lead finishes no deletion of somebody else (#1171). */
 export const finishingLeadersOnly =
   'Die Reste einer Löschung schwärzen darf nur, wer den Betrieb führt.'
 
+/** Why a deletion is refused to somebody who does not lead the business. */
 export const leadersOnly =
   'Löschen nach dem Löschkonzept und es auf automatisch stellen darf nur, wer den Betrieb führt.'
 
@@ -1112,17 +1112,16 @@ async function unfinishedRows(tx: TenantTransaction) {
   const { rows } = await tx.execute<{
     id: string
     kind: 'customer' | 'site'
-    record_id: string
     label: string
     created_at: string
     mails: number
   }>(sql`
-    select e.id, e.kind::text as kind, e.record_id, e.label, e.created_at::text as created_at,
+    select e.id, e.kind::text as kind, e.label, e.created_at::text as created_at,
            count(*)::int as mails
-      from erasures e
-     cross join lateral erasure_mails(e.kind::text, e.record_id, e.created_at) as m (id)
-      join mail_outbox o on o.id = m.id
-     where e.kind::text in ('customer', 'site') and ${unemptied}
+      from erasure_mails() as m
+      join erasures e on e.id = m.erasure_id
+      join mail_outbox o on o.id = m.mail_id
+     where ${unemptied}
      group by e.id
      order by e.created_at, e.id`)
 
@@ -1157,20 +1156,26 @@ export async function finishErasures(
 ): Promise<number> {
   await holdTenantWrites(tx)
 
-  let emptied = 0
+  // A mail of both a customer and his site goes with the deletion made first.
+  const { rows } = await tx.execute<{ id: string; kind: 'customer' | 'site' }>(sql`
+    with firsts as (
+      select distinct on (m.mail_id) m.mail_id, e.kind::text as kind
+        from erasure_mails() as m
+        join erasures e on e.id = m.erasure_id
+       order by m.mail_id, e.created_at, e.id
+    )
+    update mail_outbox o
+       set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
+           status = case when o.status = 'pending' then 'failed' else o.status end,
+           last_error = case when o.status = 'pending'
+                             then case f.kind when 'customer' then 'Kunde gelöscht' else 'Objekt gelöscht' end
+                             else o.last_error end
+      from firsts f
+     where o.id = f.mail_id and ${unemptied}
+    returning o.id, f.kind`)
 
-  for (const row of await unfinishedRows(tx)) {
-    const gone = row.kind === 'customer' ? 'Kunde gelöscht' : 'Objekt gelöscht'
-    const { rows } = await tx.execute<{ id: string }>(sql`
-      update mail_outbox o
-         set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
-             status = case when o.status = 'pending' then 'failed' else o.status end,
-             last_error = case when o.status = 'pending' then ${gone} else o.last_error end
-       where o.id in (select m.id from erasure_mails(${row.kind}, ${row.record_id}::uuid,
-                                                     ${row.created_at}::timestamptz) as m (id))
-         and ${unemptied}
-      returning o.id`)
-    const mails = rows.map((mail) => mail.id)
+  for (const kind of ['customer', 'site'] as const) {
+    const mails = rows.filter((mail) => mail.kind === kind).map((mail) => mail.id)
 
     if (mails.length === 0) {
       continue
@@ -1179,14 +1184,13 @@ export async function finishErasures(
     // Every value of these mails in the log, the ones just written included.
     await tx.execute(sql`
       insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
-      select a.tenant_id, a.id, s.side, ${erasureKindWords[row.kind].reason}, ${input.userId}
+      select a.tenant_id, a.id, s.side, ${erasureKindWords[kind].reason}, ${input.userId}
         from audit_entries a
        cross join lateral (values ('old', a.old_value is not null), ('new', a.new_value is not null))
          as s (side, filled)
        where a.table_name = 'mail_outbox' and a.record_id = any(${idArray(mails)}) and s.filled
       on conflict (entry_id, side) do nothing`)
-    emptied += mails.length
   }
 
-  return emptied
+  return rows.length
 }

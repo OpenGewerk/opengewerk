@@ -1733,6 +1733,38 @@ describe('deleting a customer (#845)', () => {
     ).toEqual({ emptied: 0 })
   })
 
+  // Deletions only grow, and every visit to the privacy settings asks what is
+  // left of them (#1171): three hundred of them with ten mails each, of which
+  // ten still name somebody, are answered in moments, not one pass over all
+  // mails per deletion. Made without their customers, so without the checks.
+  it('finds what is left of hundreds of deletions in moments (#1171)', async () => {
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       create temporary table many (n int, customer uuid) on commit drop;
+       insert into many select n, gen_random_uuid() from generate_series(1, 300) as n;
+       insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by, created_at)
+         select '${north}', 'customer', customer, 'Kunde ' || n, false, 0, 'bruno', now() - interval '1 day'
+           from many;
+       insert into tasks (tenant_id, title, due_on, assignee_user_id, customer_id, deleted_at, created_at)
+         select '${north}', 'Gelöscht', '${today}', 'bruno', customer, now() - interval '2 days', now() - interval '3 days'
+           from many, generate_series(1, 10) as k;
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, last_error, task_id, created_at)
+         select '${north}', 'task_due', 'task_due:' || t.id, 'Elektro Nord',
+                case when row_number() over (order by t.id) <= 10 then 'bruno@nord.example' else '' end,
+                null, '', '', 'failed', 'Kunde gelöscht', t.id, now() - interval '3 days'
+           from tasks t where t.title = 'Gelöscht' and t.customer_id in (select customer from many);
+       commit;`,
+    )
+
+    const started = Date.now()
+    const listed = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
+      .body as { unfinished: { mails: number }[] }
+
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(listed.unfinished.reduce((sum, row) => sum + row.mails, 0)).toBe(10)
+  })
+
   it('reaches every device as an empty row marked as deleted', async () => {
     const { customer } = await vossberg()
     const cursor = (
