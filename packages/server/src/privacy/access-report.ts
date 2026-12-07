@@ -189,13 +189,17 @@ export async function reportSchema(tx: TenantTransaction): Promise<ReportSchema>
       join pg_attribute pa on pa.attrelid = c.confrelid and pa.attnum = k.parent_attnum
      where c.contype = 'f' and c.connamespace = 'public'::regnamespace and ca.attname <> 'tenant_id'
      order by 1, 2`)
+  // The columns of the tables of this database the application may read,
+  // asked of the table by its key (opengewerk#1220): asked by its name, the
+  // question could come before the filter to this schema in a plan, and a
+  // table of the catalogue by that name in it would end every answer.
   const { rows: columns } = await tx.execute<{ table_name: string; column_name: string }>(sql`
-    select c.table_name, c.column_name
-      from information_schema.columns c
-      join pg_class t on t.relname = c.table_name and t.relnamespace = 'public'::regnamespace and t.relkind = 'r'
-     where c.table_schema = 'public'
-       and has_column_privilege(format('public.%I', c.table_name), c.column_name, 'SELECT')
-     order by c.table_name, c.ordinal_position`)
+    select t.relname::text as table_name, a.attname::text as column_name
+      from pg_class t
+      join pg_attribute a on a.attrelid = t.oid and a.attnum > 0 and not a.attisdropped
+     where t.relnamespace = 'public'::regnamespace and t.relkind = 'r'
+       and has_column_privilege(t.oid, a.attnum, 'SELECT')
+     order by t.relname, a.attnum`)
   const readable = new Map<string, string[]>()
 
   for (const { table_name: table, column_name: column } of columns) {
