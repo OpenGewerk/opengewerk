@@ -1445,6 +1445,7 @@ export function OpenItemsCard({ customerId }: { readonly customerId: string }) {
                 </div>
                 <div className="text-[12px] text-ink-faint">
                   {`aus der Zahlung vom ${date(credit.receivedOn)}`}
+                  {credit.restricted ? <RestrictedMark /> : null}
                 </div>
                 {mayWrite && credits.length > 1 ? (
                   <div className="mt-1.5">

@@ -1272,10 +1272,6 @@ export async function reversePayment(
     throw new PaymentRefused('Die Zahlung ist schon storniert.')
   }
 
-  if (await customerRestricted(tx, found.customerId)) {
-    throw new PaymentRefused(restrictedCreditSentence)
-  }
-
   // A credit set off between reading the invoices and locking the payment
   // went to an invoice that is not locked.
   if ((await invoicesOf(tx, found.id)).some((id) => !locked.includes(id))) {
@@ -1284,13 +1280,22 @@ export async function reversePayment(
     )
   }
 
-  if (confirmed.creditCents !== undefined) {
-    const [taken] = await tx
-      .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
-      .from(paymentAllocations)
-      .where(eq(paymentAllocations.paymentId, found.id))
+  const [taken] = await tx
+    .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+    .from(paymentAllocations)
+    .where(eq(paymentAllocations.paymentId, found.id))
+  const credit = found.amountCents - Number(taken?.cents ?? 0)
 
-    if (confirmed.creditCents !== found.amountCents - Number(taken?.cents ?? 0)) {
+  // The credit of a restricted customer is only paid back (#1169). A payment
+  // that holds none is reversed as before: an entry made wrong is corrected.
+  // While a customer has a credit, he is not restricted, so a restriction
+  // cannot come between this and the reversal.
+  if (credit > 0 && (await customerRestricted(tx, found.customerId))) {
+    throw new PaymentRefused(restrictedCreditSentence)
+  }
+
+  if (confirmed.creditCents !== undefined) {
+    if (confirmed.creditCents !== credit) {
       throw new PaymentRefused(
         'Aus der Zahlung ist inzwischen etwas verrechnet oder zurückgezahlt worden. Bitte die Seite neu laden und noch einmal stornieren.',
       )

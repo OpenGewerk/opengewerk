@@ -1727,6 +1727,27 @@ describe('restricting a customer while a credit comes in (#327)', () => {
     ).body as { credits: { paymentId: string }[] }
 
     expect(after.credits.filter((credit) => credit.paymentId === payment)).toEqual([])
+
+    // A payment of his that holds no credit, all of it on his invoice, is
+    // reversed as before: an entry made wrong is corrected.
+    const invoice = newId<'document'>()
+    const allOnInvoice = newId<'payment'>()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into documents (id, tenant_id, customer_id, kind, status, number, document_date)
+         values ('${invoice}', '${north}', '${customer}', 'final_invoice', 'issued', 'RE-2026-${invoice.slice(-6)}', '${today}');
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ('${allOnInvoice}', '${north}', '${customer}', 5000, '${today}', 'outside');
+       insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ('${north}', '${allOnInvoice}', 'invoice', '${invoice}', 5000, '${today}');
+       commit;`,
+    )
+    await http()
+      .post(`/payments/${allOnInvoice}/reversal`)
+      .set('x-test-identity', owner)
+      .send({})
+      .expect(200)
   })
 
   it('waits for a payment that writes a credit, and then counts the credit', async () => {

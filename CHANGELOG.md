@@ -103,7 +103,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Behoben
 
 - Das Guthaben eines Kunden, der nach einer Löschanfrage gesperrt ist, steht wieder unter „Offene Posten“, mit
-  „Kunde gesperrt“, und lässt sich nur zurückzahlen; Verrechnen und Stornieren lehnt der Server ab (#1169). Warum:
+  „Kunde gesperrt“, und lässt sich nur zurückzahlen; Verrechnen lehnt der Server ab, ebenso das Storno einer Zahlung, aus der noch Guthaben übrig ist (#1169). Warum:
   Ein gesperrter Kunde fehlte mit allem in jeder Liste, auch mit einem Guthaben aus einer doppelten Zahlung von vor den
   offenen Posten. Das Büro konnte es weder sehen noch zurückzahlen, und es hielt den Kunden auf Dauer vor dem Löschen
   fest. Der Betrieb schuldet ihm das Geld, und das darf er trotz der Sperre auszahlen (Art. 18 Abs. 2 DSGVO).
