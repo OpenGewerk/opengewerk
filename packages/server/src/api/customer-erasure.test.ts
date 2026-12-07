@@ -1667,6 +1667,68 @@ describe('restricting a customer while a credit comes in (#327)', () => {
     return { customer, request: view.request.id }
   }
 
+  // A credit from before the open items (#327, migration 0167) of a customer
+  // restricted since: the business owes it to him. Listed, marked and only
+  // paid back; his invoices stay out of the list (#1169).
+  it('lists the credit of a restricted customer, marked, and only lets it be paid back (#1169)', async () => {
+    const { customer, request } = await restrictable()
+
+    await http()
+      .post(`/privacy/requests/${request}/restriction`)
+      .set('x-test-identity', owner)
+      .expect(201)
+
+    const payment = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+       values ($1, $2, $3, 5000, $4, 'outside')`,
+      [payment, north, customer, today],
+    )
+
+    const listed = (
+      await http().get('/payments/open-items').set('x-test-identity', owner).expect(200)
+    ).body as {
+      invoices: { customerId: string }[]
+      credits: { paymentId: string; restricted: boolean; creditCents: number }[]
+    }
+
+    expect(listed.credits.filter((credit) => credit.paymentId === payment)).toEqual([
+      expect.objectContaining({ restricted: true, creditCents: 5000 }),
+    ])
+    expect(listed.invoices.filter((invoice) => invoice.customerId === customer)).toEqual([])
+
+    const onlyPaidBack =
+      'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben lässt sich nur zurückzahlen.'
+    const setOff = await http()
+      .post(`/payments/${payment}/set-offs`)
+      .set('x-test-identity', owner)
+      .send({ documentId: newId<'document'>(), amountCents: 1000, on: today })
+    const reversal = await http()
+      .post(`/payments/${payment}/reversal`)
+      .set('x-test-identity', owner)
+      .send({})
+
+    expect([setOff.status, refusal(setOff), reversal.status, refusal(reversal)]).toEqual([
+      422,
+      onlyPaidBack,
+      422,
+      onlyPaidBack,
+    ])
+
+    await http()
+      .post(`/payments/${payment}/refunds`)
+      .set('x-test-identity', owner)
+      .send({ amountCents: 5000, on: today })
+      .expect(201)
+
+    const after = (
+      await http().get('/payments/open-items').set('x-test-identity', owner).expect(200)
+    ).body as { credits: { paymentId: string }[] }
+
+    expect(after.credits.filter((credit) => credit.paymentId === payment)).toEqual([])
+  })
+
   it('waits for a payment that writes a credit, and then counts the credit', async () => {
     const { customer, request } = await restrictable()
     let release = (): void => undefined

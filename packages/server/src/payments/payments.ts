@@ -1010,6 +1010,14 @@ export async function lockedPayment(
   return { payment, creditCents: payment.amountCents - Number(taken?.cents ?? 0) }
 }
 
+/**
+ * Said where a credit of a customer restricted on a request for deletion
+ * would be set off or its payment reversed (#1169): it is paid back, so that
+ * the business owes him nothing and nothing holds him from deletion.
+ */
+export const restrictedCreditSentence =
+  'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben lässt sich nur zurückzahlen.'
+
 function creditSentence(creditCents: number): string {
   return creditCents === 0
     ? 'Aus dieser Zahlung ist kein Guthaben mehr da.'
@@ -1060,6 +1068,10 @@ export async function setOffCredit(
 
   if (payment.reversedAt !== null) {
     throw new PaymentRefused('Die Zahlung ist storniert.')
+  }
+
+  if (await customerRestricted(tx, payment.customerId)) {
+    throw new PaymentRefused(restrictedCreditSentence)
   }
 
   const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
@@ -1258,6 +1270,10 @@ export async function reversePayment(
 
   if (found.reversedAt !== null) {
     throw new PaymentRefused('Die Zahlung ist schon storniert.')
+  }
+
+  if (await customerRestricted(tx, found.customerId)) {
+    throw new PaymentRefused(restrictedCreditSentence)
   }
 
   // A credit set off between reading the invoices and locking the payment
@@ -1586,6 +1602,11 @@ export interface Credit {
   readonly creditCents: number
   /** Where the payment went, which its reversal opens again. */
   readonly spread: Spread
+  /**
+   * Whether its customer is restricted on a request for deletion (#1169):
+   * the business owes him the credit, and it is only paid back.
+   */
+  readonly restricted: boolean
 }
 
 export interface OpenItems {
@@ -1693,6 +1714,9 @@ export async function openItems(
 
 /** Every payment with something left as credit, oldest first. */
 async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promise<Credit[]> {
+  // A customer restricted on a request for deletion goes from every list,
+  // but not with a credit: the business owes it to him, and pays it back
+  // (Art. 18 Abs. 2 DSGVO, #1169).
   const rows = await tx.execute<{
     id: string
     customer_id: string
@@ -1700,13 +1724,15 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
     received_on: string
     amount_cents: number
     taken: string
+    restricted: boolean
   }>(sql`
     select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents,
            coalesce((select sum(a.amount_cents) from payment_allocations a
-                      where a.payment_id = p.id), 0) as taken
+                      where a.payment_id = p.id), 0) as taken,
+           not ${notRestricted(sql`p.customer_id`)} as restricted
       from payments p
       join customers c on c.id = p.customer_id
-     where p.reversed_at is null and ${notRestricted(sql`p.customer_id`)}
+     where p.reversed_at is null
        ${customerId === undefined ? sql`` : sql`and p.customer_id = ${customerId}`}
      order by p.received_on, p.created_at`)
 
@@ -1732,6 +1758,7 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
             paymentCents: row.amount_cents,
             creditCents: spread.creditCents,
             spread,
+            restricted: row.restricted,
           },
         ]
   })

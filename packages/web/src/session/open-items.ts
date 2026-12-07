@@ -29,6 +29,8 @@ export interface Credit {
   readonly creditCents: number
   /** Where the payment went, which its reversal opens again. */
   readonly spread: Spread
+  /** Whether its customer is restricted on a request for deletion: then it is only paid back (#1169). */
+  readonly restricted: boolean
 }
 
 export interface OpenItems {

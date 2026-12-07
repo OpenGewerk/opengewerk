@@ -112,6 +112,7 @@ const credit = {
     refundedCents: 0,
     creditCents: 5_000,
   },
+  restricted: false,
 } as const
 
 const items: OpenItems = { invoices: [final, later], credits: [credit], bankAccount: '1200' }
@@ -827,6 +828,26 @@ describe('the open items', () => {
     expect(await screen.findByRole('button', { name: /verrechnen/i })).toBeDefined()
     expect(screen.getByRole('button', { name: /zurückzahlen/i })).toBeDefined()
     expect(screen.queryByRole('button', { name: /stornieren/i })).toBeNull()
+  })
+
+  // A customer restricted on a request for deletion (#1169): his credit is
+  // owed to him and only paid back.
+  it('mark the credit of a restricted customer and offer only to pay it back', async () => {
+    signedInAs()
+    mount({
+      invoices: [],
+      credits: [{ ...credit, customerName: 'Familie Kern', customerId: 'c-9', restricted: true }],
+      bankAccount: '1200',
+    })
+
+    const table = await screen.findByRole('table', { name: 'Offene Rechnungen und Guthaben' })
+
+    expect(within(table).getByText('Kunde gesperrt')).toBeDefined()
+    expect(
+      within(table).getByRole('button', { name: 'Guthaben von Familie Kern zurückzahlen' }),
+    ).toBeDefined()
+    expect(within(table).queryByRole('button', { name: /verrechnen/ })).toBeNull()
+    expect(within(table).queryByRole('button', { name: /stornieren/ })).toBeNull()
   })
 
   it('offer nothing to press to whoever may only read payments', async () => {

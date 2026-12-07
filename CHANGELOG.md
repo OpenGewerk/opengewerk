@@ -98,6 +98,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Das Guthaben eines Kunden, der nach einer Löschanfrage gesperrt ist, steht wieder unter „Offene Posten“, mit
+  „Kunde gesperrt“, und lässt sich nur zurückzahlen; Verrechnen und Stornieren lehnt der Server ab (#1169). Warum:
+  Ein gesperrter Kunde fehlte mit allem in jeder Liste, auch mit einem Guthaben aus einer doppelten Zahlung von vor den
+  offenen Posten. Das Büro konnte es weder sehen noch zurückzahlen, und es hielt den Kunden auf Dauer vor dem Löschen
+  fest. Der Betrieb schuldet ihm das Geld, und das darf er trotz der Sperre auszahlen (Art. 18 Abs. 2 DSGVO).
 - Fristenlauf und Löschen verklemmen sich nicht mehr (#1174). Der Lauf sperrt jetzt den Kunden und den Ort einer Frist,
   bevor er sie vermerkt, und bei einer Frist, die automatisch löscht, den Datensatz, den sie löscht. Warum: Das Löschen
   sperrt zuerst den Kunden und nimmt erst danach die Schreibsperren des Betriebs. Der Lauf nahm sie in umgekehrter
