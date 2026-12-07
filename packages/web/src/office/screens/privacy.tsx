@@ -153,6 +153,8 @@ export function PrivacyScreen() {
       title="Datenschutz"
       sub="Was nach dem Löschkonzept fällig ist, was gelöscht wurde und wie lange Unterlagen bleiben."
     >
+      {/* Above everything, as the board draws it (#1171). */}
+      {overview.data ? <UnfinishedNote overview={overview.data} /> : null}
       <AccessSection />
       {overview.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
@@ -162,7 +164,6 @@ export function PrivacyScreen() {
         </SettingsText>
       ) : (
         <>
-          <UnfinishedNote overview={overview.data} />
           <RequestsSection overview={overview.data} />
           <DueSection overview={overview.data} />
           <AutomaticSection overview={overview.data} />
