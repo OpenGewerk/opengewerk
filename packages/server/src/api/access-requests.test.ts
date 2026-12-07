@@ -520,6 +520,18 @@ describe('the answer to a customer', () => {
     const step = (statements: string) =>
       admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
 
+    // Moves of another business first, so that the count of the table runs
+    // ahead of the numbers of this answer.
+    const [elsewhere, theirs] = [newId<'customer'>(), newId<'site'>()]
+
+    await step(
+      `insert into customers (id, tenant_id, kind, name)
+         values ('${elsewhere}', '${south}', 'private', 'Sven Süd'), ('${newId<'customer'>()}', '${south}', 'private', 'Sara Süd');
+       insert into sites (id, tenant_id, customer_id, designation) values ('${theirs}', '${south}', '${elsewhere}', 'Süd 1');
+       update sites set customer_id = (select id from customers where name = 'Sara Süd' and tenant_id = '${south}')
+        where id = '${theirs}';
+       update sites set customer_id = '${elsewhere}' where id = '${theirs}'`,
+    )
     await step(
       `insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Otto Andere');
        insert into sites (id, tenant_id, customer_id, designation)
