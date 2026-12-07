@@ -832,8 +832,9 @@ describe('the open items', () => {
   })
 
   // A customer restricted on a request for deletion (#1169): his credit is
-  // owed to him and only paid back.
-  it('mark the credit of a restricted customer and offer only to pay it back', async () => {
+  // owed to him and paid back, not set off; a payment entered wrong is
+  // reversed like any other.
+  it('mark the credit of a restricted customer and offer to pay it back, not to set it off', async () => {
     const restricted = {
       invoices: [],
       credits: [
@@ -863,7 +864,13 @@ describe('the open items', () => {
       within(table).getByRole('button', { name: 'Guthaben von Familie Kern zurückzahlen' }),
     ).toBeDefined()
     expect(within(table).queryByRole('button', { name: /verrechnen/ })).toBeNull()
-    expect(within(table).queryByRole('button', { name: /stornieren/ })).toBeNull()
+
+    // The reversal says his invoices open again, which it does not name.
+    await userEvent.setup().click(within(table).getByRole('button', { name: /stornieren/ }))
+
+    expect(
+      await screen.findByText(/Was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen/),
+    ).toBeDefined()
   })
 
   // An entry made twice for a payment that came once: on no invoice, so its

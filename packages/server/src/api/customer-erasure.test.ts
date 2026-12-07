@@ -1757,22 +1757,14 @@ describe('restricting a customer while a credit comes in (#327)', () => {
     ])
     expect(listed.invoices.filter((invoice) => invoice.customerId === customer)).toEqual([])
 
-    const onlyPaidBack =
-      'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben lässt sich nur zurückzahlen.'
     const setOff = await http()
       .post(`/payments/${payment}/set-offs`)
       .set('x-test-identity', owner)
       .send({ documentId: newId<'document'>(), amountCents: 1000, on: today })
-    const reversal = await http()
-      .post(`/payments/${payment}/reversal`)
-      .set('x-test-identity', owner)
-      .send({})
 
-    expect([setOff.status, refusal(setOff), reversal.status, refusal(reversal)]).toEqual([
+    expect([setOff.status, refusal(setOff)]).toEqual([
       422,
-      onlyPaidBack,
-      422,
-      onlyPaidBack,
+      'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben lässt sich nicht verrechnen, nur zurückzahlen.',
     ])
 
     await http()
@@ -1823,6 +1815,35 @@ describe('restricting a customer while a credit comes in (#327)', () => {
       .set('x-test-identity', owner)
       .send({})
       .expect(200)
+
+    // One that went on his invoice in part and left the rest as credit, an
+    // entry made twice from before the open items (0167): reversed as well,
+    // its invoice open again and its credit gone (decided by Moritz on
+    // 07.12.2026).
+    const mixed = newId<'payment'>()
+    const partly = newId<'document'>()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into documents (id, tenant_id, customer_id, kind, status, number, document_date)
+         values ('${partly}', '${north}', '${customer}', 'final_invoice', 'issued', 'RE-2026-${partly.slice(-6)}', '${today}');
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ('${mixed}', '${north}', '${customer}', 5000, '${today}', 'outside');
+       insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ('${north}', '${mixed}', 'invoice', '${partly}', 2000, '${today}');
+       commit;`,
+    )
+    await http()
+      .post(`/payments/${mixed}/reversal`)
+      .set('x-test-identity', owner)
+      .send({ creditCents: 3000 })
+      .expect(200)
+
+    const left = (
+      await http().get('/payments/open-items').set('x-test-identity', owner).expect(200)
+    ).body as { credits: { paymentId: string }[] }
+
+    expect(left.credits.filter((credit) => credit.paymentId === mixed)).toEqual([])
   })
 
   it('waits for a payment that writes a credit, and then counts the credit', async () => {

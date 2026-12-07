@@ -324,6 +324,7 @@ export function OpenItemsScreen() {
             receivedOn: asking.credit.receivedOn,
             paymentCents: asking.credit.paymentCents,
             spread: asking.credit.spread,
+            onHiddenInvoices: asking.credit.restricted && asking.credit.onInvoice,
           }}
           onClose={close}
           onDone={close}
@@ -410,8 +411,8 @@ function CreditActions({
       >
         Zurückzahlen
       </Button>
-      {/* Of a restricted customer only a payment on no invoice, an entry made wrong. */}
-      {onReverse && (!credit.restricted || !credit.onInvoice) ? (
+      {/* Of a restricted customer too: an entry made wrong is corrected (#1169). */}
+      {onReverse ? (
         <Button
           size="small"
           aria-label={`Zahlung vom ${date(credit.receivedOn)} über ${euros(credit.paymentCents)} stornieren`}
@@ -1287,6 +1288,8 @@ export function ReversePaymentDialog({
     readonly receivedOn: IsoDate
     readonly paymentCents: number
     readonly spread: Spread
+    /** Whether it went to invoices of a restricted customer, which the spread does not name (#1169). */
+    readonly onHiddenInvoices?: boolean
   }
   readonly onClose: () => void
   readonly onDone: () => void
@@ -1340,6 +1343,7 @@ function reversalSentence(payment: {
   readonly receivedOn: IsoDate
   readonly paymentCents: number
   readonly spread: Spread
+  readonly onHiddenInvoices?: boolean
 }): string {
   const { invoices, refundedCents, creditCents } = payment.spread
   const went = [
@@ -1349,8 +1353,9 @@ function reversalSentence(payment: {
     ...(refundedCents > 0 ? [`zurückgezahlt ${euros(refundedCents)}`] : []),
     ...(creditCents > 0 ? [`Guthaben ${euros(creditCents)}`] : []),
   ]
-  const opened =
-    invoices.length === 0
+  const opened = payment.onHiddenInvoices
+    ? 'Was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen, und das Guthaben entfällt.'
+    : invoices.length === 0
       ? 'Das Guthaben entfällt.'
       : invoices.length === 1
         ? 'Die Rechnung ist danach wieder um ihren Betrag offen.'

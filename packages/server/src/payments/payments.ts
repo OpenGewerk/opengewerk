@@ -1013,11 +1013,12 @@ export async function lockedPayment(
 
 /**
  * Said where a credit of a customer restricted on a request for deletion
- * would be set off or its payment reversed (#1169): it is paid back, so that
- * the business owes him nothing and nothing holds him from deletion.
+ * would be set off (#1169): it is paid back, or its payment reversed where
+ * it was entered wrong, so that the business owes him nothing and nothing
+ * holds him from deletion.
  */
 export const restrictedCreditSentence =
-  'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben lässt sich nur zurückzahlen.'
+  'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben lässt sich nicht verrechnen, nur zurückzahlen.'
 
 function creditSentence(creditCents: number): string {
   return creditCents === 0
@@ -1287,22 +1288,11 @@ export async function reversePayment(
     .where(eq(paymentAllocations.paymentId, found.id))
   const credit = found.amountCents - Number(taken?.cents ?? 0)
 
-  const [onInvoice] = await tx
-    .select({ id: paymentAllocations.id })
-    .from(paymentAllocations)
-    .where(and(eq(paymentAllocations.paymentId, found.id), eq(paymentAllocations.kind, 'invoice')))
-    .limit(1)
-
-  // The credit of a restricted customer is only paid back (#1169), where its
-  // payment also went to his invoices: reversed, it would open them again.
-  // A payment that holds no credit, or one on no invoice at all, an entry
-  // made twice for one, is reversed as before: an entry made wrong is
-  // corrected, and no money leaves that never came. A customer with a credit
-  // is not restricted anew, so a restriction cannot come between this and the
-  // reversal.
-  if (credit > 0 && onInvoice !== undefined && (await customerRestricted(tx, found.customerId))) {
-    throw new PaymentRefused(restrictedCreditSentence)
-  }
+  // A payment of a customer restricted on a request for deletion is reversed
+  // like any other (#1169, decided by Moritz on 07.12.2026): an entry made
+  // wrong, twice for one payment say, is corrected, and no money leaves that
+  // never came. What it paid on his invoices is open again, out of every
+  // list while he is restricted, and its credit goes with it.
 
   if (confirmed.creditCents !== undefined) {
     if (confirmed.creditCents !== credit) {
