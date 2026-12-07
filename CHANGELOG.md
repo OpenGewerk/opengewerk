@@ -118,7 +118,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Fristenlauf und Personen, die eine Frist oder Aufgabe ändern, verklemmen sich nicht mehr (#1208, #1210). Der Lauf
   sperrt vor seinem ersten Schreiben auch die Fristen, die er schreibt oder nach ihrer erledigten Aufgabe schließt, und
   die Aufgaben, die er schließt oder wieder öffnet. Eine Übertragung vom Gerät sperrt die Aufgaben, die sie ändert, vor
-  ihrer ersten Operation. Warum: Wer eine Frist im Büro erledigte oder eine Aufgabe änderte, sperrte die Zeile zuerst
+  ihrer ersten Operation, und das Löschen eines Kunden oder Objekts die Aufgaben, die es leert, vor seinem ersten
+  Schreiben. Warum: Wer eine Frist im Büro erledigte oder eine Aufgabe änderte, sperrte die Zeile zuerst
   und die Schreibsperren danach, der Lauf in umgekehrter Reihenfolge.
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen

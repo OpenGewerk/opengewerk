@@ -207,8 +207,9 @@ function bound(
         select id from ${tasks}
          where id = any(${idArray(idsOf('taskId'))})
             or id in (select d.task_id from ${deadlines} d
+                       join ${tasks} t on t.id = d.task_id and t.tenant_id = d.tenant_id
                        where d.kind = 'privacy.erasure_request' and d.status = 'dropped'
-                         and d.task_id is not null)
+                         and t.status = 'open')
          order by id
            for no key update`)
     },

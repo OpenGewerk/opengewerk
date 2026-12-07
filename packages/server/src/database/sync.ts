@@ -1230,7 +1230,9 @@ async function lockTasksOf(tx: TenantTransaction, operations: readonly Operation
     ...new Set(
       operations
         .filter((operation) => operation.entity === 'tasks' && operation.kind !== 'create')
-        .map((operation) => canonical(operation.recordId)),
+        .map((operation) => canonical(operation.recordId))
+        // One that is no id is refused by its operation, which names it.
+        .filter(isUuid),
     ),
   ]
 
