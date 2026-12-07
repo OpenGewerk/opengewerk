@@ -830,9 +830,10 @@ describe('deleting a site (#848)', () => {
   })
 
   // A deletion done before 0170 by somebody who no longer leads (#1171), as
-  // in the test of the customer: its mails are put back as they were, and a
-  // mail written after the deletion, from what it left, is none of its own.
-  it('is finished in the name of whoever leads now, its mails of then and no later one (#1171)', async () => {
+  // in the test of the customer: its mails are put back as they were, with
+  // two the run of mails wrote while it ran, and a reminder of a later day,
+  // written from what it left, is none of its own.
+  it('is finished in the name of whoever leads now, its mails of then and no later reminder (#1171)', async () => {
     const { family, customer, site } = await hollberg()
 
     await deleteCustomer(customer)
@@ -871,20 +872,47 @@ describe('deleting a site (#848)', () => {
          select '${north}', 'deadline_due', 'deadline_due:later:' || id, 'Elektro Nord', 'bruno@nord.example', 'Bruno',
                 'Fällig: Gelöscht', 'Objekt: Gelöscht', id, now() + interval '1 day'
            from deadlines where site_id = '${site}' and kind = 'installation.inspection';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                task_id, created_at)
+         select '${north}', 'task_due', 'task_due:race:' || t.task_id, 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Fällig: Zähler bei ${family}', 'Objekt: Haus ${family}', t.task_id, e.created_at + interval '1 minute'
+           from mail_outbox t, erasures e
+          where t.kind = 'task_due' and t.task_id in (select id from tasks where site_id = '${site}')
+            and e.kind = 'site' and e.record_id = '${site}';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                deadline_id, created_at)
+         select '${north}', 'deadline_due', 'deadline_due:race:' || d.id, 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Fällig: Prüfung ${family}', 'Objekt: Haus ${family}', d.id, e.created_at + interval '1 minute'
+           from deadlines d, erasures e
+          where d.site_id = '${site}' and d.kind = 'installation.inspection' and e.kind = 'site' and e.record_id = '${site}';
+       insert into tasks (tenant_id, title, due_on, assignee_user_id, site_id, deleted_at, created_at)
+         select '${north}', 'Früher bei ${family}', '${today}', 'bruno', '${site}', created_at,
+                created_at - interval '1 day'
+           from erasures where kind = 'customer' and record_id = '${customer}';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                task_id, created_at)
+         select '${north}', 'task_due', 'task_due:earlier:' || id, 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Fällig: Früher bei ${family}', 'Kunde: Ingrid ${family}', id, created_at
+           from tasks where title = 'Früher bei ${family}';
        commit;`,
     )
 
     const listed = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
       .body as { unfinished: { kind: string; mails: number }[] }
 
-    expect(listed.unfinished).toEqual([expect.objectContaining({ kind: 'site', mails: 2 })])
+    // The mail of a task at the site deleted with the customer is the
+    // customer's alone, counted once and finished as his.
+    expect(listed.unfinished).toEqual([
+      expect.objectContaining({ kind: 'customer', mails: 1 }),
+      expect.objectContaining({ kind: 'site', mails: 4 }),
+    ])
 
     const done = await http()
       .post('/privacy/unfinished-erasures')
       .set('x-test-identity', owner)
       .expect(201)
 
-    expect(done.body).toEqual({ emptied: 2 })
+    expect(done.body).toEqual({ emptied: 5 })
     expect(
       (
         await admin.query(
@@ -893,6 +921,9 @@ describe('deleting a site (#848)', () => {
         )
       ).rows,
     ).toEqual([
+      { kind: 'task_due', subject: '', status: 'failed', last_error: 'Kunde gelöscht' },
+      { kind: 'task_due', subject: '', status: 'failed', last_error: 'Objekt gelöscht' },
+      { kind: 'deadline_due', subject: '', status: 'failed', last_error: 'Objekt gelöscht' },
       { kind: 'task_due', subject: '', status: 'failed', last_error: 'Objekt gelöscht' },
       { kind: 'deadline_due', subject: '', status: 'failed', last_error: 'Objekt gelöscht' },
       { kind: 'deadline_due', subject: 'Fällig: Gelöscht', status: 'pending', last_error: null },

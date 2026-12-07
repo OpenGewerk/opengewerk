@@ -1108,6 +1108,16 @@ export interface UnfinishedErasure {
 const unemptied = sql`(o.recipient_address <> '' or o.recipient_name is not null or o.subject <> ''
   or o.body <> '' or o.attachment is not null or o.status = 'pending')`
 
+/**
+ * Every mail of a deletion, with the deletion made first where a customer and
+ * his site were both deleted: counted there, and finished with it.
+ */
+const firstErasures = sql`(
+  select distinct on (m.mail_id) m.mail_id, m.erasure_id, e.kind::text as kind
+    from erasure_mails() as m
+    join erasures e on e.id = m.erasure_id
+   order by m.mail_id, e.created_at, e.id)`
+
 async function unfinishedRows(tx: TenantTransaction) {
   const { rows } = await tx.execute<{
     id: string
@@ -1118,9 +1128,9 @@ async function unfinishedRows(tx: TenantTransaction) {
   }>(sql`
     select e.id, e.kind::text as kind, e.label, e.created_at::text as created_at,
            count(*)::int as mails
-      from erasure_mails() as m
-      join erasures e on e.id = m.erasure_id
-      join mail_outbox o on o.id = m.mail_id
+      from ${firstErasures} as f
+      join erasures e on e.id = f.erasure_id
+      join mail_outbox o on o.id = f.mail_id
      where ${unemptied}
      group by e.id
      order by e.created_at, e.id`)
@@ -1156,21 +1166,14 @@ export async function finishErasures(
 ): Promise<number> {
   await holdTenantWrites(tx)
 
-  // A mail of both a customer and his site goes with the deletion made first.
   const { rows } = await tx.execute<{ id: string; kind: 'customer' | 'site' }>(sql`
-    with firsts as (
-      select distinct on (m.mail_id) m.mail_id, e.kind::text as kind
-        from erasure_mails() as m
-        join erasures e on e.id = m.erasure_id
-       order by m.mail_id, e.created_at, e.id
-    )
     update mail_outbox o
        set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
            status = case when o.status = 'pending' then 'failed' else o.status end,
            last_error = case when o.status = 'pending'
                              then case f.kind when 'customer' then 'Kunde gelöscht' else 'Objekt gelöscht' end
                              else o.last_error end
-      from firsts f
+      from ${firstErasures} as f
      where o.id = f.mail_id and ${unemptied}
     returning o.id, f.kind`)
 

@@ -191,7 +191,8 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
   const queries = useQueryClient()
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [said, setSaid] = useState<string | null>(null)
+  // What the last try said, and whether it failed: only a failure is a warning.
+  const [said, setSaid] = useState<{ readonly text: string; readonly failed: boolean } | null>(null)
   const erasures = overview.unfinished.length
   const mails = overview.unfinished.reduce((sum, entry) => sum + entry.mails, 0)
 
@@ -201,14 +202,15 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
     try {
       const { emptied } = await finishErasures()
 
-      setSaid(`${counted(emptied, 'Mail', 'Mails')} geschwärzt.`)
+      setSaid({ text: `${counted(emptied, 'Mail', 'Mails')} geschwärzt.`, failed: false })
     } catch (error) {
-      setSaid(
-        saidWhy(
+      setSaid({
+        text: saidWhy(
           error,
           'Ob die Reste geschwärzt sind, ließ sich nicht bestätigen. Der Hinweis zeigt, was noch da ist.',
         ),
-      )
+        failed: true,
+      })
     } finally {
       setAsking(false)
       setBusy(false)
@@ -217,7 +219,7 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
   }
 
   if (erasures === 0) {
-    return said ? <SettingsText>{said}</SettingsText> : null
+    return said ? <SettingsText>{said.text}</SettingsText> : null
   }
 
   return (
@@ -246,10 +248,12 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
             ? 'Schwärze die Reste in deinem Namen; das Protokoll nennt dich.'
             : 'Schwärzen kann, wer den Betrieb führt.')}
       </NoteBox>
-      {said ? (
+      {said?.failed ? (
         <p role="alert" className="text-body font-semibold text-conflict">
-          {said}
+          {said.text}
         </p>
+      ) : said ? (
+        <SettingsText>{said.text}</SettingsText>
       ) : null}
       <Confirm
         open={asking}

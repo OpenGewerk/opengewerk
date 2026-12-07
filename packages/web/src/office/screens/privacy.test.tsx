@@ -295,7 +295,8 @@ describe('deletions from before that are not finished (#1171)', () => {
         '/privacy/unfinished-erasures',
       ])
     })
-    expect(await screen.findByText('3 Mails geschwärzt.')).toBeTruthy()
+    // Done is no warning.
+    expect((await screen.findByText('3 Mails geschwärzt.')).getAttribute('role')).toBeNull()
   })
 
   it('offers nothing to press to whoever does not lead', async () => {

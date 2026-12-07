@@ -8,8 +8,12 @@
 --
 -- A task marked as deleted by the time of the deletion and a deadline there
 -- before it, as 0170 takes them: a site outlives its customer, and what was
--- made or deleted there afterwards is not his. Only a mail written by then, as
--- one written afterwards was written from what the deletion left. All
+-- made or deleted there afterwards is not his. Every mail of such a task, as
+-- 0170 takes them, one the run of mails wrote while the deletion ran included:
+-- none is written for a deleted task later. A deadline outlives the deletion
+-- as "Gelöscht" and may remind again, from what the deletion left, so of its
+-- mails only one written within the hour after the deletion, which takes in
+-- the run that crossed it and leaves the reminders of a later day. All
 -- deletions at once, joined by sets: one pass per deletion over every mail of
 -- the business grew with each deletion ever made. Of the business of the
 -- transaction alone, and with the rights of whoever asks.
@@ -124,31 +128,33 @@ AS $$
 		SELECT e.id AS erasure_id, o.id AS mail_id
 		  FROM erased e
 		  JOIN task_customers t ON t.record_id = e.record_id AND t.deleted_at <= e.created_at
-		  JOIN public.mail_outbox o ON o.task_id = t.task_id AND o.created_at <= e.created_at, tenant
+		  JOIN public.mail_outbox o ON o.task_id = t.task_id, tenant
 		 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
 		UNION
 		SELECT e.id, o.id
 		  FROM erased e
 		  JOIN request_tasks r ON r.record_id = e.record_id
-		  JOIN public.mail_outbox o ON o.task_id = r.task_id AND o.created_at <= e.created_at, tenant
+		  JOIN public.mail_outbox o ON o.task_id = r.task_id, tenant
 		 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
 		UNION
 		SELECT e.id, o.id
 		  FROM erased e
 		  JOIN deadline_customers d ON d.record_id = e.record_id AND d.created_at <= e.created_at
-		  JOIN public.mail_outbox o ON o.deadline_id = d.deadline_id AND o.created_at <= e.created_at, tenant
+		  JOIN public.mail_outbox o ON o.deadline_id = d.deadline_id
+		                         AND o.created_at < e.created_at + interval '1 hour', tenant
 		 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
 		UNION
 		SELECT e.id, o.id
 		  FROM erased e
 		  JOIN task_sites t ON t.record_id = e.record_id AND t.deleted_at <= e.created_at
-		  JOIN public.mail_outbox o ON o.task_id = t.task_id AND o.created_at <= e.created_at, tenant
+		  JOIN public.mail_outbox o ON o.task_id = t.task_id, tenant
 		 WHERE e.kind = 'site' AND o.tenant_id = tenant.id
 		UNION
 		SELECT e.id, o.id
 		  FROM erased e
 		  JOIN deadline_sites d ON d.record_id = e.record_id AND d.created_at <= e.created_at
-		  JOIN public.mail_outbox o ON o.deadline_id = d.deadline_id AND o.created_at <= e.created_at, tenant
+		  JOIN public.mail_outbox o ON o.deadline_id = d.deadline_id
+		                         AND o.created_at < e.created_at + interval '1 hour', tenant
 		 WHERE e.kind = 'site' AND o.tenant_id = tenant.id
 	)
 	SELECT p.erasure_id, p.mail_id FROM pairs p
