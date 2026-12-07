@@ -1102,6 +1102,133 @@ describe('the actions', () => {
     expect(await only()).toMatchObject({ status: 'done', closedBy: 'olga' })
   })
 
+  /**
+   * A person who changes a row, in a session of their own: the row first, as
+   * an update locks it, and the write locks of the business with the change.
+   * It looks for a deadlock last, so that the pass is the one broken off.
+   */
+  async function aPersonAt(table: 'tasks' | 'deadlines', id: unknown) {
+    const person = await admin.connect()
+
+    await person.query('begin')
+    await person.query("set local deadlock_timeout = '10s'")
+    await person.query(
+      `select set_config('app.tenant_id', $1, true), set_config('app.user_id', 'olga', true),
+              set_config('app.reason', 'deadline', true)`,
+      [north],
+    )
+    await person.query(`select id from ${table} where id = $1 for no key update`, [id])
+
+    return person
+  }
+
+  // The pass drops the deadline of a paid invoice and closes the task of its
+  // day, while somebody changes that task (#1208, from the review of #1166).
+  it('locks the task of a deadline it drops before its first write, beside a person who changes it (#1208)', async () => {
+    const quote = await aQuote()
+
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [task] = await tasksOf()
+
+    await follow(quote)
+
+    const person = await aPersonAt('tasks', task?.id)
+
+    try {
+      const running = runDeadlinesOf(engine(), north, dueDay)
+
+      await untilWaiting(admin, running)
+      await person.query(`update tasks set title = 'Angebot nachfassen, angerufen' where id = $1`, [
+        task?.id,
+      ])
+      await person.query('commit')
+
+      expect(await running).toMatchObject({ dropped: 1 })
+    } finally {
+      await person.query('rollback')
+      person.release()
+    }
+
+    expect(await tasksOf()).toMatchObject([
+      { title: 'Angebot nachfassen, angerufen', status: 'done' },
+    ])
+  })
+
+  // The same when the deadline comes back and the pass opens its task again.
+  it('locks the task of a deadline that comes back before its first write (#1208)', async () => {
+    const quote = await aQuote()
+
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [task] = await tasksOf()
+    const confirmation = await follow(quote)
+
+    await runDeadlinesOf(engine(), north, dueDay)
+    await admin.query('update documents set deleted_at = now() where id = $1', [confirmation])
+
+    const person = await aPersonAt('tasks', task?.id)
+
+    try {
+      const running = runDeadlinesOf(engine(), north, dueDay)
+
+      await untilWaiting(admin, running)
+      await person.query(`update tasks set title = 'Angebot nachfassen, angerufen' where id = $1`, [
+        task?.id,
+      ])
+      await person.query('commit')
+
+      expect(await running).toMatchObject({ reopened: 1 })
+    } finally {
+      await person.query('rollback')
+      person.release()
+    }
+
+    expect(await tasksOf()).toMatchObject([
+      { title: 'Angebot nachfassen, angerufen', status: 'open' },
+    ])
+  })
+
+  // `complete` closes a deadline whose task is done, after the pass wrote a
+  // new deadline; somebody ticks the same one off at the same time.
+  it('locks a deadline it closes after its task before its first write, beside a person who marks it done (#1208)', async () => {
+    await aQuote()
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [task] = await tasksOf()
+    const [deadline] = await kept()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update tasks set status = 'done' where id = '${String(task?.id)}'; commit;`,
+    )
+    // Something for the pass to write first: a deadline of a second quote.
+    await aQuote({ number: 'A-2037-0002' })
+
+    const person = await aPersonAt('deadlines', deadline?.id)
+
+    try {
+      const running = runDeadlinesOf(engine(), north, dueDay)
+
+      await untilWaiting(admin, running)
+      await person.query(
+        `update deadlines set status = 'done', closed_at = now(), closed_by = 'olga' where id = $1`,
+        [deadline?.id],
+      )
+      await person.query('commit')
+
+      expect(await running).toMatchObject({ created: 1 })
+    } finally {
+      await person.query('rollback')
+      person.release()
+    }
+
+    expect((await kept()).find((row) => row.id === deadline?.id)).toMatchObject({
+      status: 'done',
+      closedBy: 'olga',
+    })
+  })
+
   it('roll back together when one of them fails, and try again the next time', async () => {
     // A kind that changes a status and has nobody to change it.
     const job = engine({ registry: deadlineRegistry([everything]), statusHandlers: {} })

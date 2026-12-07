@@ -140,6 +140,7 @@ function bound(
             and(
               inArray(tasks.id, done),
               eq(tasks.status, 'open'),
+              isNull(tasks.deletedAt),
               sql`not exists (select 1 from ${deadlines} shared
                                where shared.task_id = ${tasks.id} and shared.status = 'open')`,
             ),
@@ -153,7 +154,7 @@ function bound(
         await tx
           .update(tasks)
           .set({ status: 'open' })
-          .where(and(eq(tasks.id, task), eq(tasks.status, 'done')))
+          .where(and(eq(tasks.id, task), eq(tasks.status, 'done'), isNull(tasks.deletedAt)))
       }
     },
     // The customers and sites of the deadlines the pass writes and of those
@@ -169,7 +170,7 @@ function bound(
             .map((id) => id.toLowerCase()),
         ),
       ]
-      const closed = sql`(select d.customer_id, d.site_id from ${deadlines} d
+      const closed = sql`(select d.id, d.customer_id, d.site_id from ${deadlines} d
                            join ${tasks} t on t.id = d.task_id and t.tenant_id = d.tenant_id
                           where t.status = 'done' and d.status = 'open' and d.reminded_for = d.due_on)`
 
@@ -185,14 +186,29 @@ function bound(
             or id in (select site_id from ${closed} as c)
          order by id
            for key share`)
-      // The deadlines that share a task with one the pass drops: whether one
-      // of them is open decides whether the task is done (`afterDropped`),
-      // and one opened again meanwhile must not find the task closed under it.
+      // The deadlines it writes and those `complete` closes, which a person
+      // changes the other way round, the row first and the write locks after
+      // it; and those that share a task with one it drops: whether one of
+      // them is open decides whether the task is done (`afterDropped`), and
+      // one opened again meanwhile must not find the task closed under it.
       // For update and not for share, so that a second pass, were there ever
       // two at once, waits here instead of meeting this one on the update.
       await tx.execute(sql`
         select id from ${deadlines}
-         where task_id = any(${idArray(idsOf('taskId'))})
+         where id = any(${idArray(idsOf('id'))})
+            or task_id = any(${idArray(idsOf('taskId'))})
+            or id in (select id from ${closed} as c)
+         order by id
+           for no key update`)
+      // Then the tasks of their day, which `afterDropped` and `afterReopened`
+      // close and open, and those of requests for deletion `complete` closes:
+      // a device or a person writes a task the same way round.
+      await tx.execute(sql`
+        select id from ${tasks}
+         where id = any(${idArray(idsOf('taskId'))})
+            or id in (select d.task_id from ${deadlines} d
+                       where d.kind = 'privacy.erasure_request' and d.status = 'dropped'
+                         and d.task_id is not null)
          order by id
            for no key update`)
     },

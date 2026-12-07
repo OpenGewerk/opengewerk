@@ -36,12 +36,13 @@ import {
   circuitAlong,
   contactWithoutParent,
   databaseCode,
+  idArray,
   isUuid,
-  serverSync,
-  type SyncCheck,
   sectionRefusal,
   selectiveRefusal,
+  serverSync,
   structureProblem,
+  type SyncCheck,
   syncTables,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
@@ -1217,6 +1218,29 @@ async function lockDocumentsOf(
   })
 }
 
+/**
+ * The tasks a transmission changes or deletes, locked before its first
+ * operation writes, in the order of their ids (opengewerk#1208). The pass of
+ * the deadlines locks the tasks it closes or opens before it writes; a
+ * transmission that wrote first and came to such a task later would wait for
+ * it in a circle.
+ */
+async function lockTasksOf(tx: TenantTransaction, operations: readonly Operation[]): Promise<void> {
+  const named = [
+    ...new Set(
+      operations
+        .filter((operation) => operation.entity === 'tasks' && operation.kind !== 'create')
+        .map((operation) => canonical(operation.recordId)),
+    ),
+  ]
+
+  if (named.length > 0) {
+    await tx.execute(
+      sql`select id from tasks where id = any(${idArray(named)}) order by id for no key update`,
+    )
+  }
+}
+
 /** How often `lockDocumentsOf` locks what it found before it gives up. */
 const lockRounds = 4
 
@@ -1502,6 +1526,7 @@ export const sync = serverSync<FoundIdentity>({
       sql`select set_config('app.sees_customers', ${isAllowed(sender, 'customer.read') ? 'on' : 'off'}, true)`,
     )
     await lockDocumentsOf(tx, operations)
+    await lockTasksOf(tx, operations)
   },
   afterOperations: async ({ tx }) => await refreshTouchedDrafts(tx),
   conflictMarks: formRecordConflictMarks,
