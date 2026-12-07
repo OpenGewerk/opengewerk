@@ -26,7 +26,7 @@ import {
   startRepeating,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { and, eq, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 
 import { contractInvoice } from '../contracts/recurring.js'
 import { assignNumber } from '../database/number-ranges.js'
@@ -41,6 +41,14 @@ import { deadlineSourceQueries, type DeadlineValues } from './sources.js'
 export type { DeadlineReport } from '@opengewerk/platform-server'
 
 export type DeadlineRow = typeof deadlines.$inferSelect
+
+/**
+ * The task the reminder of a deadline made for the due day it has now. An
+ * older one was for an older day and is left as it is.
+ */
+export function taskOfTheDay(row: DeadlineRow): DeadlineRow['taskId'] {
+  return row.taskId !== null && row.remindedFor === row.dueOn ? row.taskId : null
+}
 
 /**
  * What the action `status` does for a kind: a change of state at its source,
@@ -109,6 +117,11 @@ function bound(
   job: DeadlineJob,
 ): DeadlineEngine<DeadlineKind, ApplicationDeadlineColumns, DeadlineValues> {
   const handlers = job.statusHandlers ?? statusHandlers
+  // The deadlines `complete` may close, per pass: those `lockAheadOfWrites`
+  // locked along with their customers and sites.
+  const closing = new WeakMap<TenantTransaction, Set<string>>()
+  // And the tasks of requests for deletion it may close: those it locked.
+  const answering = new WeakMap<TenantTransaction, Set<string>>()
 
   return {
     database: job.database,
@@ -117,6 +130,131 @@ function bound(
     sources: (job.sources ?? deadlineSourceQueries) as Readonly<
       Record<DeadlineKind['source'], SourceQuery<DeadlineValues>>
     >,
+    // The task a reminder made for its day, when the deadline drops out: done,
+    // unless a deadline that is still open shares it for that day; and open
+    // again when the deadline comes back for the same day (#1166). One that
+    // moved to another day since is no longer reminded for its day, and the
+    // task of the old day would otherwise stay open for good.
+    afterDropped: async (tx, rows) => {
+      const done = rows.map(taskOfTheDay).filter((task) => task !== null)
+
+      if (done.length > 0) {
+        await tx
+          .update(tasks)
+          .set({ status: 'done' })
+          .where(
+            and(
+              inArray(tasks.id, done),
+              eq(tasks.status, 'open'),
+              isNull(tasks.deletedAt),
+              sql`not exists (select 1 from ${deadlines} shared
+                               where shared.task_id = ${tasks.id} and shared.status = 'open'
+                                 and shared.reminded_for = shared.due_on)`,
+            ),
+          )
+      }
+    },
+    afterReopened: async (tx, row) => {
+      const task = taskOfTheDay(row)
+
+      if (task !== null) {
+        await tx
+          .update(tasks)
+          .set({ status: 'open' })
+          .where(and(eq(tasks.id, task), eq(tasks.status, 'done'), isNull(tasks.deletedAt)))
+      }
+    },
+    // The customers and sites of the deadlines the pass writes and of those
+    // `complete` closes, then the deadlines sharing a task with them, each in
+    // the order of their ids, before the first write (#1208). The task of a
+    // request for deletion `complete` closes names no customer.
+    lockAheadOfWrites: async (tx, rows) => {
+      // One parameter per list, however many deadlines a pass writes.
+      const idsOf = (column: string) =>
+        sql`${`{${[
+          ...new Set(
+            rows
+              .map((row) => row[column])
+              .filter((id): id is string => typeof id === 'string')
+              .map((id) => id.toLowerCase()),
+          ),
+        ].join(',')}}`}::uuid[]`
+      // The deadlines `complete` will close, read once, so that every lock
+      // below takes the same ones and `complete` closes none it did not lock.
+      // One whose task is done after this is closed by the next pass.
+      const { rows: done } = await tx.execute<{ id: string }>(sql`
+        select d.id from ${deadlines} d
+          join ${tasks} t on t.id = d.task_id and t.tenant_id = d.tenant_id
+         where t.status = 'done' and d.status = 'open' and d.reminded_for = d.due_on`)
+      const locked = closing.get(tx) ?? new Set<string>()
+
+      for (const { id } of done) {
+        locked.add(id)
+      }
+
+      closing.set(tx, locked)
+
+      const closed = sql`(select id, customer_id, site_id, document_id from ${deadlines}
+                          where id = any(${`{${[...locked].join(',')}}`}::uuid[]))`
+      // The tasks of answered requests for deletion `complete` will close,
+      // read once as well, with the tasks of the deadlines the pass writes:
+      // it drops a request answered meanwhile itself. One opened again after
+      // this is closed by the next pass.
+      const { rows: open } = await tx.execute<{ id: string }>(sql`
+        select d.task_id as id from ${deadlines} d
+          join ${tasks} t on t.id = d.task_id and t.tenant_id = d.tenant_id
+         where d.kind = 'privacy.erasure_request' and d.status = 'dropped' and t.status = 'open'`)
+      const tasksToClose = answering.get(tx) ?? new Set<string>()
+
+      for (const id of [
+        ...open.map((row) => row.id),
+        ...rows.map((row) => row['taskId']).filter((id): id is string => typeof id === 'string'),
+      ]) {
+        tasksToClose.add(id.toLowerCase())
+      }
+
+      answering.set(tx, tasksToClose)
+
+      await tx.execute(sql`
+        select id from customers
+         where id = any(${idsOf('customerId')})
+            -- The customer of a deadline that hangs on a document alone, as
+            -- an overdue invoice does: a deletion of him reaches it by it.
+            or id in (select customer_id from documents where id = any(${idsOf('documentId')}))
+            or id in (select customer_id from ${closed} as c)
+            or id in (select customer_id from documents
+                       where id in (select document_id from ${closed} as c))
+         order by id
+           for key share`)
+      await tx.execute(sql`
+        select id from sites
+         where id = any(${idsOf('siteId')})
+            or id in (select site_id from ${closed} as c)
+         order by id
+           for key share`)
+      // The deadlines it writes and those `complete` closes, which a person
+      // changes the other way round, the row first and the write locks after
+      // it; and those that share a task with one it drops: whether one of
+      // them is open decides whether the task is done (`afterDropped`), and
+      // one opened again meanwhile must not find the task closed under it.
+      // For update and not for share, so that a second pass, were there ever
+      // two at once, waits here instead of meeting this one on the update.
+      await tx.execute(sql`
+        select id from ${deadlines}
+         where id = any(${idsOf('id')})
+            or task_id = any(${idsOf('taskId')})
+            or id in (select id from ${closed} as c)
+         order by id
+           for no key update`)
+      // Then the tasks of their day, which `afterDropped` and `afterReopened`
+      // close and open, and those of requests for deletion `complete` closes:
+      // a device or a person writes a task the same way round.
+      await tx.execute(sql`
+        select id from ${tasks}
+         where id = any(${`{${[...tasksToClose].join(',')}}`}::uuid[])
+         order by id
+           for no key update`)
+    },
     lockAhead: async ({ tx, kind, deadline }) => {
       // An automatic deletion locks what it deletes for update: first, as a
       // deletion by hand does, and before the share locks below.
@@ -274,7 +412,14 @@ function bound(
       },
     },
     complete: async (tx, now) => {
-      // The task its reminder made is done: so is the deadline, by whoever did it.
+      const locked = [...(closing.get(tx) ?? [])]
+      const lockedTasks = [...(answering.get(tx) ?? [])]
+
+      closing.delete(tx)
+      answering.delete(tx)
+      // The task its reminder made is done: so is the deadline, by whoever did
+      // it. Only one `lockAheadOfWrites` locked with its customer and site
+      // (#1208); the next pass closes the others.
       await tx.execute(sql`
         update ${deadlines}
            set status = 'done', closed_at = ${now}, closed_by = done_task.updated_by, updated_at = ${now}
@@ -284,6 +429,7 @@ function bound(
            and done_task.status = 'done'
            and ${deadlines.status} = 'open'
            and ${deadlines.remindedFor} = ${deadlines.dueOn}
+           and ${deadlines.id} = any(${`{${locked.join(',')}}`}::uuid[])
       `)
       // A request for deletion answered: its task is done with it, also one
       // made in the pass the answer came in or left open before an update.
@@ -300,6 +446,7 @@ function bound(
            and answered.kind = 'privacy.erasure_request'
            and answered.status = 'dropped'
            and ${tasks.status} = 'open'
+           and ${tasks.id} = any(${`{${lockedTasks.join(',')}}`}::uuid[])
       `)
       // A task of a request for deletion on a customer, made by the version
       // before 0169 while the update ran, loses him here, logged, so that a

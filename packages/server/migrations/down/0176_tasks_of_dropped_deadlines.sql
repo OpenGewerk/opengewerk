@@ -1,0 +1,5 @@
+-- Nothing to take back.
+--
+-- 0176 closes the tasks of deadlines that dropped out before it. They stay
+-- closed: closed is what the version before this one would show of such a
+-- deadline from now on as well, and a person may have opened one again since.

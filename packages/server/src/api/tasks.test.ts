@@ -15,6 +15,7 @@ import {
   refusedBy,
   resetToMigrated,
 } from '../database/test-database.js'
+import { whileWaiting } from '../database/test-locks.js'
 import { ApiModule } from './api.module.js'
 import { type Somebody, testIdentities as identities } from './test-identity.js'
 
@@ -431,5 +432,100 @@ describe('the names of the people', () => {
       .expect(200)
 
     expect(answer.body).toEqual([{ userId: 'sued', name: 'Susi Süd', active: true }])
+  })
+})
+
+describe('a transmission that changes a task (#1208)', () => {
+  // The pass of the deadlines locks the tasks it closes or opens before its
+  // first write, and writes after. A transmission that wrote first and came to
+  // such a task later waited for it in a circle: it locks its tasks before its
+  // first operation now. The session below does what the pass does.
+  it('locks its tasks before it writes, beside the pass of the deadlines', async () => {
+    const first = newId<'task'>()
+    const second = newId<'task'>()
+
+    await push([creating(first, aTask()), creating(second, aTask({ title: 'Zweite Aufgabe' }))])
+
+    const pass = await admin.connect()
+    let sent: Promise<unknown> | undefined
+
+    try {
+      await pass.query('begin')
+      await pass.query("set local deadlock_timeout = '10s'")
+      await pass.query("select set_config('app.tenant_id', $1, true)", [north.id])
+      await pass.query('select id from tasks where id = $1 for no key update', [first])
+
+      // First a write, then the task the pass holds.
+      sent = push([
+        {
+          ...changing(second, {}),
+          patches: [{ field: 'title', from: 'Zweite Aufgabe', to: 'Zweite Aufgabe, bestellt' }],
+        },
+        { ...changing(first, {}), patches: [{ field: 'status', from: 'open', to: 'done' }] },
+      ])
+
+      await whileWaiting(admin, sent, pass)
+      await pass.query('select public.file_naming_lock($1::uuid)', [north.id])
+      await pass.query('commit')
+
+      expect(await sent).toMatchObject({
+        receipts: [{ outcome: 'applied' }, { outcome: 'applied' }],
+      })
+    } finally {
+      let broken = false
+
+      await pass.query('rollback').catch(() => {
+        broken = true
+      })
+      pass.release(broken)
+      await sent?.catch(() => undefined)
+    }
+
+    expect(await stored(first)).toMatchObject({ status: 'done' })
+  })
+
+  // A deletion locks the customer for update first and his tasks after. A
+  // transmission that locked his task first and then wrote a new one keyed
+  // onto him waited for him in a circle: it locks the customers it keys onto
+  // before its tasks now. The session below does what the deletion does.
+  it('locks the customer it keys onto before its tasks, beside a deletion', async () => {
+    const kept = newId<'task'>()
+    const added = newId<'task'>()
+
+    await push([creating(kept, aTask())])
+
+    const deleting = await admin.connect()
+    let sent: Promise<unknown> | undefined
+
+    try {
+      await deleting.query('begin')
+      await deleting.query("set local deadlock_timeout = '10s'")
+      await deleting.query("select set_config('app.tenant_id', $1, true)", [north.id])
+      await deleting.query('select id from customers where id = $1 for update', [customerId])
+
+      // First a task keyed onto the customer, then the task the deletion wants.
+      sent = push([
+        creating(added, aTask({ title: 'Neue Aufgabe' })),
+        { ...changing(kept, {}), patches: [{ field: 'status', from: 'open', to: 'done' }] },
+      ])
+
+      await whileWaiting(admin, sent, deleting)
+      await deleting.query('select id from tasks where id = $1 for no key update', [kept])
+      await deleting.query('commit')
+
+      expect(await sent).toMatchObject({
+        receipts: [{ outcome: 'applied' }, { outcome: 'applied' }],
+      })
+    } finally {
+      let broken = false
+
+      await deleting.query('rollback').catch(() => {
+        broken = true
+      })
+      deleting.release(broken)
+      await sent?.catch(() => undefined)
+    }
+
+    expect(await stored(kept)).toMatchObject({ status: 'done' })
   })
 })

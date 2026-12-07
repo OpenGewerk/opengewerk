@@ -1,6 +1,6 @@
 import type { TenantId } from '@opengewerk/domain'
 import type { Database, TenantTransaction } from '@opengewerk/platform-server'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 
 /** A transaction that did its work and stays open, with the locks it took. */
 export interface HeldOpen<T> {
@@ -75,4 +75,44 @@ export async function untilWaiting(admin: Pool, other: Promise<unknown>): Promis
 
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
+}
+
+/**
+ * Waits until a session waits for a lock `holder` holds, for two seconds at
+ * most, and fails the test unless one does while `other` has not settled: a
+ * test of the order of locks proves nothing when the second writer never met
+ * the first. A session that waits for another lock does not count.
+ */
+export async function whileWaiting(
+  admin: Pool,
+  other: Promise<unknown>,
+  holder: PoolClient,
+): Promise<void> {
+  let settled = false
+  other.then(
+    () => {
+      settled = true
+    },
+    () => {
+      settled = true
+    },
+  )
+
+  const { rows: own } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
+  const deadline = Date.now() + 2000
+
+  while (!settled && Date.now() < deadline) {
+    const { rows } = await admin.query<{ waiting: number }>(
+      'select count(*)::int as waiting from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))',
+      [own[0]?.pid],
+    )
+
+    if ((rows[0]?.waiting ?? 0) > 0 && !settled) {
+      return
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+
+  throw new Error('No session waited for a lock the holder holds')
 }

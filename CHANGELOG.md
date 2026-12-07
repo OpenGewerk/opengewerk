@@ -107,12 +107,32 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Ein gesperrter Kunde fehlte mit allem in jeder Liste, auch mit einem Guthaben aus einer doppelten Zahlung von vor den
   offenen Posten. Das Büro konnte es weder sehen noch zurückzahlen, und es hielt den Kunden auf Dauer vor dem Löschen
   fest. Der Betrieb schuldet ihm das Geld, und das darf er trotz der Sperre auszahlen (Art. 18 Abs. 2 DSGVO).
+- Entfällt eine Frist, weil ihre Quelle sie nicht mehr verlangt, ist auch die Aufgabe erledigt, die ihre Erinnerung für
+  ihren Tag angelegt hat (#1166). Kommt die Frist für denselben Tag zurück, ist die Aufgabe wieder offen. Eine Aufgabe, die sie
+  mit einer noch offenen Frist am selben Objekt für denselben Tag teilt, bleibt offen. Warum: Bisher blieb „Zahlung nachgehen“ nach dem
+  Zahlungseingang offen, ebenso „Angebot nachfassen“ nach der Auftragsbestätigung, und wer sie sah, ging einer
+  erledigten Sache nach. Ein Update schließt die Aufgaben von Fristen, die schon vorher entfallen sind (Migration 0176).
 - Fristenlauf und Löschen verklemmen sich nicht mehr (#1174). Der Lauf sperrt jetzt den Kunden und den Ort einer Frist,
   bevor er sie vermerkt, und bei einer Frist, die automatisch löscht, den Datensatz, den sie löscht. Warum: Das Löschen
   sperrt zuerst den Kunden und nimmt erst danach die Schreibsperren des Betriebs. Der Lauf nahm sie in umgekehrter
   Reihenfolge, beim Vermerk der Frist, bei der Aufgabe oder Mail an den Kunden und beim automatischen Löschen. Trafen
-  beide aufeinander, brach PostgreSQL eine Seite ab. Daten gingen dabei nicht verloren. Der Abgleich der Fristen mit
-  ihren Quellen kann noch auf dieselbe Weise auf ein Löschen treffen, das kommt mit #1208.
+  beide aufeinander, brach PostgreSQL eine Seite ab. Daten gingen dabei nicht verloren.
+- Auch der Abgleich der Fristen mit ihren Quellen verklemmt sich nicht mehr mit einem Löschen (#1208). Er plant jetzt
+  zuerst, was er schreibt, und sperrt vor dem ersten Schreiben die Kunden und Objekte dieser Fristen und der Fristen,
+  die er nach ihrer erledigten Aufgabe schließt, dazu die Fristen, die sich eine Aufgabe mit einer entfallenden teilen.
+  Unter diesen Sperren plant er noch einmal, damit er nach dem Warten nichts zurückschreibt, was ein Löschen geleert hat.
+  Kommt dabei etwas anderes heraus, beginnt er in einer neuen Transaktion von vorn, statt unter den Sperren weitere zu
+  nehmen.
+  Warum: Mit dem ersten Schreiben nahm er die Schreibsperren des Betriebs, und jede weitere Frist prüfte ihren Kunden
+  danach, in umgekehrter Reihenfolge zum Löschen. Eine Frist, die jemand erledigt, während der Lauf sie entfallen
+  lässt, bleibt jetzt erledigt; bisher setzte er sie trotzdem auf „entfallen“.
+- Fristenlauf und Personen, die eine Frist oder Aufgabe ändern, verklemmen sich nicht mehr (#1208, #1210). Der Lauf
+  sperrt vor seinem ersten Schreiben auch die Fristen, die er schreibt oder nach ihrer erledigten Aufgabe schließt, und
+  die Aufgaben, die er schließt oder wieder öffnet. Eine Übertragung vom Gerät sperrt die Aufgaben, die sie ändert, vor
+  ihrer ersten Operation und davor die Kunden und Objekte, auf die sie sich bezieht, und das Löschen eines Kunden oder Objekts die Aufgaben, die es leert, vor seinem ersten
+  Schreiben. Eine Frist, deren Aufgabe erst nach diesen Sperren erledigt wird, schließt der nächste Lauf, ebenso die Aufgabe einer beantworteten Löschanfrage, die erst danach wieder geöffnet wird. Warum: Wer
+  eine Frist im Büro erledigte oder eine Aufgabe änderte, sperrte die Zeile zuerst und die Schreibsperren danach, der
+  Lauf in umgekehrter Reihenfolge.
 - Der Chip „Offen“ der Belegliste zeigt nichts mehr aus dem Zwischenspeicher, wenn das Recht, Zahlungen zu sehen,
   während der Sitzung entzogen wurde (#1168). Warum: Bisher blieb er stehen und zeigte weiter, auf welchen Rechnungen
   noch etwas offen ist.

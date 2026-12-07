@@ -284,6 +284,19 @@ async function eraseCustomers(
     .from(customers)
     .where(inArray(customers.id, keys as (typeof customers.$inferSelect)['id'][]))
     .for('update')
+  // The tasks it empties, before its first write takes the write locks of the
+  // business: a device, a person and the pass of the deadlines lock a task
+  // before those, and would wait for the deletion in a circle (#1208).
+  await tx.execute(sql`
+    select t.id from tasks t
+     where t.customer_id = any(${idArray(keys)})
+        or t.job_id in (select j.id from jobs j where j.customer_id = any(${idArray(keys)}))
+        or t.site_id in (select s.id from sites s where s.customer_id = any(${idArray(keys)}))
+        or t.id in (select d.task_id from deadlines d
+                      join erasure_requests r on r.tenant_id = d.tenant_id and r.id = d.source_id
+                     where d.kind = 'privacy.erasure_request' and r.customer_id = any(${idArray(keys)}))
+     order by t.id
+       for no key update`)
 
   const standings = await customerStandings(tx, input.today, keys)
   const written: Erasure[] = []
@@ -675,6 +688,14 @@ async function eraseSites(
   const keys = input.ids.map((id) => id.toLowerCase())
 
   await tx.execute(sql`select id from sites where id = any(${idArray(keys)}) for update`)
+  // The tasks it empties, before its first write, as a deletion of a
+  // customer locks them (#1208).
+  await tx.execute(sql`
+    select t.id from tasks t
+     where t.site_id = any(${idArray(keys)})
+        or t.job_id in (select j.id from jobs j where j.site_id = any(${idArray(keys)}))
+     order by t.id
+       for no key update`)
 
   const standings = new Map(
     (await dueSites(tx, input.today, keys)).map((standing) => [
