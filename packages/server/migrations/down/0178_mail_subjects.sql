@@ -2,7 +2,7 @@
 -- the links of today. What was emptied with it stays emptied.
 DROP TRIGGER "record_mail_subjects" ON "mail_outbox";--> statement-breakpoint
 DROP FUNCTION "record_mail_subjects"();--> statement-breakpoint
-DROP FUNCTION IF EXISTS "erasure_mails"(uuid);--> statement-breakpoint
+DROP FUNCTION IF EXISTS "erasure_mails"(uuid[]);--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "erasure_mails"() RETURNS TABLE (erasure_id uuid, mail_id uuid)
 	LANGUAGE sql
 	STABLE

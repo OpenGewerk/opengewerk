@@ -1903,6 +1903,42 @@ describe('deleting a customer (#845)', () => {
     expect(listed.unfinished.reduce((sum, row) => sum + row.mails, 0)).toBe(10)
   })
 
+  // Thousands of deletions before it and an outbox of twenty thousand mails,
+  // none a reminder from before 0136: one more is confirmed in moments. Its
+  // mails are asked for once and by its own line, and neither it nor the page
+  // of what is left reads the outbox again for every deletion there ever was
+  // (opengewerk#1215).
+  it('confirms a deletion after thousands in moments (#1215)', async () => {
+    const { customer } = await vossberg()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by, created_at)
+         select '${north}', kind, gen_random_uuid(), 'Früher ' || n, false, 0, 'bruno', now() - interval '1 day'
+           from generate_series(1, 2500) as n, (values ('customer'::erasure_kind), ('site')) as k (kind);
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, created_at)
+         select '${north}', 'task_due', 'task_due:load:' || n, 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Fällig', 'Text', 'sent', now() - interval '2 days'
+           from generate_series(1, 20000) as n;
+       commit;`,
+    )
+    await record(customer).expect(201)
+
+    const started = Date.now()
+
+    await erase(customer).expect(201)
+
+    expect(Date.now() - started).toBeLessThan(2_000)
+
+    // And the page that lists what is left asks for the mails of every one.
+    const listing = Date.now()
+
+    await http().get('/privacy').set('x-test-identity', owner).expect(200)
+
+    expect(Date.now() - listing).toBeLessThan(2_000)
+  })
+
   // His site and his job went to another customer before he was deleted: a
   // mail written about them while they were his names him, one written since
   // names the other (opengewerk#1215).

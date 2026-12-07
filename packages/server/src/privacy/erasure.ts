@@ -791,9 +791,8 @@ async function emptyMails(
   }>(sql`
     with firsts as (
       select distinct on (m.mail_id) m.mail_id, m.erasure_id, e.kind::text as kind
-        from erasure_mails() as m
+        from erasure_mails(${idArray(written.map((line) => line.id))}) as m
         join erasures e on e.id = m.erasure_id
-       where m.erasure_id = any(${idArray(written.map((line) => line.id))})
        order by m.mail_id, e.created_at, e.id
     )
     update mail_outbox o

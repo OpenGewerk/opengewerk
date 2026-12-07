@@ -48,106 +48,124 @@ BEGIN
 		v_customer := CASE WHEN new.customer_id IS DISTINCT FROM old.customer_id THEN new.customer_id END;
 	END IF;
 
-	INSERT INTO public.mail_subjects (tenant_id, mail_id, kind, record_id)
-	SELECT DISTINCT new.tenant_id, new.id, s.kind, s.record_id
-	  FROM (
-		SELECT 'customer' AS kind, t.customer_id AS record_id
-		  FROM public.tasks t WHERE t.tenant_id = new.tenant_id AND t.id = v_task
-		UNION ALL
-		SELECT 'customer', j.customer_id
-		  FROM public.tasks t JOIN public.jobs j ON j.tenant_id = t.tenant_id AND j.id = t.job_id
-		 WHERE t.tenant_id = new.tenant_id AND t.id = v_task
-		UNION ALL
-		SELECT 'customer', p.customer_id
-		  FROM public.tasks t JOIN public.sites p ON p.tenant_id = t.tenant_id AND p.id = t.site_id
-		 WHERE t.tenant_id = new.tenant_id AND t.id = v_task
-		UNION ALL
-		SELECT 'site', t.site_id
-		  FROM public.tasks t WHERE t.tenant_id = new.tenant_id AND t.id = v_task
-		UNION ALL
-		SELECT 'site', j.site_id
-		  FROM public.tasks t JOIN public.jobs j ON j.tenant_id = t.tenant_id AND j.id = t.job_id
-		 WHERE t.tenant_id = new.tenant_id AND t.id = v_task
-		UNION ALL
+	-- Each link only when the mail has it: the deadline run writes many.
+	IF v_task IS NOT NULL THEN
+		INSERT INTO public.mail_subjects (tenant_id, mail_id, kind, record_id)
+		SELECT DISTINCT new.tenant_id, new.id, s.kind, s.record_id
+		  FROM public.tasks t
+		  LEFT JOIN public.jobs j ON j.tenant_id = t.tenant_id AND j.id = t.job_id
+		  LEFT JOIN public.sites p ON p.tenant_id = t.tenant_id AND p.id = t.site_id
+		 CROSS JOIN LATERAL (VALUES ('customer', t.customer_id), ('customer', j.customer_id),
+		                            ('customer', p.customer_id), ('site', t.site_id), ('site', j.site_id))
+		       AS s (kind, record_id)
+		 WHERE t.tenant_id = new.tenant_id AND t.id = v_task AND s.record_id IS NOT NULL
+		ON CONFLICT DO NOTHING;
+
 		-- The task of a request for deletion names its customer.
-		SELECT 'customer', r.customer_id
+		INSERT INTO public.mail_subjects (tenant_id, mail_id, kind, record_id)
+		SELECT DISTINCT new.tenant_id, new.id, 'customer', r.customer_id
 		  FROM public.deadlines d JOIN public.erasure_requests r ON r.tenant_id = d.tenant_id AND r.id = d.source_id
 		 WHERE d.tenant_id = new.tenant_id AND d.kind = 'privacy.erasure_request' AND d.task_id = v_task
-		UNION ALL
-		SELECT 'customer', d.customer_id
-		  FROM public.deadlines d WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
-		UNION ALL
-		SELECT 'customer', j.customer_id
-		  FROM public.deadlines d JOIN public.jobs j ON j.tenant_id = d.tenant_id AND j.id = d.job_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
-		UNION ALL
-		SELECT 'customer', c.customer_id
-		  FROM public.deadlines d JOIN public.documents c ON c.tenant_id = d.tenant_id AND c.id = d.document_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
-		UNION ALL
-		SELECT 'site', d.site_id
-		  FROM public.deadlines d WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
-		UNION ALL
-		SELECT 'site', i.site_id
-		  FROM public.deadlines d JOIN public.installations i ON i.tenant_id = d.tenant_id AND i.id = d.installation_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
-		UNION ALL
-		SELECT 'site', j.site_id
-		  FROM public.deadlines d JOIN public.jobs j ON j.tenant_id = d.tenant_id AND j.id = d.job_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
-		UNION ALL
-		-- The appliance, defect or maintenance contract it comes from, and an
-		-- installation such a contract lists.
-		SELECT 'site', a.site_id
-		  FROM public.deadlines d JOIN public.appliances a ON a.tenant_id = d.tenant_id AND a.id = d.source_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
-		UNION ALL
-		SELECT 'site', i.site_id
-		  FROM public.deadlines d
-		  JOIN public.defects f ON f.tenant_id = d.tenant_id AND f.id = d.source_id
-		  JOIN public.installations i ON i.tenant_id = f.tenant_id AND i.id = f.installation_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
-		UNION ALL
-		SELECT 'site', j.site_id
-		  FROM public.deadlines d
-		  JOIN public.defects f ON f.tenant_id = d.tenant_id AND f.id = d.source_id
-		  JOIN public.jobs j ON j.tenant_id = f.tenant_id AND j.id = f.job_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
-		UNION ALL
-		SELECT 'site', c.site_id
-		  FROM public.deadlines d JOIN public.maintenance_contracts c ON c.tenant_id = d.tenant_id AND c.id = d.source_id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
-		UNION ALL
-		SELECT 'site', i.site_id
-		  FROM public.deadlines d
-		  JOIN public.maintenance_contracts c ON c.tenant_id = d.tenant_id AND c.id = d.source_id
-		  CROSS JOIN LATERAL unnest(c.installation_ids) AS ci (id)
-		  JOIN public.installations i ON i.tenant_id = c.tenant_id AND i.id = ci.id
-		 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
-		UNION ALL
-		SELECT x.kind, x.record_id
+		   AND r.customer_id IS NOT NULL
+		ON CONFLICT DO NOTHING;
+	END IF;
+
+	IF v_deadline IS NOT NULL THEN
+		INSERT INTO public.mail_subjects (tenant_id, mail_id, kind, record_id)
+		SELECT DISTINCT new.tenant_id, new.id, s.kind, s.record_id
+		  FROM (
+			SELECT 'customer' AS kind, d.customer_id AS record_id
+			  FROM public.deadlines d WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
+			UNION ALL
+			SELECT 'customer', j.customer_id
+			  FROM public.deadlines d JOIN public.jobs j ON j.tenant_id = d.tenant_id AND j.id = d.job_id
+			 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
+			UNION ALL
+			SELECT 'customer', c.customer_id
+			  FROM public.deadlines d JOIN public.documents c ON c.tenant_id = d.tenant_id AND c.id = d.document_id
+			 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
+			UNION ALL
+			SELECT 'site', d.site_id
+			  FROM public.deadlines d WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
+			UNION ALL
+			SELECT 'site', i.site_id
+			  FROM public.deadlines d
+			  JOIN public.installations i ON i.tenant_id = d.tenant_id AND i.id = d.installation_id
+			 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
+			UNION ALL
+			SELECT 'site', j.site_id
+			  FROM public.deadlines d JOIN public.jobs j ON j.tenant_id = d.tenant_id AND j.id = d.job_id
+			 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
+			UNION ALL
+			-- The appliance, defect or maintenance contract it comes from, and an
+			-- installation such a contract lists.
+			SELECT 'site', a.site_id
+			  FROM public.deadlines d JOIN public.appliances a ON a.tenant_id = d.tenant_id AND a.id = d.source_id
+			 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
+			UNION ALL
+			SELECT 'site', i.site_id
+			  FROM public.deadlines d
+			  JOIN public.defects f ON f.tenant_id = d.tenant_id AND f.id = d.source_id
+			  JOIN public.installations i ON i.tenant_id = f.tenant_id AND i.id = f.installation_id
+			 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
+			UNION ALL
+			SELECT 'site', j.site_id
+			  FROM public.deadlines d
+			  JOIN public.defects f ON f.tenant_id = d.tenant_id AND f.id = d.source_id
+			  JOIN public.jobs j ON j.tenant_id = f.tenant_id AND j.id = f.job_id
+			 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
+			UNION ALL
+			SELECT 'site', c.site_id
+			  FROM public.deadlines d
+			  JOIN public.maintenance_contracts c ON c.tenant_id = d.tenant_id AND c.id = d.source_id
+			 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
+			UNION ALL
+			SELECT 'site', i.site_id
+			  FROM public.deadlines d
+			  JOIN public.maintenance_contracts c ON c.tenant_id = d.tenant_id AND c.id = d.source_id
+			  CROSS JOIN LATERAL unnest(c.installation_ids) AS ci (id)
+			  JOIN public.installations i ON i.tenant_id = c.tenant_id AND i.id = ci.id
+			 WHERE d.tenant_id = new.tenant_id AND d.id = v_deadline
+		  ) AS s (kind, record_id)
+		 WHERE s.record_id IS NOT NULL
+		ON CONFLICT DO NOTHING;
+	END IF;
+
+	IF v_job IS NOT NULL OR v_appointment IS NOT NULL OR v_early_start IS NOT NULL THEN
+		INSERT INTO public.mail_subjects (tenant_id, mail_id, kind, record_id)
+		SELECT DISTINCT new.tenant_id, new.id, x.kind, x.record_id
 		  FROM public.jobs j
 		  CROSS JOIN LATERAL (VALUES ('customer', j.customer_id), ('site', j.site_id)) AS x (kind, record_id)
-		 WHERE j.tenant_id = new.tenant_id
+		 WHERE j.tenant_id = new.tenant_id AND x.record_id IS NOT NULL
 		   AND (j.id = v_job
 		     OR j.id = (SELECT a.job_id FROM public.appointments a
 		                 WHERE a.tenant_id = new.tenant_id AND a.id = v_appointment)
 		     OR j.id = (SELECT r.job_id FROM public.early_start_requests r
 		                 WHERE r.tenant_id = new.tenant_id AND r.id = v_early_start))
-		UNION ALL
-		SELECT 'customer', c.customer_id
-		  FROM public.documents c WHERE c.tenant_id = new.tenant_id AND c.id = v_document
-		UNION ALL
-		SELECT 'customer', v_customer
-	  ) AS s (kind, record_id)
-	 WHERE s.record_id IS NOT NULL
-	ON CONFLICT DO NOTHING;
+		ON CONFLICT DO NOTHING;
+	END IF;
+
+	IF v_document IS NOT NULL THEN
+		INSERT INTO public.mail_subjects (tenant_id, mail_id, kind, record_id)
+		SELECT new.tenant_id, new.id, 'customer', c.customer_id
+		  FROM public.documents c
+		 WHERE c.tenant_id = new.tenant_id AND c.id = v_document AND c.customer_id IS NOT NULL
+		ON CONFLICT DO NOTHING;
+	END IF;
+
+	IF v_customer IS NOT NULL THEN
+		INSERT INTO public.mail_subjects (tenant_id, mail_id, kind, record_id)
+		VALUES (new.tenant_id, new.id, 'customer', v_customer)
+		ON CONFLICT DO NOTHING;
+	END IF;
 
 	RETURN NULL;
 END;
 $$;--> statement-breakpoint
--- Also for a mail written past the checks, as a test or a repair writes it:
--- what it is about is known only while it is written.
+-- Also for a mail written past the checks of the change log, as a test
+-- writes it: what it is about is known only while it is written. The owner
+-- reads nothing under FORCE, so whoever writes a mail as the owner lifts it
+-- from the tables the trigger reads and from `mail_subjects` first.
 CREATE TRIGGER "record_mail_subjects"
 	AFTER INSERT OR UPDATE OF "task_id", "deadline_id", "job_id", "document_id", "appointment_id",
 	                          "early_start_request_id", "customer_id" ON "mail_outbox"
@@ -405,19 +423,32 @@ ALTER TABLE "mail_subjects" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 -- named by its cause alone, and the mails about the task of a request to
 -- delete him. A mail about what was his and has moved since goes with him,
 -- one about what came to him later does not, whatever the times of the mail
--- and the move say (opengewerk#1215). With an erasure, only its own mails.
+-- and the move say (opengewerk#1215). With erasures, only their own mails.
 DROP FUNCTION IF EXISTS "erasure_mails"();--> statement-breakpoint
-CREATE FUNCTION "erasure_mails"(p_erasure uuid DEFAULT NULL) RETURNS TABLE (erasure_id uuid, mail_id uuid)
+CREATE FUNCTION "erasure_mails"(p_erasures uuid[] DEFAULT NULL) RETURNS TABLE (erasure_id uuid, mail_id uuid)
 	LANGUAGE sql
 	STABLE
 	SET search_path = pg_catalog, public, pg_temp
+	-- By hashing: right after many mails or deletions were written, the
+	-- statistics still count a few, and nested loops would read the outbox
+	-- once for every deletion.
+	SET enable_nestloop = off
 AS $$
 	WITH tenant AS (SELECT nullif(current_setting('app.tenant_id', true), '')::uuid AS id),
 	erased AS (
 		SELECT e.id, e.kind::text AS kind, e.record_id, e.created_at
 		  FROM public.erasures e, tenant
 		 WHERE e.tenant_id = tenant.id AND e.kind::text IN ('customer', 'site')
-		   AND (p_erasure IS NULL OR e.id = p_erasure)
+		   AND (p_erasures IS NULL OR e.id = ANY (p_erasures))
+	),
+	-- The reminders from before 0136 that name a customer in their cause
+	-- alone, read once: joined by an expression, the outbox would be read
+	-- again for every deleted customer. Their kind as text: an update from
+	-- before 0125 adds the value in the same transaction.
+	reminders AS MATERIALIZED (
+		SELECT o.id, split_part(o.cause, ':', 3) AS customer
+		  FROM public.mail_outbox o, tenant
+		 WHERE o.kind::text = 'customer_reminder' AND o.customer_id IS NULL AND o.tenant_id = tenant.id
 	)
 	SELECT e.id, o.id
 	  FROM erased e
@@ -444,12 +475,9 @@ AS $$
 	 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
 	UNION
 	-- A reminder to him from before 0136 names him in its cause alone,
-	-- customer_reminder:<kind>:<customer>:..., read as its third part. Its kind
-	-- as text: an update from before 0125 adds the value in the same
-	-- transaction.
-	SELECT e.id, o.id
+	-- customer_reminder:<kind>:<customer>:..., read as its third part.
+	SELECT e.id, r.id
 	  FROM erased e
-	  JOIN public.mail_outbox o ON o.kind::text = 'customer_reminder' AND o.customer_id IS NULL
-	                         AND split_part(o.cause, ':', 3) = e.record_id::text, tenant
-	 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
+	  JOIN reminders r ON r.customer = e.record_id::text
+	 WHERE e.kind = 'customer'
 $$;
