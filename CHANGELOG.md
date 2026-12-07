@@ -36,6 +36,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- „Stornieren und neu anlegen“ steht an jeder festgeschriebenen Dauerrechnung eines Wartungsvertrags oben neben
+  „Stornieren“, nicht mehr nur, wenn sich ihr Steuersatz geändert hat (#1130). Warum: Eine Dauerrechnung, die aus
+  einem anderen Grund storniert werden musste, ließ sich sonst nur von Hand neu anlegen, ohne Vertrag und mit dem Satz
+  vom Ende des Zeitraums statt vom Tag der Wartung. Der Hinweis zum geänderten Satz bleibt und nennt beide Sätze.
 - Protokolle nehmen beim Speichern nur noch an, was ein Formular selbst schreibt (#1191). Eine Unterschrift hält
   Namen, Pfad und Zeitpunkt, ein Block seinen Eintrag und seine Werte, der Stromkreis eines Blocks die Felder aus dem
   Stromkreisplan. Alles darüber hinaus wird abgelehnt, im Abgleich ebenso wie bei den Feldern eines Berichts. Werte,
