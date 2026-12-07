@@ -1,5 +1,6 @@
 -- Takes back 0178: the mails of a deletion are found as 0177 found them,
 -- without what moved away before it. What was emptied with it stays emptied.
+DROP FUNCTION IF EXISTS "erasure_mails"(uuid);--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "erasure_mails"() RETURNS TABLE (erasure_id uuid, mail_id uuid)
 	LANGUAGE sql
 	STABLE

@@ -1819,6 +1819,55 @@ describe('deleting a customer (#845)', () => {
   // mails per deletion; three thousand reminders from before 0136, named by
   // their cause alone, as well. Made without their customers, so without the
   // checks.
+  // The same with the log written as the application writes it and jobs
+  // moved to other customers (opengewerk#1215): two hundred deletions, each
+  // with a job that went to the next customer and two tasks with a mail from
+  // before, are answered in moments, the history read by hashing.
+  it('finds what is left over moved jobs of hundreds of deletions in moments (#1215)', async () => {
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       create temporary table movers (n int, customer uuid, kept uuid, moved uuid) on commit drop;
+       insert into movers select n, gen_random_uuid(), gen_random_uuid(), gen_random_uuid()
+         from generate_series(1, 200) as n;
+       insert into customers (id, tenant_id, kind, name) select customer, '${north}', 'private', 'Umzug ' || n from movers;
+       insert into jobs (id, tenant_id, customer_id, kind, designation)
+         select id, '${north}', customer, 'service', 'Auftrag ' || n
+           from movers, lateral (values (kept), (moved)) as j (id);
+       insert into tasks (tenant_id, title, due_on, assignee_user_id, job_id)
+         select '${north}', 'Umzug ' || n, '${today}', 'bruno', moved from movers, generate_series(1, 2);
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)
+         select '${north}', 'task_due', 'task_due:moved:' || t.id, 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Fällig: ' || t.title, 'Kunde: ' || t.title, t.id
+           from tasks t join movers m on t.job_id = m.moved;
+       create table moved_jobs as select * from movers;
+       commit;`,
+    )
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       update jobs j set customer_id = (select customer from moved_jobs where n = m.n % 200 + 1)
+         from moved_jobs m where j.id = m.moved;
+       commit;
+       begin; set local session_replication_role = replica;
+       insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+         select '${north}', 'customer', customer, 'Umzug ' || n, false, 0, 'bruno' from moved_jobs;
+       drop table moved_jobs;
+       commit;`,
+    )
+
+    const started = Date.now()
+    const listed = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
+      .body as { unfinished: { label: string; mails: number }[] }
+
+    expect(Date.now() - started).toBeLessThan(5_000)
+    expect(
+      listed.unfinished
+        .filter((row) => row.label.startsWith('Umzug '))
+        .reduce((sum, row) => sum + row.mails, 0),
+    ).toBe(400)
+  })
+
   it('finds what is left of hundreds of deletions in moments (#1171)', async () => {
     await admin.query(
       `begin; set local session_replication_role = replica;
@@ -1959,8 +2008,10 @@ describe('deleting a customer (#845)', () => {
     await step(
       `${mail(passing, 'nachher')}; update sites set customer_id = '${after}' where id = '${site}'`,
     )
-    // Onto his old site only after it went to another: nothing of it was his.
+    // Onto his old site only after it went to another: nothing of it was his,
+    // neither from before it came nor from after.
     await step(`update tasks set site_id = '${site}' where id = '${arriving}'`)
+    await step(mail(arriving, 'angekommen'))
 
     await record(customer).expect(201)
     await erase(customer).expect(201)
@@ -1975,6 +2026,7 @@ describe('deleting a customer (#845)', () => {
       ).rows.map((row: { cause: string; subject: string }) => [row.cause, row.subject]),
     ).toEqual([
       ['anderswo', 'Fällig: anderswo'],
+      ['angekommen', 'Fällig: angekommen'],
       ['damals', ''],
       ['nachher', 'Fällig: nachher'],
       ['seiner', ''],

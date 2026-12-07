@@ -11,17 +11,25 @@
 -- as well (`emptyCustomer`, `emptySite`), and finishing a deletion of before
 -- finds them.
 --
+-- It takes the deletion to look for, or every one: a deletion asks for its own
+-- alone, the settings for all. Its plan joins by hashing: the history and the
+-- links are many rows without statistics, and joined in nested loops they
+-- grew with every deletion ever made.
+--
 -- The rest is 0177 as it was.
-CREATE OR REPLACE FUNCTION "erasure_mails"() RETURNS TABLE (erasure_id uuid, mail_id uuid)
+DROP FUNCTION IF EXISTS "erasure_mails"();--> statement-breakpoint
+CREATE FUNCTION "erasure_mails"(p_erasure uuid DEFAULT NULL) RETURNS TABLE (erasure_id uuid, mail_id uuid)
 	LANGUAGE sql
 	STABLE
 	SET search_path = pg_catalog, public, pg_temp
+	SET enable_nestloop = off
 AS $$
 	WITH tenant AS (SELECT nullif(current_setting('app.tenant_id', true), '')::uuid AS id),
 	erased AS (
 		SELECT e.id, e.kind::text AS kind, e.record_id, e.created_at
 		  FROM public.erasures e, tenant
 		 WHERE e.tenant_id = tenant.id AND e.kind::text IN ('customer', 'site')
+		   AND (p_erasure IS NULL OR e.id = p_erasure)
 	),
 	-- Every customer a task deleted by now belongs to: its own, its job's, its site's.
 	task_customers AS (
@@ -131,15 +139,20 @@ AS $$
 		   AND a.table_name IN ('sites', 'jobs', 'tasks', 'documents', 'deadlines', 'installations',
 		                        'appliances', 'defects', 'maintenance_contracts')
 	),
+	-- Since when a value held: the latest time among the entries up to it in
+	-- their order, so that a transaction that began earlier and wrote later
+	-- cannot end the span of a value before it began.
 	held AS (
-		SELECT a.table_name AS tbl, a.record_id AS id, a.field AS fld,
-		       nullif(a.new_value, '')::uuid AS val, a.changed_at AS since,
-		       lead(a.changed_at) OVER (PARTITION BY a.table_name, a.record_id, a.field
-		                                ORDER BY a.sequence) AS until
-		  FROM public.audit_entries a
-		  JOIN moved_keys k ON k.table_name = a.table_name AND k.record_id = a.record_id
-		                   AND k.field = a.field, tenant
-		 WHERE a.tenant_id = tenant.id AND a.operation IN ('insert', 'update')
+		SELECT h.tbl, h.id, h.fld, h.val, h.since,
+		       lead(h.since) OVER (PARTITION BY h.tbl, h.id, h.fld ORDER BY h.sequence) AS until
+		  FROM (SELECT a.table_name AS tbl, a.record_id AS id, a.field AS fld, a.sequence,
+		               nullif(a.new_value, '')::uuid AS val,
+		               max(a.changed_at) OVER (PARTITION BY a.table_name, a.record_id, a.field
+		                                       ORDER BY a.sequence) AS since
+		          FROM public.audit_entries a
+		          JOIN moved_keys k ON k.table_name = a.table_name AND k.record_id = a.record_id
+		                           AND k.field = a.field, tenant
+		         WHERE a.tenant_id = tenant.id AND a.operation IN ('insert', 'update')) h
 	),
 	today AS (
 		SELECT 'tasks' AS tbl, t.id, 'customer_id' AS fld, t.customer_id AS val FROM public.tasks t, tenant WHERE t.tenant_id = tenant.id
