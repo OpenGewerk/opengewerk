@@ -187,7 +187,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   die Historie eines Objekts im Änderungsprotokoll geschwärzt hat (ADR 0013, Nachtrag vom 07.12.2026). Einschränkung:
   Umzüge, die eine Löschung vor diesem Update schon geschwärzt hat, kann die Migration nicht mehr übernehmen, und eine
   Mail, die geschrieben wird, während eine länger laufende Transaktion denselben Bezug umhängt, kann dem neuen Bezug
-  zufallen, weil der Zeitpunkt eines Umzugs der Beginn seiner Transaktion ist. Die Auskunft an einen Kunden nennt seine
+  zufallen, weil der Zeitpunkt eines Umzugs der Beginn seiner Transaktion ist. Ändert sich die Liste der Anlagen eines
+  Wartungsvertrags, hält das keine Tabelle als Umzug fest. Die Auskunft an einen Kunden nennt seine
   Umzüge, mit Kennungen nur dort, wo sie seine eigenen sind.
 - Die Löschung eines Kunden oder Objekts leert jetzt auch den Fehlertext einer Mail, die vorher fehlgeschlagen war
   (#1214, GHSA-5fh3-qwjq-hmm2). Das ist die Antwort des Mailservers, und bei einer abgelehnten Adresse nennt sie diese.

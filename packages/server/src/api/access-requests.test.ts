@@ -516,17 +516,28 @@ describe('the answer to a customer', () => {
     const { family, customer } = await seidel()
     const other = newId<'customer'>()
     const [gone, come] = [newId<'site'>(), newId<'site'>()]
+    const meter = newId<'installation'>()
     const step = (statements: string) =>
       admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
 
     await step(
       `insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Otto Andere');
        insert into sites (id, tenant_id, customer_id, designation)
-         values ('${gone}', '${north}', '${customer}', 'Laube ${family}'), ('${come}', '${north}', '${other}', 'Scheune')`,
+         values ('${gone}', '${north}', '${customer}', 'Laube ${family}'), ('${come}', '${north}', '${other}', 'Scheune');
+       insert into installations (id, tenant_id, site_id, kind, designation)
+         select '${meter}', '${north}', id, 'meter_cabinet', 'Zählerschrank' from sites
+          where customer_id = '${customer}' and id not in ('${gone}') limit 1`,
     )
+    const [ofHis] = (
+      await admin.query<{ site_id: string }>('select site_id from installations where id = $1', [
+        meter,
+      ])
+    ).rows
     await step(
       `update sites set customer_id = '${other}' where id = '${gone}';
-       update sites set customer_id = '${customer}' where id = '${come}'`,
+       update sites set customer_id = '${customer}' where id = '${come}';
+       update installations set site_id = '${come}' where id = '${meter}';
+       update installations set site_id = '${gone}' where id = '${meter}'`,
     )
 
     const id = (await record('customer', customer).expect(201)).body.request.id as string
@@ -546,6 +557,11 @@ describe('the answer to a customer', () => {
       [
         ['sites', 'customer_id', come, null, customer],
         ['sites', 'customer_id', null, customer, null],
+        // An installation of his site went to the site that came to him, and
+        // on to the one that went: neither the installation nor that site is
+        // his any more.
+        ['installations', 'site_id', null, ofHis?.site_id, come],
+        ['installations', 'site_id', null, come, null],
       ].sort((left, right) => String(left[2]).localeCompare(String(right[2]))),
     )
     // The rows of the moves name neither the other customer nor the site that

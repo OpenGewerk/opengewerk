@@ -687,8 +687,8 @@ async function customerReport(
   reached.add('secrets', await rowsWhere(tx, schema, 'secrets', 'record_id', ids))
   reached.add('sync_conflicts', await rowsWhere(tx, schema, 'sync_conflicts', 'record_id', ids))
   reached.add('mail_outbox', await mailsTo(tx, schema, [customer['email']]))
-  // Which of its rows moved, and what came to it or went from it, with when
-  // (opengewerk#1215). A key on the other side names somebody else's row and
+  // Which of its rows moved, and what came to it or to one of its rows or
+  // went from them, with when (opengewerk#1215). A key on the other side names somebody else's row and
   // stays out: where a row came from or went to is given only where that is
   // the customer's own.
   const own = new Set([customerId, ...ids])
@@ -698,8 +698,8 @@ async function customerReport(
     'key_moves',
     [
       ...(await rowsWhere(tx, schema, 'key_moves', 'record_id', ids)),
-      ...(await rowsWhere(tx, schema, 'key_moves', 'old_value', [customerId])),
-      ...(await rowsWhere(tx, schema, 'key_moves', 'new_value', [customerId])),
+      ...(await rowsWhere(tx, schema, 'key_moves', 'old_value', [customerId, ...ids])),
+      ...(await rowsWhere(tx, schema, 'key_moves', 'new_value', [customerId, ...ids])),
     ].map((row) => ({
       ...row,
       record_id: keyOfHis(row['record_id']),
