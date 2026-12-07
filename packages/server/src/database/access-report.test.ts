@@ -5,6 +5,7 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
+import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -119,6 +120,38 @@ describe('the answer to a request for access', () => {
       expect(missing).toEqual([])
     },
   )
+
+  // Asked by the name of a table, the rights to a column came before the
+  // filter to this schema in some plans, and every answer ended on a table
+  // of the catalogue (#1220): the same columns under each of them.
+  it.each([
+    ['the default plan', []],
+    [
+      'a plan without nested loops',
+      ['set local enable_nestloop = off', 'set local enable_mergejoin = off'],
+    ],
+    [
+      'a plan without index scans',
+      [
+        'set local enable_indexscan = off',
+        'set local enable_bitmapscan = off',
+        'set local enable_indexonlyscan = off',
+      ],
+    ],
+  ])('reads the schema under %s (#1220)', async (_, settings) => {
+    const columns = await database.forTenant(
+      { tenantId: newId<'tenant'>() as TenantId, userId: 'nobody' },
+      async (tx) => {
+        for (const setting of settings) {
+          await tx.execute(sql.raw(setting))
+        }
+
+        return (await reportSchema(tx)).columns
+      },
+    )
+
+    expect(columns).toEqual(schema.columns)
+  })
 
   it('names only tables of the catalogue in its ways and in what it leaves out', () => {
     const named = personalSubjects.flatMap((subject) => [

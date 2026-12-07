@@ -110,6 +110,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Die Auskunft nach Art. 15 DSGVO konnte je nach Plan der Datenbank mit einem Fehler abbrechen (#1220). Welche Spalten
+  sie lesen darf, fragte sie über den Namen einer Tabelle, und PostgreSQL konnte das schon für Tabellen des Katalogs
+  fragen, bevor es auf das eigene Schema eingrenzte; einen Namen wie `public.pg_proc` gibt es nicht. Jetzt fragt sie über
+  die Tabelle selbst.
 - Das Guthaben eines Kunden, der nach einer Löschanfrage gesperrt ist, steht wieder unter „Offene Posten“, mit
   „Kunde gesperrt“, und lässt sich zurückzahlen; Verrechnen lehnt der Server ab (#1169). Eine falsch erfasste Zahlung, etwa eine doppelt erfasste, lässt sich stornieren wie jede andere; was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen, außerhalb der Liste. Die Nummern seiner Rechnungen nennt die Liste nicht. Warum:
   Ein gesperrter Kunde fehlte mit allem in jeder Liste, auch mit einem Guthaben aus einer doppelten Zahlung von vor den
