@@ -564,6 +564,8 @@ describe('the answer to a customer', () => {
         ['installations', 'site_id', null, come, null],
       ].sort((left, right) => String(left[2]).localeCompare(String(right[2]))),
     )
+    // Numbered within the answer, not by the count of every business.
+    expect((json.tables['key_moves'] ?? []).map((row) => row['sequence'])).toEqual([1, 2, 3, 4])
     // The rows of the moves name neither the other customer nor the site that
     // went to him.
     expect(JSON.stringify(json.tables['key_moves'])).not.toContain(other)

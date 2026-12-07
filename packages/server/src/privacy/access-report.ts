@@ -694,18 +694,29 @@ async function customerReport(
   const own = new Set([customerId, ...ids])
   const keyOfHis = (value: unknown) => (typeof value === 'string' && own.has(value) ? value : null)
 
+  const moves = new Map<number, ReportRow>()
+
+  for (const row of [
+    ...(await rowsWhere(tx, schema, 'key_moves', 'record_id', ids)),
+    ...(await rowsWhere(tx, schema, 'key_moves', 'old_value', [customerId, ...ids])),
+    ...(await rowsWhere(tx, schema, 'key_moves', 'new_value', [customerId, ...ids])),
+  ]) {
+    moves.set(Number(row['sequence']), row)
+  }
+
+  // In their order, numbered within this answer: the number of the table
+  // counts the moves of every business of the instance.
   reached.add(
     'key_moves',
-    [
-      ...(await rowsWhere(tx, schema, 'key_moves', 'record_id', ids)),
-      ...(await rowsWhere(tx, schema, 'key_moves', 'old_value', [customerId, ...ids])),
-      ...(await rowsWhere(tx, schema, 'key_moves', 'new_value', [customerId, ...ids])),
-    ].map((row) => ({
-      ...row,
-      record_id: keyOfHis(row['record_id']),
-      old_value: keyOfHis(row['old_value']),
-      new_value: keyOfHis(row['new_value']),
-    })),
+    [...moves.entries()]
+      .sort(([one], [other]) => one - other)
+      .map(([, row], index) => ({
+        ...row,
+        sequence: index + 1,
+        record_id: keyOfHis(row['record_id']),
+        old_value: keyOfHis(row['old_value']),
+        new_value: keyOfHis(row['new_value']),
+      })),
   )
 
   return finish(tx, 'customer', customerId, reached, [])
