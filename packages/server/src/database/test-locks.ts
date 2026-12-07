@@ -76,3 +76,30 @@ export async function untilWaiting(admin: Pool, other: Promise<unknown>): Promis
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
 }
+
+/**
+ * As `untilWaiting`, and fails the test unless a session waits for a lock by
+ * then while `other` has not settled: a test of the order of locks proves
+ * nothing when the second writer never met the first.
+ */
+export async function whileWaiting(admin: Pool, other: Promise<unknown>): Promise<void> {
+  let settled = false
+  other.then(
+    () => {
+      settled = true
+    },
+    () => {
+      settled = true
+    },
+  )
+
+  await untilWaiting(admin, other)
+
+  const { rows } = await admin.query<{ waiting: number }>(
+    "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+  )
+
+  if (settled || (rows[0]?.waiting ?? 0) === 0) {
+    throw new Error('The other session never waited for a lock')
+  }
+}

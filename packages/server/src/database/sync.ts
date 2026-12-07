@@ -1224,6 +1224,12 @@ async function lockDocumentsOf(
  * the deadlines locks the tasks it closes or opens before it writes; a
  * transmission that wrote first and came to such a task later would wait for
  * it in a circle.
+ *
+ * Before them the customers and sites it keys onto, for key share: those its
+ * operations name and those of the tasks it changes. A deletion locks the
+ * customer or site first and the tasks after; a transmission that held a
+ * task and then wrote a row keyed onto that customer would wait for it in a
+ * circle as well.
  */
 async function lockTasksOf(tx: TenantTransaction, operations: readonly Operation[]): Promise<void> {
   const named = [
@@ -1235,6 +1241,35 @@ async function lockTasksOf(tx: TenantTransaction, operations: readonly Operation
         .filter(isUuid),
     ),
   ]
+  const keyedOnto = (field: string) => [
+    ...new Set(
+      operations
+        .flatMap((operation) => operation.patches)
+        .filter((patch) => patch.field === field && typeof patch.to === 'string')
+        .map((patch) => canonical(patch.to as string))
+        .filter(isUuid),
+    ),
+  ]
+  const customers = keyedOnto('customerId')
+  const sites = keyedOnto('siteId')
+
+  if (customers.length > 0 || named.length > 0) {
+    await tx.execute(sql`
+      select id from customers
+       where id = any(${idArray(customers)})
+          or id in (select customer_id from tasks where id = any(${idArray(named)}))
+       order by id
+         for key share`)
+  }
+
+  if (sites.length > 0 || named.length > 0) {
+    await tx.execute(sql`
+      select id from sites
+       where id = any(${idArray(sites)})
+          or id in (select site_id from tasks where id = any(${idArray(named)}))
+       order by id
+         for key share`)
+  }
 
   if (named.length > 0) {
     await tx.execute(

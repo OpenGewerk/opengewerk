@@ -15,7 +15,7 @@ import {
   refusedBy,
   resetToMigrated,
 } from '../database/test-database.js'
-import { untilWaiting } from '../database/test-locks.js'
+import { whileWaiting } from '../database/test-locks.js'
 import { ApiModule } from './api.module.js'
 import { type Somebody, testIdentities as identities } from './test-identity.js'
 
@@ -464,7 +464,7 @@ describe('a transmission that changes a task (#1208)', () => {
         { ...changing(first, {}), patches: [{ field: 'status', from: 'open', to: 'done' }] },
       ])
 
-      await untilWaiting(admin, sent)
+      await whileWaiting(admin, sent)
       await pass.query('select public.file_naming_lock($1::uuid)', [north.id])
       await pass.query('commit')
 
@@ -482,5 +482,50 @@ describe('a transmission that changes a task (#1208)', () => {
     }
 
     expect(await stored(first)).toMatchObject({ status: 'done' })
+  })
+
+  // A deletion locks the customer for update first and his tasks after. A
+  // transmission that locked his task first and then wrote a new one keyed
+  // onto him waited for him in a circle: it locks the customers it keys onto
+  // before its tasks now. The session below does what the deletion does.
+  it('locks the customer it keys onto before its tasks, beside a deletion', async () => {
+    const kept = newId<'task'>()
+    const added = newId<'task'>()
+
+    await push([creating(kept, aTask())])
+
+    const deleting = await admin.connect()
+    let sent: Promise<unknown> | undefined
+
+    try {
+      await deleting.query('begin')
+      await deleting.query("set local deadlock_timeout = '10s'")
+      await deleting.query("select set_config('app.tenant_id', $1, true)", [north.id])
+      await deleting.query('select id from customers where id = $1 for update', [customerId])
+
+      // First a task keyed onto the customer, then the task the deletion wants.
+      sent = push([
+        creating(added, aTask({ title: 'Neue Aufgabe' })),
+        { ...changing(kept, {}), patches: [{ field: 'status', from: 'open', to: 'done' }] },
+      ])
+
+      await whileWaiting(admin, sent)
+      await deleting.query('select id from tasks where id = $1 for no key update', [kept])
+      await deleting.query('commit')
+
+      expect(await sent).toMatchObject({
+        receipts: [{ outcome: 'applied' }, { outcome: 'applied' }],
+      })
+    } finally {
+      let broken = false
+
+      await deleting.query('rollback').catch(() => {
+        broken = true
+      })
+      deleting.release(broken)
+      await sent?.catch(() => undefined)
+    }
+
+    expect(await stored(kept)).toMatchObject({ status: 'done' })
   })
 })

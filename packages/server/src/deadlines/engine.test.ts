@@ -19,7 +19,7 @@ import {
   resetToMigrated,
   shipRoles,
 } from '../database/test-database.js'
-import { untilWaiting } from '../database/test-locks.js'
+import { whileWaiting } from '../database/test-locks.js'
 import { runMailCycle } from '../mail/worker.js'
 import { deadlineDue, dueDeadlines } from '../notifications/notify.js'
 import { type DeadlineJob, type DeadlineRow, runDeadlineCycle, runDeadlinesOf } from './engine.js'
@@ -765,7 +765,7 @@ describe('the actions', () => {
 
       const running = runDeadlinesOf(engine(), north, dueDay)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await deleting.query(
         `update deadlines set source_label = 'Gelöscht' where customer_id = $1`,
         [customers[north]],
@@ -792,7 +792,7 @@ describe('the actions', () => {
     try {
       const running = runDeadlinesOf(engine(), north, dueDay)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
       await deleting.query('commit')
 
@@ -821,7 +821,7 @@ describe('the actions', () => {
     try {
       const running = runDeadlinesOf(engine(), north, dueDay)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
       await deleting.query('commit')
 
@@ -881,6 +881,33 @@ describe('the actions', () => {
     })
   })
 
+  // A plan that changed under the locks would want other locks, taken under
+  // the tasks the pass holds: out of order. The pass starts over in a new
+  // transaction instead (#1208).
+  it('starts over in a new transaction when its plan changed under the locks (#1208)', async () => {
+    const seen: object[] = []
+    const emptiedOnce = {
+      ...deadlineSourceQueries,
+      quote: async (tx: Parameters<typeof deadlineSourceQueries.quote>[0]) => {
+        seen.push(tx)
+
+        // Planned again under the locks of the first transaction: gone.
+        return seen.length === 2 ? [] : deadlineSourceQueries.quote(tx)
+      },
+    }
+
+    await aQuote()
+
+    expect(await runDeadlinesOf(engine({ sources: emptiedOnce }), north, before)).toMatchObject({
+      created: 1,
+    })
+    // Planned and planned again in the first, then both again in a second.
+    expect(seen).toHaveLength(4)
+    expect(seen[1]).toBe(seen[0])
+    expect(seen[2]).not.toBe(seen[0])
+    expect(seen[3]).toBe(seen[2])
+  })
+
   // The first deadline of the pass takes the write locks; the second keys
   // onto a customer a deletion has locked, and that deletion waits for those
   // locks (opengewerk#1208). The pass locks both customers first.
@@ -895,7 +922,7 @@ describe('the actions', () => {
     try {
       const running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
       await deleting.query('commit')
 
@@ -921,7 +948,7 @@ describe('the actions', () => {
     try {
       const running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await deleting.query('select public.file_naming_lock($1::uuid)', [north])
       await deleting.query('commit')
 
@@ -951,7 +978,7 @@ describe('the actions', () => {
 
       const running = runDeadlinesOf(engine(), north, before)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await deleting.query(
         `insert into offer_declines (tenant_id, document_id, declined_on) values ($1, $2, '2037-09-11')`,
         [north, quote],
@@ -991,7 +1018,7 @@ describe('the actions', () => {
 
       const running = runDeadlinesOf(engine(), north, dueDay)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await deleting.query(
         `update deadlines set source_label = 'Gelöscht' where customer_id = $1`,
         [customers[north]],
@@ -1073,7 +1100,7 @@ describe('the actions', () => {
 
       const running = runDeadlinesOf(engine(), north, dueDay)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await deleting.query(`update deadlines set source_label = 'Gelöscht' where site_id = $1`, [
         site,
       ])
@@ -1142,7 +1169,7 @@ describe('the actions', () => {
 
       const running = runDeadlinesOf(job, north, dueDay)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await office.query(
         `update deadlines set status = 'open', closed_at = null, closed_by = null where id = $1`,
         [other?.id],
@@ -1183,7 +1210,7 @@ describe('the actions', () => {
 
       const running = runDeadlinesOf(engine(), north, dueDay)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await office.query(
         `update deadlines set status = 'done', closed_at = now(), closed_by = 'olga' where id = $1`,
         [deadline?.id],
@@ -1240,7 +1267,7 @@ describe('the actions', () => {
     try {
       const running = runDeadlinesOf(engine(), north, dueDay)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await person.query(`update tasks set title = 'Angebot nachfassen, angerufen' where id = $1`, [
         task?.id,
       ])
@@ -1273,7 +1300,7 @@ describe('the actions', () => {
     try {
       const running = runDeadlinesOf(engine(), north, dueDay)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await person.query(`update tasks set title = 'Angebot nachfassen, angerufen' where id = $1`, [
         task?.id,
       ])
@@ -1310,7 +1337,7 @@ describe('the actions', () => {
     try {
       const running = runDeadlinesOf(engine(), north, dueDay)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await person.query(
         `update deadlines set status = 'done', closed_at = now(), closed_by = 'olga' where id = $1`,
         [deadline?.id],
@@ -1348,7 +1375,7 @@ describe('the actions', () => {
     try {
       const running = runDeadlinesOf(engine({ sources: quotesInOrder }), north, before)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await person.query(
         `update deadlines set status = 'done', closed_at = now(), closed_by = 'olga' where id = $1`,
         [deadline?.id],
@@ -1385,7 +1412,7 @@ describe('the actions', () => {
     try {
       const running = runDeadlinesOf(engine(), north, before)
 
-      await untilWaiting(admin, running)
+      await whileWaiting(admin, running)
       await person.query(`update tasks set title = 'Löschanfrage beantwortet' where id = $1`, [
         task,
       ])

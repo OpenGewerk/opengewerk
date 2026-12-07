@@ -249,6 +249,16 @@ function differs(current: KeptDeadline, next: Record<string, unknown>): boolean 
   return Object.entries(next).some(([field, value]) => current[field] !== value)
 }
 
+/** The sources changed while the pass locked what it planned to write. */
+class PlanChanged extends Error {
+  constructor() {
+    super('The sources of the deadlines kept changing while the pass locked them')
+  }
+}
+
+/** How often a pass starts over when its sources changed under its locks. */
+const plansPerPass = 3
+
 /**
  * The rows a plan touches as one text, in no order: the sources and the
  * deadlines come without one, and the same rows in another order are the
@@ -400,25 +410,19 @@ export async function reconcileDeadlines<
   await lockAhead?.(tx, planned.touched)
 
   // The pass may have waited for those locks while a deletion emptied a
-  // source or a deadline: what it writes is planned again under them, until a
-  // plan names nothing it did not lock, so that it writes nothing it read
-  // before a wait. Sources that keep changing meanwhile fail the pass, and the
-  // next one tries again.
-  for (let round = 0; lockAhead && planned.touched.length > 0; round += 1) {
+  // source or a deadline: what it writes is planned again under them, so that
+  // it writes nothing it read before a wait. A plan that names other rows
+  // would want other locks, and to take them now, under the tasks it holds,
+  // would lock out of order again: the transaction starts over instead
+  // (`runDeadlinesOf`).
+  if (lockAhead && planned.touched.length > 0) {
     const again = await plan()
-    const settled = rowsKey(again.touched) === rowsKey(planned.touched)
+
+    if (rowsKey(again.touched) !== rowsKey(planned.touched)) {
+      throw new PlanChanged()
+    }
 
     planned = again
-
-    if (settled) {
-      break
-    }
-
-    if (round === 2) {
-      throw new Error('The sources of the deadlines kept changing while the pass locked them')
-    }
-
-    await lockAhead(tx, planned.touched)
   }
 
   const { report } = planned
@@ -539,7 +543,21 @@ export async function runDeadlinesOf<
       engine.database.forTenant(who, work))
   const { day: today, minute } = berlinClock(now)
 
-  const found = await inTenant(actor, (tx) => reconcileDeadlines(engine, tx, tenantId, now))
+  // A pass whose sources changed while it locked starts over in a new
+  // transaction; sources that keep changing fail it, and the next pass tries
+  // again.
+  const reconciled = async (attempt: number): Promise<Omit<DeadlineReport, 'reminded'>> => {
+    try {
+      return await inTenant(actor, (tx) => reconcileDeadlines(engine, tx, tenantId, now))
+    } catch (error) {
+      if (error instanceof PlanChanged && attempt + 1 < plansPerPass) {
+        return reconciled(attempt + 1)
+      }
+
+      throw error
+    }
+  }
+  const found = await reconciled(0)
 
   if (minute < morningMinute) {
     return { ...found, reminded: 0 }

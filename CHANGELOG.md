@@ -112,13 +112,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   zuerst, was er schreibt, und sperrt vor dem ersten Schreiben die Kunden und Objekte dieser Fristen und der Fristen,
   die er nach ihrer erledigten Aufgabe schließt, dazu die Fristen, die sich eine Aufgabe mit einer entfallenden teilen.
   Unter diesen Sperren plant er noch einmal, damit er nach dem Warten nichts zurückschreibt, was ein Löschen geleert hat.
+  Kommt dabei etwas anderes heraus, beginnt er in einer neuen Transaktion von vorn, statt unter den Sperren weitere zu
+  nehmen.
   Warum: Mit dem ersten Schreiben nahm er die Schreibsperren des Betriebs, und jede weitere Frist prüfte ihren Kunden
   danach, in umgekehrter Reihenfolge zum Löschen. Eine Frist, die jemand erledigt, während der Lauf sie entfallen
   lässt, bleibt jetzt erledigt; bisher setzte er sie trotzdem auf „entfallen“.
 - Fristenlauf und Personen, die eine Frist oder Aufgabe ändern, verklemmen sich nicht mehr (#1208, #1210). Der Lauf
   sperrt vor seinem ersten Schreiben auch die Fristen, die er schreibt oder nach ihrer erledigten Aufgabe schließt, und
   die Aufgaben, die er schließt oder wieder öffnet. Eine Übertragung vom Gerät sperrt die Aufgaben, die sie ändert, vor
-  ihrer ersten Operation, und das Löschen eines Kunden oder Objekts die Aufgaben, die es leert, vor seinem ersten
+  ihrer ersten Operation und davor die Kunden und Objekte, auf die sie sich bezieht, und das Löschen eines Kunden oder Objekts die Aufgaben, die es leert, vor seinem ersten
   Schreiben. Eine Frist, deren Aufgabe erst nach diesen Sperren erledigt wird, schließt der nächste Lauf. Warum: Wer
   eine Frist im Büro erledigte oder eine Aufgabe änderte, sperrte die Zeile zuerst und die Schreibsperren danach, der
   Lauf in umgekehrter Reihenfolge.

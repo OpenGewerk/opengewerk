@@ -16,7 +16,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { restrictedOut } from '../database/device-scope.js'
-import { untilWaiting } from '../database/test-locks.js'
+import { untilWaiting, whileWaiting } from '../database/test-locks.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { documentToCustomer } from '../notifications/notify.js'
@@ -1638,7 +1638,7 @@ describe('deleting a customer (#845)', () => {
 
       erasing = Promise.resolve(erase(customer)).then((answer) => ({ status: answer.status }))
 
-      await untilWaiting(admin, erasing)
+      await whileWaiting(admin, erasing)
       // The first write of the transmission.
       await device.query('select public.file_naming_lock($1::uuid)', [north])
       await device.query('commit')

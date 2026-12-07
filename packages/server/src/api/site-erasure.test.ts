@@ -9,7 +9,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
-import { untilWaiting } from '../database/test-locks.js'
+import { untilWaiting, whileWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { ApiModule } from './api.module.js'
 import { testIdentities as identities } from './test-identity.js'
@@ -639,7 +639,7 @@ describe('deleting a site (#848)', () => {
 
       erasing = Promise.resolve(eraseSites([site])).then((answer) => ({ status: answer.status }))
 
-      await untilWaiting(admin, erasing)
+      await whileWaiting(admin, erasing)
       await device.query('select public.file_naming_lock($1::uuid)', [north])
       await device.query('commit')
 
