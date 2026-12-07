@@ -249,9 +249,15 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   // the lines of an opening are reached from no customer.
   journal_lines: { about: ['customer'], columns: ['entry_id'] },
   journal_periods: ofPerson('locked_by'),
-  // The moves of keys between customers and sites (opengewerk#1215): keys
-  // and times, no name; `table_name` names a table of the database.
-  key_moves: business('table_name'),
+  // The moves of keys between customers and sites (opengewerk#1215): which
+  // row was whose from when until when, keys and times without a name;
+  // `table_name` names a table of the database. It outlives the deletion of
+  // a customer, decided by Moritz on 07.12.2026 (ADR 0013).
+  key_moves: {
+    about: ['customer'],
+    columns: ['record_id', 'old_value', 'new_value'],
+    notPersonal: ['table_name'],
+  },
   leave_entitlements: ofPerson('person_id', 'entitled_half_days', 'carried_half_days'),
   letterheads: business(
     'company_name',

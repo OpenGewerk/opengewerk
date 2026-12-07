@@ -185,7 +185,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   frühere Löschungen nach (Migrationen 0178 und 0179). Die Umzüge der Schlüssel hält eine eigene Tabelle `key_moves`
   ohne Namen fest, die das Schwärzen nicht erreicht; sonst fände eine Löschung den Weg nicht mehr, wenn eine frühere
   die Historie eines Objekts im Änderungsprotokoll geschwärzt hat (ADR 0013, Nachtrag vom 07.12.2026). Einschränkung:
-  Umzüge, die eine Löschung vor diesem Update schon geschwärzt hat, kann die Migration nicht mehr übernehmen.
+  Umzüge, die eine Löschung vor diesem Update schon geschwärzt hat, kann die Migration nicht mehr übernehmen, und eine
+  Mail, die geschrieben wird, während eine länger laufende Transaktion denselben Bezug umhängt, kann dem neuen Bezug
+  zufallen, weil der Zeitpunkt eines Umzugs der Beginn seiner Transaktion ist. Die Auskunft an einen Kunden nennt seine
+  Umzüge, mit Kennungen nur dort, wo sie seine eigenen sind.
 - Die Löschung eines Kunden oder Objekts leert jetzt auch den Fehlertext einer Mail, die vorher fehlgeschlagen war
   (#1214, GHSA-5fh3-qwjq-hmm2). Das ist die Antwort des Mailservers, und bei einer abgelehnten Adresse nennt sie diese.
   Bisher blieb sie im Postausgang stehen. Für frühere Löschungen holt „Reste schwärzen“ unter „Einstellungen,

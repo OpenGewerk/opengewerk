@@ -129,6 +129,10 @@ describe('the foundation in this database', () => {
         // A conflict about a record a deletion emptied keeps none of its
         // values (GHSA-6c73-4mm5-wv3m).
         'sync_conflicts.conflicts_of_erased_records_kept_empty',
+        // A deadline that moves to another customer, site, job, document or
+        // installation keeps the move, which a deletion reads
+        // (opengewerk#1215).
+        'deadlines.record_key_moves',
       ],
     })
 

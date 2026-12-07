@@ -509,6 +509,51 @@ describe('the answer to a customer', () => {
     expect(text).not.toContain('paul@')
   })
 
+  // A site of his went to another customer and one of another came to him:
+  // the answer says what moved and when, and names the other side only where
+  // it is his own (opengewerk#1215).
+  it('gives the moves of his keys, and no key of somebody else', async () => {
+    const { family, customer } = await seidel()
+    const other = newId<'customer'>()
+    const [gone, come] = [newId<'site'>(), newId<'site'>()]
+    const step = (statements: string) =>
+      admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
+
+    await step(
+      `insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Otto Andere');
+       insert into sites (id, tenant_id, customer_id, designation)
+         values ('${gone}', '${north}', '${customer}', 'Laube ${family}'), ('${come}', '${north}', '${other}', 'Scheune')`,
+    )
+    await step(
+      `update sites set customer_id = '${other}' where id = '${gone}';
+       update sites set customer_id = '${customer}' where id = '${come}'`,
+    )
+
+    const id = (await record('customer', customer).expect(201)).body.request.id as string
+    const { json } = await answerOf(id)
+
+    expect(
+      (json.tables['key_moves'] ?? [])
+        .map((row) => [
+          row['table_name'],
+          row['field'],
+          row['record_id'],
+          row['old_value'],
+          row['new_value'],
+        ])
+        .sort((left, right) => String(left[2]).localeCompare(String(right[2]))),
+    ).toEqual(
+      [
+        ['sites', 'customer_id', come, null, customer],
+        ['sites', 'customer_id', null, customer, null],
+      ].sort((left, right) => String(left[2]).localeCompare(String(right[2]))),
+    )
+    // The rows of the moves name neither the other customer nor the site that
+    // went to him.
+    expect(JSON.stringify(json.tables['key_moves'])).not.toContain(other)
+    expect(JSON.stringify(json.tables['key_moves'])).not.toContain(gone)
+  })
+
   it('stands in the change log with who drew it, and comes again on request', async () => {
     const { customer } = await seidel()
     const id = (await record('customer', customer).expect(201)).body.request.id as string
