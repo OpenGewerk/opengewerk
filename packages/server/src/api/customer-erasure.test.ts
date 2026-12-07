@@ -1701,8 +1701,8 @@ describe('deleting a customer (#845)', () => {
        update erasures set created_by = 'bruno' where kind = 'customer' and record_id = $2;
        update mail_outbox set last_error = '550 5.1.1 <ingrid@vossberg.example>: Recipient address rejected'
         where id = '${bounced}';
-       -- Two more to him from before #896, which named him only by a document
-       -- or a job of his.
+       -- Three more to him from before #896, which named him only by a document
+       -- or a job of his, or a reminder by its cause.
        insert into documents (id, tenant_id, customer_id, kind, status, number, document_date)
          values ('${bouncedDocument}', '${north}', $2, 'delivery_note', 'issued', 'LS-${bouncedDocument.slice(-6)}', '${today}');
        insert into jobs (id, tenant_id, customer_id, kind, designation)
@@ -1716,6 +1716,12 @@ describe('deleting a customer (#845)', () => {
           cross join (values ('${bouncedDocument}', '${bouncedDocument}'::uuid, null::uuid),
                              ('${bouncedJob}', null::uuid, '${bouncedJob}'::uuid)) as m (cause, document, job)
           where e.kind = 'customer' and e.record_id = $2;
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, last_error, created_at)
+         select '${north}', 'customer_reminder', 'customer_reminder:maintenance:' || $2 || ':' || gen_random_uuid() || ':${today}',
+                'Elektro Nord', '', null, '', '', 'failed',
+                '550 5.1.1 <ingrid@vossberg.example>: Recipient address rejected', e.created_at - interval '2 days'
+           from erasures e where e.kind = 'customer' and e.record_id = $2;
        insert into deadlines (tenant_id, kind, source_id, source_label, customer_id, anchor_on, due_on, created_at)
          select tenant_id, 'installation.inspection', gen_random_uuid(), 'Gelöscht', record_id, '${today}', '${today}',
                 created_at - interval '1 day'
@@ -1740,8 +1746,8 @@ describe('deleting a customer (#845)', () => {
     // With two reminders of a deadline of his, one from before the deletion and
     // one of a run that crossed it; not one written from what the deletion left
     // (it says "Gelöscht"), nor one of a later day. And the mail to him whose
-    // failure still names his address, and two older ones like it.
-    expect(listed.unfinished).toEqual([expect.objectContaining({ kind: 'customer', mails: 6 })])
+    // failure still names his address, and three older ones like it.
+    expect(listed.unfinished).toEqual([expect.objectContaining({ kind: 'customer', mails: 7 })])
 
     // Only whoever leads blacks out, and the route says so before the database refuses.
     const refused = await http()
@@ -1756,7 +1762,7 @@ describe('deleting a customer (#845)', () => {
       .set('x-test-identity', owner)
       .expect(201)
 
-    expect(done.body).toEqual({ emptied: 6 })
+    expect(done.body).toEqual({ emptied: 7 })
     expect(
       (await admin.query('select last_error from mail_outbox where id = $1', [bounced])).rows,
     ).toEqual([{ last_error: 'Kunde gelöscht' }])

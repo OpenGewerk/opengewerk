@@ -157,6 +157,14 @@ AS $$
 		  JOIN public.mail_outbox o ON o.customer_id = e.record_id, tenant
 		 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
 		UNION
+		-- A reminder to him from before 0136 names him in its cause alone, as
+		-- the deletion finds it.
+		SELECT e.id, o.id
+		  FROM erased e
+		  JOIN public.mail_outbox o ON o.kind = 'customer_reminder' AND o.customer_id IS NULL
+		                         AND o.cause LIKE 'customer_reminder:%:' || e.record_id::text || ':%', tenant
+		 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
+		UNION
 		SELECT e.id, o.id
 		  FROM erased e
 		  JOIN public.documents c ON c.customer_id = e.record_id
