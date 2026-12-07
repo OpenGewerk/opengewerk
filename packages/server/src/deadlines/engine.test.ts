@@ -873,6 +873,46 @@ describe('the actions', () => {
     }
   })
 
+  // The pass planned to move the deadline to the new number of its quote and
+  // then waited for the deletion of the customer, which labelled the deadline
+  // and ended the quote. Planned again under the locks, it writes nothing it
+  // read before the wait (#1208).
+  it('plans again after it waited for a deletion, and writes back nothing the deletion emptied (#1208)', async () => {
+    const quote = await aQuote()
+
+    await runDeadlinesOf(engine(), north, before)
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update documents set number = 'A-2037-0009' where id = '${quote}'; commit;`,
+    )
+
+    const deleting = await aDeletionOf(customers[north] as string)
+
+    try {
+      await deleting.query('select public.file_naming_lock($1::uuid)', [north])
+
+      const running = runDeadlinesOf(engine(), north, before)
+
+      await untilWaiting(admin, running)
+      await deleting.query(
+        `insert into offer_declines (tenant_id, document_id, declined_on) values ($1, $2, '2037-09-11')`,
+        [north, quote],
+      )
+      await deleting.query(
+        `update deadlines set source_label = 'Gelöscht' where customer_id = $1`,
+        [customers[north]],
+      )
+      await deleting.query('commit')
+
+      expect(await running).toMatchObject({ moved: 0, dropped: 1 })
+    } finally {
+      await deleting.query('rollback')
+      deleting.release()
+    }
+
+    expect(await only()).toMatchObject({ status: 'dropped', sourceLabel: 'Gelöscht' })
+  })
+
   // A deadline whose task is done is done as well (`complete`), which locks
   // its row and then takes the write locks; the deletion of its customer holds
   // those and labels his deadlines (opengewerk#1208).

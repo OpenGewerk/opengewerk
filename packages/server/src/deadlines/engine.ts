@@ -188,11 +188,13 @@ function bound(
       // The deadlines that share a task with one the pass drops: whether one
       // of them is open decides whether the task is done (`afterDropped`),
       // and one opened again meanwhile must not find the task closed under it.
+      // For update and not for share, so that a second pass, were there ever
+      // two at once, waits here instead of meeting this one on the update.
       await tx.execute(sql`
         select id from ${deadlines}
          where task_id = any(${idArray(idsOf('taskId'))})
          order by id
-           for share`)
+           for no key update`)
     },
     lockAhead: async ({ tx, kind, deadline }) => {
       // An automatic deletion locks what it deletes for update: first, as a

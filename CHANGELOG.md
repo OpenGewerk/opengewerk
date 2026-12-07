@@ -111,6 +111,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Auch der Abgleich der Fristen mit ihren Quellen verklemmt sich nicht mehr mit einem Löschen (#1208). Er plant jetzt
   zuerst, was er schreibt, und sperrt vor dem ersten Schreiben die Kunden und Objekte dieser Fristen und der Fristen,
   die er nach ihrer erledigten Aufgabe schließt, dazu die Fristen, die sich eine Aufgabe mit einer entfallenden teilen.
+  Unter diesen Sperren plant er noch einmal, damit er nach dem Warten nichts zurückschreibt, was ein Löschen geleert hat.
   Warum: Mit dem ersten Schreiben nahm er die Schreibsperren des Betriebs, und jede weitere Frist prüfte ihren Kunden
   danach, in umgekehrter Reihenfolge zum Löschen. Eine Frist, die jemand erledigt, während der Lauf sie entfallen
   lässt, bleibt jetzt erledigt; bisher setzte er sie trotzdem auf „entfallen“.
