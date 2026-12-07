@@ -383,8 +383,8 @@ describe('a quote that went out', () => {
     expect(await tasksOf()).toMatchObject([{ status: 'open' }])
   })
 
-  it('leaves a task it shares with a deadline still open, and closes it with the last one (#1166)', async () => {
-    // One task for every quote at the same site that is due the same day.
+  /** One task for every quote at the same site that is due the same day, and that site. */
+  async function quotesSharingTasks() {
     const job = engine({
       registry: deadlineRegistry([
         {
@@ -408,6 +408,11 @@ describe('a quote that went out', () => {
       [site, north, customers[north], 'Garage'],
     )
 
+    return { job, site }
+  }
+
+  it('leaves a task it shares with a deadline still open, and closes it with the last one (#1166)', async () => {
+    const { job, site } = await quotesSharingTasks()
     const first = await aQuote({ site })
     const second = await aQuote({ site, number: 'A-2037-0002' })
 
@@ -425,24 +430,22 @@ describe('a quote that went out', () => {
     await follow(second)
     expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ dropped: 1 })
     expect(await tasksOf()).toMatchObject([{ status: 'done' }])
+  })
 
-    // A deadline that shared the task and moved to another day keeps it open
-    // no longer: the task is that of the old day, and nothing closes it later
-    // (#1166).
-    await admin.query('delete from deadlines')
-    await admin.query('delete from tasks')
-
-    const third = await aQuote({ site, number: 'A-2037-0003' })
-    const fourth = await aQuote({ site, number: 'A-2037-0004' })
+  // The task is that of the old day, and nothing would close it later.
+  it('closes a task it shared with a deadline that moved to another day since (#1166)', async () => {
+    const { job, site } = await quotesSharingTasks()
+    const first = await aQuote({ site })
+    const second = await aQuote({ site, number: 'A-2037-0002' })
 
     await runDeadlinesOf(job, north, dueDay)
     await admin.query(
       `begin; set local session_replication_role = replica;
-       update documents set issued_at = issued_at + interval '7 days' where id = '${fourth}'; commit;`,
+       update documents set issued_at = issued_at + interval '7 days' where id = '${second}'; commit;`,
     )
     expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ moved: 1 })
 
-    await follow(third)
+    await follow(first)
     expect(await runDeadlinesOf(job, north, dueDay)).toMatchObject({ dropped: 1 })
     expect(await tasksOf()).toMatchObject([{ status: 'done' }])
   })
