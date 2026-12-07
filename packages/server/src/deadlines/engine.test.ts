@@ -982,6 +982,49 @@ describe('the actions', () => {
     expect(await only()).toMatchObject({ status: 'done', sourceLabel: 'Gelöscht' })
   })
 
+  // A task done after the pass locked what `complete` closes leaves its
+  // deadline to the next pass: its customer is not locked, and a deletion of
+  // him may wait for this one (#1208).
+  it('closes no deadline after its task that it did not lock first, and the next pass does (#1208)', async () => {
+    await aQuote()
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [task] = await tasksOf()
+
+    if (!task) {
+      throw new Error('The pass made no task')
+    }
+
+    let calls = 0
+    const doneMeanwhile = {
+      ...deadlineSourceQueries,
+      quote: async (tx: Parameters<typeof deadlineSourceQueries.quote>[0]) => {
+        calls += 1
+
+        // Planned again under the locks: the task is done after them.
+        if (calls === 2) {
+          await tx.update(tasks).set({ status: 'done' }).where(eq(tasks.id, task.id))
+        }
+
+        return deadlineSourceQueries.quote(tx)
+      },
+    }
+
+    await aQuote({ number: 'A-2037-0002' })
+
+    expect(await runDeadlinesOf(engine({ sources: doneMeanwhile }), north, dueDay)).toMatchObject({
+      created: 1,
+    })
+    expect(calls).toBe(2)
+    const ofTask = async () => (await kept()).find((row) => row.taskId === task.id)
+
+    expect(await ofTask()).toMatchObject({ status: 'open' })
+
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    expect(await ofTask()).toMatchObject({ status: 'done' })
+  })
+
   // The same with the deletion of the site of that deadline (#1208).
   it('locks the site of a deadline it closes after its task before it closes it (#1208)', async () => {
     const site = newId<'site'>()

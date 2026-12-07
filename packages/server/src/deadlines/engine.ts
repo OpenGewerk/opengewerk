@@ -117,6 +117,9 @@ function bound(
   job: DeadlineJob,
 ): DeadlineEngine<DeadlineKind, ApplicationDeadlineColumns, DeadlineValues> {
   const handlers = job.statusHandlers ?? statusHandlers
+  // The deadlines `complete` may close, per pass: those `lockAheadOfWrites`
+  // locked along with their customers and sites.
+  const closing = new WeakMap<TenantTransaction, Set<string>>()
 
   return {
     database: job.database,
@@ -171,9 +174,23 @@ function bound(
               .map((id) => id.toLowerCase()),
           ),
         ].join(',')}}`}::uuid[]`
-      const closed = sql`(select d.id, d.customer_id, d.site_id from ${deadlines} d
-                           join ${tasks} t on t.id = d.task_id and t.tenant_id = d.tenant_id
-                          where t.status = 'done' and d.status = 'open' and d.reminded_for = d.due_on)`
+      // The deadlines `complete` will close, read once, so that every lock
+      // below takes the same ones and `complete` closes none it did not lock.
+      // One whose task is done after this is closed by the next pass.
+      const { rows: done } = await tx.execute<{ id: string }>(sql`
+        select d.id from ${deadlines} d
+          join ${tasks} t on t.id = d.task_id and t.tenant_id = d.tenant_id
+         where t.status = 'done' and d.status = 'open' and d.reminded_for = d.due_on`)
+      const locked = closing.get(tx) ?? new Set<string>()
+
+      for (const { id } of done) {
+        locked.add(id)
+      }
+
+      closing.set(tx, locked)
+
+      const closed = sql`(select id, customer_id, site_id from ${deadlines}
+                          where id = any(${`{${[...locked].join(',')}}`}::uuid[]))`
 
       await tx.execute(sql`
         select id from customers
@@ -374,7 +391,12 @@ function bound(
       },
     },
     complete: async (tx, now) => {
-      // The task its reminder made is done: so is the deadline, by whoever did it.
+      const locked = [...(closing.get(tx) ?? [])]
+
+      closing.delete(tx)
+      // The task its reminder made is done: so is the deadline, by whoever did
+      // it. Only one `lockAheadOfWrites` locked with its customer and site
+      // (#1208); the next pass closes the others.
       await tx.execute(sql`
         update ${deadlines}
            set status = 'done', closed_at = ${now}, closed_by = done_task.updated_by, updated_at = ${now}
@@ -384,6 +406,7 @@ function bound(
            and done_task.status = 'done'
            and ${deadlines.status} = 'open'
            and ${deadlines.remindedFor} = ${deadlines.dueOn}
+           and ${deadlines.id} = any(${`{${locked.join(',')}}`}::uuid[])
       `)
       // A request for deletion answered: its task is done with it, also one
       // made in the pass the answer came in or left open before an update.
