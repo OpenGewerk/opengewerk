@@ -373,7 +373,7 @@ async function eraseCustomers(
     written.push(erasureOf(counted ?? line))
   }
 
-  return written
+  return emptyMovedMails(tx, input, written)
 }
 
 /** One record of the staff that is due (#846), as the list shows it and the deletion takes it. */
@@ -761,7 +761,73 @@ async function eraseSites(
     written.push(erasureOf(counted ?? line))
   }
 
-  return written
+  return emptyMovedMails(tx, input, written)
+}
+
+/**
+ * Empties the mails about what was a deleted customer's or site's when they
+ * were written and has moved since (opengewerk#1215), for every line of one
+ * confirmation at once: `erasure_mails()` reads the moves of the whole
+ * business, so asked once per line it cost a confirmation of two hundred
+ * as much again. Each mail goes with the line made first, its values in the
+ * log are blacked out for it, and its line counts them.
+ */
+async function emptyMovedMails(
+  tx: TenantTransaction,
+  input: { readonly tenantId: TenantId; readonly userId: string },
+  written: readonly Erasure[],
+): Promise<Erasure[]> {
+  if (written.length === 0) {
+    return [...written]
+  }
+
+  const { rows } = await tx.execute<{
+    id: string
+    erasure_id: string
+    kind: 'customer' | 'site'
+  }>(sql`
+    with firsts as (
+      select distinct on (m.mail_id) m.mail_id, m.erasure_id, e.kind::text as kind
+        from erasure_mails() as m
+        join erasures e on e.id = m.erasure_id
+       where m.erasure_id = any(${idArray(written.map((line) => line.id))})
+       order by m.mail_id, e.created_at, e.id
+    )
+    update mail_outbox o
+       set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
+           status = case when o.status = 'pending' then 'failed' else o.status end,
+           last_error = case when o.status = 'sent' then o.last_error
+                             when f.kind = 'customer' then 'Kunde gelöscht' else 'Objekt gelöscht' end
+      from firsts as f
+     where o.id = f.mail_id and ${unemptied}
+    returning o.id, f.erasure_id, f.kind`)
+  const counted = [...written]
+
+  for (const [index, line] of written.entries()) {
+    const mails = rows.filter((row) => row.erasure_id === line.id)
+
+    if (mails.length === 0) {
+      continue
+    }
+
+    const redactions = await redactRecords(tx, {
+      tenantId: input.tenantId,
+      userId: input.userId,
+      touched: [{ table: 'mail_outbox', ids: mails.map((mail) => mail.id) }],
+      reason: erasureKindWords[mails[0]?.kind ?? 'customer'].reason,
+    })
+    const [again] = await tx
+      .update(erasures)
+      .set({ redactions: sql`${erasures.redactions} + ${redactions}` })
+      .where(eq(erasures.id, line.id))
+      .returning()
+
+    if (again !== undefined) {
+      counted[index] = erasureOf(again)
+    }
+  }
+
+  return counted
 }
 
 /** Deletes records of a kind under the deletion concept, as `eraseProspects` says for leads. */

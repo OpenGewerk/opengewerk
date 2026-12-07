@@ -11,8 +11,9 @@
 -- as well (`emptyCustomer`, `emptySite`), and finishing a deletion of before
 -- finds them.
 --
--- It takes the deletion to look for, or every one: a deletion asks for its own
--- alone, the settings for all. Its plan joins by hashing: the history and the
+-- It takes the deletion to look for, or every one. What it costs is the
+-- history and the links of the whole business either way, so a confirmation
+-- asks once for all its lines. Its plan joins by hashing: the history and the
 -- links are many rows without statistics, and joined in nested loops they
 -- grew with every deletion ever made.
 --

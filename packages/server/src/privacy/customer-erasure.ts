@@ -342,11 +342,6 @@ export async function emptyCustomer(
         -- A reminder written before its customer was kept with it names the
         -- customer in its cause and nothing else (opengewerk#896).
         or (kind = 'customer_reminder' and cause like 'customer_reminder:%:' || ${k} || ':%')
-        -- A mail about what was his when it was written and moved to another
-        -- customer since, as erasure_mails() finds it from the moves of keys
-        -- (opengewerk#1215); the line of this deletion is already written.
-        or id in (select m.mail_id from erasures e cross join lateral erasure_mails(e.id) m
-                   where e.kind = 'customer' and e.record_id = ${k})
     returning id`,
   )
 

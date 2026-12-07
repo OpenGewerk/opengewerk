@@ -966,6 +966,11 @@ describe('deleting a site (#848)', () => {
     const elsewhere = newId<'site'>()
     const task = newId<'task'>()
 
+    // The site outlives its customer: what is written about it afterwards is
+    // the site's alone.
+    await deleteCustomer(customer)
+    await pass()
+
     await admin.query(
       `begin;
        set local app.user_id = 'bruno';
@@ -996,8 +1001,6 @@ describe('deleting a site (#848)', () => {
        commit;`,
     )
 
-    await deleteCustomer(customer)
-    await pass()
     await eraseSites([site]).expect(201)
 
     expect(
