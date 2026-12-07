@@ -1288,8 +1288,8 @@ export async function reversePayment(
 
   // The credit of a restricted customer is only paid back (#1169). A payment
   // that holds none is reversed as before: an entry made wrong is corrected.
-  // While a customer has a credit, he is not restricted, so a restriction
-  // cannot come between this and the reversal.
+  // A customer with a credit is not restricted anew, so a restriction cannot
+  // come between this and the reversal.
   if (credit > 0 && (await customerRestricted(tx, found.customerId))) {
     throw new PaymentRefused(restrictedCreditSentence)
   }

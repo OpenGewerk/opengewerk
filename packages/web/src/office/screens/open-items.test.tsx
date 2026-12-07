@@ -850,6 +850,20 @@ describe('the open items', () => {
     expect(within(table).queryByRole('button', { name: /stornieren/ })).toBeNull()
   })
 
+  it('mark the credit of a restricted customer in his file too, and offer only to pay it back', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items?customerId=c-2', {
+      invoices: [],
+      credits: [{ ...credit, restricted: true }],
+      bankAccount: '1200',
+    })
+    mount(undefined, 'card')
+
+    expect(await screen.findByText('Kunde gesperrt')).toBeDefined()
+    expect(screen.getByRole('button', { name: /zurückzahlen/i })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /verrechnen/i })).toBeNull()
+  })
+
   it('offer nothing to press to whoever may only read payments', async () => {
     signedInAs(['payment.read'])
     mount()
