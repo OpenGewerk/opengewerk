@@ -21,7 +21,7 @@ import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/te
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { documentToCustomer } from '../notifications/notify.js'
 import { recordPayment } from '../payments/payments.js'
-import { eraseRecords, erasureReason } from '../privacy/erasure.js'
+import { eraseRecords, erasureReason, finishingLeadersOnly } from '../privacy/erasure.js'
 import { ApiModule } from './api.module.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
 import { testIdentities as identities } from './test-identity.js'
@@ -1651,6 +1651,207 @@ describe('deleting a customer (#845)', () => {
       device.release(broken)
       await erasing?.catch(() => undefined)
     }
+  })
+
+  // A deletion done before 0170 by somebody who no longer leads: 0170 left
+  // its mails as they were, and whoever leads now finishes it in their own
+  // name (#1171). Made here by putting back what the deletion emptied, and
+  // the deletion in the name of the office.
+  it('is finished in the name of whoever leads now, where somebody who no longer leads did it (#1171)', async () => {
+    const { family, customer } = await vossberg()
+    // A mail to him that failed: the mail server's answer names his address,
+    // and the deletion leaves none of it (opengewerk#1214).
+    const bounced = newId<'mail'>()
+    const bouncedDocument = newId<'document'>()
+    const bouncedJob = newId<'job'>()
+    const bouncedAppointment = newId<'appointment'>()
+    const bouncedRequest = newId<'early-start-request'>()
+
+    await record(customer).expect(201)
+    await admin.query(
+      `insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, last_error, customer_id)
+       values ($1, $2, 'document', $3, 'Elektro Nord', 'ingrid@vossberg.example', 'Ingrid ${family}', 'Ihr Angebot',
+               'Guten Tag', 'failed', '550 5.1.1 <ingrid@vossberg.example>: Recipient address rejected', $4)`,
+      [bounced, north, `document:${bounced}`, customer],
+    )
+    await erase(customer).expect(201)
+
+    expect(
+      (
+        await admin.query('select recipient_address, last_error from mail_outbox where id = $1', [
+          bounced,
+        ])
+      ).rows,
+    ).toEqual([{ recipient_address: '', last_error: 'Kunde gelöscht' }])
+
+    const mails = (
+      await admin.query<{ id: string }>(
+        `select id from mail_outbox where kind = 'task_due' and task_id in (select id from tasks where customer_id = $1)`,
+        [customer],
+      )
+    ).rows.map((row) => row.id)
+
+    expect(mails).toHaveLength(1)
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update mail_outbox set recipient_address = 'bruno@nord.example', subject = 'Fällig: ${family} anrufen',
+              body = 'Kunde: Ingrid ${family}', status = 'pending', last_error = null
+        where id = any($1::uuid[]);
+       delete from audit_redactions where entry_id in
+         (select id from audit_entries where table_name = 'mail_outbox' and record_id = any($1::uuid[]));
+       update erasures set created_by = 'bruno' where kind = 'customer' and record_id = $2;
+       update mail_outbox set last_error = '550 5.1.1 <ingrid@vossberg.example>: Recipient address rejected'
+        where id = '${bounced}';
+       -- Three more to him from before #896, which named him only by a document
+       -- or a job of his, or a reminder by its cause.
+       insert into documents (id, tenant_id, customer_id, kind, status, number, document_date)
+         values ('${bouncedDocument}', '${north}', $2, 'delivery_note', 'issued', 'LS-${bouncedDocument.slice(-6)}', '${today}');
+       insert into jobs (id, tenant_id, customer_id, kind, designation)
+         values ('${bouncedJob}', '${north}', $2, 'service', 'Gelöscht');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, last_error, document_id, job_id, created_at)
+         select '${north}', 'document', 'document:' || m.cause, 'Elektro Nord', '', null, '', '', 'failed',
+                '550 5.1.1 <ingrid@vossberg.example>: Recipient address rejected', m.document, m.job,
+                e.created_at - interval '1 day'
+           from erasures e
+          cross join (values ('${bouncedDocument}', '${bouncedDocument}'::uuid, null::uuid),
+                             ('${bouncedJob}', null::uuid, '${bouncedJob}'::uuid)) as m (cause, document, job)
+          where e.kind = 'customer' and e.record_id = $2;
+       -- And two that named him only by an appointment or an early start of his job.
+       insert into appointments (id, tenant_id, job_id, starts_at, ends_at)
+         values ('${bouncedAppointment}', '${north}', '${bouncedJob}', now() - interval '10 days',
+                 now() - interval '10 days' + interval '1 hour');
+       insert into early_start_requests (id, tenant_id, job_id, signer_name, signed_at, path, content_fingerprint)
+         values ('${bouncedRequest}', '${north}', '${bouncedJob}', 'Gelöscht', now() - interval '10 days', 'M1,1L2,2', 'gone');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, last_error, appointment_id, early_start_request_id, created_at)
+         select '${north}', 'appointment_confirmation', 'appointment:' || m.cause, 'Elektro Nord', '', null, '', '',
+                'failed', '550 5.1.1 <ingrid@vossberg.example>: Recipient address rejected', m.appointment, m.request,
+                e.created_at - interval '1 day'
+           from erasures e
+          cross join (values ('${bouncedAppointment}', '${bouncedAppointment}'::uuid, null::uuid),
+                             ('${bouncedRequest}', null::uuid, '${bouncedRequest}'::uuid)) as m (cause, appointment, request)
+          where e.kind = 'customer' and e.record_id = $2;
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, last_error, created_at)
+         select '${north}', 'customer_reminder', 'customer_reminder:maintenance:' || $2 || ':' || gen_random_uuid() || ':${today}',
+                'Elektro Nord', '', null, '', '', 'failed',
+                '550 5.1.1 <ingrid@vossberg.example>: Recipient address rejected', e.created_at - interval '2 days'
+           from erasures e where e.kind = 'customer' and e.record_id = $2;
+       insert into deadlines (tenant_id, kind, source_id, source_label, customer_id, anchor_on, due_on, created_at)
+         select tenant_id, 'installation.inspection', gen_random_uuid(), 'Gelöscht', record_id, '${today}', '${today}',
+                created_at - interval '1 day'
+           from erasures where kind = 'customer' and record_id = $2;
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                deadline_id, created_at)
+         select d.tenant_id, 'deadline_due', 'deadline_due:' || d.id || ':' || m.at, 'Elektro Nord', 'bruno@nord.example',
+                'Bruno', 'Frist am ${today}: Prüfung, ' || m.source, 'Kunde: ' || m.source, d.id, e.created_at + m.at::interval
+           from deadlines d
+           join erasures e on e.kind = 'customer' and e.record_id = d.customer_id
+          cross join (values ('-1 hour', 'Haus ${family}'), ('1 minute', 'Haus ${family}'),
+                             ('2 minutes', 'Gelöscht'), ('1 day', 'Haus ${family}')) as m (at, source)
+          where d.customer_id = $2 and d.source_label = 'Gelöscht';
+       commit;`
+        .replaceAll('$1', `'{${mails.join(',')}}'`)
+        .replaceAll('$2', `'${customer}'`),
+    )
+
+    const listed = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
+      .body as { unfinished: { kind: string; mails: number }[] }
+
+    // With two reminders of a deadline of his, one from before the deletion and
+    // one of a run that crossed it; not one written from what the deletion left
+    // (it says "Gelöscht"), nor one of a later day. And the mail to him whose
+    // failure still names his address, and five older ones like it.
+    expect(listed.unfinished).toEqual([expect.objectContaining({ kind: 'customer', mails: 9 })])
+
+    // Only whoever leads blacks out, and the route says so before the database refuses.
+    const refused = await http()
+      .post('/privacy/unfinished-erasures')
+      .set('x-test-identity', office)
+      .expect(403)
+
+    expect(refusal(refused)).toBe(finishingLeadersOnly)
+
+    const done = await http()
+      .post('/privacy/unfinished-erasures')
+      .set('x-test-identity', owner)
+      .expect(201)
+
+    expect(done.body).toEqual({ emptied: 9 })
+    expect(
+      (await admin.query('select last_error from mail_outbox where id = $1', [bounced])).rows,
+    ).toEqual([{ last_error: 'Kunde gelöscht' }])
+    expect(
+      (
+        await admin.query(
+          'select recipient_address, subject, body, status from mail_outbox where id = any($1::uuid[])',
+          [mails],
+        )
+      ).rows,
+    ).toEqual([{ recipient_address: '', subject: '', body: '', status: 'failed' }])
+
+    const redactions = await admin.query<{ redacted_by: string }>(
+      `select distinct redacted_by from audit_redactions where entry_id in
+         (select id from audit_entries where table_name = 'mail_outbox' and record_id = any($1::uuid[]))`,
+      [mails],
+    )
+
+    expect(redactions.rows).toEqual([{ redacted_by: 'lena' }])
+    expect(
+      (
+        (await http().get('/privacy').set('x-test-identity', owner).expect(200)).body as {
+          unfinished: unknown[]
+        }
+      ).unfinished,
+    ).toEqual([])
+    // Nothing left: a second time empties nothing.
+    expect(
+      (await http().post('/privacy/unfinished-erasures').set('x-test-identity', owner).expect(201))
+        .body,
+    ).toEqual({ emptied: 0 })
+  })
+
+  // Deletions only grow, and every visit to the privacy settings asks what is
+  // left of them (#1171): three hundred of them with ten mails each, of which
+  // ten still name somebody, are answered in moments, not one pass over all
+  // mails per deletion; three thousand reminders from before 0136, named by
+  // their cause alone, as well. Made without their customers, so without the
+  // checks.
+  it('finds what is left of hundreds of deletions in moments (#1171)', async () => {
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       create temporary table many (n int, customer uuid) on commit drop;
+       insert into many select n, gen_random_uuid() from generate_series(1, 300) as n;
+       insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by, created_at)
+         select '${north}', 'customer', customer, 'Kunde ' || n, false, 0, 'bruno', now() - interval '1 day'
+           from many;
+       insert into tasks (tenant_id, title, due_on, assignee_user_id, customer_id, deleted_at, created_at)
+         select '${north}', 'Gelöscht', '${today}', 'bruno', customer, now() - interval '2 days', now() - interval '3 days'
+           from many, generate_series(1, 10) as k;
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, last_error, task_id, created_at)
+         select '${north}', 'task_due', 'task_due:' || t.id, 'Elektro Nord',
+                case when row_number() over (order by t.id) <= 10 then 'bruno@nord.example' else '' end,
+                null, '', '', 'failed', 'Kunde gelöscht', t.id, now() - interval '3 days'
+           from tasks t where t.title = 'Gelöscht' and t.customer_id in (select customer from many);
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, last_error, created_at)
+         select '${north}', 'customer_reminder',
+                'customer_reminder:maintenance:' || case when k <= 5 then customer else gen_random_uuid() end
+                  || ':' || gen_random_uuid() || ':${today}',
+                'Elektro Nord', '', null, '', '', 'failed', 'Kunde gelöscht', now() - interval '3 days'
+           from many, generate_series(1, 10) as k;
+       commit;`,
+    )
+
+    const started = Date.now()
+    const listed = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
+      .body as { unfinished: { mails: number }[] }
+
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(listed.unfinished.reduce((sum, row) => sum + row.mails, 0)).toBe(10)
   })
 
   it('reaches every device as an empty row marked as deleted', async () => {

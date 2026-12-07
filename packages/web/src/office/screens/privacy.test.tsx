@@ -86,8 +86,9 @@ function overview(
   erasures: unknown[] = [],
   requests: unknown[] = [],
   dueNow: unknown[] = due,
+  unfinished: unknown[] = [],
 ) {
-  serverSays('GET', '/privacy', { due: dueNow, erasures, automations, requests, leads })
+  serverSays('GET', '/privacy', { due: dueNow, erasures, automations, requests, leads, unfinished })
 }
 
 function aRequest(
@@ -259,6 +260,55 @@ describe('what is due', () => {
   })
 })
 
+describe('deletions from before that are not finished (#1171)', () => {
+  const unfinished = [
+    { id: 'e-1', kind: 'customer', label: 'Privatkunde', erasedAt: '2026-10-01', mails: 2 },
+    { id: 'e-2', kind: 'site', label: 'Objekt', erasedAt: '2026-10-02', mails: 1 },
+  ]
+
+  it('says so and lets whoever leads black out what is left, after asking', async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], due, unfinished)
+    serverSays('POST', '/privacy/unfinished-erasures', { emptied: 3 })
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+
+    expect(
+      await screen.findByText(
+        /^2 Löschungen von früher sind nicht vollständig: 3 Mails im Postausgang nennen noch, wen sie gelöscht haben\./,
+      ),
+    ).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Reste schwärzen' }))
+
+    const question = await screen.findByRole('alertdialog', {
+      name: 'Reste von 2 Löschungen schwärzen?',
+    })
+
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+
+    await user.click(within(question).getByRole('button', { name: 'Jetzt schwärzen' }))
+
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
+        '/privacy/unfinished-erasures',
+      ])
+    })
+    // Done is no warning.
+    expect((await screen.findByText('3 Mails geschwärzt.')).getAttribute('role')).toBeNull()
+  })
+
+  it('offers nothing to press to whoever does not lead', async () => {
+    signedInAs('office')
+    overview(false, [], [], [], due, unfinished)
+    render(inQueries(<PrivacyScreen />))
+
+    expect(await screen.findByText(/Schwärzen kann, wer den Betrieb führt\.$/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Reste schwärzen' })).toBeNull()
+  })
+})
+
 describe('what is due, for whoever may not see leads', () => {
   it('says who sees it instead of naming anybody', async () => {
     signedInAs('owner')
@@ -268,6 +318,7 @@ describe('what is due, for whoever may not see leads', () => {
       automations: [],
       requests: null,
       leads: true,
+      unfinished: [],
     })
     render(inQueries(<PrivacyScreen />))
 

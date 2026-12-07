@@ -325,12 +325,14 @@ export async function emptyCustomer(
 
   // The outbox belongs to the foundation: what it holds of the customer is
   // emptied, and a mail still waiting is given up, so that none goes out.
+  // What a failed one said goes as well: the answer of a mail server that
+  // refused it names the address (opengewerk#1214).
   await take(
     'mail_outbox',
     sql`update mail_outbox
        set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
            status = case when status = 'pending' then 'failed' else status end,
-           last_error = case when status = 'pending' then 'Kunde gelöscht' else last_error end
+           last_error = case when status = 'sent' then last_error else 'Kunde gelöscht' end
      where document_id in ${documentsOf} or job_id in ${jobsOf} or appointment_id in ${appointmentsOf}
         or early_start_request_id in ${requestsOf} or deadline_id in ${deadlinesOf}
         or customer_id = ${k}

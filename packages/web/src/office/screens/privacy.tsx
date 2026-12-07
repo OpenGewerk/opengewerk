@@ -25,7 +25,7 @@ import {
   TablePanel,
 } from '@opengewerk/platform-web'
 import { date, moment, today } from '@opengewerk/platform-web/format'
-import { SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { NoteBox, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
 import { useRights } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -36,6 +36,7 @@ import { useState } from 'react'
 import { useAuthorName } from '../../app/defects.js'
 import {
   erase,
+  finishErasures,
   type PrivacyOverview,
   privacyKey,
   privacyOverview,
@@ -152,6 +153,8 @@ export function PrivacyScreen() {
       title="Datenschutz"
       sub="Was nach dem Löschkonzept fällig ist, was gelöscht wurde und wie lange Unterlagen bleiben."
     >
+      {/* Above everything, as the board draws it (#1171). */}
+      {overview.data ? <UnfinishedNote overview={overview.data} /> : null}
       <AccessSection />
       {overview.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
@@ -170,6 +173,106 @@ export function PrivacyScreen() {
       <RetentionSection />
       <DocumentCards />
     </SettingsPage>
+  )
+}
+
+/** A number of things and its noun, in one and in many. */
+function counted(count: number, one: string, many: string): string {
+  return count === 1 ? `1 ${one}` : `${String(count)} ${many}`
+}
+
+/**
+ * Deletions whose mails still name what they deleted (#1171, opengewerk#1214):
+ * whoever leads now blacks out what is left in their own name, and the log
+ * names them. Shown only while there is any.
+ */
+function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
+  const queries = useQueryClient()
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  // What the last try said, and whether it failed: only a failure is a warning.
+  const [said, setSaid] = useState<{ readonly text: string; readonly failed: boolean } | null>(null)
+  const erasures = overview.unfinished.length
+  const mails = overview.unfinished.reduce((sum, entry) => sum + entry.mails, 0)
+
+  const finish = async () => {
+    setBusy(true)
+    // What the last try said goes, a refusal included: this one says its own.
+    setSaid(null)
+
+    try {
+      const { emptied } = await finishErasures()
+
+      setSaid({ text: `${counted(emptied, 'Mail', 'Mails')} geschwärzt.`, failed: false })
+    } catch (error) {
+      setSaid({
+        text: saidWhy(
+          error,
+          'Ob die Reste geschwärzt sind, ließ sich nicht bestätigen. Der Hinweis zeigt, was noch da ist.',
+        ),
+        failed: true,
+      })
+    } finally {
+      setAsking(false)
+      setBusy(false)
+      await queries.invalidateQueries({ queryKey: privacyKey })
+    }
+  }
+
+  if (erasures === 0) {
+    return said ? <SettingsText>{said.text}</SettingsText> : null
+  }
+
+  return (
+    <>
+      <NoteBox
+        tone="waiting"
+        icon={Lock}
+        action={
+          overview.leads ? (
+            <Button
+              tone="primary"
+              disabled={busy}
+              onClick={() => {
+                setAsking(true)
+              }}
+            >
+              Reste schwärzen
+            </Button>
+          ) : null
+        }
+      >
+        {`${counted(erasures, 'Löschung', 'Löschungen')} von früher ${erasures === 1 ? 'ist' : 'sind'} nicht vollständig: ` +
+          `${counted(mails, 'Mail', 'Mails')} im Postausgang ${mails === 1 ? 'nennt' : 'nennen'} noch, wen sie gelöscht ` +
+          `${erasures === 1 ? 'hat' : 'haben'}. ` +
+          (overview.leads
+            ? 'Schwärze die Reste in deinem Namen; das Protokoll nennt dich.'
+            : 'Schwärzen kann, wer den Betrieb führt.')}
+      </NoteBox>
+      {said?.failed ? (
+        <p role="alert" className="text-body font-semibold text-conflict">
+          {said.text}
+        </p>
+      ) : said ? (
+        <SettingsText>{said.text}</SettingsText>
+      ) : null}
+      <Confirm
+        open={asking}
+        title={`Reste von ${counted(erasures, 'Löschung', 'Löschungen')} schwärzen?`}
+        confirm="Jetzt schwärzen"
+        busy={busy}
+        onConfirm={() => {
+          void finish()
+        }}
+        onCancel={() => {
+          setAsking(false)
+        }}
+      >
+        {`${mails === 1 ? 'Die Mail wird' : `Die ${String(mails)} Mails werden`} geleert, und eine, die noch ` +
+          'wartet, geht nicht mehr hinaus. Ihre Werte im Änderungsprotokoll werden in deinem Namen ' +
+          'geschwärzt. Das lässt sich nicht zurücknehmen.'}
+      </Confirm>
+    </>
   )
 }
 

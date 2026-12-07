@@ -19,6 +19,7 @@ import {
 } from '@opengewerk/domain'
 import {
   databaseCode,
+  holdTenantWrites,
   idArray,
   leadsItsTenant,
   type TenantTransaction,
@@ -60,6 +61,10 @@ import {
 /** What the change log calls a deletion under the concept, and its switch. */
 export const erasureReason = 'privacy.erase'
 export const automationReason = 'privacy.automation'
+
+/** Why somebody who does not lead finishes no deletion of somebody else (#1171). */
+export const finishingLeadersOnly =
+  'Die Reste einer Löschung schwärzen darf nur, wer den Betrieb führt.'
 
 /** Why a deletion is refused to somebody who does not lead the business. */
 export const leadersOnly =
@@ -1083,4 +1088,118 @@ export async function eraseByItself(
 
     throw error
   }
+}
+
+/**
+ * A deletion of a customer or a site whose mails in the outbox still name
+ * what it deleted (#1171): one done before 0170 by somebody who no longer
+ * led the business when it ran, which finished only the deletions of those
+ * who did, or one that left the answer of a mail server naming his address
+ * on a failed mail (opengewerk#1214). How many mails are left, and nothing
+ * of them.
+ */
+export interface UnfinishedErasure {
+  readonly id: string
+  readonly kind: 'customer' | 'site'
+  readonly label: string
+  readonly erasedAt: string
+  readonly mails: number
+}
+
+/**
+ * A mail of the outbox that still holds something of whom it was written to,
+ * the answer of a mail server that refused it included, which names the
+ * address (opengewerk#1214): a deletion leaves only its own words there.
+ */
+const unemptied = sql`(o.recipient_address <> '' or o.recipient_name is not null or o.subject <> ''
+  or o.body <> '' or o.attachment is not null or o.status = 'pending'
+  or (o.status = 'failed' and o.last_error not in ('Kunde gelöscht', 'Objekt gelöscht')))`
+
+/**
+ * Every mail of a deletion, with the deletion made first where a customer and
+ * his site were both deleted: counted there, and finished with it.
+ */
+const firstErasures = sql`(
+  select distinct on (m.mail_id) m.mail_id, m.erasure_id, e.kind::text as kind
+    from erasure_mails() as m
+    join erasures e on e.id = m.erasure_id
+   order by m.mail_id, e.created_at, e.id)`
+
+async function unfinishedRows(tx: TenantTransaction) {
+  const { rows } = await tx.execute<{
+    id: string
+    kind: 'customer' | 'site'
+    label: string
+    created_at: string
+    mails: number
+  }>(sql`
+    select e.id, e.kind::text as kind, e.label, e.created_at::text as created_at,
+           count(*)::int as mails
+      from ${firstErasures} as f
+      join erasures e on e.id = f.erasure_id
+      join mail_outbox o on o.id = f.mail_id
+     where ${unemptied}
+     group by e.id
+     order by e.created_at, e.id`)
+
+  return rows
+}
+
+/** The deletions whose mails still name what they deleted, oldest first (#1171). */
+export async function unfinishedErasuresOf(
+  tx: TenantTransaction,
+): Promise<readonly UnfinishedErasure[]> {
+  return (await unfinishedRows(tx)).map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    label: row.label,
+    erasedAt: row.created_at,
+    mails: row.mails,
+  }))
+}
+
+/**
+ * Finishes the deletions whose mails still name what they deleted (#1171), in
+ * the name of whoever asks, who has to lead the business: their mails are
+ * emptied, one still waiting is given up, and every value of them in the log
+ * is blacked out, as the deletion does today and 0170 did for the others.
+ * The write locks of the business come first, before a row of the outbox, as
+ * every pass over the outbox takes them (opengewerk#1172). Returns how many
+ * mails it emptied.
+ */
+export async function finishErasures(
+  tx: TenantTransaction,
+  input: { readonly tenantId: TenantId; readonly userId: string },
+): Promise<number> {
+  await holdTenantWrites(tx)
+
+  const { rows } = await tx.execute<{ id: string; kind: 'customer' | 'site' }>(sql`
+    update mail_outbox o
+       set recipient_address = '', recipient_name = null, subject = '', body = '', attachment = null,
+           status = case when o.status = 'pending' then 'failed' else o.status end,
+           last_error = case when o.status = 'sent' then o.last_error
+                             when f.kind = 'customer' then 'Kunde gelöscht' else 'Objekt gelöscht' end
+      from ${firstErasures} as f
+     where o.id = f.mail_id and ${unemptied}
+    returning o.id, f.kind`)
+
+  for (const kind of ['customer', 'site'] as const) {
+    const mails = rows.filter((mail) => mail.kind === kind).map((mail) => mail.id)
+
+    if (mails.length === 0) {
+      continue
+    }
+
+    // Every value of these mails in the log, the ones just written included.
+    await tx.execute(sql`
+      insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
+      select a.tenant_id, a.id, s.side, ${erasureKindWords[kind].reason}, ${input.userId}
+        from audit_entries a
+       cross join lateral (values ('old', a.old_value is not null), ('new', a.new_value is not null))
+         as s (side, filled)
+       where a.table_name = 'mail_outbox' and a.record_id = any(${idArray(mails)}) and s.filled
+      on conflict (entry_id, side) do nothing`)
+  }
+
+  return rows.length
 }
