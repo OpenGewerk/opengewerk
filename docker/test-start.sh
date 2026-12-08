@@ -772,11 +772,17 @@ check 'Umzug der Datenbank: nur bei einem Cluster der Fassung davor, vor der Mig
 # system has flock, as start.sh itself.
 if command -v flock > /dev/null 2>&1; then
   lock="$work/docker/.start.lock"
+  release="$work/release"
   : > "$CALLS"
+  # Held until the test says so, not for a while: on a slow machine it would
+  # be let go before the start below asks.
   (
     exec 9> "$lock"
     flock 9
-    sleep 3
+    for _ in $(seq 600); do
+      [ -e "$release" ] && break
+      sleep 0.1
+    done
   ) &
   holder=$!
   for _ in $(seq 50); do
@@ -786,19 +792,26 @@ if command -v flock > /dev/null 2>&1; then
     sleep 0.1
   done
   if out=$(CLUSTER=older OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
-    printf 'FEHLER: start.sh lief neben einem anderen Start
-'
+    : > "$release"
+    printf 'FEHLER: start.sh lief neben einem anderen Start\n'
     exit 1
   fi
+  : > "$release"
   wait "$holder"
   if [ -s "$CALLS" ]; then
-    printf 'FEHLER: start.sh fragte neben einem anderen Start schon etwas:
-'
+    printf 'FEHLER: start.sh fragte neben einem anderen Start schon etwas:\n'
     cat "$CALLS"
     exit 1
   fi
   printf '%s' "$out" | grep -qF 'Für diese Instanz läuft gerade ein anderer Start'
   check 'Ein Start zur Zeit: neben einem anderen endet er, bevor er etwas fragt'
+
+  # A lock the update from the office made as root is one this user may read
+  # and not write: the start takes it all the same.
+  chmod 444 "$lock"
+  CLUSTER='' start
+  chmod 644 "$lock"
+  check 'Ein Start zur Zeit: auch mit einer Sperrdatei, die er nicht schreiben darf'
 fi
 
 echo 'Startskript: alles in Ordnung.'

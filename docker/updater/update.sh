@@ -72,6 +72,10 @@ leave() {
   if [ -n "$owner" ] && [ -f "$install/docker/.env" ]; then
     chown "$owner" "$install/docker/.env" || true
   fi
+  # The lock of start.sh as well, which a start in here makes as root.
+  if [ -n "$owner" ] && [ -f "$install/docker/.start.lock" ]; then
+    chown "$owner" "$install/docker/.start.lock" || true
+  fi
   rm -rf "$work"
   exit "$status"
 }
