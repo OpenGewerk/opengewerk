@@ -667,10 +667,13 @@ export function PaymentDialog({
   const invoices = open.data?.invoices ?? []
   // The cash discount an invoice offers on the day the money came in (#329),
   // as the server worked out its last day; null after it, or for none.
-  const offeredOn = (invoice: (typeof invoices)[number]) =>
-    invoice.cashDiscount !== null && receivedOn <= invoice.cashDiscount.lastDay
-      ? invoice.cashDiscount
-      : null
+  // An answer without the field, from a server before #329 behind a tab
+  // left open, offers none.
+  const offeredOn = (invoice: (typeof invoices)[number]) => {
+    const offer = invoice.cashDiscount ?? null
+
+    return offer !== null && receivedOn <= offer.lastDay ? offer : null
+  }
   const taken = (invoice: (typeof invoices)[number]) =>
     discounted[invoice.documentId] === true && offeredOn(invoice) !== null
   const anyOffered = invoices.some((invoice) => offeredOn(invoice) !== null)
@@ -728,24 +731,29 @@ export function PaymentDialog({
       return
     }
 
-    // An invoice somebody typed an amount for that is no longer open, paid at
-    // the same moment elsewhere: its amount would go to the credit unseen.
-    const gone = Object.entries(typed).filter(
-      ([documentId, part]) =>
-        (parseEuros(part) ?? 1) !== 0 &&
-        !invoices.some((invoice) => invoice.documentId === documentId),
-    )
+    // An invoice somebody typed an amount for, or ticked its discount, that
+    // is no longer open, paid at the same moment elsewhere: its amount would
+    // go to the credit unseen.
+    const stillOpen = (documentId: string) =>
+      invoices.some((invoice) => invoice.documentId === documentId)
+    const gone = [
+      ...Object.entries(typed).filter(
+        ([documentId, part]) => (parseEuros(part) ?? 1) !== 0 && !stillOpen(documentId),
+      ),
+      ...Object.entries(discounted).filter(
+        ([documentId, ticked]) => ticked && !stillOpen(documentId),
+      ),
+    ]
 
     if (gone.length > 0) {
       setTyped((before) =>
-        Object.fromEntries(
-          Object.entries(before).filter(([documentId]) =>
-            invoices.some((invoice) => invoice.documentId === documentId),
-          ),
-        ),
+        Object.fromEntries(Object.entries(before).filter(([documentId]) => stillOpen(documentId))),
+      )
+      setDiscounted((before) =>
+        Object.fromEntries(Object.entries(before).filter(([documentId]) => stillOpen(documentId))),
       )
       setProblem(
-        'Eine Rechnung, für die ein Betrag eingetragen war, ist inzwischen nicht mehr offen. Bitte die Verteilung prüfen.',
+        'Eine Rechnung, für die ein Betrag eingetragen oder Skonto angekreuzt war, ist inzwischen nicht mehr offen. Bitte die Verteilung prüfen.',
       )
 
       return

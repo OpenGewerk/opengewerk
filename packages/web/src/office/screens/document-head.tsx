@@ -172,8 +172,10 @@ function frozenTermFact(
   customer: number | null,
   setting: number | null,
 ): string {
+  // Its own, as long as it still says what went out: a change of this
+  // device not sent yet may lie over the document issued elsewhere.
   if (own !== null) {
-    return termFact(own, null, null)
+    return own === days ? termFact(own, null, null) : paymentTermLabel(days)
   }
 
   if (customer !== null && customer === days) {
@@ -334,7 +336,9 @@ function HeaderFacts({
   const discount =
     frozen !== null
       ? frozenDiscountFact(frozen.cashDiscounts, discountOf(document) !== null)
-      : offersCashDiscount(kind) && !wentOutWithout
+      : // Only a draft takes the discount it would have today: an issued
+        // document without a frozen term never shows its customer's.
+        document['status'] === 'draft' && offersCashDiscount(kind) && !wentOutWithout
         ? discountFact(document, customer)
         : null
   const discountNotice =

@@ -19,7 +19,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Rechnung (der Eingang auf der Bank ist eine eigene), und ein Storno nimmt es zurück. Eine Rechnung von vor der Wahl des Kontenrahmens bekommt die Minderung unter Soll-Versteuerung ebenso, denn ihre Steuer war schon fällig; unter Ist-Versteuerung bucht ihr Skonto nichts. Ob die Umsatzsteuer dabei fällig
   war, richtet sich nach der Buchung der Rechnung, nicht nach der heutigen Einstellung zur Ist-Versteuerung (nur wo die Buchung es nicht erkennen lässt, entscheidet
   weiter die Einstellung, #1230); das gilt
-  seitdem auch für die Zuordnung ohne Skonto (#1228). Ein Skonto wird je Rechnung einmal gewährt, auch wenn eine Zahlung daneben
+  seitdem auch für die Zuordnung ohne Skonto (#1228). Zahlung und Skonto müssen die Rechnung genau ausgleichen; hat sich der offene Betrag seit dem Öffnen der Karte geändert, wird die Zahlung abgelehnt, statt den Unterschied als Guthaben zu buchen. Ein Skonto wird je Rechnung einmal gewährt und danach nicht mehr angeboten, auch wenn eine Zahlung daneben
   storniert wird. Abschlagsrechnungen bieten kein Skonto an, bis geklärt ist, wie die Schlussrechnung es abzieht.
   Migration 0179, Fassung 17 von `DocumentContent`. Warum: Ein Zahlungsziel gab es nur für den Betrieb und den
   einzelnen Beleg, und ein Skonto ließ sich weder anbieten noch beim Zahlungseingang abziehen; die Rechnung blieb dann

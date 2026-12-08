@@ -94,7 +94,8 @@ function isCents(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0
 }
 
-const tooLarge = 'Ein Betrag geht bis 21.474.836,47 €.'
+/** What the form and the route say about an amount above `largestPaymentCents`. */
+export const amountTooLarge = 'Ein Betrag geht bis 21.474.836,47 €.'
 
 /**
  * What is wrong with a payment as somebody typed it, as a sentence, or null.
@@ -116,7 +117,7 @@ export function paymentProblem(
   }
 
   if (amountCents > largestPaymentCents) {
-    return tooLarge
+    return amountTooLarge
   }
 
   if (!isDay(receivedOn)) {
@@ -178,6 +179,11 @@ export function sharesProblem(amountCents: number, shares: unknown): string | nu
       !isCents(discountCents)
     ) {
       return 'Das Skonto ist ein Betrag in Euro und Cent.'
+    }
+
+    // The column keeps whole cents up to the largest amount, as for a payment.
+    if (typeof discountCents === 'number' && discountCents > largestPaymentCents) {
+      return amountTooLarge
     }
 
     // A key is the same key in capitals.

@@ -1,6 +1,7 @@
 import {
   accountFor,
   allocationBookingOf,
+  amountTooLarge,
   allocationPosting,
   type BilledAmount,
   bookedTaxationOf,
@@ -16,6 +17,7 @@ import {
   type DocumentId,
   type IsoDate,
   type JournalEntryId,
+  largestPaymentCents,
   openItemOf,
   type OpenItemState,
   type Payment,
@@ -1060,6 +1062,10 @@ export async function recordPaymentOn(
     throw new PaymentRefused('Das Skonto ist ein Betrag in Euro und Cent.')
   }
 
+  if (discountCents > largestPaymentCents) {
+    throw new PaymentRefused(amountTooLarge)
+  }
+
   const discount = discountCents as number
 
   // Sent again after a lost answer: what the first request wrote, before the
@@ -1096,19 +1102,22 @@ export async function recordPaymentOn(
   }
 
   // With a cash discount (#329) the payment pays what is open less the
-  // discount, and the discount the rest. Judged before anything is spread: a
-  // discount that leaves the invoice no part of the payment would otherwise
-  // turn the whole payment into credit without a word.
+  // discount, and the discount the rest: the two settle the invoice exactly.
+  // Judged on the whole payment before anything is spread. Cut to what is
+  // open now, a payment the card worked out for an amount that changed since
+  // would settle the invoice anyway and leave the difference as credit
+  // nobody confirmed; a discount larger than what is open would turn the
+  // whole payment into credit.
   const open = await openOf(tx, invoice)
   const onInvoice = Math.min(open - discount, payment.amountCents as number)
 
-  if (discount > 0 && onInvoice <= 0) {
+  if (discount > 0 && (payment.amountCents as number) + discount !== open) {
     throw new PaymentRefused(
       cashDiscountRefusal(
         { number: invoice.number, paymentTerm: invoice.content.paymentTerm },
         {
           receivedOn: payment.receivedOn as IsoDate,
-          amountCents: 0,
+          amountCents: payment.amountCents as number,
           discountCents: discount,
           openCents: open,
           ...(await earlierOf(tx, invoice)),
@@ -1735,7 +1744,10 @@ export async function paymentsOf(
     billedCents: currentContent(snapshot.content).billed.grossCents,
     receivedCents: rows.reduce((sum, row) => sum + row.allocation.amountCents, 0),
     discountCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
-    cashDiscount: offeredDiscount(currentContent(snapshot.content), await holidayOf(tx)),
+    // A discount is granted once (#329): granted already, none is offered.
+    cashDiscount: rows.some((row) => row.allocation.discountCents > 0)
+      ? null
+      : offeredDiscount(currentContent(snapshot.content), await holidayOf(tx)),
     takenOffBy:
       document.kind === 'progress_invoice' ? await supersededBy(tx, document.number) : null,
   }
@@ -1749,19 +1761,30 @@ export interface OpenAmount {
 }
 
 /** What came in on every invoice, by invoice, the reversed payments left out. */
-async function allocatedByInvoice(tx: TenantTransaction): Promise<Map<string, number>> {
+async function allocatedByInvoice(
+  tx: TenantTransaction,
+): Promise<Map<string, { readonly settled: number; readonly paid: number }>> {
   const rows = await tx
     .select({
       documentId: paymentAllocations.documentId,
-      // With the cash discounts granted (#329): they settle as the money does.
-      cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents} + ${paymentAllocations.discountCents}), 0)`,
+      // With the cash discounts granted (#329): they settle as the money
+      // does. Added as bigint, since two amounts that each fit a column of
+      // whole cents need not fit one together.
+      settled: sql<string>`coalesce(sum(${paymentAllocations.amountCents}::bigint + ${paymentAllocations.discountCents}), 0)`,
+      // What came in as money, without the discounts.
+      paid: sql<string>`coalesce(sum(${paymentAllocations.amountCents}::bigint), 0)`,
     })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
     .where(and(eq(paymentAllocations.kind, 'invoice'), isNull(payments.reversedAt)))
     .groupBy(paymentAllocations.documentId)
 
-  return new Map(rows.map((row) => [row.documentId as string, Number(row.cents)]))
+  return new Map(
+    rows.map((row) => [
+      row.documentId as string,
+      { settled: Number(row.settled), paid: Number(row.paid) },
+    ]),
+  )
 }
 
 /**
@@ -1801,7 +1824,7 @@ export async function openAmounts(tx: TenantTransaction): Promise<readonly OpenA
             {
               documentId: row.id as DocumentId,
               billedCents: content.billed.grossCents,
-              receivedCents: cameIn.get(row.id) ?? 0,
+              receivedCents: cameIn.get(row.id)?.settled ?? 0,
             },
           ]
     })
@@ -1907,11 +1930,11 @@ export async function openItems(
       continue
     }
 
-    const receivedCents = cameIn.get(row.id) ?? 0
+    const receivedCents = cameIn.get(row.id)?.paid ?? 0
     const item = openItemOf(
       {
         billedCents: content.billed.grossCents,
-        allocatedCents: receivedCents,
+        allocatedCents: cameIn.get(row.id)?.settled ?? 0,
         dueOn: content.paymentTerm?.dueOn ?? null,
         cancelled: false,
         superseded: row.number !== null && superseded.has(row.number),
@@ -1936,7 +1959,11 @@ export async function openItems(
       openCents: item.openCents,
       state: item.state,
       overdueDays: item.overdueDays,
-      cashDiscount: offeredDiscount(content, holiday),
+      // A discount is granted once (#329): granted already, none is offered.
+      cashDiscount:
+        (cameIn.get(row.id)?.settled ?? 0) > receivedCents
+          ? null
+          : offeredDiscount(content, holiday),
     })
   }
 

@@ -206,6 +206,33 @@ async function openOf(of: Business, documentId: string): Promise<number> {
   )
 }
 
+/** What the list of open items shows as come in for an invoice: money, no discount. */
+async function receivedOf(of: Business, documentId: string): Promise<number> {
+  const answer = await http()
+    .get('/payments/open-items')
+    .set('x-test-identity', of.office)
+    .expect(200)
+
+  return (
+    (answer.body as { invoices: { documentId: string; receivedCents: number }[] }).invoices.find(
+      (invoice) => invoice.documentId === documentId,
+    )?.receivedCents ?? 0
+  )
+}
+
+/** The discount the list of open items offers on an invoice, or null. */
+async function offerOf(of: Business, documentId: string): Promise<unknown> {
+  const answer = await http()
+    .get('/payments/open-items')
+    .set('x-test-identity', of.office)
+    .expect(200)
+  const listed = (
+    answer.body as { invoices: { documentId: string; cashDiscount: unknown }[] }
+  ).invoices.find((invoice) => invoice.documentId === documentId)
+
+  return listed === undefined ? 'not listed' : listed.cashDiscount
+}
+
 let north: Business
 let east: Business
 
@@ -703,6 +730,20 @@ describe('a payment that takes the cash discount (#329)', () => {
       .send({})
       .expect(200)
     expect(await openOf(north, invoice)).toBe(50_000)
+    // Come in is the money, 680,00 €; the 10,00 € discount settles but did not come in.
+    expect(await receivedOf(north, invoice)).toBe(68_000)
+    // Granted once, so offered no more: not in the list, not at the invoice.
+    expect(await offerOf(north, invoice)).toBeNull()
+    expect(
+      (
+        (
+          await http()
+            .get(`/documents/${invoice}/payments`)
+            .set('x-test-identity', north.office)
+            .expect(200)
+        ).body as { cashDiscount: unknown }
+      ).cashDiscount,
+    ).toBeNull()
 
     expect(
       (
@@ -721,6 +762,107 @@ describe('a payment that takes the cash discount (#329)', () => {
       shares: [{ documentId: invoice, amountCents: 50_000 }],
     }).expect(201)
     expect(await openOf(north, invoice)).toBe(0)
+  })
+
+  /**
+   * The card works the payment out from what it shows as open. Has a part
+   * come in since, payment and discount no longer settle the invoice: the
+   * request is refused, rather than cut to what is open now with the
+   * difference left as credit nobody confirmed.
+   */
+  it('settles the invoice exactly or is refused, before anything is written', async () => {
+    const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(north, discounted)
+    const { number } = await issue(north, invoice)
+    const at = (body: Record<string, unknown>) =>
+      http()
+        .post(`/documents/${invoice}/payments`)
+        .set('x-test-identity', north.office)
+        .send({ receivedOn: today, ...body })
+
+    await at({ amountCents: 1_000 }).expect(201)
+    const before = await admin.query(
+      'select count(*)::int as n from payments where tenant_id = $1',
+      [north.id],
+    )
+
+    for (const amountCents of [116_620, 200_000]) {
+      expect(
+        ((await at({ amountCents, discountCents: 2_380 }).expect(422)).body as { message: string })
+          .message,
+      ).toBe(
+        `Skonto gibt es nur, wenn die Zahlung die Rechnung ${number ?? ''} damit ausgleicht. Offen sind 1.180,00\u00a0€.`,
+      )
+    }
+
+    expect(
+      (
+        await admin.query('select count(*)::int as n from payments where tenant_id = $1', [
+          north.id,
+        ])
+      ).rows[0],
+    ).toEqual(before.rows[0])
+
+    await at({ amountCents: 115_620, discountCents: 2_380 }).expect(201)
+    expect(await openOf(north, invoice)).toBe(0)
+  })
+
+  it('is no larger than an amount the database keeps, at the invoice and in the dialog', async () => {
+    const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(north, discounted)
+
+    await issue(north, invoice)
+
+    expect(
+      (
+        (
+          await http()
+            .post(`/documents/${invoice}/payments`)
+            .set('x-test-identity', north.office)
+            .send({ receivedOn: today, amountCents: 1_000, discountCents: 2_147_483_648 })
+            .expect(422)
+        ).body as { message: string }
+      ).message,
+    ).toBe('Ein Betrag geht bis 21.474.836,47 €.')
+    expect(
+      (
+        (
+          await pay(north, discounted, {
+            amountCents: 1_000,
+            shares: [{ documentId: invoice, amountCents: 1_000, discountCents: 2_147_483_648 }],
+          }).expect(422)
+        ).body as { message: string }
+      ).message,
+    ).toBe('Ein Betrag geht bis 21.474.836,47 €.')
+  })
+
+  /**
+   * Payment and discount each fit a column of whole cents; together they need
+   * not. The open items add them as bigint (CodeRabbit on #1227).
+   */
+  it('adds a payment and its discount beyond what one column holds', async () => {
+    const large = await customer(north, { cashDiscountHundredths: 500, cashDiscountDays: 10 })
+    const invoice = await draft(north, large)
+
+    await http()
+      .post(`/documents/${invoice}/lines`)
+      .set('x-test-identity', north.office)
+      .send({
+        designation: 'Umspannwerk',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 1_849_900_000,
+      })
+      .expect(201)
+    await issue(north, invoice)
+
+    // 18.500.000,00 € net, 22.015.000,00 € gross, 5 % discount.
+    await pay(north, large, {
+      amountCents: 2_091_425_000,
+      shares: [{ documentId: invoice, amountCents: 2_091_425_000, discountCents: 110_075_000 }],
+    }).expect(201)
+    expect(await openOf(north, invoice)).toBe(0)
+    expect(await receivedOf(north, invoice)).toBe(0)
   })
 
   it('is refused on an invoice that offers none', async () => {

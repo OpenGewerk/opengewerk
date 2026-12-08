@@ -529,6 +529,46 @@ describe('the open items', () => {
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
+  it('ask again when an invoice whose cash discount was ticked is no longer open (#329)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items?customerId=c-1', {
+      invoices: [{ ...final, cashDiscount: { amountCents: 13_737, lastDay: '2026-10-12' } }, later],
+      credits: [],
+      bankAccount: '1200',
+    })
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '6730,89')
+    await person.click(await within(dialog).findByRole('checkbox', { name: /abziehen/ }))
+
+    // Paid elsewhere in the meantime: the list comes back without it, and the
+    // payment would go to the credit unseen.
+    serverSays('GET', '/payments/open-items?customerId=c-1', {
+      invoices: [later],
+      credits: [],
+      bankAccount: '1200',
+    })
+    await client.invalidateQueries()
+    await waitFor(() => {
+      expect(within(dialog).queryByRole('checkbox')).toBeNull()
+    })
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(
+      await within(dialog).findByText(
+        /Skonto angekreuzt war, ist inzwischen nicht mehr offen\. Bitte die Verteilung prüfen\./,
+      ),
+    ).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
   it('keep a refund to send again when the server turns away the second try for no reason of its own', async () => {
     signedInAs()
     serverSays('POST', '/payments/p-9/refunds', { message: 'Keine Antwort' }, 502)
