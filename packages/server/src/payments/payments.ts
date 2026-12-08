@@ -256,7 +256,61 @@ function figuresOf(stored: unknown): DocumentContent | null {
   }
 }
 
-/** An issued invoice as the payments read it: what it billed, by its snapshot. */
+/**
+ * The issued corrections of these invoices (#330), added up by invoice, each
+ * as it was frozen: what each lessened the invoice by, net and tax by rate,
+ * with the minus sign. An invoice without one is missing.
+ */
+async function correctionsOf(
+  tx: TenantTransaction,
+  invoiceIds?: readonly string[],
+): Promise<Map<string, BilledAmount>> {
+  if (invoiceIds !== undefined && invoiceIds.length === 0) {
+    return new Map()
+  }
+
+  const rows = await tx
+    .select({ invoiceId: documents.predecessorDocumentId, content: documentSnapshots.content })
+    .from(documents)
+    .innerJoin(documentSnapshots, eq(documentSnapshots.documentId, documents.id))
+    .where(
+      and(
+        eq(documents.kind, 'credit_note'),
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+        invoiceIds === undefined
+          ? undefined
+          : inArray(documents.predecessorDocumentId, [...invoiceIds] as DocumentId[]),
+      ),
+    )
+  const sums = new Map<string, BilledAmount>()
+
+  for (const row of rows) {
+    const content = figuresOf(row.content)
+
+    if (row.invoiceId === null || content === null) {
+      continue
+    }
+
+    const before = sums.get(row.invoiceId)
+
+    sums.set(row.invoiceId, before ? addSplits(before, content.billed) : content.billed)
+  }
+
+  return sums
+}
+
+/** What an invoice asks for after its corrections (#330), net and tax by rate. */
+function askedOf(billed: BilledAmount, corrected: BilledAmount | undefined): BilledAmount {
+  return corrected ? addSplits(billed, corrected) : billed
+}
+
+/**
+ * An issued invoice as the payments read it: what it billed, by its snapshot.
+ * Its `content.billed` is what it asks for after its issued corrections
+ * (#330), which is what is open and what its payments pay parts of; what it
+ * billed on its paper is in its snapshot.
+ */
 interface Invoice {
   readonly id: DocumentId
   readonly kind: DocumentContent['kind']
@@ -311,12 +365,15 @@ async function invoiceFor(
     return `Zur Rechnung ${row.number ?? ''} ist nicht festgehalten, was sie fordert.`
   }
 
+  const content = currentContent(snapshot.content)
+  const corrected = (await correctionsOf(tx, [row.id])).get(row.id)
+
   return {
     id: row.id as DocumentId,
     kind: row.kind,
     number: row.number,
     customerId: row.customerId as CustomerId,
-    content: currentContent(snapshot.content),
+    content: { ...content, billed: askedOf(content.billed, corrected) },
   }
 }
 
@@ -1772,7 +1829,11 @@ export async function paymentsOf(
       fromCredit: !withPayment,
       spread: spreads.get(payment.id) ?? nowhere,
     })),
-    billedCents: currentContent(snapshot.content).billed.grossCents,
+    // What it asks for after its corrections (#330).
+    billedCents: askedOf(
+      currentContent(snapshot.content).billed,
+      (await correctionsOf(tx, [documentId])).get(documentId),
+    ).grossCents,
     receivedCents: rows.reduce((sum, row) => sum + row.allocation.amountCents, 0),
     discountCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
     cashDiscount: stillOffered(
@@ -1860,6 +1921,8 @@ export async function openAmounts(tx: TenantTransaction): Promise<readonly OpenA
       ),
     )
   const cameIn = await allocatedByInvoice(tx)
+  // What each asks for after its corrections (#330).
+  const corrections = await correctionsOf(tx)
   const superseded = await supersededNumbers(tx)
 
   return issued
@@ -1873,7 +1936,7 @@ export async function openAmounts(tx: TenantTransaction): Promise<readonly OpenA
         : [
             {
               documentId: row.id as DocumentId,
-              billedCents: content.billed.grossCents,
+              billedCents: askedOf(content.billed, corrections.get(row.id)).grossCents,
               receivedCents: cameIn.get(row.id)?.settled ?? 0,
             },
           ]
@@ -1965,6 +2028,8 @@ export async function openItems(
       ),
     )
   const cameIn = await allocatedByInvoice(tx)
+  // What each asks for after its corrections (#330).
+  const corrections = await correctionsOf(tx)
   const superseded = await supersededNumbers(tx)
   const invoices: OpenInvoice[] = []
   const holiday = await holidayOf(tx)
@@ -1983,7 +2048,7 @@ export async function openItems(
     const receivedCents = cameIn.get(row.id)?.paid ?? 0
     const item = openItemOf(
       {
-        billedCents: content.billed.grossCents,
+        billedCents: askedOf(content.billed, corrections.get(row.id)).grossCents,
         allocatedCents: cameIn.get(row.id)?.settled ?? 0,
         dueOn: content.paymentTerm?.dueOn ?? null,
         cancelled: false,
@@ -2004,7 +2069,7 @@ export async function openItems(
       customerName: row.customerName,
       documentDate: content.documentDate,
       dueOn: content.paymentTerm?.dueOn ?? null,
-      billedCents: content.billed.grossCents,
+      billedCents: askedOf(content.billed, corrections.get(row.id)).grossCents,
       receivedCents,
       openCents: item.openCents,
       state: item.state,
