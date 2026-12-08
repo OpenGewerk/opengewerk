@@ -69,6 +69,10 @@ fi
 
 say "Der Cluster von PostgreSQL $old_major wird auf $new_major umgezogen. Der alte bleibt unverändert unter $old liegen."
 
+# A move broken off before leaves its half here. It goes before the room is
+# measured, or the half would count against the room for the next try.
+rm -rf "$work"
+
 # Room for a copy of the old cluster, with a tenth to spare.
 needed=$(du -sk "$old" | cut -f1)
 available=$(df -Pk "$root" | awk 'NR == 2 { print $4 }')
@@ -92,8 +96,6 @@ if [ "$state" != 'shut down' ] || [ -f "$old/postmaster.pid" ]; then
     fail "Der Cluster von PostgreSQL $old_major ließ sich nicht wieder anhalten. Umgezogen ist nichts."
 fi
 
-# A move broken off before leaves its half here; it is set up again.
-rm -rf "$work"
 mkdir -p "$work"
 chmod 700 "$work"
 

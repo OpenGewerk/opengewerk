@@ -88,6 +88,12 @@ pending() {
 [ "$(pending)" = older ] || fail 'start.sh sähe den Cluster von 18 nicht als umzuziehen'
 ok 'die Frage von start.sh findet den Cluster von 18'
 
+# What a move broken off before leaves: half a new cluster beside the old one.
+# initdb refuses a folder that is not empty, so the move only goes through when
+# it clears this first.
+compose run --rm --no-deps -T --user postgres --entrypoint sh postgres -c \
+  'mkdir -p /var/lib/postgresql/19/upgrading && echo half > /var/lib/postgresql/19/upgrading/PG_VERSION'
+
 # The move, as start.sh runs it.
 compose --profile upgrade run --rm --no-deps postgres-previous
 compose --profile upgrade run --rm --no-deps postgres-upgrade
