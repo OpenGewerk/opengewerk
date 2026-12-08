@@ -1053,6 +1053,23 @@ export async function recordPaymentOn(
     throw new PaymentRefused(invoice)
   }
 
+  // The cash discount the customer took (#329), read before a request sent
+  // again is told apart: the same key with another discount is another
+  // payment, not the one written.
+  const discountCents =
+    payment.discountCents === undefined || payment.discountCents === null
+      ? 0
+      : payment.discountCents
+
+  if (
+    discountCents !== 0 &&
+    (typeof discountCents !== 'number' || !Number.isSafeInteger(discountCents) || discountCents < 0)
+  ) {
+    throw new PaymentRefused('Das Skonto ist ein Betrag in Euro und Cent.')
+  }
+
+  const discount = discountCents as number
+
   // Sent again after a lost answer: what the first request wrote, before the
   // part on the invoice is worked out from what is open now, which that
   // first request made less.
@@ -1070,7 +1087,10 @@ export async function recordPaymentOn(
           },
           // The key is this invoice's: the first request went here, or all
           // of it became credit because the invoice asked for nothing.
-          (first) => first.every((allocation) => allocation.documentId === invoice.id),
+          // With the discount it took: all of it credit took none.
+          (first) =>
+            first.every((allocation) => allocation.documentId === invoice.id) &&
+            first.reduce((sum, allocation) => sum + allocation.discountCents, 0) === discount,
         )
 
   if (replay !== null) {
@@ -1087,19 +1107,6 @@ export async function recordPaymentOn(
   // discount, and the discount the rest. Judged before anything is spread: a
   // discount that leaves the invoice no part of the payment would otherwise
   // turn the whole payment into credit without a word.
-  const discountCents =
-    payment.discountCents === undefined || payment.discountCents === null
-      ? 0
-      : payment.discountCents
-
-  if (
-    discountCents !== 0 &&
-    (typeof discountCents !== 'number' || !Number.isSafeInteger(discountCents) || discountCents < 0)
-  ) {
-    throw new PaymentRefused('Das Skonto ist ein Betrag in Euro und Cent.')
-  }
-
-  const discount = discountCents as number
   const open = await openOf(tx, invoice)
   const onInvoice = Math.min(open - discount, payment.amountCents as number)
 

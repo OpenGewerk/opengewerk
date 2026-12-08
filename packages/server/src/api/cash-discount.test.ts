@@ -693,6 +693,33 @@ describe('a payment that takes the cash discount (#329)', () => {
 })
 
 describe('a cash discount at the card of an invoice (#329)', () => {
+  /**
+   * Sent again after a lost answer, a request is the one written only with
+   * the same discount: the same key with another one is another payment.
+   */
+  it('takes a request sent again only with the discount it was sent with', async () => {
+    const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(north, discounted)
+
+    await issue(north, invoice)
+
+    const key = newId<'payment'>()
+    const at = (discountCents: number) =>
+      http()
+        .post(`/documents/${invoice}/payments`)
+        .set('x-test-identity', north.office)
+        .send({ amountCents: 116_620, receivedOn: today, discountCents, key })
+    const first = (await at(2_380).expect(201)).body as { payment: { id: string } }
+
+    expect(((await at(2_380).expect(201)).body as { payment: { id: string } }).payment.id).toBe(
+      first.payment.id,
+    )
+    expect(((await at(0).expect(422)).body as { message: string }).message).toMatch(
+      /^Aus diesem Formular ist schon/u,
+    )
+    expect(await openOf(north, invoice)).toBe(0)
+  })
+
   it('is refused rather than turned into credit, and checked before anything is written', async () => {
     const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
     const invoice = await draft(north, discounted)
