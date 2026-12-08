@@ -61,12 +61,18 @@ function http() {
   return request(app.getHttpServer())
 }
 
-async function business(name: string, setup: { cash?: boolean } = {}): Promise<Business> {
+async function business(
+  name: string,
+  setup: { cash?: boolean; withoutChart?: boolean } = {},
+): Promise<Business> {
   const id = newId<'tenant'>() as TenantId
 
   await admin.query('insert into tenants (id, name) values ($1, $2)', [id, name])
   await readyToInvoice(admin, id)
-  await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [id, 'skr03'])
+
+  if (!setup.withoutChart) {
+    await chooseChart(id)
+  }
 
   if (setup.cash) {
     await http()
@@ -77,6 +83,10 @@ async function business(name: string, setup: { cash?: boolean } = {}): Promise<B
   }
 
   return { id, office: as(id, 'office') }
+}
+
+async function chooseChart(id: string): Promise<void> {
+  await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [id, 'skr03'])
 }
 
 async function customer(of: Business, terms: Record<string, unknown> = {}) {
@@ -561,6 +571,44 @@ describe('a payment that takes the cash discount (#329)', () => {
     expect(await balanceOf(later, '1766')).toBe(0)
     expect(await balanceOf(later, '1776')).toBe(-18_620)
     expect(await balanceOf(later, '8400')).toBe(-98_000)
+  })
+
+  /**
+   * An invoice issued before the business chose its chart has no booking.
+   * Under accrual accounting its tax fell due before the journal, and the
+   * discount corrects it in the period of the payment (section 17 (1) UStG),
+   * against the receivable the opening of the books brings (#324). Under cash
+   * accounting its payment books revenue and tax, and the discount, money
+   * that never came in, books nothing.
+   */
+  it('corrects the tax due of an invoice from before the chart only under accrual accounting', async () => {
+    const accrual = await business('Betrieb mit Kontenrahmen ab heute', { withoutChart: true })
+    const cash = await business('Ist-Betrieb mit Kontenrahmen ab heute', {
+      cash: true,
+      withoutChart: true,
+    })
+
+    for (const of of [accrual, cash]) {
+      const discounted = await customer(of, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+      const invoice = await draft(of, discounted)
+
+      await issue(of, invoice)
+      await chooseChart(of.id)
+      await pay(of, discounted, {
+        amountCents: 116_620,
+        shares: [{ documentId: invoice, amountCents: 116_620, discountCents: 2_380 }],
+      }).expect(201)
+
+      expect(await openOf(of, invoice)).toBe(0)
+    }
+
+    expect(await balanceOf(accrual, '1400')).toBe(-119_000)
+    expect(await balanceOf(accrual, '1776')).toBe(380)
+    expect(await balanceOf(accrual, '8400')).toBe(2_000)
+
+    expect(await balanceOf(cash, '1400')).toBe(0)
+    expect(await balanceOf(cash, '1776')).toBe(-18_620)
+    expect(await balanceOf(cash, '8400')).toBe(-98_000)
   })
 
   it('is refused late, above what was printed and without settling the invoice', async () => {

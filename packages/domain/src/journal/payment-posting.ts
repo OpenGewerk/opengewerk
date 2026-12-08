@@ -309,10 +309,13 @@ export function allocationPosting(
  * the invoice put it: the account of tax due under accrual accounting, the
  * one of tax not due yet under cash accounting, where it never falls due.
  *
- * An invoice without a booking of its own books nothing here either: under
- * cash accounting from before the journal its payments book the revenue, and
- * the discount is revenue that never came in; under accrual accounting from
- * before the journal it is outside it altogether.
+ * An invoice without a booking of its own, from before the journal, books
+ * nothing here under cash accounting: its payments book the revenue, and the
+ * discount is revenue that never came in, with tax that never fell due. Under
+ * accrual accounting its tax was due before the journal, and the correction
+ * falls into the period of the payment (section 17 (1) UStG): it books as for
+ * an invoice with a booking, against the receivable its payments settle and
+ * the opening of the books brings (#324).
  */
 export function cashDiscountPosting(
   chart: Chart,
@@ -325,7 +328,7 @@ export function cashDiscountPosting(
     readonly split: BilledAmount
   },
 ): JournalEntryDraft | null {
-  if (!booked.invoiceBooked || booked.split.grossCents === 0) {
+  if ((!booked.invoiceBooked && booked.cashAccounting) || booked.split.grossCents === 0) {
     return null
   }
 

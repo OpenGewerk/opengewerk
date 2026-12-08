@@ -329,9 +329,20 @@ describe('what a cash discount books (#329)', () => {
     ])
   })
 
-  it('books nothing for an invoice without a booking of its own, nor for nothing', () => {
-    expect(cashDiscountPosting('skr03', { ...discount, invoiceBooked: false })).toBeNull()
+  it('books nothing for an invoice without a booking of its own under cash accounting, nor for nothing', () => {
+    expect(
+      cashDiscountPosting('skr03', { ...discount, invoiceBooked: false, cashAccounting: true }),
+    ).toBeNull()
     expect(cashDiscountPosting('skr03', { ...discount, split: amount([]) })).toBeNull()
+  })
+
+  it('corrects the tax due of an invoice from before the journal under accrual accounting', () => {
+    // Its tax fell due before the journal; the correction falls into the
+    // period of the payment, section 17 (1) UStG.
+    expect(cashDiscountPosting('skr03', { ...discount, invoiceBooked: false })?.lines).toEqual(
+      cashDiscountPosting('skr03', discount)?.lines,
+    )
+    expect(cashDiscountPosting('skr03', { ...discount, invoiceBooked: false })).not.toBeNull()
   })
 
   it('goes into the booking of its allocation, account by account', () => {
