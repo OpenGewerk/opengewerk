@@ -865,6 +865,8 @@ check 'Ein Start zur Zeit: auch über ein Verzeichnis, das der Start wieder mitn
 # user may not write in either.
 if command -v flock > /dev/null 2>&1; then
   mkdir "$work/docker/.start.lock.d"
+  # Older than the mark, as the directory of a start with flock is.
+  touch -t 202601010000 "$work/docker/.start.lock.d"
   chmod 555 "$work/docker/.start.lock.d"
   : > "$work/docker/.start.lock.flock"
   CLUSTER='' start
@@ -891,6 +893,22 @@ if command -v flock > /dev/null 2>&1; then
   printf '%s' "$out" | grep -qF '.start.lock.flock'
   rm -rf "$work/docker/.start.lock.d" "$work/docker/.start.lock.flock"
   check 'Ein Start zur Zeit: ein liegen gebliebenes Kennzeichen nimmt keinem anderen Start die Sperre'
+
+  # As old as the mark, which a clock of coarse ticks gives a directory made
+  # in the same tick: not the mark's for sure, so it stays.
+  : > "$work/docker/.start.lock.flock"
+  mkdir "$work/docker/.start.lock.d"
+  touch -r "$work/docker/.start.lock.flock" "$work/docker/.start.lock.d"
+  if CLUSTER='' OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null > /dev/null 2>&1; then
+    printf 'FEHLER: start.sh nahm eine Sperre gleichen Alters wie das Kennzeichen\n'
+    exit 1
+  fi
+  if [ ! -d "$work/docker/.start.lock.d" ]; then
+    printf 'FEHLER: start.sh entfernte eine Sperre gleichen Alters wie das Kennzeichen\n'
+    exit 1
+  fi
+  rm -rf "$work/docker/.start.lock.d" "$work/docker/.start.lock.flock"
+  check 'Ein Start zur Zeit: eine Sperre gleichen Alters wie das Kennzeichen bleibt'
 fi
 
 echo 'Startskript: alles in Ordnung.'

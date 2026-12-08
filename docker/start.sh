@@ -83,15 +83,16 @@ fi
 # first, so that a start that stops in between leaves a directory without
 # one, which holds the next start up. A mark can still be left alone, when
 # somebody removes only the directory; a start with flock makes its
-# directory before its mark, so a directory newer than the mark is another
-# start's, and stays. Only a directory that is there is replaced: while it
+# directory before its mark, so only a mark newer than the directory belongs
+# to it. One as old as the mark could be another start's, made in the same
+# tick of the clock, and stays: the start says how to remove it. Only a directory that is there is replaced: while it
 # is, no other start makes one, and a start without flock that makes its own
 # after it went finds the mkdir below refused. A mark without a directory is
 # only taken away, never the directory a start makes meanwhile.
 lockdir="$here/.start.lock.d"
 lockmark="$here/.start.lock.flock"
 if [ -n "${flocked:-}" ] && [ -e "$lockmark" ]; then
-  if [ -d "$lockdir" ] && ! [ "$lockdir" -nt "$lockmark" ]; then
+  if [ -d "$lockdir" ] && [ "$lockmark" -nt "$lockdir" ]; then
     rm -f "$lockmark"
     rm -rf "$lockdir"
   elif ! [ -e "$lockdir" ]; then
