@@ -836,4 +836,18 @@ if [ -d "$work/docker/.start.lock.d" ]; then
 fi
 check 'Ein Start zur Zeit: auch über ein Verzeichnis, das der Start wieder mitnimmt'
 
+# Where there is flock, the directory a start with flock left behind, killed
+# hard as the update in a stopped container, holds no later start up: it is
+# marked, and the start that holds flock now replaces it.
+if command -v flock > /dev/null 2>&1; then
+  mkdir "$work/docker/.start.lock.d"
+  : > "$work/docker/.start.lock.d/flock"
+  CLUSTER='' start
+  if [ -d "$work/docker/.start.lock.d" ]; then
+    printf 'FEHLER: start.sh ließ die ersetzte Sperre liegen\n'
+    exit 1
+  fi
+  check 'Ein Start zur Zeit: die Sperre eines abgebrochenen Starts mit flock hält keinen auf'
+fi
+
 echo 'Startskript: alles in Ordnung.'
