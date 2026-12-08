@@ -572,6 +572,13 @@ export interface Document extends Synced {
    */
   readonly paymentTermDays: number | null
   /**
+   * The cash discount of this one document (#329), in hundredths of a
+   * percent and days: both null for its customer's, both zero for none
+   * although the customer has one. See `cashDiscountOf`.
+   */
+  readonly cashDiscountHundredths: number | null
+  readonly cashDiscountDays: number | null
+  /**
    * The fields the business gives its reports (#78), filled in on site: the
    * version of the business's definition the report was started with, and
    * the values as JSON text, read with `readFormValues`. Both null on every

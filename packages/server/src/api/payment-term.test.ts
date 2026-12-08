@@ -39,6 +39,7 @@ const outOfRange = 'Das Zahlungsziel liegt zwischen 0 und 365 Tagen, 0 heißt so
 interface Term {
   readonly days: number
   readonly dueOn: string | null
+  readonly cashDiscounts: readonly unknown[]
 }
 
 function http() {
@@ -141,14 +142,14 @@ describe('before the business has set a payment term', () => {
     const invoice = await issuableDraft(app, office(), customerId)
     await issueOn('2026-09-18', invoice)
 
-    expect(await frozenTerm(invoice)).toEqual({ days: 14, dueOn: '2026-10-02' })
+    expect(await frozenTerm(invoice)).toEqual({ days: 14, dueOn: '2026-10-02', cashDiscounts: [] })
   })
 
   it('a quote states the fourteen days, since its invoice has no date yet', async () => {
     const draft = await quote()
     await issue(draft)
 
-    expect(await frozenTerm(draft)).toEqual({ days: 14, dueOn: null })
+    expect(await frozenTerm(draft)).toEqual({ days: 14, dueOn: null, cashDiscounts: [] })
   })
 })
 
@@ -173,8 +174,8 @@ describe('the setting', () => {
     await issueOn('2026-09-30', before)
     await issueOn('2026-10-05', after)
 
-    expect(await frozenTerm(before)).toEqual({ days: 14, dueOn: '2026-10-14' })
-    expect(await frozenTerm(after)).toEqual({ days: 30, dueOn: '2026-11-04' })
+    expect(await frozenTerm(before)).toEqual({ days: 14, dueOn: '2026-10-14', cashDiscounts: [] })
+    expect(await frozenTerm(after)).toEqual({ days: 30, dueOn: '2026-11-04', cashDiscounts: [] })
   })
 })
 
@@ -191,7 +192,7 @@ describe('a term of the document itself', () => {
     await change(invoice, { paymentTermDays: 0 }).expect(200)
     await issueOn('2026-10-06', invoice)
 
-    expect(await frozenTerm(invoice)).toEqual({ days: 0, dueOn: '2026-10-06' })
+    expect(await frozenTerm(invoice)).toEqual({ days: 0, dueOn: '2026-10-06', cashDiscounts: [] })
   })
 
   it('is refused outside what a form would send, with the sentence the form shows', async () => {
@@ -225,7 +226,7 @@ describe('a term of the document itself', () => {
     const refused = await change(draft, { paymentTermDays: 5 }).expect(409)
 
     expect((refused.body as { message: string }).message).toContain('festgeschrieben')
-    expect(await frozenTerm(draft)).toEqual({ days: 30, dueOn: null })
+    expect(await frozenTerm(draft)).toEqual({ days: 30, dueOn: null, cashDiscounts: [] })
   })
 
   it('goes along the chain, because the customer agreed on it with the quote', async () => {
@@ -278,7 +279,7 @@ describe('a term that arrives through the sync', () => {
 
     await issue(draft)
 
-    expect(await frozenTerm(draft)).toEqual({ days: 21, dueOn: null })
+    expect(await frozenTerm(draft)).toEqual({ days: 21, dueOn: null, cashDiscounts: [] })
   })
 
   it('is refused when no form of this system would have sent it', async () => {

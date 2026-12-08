@@ -97,6 +97,16 @@ export const paymentAllocations = pgTable(
     amountCents: integer('amount_cents').notNull(),
     allocatedOn: date('allocated_on').notNull(),
     split: jsonb('split'),
+    /**
+     * The cash discount granted with this allocation (#329): what the
+     * customer was allowed to keep because the payment came within the
+     * discount's days, and the part of the invoice it stands for, net and tax
+     * by rate. Zero and empty where none was granted. It settles the invoice
+     * together with the amount, and goes with the payment when that is
+     * reversed.
+     */
+    discountCents: integer('discount_cents').notNull().default(0),
+    discountSplit: jsonb('discount_split'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -121,6 +131,15 @@ export const paymentAllocations = pgTable(
     check(
       'payment_allocations_refund_without_split',
       sql`${table.kind} = 'invoice' or ${table.split} is null`,
+    ),
+    check('payment_allocations_discount_not_negative', sql`${table.discountCents} >= 0`),
+    check(
+      'payment_allocations_discount_on_invoice',
+      sql`${table.kind} = 'invoice' or ${table.discountCents} = 0`,
+    ),
+    check(
+      'payment_allocations_discount_split',
+      sql`(${table.discountCents} = 0) = (${table.discountSplit} is null)`,
     ),
     index('payment_allocations_payment_idx').on(table.tenantId, table.paymentId),
     index('payment_allocations_document_idx').on(table.tenantId, table.documentId),

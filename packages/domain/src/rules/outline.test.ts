@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import type {
-  DocumentContentV1,
-  DocumentContentV11,
-  DocumentContentV12,
-  DocumentContentV13,
-  DocumentContentV14,
-  LineContent,
+import {
+  type DocumentContentV1,
+  type DocumentContentV11,
+  type DocumentContentV12,
+  type DocumentContentV13,
+  type DocumentContentV14,
+  type DocumentContentV16,
+  documentContentVersion,
+  type LineContent,
 } from '../model/document-content.js'
 import { continuesChain, deducts, documentKinds, successorsOf } from '../model/document.js'
 import { currentContent } from './document-content.js'
@@ -238,7 +240,7 @@ describe('a snapshot written in the first shape', () => {
 
     // Lifted all the way to today, one version at a time; no day of the
     // supply apart from the period, which version 16 brought (#1037).
-    expect(read.version).toBe(16)
+    expect(read.version).toBe(documentContentVersion)
     expect(read.supplyOn).toBeNull()
     expect(read.introText).toBeNull()
     expect(read.closingText).toBeNull()
@@ -311,7 +313,7 @@ describe('a snapshot written in the first shape', () => {
     } satisfies DocumentContentV13
 
     expect(currentContent(thirteenth)).toMatchObject({
-      version: 16,
+      version: documentContentVersion,
       delivers: null,
       supplyOn: null,
     })
@@ -324,10 +326,25 @@ describe('a snapshot written in the first shape', () => {
     } satisfies DocumentContentV14
 
     expect(currentContent(fourteenth)).toMatchObject({
-      version: 16,
+      version: documentContentVersion,
       lines: [{ ...plain, durability: null }],
       supplyOn: null,
     })
+
+    // Before version 17 a payment term offered no cash discount (#329): one
+    // from then reads as it was, without one, and none stays none.
+    const sixteenth = {
+      ...read,
+      version: 16 as const,
+      paymentTerm: { days: 14, dueOn: '2026-10-06' },
+    } satisfies DocumentContentV16
+
+    expect(currentContent(sixteenth).paymentTerm).toEqual({
+      days: 14,
+      dueOn: '2026-10-06',
+      cashDiscounts: [],
+    })
+    expect(currentContent({ ...sixteenth, paymentTerm: null }).paymentTerm).toBeNull()
   })
 })
 

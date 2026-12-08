@@ -110,10 +110,13 @@ export function PaymentsCard({
   }
 
   const { payments, billedCents, receivedCents } = answer.data
+  // A cash discount granted settles as the money does (#329); an answer from
+  // a server before it names none.
+  const discountCents = answer.data.discountCents ?? 0
   // Taken off by a final invoice, it is open no more: the final invoice asks
   // for the rest, and the server records and reverses nothing on it (#327).
   const takenOffBy = answer.data.takenOffBy ?? null
-  const open = takenOffBy === null ? Math.max(billedCents - receivedCents, 0) : 0
+  const open = takenOffBy === null ? Math.max(billedCents - receivedCents - discountCents, 0) : 0
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -147,6 +150,7 @@ export function PaymentsCard({
         <Facts>
           <Fact label="Gefordert">{euros(billedCents)}</Fact>
           <Fact label="Eingegangen">{euros(receivedCents)}</Fact>
+          {discountCents > 0 ? <Fact label="Skonto">{euros(discountCents)}</Fact> : null}
           {takenOffBy === null ? (
             <Fact label="Offen">
               {open > 0 ? (
@@ -175,6 +179,11 @@ export function PaymentsCard({
                   ) : payment.paymentCents > payment.amountCents ? (
                     <span className="block text-[12px] text-ink-faint">
                       {`aus einer Zahlung über ${euros(payment.paymentCents)}`}
+                    </span>
+                  ) : null}
+                  {(payment.discountCents ?? 0) > 0 ? (
+                    <span className="block text-[12px] text-ink-faint">
+                      {`mit ${euros(payment.discountCents)} Skonto`}
                     </span>
                   ) : null}
                 </span>

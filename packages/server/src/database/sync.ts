@@ -19,6 +19,7 @@ import {
   notOwnDraft,
   offlineRules,
   type Operation,
+  cashDiscountProblem,
   paymentTermProblem,
   readApplianceFacts,
   readFormValues,
@@ -387,16 +388,34 @@ const namedTax: Check = ({ operation, values, current }) => {
  * function before anything is queued. Refused here with that sentence rather
  * than by the check in the database with one nobody can act on.
  */
-const paymentTerm: Check = ({ operation, values }) => {
-  if (
-    operation.entity !== 'documents' ||
-    values['paymentTermDays'] === undefined ||
-    values['paymentTermDays'] === null
-  ) {
+const paymentTerm: Check = ({ operation, values, current }) => {
+  if (operation.entity !== 'documents' && operation.entity !== 'customers') {
     return null
   }
 
-  const problem = paymentTermProblem(values['paymentTermDays'])
+  if (values['paymentTermDays'] !== undefined && values['paymentTermDays'] !== null) {
+    const problem = paymentTermProblem(values['paymentTermDays'])
+
+    if (problem !== null) {
+      return { kind: 'client', message: problem }
+    }
+  }
+
+  // The cash discount (#329) as both fields stand after the operation: a
+  // change may bring one of them, and the other is then the one stored.
+  if (values['cashDiscountHundredths'] === undefined && values['cashDiscountDays'] === undefined) {
+    return null
+  }
+
+  const after = { ...current, ...values }
+  const hundredths = after['cashDiscountHundredths'] ?? null
+  const days = after['cashDiscountDays'] ?? null
+  // Zero and zero is a document that offers none although its customer has
+  // one; a customer simply has none.
+  const problem =
+    operation.entity === 'customers' && hundredths === 0 && days === 0
+      ? 'Ein Kunde ohne Skonto hat beide Felder leer.'
+      : cashDiscountProblem(hundredths, days)
 
   return problem === null ? null : { kind: 'client', message: problem }
 }

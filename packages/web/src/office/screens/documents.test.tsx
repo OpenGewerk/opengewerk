@@ -1836,6 +1836,58 @@ describe('the payment term', () => {
 
     expect(screen.queryByText('Zahlungsziel')).toBeNull()
   })
+  it('takes the customer’s own over the setting, and says so (#329)', async () => {
+    await mount('/belege/d-1', { customers: [{ ...customer, paymentTermDays: 30 }] })
+
+    expect(
+      (await screen.findByLabelText('Zahlungsziel in Tagen')).getAttribute('placeholder'),
+    ).toBe('30')
+    expect(screen.getByText(/Leer lassen für das Zahlungsziel des Kunden, 30 Tage\./)).toBeDefined()
+  })
+})
+
+/** The cash discount in the head of a document (#329): its own, or its customer's. */
+describe('the cash discount', () => {
+  it('is set for this document alone, the rate read with a comma', async () => {
+    await mount('/belege/d-1')
+    const person = userEvent.setup()
+
+    await person.type(await screen.findByLabelText('Skonto in %'), '2,5')
+    await person.type(screen.getByLabelText('Skontofrist in Tagen'), '10')
+    await person.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => {
+      expect(server.operationsOn('documents')).toHaveLength(1)
+    })
+    expect(valuesOf(server.operationsOn('documents')[0])).toMatchObject({
+      cashDiscountHundredths: 250,
+      cashDiscountDays: 10,
+    })
+  })
+
+  it('refuses half a discount before anything is queued', async () => {
+    await mount('/belege/d-1')
+    const person = userEvent.setup()
+
+    await person.type(await screen.findByLabelText('Skontofrist in Tagen'), '10')
+    await person.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Zum Skonto gehören der Satz in Prozent und die Frist in Tagen.',
+    )
+    expect(server.operationsOn('documents')).toHaveLength(0)
+  })
+
+  it('is not asked on a progress invoice, which offers none', async () => {
+    await mount('/belege/d-1', {
+      documents: [document({ kind: 'progress_invoice' })],
+      document_lines: [line('l-1', 1)],
+    })
+
+    await screen.findByLabelText('Zahlungsziel in Tagen')
+
+    expect(screen.queryByLabelText('Skonto in %')).toBeNull()
+  })
 })
 
 /**

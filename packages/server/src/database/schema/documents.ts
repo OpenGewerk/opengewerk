@@ -3,6 +3,7 @@ import {
   documentStatuses,
   documentTextLimits,
   type DocumentTotals,
+  largestCashDiscountHundredths,
   longestFormValues,
   longestPaymentTermDays,
   type RecurringTakenOver,
@@ -151,6 +152,14 @@ export const documents = pgTable(
      */
     paymentTermDays: integer('payment_term_days'),
     /**
+     * The cash discount of this one document (#329), in hundredths of a
+     * percent and days, when it is not its customer's. Both null means the
+     * customer's applies; both zero that the document offers none although
+     * the customer has one. The check holds what `cashDiscountProblem` allows.
+     */
+    cashDiscountHundredths: integer('cash_discount_hundredths'),
+    cashDiscountDays: integer('cash_discount_days'),
+    /**
      * The fields the business gives its reports (#78): the version of its
      * definition the report was started with, and the values as JSON text.
      * Text and not `jsonb` for the same reason as the values of a protocol:
@@ -248,6 +257,13 @@ export const documents = pgTable(
       'documents_payment_term_days',
       sql`${table.paymentTermDays} is null
         or ${table.paymentTermDays} between 0 and ${sql.raw(String(longestPaymentTermDays))}`,
+    ),
+    check(
+      'documents_cash_discount',
+      sql`(${table.cashDiscountHundredths} is null and ${table.cashDiscountDays} is null)
+        or (${table.cashDiscountHundredths} = 0 and ${table.cashDiscountDays} = 0)
+        or (${table.cashDiscountHundredths} between 1 and ${sql.raw(String(largestCashDiscountHundredths))}
+          and ${table.cashDiscountDays} between 1 and ${sql.raw(String(longestPaymentTermDays))})`,
     ),
     check(
       'documents_field_values',

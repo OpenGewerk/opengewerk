@@ -39,6 +39,7 @@ import {
   noInstructionChoices,
   numberFromPattern,
   numberRangeOf,
+  cashDiscountProblem,
   paymentTermProblem,
   RuleError,
   shippedRules,
@@ -254,8 +255,13 @@ const writableFields = [
   // trigger like every other field. The proposal above is right in the common
   // case and cannot be right in all of them.
   'taxTreatment',
-  // The document's own payment term, or null for the business's setting.
+  // The document's own payment term, or null for its customer's or the
+  // business's setting.
   'paymentTermDays',
+  // The document's own cash discount (#329), both null for its customer's,
+  // both zero for none.
+  'cashDiscountHundredths',
+  'cashDiscountDays',
   // The store a delivery note is delivered from (#299), chosen in the office.
   // A report gets its store on site; any other kind none, which the check
   // `documents_store_of_a_report` refuses.
@@ -274,6 +280,23 @@ function checkPaymentTerm(values: Partial<Record<string, unknown>>): void {
   }
 
   const problem = paymentTermProblem(values['paymentTermDays'])
+
+  if (problem !== null) {
+    throw new BadRequestException(problem)
+  }
+}
+
+/**
+ * Refuses a cash discount no form would send (#329). The two fields go
+ * together: a route that changes one names the other as well, so that the
+ * pair is judged as it will be stored.
+ */
+function checkCashDiscount(values: Partial<Record<string, unknown>>): void {
+  if (values['cashDiscountHundredths'] === undefined && values['cashDiscountDays'] === undefined) {
+    return
+  }
+
+  const problem = cashDiscountProblem(values['cashDiscountHundredths'], values['cashDiscountDays'])
 
   if (problem !== null) {
     throw new BadRequestException(problem)
@@ -324,6 +347,7 @@ export class DocumentsController {
     const values = pick(body, writableFields)
     requireFields(values, ['customerId', 'kind', 'documentDate'])
     checkPaymentTerm(values)
+    checkCashDiscount(values)
     checkTexts(values)
 
     const [created] = await this.database.forTenant(identity, async (tx) => {
@@ -365,6 +389,7 @@ export class DocumentsController {
     const values = pick(body, writableFields)
     requireSomething(values)
     checkPaymentTerm(values)
+    checkCashDiscount(values)
     checkTexts(values)
 
     return this.database.forTenant(identity, async (tx) => {
@@ -778,6 +803,9 @@ export class DocumentsController {
           // and the invoice out of it asks for the same. Without one, the
           // successor follows the setting on its own date, as it would anyway.
           paymentTermDays: predecessor.paymentTermDays,
+          // The same for a cash discount of its own (#329).
+          cashDiscountHundredths: predecessor.cashDiscountHundredths,
+          cashDiscountDays: predecessor.cashDiscountDays,
           serviceFrom:
             predecessor.serviceFrom ??
             (predecessor.kind === 'time_and_material_report' ? predecessor.documentDate : null),

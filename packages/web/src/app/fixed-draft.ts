@@ -16,6 +16,8 @@ const headFields = [
   'closingText',
   'taxTreatment',
   'paymentTermDays',
+  'cashDiscountHundredths',
+  'cashDiscountDays',
   'serviceFrom',
   'serviceUntil',
 ] as const

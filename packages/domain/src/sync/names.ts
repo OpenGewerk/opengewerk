@@ -218,6 +218,8 @@ export const syncFieldNames: Readonly<Record<string, string>> = {
   code: 'Code',
   blockedAt: 'Gesperrt am',
   paymentTermDays: 'Zahlungsziel',
+  cashDiscountHundredths: 'Skonto',
+  cashDiscountDays: 'Skontofrist',
   fieldsVersion: 'Fassung der eigenen Felder',
   fieldValues: 'Eigene Felder',
   sourceDocumentId: 'Regiebericht',

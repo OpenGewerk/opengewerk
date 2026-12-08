@@ -9,6 +9,18 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Zahlungsbedingungen je Kunde und Skonto (#329). Ein Kunde kann ein eigenes Zahlungsziel und ein Skonto haben,
+  zwischen der Einstellung des Betriebs und dem eigenen eines Belegs; ein Beleg kann ein eigenes Skonto haben oder mit
+  0 und 0 keins. Die Rechnung nennt das Skonto mit dem letzten Tag, dem Betrag und dem, was dann zu zahlen ist, auch in
+  der E-Rechnung (`#SKONTO#TAGE=…#PROZENT=…#` in BT-20); Angebot, Kostenvoranschlag und Auftragsbestätigung nennen
+  Satz und Tage. Eine Zahlung, die bis zum letzten Tag eingeht (am Wochenende oder Feiertag der nächste Werktag) und
+  die Rechnung mit dem Skonto ausgleicht, nimmt es im Dialog „Zahlung erfassen“ mit „… abziehen“ mit. Gebucht wird es
+  als Minderung der Erlöse je Steuersatz samt Umsatzsteuer, in derselben Buchung wie die Zahlung, und ein Storno nimmt
+  es zurück. Abschlagsrechnungen bieten kein Skonto an, bis geklärt ist, wie die Schlussrechnung es abzieht.
+  Migration 0179, Fassung 17 von `DocumentContent`. Warum: Ein Zahlungsziel gab es nur für den Betrieb und den
+  einzelnen Beleg, und ein Skonto ließ sich weder anbieten noch beim Zahlungseingang abziehen; die Rechnung blieb dann
+  mit dem Skontobetrag offen.
+
 - Unter „Einstellungen, Datenschutz“ steht ein Hinweis, wenn Löschungen von früher nicht vollständig sind, und wer den
   Betrieb führt, schwärzt die Reste mit „Reste schwärzen“ in eigenem Namen (#1171). Warum: Migration 0170 holte das
   Leeren der Mails nur für Löschungen nach, deren Löschende den Betrieb noch führten, weil das Protokoll nennt, wer

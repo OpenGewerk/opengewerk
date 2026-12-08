@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import type { IsoDate } from '@opengewerk/platform-domain'
+import type { PaymentTermContent } from './document-content.js'
 import {
+  cashDiscountLastDay,
+  cashDiscountOnDay,
+  cashDiscountRefusal,
   creditDayProblem,
   paymentProblem,
   receivesPayments,
@@ -136,5 +140,116 @@ describe('a payment spread over invoices (#327)', () => {
       'Der Tag liegt nicht in der Zukunft.',
     )
     expect(creditDayProblem('25.09.2026', '2026-09-20', today)).toBe('Der Tag ist kein Datum.')
+  })
+})
+
+describe('the cash discount of a payment (#329)', () => {
+  const noHoliday = () => false
+  // 2 % until Friday 02.10.2026 on 1.190,00 €, due on 06.10.2026.
+  const term: PaymentTermContent = {
+    days: 14,
+    dueOn: '2026-10-06' as IsoDate,
+    cashDiscounts: [
+      {
+        hundredths: 200,
+        days: 10,
+        until: '2026-10-02' as IsoDate,
+        amountCents: 2_380,
+        payableCents: 116_620,
+      },
+    ],
+  }
+  const invoice = { number: 'RE-2026-0240', paymentTerm: term }
+  const inTime = {
+    receivedOn: '2026-10-02' as IsoDate,
+    amountCents: 116_620,
+    discountCents: 2_380,
+    openCents: 119_000,
+  }
+
+  it('lasts until the day printed, moved past a weekend and a holiday (§ 193 BGB)', () => {
+    expect(cashDiscountLastDay('2026-10-02' as IsoDate, noHoliday)).toBe('2026-10-02')
+    // Saturday 03.10.2026, German Unity Day as well, then Sunday.
+    expect(cashDiscountLastDay('2026-10-03' as IsoDate, noHoliday)).toBe('2026-10-05')
+    expect(
+      cashDiscountLastDay(
+        '2026-10-02' as IsoDate,
+        (on) => on === '2026-10-02' || on === '2026-10-05',
+      ),
+    ).toBe('2026-10-06')
+  })
+
+  it('is offered on a day up to the last one, and not after it', () => {
+    expect(cashDiscountOnDay(term, '2026-09-25' as IsoDate, noHoliday)?.amountCents).toBe(2_380)
+    expect(cashDiscountOnDay(term, '2026-10-02' as IsoDate, noHoliday)).not.toBeNull()
+    expect(cashDiscountOnDay(term, '2026-10-03' as IsoDate, noHoliday)).toBeNull()
+    expect(cashDiscountOnDay(null, '2026-09-25' as IsoDate, noHoliday)).toBeNull()
+    // A quote prints no day; nothing is paid on it anyway.
+    expect(
+      cashDiscountOnDay(
+        { ...term, cashDiscounts: [{ ...term.cashDiscounts[0]!, until: null, amountCents: null }] },
+        '2026-09-25' as IsoDate,
+        noHoliday,
+      ),
+    ).toBeNull()
+  })
+
+  it('is granted when it came in time, is not more than printed and settles the invoice', () => {
+    expect(cashDiscountRefusal(invoice, inTime, noHoliday)).toBeNull()
+    // A cent less, as a customer may work it out.
+    expect(
+      cashDiscountRefusal(
+        invoice,
+        { ...inTime, amountCents: 116_621, discountCents: 2_379 },
+        noHoliday,
+      ),
+    ).toBeNull()
+    // Nothing to judge without a discount.
+    expect(
+      cashDiscountRefusal(
+        invoice,
+        { ...inTime, receivedOn: '2026-12-01' as IsoDate, discountCents: 0 },
+        noHoliday,
+      ),
+    ).toBeNull()
+  })
+
+  it('is refused late, above what was printed, without settling, and where none was offered', () => {
+    expect(
+      cashDiscountRefusal(invoice, { ...inTime, receivedOn: '2026-10-06' as IsoDate }, noHoliday),
+    ).toBe(
+      'Die Skontofrist der Rechnung RE-2026-0240 war am Tag der Zahlung abgelaufen. Der Rest bleibt offen.',
+    )
+    expect(
+      cashDiscountRefusal(
+        invoice,
+        { ...inTime, amountCents: 116_619, discountCents: 2_381 },
+        noHoliday,
+      ),
+    ).toBe('Die Rechnung RE-2026-0240 bietet höchstens 23,80\u00a0€ Skonto an.')
+    expect(cashDiscountRefusal(invoice, { ...inTime, amountCents: 100_000 }, noHoliday)).toBe(
+      'Skonto gibt es nur, wenn die Zahlung die Rechnung RE-2026-0240 damit ausgleicht. Offen sind 1.190,00\u00a0€.',
+    )
+    expect(
+      cashDiscountRefusal(
+        { ...invoice, paymentTerm: { ...term, cashDiscounts: [] } },
+        inTime,
+        noHoliday,
+      ),
+    ).toBe('Die Rechnung RE-2026-0240 bietet kein Skonto an.')
+  })
+
+  it('comes as whole cents with a share, or not at all', () => {
+    const share = { documentId: 'a', amountCents: 116_620 }
+
+    expect(sharesProblem(116_620, [{ ...share, discountCents: 2_380 }])).toBeNull()
+    expect(sharesProblem(116_620, [{ ...share, discountCents: 0 }])).toBeNull()
+    expect(sharesProblem(116_620, [share])).toBeNull()
+    expect(sharesProblem(116_620, [{ ...share, discountCents: -1 }])).toBe(
+      'Das Skonto ist ein Betrag in Euro und Cent.',
+    )
+    expect(sharesProblem(116_620, [{ ...share, discountCents: 1.5 }])).toBe(
+      'Das Skonto ist ein Betrag in Euro und Cent.',
+    )
   })
 })

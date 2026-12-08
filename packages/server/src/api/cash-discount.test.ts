@@ -1,0 +1,619 @@
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import { addDays, type IsoDate, type TenantId } from '@opengewerk/domain'
+import { Database, newId } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { todayInGermany } from '../today.js'
+import { ApiModule } from './api.module.js'
+import { as, testIdentities as identities } from './test-identity.js'
+import { invoiceable, readyToInvoice } from './test-invoice.js'
+
+/**
+ * The payment terms of a customer and the cash discount (#329), from the
+ * customer to the frozen invoice and the payment that takes the discount.
+ *
+ * A customer's own term sits between the business's setting and a
+ * document's own; a discount comes from the document or else its customer,
+ * is printed with its last day and amount on an invoice, and a payment that
+ * comes in time and settles the invoice with it takes it. The discount books
+ * as a lessening of the revenue with the tax on it, inside the booking of its
+ * allocation, and goes with the payment when that is reversed.
+ */
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+
+const today = todayInGermany()
+// A day well before the last day of any discount here, for an invoice issued then.
+const monthAgo = addDays(today, -30)
+
+interface Business {
+  readonly id: TenantId
+  readonly office: string
+}
+
+interface Discount {
+  readonly hundredths: number
+  readonly days: number
+  readonly until: string | null
+  readonly amountCents: number | null
+  readonly payableCents: number | null
+}
+
+interface Term {
+  readonly days: number
+  readonly dueOn: string | null
+  readonly cashDiscounts: readonly Discount[]
+}
+
+interface Entry {
+  readonly text: string
+  readonly reverses_id: string | null
+  readonly lines: readonly { account: string; side: string; amount_cents: number }[]
+}
+
+function http() {
+  return request(app.getHttpServer())
+}
+
+async function business(name: string, setup: { cash?: boolean } = {}): Promise<Business> {
+  const id = newId<'tenant'>() as TenantId
+
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [id, name])
+  await readyToInvoice(admin, id)
+  await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [id, 'skr03'])
+
+  if (setup.cash) {
+    await http()
+      .post('/settings/parameters')
+      .set('x-test-identity', as(id, 'owner'))
+      .send({ key: 'cash_accounting.permitted', from: '2026-01-01', value: 1 })
+      .expect(201)
+  }
+
+  return { id, office: as(id, 'office') }
+}
+
+async function customer(of: Business, terms: Record<string, unknown> = {}) {
+  const created = await http()
+    .post('/customers')
+    .set('x-test-identity', of.office)
+    .send({ kind: 'private', name: 'Familie Berg', ...invoiceable, ...terms })
+    .expect(201)
+
+  return (created.body as { id: string }).id
+}
+
+/** A draft with one line of 1.000,00 € net, 1.190,00 € gross. */
+async function draft(of: Business, customerId: string, fields: Record<string, unknown> = {}) {
+  const created = await http()
+    .post('/documents')
+    .set('x-test-identity', of.office)
+    .send({
+      customerId,
+      kind: 'final_invoice',
+      documentDate: today,
+      serviceFrom: '2026-09-01',
+      serviceUntil: '2026-09-15',
+      ...fields,
+    })
+    .expect(201)
+  const id = (created.body as { id: string }).id
+
+  await http()
+    .post(`/documents/${id}/lines`)
+    .set('x-test-identity', of.office)
+    .send({
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+    })
+    .expect(201)
+
+  return id
+}
+
+async function issue(of: Business, documentId: string) {
+  return (
+    await http()
+      .post(`/documents/${documentId}/issue`)
+      .set('x-test-identity', of.office)
+      .send({})
+      .expect(201)
+  ).body as { id: string; number: string; documentDate: string }
+}
+
+async function frozenTerm(documentId: string): Promise<Term | null> {
+  const { rows } = await admin.query<{ content: { paymentTerm: Term | null } }>(
+    'select content from document_snapshots where document_id = $1',
+    [documentId],
+  )
+
+  return rows[0]?.content.paymentTerm ?? null
+}
+
+async function bookingsOfPayment(paymentId: string): Promise<Entry[]> {
+  const { rows } = await admin.query<{ id: string; text: string; reverses_id: string | null }>(
+    'select id, text, reverses_id from journal_entries where payment_id = $1 order by year, number',
+    [paymentId],
+  )
+  const entries: Entry[] = []
+
+  for (const row of rows) {
+    const lines = await admin.query<Entry['lines'][number]>(
+      'select account, side, amount_cents::int from journal_lines where entry_id = $1 order by position',
+      [row.id],
+    )
+
+    entries.push({ text: row.text, reverses_id: row.reverses_id, lines: lines.rows })
+  }
+
+  return entries
+}
+
+async function balanceOf(of: Business, account: string): Promise<number> {
+  const { rows } = await admin.query<{ balance: string }>(
+    `select coalesce(sum(case l.side when 'debit' then l.amount_cents else -l.amount_cents end), 0) as balance
+       from journal_lines l join journal_entries e on e.id = l.entry_id
+      where e.tenant_id = $1 and l.account = $2`,
+    [of.id, account],
+  )
+
+  return Number(rows[0]?.balance ?? 0)
+}
+
+function pay(
+  of: Business,
+  customerId: string,
+  body: {
+    amountCents: number
+    receivedOn?: string
+    shares: { documentId: string; amountCents: number; discountCents?: number }[]
+  },
+) {
+  return http()
+    .post('/payments')
+    .set('x-test-identity', of.office)
+    .send({ customerId, receivedOn: today, ...body })
+}
+
+async function openOf(of: Business, documentId: string): Promise<number> {
+  const answer = await http()
+    .get('/payments/open-items')
+    .set('x-test-identity', of.office)
+    .expect(200)
+
+  return (
+    (answer.body as { invoices: { documentId: string; openCents: number }[] }).invoices.find(
+      (invoice) => invoice.documentId === documentId,
+    )?.openCents ?? 0
+  )
+}
+
+let north: Business
+let east: Business
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [ApiModule.create(database, identities)],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+  // Accrual accounting in the north, cash accounting in the east, both SKR03.
+  north = await business('Elektro Nord GmbH')
+  east = await business('Elektro Ost GmbH', { cash: true })
+})
+
+afterAll(async () => {
+  await app.close()
+  await database.close()
+  await admin.end()
+})
+
+describe('the payment term of a customer (#329)', () => {
+  it('takes the place of the business’s, and a document’s own takes the place of the customer’s', async () => {
+    const thirty = await customer(north, { paymentTermDays: 30 })
+    const own = await draft(north, thirty)
+    const shorter = await draft(north, thirty, { paymentTermDays: 10 })
+
+    await issue(north, own)
+    await issue(north, shorter)
+
+    expect((await frozenTerm(own))?.days).toBe(30)
+    expect((await frozenTerm(shorter))?.days).toBe(10)
+    // Without one of its own, the business's default.
+    const plain = await draft(north, await customer(north))
+
+    await issue(north, plain)
+    expect((await frozenTerm(plain))?.days).toBe(14)
+  })
+})
+
+describe('the cash discount on a document (#329)', () => {
+  it('comes from the customer, with its last day, its amount and what is left to pay', async () => {
+    const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(north, discounted)
+    const { documentDate } = await issue(north, invoice)
+
+    expect(await frozenTerm(invoice)).toEqual({
+      days: 14,
+      dueOn: addDays(documentDate as IsoDate, 14),
+      cashDiscounts: [
+        {
+          hundredths: 200,
+          days: 10,
+          until: addDays(documentDate as IsoDate, 10),
+          amountCents: 2_380,
+          payableCents: 116_620,
+        },
+      ],
+    })
+  })
+
+  it('is the document’s own when it has one, and none when it says zero', async () => {
+    const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const own = await draft(north, discounted, { cashDiscountHundredths: 300, cashDiscountDays: 7 })
+    const none = await draft(north, discounted, { cashDiscountHundredths: 0, cashDiscountDays: 0 })
+
+    await issue(north, own)
+    await issue(north, none)
+
+    expect((await frozenTerm(own))?.cashDiscounts).toMatchObject([
+      { hundredths: 300, days: 7, amountCents: 3_570 },
+    ])
+    expect((await frozenTerm(none))?.cashDiscounts).toEqual([])
+  })
+
+  it('is left off when it ends after the due day, and not offered on a progress invoice', async () => {
+    const long = await customer(north, {
+      paymentTermDays: 7,
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+    const tooLong = await draft(north, long)
+    const progress = await draft(
+      north,
+      await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 }),
+      { kind: 'progress_invoice' },
+    )
+
+    await issue(north, tooLong)
+    await issue(north, progress)
+
+    expect((await frozenTerm(tooLong))?.cashDiscounts).toEqual([])
+    expect((await frozenTerm(progress))?.cashDiscounts).toEqual([])
+  })
+
+  it('goes from a quote to the invoice made out of it when the quote had its own', async () => {
+    const plain = await customer(north)
+    const quote = await draft(north, plain, {
+      kind: 'quote',
+      cashDiscountHundredths: 250,
+      cashDiscountDays: 8,
+    })
+
+    await issue(north, quote)
+    expect((await frozenTerm(quote))?.cashDiscounts).toEqual([
+      { hundredths: 250, days: 8, until: null, amountCents: null, payableCents: null },
+    ])
+
+    const successor = await http()
+      .post(`/documents/${quote}/successors`)
+      .set('x-test-identity', north.office)
+      .send({ kind: 'final_invoice', documentDate: today })
+      .expect(201)
+
+    expect(successor.body).toMatchObject({ cashDiscountHundredths: 250, cashDiscountDays: 8 })
+  })
+})
+
+describe('a cash discount somebody enters (#329)', () => {
+  it('is refused at the customer when it is half, zero or out of range', async () => {
+    const id = await customer(north)
+    const patch = (fields: Record<string, unknown>) =>
+      http().patch(`/customers/${id}`).set('x-test-identity', north.office).send(fields)
+
+    expect(
+      ((await patch({ cashDiscountHundredths: 200 }).expect(422)).body as { message: string })
+        .message,
+    ).toBe('Zum Skonto gehören der Satz in Prozent und die Frist in Tagen.')
+    expect(
+      (
+        (await patch({ cashDiscountHundredths: 0, cashDiscountDays: 0 }).expect(422)).body as {
+          message: string
+        }
+      ).message,
+    ).toBe('Ein Kunde ohne Skonto hat beide Felder leer.')
+    expect(
+      ((await patch({ paymentTermDays: 400 }).expect(422)).body as { message: string }).message,
+    ).toBe('Das Zahlungsziel liegt zwischen 0 und 365 Tagen, 0 heißt sofort zahlbar.')
+
+    // Both together, then one of them against the one stored.
+    await patch({ cashDiscountHundredths: 200, cashDiscountDays: 10 }).expect(200)
+    await patch({ cashDiscountDays: 12 }).expect(200)
+    expect(
+      ((await patch({ cashDiscountDays: null }).expect(422)).body as { message: string }).message,
+    ).toBe('Zum Skonto gehören der Satz in Prozent und die Frist in Tagen.')
+    await patch({ cashDiscountHundredths: null, cashDiscountDays: null }).expect(200)
+  })
+
+  it('is refused at a document by its route and by the sync', async () => {
+    const id = await draft(north, await customer(north))
+
+    expect(
+      (
+        (
+          await http()
+            .patch(`/documents/${id}`)
+            .set('x-test-identity', north.office)
+            .send({ cashDiscountHundredths: 3000, cashDiscountDays: 10 })
+            .expect(400)
+        ).body as { message: string }
+      ).message,
+    ).toBe('Das Skonto liegt über 0 und höchstens bei 20 %.')
+
+    const operation = (...changes: readonly (readonly [string, unknown, unknown?])[]) => ({
+      id: newId<'operation'>(),
+      entity: 'documents',
+      recordId: id,
+      kind: 'update',
+      baseVersion: null,
+      patches: changes.map(([field, to, from = null]) => ({ field, from, to })),
+      recordedAt: new Date().toISOString(),
+    })
+    const sync = (operations: unknown[]) =>
+      http()
+        .post('/sync')
+        .set('x-test-identity', north.office)
+        .send({ deviceId: 'office-desktop', operations })
+
+    // One of the two against an empty other is half a discount.
+    expect(
+      (
+        (await sync([operation(['cashDiscountHundredths', 200])]).expect(400)).body as {
+          message: string
+        }
+      ).message,
+    ).toBe('Zum Skonto gehören der Satz in Prozent und die Frist in Tagen.')
+
+    const both = await sync([
+      operation(['cashDiscountHundredths', 200], ['cashDiscountDays', 10]),
+    ]).expect(201)
+
+    expect(
+      (both.body as { receipts: { outcome: string }[] }).receipts.map((one) => one.outcome),
+    ).toEqual(['applied'])
+    expect(
+      (
+        (await sync([operation(['cashDiscountDays', 999, 10])]).expect(400)).body as {
+          message: string
+        }
+      ).message,
+    ).toBe('Die Skontofrist liegt zwischen einem Tag und 365 Tagen.')
+  })
+})
+
+describe('a payment that takes the cash discount (#329)', () => {
+  it('settles the invoice and books the discount off revenue and tax due, inside its allocation', async () => {
+    const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(north, discounted)
+    const { number } = await issue(north, invoice)
+    const answer = await pay(north, discounted, {
+      amountCents: 116_620,
+      shares: [{ documentId: invoice, amountCents: 116_620, discountCents: 2_380 }],
+    }).expect(201)
+    const paymentId = (answer.body as { payment: { id: string } }).payment.id
+
+    expect(await openOf(north, invoice)).toBe(0)
+    expect(await bookingsOfPayment(paymentId)).toEqual([
+      {
+        text: `Zahlung ${number}`,
+        reverses_id: null,
+        lines: [
+          { account: '1200', side: 'debit', amount_cents: 116_620 },
+          { account: '1400', side: 'credit', amount_cents: 116_620 },
+        ],
+      },
+      {
+        text: `Zahlung ${number} mit Skonto`,
+        reverses_id: null,
+        lines: [
+          { account: '1400', side: 'credit', amount_cents: 2_380 },
+          { account: '8400', side: 'debit', amount_cents: 2_000 },
+          { account: '1776', side: 'debit', amount_cents: 380 },
+        ],
+      },
+    ])
+
+    const card = (
+      await http()
+        .get(`/documents/${invoice}/payments`)
+        .set('x-test-identity', north.office)
+        .expect(200)
+    ).body as { payments: { amountCents: number; discountCents: number }[]; discountCents: number }
+
+    expect(card.payments).toMatchObject([{ amountCents: 116_620, discountCents: 2_380 }])
+    expect(card.discountCents).toBe(2_380)
+
+    // Settled with the discount, it takes nothing more.
+    expect(
+      (
+        (
+          await pay(north, discounted, {
+            amountCents: 2_380,
+            shares: [{ documentId: invoice, amountCents: 2_380 }],
+          }).expect(422)
+        ).body as { message: string }
+      ).message,
+    ).toBe(`So viel fordert die Rechnung ${number} nicht mehr. Offen ist noch 0,00\u00a0€.`)
+
+    // Reversed, the invoice is open for all of it again, and every booking
+    // is taken back.
+    await http()
+      .post(`/payments/${paymentId}/reversal`)
+      .set('x-test-identity', north.office)
+      .send({})
+      .expect(200)
+
+    expect(await openOf(north, invoice)).toBe(119_000)
+    expect(
+      (await bookingsOfPayment(paymentId)).filter((entry) => entry.reverses_id !== null),
+    ).toHaveLength(2)
+  })
+
+  it('is never set on an allocation afterwards, not even while its part is filled in', async () => {
+    const plain = await customer(north)
+    const invoice = await draft(north, plain)
+
+    await issue(north, invoice)
+
+    // An allocation as one from before #327 is left (migration 0167): no part yet.
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into payments (tenant_id, customer_id, amount_cents, received_on, journal)
+       values ($1, $2, 50000, $3, 'outside') returning id`,
+      [north.id, plain, today],
+    )
+    const paymentId = rows[0]?.id
+    const allocation = await admin.query<{ id: string }>(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+       values ($1, $2, 'invoice', $3, 50000, $4) returning id`,
+      [north.id, paymentId, invoice, today],
+    )
+    const split = JSON.stringify({
+      netCents: 42_017,
+      taxCents: 7_983,
+      grossCents: 50_000,
+      byRate: [],
+    })
+
+    // Its part is filled in once, and nothing else with it.
+    await expect(
+      admin.query(
+        `update payment_allocations set split = $2, discount_cents = 100, discount_split = $2
+          where id = $1`,
+        [allocation.rows[0]?.id, split],
+      ),
+    ).rejects.toThrow(/Zuordnung ändert sich nicht/u)
+    await admin.query('update payment_allocations set split = $2 where id = $1', [
+      allocation.rows[0]?.id,
+      split,
+    ])
+    await expect(
+      admin.query('update payment_allocations set discount_cents = 1 where id = $1', [
+        allocation.rows[0]?.id,
+      ]),
+    ).rejects.toThrow(/Zuordnung ändert sich nicht/u)
+  })
+
+  it('takes the tax off where it never fell due under cash accounting', async () => {
+    const discounted = await customer(east, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(east, discounted)
+
+    await issue(east, invoice)
+    await http()
+      .post(`/documents/${invoice}/payments`)
+      .set('x-test-identity', east.office)
+      .send({ amountCents: 116_620, receivedOn: today, discountCents: 2_380 })
+      .expect(201)
+
+    expect(await openOf(east, invoice)).toBe(0)
+    // Nothing left on receivables or on tax not due; the tax due is what was paid.
+    expect(await balanceOf(east, '1400')).toBe(0)
+    expect(await balanceOf(east, '1766')).toBe(0)
+    expect(await balanceOf(east, '1776')).toBe(-18_620)
+    expect(await balanceOf(east, '8400')).toBe(-98_000)
+  })
+
+  it('is refused late, above what was printed and without settling the invoice', async () => {
+    const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(north, discounted, { documentDate: monthAgo })
+    // Issued a month ago: its last day of the discount is long past.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${monthAgo}T10:00:00+01:00`) })
+
+    let issued: Awaited<ReturnType<typeof issue>>
+
+    try {
+      issued = await issue(north, invoice)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const { number, documentDate } = issued
+    const refusal = async (body: Parameters<typeof pay>[2]) =>
+      ((await pay(north, discounted, body).expect(422)).body as { message: string }).message
+
+    expect(documentDate).toBe(monthAgo)
+    expect(
+      await refusal({
+        amountCents: 116_620,
+        shares: [{ documentId: invoice, amountCents: 116_620, discountCents: 2_380 }],
+      }),
+    ).toBe(
+      `Die Skontofrist der Rechnung ${number} war am Tag der Zahlung abgelaufen. Der Rest bleibt offen.`,
+    )
+    // On its last day it was in time; ten days and a weekend at most later.
+    expect(
+      (
+        await pay(north, discounted, {
+          amountCents: 1,
+          receivedOn: addDays(monthAgo as IsoDate, 9),
+          shares: [{ documentId: invoice, amountCents: 1, discountCents: 2_380 }],
+        }).expect(422)
+      ).body,
+    ).toMatchObject({ message: expect.stringMatching(/^Skonto gibt es nur, wenn/u) })
+
+    const late = addDays(monthAgo as IsoDate, 9)
+
+    expect(
+      await refusal({
+        amountCents: 116_619,
+        receivedOn: late,
+        shares: [{ documentId: invoice, amountCents: 116_619, discountCents: 2_381 }],
+      }),
+    ).toBe(`Die Rechnung ${number} bietet höchstens 23,80\u00a0€ Skonto an.`)
+    expect(
+      await refusal({
+        amountCents: 100_000,
+        receivedOn: late,
+        shares: [{ documentId: invoice, amountCents: 100_000, discountCents: 2_380 }],
+      }),
+    ).toBe(
+      `Skonto gibt es nur, wenn die Zahlung die Rechnung ${number} damit ausgleicht. Offen sind 1.190,00\u00a0€.`,
+    )
+
+    // Without a discount the same money pays part, and the rest stays open.
+    await pay(north, discounted, {
+      amountCents: 116_620,
+      shares: [{ documentId: invoice, amountCents: 116_620 }],
+    }).expect(201)
+    expect(await openOf(north, invoice)).toBe(2_380)
+  })
+
+  it('is refused on an invoice that offers none', async () => {
+    const plain = await customer(north)
+    const invoice = await draft(north, plain)
+    const { number } = await issue(north, invoice)
+
+    expect(
+      (
+        (
+          await pay(north, plain, {
+            amountCents: 116_620,
+            shares: [{ documentId: invoice, amountCents: 116_620, discountCents: 2_380 }],
+          }).expect(422)
+        ).body as { message: string }
+      ).message,
+    ).toBe(`Die Rechnung ${number} bietet kein Skonto an.`)
+  })
+})

@@ -332,8 +332,8 @@ describe('a payment', () => {
 
     expect(card.payments[0]?.spread).toEqual({
       invoices: [
-        { number: first.number, amountCents: gross, takenOffBy: null },
-        { number: second.number, amountCents: 50_000, takenOffBy: null },
+        { number: first.number, amountCents: gross, discountCents: 0, takenOffBy: null },
+        { number: second.number, amountCents: 50_000, discountCents: 0, takenOffBy: null },
       ],
       refundedCents: 0,
       creditCents: 300_000 - gross - 50_000,

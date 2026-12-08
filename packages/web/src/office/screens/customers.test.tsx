@@ -785,3 +785,64 @@ describe('a new customer', () => {
     })
   })
 })
+
+describe('the payment terms of a customer (#329)', () => {
+  it('are sent with the customer, the rate read with a comma', async () => {
+    await mount('/kunden/neu')
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText('Name'), 'Autohaus Brenner OHG')
+    await user.type(screen.getByLabelText('Zahlungsziel in Tagen'), '30')
+    await user.type(screen.getByLabelText('Skonto in %'), '2,5')
+    await user.type(screen.getByLabelText('Skontofrist in Tagen'), '10')
+    await user.click(screen.getByRole('button', { name: 'Kunde anlegen' }))
+
+    await waitFor(() => {
+      expect(server.all('customers')).toHaveLength(1)
+    })
+    expect(server.all('customers')[0]).toMatchObject({
+      paymentTermDays: 30,
+      cashDiscountHundredths: 250,
+      cashDiscountDays: 10,
+    })
+  })
+
+  it('are none where the fields stay empty', async () => {
+    await mount('/kunden/neu')
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText('Name'), 'Familie Gruber')
+    await user.click(screen.getByRole('button', { name: 'Kunde anlegen' }))
+
+    await waitFor(() => {
+      expect(server.all('customers')).toHaveLength(1)
+    })
+    const created = server.all('customers')[0] ?? {}
+
+    // Sent as empty, or not at all: no terms of its own either way.
+    for (const field of ['paymentTermDays', 'cashDiscountHundredths', 'cashDiscountDays']) {
+      expect(created[field] ?? null).toBeNull()
+    }
+  })
+
+  it('refuse half a discount and a rate that is none, before anything goes out', async () => {
+    await mount('/kunden/neu')
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText('Name'), 'Autohaus Brenner OHG')
+    await user.type(screen.getByLabelText('Skonto in %'), '2')
+    await user.click(screen.getByRole('button', { name: 'Kunde anlegen' }))
+
+    expect(
+      await screen.findByText('Zum Skonto gehören der Satz in Prozent und die Frist in Tagen.'),
+    ).toBeDefined()
+
+    await user.clear(screen.getByLabelText('Skonto in %'))
+    await user.type(screen.getByLabelText('Skonto in %'), 'zwei')
+    await user.type(screen.getByLabelText('Skontofrist in Tagen'), '10')
+    await user.click(screen.getByRole('button', { name: 'Kunde anlegen' }))
+
+    expect(await screen.findByText(/höchstens zwei Stellen nach dem Komma/)).toBeDefined()
+    expect(server.all('customers')).toHaveLength(0)
+  })
+})

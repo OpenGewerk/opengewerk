@@ -25,6 +25,7 @@ import type {
   DocumentContentV13,
   DocumentContentV14,
   DocumentContentV15,
+  DocumentContentV16,
   DurabilityContent,
   InstructionContent,
   IssuerContent,
@@ -39,6 +40,7 @@ import type {
 import { documentContentVersion } from '../model/document-content.js'
 import type { DocumentLine } from '../model/document-line.js'
 import { billedAfter, billedOf, totalsFor } from './invoice.js'
+import type { CashDiscountTerm } from '../model/payment-term.js'
 import { paymentTermOf } from './payment.js'
 import type { IsoDate, RuleSet } from '@opengewerk/platform-domain'
 
@@ -89,6 +91,12 @@ export interface ContentSources {
    * it, and as which day, is decided below.
    */
   readonly paymentTermDays: number
+  /**
+   * The cash discount that applies (#329): the document's own, or else its
+   * customer's, as `cashDiscountOf` picks it; null when there is none. One
+   * that does not fit the term is left off here (`cashDiscountWithinTerm`).
+   */
+  readonly cashDiscount?: CashDiscountTerm | null
   /**
    * The instructions that go with the document, their words filled in. Put
    * together by the caller with `documentInstructions`, which needs the
@@ -272,6 +280,7 @@ export function documentContent(rules: RuleSet, sources: ContentSources): Docume
       sources.paymentTermDays,
       document.documentDate,
       billed,
+      sources.cashDiscount ?? null,
     ),
     instructions: sources.instructions,
     jobNumber: sources.jobNumber ?? null,
@@ -293,7 +302,8 @@ export function documentContent(rules: RuleSet, sources: ContentSources): Docume
  * from version 7 carried no instructions; a record from version 8 named no
  * job number; a record from version 9 took off what its progress invoices
  * billed; a report from version 10 had no fields of the business; a delivery
- * note from version 13 named no order confirmation. That is exactly what each
+ * note from version 13 named no order confirmation; a payment term from
+ * version 16 offered no cash discount. That is exactly what each
  * of them
  * said when it was printed. The figures, the addresses and the notes are
  * carried over as they are.
@@ -309,8 +319,18 @@ export function currentContent(stored: StoredDocumentContent): DocumentContent {
   switch (stored.version) {
     case documentContentVersion:
       return stored
-    case 15:
-      return { ...stored, version: documentContentVersion, supplyOn: null }
+    case 16:
+      return {
+        ...stored,
+        version: documentContentVersion,
+        paymentTerm:
+          stored.paymentTerm === null ? null : { ...stored.paymentTerm, cashDiscounts: [] },
+      }
+    case 15: {
+      const sixteenth: DocumentContentV16 = { ...stored, version: 16, supplyOn: null }
+
+      return currentContent(sixteenth)
+    }
     case 14: {
       const fifteenth: DocumentContentV15 = {
         ...stored,

@@ -9,4 +9,6 @@ Hier stehen Angebote, Kostenvoranschläge, Auftragsbestätigungen, Rechnungen, G
 3. Verschicken: Eine Rechnung an ein Unternehmen im Inland geht als E-Rechnung, an einen Verbraucher als PDF.
 4. Was auf eine Rechnung eingeht, an der Rechnung unter „Zahlungseingänge“ erfassen. Was über den offenen Betrag hinausgeht, wird Guthaben des Kunden; alles Weitere steht unter [Offene Posten](/offene-posten).
 
+Zahlungsziel und Skonto stehen im Kopf des Belegs. Leer übernimmt er die des Kunden, sonst die Einstellung des Betriebs; ein Skonto mit 0 und 0 heißt keins. Die Rechnung nennt das Skonto mit dem letzten Tag und dem Betrag, auch in der E-Rechnung. Abschlagsrechnungen bieten kein Skonto an.
+
 Ein Angebot an einen Verbraucher nimmt immer die Widerrufsbelehrung, das Muster-Widerrufsformular und die Hinweise zum Erlöschen mit, und sobald es Waren liefert, auch Material zu Arbeiten, die Mitteilung zur Gewährleistung. Eine Auftragsbestätigung, vor der kein festgeschriebener Beleg eine Widerrufsbelehrung trug, etwa nach einem Kostenvoranschlag, bekommt dieselben Belehrungen vorgeschlagen. Weitere Belehrungen gehen mit, wenn sie am Beleg gewählt sind; welche vorgeschlagen werden, steht unter [Einstellungen, Belehrungen](/einstellungen/belehrungen).

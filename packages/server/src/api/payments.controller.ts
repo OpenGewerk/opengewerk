@@ -77,7 +77,8 @@ export class PaymentsController {
       throw new NotFoundException()
     }
 
-    const values = pick(body, ['amountCents', 'receivedOn', 'key'] as const)
+    // With a cash discount the customer took (#329), checked like the rest.
+    const values = pick(body, ['amountCents', 'receivedOn', 'key', 'discountCents'] as const)
 
     return refusedAsAnswer(() =>
       this.database.forTenant(identity, (tx) =>
@@ -89,6 +90,7 @@ export class PaymentsController {
             amountCents: values['amountCents'],
             receivedOn: values['receivedOn'],
             key: values['key'],
+            discountCents: values['discountCents'],
           },
           todayInGermany(),
         ),

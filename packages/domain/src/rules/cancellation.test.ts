@@ -157,7 +157,7 @@ describe('a cancellation', () => {
 
     // The invoice asked to be paid by a day. The cancellation asks for nothing,
     // and it does not carry the invoice's due date along as if it did.
-    expect(original.paymentTerm).toEqual({ days: 14, dueOn: '2026-10-02' })
+    expect(original.paymentTerm).toEqual({ days: 14, dueOn: '2026-10-02', cashDiscounts: [] })
     expect(storno.paymentTerm).toBeNull()
   })
 

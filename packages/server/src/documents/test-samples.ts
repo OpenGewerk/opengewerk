@@ -1,5 +1,6 @@
 import {
   cancellationOf,
+  type CashDiscountTerm,
   type ContentSources,
   type DeductionContent,
   type DocumentContent,
@@ -141,6 +142,8 @@ export function content(
     readonly cashAccounting?: boolean
     /** The term that applies, fourteen days unless a sample says otherwise. */
     readonly paymentTermDays?: number
+    /** The cash discount that applies (#329), none unless a sample says otherwise. */
+    readonly cashDiscount?: CashDiscountTerm
   },
 ): DocumentContent {
   return documentContent(shippedRules, {
@@ -164,6 +167,7 @@ export function content(
     cashAccounting: parts.cashAccounting ?? false,
     deductions: parts.deductions ?? [],
     paymentTermDays: parts.paymentTermDays ?? 14,
+    cashDiscount: parts.cashDiscount ?? null,
     instructions: [],
   })
 }
@@ -404,6 +408,19 @@ export const recurringInvoice = content(
   },
 )
 
+/**
+ * An invoice with a cash discount (#329): two per cent within ten days, in
+ * BT-20 as XRechnung asks for it (BR-DE-18).
+ */
+export const cashDiscount = content(
+  { number: 'RE-2026-0329' },
+  {
+    lines: [item('Zählerschrank setzen', 1000, 124_000, { unit: 'flat_rate' })],
+    paymentTermDays: 30,
+    cashDiscount: { hundredths: 200, days: 10 },
+  },
+)
+
 export const samples: readonly {
   readonly name: string
   readonly profile: EInvoiceProfile
@@ -427,4 +444,6 @@ export const samples: readonly {
   { name: 'per-hundred-en16931', profile: 'en16931', content: perHundred },
   { name: 'recurring-invoice-xrechnung', profile: 'xrechnung', content: recurringInvoice },
   { name: 'recurring-invoice-en16931', profile: 'en16931', content: recurringInvoice },
+  { name: 'cash-discount-xrechnung', profile: 'xrechnung', content: cashDiscount },
+  { name: 'cash-discount-en16931', profile: 'en16931', content: cashDiscount },
 ]

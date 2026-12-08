@@ -1,5 +1,7 @@
 import {
   berlinClock,
+  cashDiscountHundredthsFrom,
+  cashDiscountProblem,
   customerKinds,
   customerStandingLabel,
   type IsoDate,
@@ -11,6 +13,7 @@ import {
   reminderGroundLabel,
   reminderGrounds,
   objectionNoticeConfirmedFor,
+  paymentTermProblem,
   reminderGroundText,
 } from '@opengewerk/domain'
 import {
@@ -127,8 +130,54 @@ function asCustomer(values: Record<string, string>) {
         : null,
     // How the customer found the business (#312), none where nobody said.
     source: values['source'] || null,
+    // Its own payment terms (#329), empty for the business's: days as typed,
+    // and a rate the form reads with a comma, refused below when it is none.
+    paymentTermDays: asWholeOrNull(values['paymentTermDays']),
+    cashDiscountHundredths: cashDiscountHundredthsFrom(values['cashDiscountPercent'] ?? ''),
+    cashDiscountDays: asWholeOrNull(values['cashDiscountDays']),
     notes: asTextOrNull(values['notes']),
   }
+}
+
+/** A whole number typed in a field, null for an empty one, NaN for anything else. */
+function asWholeOrNull(value: string | undefined): number | null {
+  const typed = (value ?? '').trim()
+
+  return typed === '' ? null : /^\d+$/u.test(typed) ? Number(typed) : Number.NaN
+}
+
+/**
+ * What is wrong with the payment terms of a customer the form holds (#329),
+ * with the field it is about, or null. The same sentences the server would
+ * answer, before anything goes out.
+ */
+function paymentTermsProblem(
+  values: Pick<
+    ReturnType<typeof asCustomer>,
+    'paymentTermDays' | 'cashDiscountHundredths' | 'cashDiscountDays'
+  >,
+): { readonly field: string; readonly message: string } | null {
+  if (values.paymentTermDays !== null) {
+    const term = paymentTermProblem(values.paymentTermDays)
+
+    if (term !== null) {
+      return { field: 'paymentTermDays', message: term }
+    }
+  }
+
+  const discount = cashDiscountProblem(values.cashDiscountHundredths, values.cashDiscountDays)
+
+  return discount === null
+    ? null
+    : {
+        field: values.cashDiscountHundredths === null ? 'cashDiscountPercent' : 'cashDiscountDays',
+        message: discount,
+      }
+}
+
+/** A rate in hundredths as the field shows it: "2", "2,5". */
+function percentField(hundredths: unknown): string {
+  return typeof hundredths === 'number' ? String(hundredths / 100).replace('.', ',') : ''
 }
 
 /** The sources as the form offers them, none first (#312). */
@@ -1159,6 +1208,9 @@ interface CustomerDraft {
   reminderGroundOn: string
   objectionNoticeAddress: string
   source: string
+  paymentTermDays: string
+  cashDiscountPercent: string
+  cashDiscountDays: string
   notes: string
 }
 
@@ -1185,6 +1237,13 @@ function draftOf(customer: RecordState | null): CustomerDraft {
     reminderGroundOn: held('reminderGroundOn'),
     objectionNoticeAddress: held('objectionNoticeAddress'),
     source: held('source'),
+    paymentTermDays:
+      typeof customer?.['paymentTermDays'] === 'number' ? String(customer['paymentTermDays']) : '',
+    cashDiscountPercent: percentField(customer?.['cashDiscountHundredths']),
+    cashDiscountDays:
+      typeof customer?.['cashDiscountDays'] === 'number'
+        ? String(customer['cashDiscountDays'])
+        : '',
     notes: held('notes'),
   }
 }
@@ -1283,6 +1342,15 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
 
     try {
       const written = asCustomer(draft as unknown as Record<string, string>)
+      const terms = paymentTermsProblem(written)
+
+      if (terms !== null) {
+        setTrouble(terms.message)
+        setWrong([terms.field])
+
+        return
+      }
+
       const values: Record<string, unknown> = { ...written }
 
       if (editing) {
@@ -1557,6 +1625,22 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
                   onChange={set('isConstructionServiceRecipient')}
                   hint="Dann geht die Steuerschuld auf den Kunden über."
                 />
+              </div>
+            </FormPanel>
+            <FormPanel title="Zahlungsbedingungen">
+              <div className="flex flex-col gap-[11px]">
+                {input('paymentTermDays', 'Zahlungsziel in Tagen', {
+                  inputMode: 'numeric',
+                  hint: 'Leer lassen für das Zahlungsziel aus den Einstellungen. 0 heißt sofort zahlbar.',
+                })}
+                <div className="grid grid-cols-2 gap-3">
+                  {input('cashDiscountPercent', 'Skonto in %', { inputMode: 'decimal' })}
+                  {input('cashDiscountDays', 'Skontofrist in Tagen', { inputMode: 'numeric' })}
+                </div>
+                <p className="m-0 text-[13px] leading-[1.45] text-ink-muted">
+                  Gilt für jeden Beleg an den Kunden, der kein eigenes hat. Ohne Skonto beide Felder
+                  leer lassen.
+                </p>
               </div>
             </FormPanel>
             {editing ? (

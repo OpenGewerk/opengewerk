@@ -11,8 +11,10 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common'
 import {
+  cashDiscountProblem,
   type CustomerId,
   objectionNoticeConfirmedFor,
+  paymentTermProblem,
   reminderGroundProblem,
 } from '@opengewerk/domain'
 import { Database, pick, requireFields, requireSomething } from '@opengewerk/platform-server'
@@ -40,6 +42,10 @@ const writableFields = [
   'isConstructionServiceRecipient',
   'taxExemptionCertificateNumber',
   'taxExemptionValidUntil',
+  // The customer's own payment terms (#329).
+  'paymentTermDays',
+  'cashDiscountHundredths',
+  'cashDiscountDays',
   'reminderGround',
   'reminderGroundOn',
   'objectionNoticeAddress',
@@ -128,6 +134,56 @@ function requireReminderGround(
   }
 }
 
+/** What a customer holds of its cash discount before a write. */
+interface StoredDiscount {
+  readonly hundredths: number | null
+  readonly days: number | null
+}
+
+/** Whether a write touches the payment terms. */
+function touchesPaymentTerms(values: Record<string, unknown>): boolean {
+  return (
+    'paymentTermDays' in values ||
+    'cashDiscountHundredths' in values ||
+    'cashDiscountDays' in values
+  )
+}
+
+/**
+ * The payment terms of a customer (#329): a term `paymentTermProblem`
+ * allows, and a cash discount as both fields stand after the write, the
+ * stored ones with the written ones over them. A customer without a discount
+ * has both empty; zero is for a document that offers none.
+ */
+function requirePaymentTerms(
+  values: Record<string, unknown>,
+  stored: StoredDiscount = { hundredths: null, days: null },
+): void {
+  if (values['paymentTermDays'] !== undefined && values['paymentTermDays'] !== null) {
+    const problem = paymentTermProblem(values['paymentTermDays'])
+
+    if (problem !== null) {
+      throw new UnprocessableEntityException(problem)
+    }
+  }
+
+  if (!('cashDiscountHundredths' in values) && !('cashDiscountDays' in values)) {
+    return
+  }
+
+  const hundredths =
+    'cashDiscountHundredths' in values ? values['cashDiscountHundredths'] : stored.hundredths
+  const days = 'cashDiscountDays' in values ? values['cashDiscountDays'] : stored.days
+  const problem =
+    hundredths === 0 && days === 0
+      ? 'Ein Kunde ohne Skonto hat beide Felder leer.'
+      : cashDiscountProblem(hundredths ?? null, days ?? null)
+
+  if (problem !== null) {
+    throw new UnprocessableEntityException(problem)
+  }
+}
+
 @Controller('customers')
 export class CustomersController {
   constructor(private readonly database: Database) {}
@@ -150,6 +206,7 @@ export class CustomersController {
     const values = pick(body, writableFields)
     requireFields(values, ['kind', 'name'])
     requireReminderGround(values)
+    requirePaymentTerms(values)
 
     const [created] = await this.database.forTenant(identity, (tx) =>
       tx
@@ -192,6 +249,22 @@ export class CustomersController {
 
         if (stored) {
           requireReminderGround(values, stored)
+        }
+      }
+
+      // The stored discount, held until the write like the ground (#329).
+      if (touchesPaymentTerms(values)) {
+        const [stored] = await tx
+          .select({
+            hundredths: customers.cashDiscountHundredths,
+            days: customers.cashDiscountDays,
+          })
+          .from(customers)
+          .where(and(eq(customers.id, id as CustomerId), isNull(customers.deletedAt)))
+          .for('update')
+
+        if (stored) {
+          requirePaymentTerms(values, stored)
         }
       }
 

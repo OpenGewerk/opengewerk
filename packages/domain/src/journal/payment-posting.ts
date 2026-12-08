@@ -260,3 +260,97 @@ export function allocationPosting(
 
   return draft(booked, linesOf(balance))
 }
+
+/**
+ * What a cash discount granted with an allocation books (#329), or null when
+ * it books nothing: a lessening of the price, with the tax on it corrected
+ * rate by rate (section 17 UStG), against the receivable it settles.
+ *
+ * Booked on the revenue account of each rate, as a lessening of what was
+ * earned, and not on an account of granted discounts: that holds for every
+ * tax treatment, the small business and section 13b included, and asks for no
+ * account of the chart OpenGewerk does not book yet. The tax comes off where
+ * the invoice put it: the account of tax due under accrual accounting, the
+ * one of tax not due yet under cash accounting, where it never falls due.
+ *
+ * An invoice without a booking of its own books nothing here either: under
+ * cash accounting from before the journal its payments book the revenue, and
+ * the discount is revenue that never came in; under accrual accounting from
+ * before the journal it is outside it altogether.
+ */
+export function cashDiscountPosting(
+  chart: Chart,
+  booked: Booked & {
+    /** Whether the invoice has its booking in the journal. */
+    readonly invoiceBooked: boolean
+    readonly cashAccounting: boolean
+    readonly taxTreatment: TaxTreatment
+    /** The part of the invoice the discount stands for, net and tax by rate. */
+    readonly split: BilledAmount
+  },
+): JournalEntryDraft | null {
+  if (!booked.invoiceBooked || booked.split.grossCents === 0) {
+    return null
+  }
+
+  const account = (purpose: AccountPurpose) => accountFor(chart, purpose, booked.bookedOn).number
+  const balance = new Map<string, number>()
+  const add = (number: string, cents: number) => {
+    balance.set(number, (balance.get(number) ?? 0) + cents)
+  }
+
+  add(account('receivables'), -booked.split.grossCents)
+
+  if (booked.taxTreatment === 'standard') {
+    for (const entry of booked.split.byRate) {
+      const vat = (booked.cashAccounting ? notDueVatOf : dueVatOf)[entry.rate]
+
+      add(account(revenueOf[entry.rate]), entry.netCents)
+
+      if (vat !== null) {
+        add(account(vat), entry.taxCents)
+      } else {
+        add(account(revenueOf[entry.rate]), entry.taxCents)
+      }
+    }
+  } else {
+    add(
+      account(
+        booked.taxTreatment === 'small_business'
+          ? 'revenue_small_business'
+          : 'revenue_reverse_charge',
+      ),
+      booked.split.grossCents,
+    )
+  }
+
+  return draft(booked, linesOf(balance))
+}
+
+/**
+ * Two postings of the same allocation as one booking (#329): the lines of
+ * both, account by account, under the text of the second when there is one,
+ * which says more. Null when neither books anything. Both are booked on the
+ * same day.
+ */
+export function combinedPosting(
+  first: JournalEntryDraft | null,
+  second: JournalEntryDraft | null,
+): JournalEntryDraft | null {
+  if (first === null || second === null) {
+    return first ?? second
+  }
+
+  const balance = new Map<string, number>()
+
+  for (const line of [...first.lines, ...second.lines]) {
+    const cents = line.side === 'debit' ? line.amountCents : -line.amountCents
+
+    balance.set(line.account, (balance.get(line.account) ?? 0) + cents)
+  }
+
+  return draft(
+    { bookedOn: second.bookedOn, documentDate: second.documentDate, text: second.text },
+    linesOf(balance),
+  )
+}

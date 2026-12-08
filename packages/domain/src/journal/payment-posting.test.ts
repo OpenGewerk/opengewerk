@@ -7,6 +7,8 @@ import { isBalanced, journalEntryProblem } from './journal.js'
 import {
   allocationBookingOf,
   allocationPosting,
+  cashDiscountPosting,
+  combinedPosting,
   paymentBookingText,
   receiptPosting,
   refundPosting,
@@ -269,6 +271,112 @@ describe('the bookings of a payment', () => {
             expect(isBalanced(money.lines)).toBe(true)
             expect(journalEntryProblem(chart, money, new Set())).toBeNull()
           }
+        },
+      ),
+    )
+  })
+})
+
+describe('what a cash discount books (#329)', () => {
+  const split = amount([rate('standard', 2_000), rate('reduced', 1_000)])
+  const discount = {
+    ...booked,
+    invoiceBooked: true,
+    cashAccounting: false,
+    taxTreatment: 'standard' as const,
+    split,
+  }
+
+  it('lessens the revenue and the tax due, rate by rate, against receivables', () => {
+    expect(cashDiscountPosting('skr03', discount)?.lines).toEqual([
+      { account: '1400', side: 'credit', amountCents: 3_450, taxKey: null },
+      { account: '8400', side: 'debit', amountCents: 2_000, taxKey: null },
+      { account: '1776', side: 'debit', amountCents: 380, taxKey: null },
+      { account: '8300', side: 'debit', amountCents: 1_000, taxKey: null },
+      { account: '1771', side: 'debit', amountCents: 70, taxKey: null },
+    ])
+  })
+
+  it('takes the tax off where it never falls due under cash accounting', () => {
+    expect(cashDiscountPosting('skr04', { ...discount, cashAccounting: true })?.lines).toEqual([
+      { account: '1200', side: 'credit', amountCents: 3_450, taxKey: null },
+      { account: '4400', side: 'debit', amountCents: 2_000, taxKey: null },
+      { account: '3816', side: 'debit', amountCents: 380, taxKey: null },
+      { account: '4300', side: 'debit', amountCents: 1_000, taxKey: null },
+      { account: '3811', side: 'debit', amountCents: 70, taxKey: null },
+    ])
+  })
+
+  it('lessens the one revenue of an invoice without tax by the gross', () => {
+    const plain = amount([rate('standard', 3_000, 0)])
+
+    expect(
+      cashDiscountPosting('skr03', { ...discount, taxTreatment: 'small_business', split: plain })
+        ?.lines,
+    ).toEqual([
+      { account: '1400', side: 'credit', amountCents: 3_000, taxKey: null },
+      { account: '8192', side: 'debit', amountCents: 3_000, taxKey: null },
+    ])
+    expect(
+      cashDiscountPosting('skr03', { ...discount, taxTreatment: 'reverse_charge', split: plain })
+        ?.lines,
+    ).toEqual([
+      { account: '1400', side: 'credit', amountCents: 3_000, taxKey: null },
+      { account: '8337', side: 'debit', amountCents: 3_000, taxKey: null },
+    ])
+  })
+
+  it('books nothing for an invoice without a booking of its own, nor for nothing', () => {
+    expect(cashDiscountPosting('skr03', { ...discount, invoiceBooked: false })).toBeNull()
+    expect(cashDiscountPosting('skr03', { ...discount, split: amount([]) })).toBeNull()
+  })
+
+  it('goes into the booking of its allocation, account by account', () => {
+    const payment = allocationPosting('skr03', {
+      ...booked,
+      booking: 'tax',
+      taxTreatment: 'standard',
+      split: amount([rate('standard', 10_000)]),
+    })
+    const granted = cashDiscountPosting('skr03', {
+      ...discount,
+      cashAccounting: true,
+      split: amount([rate('standard', 200)]),
+      text: 'Zahlung RE-2026-0240 mit Skonto',
+    })
+    const both = combinedPosting(payment, granted)
+
+    expect(both?.text).toBe('Zahlung RE-2026-0240 mit Skonto')
+    expect(both?.lines).toEqual([
+      { account: '1766', side: 'debit', amountCents: 1_938, taxKey: null },
+      { account: '1776', side: 'credit', amountCents: 1_900, taxKey: null },
+      { account: '1400', side: 'credit', amountCents: 238, taxKey: null },
+      { account: '8400', side: 'debit', amountCents: 200, taxKey: null },
+    ])
+    expect(both && isBalanced(both.lines)).toBe(true)
+    expect(combinedPosting(payment, null)).toBe(payment)
+    expect(combinedPosting(null, granted)).toBe(granted)
+    expect(combinedPosting(null, null)).toBeNull()
+  })
+
+  it('balances for any split, under either accounting', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 5_000_000 }),
+        fc.integer({ min: 0, max: 5_000_000 }),
+        fc.boolean(),
+        (standard, reduced, cash) => {
+          const drafted = cashDiscountPosting('skr04', {
+            ...discount,
+            cashAccounting: cash,
+            split: amount([rate('standard', standard), rate('reduced', reduced)]),
+          })
+
+          return (
+            drafted !== null &&
+            isBalanced(drafted.lines) &&
+            journalEntryProblem('skr04', drafted, new Set()) === null
+          )
         },
       ),
     )

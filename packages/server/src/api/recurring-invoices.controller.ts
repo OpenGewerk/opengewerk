@@ -415,6 +415,8 @@ export class RecurringInvoicesController {
           closingText: document.closingText,
           taxTreatment: document.taxTreatment,
           paymentTermDays: document.paymentTermDays,
+          cashDiscountHundredths: document.cashDiscountHundredths,
+          cashDiscountDays: document.cashDiscountDays,
           // What it had taken; one laid out before it noted that took what it billed.
           taken: taken && { flatCents: taken.flatCents, taxTreatment: taken.taxTreatment },
         },

@@ -83,6 +83,7 @@ const final = {
   openCents: 686_826,
   state: 'partly_paid',
   overdueDays: 1,
+  cashDiscount: null,
 } as const
 
 const later = {
@@ -98,6 +99,7 @@ const later = {
   openCents: 218_603,
   state: 'open',
   overdueDays: null,
+  cashDiscount: null,
 } as const
 
 const credit = {
@@ -241,6 +243,63 @@ describe('the open items', () => {
         key: expect.stringMatching(
           /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/,
         ),
+      })
+    })
+  })
+
+  it('take the cash discount an invoice offers on the day of the payment, ticked (#329)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items?customerId=c-1', {
+      invoices: [
+        { ...final, cashDiscount: { amountCents: 13_737, lastDay: '2026-10-12' } },
+        // Its last day was before the payment came in: no box.
+        { ...later, cashDiscount: { amountCents: 500, lastDay: '2026-10-05' } },
+      ],
+      credits: [],
+      bankAccount: '1200',
+    })
+    serverSays('POST', '/payments', { payment: { id: 'p-1' } }, 201)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '6730,89')
+
+    const box = await within(dialog).findByRole('checkbox', { name: /137,37\s€ abziehen/ })
+
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(1)
+    expect(within(dialog).getByText('bis 12.10.2026')).toBeDefined()
+
+    await person.click(box)
+
+    expect(
+      (within(dialog).getByLabelText('Betrag für RE-2026-0240') as HTMLInputElement).value,
+    ).toBe('6.730,89')
+    expect(within(dialog).getByText(/Zugeordnet 6\.730,89\s€, Skonto 137,37\s€/)).toBeDefined()
+
+    // More off than offered is refused before the server is asked.
+    await person.clear(within(dialog).getByLabelText('Betrag für RE-2026-0240'))
+    await person.type(within(dialog).getByLabelText('Betrag für RE-2026-0240'), '6000')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(await within(dialog).findByText(/bietet höchstens 137,37\s€ Skonto an/)).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+
+    await person.clear(within(dialog).getByLabelText('Betrag für RE-2026-0240'))
+    await person.type(within(dialog).getByLabelText('Betrag für RE-2026-0240'), '6730,89')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/payments')?.body,
+      ).toMatchObject({
+        amountCents: 673_089,
+        shares: [{ documentId: 'd-240', amountCents: 673_089, discountCents: 13_737 }],
       })
     })
   })
