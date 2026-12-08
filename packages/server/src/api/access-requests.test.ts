@@ -309,6 +309,7 @@ beforeEach(async () => {
   await admin.query(
     `begin; set local session_replication_role = replica;
      delete from access_requests; delete from deadlines; delete from tasks; delete from mail_outbox;
+     delete from maintenance_contracts; delete from installations;
      delete from job_notes; delete from communications; delete from attachment_versions; delete from attachments;
      delete from files; delete from documents; delete from jobs; delete from contacts; delete from sites;
      delete from prospects; delete from customers; delete from time_entries; delete from absences;
@@ -516,6 +517,8 @@ describe('the answer to a customer', () => {
     const { customer } = await seidel()
     const other = newId<'customer'>()
     const came = newId<'site'>()
+    const task = newId<'task'>()
+    const [theirSite, theirMeter, contract, deadline] = [newId(), newId(), newId(), newId()]
 
     await admin.query(
       `begin;
@@ -526,6 +529,36 @@ describe('the answer to a customer', () => {
        begin;
        set local app.user_id = 'bruno';
        update sites set customer_id = '${customer}' where id = '${came}';
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, customer_id)
+         values ('${task}', '${north}', 'Anrufen', current_date, 'tom', '${customer}');
+       commit;
+       begin;
+       set local app.user_id = 'bruno';
+       update tasks set assignee_user_id = 'bruno' where id = '${task}';
+       commit;
+       -- His contract lists an installation of the other, and a deadline of
+       -- his follows a record of the other: keys the database does not know
+       -- as such (opengewerk#1223).
+       begin;
+       set local app.user_id = 'bruno';
+       insert into sites (id, tenant_id, customer_id, designation) values ('${theirSite}', '${north}', '${other}', 'Halle');
+       insert into installations (id, tenant_id, site_id, kind, designation)
+         values ('${theirMeter}', '${north}', '${theirSite}', 'meter_cabinet', 'Zählerschrank');
+       insert into deadlines (id, tenant_id, kind, source_id, source_label, customer_id, anchor_on, due_on)
+         values ('${deadline}', '${north}', 'installation.inspection', '${theirMeter}', 'Prüfung', '${customer}',
+                 current_date, current_date);
+       commit;
+       begin;
+       set local session_replication_role = replica;
+       insert into maintenance_contracts (id, tenant_id, number, designation, customer_id, quote_id, starts_on,
+                                          first_visit_on, interval_months, term_months, renewal, notice_months,
+                                          price_kind, installation_ids)
+         values ('${contract}', '${north}', 'WV-${contract.slice(-6)}', 'Wartung', '${customer}', gen_random_uuid(),
+                 current_date, current_date, 12, 12, 'none', 1, 'effort', array[]::uuid[]);
+       commit;
+       begin;
+       set local app.user_id = 'bruno';
+       update maintenance_contracts set installation_ids = array['${theirMeter}']::uuid[] where id = '${contract}';
        commit;`,
     )
 
@@ -543,6 +576,30 @@ describe('the answer to a customer', () => {
     ])
     expect(JSON.stringify(json)).not.toContain(other)
     expect(html).not.toContain(other)
+    expect(
+      changes
+        .filter(
+          (change) =>
+            (change['recordId'] === contract && change['field'] === 'installation_ids') ||
+            (change['recordId'] === deadline && change['field'] === 'source_id'),
+        )
+        .map((change) => [change['field'], change['after']])
+        .sort(),
+    ).toEqual(
+      [
+        ['installation_ids', withheldAuditValue],
+        ['source_id', withheldAuditValue],
+      ].sort(),
+    )
+    // Whom of the staff his task went to stays, with the name.
+    expect(
+      changes
+        .filter((change) => change['recordId'] === task && change['field'] === 'assignee_user_id')
+        .map((change) => [change['before'], change['after']]),
+    ).toEqual([
+      [null, 'tom'],
+      ['tom', 'bruno'],
+    ])
   })
 
   // The answer says which mails were about him or one of his sites when they
@@ -813,6 +870,13 @@ describe('the answer to the others', () => {
     expect(created('job_notes')).toHaveLength(2)
     expect(created('attachment_versions')).toHaveLength(1)
     expect(json.account).toEqual({ name: 'Tom Technik', email: 'tom@example.de' })
+
+    // His own account stays in the history of his rows (opengewerk#1218).
+    expect(
+      (json as unknown as { changes: Record<string, unknown>[] }).changes
+        .filter((change) => change['table'] === 'people' && change['field'] === 'user_id')
+        .map((change) => change['after']),
+    ).toEqual(['tom'])
 
     // What Tom wrote at the jobs of customers is theirs.
     expect(text).not.toContain(family)

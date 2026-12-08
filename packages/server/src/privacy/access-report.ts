@@ -486,14 +486,66 @@ async function changesOf(
   subjectId: string,
   tables: readonly string[],
 ): Promise<ReportChange[]> {
-  const own = new Set([subjectId, ...reached.ids()])
-  const personal = new Set(
+  // The keys onto the rows of customers and leads and onto contacts, each
+  // with what it points at. A key onto an account names somebody of the
+  // staff, whom the answer names anyway; one onto a grid operator or a
+  // supplier names a business.
+  const targets = new Map(
     schema.keys
-      .filter((key) => (aboutOf(key.parent) ?? []).length > 0)
-      .map((key) => `${key.child}.${key.childColumn}`),
+      .filter(
+        (key) =>
+          key.parent === 'contacts' ||
+          (aboutOf(key.parent) ?? []).some((about) => about === 'customer' || about === 'prospect'),
+      )
+      .map((key) => [`${key.child}.${key.childColumn}`, key] as const),
   )
-  const foreign = (table: string, field: string, value: string | null) =>
-    value !== null && personal.has(`${table}.${field}`) && !own.has(value)
+  const owned = new Map<string, Set<unknown>>()
+  const ownedBy = (key: KeyColumn) => {
+    const name = `${key.parent}.${key.parentColumn}`
+    let values = owned.get(name)
+
+    if (values === undefined) {
+      values = new Set<unknown>([
+        subjectId,
+        ...reached.of(key.parent).map((row) => row[key.parentColumn]),
+      ])
+      owned.set(name, values)
+    }
+
+    return values
+  }
+  // Two keys the database does not know as such (opengewerk#1223): the
+  // installations a contract lists, and the record a deadline follows,
+  // which may be one of several tables.
+  const reachedIds = new Set<unknown>([subjectId, ...reached.ids()])
+  const unknownKey = (table: string, field: string, value: string) => {
+    if (table === 'deadlines' && field === 'source_id') {
+      return !reachedIds.has(value)
+    }
+
+    if (table === 'maintenance_contracts' && field === 'installation_ids') {
+      const own = new Set(reached.of('installations').map((row) => row['id']))
+      let listed: unknown
+
+      try {
+        listed = JSON.parse(value)
+      } catch {
+        return true
+      }
+
+      return !Array.isArray(listed) || listed.some((id) => !own.has(id))
+    }
+
+    return false
+  }
+  const foreign = (table: string, field: string, value: string | null) => {
+    const key = targets.get(`${table}.${field}`)
+
+    return (
+      value !== null &&
+      ((key !== undefined && !ownedBy(key).has(value)) || unknownKey(table, field, value))
+    )
+  }
   const ids = tables.flatMap((table) =>
     reached
       .of(table)

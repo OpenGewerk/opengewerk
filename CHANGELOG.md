@@ -110,9 +110,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
-- Die Auskunft an einen Kunden nennt in der Historie seiner Zeilen keinen Schlüssel mehr, der auf die Zeile eines
-  anderen zeigt (#1218). Kam etwa ein Objekt von einem anderen Kunden zu ihm, stand dessen Kennung beim Anlegen und beim
-  Umzug darin. Jetzt steht dort nur, dass ein Wert gesetzt war.
+- Die Auskunft nennt in der Historie der Zeilen keinen Schlüssel mehr, der auf einen anderen Kunden, einen Lead, einen
+  Kontakt oder eine ihrer Zeilen zeigt (#1218, #1223). Kam etwa ein Objekt von einem anderen Kunden zu ihm, stand dessen
+  Kennung beim Anlegen und beim Umzug darin. Jetzt steht dort nur, dass ein Wert gesetzt war. Das gilt auch für die
+  Anlagen, die ein Wartungsvertrag führt, und für den Datensatz, dem eine Frist folgt. Beschäftigte bleiben mit Namen
+  darin.
 
 - Die Auskunft nach Art. 15 DSGVO konnte je nach Plan der Datenbank mit einem Fehler abbrechen (#1220). Welche Spalten
   sie lesen darf, fragte sie über den Namen einer Tabelle, und PostgreSQL konnte das schon für Tabellen des Katalogs
