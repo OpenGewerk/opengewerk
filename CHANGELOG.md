@@ -17,7 +17,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   die Rechnung mit dem Skonto ausgleicht, nimmt es im Dialog „Zahlung erfassen“ und an der Karte „Zahlungseingänge“ der Rechnung mit „… abziehen“ mit. Ein festgeschriebener Beleg zeigt im Kopf das Zahlungsziel und Skonto, mit denen er hinausging, nicht die heutigen des Kunden. Gebucht wird es
   als Minderung der Erlöse je Steuersatz samt Umsatzsteuer, in einer Buchung mit der Zuordnung der Zahlung zur
   Rechnung (der Eingang auf der Bank ist eine eigene), und ein Storno nimmt es zurück. Ob die Umsatzsteuer dabei fällig
-  war, richtet sich nach der Buchung der Rechnung, nicht nach der heutigen Einstellung zur Ist-Versteuerung; das gilt
+  war, richtet sich nach der Buchung der Rechnung, nicht nach der heutigen Einstellung zur Ist-Versteuerung (nur wo die Buchung es nicht erkennen lässt, entscheidet
+  weiter die Einstellung); das gilt
   seitdem auch für die Zuordnung ohne Skonto (#1228). Ein Skonto wird je Rechnung einmal gewährt, auch wenn eine Zahlung daneben
   storniert wird. Abschlagsrechnungen bieten kein Skonto an, bis geklärt ist, wie die Schlussrechnung es abzieht.
   Migration 0179, Fassung 17 von `DocumentContent`. Warum: Ein Zahlungsziel gab es nur für den Betrieb und den

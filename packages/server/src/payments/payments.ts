@@ -1,9 +1,9 @@
 import {
-  type AccountPurpose,
   accountFor,
   allocationBookingOf,
   allocationPosting,
   type BilledAmount,
+  bookedTaxationOf,
   cashDiscountLastDay,
   cashDiscountPosting,
   cashDiscountRefusal,
@@ -524,17 +524,11 @@ async function cashAccountingOf(tx: TenantTransaction, content: DocumentContent)
 
 /**
  * How an invoice is booked in the journal (#322), and whether taxed on what
- * is received, read off its own booking (#1228). The setting for the day of
- * the work can change after the invoice was booked, as a new period from a
- * day before it; what is booked on a payment and on a discount follows where
- * the tax of the invoice is, not the setting today.
- *
- * Taxed on what is received, an invoice books no line on tax due: its own
- * tax goes to tax not due. Taxed on what is agreed it books its own tax on
- * tax due, and a final invoice moves the tax of progress invoices not paid by
- * the work from tax not due to due, so a line on tax not due says nothing.
- * Where the booking has no line on either, it carries no tax to tell by, and
- * the setting decides as before; null there.
+ * is received, read off its own booking (#1228) by `bookedTaxationOf`. The
+ * setting for the day of the work can change after the invoice was booked, as
+ * a new period from a day before it; what is booked on a payment and on a
+ * discount follows where the tax of the invoice is, not the setting today.
+ * Where the booking does not tell, the setting decides as before; null there.
  */
 async function invoiceBookingOf(
   tx: TenantTransaction,
@@ -542,7 +536,11 @@ async function invoiceBookingOf(
   documentId: DocumentId,
 ): Promise<{ readonly booked: boolean; readonly cashAccounting: boolean | null }> {
   const rows = await tx
-    .select({ bookedOn: journalEntries.bookedOn, account: journalLines.account })
+    .select({
+      bookedOn: journalEntries.bookedOn,
+      account: journalLines.account,
+      side: journalLines.side,
+    })
     .from(journalEntries)
     .leftJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
     .where(and(eq(journalEntries.documentId, documentId), eq(journalEntries.kind, 'regular')))
@@ -551,22 +549,16 @@ async function invoiceBookingOf(
     return { booked: false, cashAccounting: null }
   }
 
-  const on = (purposes: readonly AccountPurpose[]) =>
-    rows.some(
-      (row) =>
-        row.account !== null &&
-        purposes.some(
-          (purpose) => accountFor(chart, purpose, row.bookedOn as IsoDate).number === row.account,
-        ),
-    )
-
-  if (on(['output_vat_standard', 'output_vat_reduced'])) {
-    return { booked: true, cashAccounting: false }
-  }
-
   return {
     booked: true,
-    cashAccounting: on(['output_vat_not_due_standard', 'output_vat_not_due_reduced']) ? true : null,
+    cashAccounting: bookedTaxationOf(
+      chart,
+      rows.flatMap((row) =>
+        row.account === null || (row.side !== 'debit' && row.side !== 'credit')
+          ? []
+          : [{ account: row.account, side: row.side, bookedOn: row.bookedOn as IsoDate }],
+      ),
+    ),
   }
 }
 

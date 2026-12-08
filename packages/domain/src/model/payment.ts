@@ -357,11 +357,10 @@ export function cashDiscountRefusal(
 
   const granted = payment.grantedCents ?? 0
 
-  if (granted > 0 && payment.discountCents + granted > (offered.amountCents ?? 0)) {
-    return (
-      `Für die Rechnung ${named} ist schon ${euros.format(granted / 100)} Skonto gewährt, ` +
-      `angeboten hat sie ${euros.format((offered.amountCents ?? 0) / 100)}.`
-    )
+  // Once for an invoice, also where less than offered was taken the first
+  // time: a payment beside it that was taken back leaves no second discount.
+  if (granted > 0) {
+    return `Für die Rechnung ${named} ist schon ${euros.format(granted / 100)} Skonto gewährt, und Skonto gibt es je Rechnung einmal.`
   }
 
   if (payment.discountCents > (offered.amountCents ?? 0)) {

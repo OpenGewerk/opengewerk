@@ -53,11 +53,14 @@ const discountFields = ['cashDiscountHundredths', 'cashDiscountDays'] as const
  * the draft keeps the pair of the issued document. Zero and zero, no
  * discount, stays as it is.
  */
-function wantedDiscount(fixed: Values, head: SyncConflict | undefined): Record<string, unknown> {
+function wantedDiscount(
+  fixed: Values,
+  head: SyncConflict | undefined,
+): { readonly values: Record<string, unknown>; readonly kept: boolean } {
   const wanted = head?.wanted ?? {}
 
   if (discountFields.every((field) => wanted[field] === undefined)) {
-    return {}
+    return { values: {}, kept: false }
   }
 
   const pair = { ...picked(head?.seen ?? {}, discountFields), ...picked(wanted, discountFields) }
@@ -65,12 +68,16 @@ function wantedDiscount(fixed: Values, head: SyncConflict | undefined): Record<s
   const days = pair['cashDiscountDays']
 
   if (hundredths !== undefined && days !== undefined && (hundredths === null) === (days === null)) {
-    return { cashDiscountHundredths: hundredths, cashDiscountDays: days }
+    return { values: { cashDiscountHundredths: hundredths, cashDiscountDays: days }, kept: false }
   }
 
+  // The change of the device is lost here, and the draft says so.
   return {
-    cashDiscountHundredths: fixed['cashDiscountHundredths'] ?? null,
-    cashDiscountDays: fixed['cashDiscountDays'] ?? null,
+    values: {
+      cashDiscountHundredths: fixed['cashDiscountHundredths'] ?? null,
+      cashDiscountDays: fixed['cashDiscountDays'] ?? null,
+    },
+    kept: true,
   }
 }
 
@@ -185,10 +192,11 @@ export async function draftFromFixed(
   const kind = documentKindOf(fixed)
   const named = `${documentKindLabel[kind]}${number ? ` ${number}` : ''}`
   const reference = supplement ? `Nachtrag zu ${named}` : `Geänderte Fassung von ${named}`
+  const discount = wantedDiscount(fixed, head)
   const values = {
     ...picked(fixed, headFields),
     ...picked(head?.wanted ?? {}, headFields),
-    ...wantedDiscount(fixed, head),
+    ...discount.values,
   }
   const given = typeof values['subject'] === 'string' ? values['subject'].trim() : ''
   const subject = given === '' ? reference : `${reference}: ${given}`
@@ -248,5 +256,13 @@ export async function draftFromFixed(
     }
   }
 
-  return { outcome: 'made', id: made.id, subject }
+  return discount.kept
+    ? {
+        outcome: 'made',
+        id: made.id,
+        subject:
+          `${subject}. Das Skonto, das auf diesem Gerät geändert wurde, ließ sich nicht ganz ` +
+          'übernehmen; der Entwurf hat das des festgeschriebenen Belegs, bitte dort prüfen',
+      }
+    : { outcome: 'made', id: made.id, subject }
 }

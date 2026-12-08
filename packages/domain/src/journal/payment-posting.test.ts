@@ -1,12 +1,15 @@
+import type { IsoDate } from '@opengewerk/platform-domain'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import type { BilledAmount, RateTotal } from '../rules/invoice.js'
 import type { VatRate } from '../rules/tax.js'
 import { isBalanced, journalEntryProblem } from './journal.js'
+import { accountFor } from '../chart/chart.js'
 import {
   allocationBookingOf,
   allocationPosting,
+  bookedTaxationOf,
   cashDiscountPosting,
   combinedPosting,
   paymentBookingText,
@@ -380,5 +383,48 @@ describe('what a cash discount books (#329)', () => {
         },
       ),
     )
+  })
+})
+
+/**
+ * How an invoice was taxed, read off its own booking (#1228): a line on tax
+ * due says agreed, a credit on tax not due says received, and a debit on tax
+ * not due alone says neither, as a final invoice under either can leave it.
+ */
+describe('the taxation a booking of an invoice shows', () => {
+  const on = '2026-09-15' as IsoDate
+  const account = (purpose: Parameters<typeof accountFor>[1]) =>
+    accountFor('skr03', purpose, on).number
+  const line = (
+    purpose: Parameters<typeof accountFor>[1],
+    side: 'debit' | 'credit',
+  ): { account: string; side: 'debit' | 'credit'; bookedOn: IsoDate } => ({
+    account: account(purpose),
+    side,
+    bookedOn: on,
+  })
+
+  it('is agreed with a line on tax due, also beside the move of progress invoices', () => {
+    expect(bookedTaxationOf('skr03', [line('output_vat_standard', 'credit')])).toBe(false)
+    expect(
+      bookedTaxationOf('skr03', [
+        line('output_vat_not_due_standard', 'debit'),
+        line('output_vat_standard', 'credit'),
+      ]),
+    ).toBe(false)
+    expect(bookedTaxationOf('skr03', [line('output_vat_reduced', 'debit')])).toBe(false)
+  })
+
+  it('is received with a credit on tax not due', () => {
+    expect(bookedTaxationOf('skr03', [line('output_vat_not_due_standard', 'credit')])).toBe(true)
+    expect(bookedTaxationOf('skr03', [line('output_vat_not_due_reduced', 'credit')])).toBe(true)
+  })
+
+  it('does not tell with a debit on tax not due alone, nor without a line on tax', () => {
+    expect(bookedTaxationOf('skr03', [line('output_vat_not_due_standard', 'debit')])).toBeNull()
+    expect(
+      bookedTaxationOf('skr03', [line('receivables', 'debit'), line('revenue_standard', 'credit')]),
+    ).toBeNull()
+    expect(bookedTaxationOf('skr03', [])).toBeNull()
   })
 })

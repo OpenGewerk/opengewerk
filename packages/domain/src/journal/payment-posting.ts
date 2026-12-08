@@ -109,6 +109,42 @@ export function allocationBookingOf(document: {
   return withPayment && document.taxTreatment === 'standard' ? 'tax' : 'none'
 }
 
+/**
+ * Whether an invoice was booked taxed on what is received, read off the lines
+ * of its own booking (#1228), or null where they do not tell.
+ *
+ * Taxed on what is received, an invoice never books on tax due, and its own
+ * tax goes to tax not due as a credit. Taxed on what is agreed it books its
+ * own tax on tax due, and a final invoice moves the tax of progress invoices
+ * not paid by the work from tax not due to due, a debit on tax not due. So a
+ * line on tax due says agreed, a credit on tax not due says received. A debit
+ * on tax not due alone says neither: a final invoice under either can leave
+ * it, when its own tax is less than what it takes off, or when the move and
+ * its own tax cancel on tax due. Then, and without any line on tax, null.
+ */
+export function bookedTaxationOf(
+  chart: Chart,
+  lines: readonly {
+    readonly account: string
+    readonly side: 'debit' | 'credit'
+    readonly bookedOn: IsoDate
+  }[],
+): boolean | null {
+  const on = (purposes: readonly (AccountPurpose | null)[], line: (typeof lines)[number]) =>
+    purposes.some(
+      (purpose) =>
+        purpose !== null && accountFor(chart, purpose, line.bookedOn).number === line.account,
+    )
+  const due = Object.values(dueVatOf)
+  const notDue = Object.values(notDueVatOf)
+
+  if (lines.some((line) => on(due, line))) {
+    return false
+  }
+
+  return lines.some((line) => line.side === 'credit' && on(notDue, line)) ? true : null
+}
+
 const revenueOf: Readonly<Record<VatRate, AccountPurpose>> = {
   standard: 'revenue_standard',
   reduced: 'revenue_reduced',

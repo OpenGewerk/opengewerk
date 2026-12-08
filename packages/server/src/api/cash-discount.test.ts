@@ -644,9 +644,10 @@ describe('a payment that takes the cash discount (#329)', () => {
       }).expect(201)
     ).body as { payment: { id: string } }
 
+    // Less than the 23,80 € offered, and still the one discount.
     await pay(north, discounted, {
-      amountCents: 66_620,
-      shares: [{ documentId: invoice, amountCents: 66_620, discountCents: 2_380 }],
+      amountCents: 68_000,
+      shares: [{ documentId: invoice, amountCents: 68_000, discountCents: 1_000 }],
     }).expect(201)
     await http()
       .post(`/payments/${first.payment.id}/reversal`)
@@ -659,13 +660,13 @@ describe('a payment that takes the cash discount (#329)', () => {
       (
         (
           await pay(north, discounted, {
-            amountCents: 47_620,
-            shares: [{ documentId: invoice, amountCents: 47_620, discountCents: 2_380 }],
+            amountCents: 49_000,
+            shares: [{ documentId: invoice, amountCents: 49_000, discountCents: 1_000 }],
           }).expect(422)
         ).body as { message: string }
       ).message,
     ).toBe(
-      `Für die Rechnung ${number} ist schon 23,80\u00a0€ Skonto gewährt, angeboten hat sie 23,80\u00a0€.`,
+      `Für die Rechnung ${number} ist schon 10,00\u00a0€ Skonto gewährt, und Skonto gibt es je Rechnung einmal.`,
     )
     await pay(north, discounted, {
       amountCents: 50_000,
