@@ -58,7 +58,7 @@ import {
   requireSomething,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 
 import { assignDocumentNumber } from '../database/number-ranges.js'
 import {
@@ -658,6 +658,10 @@ export class DocumentsController {
         throw lacking(missing)
       }
 
+      if (content.kind === 'credit_note') {
+        await checkCorrection(tx, dated, content)
+      }
+
       const unconfirmed = closesProgressInvoices(content)
         ? unconfirmedPayments(content.deductions, body)
         : []
@@ -982,6 +986,78 @@ export class DocumentsController {
   }
 
   /**
+   * A Rechnungskorrektur of an issued invoice (#330), as a draft: the
+   * customer, the job, the site, the time of the work and the treatment of
+   * the tax come from the invoice, the lines the office writes, a discount or
+   * lines of the invoice with the quantity taken back, their amounts with the
+   * minus sign. Decided by Moritz on 09.12.2026.
+   *
+   * It names the invoice as its predecessor and is no link of the chain
+   * (`continuesChain`, the index `documents_one_successor`): the chain goes
+   * on behind the invoice, as after a cancellation, and an invoice may have
+   * more than one correction. Its right is the right to write documents, as
+   * for every draft; issuing it takes the right to issue.
+   */
+  @Post(':id/corrections')
+  @RequiresPermission('document.write')
+  async correction(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
+    return this.database.forTenant(identity, async (tx) => {
+      // A key share, as a successor reads its predecessor: the cancellation
+      // of the invoice, which locks it for update, waits for this or this for
+      // it, and whichever comes second sees what the first left.
+      const [invoice] = await tx
+        .select()
+        .from(documents)
+        .where(and(eq(documents.id, id as DocumentId), isNull(documents.deletedAt)))
+        .for('key share')
+
+      if (!invoice) {
+        throw new NotFoundException()
+      }
+
+      if (!isCancellable(invoice.kind)) {
+        throw new BadRequestException(
+          'Korrigiert wird eine Rechnung. Eine Stornorechnung oder eine Rechnungskorrektur wird ' +
+            'nicht korrigiert, und ein anderer Beleg, der nicht mehr stimmt, wird durch einen neuen ersetzt.',
+        )
+      }
+
+      if (invoice.status !== 'issued') {
+        throw new ConflictException(
+          invoice.status === 'draft'
+            ? 'Ein Entwurf wird geändert, nicht korrigiert. Korrigiert wird eine festgeschriebene Rechnung.'
+            : 'Eine stornierte Rechnung wird nicht mehr korrigiert.',
+        )
+      }
+
+      const [created] = await tx
+        .insert(documents)
+        .values({
+          tenantId: identity.tenantId,
+          createdBy: identity.userId,
+          customerId: invoice.customerId,
+          jobId: invoice.jobId,
+          siteId: invoice.siteId,
+          installationId: invoice.installationId,
+          predecessorDocumentId: invoice.id,
+          kind: 'credit_note',
+          documentDate: todayInGermany(),
+          subject: invoice.subject,
+          taxTreatment: invoice.taxTreatment,
+          serviceFrom: invoice.serviceFrom,
+          serviceUntil: invoice.serviceUntil,
+        })
+        .returning()
+
+      if (!created) {
+        throw new Error('The correction was written and is not readable afterwards.')
+      }
+
+      return created
+    })
+  }
+
+  /**
    * Cancelling an invoice, section 4.2 and leading decision 4: an issued
    * invoice is never changed and never deleted, it is cancelled by an invoice
    * of its own that turns every figure round, and both stay in the books.
@@ -1149,6 +1225,84 @@ async function datedForIssue(
   return dated ?? document
 }
 
+/**
+ * What a Rechnungskorrektur has to be before it is issued (#330): a
+ * correction of an invoice that is still issued, under the same treatment of
+ * the tax, that lessens what the invoice asks for and does not take back more
+ * than it still asks for after the corrections issued before. The invoice is
+ * locked already: the route of issuing locks the predecessor of every draft.
+ */
+async function checkCorrection(
+  tx: TenantTransaction,
+  correction: DocumentRow,
+  content: DocumentContent,
+): Promise<void> {
+  const [invoice] =
+    correction.predecessorDocumentId === null
+      ? []
+      : await tx
+          .select()
+          .from(documents)
+          .where(
+            and(eq(documents.id, correction.predecessorDocumentId), isNull(documents.deletedAt)),
+          )
+
+  if (!invoice || !isCancellable(invoice.kind)) {
+    throw new UnprocessableEntityException(
+      'Eine Rechnungskorrektur gehört zu einer Rechnung, und diese gibt es nicht mehr.',
+    )
+  }
+
+  const named = `${documentTitle(invoice.kind)} ${invoice.number ?? ''}`.trim()
+
+  if (invoice.status !== 'issued') {
+    throw new ConflictException(
+      `Die ${named} ist storniert. Eine stornierte Rechnung wird nicht mehr korrigiert.`,
+    )
+  }
+
+  if (content.taxTreatment !== invoice.taxTreatment) {
+    throw new UnprocessableEntityException(
+      `Die Rechnungskorrektur rechnet die Umsatzsteuer wie die ${named}, die sie korrigiert.`,
+    )
+  }
+
+  if (content.billed.grossCents >= 0) {
+    throw new UnprocessableEntityException(
+      'Eine Rechnungskorrektur mindert, was die Rechnung fordert: Ihr Gesamtbetrag ist kleiner ' +
+        'als null. Die Beträge der Positionen tragen ein Minus.',
+    )
+  }
+
+  // What the invoice asks for, less the corrections issued before this one,
+  // each as it was frozen.
+  const frozen = await tx
+    .select({ kind: documents.kind, content: documentSnapshots.content })
+    .from(documents)
+    .innerJoin(documentSnapshots, eq(documentSnapshots.documentId, documents.id))
+    .where(
+      and(
+        or(
+          eq(documents.id, invoice.id),
+          and(
+            eq(documents.predecessorDocumentId, invoice.id),
+            eq(documents.kind, 'credit_note'),
+            eq(documents.status, 'issued'),
+          ),
+        ),
+        isNull(documents.deletedAt),
+      ),
+    )
+  const left = frozen.reduce((sum, row) => sum + currentContent(row.content).billed.grossCents, 0)
+
+  if (-content.billed.grossCents > left) {
+    throw new UnprocessableEntityException(
+      `Die Rechnungskorrektur nimmt ${centsFormat.format(-content.billed.grossCents / 100)} zurück, die ${named} ` +
+        `fordert nach ihren Korrekturen aber nur noch ${centsFormat.format(left / 100)}.`,
+    )
+  }
+}
+
 /** A report the customer signed and nobody issued yet, which a signature fixed without a number. */
 function isSignedReport(document: Pick<DocumentRow, 'kind' | 'status'>): boolean {
   return document.status === 'signed' && document.kind === 'time_and_material_report'
@@ -1215,6 +1369,9 @@ export async function cancelInvoice(
       and(
         eq(documents.predecessorDocumentId, original.id),
         eq(documents.status, 'issued'),
+        // A correction names the invoice without building on it (#330); it
+        // is refused below with a sentence of its own.
+        ne(documents.kind, 'credit_note'),
         isNull(documents.deletedAt),
       ),
     )
@@ -1228,6 +1385,31 @@ export async function cancelInvoice(
     throw new ConflictException(
       `Auf diese Rechnung baut die ${title} ${later.number ?? ''} auf. ` +
         'Erst jene stornieren, dann diese.',
+    )
+  }
+
+  // A correction issued on it lessened it already (#330). The cancellation
+  // mirrors the whole invoice and would take that part back a second time,
+  // and a correction is never cancelled: what is still wrong, another
+  // correction puts right.
+  const [corrected] = await tx
+    .select({ number: documents.number })
+    .from(documents)
+    .where(
+      and(
+        eq(documents.predecessorDocumentId, original.id),
+        eq(documents.kind, 'credit_note'),
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+      ),
+    )
+    .limit(1)
+
+  if (corrected) {
+    throw new ConflictException(
+      `Zu dieser Rechnung gibt es die Rechnungskorrektur ${corrected.number ?? ''}. Eine ` +
+        'korrigierte Rechnung wird nicht storniert: Was noch nicht stimmt, korrigiert eine ' +
+        'weitere Rechnungskorrektur.',
     )
   }
 

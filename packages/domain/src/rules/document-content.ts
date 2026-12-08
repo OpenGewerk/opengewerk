@@ -8,6 +8,7 @@ import {
   zeroRateDeclarations,
 } from '../model/document.js'
 import type {
+  CorrectionContent,
   DeductionContent,
   DeliveredContent,
   DocumentContent,
@@ -125,6 +126,12 @@ export interface ContentSources {
    * none, as for every report signed without one and every other kind.
    */
   readonly zeroRateDeclaration?: string | null
+  /**
+   * The invoice a Rechnungskorrektur corrects (#330), as it names it. Left
+   * out, it is none, as for every kind but a correction; a cancellation is
+   * mirrored out of its invoice instead, see `cancellationOf`.
+   */
+  readonly corrects?: CorrectionContent | null
 }
 
 /**
@@ -272,9 +279,10 @@ export function documentContent(rules: RuleSet, sources: ContentSources): Docume
     signature: sources.signature,
     deductions: sources.deductions,
     billed,
-    // Only a cancellation cancels something, and it is not put together here
-    // but mirrored out of its invoice: see `cancellationOf`.
-    corrects: null,
+    // A correction names the invoice it corrects (#330). A cancellation is
+    // not put together here but mirrored out of its invoice: see
+    // `cancellationOf`.
+    corrects: document.kind === 'credit_note' ? (sources.corrects ?? null) : null,
     paymentTerm: paymentTermOf(
       document.kind,
       sources.paymentTermDays,

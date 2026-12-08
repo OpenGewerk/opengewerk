@@ -1,0 +1,305 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import type { DocumentContent } from '@opengewerk/domain'
+import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { ApiModule } from './api.module.js'
+import { as, testIdentities as identities } from './test-identity.js'
+import { invoiceable, readyToInvoice } from './test-invoice.js'
+
+/**
+ * The Rechnungskorrektur of #330, as far as its document goes: made as a
+ * draft at an issued invoice, issued with the next number of the invoices
+ * once it lessens what the invoice still asks for, named in its content, no
+ * link of the chain, and a corrected invoice is cancelled no more.
+ */
+
+const north = { id: newId<'tenant'>(), name: 'Elektro Nord GmbH' }
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+let storageRoot: string
+let customerId: string
+
+const standIn: Renderer = () => Promise.resolve(new TextEncoder().encode('%PDF-1.7 Probedruck'))
+
+const office = () => as(north.id, 'office')
+
+interface DocumentRow {
+  readonly id: string
+  readonly kind: string
+  readonly status: string
+  readonly number: string | null
+  readonly predecessorDocumentId: string | null
+  readonly customerId: string
+  readonly taxTreatment: string
+  readonly serviceFrom: string | null
+  readonly serviceUntil: string | null
+}
+
+function http() {
+  return request(app.getHttpServer())
+}
+
+async function draft(kind: string, fields: Record<string, unknown> = {}) {
+  const created = await http()
+    .post('/documents')
+    .set('x-test-identity', office())
+    .send({ customerId, kind, documentDate: '2026-09-18', ...fields })
+    .expect(201)
+
+  return created.body as DocumentRow
+}
+
+async function add(documentId: string, body: Record<string, unknown>) {
+  await http()
+    .post(`/documents/${documentId}/lines`)
+    .set('x-test-identity', office())
+    .send(body)
+    .expect(201)
+}
+
+function issue(documentId: string) {
+  return http().post(`/documents/${documentId}/issue`).set('x-test-identity', office())
+}
+
+function correct(documentId: string) {
+  return http().post(`/documents/${documentId}/corrections`).set('x-test-identity', office())
+}
+
+async function snapshotOf(documentId: string) {
+  const { rows } = await admin.query<{ content: DocumentContent }>(
+    'select content from document_snapshots where document_id = $1',
+    [documentId],
+  )
+
+  return rows[0]?.content
+}
+
+const period = { serviceFrom: '2026-09-01', serviceUntil: '2026-09-15' }
+
+/** A final invoice of 1.000,00 € net, 1.190,00 € gross, issued. */
+async function issuedInvoice(kind = 'final_invoice') {
+  const invoice = await draft(kind, period)
+
+  await add(invoice.id, {
+    designation: 'Zählerschrank setzen',
+    quantityMilli: 1000,
+    unit: 'flat_rate',
+    unitPriceCents: 100_000,
+  })
+
+  return (await issue(invoice.id).expect(201)).body as DocumentRow
+}
+
+/** A draft correction of the invoice with one line of this net amount, a minus for a lessening. */
+async function correctionOf(invoiceId: string, netCents: number) {
+  const correction = (await correct(invoiceId).expect(201)).body as DocumentRow
+
+  await add(correction.id, {
+    designation: 'Nachlass',
+    quantityMilli: 1000,
+    unit: 'flat_rate',
+    unitPriceCents: netCents,
+  })
+
+  return correction
+}
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [north.id, north.name])
+  await readyToInvoice(admin, north.id)
+
+  storageRoot = mkdtempSync(join(tmpdir(), 'opengewerk-korrektur-'))
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [
+      ApiModule.create(database, identities, {
+        files: new FileStore(storageRoot),
+        renderer: standIn,
+      }),
+    ],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+
+  const customer = await http()
+    .post('/customers')
+    .set('x-test-identity', office())
+    .send({ kind: 'business', name: 'Autohaus Brenner OHG', ...invoiceable })
+    .expect(201)
+
+  customerId = (customer.body as { id: string }).id
+})
+
+afterAll(async () => {
+  await app.close()
+  await database.close()
+  await admin.end()
+  rmSync(storageRoot, { recursive: true, force: true })
+})
+
+describe('a Rechnungskorrektur (#330)', () => {
+  it('is made as a draft at an issued invoice, with its customer, its tax and its time of work', async () => {
+    const invoice = await issuedInvoice()
+    const correction = (await correct(invoice.id).expect(201)).body as DocumentRow
+
+    expect(correction).toMatchObject({
+      kind: 'credit_note',
+      status: 'draft',
+      number: null,
+      predecessorDocumentId: invoice.id,
+      customerId,
+      taxTreatment: invoice.taxTreatment,
+      serviceFrom: '2026-09-01',
+      serviceUntil: '2026-09-15',
+    })
+
+    const { rows } = await admin.query<{ n: number }>(
+      'select count(*)::int as n from document_lines where document_id = $1',
+      [correction.id],
+    )
+
+    expect(rows[0]?.n).toBe(0)
+  })
+
+  it('is made of an issued invoice only', async () => {
+    const open = await draft('final_invoice', period)
+    const quote = await draft('quote')
+
+    expect(((await correct(open.id).expect(409)).body as { message: string }).message).toMatch(
+      /Ein Entwurf wird geändert, nicht korrigiert/u,
+    )
+    expect(((await correct(quote.id).expect(400)).body as { message: string }).message).toMatch(
+      /Korrigiert wird eine Rechnung/u,
+    )
+
+    const cancelled = await issuedInvoice()
+
+    await http()
+      .post(`/documents/${cancelled.id}/cancellation`)
+      .set('x-test-identity', office())
+      .expect(201)
+    expect(((await correct(cancelled.id).expect(409)).body as { message: string }).message).toBe(
+      'Eine stornierte Rechnung wird nicht mehr korrigiert.',
+    )
+
+    const { rows } = await admin.query<{ id: string }>(
+      `select id from documents where kind = 'cancellation_invoice' and predecessor_document_id = $1`,
+      [cancelled.id],
+    )
+
+    expect(
+      ((await correct(rows[0]?.id ?? '').expect(400)).body as { message: string }).message,
+    ).toMatch(/Korrigiert wird eine Rechnung/u)
+  })
+
+  it('is issued with the next number of the invoices, naming the invoice and lessening it', async () => {
+    const invoice = await issuedInvoice()
+    const correction = await correctionOf(invoice.id, -20_000)
+    const issued = (await issue(correction.id).expect(201)).body as DocumentRow
+
+    expect(issued.number?.slice(0, 3)).toBe(invoice.number?.slice(0, 3))
+    expect(Number(issued.number?.slice(-4))).toBe(Number(invoice.number?.slice(-4)) + 1)
+
+    const content = await snapshotOf(correction.id)
+
+    expect(content?.corrects).toEqual({
+      kind: 'final_invoice',
+      number: invoice.number,
+      documentDate: expect.any(String),
+    })
+    expect(content?.billed.grossCents).toBe(-23_800)
+  })
+
+  it('is refused when it does not lessen the invoice, or takes back more than it still asks for', async () => {
+    const invoice = await issuedInvoice()
+    const raising = await correctionOf(invoice.id, 20_000)
+
+    expect(((await issue(raising.id).expect(422)).body as { message: string }).message).toMatch(
+      /Ihr Gesamtbetrag ist kleiner als null/u,
+    )
+
+    // 1.190,00 € asked for: 714,00 € taken back first, then 476,00 € more is
+    // all of it, and one cent more is too much.
+    await issue((await correctionOf(invoice.id, -60_000)).id).expect(201)
+
+    const tooMuch = await correctionOf(invoice.id, -40_001)
+
+    expect(((await issue(tooMuch.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur nimmt 476,01\u00a0€ zurück, die Rechnung ${invoice.number ?? ''} fordert nach ihren Korrekturen aber nur noch 476,00\u00a0€.`,
+    )
+    await issue((await correctionOf(invoice.id, -40_000)).id).expect(201)
+  })
+
+  it('takes the treatment of the tax of the invoice', async () => {
+    const invoice = await issuedInvoice()
+    const correction = await correctionOf(invoice.id, -20_000)
+
+    await http()
+      .patch(`/documents/${correction.id}`)
+      .set('x-test-identity', office())
+      .send({ taxTreatment: 'small_business' })
+      .expect(200)
+    expect(((await issue(correction.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur rechnet die Umsatzsteuer wie die Rechnung ${invoice.number ?? ''}, die sie korrigiert.`,
+    )
+  })
+
+  it('is no link of the chain, and an invoice may have more than one', async () => {
+    const progress = await issuedInvoice('progress_invoice')
+
+    await issue((await correctionOf(progress.id, -10_000)).id).expect(201)
+    await issue((await correctionOf(progress.id, -10_000)).id).expect(201)
+
+    // The chain goes on behind the invoice.
+    await http()
+      .post(`/documents/${progress.id}/successors`)
+      .set('x-test-identity', office())
+      .send({ kind: 'final_invoice', documentDate: '2026-09-18' })
+      .expect(201)
+  })
+
+  it('keeps the corrected invoice from being cancelled, and a draft correction of a cancelled one from being issued', async () => {
+    const invoice = await issuedInvoice()
+    const correction = await correctionOf(invoice.id, -20_000)
+    const issued = (await issue(correction.id).expect(201)).body as DocumentRow
+
+    expect(
+      (
+        (
+          await http()
+            .post(`/documents/${invoice.id}/cancellation`)
+            .set('x-test-identity', office())
+            .expect(409)
+        ).body as { message: string }
+      ).message,
+    ).toBe(
+      `Zu dieser Rechnung gibt es die Rechnungskorrektur ${issued.number ?? ''}. Eine korrigierte Rechnung wird nicht storniert: Was noch nicht stimmt, korrigiert eine weitere Rechnungskorrektur.`,
+    )
+
+    const other = await issuedInvoice()
+    const waiting = await correctionOf(other.id, -20_000)
+
+    await http()
+      .post(`/documents/${other.id}/cancellation`)
+      .set('x-test-identity', office())
+      .expect(201)
+    expect(((await issue(waiting.id).expect(409)).body as { message: string }).message).toBe(
+      `Die Rechnung ${other.number ?? ''} ist storniert. Eine stornierte Rechnung wird nicht mehr korrigiert.`,
+    )
+  })
+})

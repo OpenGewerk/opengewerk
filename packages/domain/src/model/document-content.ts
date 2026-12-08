@@ -325,7 +325,10 @@ export interface DocumentContent {
    * same figures as the totals whenever nothing is deducted.
    */
   readonly billed: BilledAmount
-  /** The invoice this one cancels. Null for everything but a cancellation. */
+  /**
+   * The invoice this one cancels or corrects. Null for everything but a
+   * cancellation and a Rechnungskorrektur (#330).
+   */
   readonly corrects: CorrectionContent | null
   /**
    * When the customer has to pay. Null for every kind that states no term, see
