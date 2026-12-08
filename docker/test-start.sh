@@ -883,7 +883,11 @@ if command -v flock > /dev/null 2>&1; then
   wait "$killed" 2> /dev/null || true
   # Its call to Docker still holds flock; let it go, and wait until it has.
   : > "$go"
-  flock -w 10 "$work/docker/.start.lock" true
+  # BusyBox has no flock -w.
+  for _ in $(seq 100); do
+    flock -n "$work/docker/.start.lock" true && break
+    sleep 0.1
+  done
   if [ ! -d "$work/docker/.start.lock.d" ] || [ ! -e "$work/docker/.start.lock.flock" ]; then
     printf 'FEHLER: der abgebrochene Start ließ kein Paar aus Sperre und Kennzeichen liegen\n'
     exit 1
