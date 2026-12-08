@@ -53,8 +53,7 @@ fail() {
 # One start at a time for an installation (opengewerk#1197): a second one
 # would ask the volume while the first moves the cluster, and stop the
 # database the first is moving or migrating. Held until this script ends,
-# also when it is killed, so none is left behind. Where the system has no
-# flock, starts are not held apart, as before. Opened for writing where this
+# also when it is killed, so none is left behind. Opened for writing where this
 # user may, since NFS locks only a descriptor open for writing; for reading
 # where not: the update from the office starts as root, and a file it made is
 # one the owner of the installation may read but not write.
@@ -67,6 +66,15 @@ if command -v flock > /dev/null 2>&1; then
   fi
   flock -n 9 ||
     fail 'Für diese Instanz läuft gerade ein anderer Start. Dieser ändert nichts; ist der andere durch, läuft die Instanz.'
+else
+  # Without flock, as in Git Bash or on macOS, a directory: mkdir makes it or
+  # finds it in one step. It goes when this script ends, also on Ctrl+C; a
+  # start killed hard leaves it, and the next one says how to remove it.
+  if ! mkdir "$here/.start.lock.d" 2> /dev/null; then
+    fail "Für diese Instanz läuft gerade ein anderer Start, oder ein abgebrochener hat seine Sperre hinterlassen. Dieser ändert nichts. Läuft sicher keiner mehr: rm -r \"$here/.start.lock.d\", dann noch einmal starten."
+  fi
+  trap 'rmdir "$here/.start.lock.d" 2> /dev/null' EXIT
+  trap 'exit 1' INT TERM HUP
 fi
 
 # The prefix goes into the name of a variable that is read with eval below,
