@@ -98,7 +98,7 @@ export const accessRoots: Readonly<Record<PersonalSubject, string>> = {
  * (`user_id`, `…_by`) is read by that column as well (`accountColumns`).
  */
 export const accessWays: Readonly<Record<PersonalSubject, readonly string[]>> = {
-  customer: ['audit_entries', 'mail_outbox', 'secrets', 'sync_conflicts'],
+  customer: ['audit_entries', 'mail_outbox', 'mail_subjects', 'secrets', 'sync_conflicts'],
   contact: ['access_requests', 'audit_entries', 'communications', 'mail_outbox'],
   prospect: ['audit_entries', 'mail_outbox'],
   person: ['audit_entries', 'invitations', 'memberships'],
@@ -690,6 +690,20 @@ async function customerReport(
   reached.add('secrets', await rowsWhere(tx, schema, 'secrets', 'record_id', ids))
   reached.add('sync_conflicts', await rowsWhere(tx, schema, 'sync_conflicts', 'record_id', ids))
   reached.add('mail_outbox', await mailsTo(tx, schema, [customer['email']]))
+  // Which mails were about it when they were written, with the sites each
+  // named then, its own or since another's (opengewerk#1215): keys alone. A
+  // mail about a site of it from when the site was another customer's stays
+  // out, and so does any other customer a mail of it named.
+  const aboutHim = (await rowsWhere(tx, schema, 'mail_subjects', 'record_id', [customerId]))
+    .filter((row) => row['kind'] === 'customer')
+    .map((row) => String(row['mail_id']))
+
+  reached.add(
+    'mail_subjects',
+    (await rowsWhere(tx, schema, 'mail_subjects', 'mail_id', aboutHim)).filter(
+      (row) => row['kind'] === 'site' || row['record_id'] === customerId,
+    ),
+  )
 
   return finish(tx, 'customer', customerId, reached, [])
 }

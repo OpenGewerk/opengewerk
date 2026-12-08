@@ -286,6 +286,11 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   },
   // The signature under the mails of the business.
   mail_settings: business('signature'),
+  // Which customers and sites a mail was about when it was written
+  // (opengewerk#1215): keys without a name. It outlives the deletion of a
+  // customer, so that a later one still finds a mail about what moved
+  // (ADR 0013).
+  mail_subjects: { about: ['customer'], columns: ['mail_id', 'record_id'] },
   maintenance_contracts: {
     about: ['customer'],
     columns: ['customer_id', 'site_id', 'quote_id', 'installation_ids', 'designation'],

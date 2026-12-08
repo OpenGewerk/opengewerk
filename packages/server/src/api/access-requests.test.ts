@@ -471,6 +471,7 @@ describe('the answer to a customer', () => {
         'job_notes',
         'jobs',
         'mail_outbox',
+        'mail_subjects',
         'sites',
       ].sort(),
     )
@@ -507,6 +508,94 @@ describe('the answer to a customer', () => {
     expect(text).not.toContain(south)
     // Its contact is a person of its own, with an answer of its own.
     expect(text).not.toContain('paul@')
+  })
+
+  // The answer says which mails were about him or one of his sites when they
+  // were written, by their keys, and none about somebody else
+  // (opengewerk#1215).
+  it('gives which mails were about him, and none about somebody else', async () => {
+    const { customer } = await seidel()
+    const other = newId<'customer'>()
+    const [theirs, came, went] = [newId<'site'>(), newId<'site'>(), newId<'site'>()]
+    const [mine, notMine, before, gone] = [
+      newId<'task'>(),
+      newId<'task'>(),
+      newId<'task'>(),
+      newId<'task'>(),
+    ]
+    const [aboutHim, aboutThem, aboutCame, aboutWent] = [newId(), newId(), newId(), newId()]
+    const [shared, aboutBoth] = [newId<'task'>(), newId()]
+    const mail = (id: string, task: string) =>
+      `insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject,
+                                body, task_id)
+       values ('${id}', '${north}', 'task_due', 'task_due:${id}', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+               'Fällig', 'Objekt', '${task}')`
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Otto Andere');
+       insert into sites (id, tenant_id, customer_id, designation) values ('${theirs}', '${north}', '${other}', 'Scheune');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         select '${mine}', '${north}', 'Zähler', current_date, 'bruno', id from sites
+          where customer_id = '${customer}' limit 1;
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${notMine}', '${north}', 'Zähler', current_date, 'bruno', '${theirs}');
+       ${mail(aboutHim, mine)};
+       ${mail(aboutThem, notMine)};
+       -- A site of the other that came to him later, with a mail from before.
+       insert into sites (id, tenant_id, customer_id, designation) values ('${came}', '${north}', '${other}', 'Remise');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${before}', '${north}', 'Zähler', current_date, 'bruno', '${came}');
+       ${mail(aboutCame, before)};
+       -- A site of his that went to the other since, with a mail from his time.
+       insert into sites (id, tenant_id, customer_id, designation) values ('${went}', '${north}', '${customer}', 'Laube');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${gone}', '${north}', 'Zähler', current_date, 'bruno', '${went}');
+       ${mail(aboutWent, gone)};
+       -- A task of the other at a site of his: its mail is about both.
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, customer_id, site_id)
+         select '${shared}', '${north}', 'Zähler', current_date, 'bruno', '${other}', site_id from tasks
+          where id = '${mine}';
+       ${mail(aboutBoth, shared)};
+       commit;
+       begin;
+       set local app.user_id = 'bruno';
+       update sites set customer_id = '${customer}' where id = '${came}';
+       update sites set customer_id = '${other}' where id = '${went}';
+       commit;`,
+    )
+    const [hisSite] = (
+      await admin.query<{ site_id: string }>('select site_id from tasks where id = $1', [mine])
+    ).rows
+
+    const id = (await record('customer', customer).expect(201)).body.request.id as string
+    const { json } = await answerOf(id)
+
+    expect(
+      (json.tables['mail_subjects'] ?? [])
+        .map(
+          (row) => `${String(row['mail_id'])}:${String(row['kind'])}:${String(row['record_id'])}`,
+        )
+        .filter((row) =>
+          [aboutHim, aboutThem, aboutCame, aboutWent, aboutBoth].some((mail) =>
+            row.startsWith(mail),
+          ),
+        )
+        .sort(),
+    ).toEqual(
+      [
+        `${aboutHim}:customer:${customer}`,
+        `${aboutHim}:site:${hisSite?.site_id ?? ''}`,
+        `${aboutWent}:customer:${customer}`,
+        `${aboutBoth}:customer:${customer}`,
+        `${aboutBoth}:site:${hisSite?.site_id ?? ''}`,
+        `${aboutWent}:site:${went}`,
+      ].sort(),
+    )
+    expect(JSON.stringify(json.tables['mail_subjects'])).not.toContain(other)
+    expect(JSON.stringify(json.tables['mail_subjects'])).not.toContain(theirs)
+    expect(JSON.stringify(json.tables['mail_subjects'])).not.toContain(came)
   })
 
   it('stands in the change log with who drew it, and comes again on request', async () => {

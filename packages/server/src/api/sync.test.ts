@@ -381,6 +381,8 @@ describe('the tables', () => {
       // themselves (#317), kept at the desk.
       name === 'erasures' ||
       name === 'erasure_automations' ||
+      // What each mail was about, which a deletion reads (opengewerk#1215).
+      name === 'mail_subjects' ||
       // The requests for deletion (#845), recorded and answered at the desk.
       name === 'erasure_requests' ||
       // The requests for access (#318) as well.

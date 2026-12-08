@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addMonths, berlinClock, type TenantId } from '@opengewerk/domain'
+import { addMonths, berlinClock, erasureKindWords, type TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
@@ -956,6 +956,232 @@ describe('deleting a site (#848)', () => {
         )
       ).rows,
     ).toEqual([{ redacted_by: 'lena' }])
+  })
+
+  // A task at the site moved to another site before it was deleted: a mail
+  // written about it while it was here names the site, one written since
+  // names the other (opengewerk#1215).
+  it('empties the mails about a task from before it moved to another site, and no later one (#1215)', async () => {
+    const { family, customer, site } = await hollberg()
+    const elsewhere = newId<'site'>()
+    const task = newId<'task'>()
+
+    // The site outlives its customer: what is written about it afterwards is
+    // the site's alone.
+    await deleteCustomer(customer)
+    await pass()
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name) values ('${newId<'customer'>()}', '${north}', 'private', 'Paul Lindner');
+       insert into sites (id, tenant_id, customer_id, designation)
+         select '${elsewhere}', '${north}', id, 'Lindenweg 1' from customers where name = 'Paul Lindner' limit 1;
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${task}', '${north}', 'Zähler bei ${family}', '${today}', 'bruno', '${site}');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                task_id, created_at)
+         values ('${north}', 'task_due', 'task_due:${task}:before', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                 'Fällig: Zähler bei ${family}', 'Objekt: Haus ${family}', '${task}', now());
+       commit;`,
+    )
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       update tasks set site_id = '${elsewhere}' where id = '${task}';
+       commit;`,
+    )
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                task_id, created_at)
+         values ('${north}', 'task_due', 'task_due:${task}:after', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                 'Fällig: Zähler am Lindenweg', 'Objekt: Lindenweg 1', '${task}', now());
+       commit;`,
+    )
+
+    await eraseSites([site]).expect(201)
+
+    expect(
+      (
+        await admin.query(
+          `select cause, subject, last_error from mail_outbox where cause like 'task_due:${task}:%' order by cause`,
+        )
+      ).rows,
+    ).toEqual([
+      { cause: `task_due:${task}:after`, subject: 'Fällig: Zähler am Lindenweg', last_error: null },
+      { cause: `task_due:${task}:before`, subject: '', last_error: 'Objekt gelöscht' },
+    ])
+
+    // Their values in the log are gone, blacked out with the reason of the
+    // deletion, those of the mail from after it are still there, and its line
+    // counts every value it blacked out.
+    const reason = erasureKindWords.site.reason
+    const log = await admin.query<{ cause: string; open: number; redacted: number }>(
+      `select o.cause,
+              count(*) filter (where a.old_value is not null or a.new_value is not null)::int as open,
+              count(old_side.entry_id) filter (where old_side.reason = $1)::int
+                + count(new_side.entry_id) filter (where new_side.reason = $1)::int as redacted
+         from mail_outbox o
+         join audit_entries a on a.table_name = 'mail_outbox' and a.record_id = o.id
+         left join audit_redactions old_side on old_side.entry_id = a.id and old_side.side = 'old'
+         left join audit_redactions new_side on new_side.entry_id = a.id and new_side.side = 'new'
+        where o.cause like 'task_due:${task}:%'
+        group by o.id, o.cause order by o.cause`,
+      [reason],
+    )
+
+    // Every mail of the test has its entries: none can slip through by having none.
+    expect(log.rows.map((row) => row.cause)).toEqual([
+      `task_due:${task}:after`,
+      `task_due:${task}:before`,
+    ])
+
+    for (const row of log.rows) {
+      if (row.cause.endsWith(':after')) {
+        expect([row.cause, row.redacted]).toEqual([row.cause, 0])
+        expect(row.open).toBeGreaterThan(0)
+      } else {
+        expect([row.cause, row.open]).toEqual([row.cause, 0])
+        expect(row.redacted).toBeGreaterThan(0)
+      }
+    }
+
+    const counted = await admin.query<{ redactions: number; total: number }>(
+      `select e.redactions, (select count(*)::int from audit_redactions r where r.reason = $1 and r.created_at = e.created_at) as total
+         from erasures e where e.kind = 'site' and e.record_id = $2`,
+      [reason, site],
+    )
+
+    expect(counted.rows).toHaveLength(1)
+    expect(counted.rows[0]?.redactions).toBe(counted.rows[0]?.total)
+  })
+
+  // A job of another customer at the site: its mail names the site and goes
+  // with it, though that customer stays (opengewerk#1215).
+  it('empties the mails about a job at the site of another customer (#1215)', async () => {
+    const { customer, site } = await hollberg()
+    const other = newId<'customer'>()
+    const job = newId<'job'>()
+
+    await deleteCustomer(customer)
+    await pass()
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Paul Lindner');
+       insert into jobs (id, tenant_id, customer_id, site_id, kind, designation)
+         values ('${job}', '${north}', '${other}', '${site}', 'service', 'Wallbox');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                job_id)
+         values ('${north}', 'job_instructions', 'job_instructions:${job}', 'Elektro Nord', 'paul@lindner.example',
+                 'Paul Lindner', 'Ihr Auftrag', 'Objekt: Haus', '${job}');
+       commit;`,
+    )
+
+    await eraseSites([site]).expect(201)
+
+    expect(
+      (await admin.query('select subject, last_error from mail_outbox where job_id = $1', [job]))
+        .rows,
+    ).toEqual([{ subject: '', last_error: 'Objekt gelöscht' }])
+
+    // One written after the deletion, in the log and in time, is not left
+    // over from it: what is left to empty stays empty, and the mail stays.
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                job_id)
+         values ('${north}', 'job_instructions', 'job_instructions:${job}:after', 'Elektro Nord',
+                 'paul@lindner.example', 'Paul Lindner', 'Ihr Auftrag, später', 'Objekt: Haus', '${job}');
+       commit;`,
+    )
+
+    const listed = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
+      .body as { unfinished: unknown[] }
+
+    expect(listed.unfinished).toEqual([])
+    expect(
+      (
+        await admin.query('select subject from mail_outbox where job_id = $1 and cause like $2', [
+          job,
+          '%:after',
+        ])
+      ).rows,
+    ).toEqual([{ subject: 'Ihr Auftrag, später' }])
+  })
+
+  // An installation went to another site, with a deadline of its own and
+  // one of a defect of it: their mails from before name this site, their
+  // mails since the other (opengewerk#1215).
+  it('empties the mails about an installation from before it moved to another site (#1215)', async () => {
+    const { customer, site } = await hollberg()
+    const elsewhere = newId<'site'>()
+    const meter = newId<'installation'>()
+    const defect = newId<'defect'>()
+    const contract = newId<'maintenance-contract'>()
+    const holder = newId<'customer'>()
+    const step = (statements: string) =>
+      admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
+    const mail = (cause: string) =>
+      `insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                deadline_id)
+       select '${north}', 'deadline_due', 'deadline_due:' || id || ':${cause}', 'Elektro Nord', 'bruno@nord.example',
+              'Bruno', 'Fällig: ${cause}', 'Objekt: ${cause}', id
+         from deadlines where installation_id = '${meter}' or source_id in ('${defect}', '${contract}')`
+
+    // A contract with no site of its own that lists the installation, of
+    // another customer and made without its quote.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into customers (id, tenant_id, kind, name) values ('${holder}', '${north}', 'private', 'Vertrag Garage');
+       insert into maintenance_contracts (id, tenant_id, number, designation, customer_id, quote_id, starts_on,
+                                          first_visit_on, interval_months, term_months, renewal, notice_months,
+                                          price_kind, installation_ids)
+         values ('${contract}', '${north}', 'WV-${contract.slice(-6)}', 'Wartung Garage', '${holder}', gen_random_uuid(),
+                 '${today}', '${today}', 12, 12, 'none', 1, 'effort', array['${meter}']::uuid[]);
+       commit;`,
+    )
+    await step(
+      `insert into customers (id, tenant_id, kind, name) values ('${newId<'customer'>()}', '${north}', 'private', 'Paul Lindner');
+       insert into sites (id, tenant_id, customer_id, designation)
+         select '${elsewhere}', '${north}', id, 'Lindenweg 1' from customers where name = 'Paul Lindner' limit 1;
+       insert into installations (id, tenant_id, site_id, kind, designation)
+         values ('${meter}', '${north}', '${site}', 'meter_cabinet', 'Zählerschrank Garage');
+       insert into defects (id, tenant_id, installation_id, description, reported_at)
+         values ('${defect}', '${north}', '${meter}', 'Abdeckung fehlt', now());
+       insert into deadlines (tenant_id, kind, source_id, source_label, installation_id, anchor_on, due_on)
+         values ('${north}', 'installation.inspection', '${meter}', 'Zählerschrank Garage', '${meter}', '${today}', '${today}'),
+                ('${north}', 'defect.repair', '${defect}', 'Abdeckung fehlt', null, '${today}', '${today}'),
+                ('${north}', 'maintenance.visit', '${contract}', 'Wartung Garage', null, '${today}', '${today}');
+       ${mail('vorher')}`,
+    )
+    await step(`update installations set site_id = '${elsewhere}' where id = '${meter}'`)
+    await step(mail('nachher'))
+
+    await deleteCustomer(customer)
+    await pass()
+    await eraseSites([site]).expect(201)
+
+    expect(
+      (
+        await admin.query(
+          `select split_part(o.cause, ':', 3) as cause, d.kind, o.subject from mail_outbox o
+             join deadlines d on d.id = o.deadline_id
+            where d.installation_id = $1 or d.source_id in ($2, $3) order by 1, 2`,
+          [meter, defect, contract],
+        )
+      ).rows,
+    ).toEqual([
+      { cause: 'nachher', kind: 'defect.repair', subject: 'Fällig: nachher' },
+      { cause: 'nachher', kind: 'installation.inspection', subject: 'Fällig: nachher' },
+      { cause: 'nachher', kind: 'maintenance.visit', subject: 'Fällig: nachher' },
+      { cause: 'vorher', kind: 'defect.repair', subject: '' },
+      { cause: 'vorher', kind: 'installation.inspection', subject: '' },
+      { cause: 'vorher', kind: 'maintenance.visit', subject: '' },
+    ])
   })
 
   it('is for whoever leads the business, at the route and in the database', async () => {

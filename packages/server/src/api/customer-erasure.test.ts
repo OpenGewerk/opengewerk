@@ -1819,6 +1819,55 @@ describe('deleting a customer (#845)', () => {
   // mails per deletion; three thousand reminders from before 0136, named by
   // their cause alone, as well. Made without their customers, so without the
   // checks.
+  // The same with the log written as the application writes it and jobs
+  // moved to other customers (opengewerk#1215): two hundred deletions, each
+  // with a job that went to the next customer and two tasks with a mail from
+  // before, are answered in moments, the history read by hashing.
+  it('finds what is left over moved jobs of hundreds of deletions in moments (#1215)', async () => {
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       create temporary table movers (n int, customer uuid, kept uuid, moved uuid) on commit drop;
+       insert into movers select n, gen_random_uuid(), gen_random_uuid(), gen_random_uuid()
+         from generate_series(1, 200) as n;
+       insert into customers (id, tenant_id, kind, name) select customer, '${north}', 'private', 'Umzug ' || n from movers;
+       insert into jobs (id, tenant_id, customer_id, kind, designation)
+         select id, '${north}', customer, 'service', 'Auftrag ' || n
+           from movers, lateral (values (kept), (moved)) as j (id);
+       insert into tasks (tenant_id, title, due_on, assignee_user_id, job_id)
+         select '${north}', 'Umzug ' || n, '${today}', 'bruno', moved from movers, generate_series(1, 2);
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)
+         select '${north}', 'task_due', 'task_due:moved:' || t.id, 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Fällig: ' || t.title, 'Kunde: ' || t.title, t.id
+           from tasks t join movers m on t.job_id = m.moved;
+       create table moved_jobs as select * from movers;
+       commit;`,
+    )
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       update jobs j set customer_id = (select customer from moved_jobs where n = m.n % 200 + 1)
+         from moved_jobs m where j.id = m.moved;
+       commit;
+       begin; set local session_replication_role = replica;
+       insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+         select '${north}', 'customer', customer, 'Umzug ' || n, false, 0, 'bruno' from moved_jobs;
+       drop table moved_jobs;
+       commit;`,
+    )
+
+    const started = Date.now()
+    const listed = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
+      .body as { unfinished: { label: string; mails: number }[] }
+
+    expect(Date.now() - started).toBeLessThan(3_000)
+    expect(
+      listed.unfinished
+        .filter((row) => row.label.startsWith('Umzug '))
+        .reduce((sum, row) => sum + row.mails, 0),
+    ).toBe(400)
+  })
+
   it('finds what is left of hundreds of deletions in moments (#1171)', async () => {
     await admin.query(
       `begin; set local session_replication_role = replica;
@@ -1852,6 +1901,367 @@ describe('deleting a customer (#845)', () => {
 
     expect(Date.now() - started).toBeLessThan(10_000)
     expect(listed.unfinished.reduce((sum, row) => sum + row.mails, 0)).toBe(10)
+  })
+
+  // Thousands of deletions before it and an outbox of twenty thousand mails,
+  // none a reminder from before 0136: one more is confirmed in moments. Its
+  // mails are asked for once and by its own line, and neither it nor the page
+  // of what is left reads the outbox again for every deletion there ever was
+  // (opengewerk#1215).
+  it('confirms a deletion after thousands in moments (#1215)', async () => {
+    const { customer } = await vossberg()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by, created_at)
+         select '${north}', kind, gen_random_uuid(), 'Früher ' || n, false, 0, 'bruno', now() - interval '1 day'
+           from generate_series(1, 2500) as n, (values ('customer'::erasure_kind), ('site')) as k (kind);
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                status, created_at)
+         select '${north}', 'task_due', 'task_due:load:' || n, 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                'Fällig', 'Text', 'sent', now() - interval '2 days'
+           from generate_series(1, 20000) as n;
+       commit;`,
+    )
+    await record(customer).expect(201)
+
+    const started = Date.now()
+
+    await erase(customer).expect(201)
+
+    expect(Date.now() - started).toBeLessThan(2_000)
+
+    // And the page that lists what is left asks for the mails of every one.
+    const listing = Date.now()
+
+    await http().get('/privacy').set('x-test-identity', owner).expect(200)
+
+    expect(Date.now() - listing).toBeLessThan(2_000)
+  })
+
+  // His site and his job went to another customer before he was deleted: a
+  // mail written about them while they were his names him, one written since
+  // names the other (opengewerk#1215).
+  it('empties the mails about what was his before it moved to another customer, and no later one (#1215)', async () => {
+    const { family, customer, site, job } = await vossberg()
+    const other = {
+      customer: newId<'customer'>(),
+      family: `Lindner${newId<'customer'>().slice(-6)}`,
+    }
+    const task = newId<'task'>()
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name)
+         values ('${other.customer}', '${north}', 'private', 'Paul ${other.family}');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${task}', '${north}', 'Zähler bei ${family}', '${today}', 'bruno', '${site}');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                task_id, created_at)
+         values ('${north}', 'task_due', 'task_due:${task}:before', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                 'Fällig: Zähler bei ${family}', 'Objekt: Quitten${family} 3', '${task}', now());
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                job_id, created_at)
+         values ('${north}', 'job_instructions', 'job_instructions:${job}:before', 'Elektro Nord',
+                 'ingrid@${family.toLowerCase()}.example', 'Ingrid ${family}', 'Ihr Auftrag', 'Guten Tag Ingrid ${family}',
+                 '${job}', now());
+       commit;`,
+    )
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       update sites set customer_id = '${other.customer}' where id = '${site}';
+       update jobs set customer_id = '${other.customer}' where id = '${job}';
+       commit;`,
+    )
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                task_id, created_at)
+         values ('${north}', 'task_due', 'task_due:${task}:after', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                 'Fällig: Zähler bei ${other.family}', 'Objekt: Quitten${family} 3', '${task}', now());
+       commit;`,
+    )
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    expect(
+      (
+        await admin.query(
+          `select cause, subject, status from mail_outbox where cause like '%:${task}:%' or cause like '%:${job}:%'
+            order by cause`,
+        )
+      ).rows,
+    ).toEqual([
+      { cause: `job_instructions:${job}:before`, subject: '', status: 'failed' },
+      {
+        cause: `task_due:${task}:after`,
+        subject: `Fällig: Zähler bei ${other.family}`,
+        status: 'pending',
+      },
+      { cause: `task_due:${task}:before`, subject: '', status: 'failed' },
+    ])
+
+    // Their values in the log are gone, blacked out with the reason of the
+    // deletion, those of the mail from after it are still there, and its line
+    // counts every value it blacked out.
+    const reason = erasureKindWords.customer.reason
+    const log = await admin.query<{ cause: string; open: number; redacted: number }>(
+      `select o.cause,
+              count(*) filter (where a.old_value is not null or a.new_value is not null)::int as open,
+              count(old_side.entry_id) filter (where old_side.reason = $1)::int
+                + count(new_side.entry_id) filter (where new_side.reason = $1)::int as redacted
+         from mail_outbox o
+         join audit_entries a on a.table_name = 'mail_outbox' and a.record_id = o.id
+         left join audit_redactions old_side on old_side.entry_id = a.id and old_side.side = 'old'
+         left join audit_redactions new_side on new_side.entry_id = a.id and new_side.side = 'new'
+        where o.cause like '%:${task}:%' or o.cause like '%:${job}:%'
+        group by o.id, o.cause order by o.cause`,
+      [reason],
+    )
+
+    // Every mail of the test has its entries: none can slip through by having none.
+    expect(log.rows.map((row) => row.cause)).toEqual([
+      `job_instructions:${job}:before`,
+      `task_due:${task}:after`,
+      `task_due:${task}:before`,
+    ])
+
+    for (const row of log.rows) {
+      if (row.cause.endsWith(':after')) {
+        expect([row.cause, row.redacted]).toEqual([row.cause, 0])
+        expect(row.open).toBeGreaterThan(0)
+      } else {
+        expect([row.cause, row.open]).toEqual([row.cause, 0])
+        expect(row.redacted).toBeGreaterThan(0)
+      }
+    }
+
+    const counted = await admin.query<{ redactions: number; total: number }>(
+      `select e.redactions, (select count(*)::int from audit_redactions r where r.reason = $1 and r.created_at = e.created_at) as total
+         from erasures e where e.kind = 'customer' and e.record_id = $2`,
+      [reason, customer],
+    )
+
+    expect(counted.rows).toHaveLength(1)
+    expect(counted.rows[0]?.redactions).toBe(counted.rows[0]?.total)
+  })
+
+  // A job came to him from another customer before he was deleted: the
+  // mails about it from before name the other and stay, one written since
+  // names him (opengewerk#1217).
+  it('leaves the mails from before a job came to him, and empties the one since (#1217)', async () => {
+    const { customer } = await vossberg()
+    const other = newId<'customer'>()
+    const job = newId<'job'>()
+    const step = (statements: string) =>
+      admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
+    const mail = (cause: string) =>
+      `insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                job_id)
+       values ('${north}', 'job_instructions', 'job_instructions:${job}:${cause}', 'Elektro Nord',
+               'bruno@nord.example', 'Bruno', 'Auftrag: ${cause}', 'Auftrag: ${cause}', '${job}')`
+
+    await step(
+      `insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Carla Vorher');
+       insert into jobs (id, tenant_id, customer_id, kind, status, designation, created_at, closed_at)
+         values ('${job}', '${north}', '${other}', 'service', 'completed', 'Wallbox', '2019-03-01', '2019-05-01');
+       ${mail('vorher')}`,
+    )
+    await step(`update jobs set customer_id = '${customer}' where id = '${job}'; ${mail('seiner')}`)
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    expect(
+      (
+        await admin.query(
+          `select split_part(cause, ':', 3) as cause, subject from mail_outbox where job_id = $1 order by 1`,
+          [job],
+        )
+      ).rows,
+    ).toEqual([
+      { cause: 'seiner', subject: '' },
+      { cause: 'vorher', subject: 'Auftrag: vorher' },
+    ])
+  })
+
+  // A mail goes with whom its links named when it was written, not with its
+  // time: one written after a move by a transaction that began before it is
+  // the new customer's, one written before it the old one's, however close
+  // their times lie (opengewerk#1215).
+  it('takes whom a mail was about from its links when it was written, not from its time (#1215)', async () => {
+    const [first, third] = [newId<'customer'>(), newId<'customer'>()]
+    const task = newId<'task'>()
+    const [before, after] = [newId(), newId()]
+    const [firstErasure, thirdErasure] = [newId<'erasure'>(), newId<'erasure'>()]
+    const step = (statements: string) =>
+      admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
+    const mail = (id: string, at: string) =>
+      `insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject,
+                                body, task_id, created_at)
+       values ('${id}', '${north}', 'task_due', 'task_due:${id}', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+               'Fällig: Anrufen', 'Kunde', '${task}', ${at})`
+
+    await step(
+      `insert into customers (id, tenant_id, kind, name) values
+         ('${first}', '${north}', 'private', 'Erste'), ('${third}', '${north}', 'private', 'Dritte');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, customer_id)
+         values ('${task}', '${north}', 'Anrufen', '${today}', 'bruno', '${first}');
+       ${mail(before, 'now()')}`,
+    )
+    await step(`update tasks set customer_id = '${third}' where id = '${task}'`)
+    // Written after the move, as by a transaction that began an hour before it.
+    await step(mail(after, "now() - interval '1 hour'"))
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into erasures (id, tenant_id, kind, record_id, label, automatic, redactions, created_by)
+         values ('${firstErasure}', '${north}', 'customer', '${first}', 'Erste', false, 0, 'bruno'),
+                ('${thirdErasure}', '${north}', 'customer', '${third}', 'Dritte', false, 0, 'bruno');
+       commit;`,
+    )
+
+    const reader = await admin.connect()
+    let found: { erasure_id: string; mail_id: string }[]
+    let broken: Error | undefined
+
+    try {
+      await reader.query('begin')
+      await reader.query("select set_config('app.tenant_id', $1, true)", [north])
+      found = (
+        await reader.query<{ erasure_id: string; mail_id: string }>(
+          'select erasure_id, mail_id from erasure_mails() where erasure_id in ($1, $2) order by 1',
+          [firstErasure, thirdErasure],
+        )
+      ).rows
+      await reader.query('commit')
+    } catch (error) {
+      broken = error as Error
+      // A connection that cannot even roll back is not handed back.
+      await reader.query('rollback').catch((failed: unknown) => {
+        broken = failed as Error
+      })
+      throw error
+    } finally {
+      reader.release(broken)
+    }
+
+    expect(found).toEqual(
+      [
+        { erasure_id: firstErasure, mail_id: before },
+        { erasure_id: thirdErasure, mail_id: after },
+      ].sort((one, other) => one.erasure_id.localeCompare(other.erasure_id)),
+    )
+  })
+
+  // His site went to a customer deleted before him, after a task had left
+  // it: that deletion blacked out the history of the site in the change log,
+  // and his own still finds the mail from his time, from what the mail was
+  // about when it was written (opengewerk#1215, decided by Moritz on
+  // 07.12.2026).
+  it('finds a mail over two steps after a deletion blacked out the step between (#1215)', async () => {
+    const { customer, site } = await vossberg()
+    const later = newId<'customer'>()
+    const third = newId<'customer'>()
+    const elsewhere = newId<'site'>()
+    const task = newId<'task'>()
+    const step = (statements: string) =>
+      admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
+
+    await step(
+      `insert into customers (id, tenant_id, kind, name) values
+         ('${later}', '${north}', 'private', 'Erna Später'), ('${third}', '${north}', 'private', 'Otto Dritter');
+       insert into sites (id, tenant_id, customer_id, designation) values ('${elsewhere}', '${north}', '${third}', 'Anderswo 2');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${task}', '${north}', 'Zähler', '${today}', 'bruno', '${site}');
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)
+         values ('${north}', 'task_due', 'task_due:${task}:damals', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+                 'Fällig: damals', 'Kunde: damals', '${task}')`,
+    )
+    await step(`update tasks set site_id = '${elsewhere}' where id = '${task}'`)
+    await step(`update sites set customer_id = '${later}' where id = '${site}'`)
+
+    await record(later).expect(201)
+    await erase(later).expect(201)
+
+    // That deletion left the mail: it was never the later customer's.
+    expect(
+      (await admin.query('select subject from mail_outbox where task_id = $1', [task])).rows,
+    ).toEqual([{ subject: 'Fällig: damals' }])
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    expect(
+      (await admin.query('select subject from mail_outbox where task_id = $1', [task])).rows,
+    ).toEqual([{ subject: '' }])
+  })
+
+  // A task that was his only for a while, and one that left his site before
+  // the site itself went to another customer: a mail names him where every
+  // link to him held when it was written, and nobody else's goes with him
+  // (opengewerk#1215).
+  it('keeps to the time a task was his, over a site that moved after it (#1215)', async () => {
+    const { family, customer, site } = await vossberg()
+    const before = newId<'customer'>()
+    const after = newId<'customer'>()
+    const elsewhere = newId<'site'>()
+    const passing = newId<'task'>()
+    const leaving = newId<'task'>()
+    const arriving = newId<'task'>()
+    const step = (statements: string) =>
+      admin.query(`begin; set local app.user_id = 'bruno'; ${statements}; commit;`)
+    const mail = (task: string, cause: string) =>
+      `insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body, task_id)
+       values ('${north}', 'task_due', 'task_due:${task}:${cause}', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+               'Fällig: ${cause}', 'Kunde: ${cause}', '${task}')`
+
+    await step(
+      `insert into customers (id, tenant_id, kind, name) values
+         ('${before}', '${north}', 'private', 'Erna Vorher'), ('${after}', '${north}', 'private', 'Otto Nachher');
+       insert into sites (id, tenant_id, customer_id, designation) values ('${elsewhere}', '${north}', '${before}', 'Anderswo 1');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, customer_id)
+         values ('${passing}', '${north}', 'Anrufen', '${today}', 'bruno', '${before}');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${leaving}', '${north}', 'Zähler bei ${family}', '${today}', 'bruno', '${site}'),
+                ('${arriving}', '${north}', 'Anderswo prüfen', '${today}', 'bruno', '${elsewhere}');
+       ${mail(passing, 'vorher')}; ${mail(leaving, 'damals')}; ${mail(arriving, 'anderswo')}`,
+    )
+    await step(`update tasks set customer_id = '${customer}' where id = '${passing}'`)
+    await step(
+      `${mail(passing, 'seiner')}; update tasks set site_id = '${elsewhere}' where id = '${leaving}'`,
+    )
+    await step(`update tasks set customer_id = '${after}' where id = '${passing}'`)
+    await step(
+      `${mail(passing, 'nachher')}; update sites set customer_id = '${after}' where id = '${site}'`,
+    )
+    // Onto his old site only after it went to another: nothing of it was his,
+    // neither from before it came nor from after.
+    await step(`update tasks set site_id = '${site}' where id = '${arriving}'`)
+    await step(mail(arriving, 'angekommen'))
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    expect(
+      (
+        await admin.query(
+          `select split_part(cause, ':', 3) as cause, subject from mail_outbox
+            where task_id in ($1, $2, $3) order by 1`,
+          [passing, leaving, arriving],
+        )
+      ).rows.map((row: { cause: string; subject: string }) => [row.cause, row.subject]),
+    ).toEqual([
+      ['anderswo', 'Fällig: anderswo'],
+      ['angekommen', 'Fällig: angekommen'],
+      ['damals', ''],
+      ['nachher', 'Fällig: nachher'],
+      ['seiner', ''],
+      ['vorher', 'Fällig: vorher'],
+    ])
   })
 
   it('reaches every device as an empty row marked as deleted', async () => {
