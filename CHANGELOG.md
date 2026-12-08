@@ -110,6 +110,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Die Rücknahmen der Migrationen 0048, 0060, 0106, 0108 und 0160 halten an, solange ein Beleg in der Fassung seines
+  Inhalts festgeschrieben ist, die mit der Migration kam, oder in einer neueren (#1229). Warum: Ein festgeschriebener
+  Beleg ändert sich nicht, und die Fassung davor kann ihn nicht lesen. In den offenen Posten fehlte er dann still,
+  Druck und E-Rechnung brachen ab. Welche Belege anhalten, zeigt eine Abfrage in der Rücknahme. Jede der fünf steht
+  jetzt in einem einzigen Block und ändert deshalb nichts, wenn sie anhält, auch unter psql Anweisung für Anweisung;
+  bei 0160 lief der Rest bisher weiter, wenn ihre Prüfung der Dauerrechnungen anschlug.
 - Die Auskunft nennt in der Historie der Zeilen keinen Schlüssel mehr, der auf einen anderen Kunden, einen Lead, einen
   Kontakt oder eine ihrer Zeilen zeigt (#1218, #1223). Kam etwa ein Objekt von einem anderen Kunden zu ihm, stand dessen
   Kennung beim Anlegen und beim Umzug darin. Jetzt steht dort nur, dass ein Wert gesetzt war. Das gilt auch für die
