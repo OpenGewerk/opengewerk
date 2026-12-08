@@ -68,7 +68,8 @@ case "$*" in
     ;;
   'compose -f '*' --profile upgrade config --services')
     # The same names with the profile of the move of a cluster (#1197), whose
-    # service start.sh looks for.
+    # service start.sh looks for; SERVICES_FAIL makes the list fail.
+    [ -z "${SERVICES_FAIL:-}" ] || exit 1
     all="$*"
     file=${all#compose -f }
     sed -n 's/^  \([a-z][a-z-]*\):$/\1/p' "${file% --profile upgrade config --services}"
@@ -87,7 +88,8 @@ case "$*" in
     ;;
   *' ps --status running --quiet postgres')
     # Whether the database ran before the move: POSTGRES_RUNNING, not when
-    # it is not set.
+    # it is not set; PS_FAILS makes the question fail.
+    [ -z "${PS_FAILS:-}" ] || exit 1
     printf '%s' "${POSTGRES_RUNNING:-}"
     ;;
   'compose -f '*' config --services')
@@ -705,7 +707,7 @@ moved() {
   awk '/\|compose -f .*compose.yaml stop --timeout 120 postgres$/ { stopped = NR }
        /\|compose -f .*compose.yaml --profile upgrade run --rm --no-deps postgres-previous$/ { programs = NR }
        /\|compose -f .*compose.yaml --profile upgrade run --rm --no-deps postgres-upgrade$/ { move = NR }
-       /\|compose -f .*compose.yaml run --rm migrate$/ { migrated = NR }
+       /\|compose -f .*compose.yaml run --rm migrate$/ && !migrated { migrated = NR }
        END { exit !(stopped && stopped < programs && programs < move && move < migrated) }' "$CALLS"
 }
 pin ''
@@ -754,6 +756,26 @@ if CLUSTER=fails OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/star
   exit 1
 fi
 absent ' run --rm migrate'
+: > "$CALLS"
+# A list of the services that cannot be read is no list without the move:
+# the start stops before it asks the volume or migrates.
+if out=$(CLUSTER=older SERVICES_FAIL=yes OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief weiter, obwohl sich die Dienste nicht lesen ließen\n'
+  exit 1
+fi
+absent ' run --rm migrate'
+absent ' stop --timeout 120 postgres'
+printf '%s' "$out" | grep -qF 'Die Dienste der Instanz ließen sich nicht lesen'
+: > "$CALLS"
+# Not knowing whether the database runs, the start stops nothing: a move that
+# then failed would leave down a database that ran.
+if out=$(CLUSTER=older PS_FAILS=yes OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief weiter, obwohl sich nicht lesen ließ, ob die Datenbank läuft\n'
+  exit 1
+fi
+absent ' stop --timeout 120 postgres'
+absent ' run --rm migrate'
+printf '%s' "$out" | grep -qF 'Ob die Datenbank gerade läuft, ließ sich nicht lesen'
 : > "$CALLS"
 # The cluster before ran again after the move: nothing stops, nothing moves,
 # nothing migrates.

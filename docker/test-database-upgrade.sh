@@ -15,7 +15,8 @@
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-project=opengewerk-database-upgrade-test
+# One of its own for each run: two runs on the same Docker take nothing of each other.
+project=opengewerk-database-upgrade-test-$$
 old_image=$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(postgres:18-alpine@sha256:[0-9a-f]\{64\}\).*/\1/p' "$here/compose.yaml" | head -n 1)
 
 # What compose.yaml insists on; only the three of the database are used here.
@@ -81,19 +82,26 @@ docker rm "$old_container" > /dev/null
 ok 'ein Cluster von PostgreSQL 18 mit Daten und beiden Rollen, hart beendet'
 
 # What start.sh asks of the volume before it moves anything.
+# Fails when the question cannot be asked, which is no answer.
 # shellcheck disable=SC2016
 pending() {
-  compose run --rm --no-deps -T --entrypoint sh postgres -c 'new=/var/lib/postgresql/$PG_MAJOR; if [ -f "$new/docker/PG_VERSION" ]; then if [ -f "$new/moved-from" ]; then read -r major sum < "$new/moved-from"; control=/var/lib/postgresql/$major/docker/global/pg_control; [ -f "$control" ] && [ "$(cksum < "$control")" != "$sum" ] && echo diverged; fi; exit 0; fi; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0' | tr -d '\r'
+  answer=$(compose run --rm --no-deps -T --entrypoint sh postgres -c 'new=/var/lib/postgresql/$PG_MAJOR; if [ -f "$new/docker/PG_VERSION" ]; then if [ -f "$new/moved-from" ]; then read -r major sum < "$new/moved-from"; control=/var/lib/postgresql/$major/docker/global/pg_control; [ -f "$control" ] && [ "$(cksum < "$control")" != "$sum" ] && echo diverged; fi; exit 0; fi; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0') || return 1
+  printf '%s' "$answer" | tr -d '\r'
 }
-[ "$(pending)" = older ] || fail 'start.sh sähe den Cluster von 18 nicht als umzuziehen'
+found=$(pending) || fail 'die Frage von start.sh an das Volume scheiterte'
+[ "$found" = older ] || fail 'start.sh sähe den Cluster von 18 nicht als umzuziehen'
 ok 'die Frage von start.sh findet den Cluster von 18'
 
 # The image of 19 does not start on the volume, as an installation that
 # started it before start.sh had moved anything would find. It leaves its empty
 # folder behind, which the move has to clear.
+# Refused by the server, not cut short by the time.
 if timeout 120 docker compose -f "$here/compose.yaml" run --rm --no-deps -T postgres > /dev/null 2>&1; then
   fail 'das Abbild von 19 startete auf dem Volume von 18'
+else
+  refused=$?
 fi
+[ "$refused" != 124 ] || fail 'das Abbild von 19 lief auf dem Volume von 18 bis zum Ende der Zeit'
 ok 'das Abbild von 19 startet auf dem Volume von 18 nicht'
 
 # What a move broken off before leaves: half a new cluster beside the old one.
@@ -130,7 +138,8 @@ ok 'ein zweiter Umzug zur selben Zeit ändert nichts'
 compose --profile upgrade run --rm --no-deps postgres-upgrade
 ok 'der Umzug ist durchgelaufen'
 
-[ -z "$(pending)" ] || fail 'nach dem Umzug sähe start.sh noch etwas umzuziehen'
+found=$(pending) || fail 'die Frage von start.sh an das Volume scheiterte nach dem Umzug'
+[ -z "$found" ] || fail 'nach dem Umzug sähe start.sh noch etwas umzuziehen'
 ok 'danach findet die Frage von start.sh nichts mehr'
 
 # The database of compose.yaml on 19, on the moved cluster.
@@ -174,7 +183,9 @@ ok 'ein Abzug der umgezogenen Datenbank lässt sich zurückspielen'
 
 # A second run, as the next start does it: nothing to move.
 compose stop postgres > /dev/null
-compose --profile upgrade run --rm --no-deps -T postgres-upgrade | grep -q 'umzuziehen ist nichts' ||
+again=$(compose --profile upgrade run --rm --no-deps -T postgres-upgrade) ||
+  fail 'ein zweiter Lauf scheiterte'
+printf '%s' "$again" | grep -q 'umzuziehen ist nichts' ||
   fail 'ein zweiter Lauf hätte wieder umgezogen'
 ok 'ein zweiter Lauf zieht nichts um'
 
@@ -197,5 +208,6 @@ ok 'der Weg zurück: das Abbild von 18 startet auf dem Cluster davor, mit seinen
 docker exec "$old_container" psql --username postgres --dbname opengewerk --quiet \
   --command "insert into kept values ('Wechselrichter')" > /dev/null
 docker stop "$old_container" > /dev/null
-[ "$(pending)" = diverged ] || fail 'start.sh nähme nach dem Weg zurück den älteren Cluster von 19'
+found=$(pending) || fail 'die Frage von start.sh an das Volume scheiterte nach dem Weg zurück'
+[ "$found" = diverged ] || fail 'start.sh nähme nach dem Weg zurück den älteren Cluster von 19'
 ok 'nach dem Weg zurück nimmt start.sh den älteren Cluster von 19 nicht'

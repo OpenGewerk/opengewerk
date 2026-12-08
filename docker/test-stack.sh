@@ -426,9 +426,12 @@ if backup_base != database:
 
 # The move of a cluster (#1197) runs pg_upgrade of the image the database
 # then starts in; another one would move it for a different server.
-upgrade = (services.get("postgres-upgrade") or {}).get("image")
-if upgrade is not None and upgrade != database:
-    problems.append("Der Umzug des Clusters läuft nicht im Abbild der Datenbank.")
+# Where there is the service, it names its image: one built instead could
+# rest on another.
+if "postgres-upgrade" in services:
+    upgrade = (services.get("postgres-upgrade") or {}).get("image")
+    if upgrade != database:
+        problems.append("Der Umzug des Clusters läuft nicht im Abbild der Datenbank.")
 
 if not services or problems:
     print("\n".join(problems or ["Kein Dienst gefunden."]))

@@ -84,12 +84,19 @@ fi
 # one, which holds the next start up. A mark can still be left alone, when
 # somebody removes only the directory; a start with flock makes its
 # directory before its mark, so a directory newer than the mark is another
-# start's, and stays.
+# start's, and stays. Only a directory that is there is replaced: while it
+# is, no other start makes one, and a start without flock that makes its own
+# after it went finds the mkdir below refused. A mark without a directory is
+# only taken away, never the directory a start makes meanwhile.
 lockdir="$here/.start.lock.d"
 lockmark="$here/.start.lock.flock"
-if [ -n "${flocked:-}" ] && [ -e "$lockmark" ] && ! [ "$lockdir" -nt "$lockmark" ]; then
-  rm -f "$lockmark"
-  rm -rf "$lockdir"
+if [ -n "${flocked:-}" ] && [ -e "$lockmark" ]; then
+  if [ -d "$lockdir" ] && ! [ "$lockdir" -nt "$lockmark" ]; then
+    rm -f "$lockmark"
+    rm -rf "$lockdir"
+  elif ! [ -e "$lockdir" ]; then
+    rm -f "$lockmark"
+  fi
 fi
 if ! mkdir "$lockdir" 2> /dev/null; then
   fail "Für diese Instanz läuft gerade ein anderer Start, oder ein abgebrochener hat seine Sperre hinterlassen. Dieser ändert nichts. Läuft sicher keiner mehr: rm -rf \"$lockdir\" \"$lockmark\", dann noch einmal starten."
@@ -366,7 +373,11 @@ engine_new_enough
 # service for the move. The cluster before stays as it was; it is the way back.
 # Did the cluster before run again after the move, on that way back, the moved
 # one lacks what was written since, and nothing starts on it.
-if compose --profile upgrade config --services 2>/dev/null | grep -qx postgres-upgrade; then
+# A list that could not be read stops the start: taken for one without the
+# service, a cluster of the version before would go to the migration unmoved.
+services=$(compose --profile upgrade config --services) ||
+  fail 'Die Dienste der Instanz ließen sich nicht lesen, der Grund steht darüber. Eine laufende Instanz arbeitet unverändert weiter.'
+if printf '%s\n' "$services" | tr -d '\r' | grep -qx postgres-upgrade; then
   # shellcheck disable=SC2016
   pending=$(compose run --rm --no-deps -T --entrypoint sh postgres -c 'new=/var/lib/postgresql/$PG_MAJOR; if [ -f "$new/docker/PG_VERSION" ]; then if [ -f "$new/moved-from" ]; then read -r major sum < "$new/moved-from"; control=/var/lib/postgresql/$major/docker/global/pg_control; [ -f "$control" ] && [ "$(cksum < "$control")" != "$sum" ] && echo diverged; fi; exit 0; fi; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0') ||
     fail 'Welche Fassung von PostgreSQL die Daten haben, ließ sich nicht lesen, der Grund steht darüber. Eine laufende Instanz arbeitet unverändert weiter.'
@@ -378,7 +389,10 @@ if compose --profile upgrade config --services 2>/dev/null | grep -qx postgres-u
   if [ "$(printf '%s' "$pending" | tr -d '\r')" = older ]; then
     # Whether the database runs now, on the version before: a move that fails
     # starts it again, so that a running instance goes on as it was.
-    running=$(compose ps --status running --quiet postgres 2>/dev/null) || running=''
+    # Not knowing it stops here, before anything is stopped: a move that then
+    # fails would leave a database down that ran.
+    running=$(compose ps --status running --quiet postgres) ||
+      fail 'Ob die Datenbank gerade läuft, ließ sich nicht lesen, der Grund steht darüber. Umgezogen ist nichts.'
     move_failed() {
       if [ -n "$running" ] && compose start postgres > /dev/null 2>&1; then
         fail "$1 Die Datenbank läuft wieder auf der Fassung davor, eine laufende Instanz arbeitet unverändert weiter."
