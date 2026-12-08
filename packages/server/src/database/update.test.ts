@@ -2010,7 +2010,9 @@ function statementsOf(text: string): string[] {
       quoted = !quoted
     }
 
-    if (!quoted && line.trimEnd().endsWith(';')) {
+    // psql ends a statement at its semicolon, also where drizzle's marker
+    // follows it on the same line.
+    if (!quoted && line.replace(/--> statement-breakpoint\s*$/u, '').trimEnd().endsWith(';')) {
       statements.push(current)
       current = ''
     }
@@ -3854,6 +3856,21 @@ describe('the rollback of 0179', () => {
         )
       ).rows,
     ).toEqual([{ discount: 2380 }])
+    // Nothing else went either: the rollback is one block (CodeRabbit).
+    expect(await columnNames(admin, 'customers')).toEqual(
+      expect.arrayContaining([
+        'payment_term_days',
+        'cash_discount_hundredths',
+        'cash_discount_days',
+      ]),
+    )
+    expect(await columnNames(admin, 'documents')).toEqual(
+      expect.arrayContaining([
+        'cash_discount_hundredths',
+        'cash_discount_days',
+        'issued_payment_term',
+      ]),
+    )
   })
 
   // A snapshot never changes, and the version before cannot read version 17
@@ -3897,6 +3914,8 @@ describe('the rollback of 0179', () => {
     expect(failures).toHaveLength(1)
     expect(failures[0]).toContain('mit Fassung 17 ihres Inhalts festgeschrieben')
     expect(await columnNames(admin, 'payment_allocations')).toContain('discount_cents')
+    expect(await columnNames(admin, 'customers')).toContain('payment_term_days')
+    expect(await columnNames(admin, 'documents')).toContain('issued_payment_term')
   })
 })
 

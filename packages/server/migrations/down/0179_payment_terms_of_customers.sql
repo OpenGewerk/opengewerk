@@ -37,19 +37,18 @@ BEGIN
 	ALTER TABLE payments FORCE ROW LEVEL SECURITY;
 	ALTER TABLE payment_allocations FORCE ROW LEVEL SECURITY;
 	ALTER TABLE document_snapshots FORCE ROW LEVEL SECURITY;
-	-- In the same block as the check: however the rollback runs its
-	-- statements, the discount goes only when the check passed.
+	-- Everything below in the same block as the checks: however the rollback
+	-- runs its statements, also one after the other with psql going on after
+	-- one that failed, nothing changes unless both passed.
 	ALTER TABLE payment_allocations DROP CONSTRAINT payment_allocations_discount_split;
 	ALTER TABLE payment_allocations DROP CONSTRAINT payment_allocations_discount_on_invoice;
 	ALTER TABLE payment_allocations DROP CONSTRAINT payment_allocations_discount_not_negative;
 	ALTER TABLE payment_allocations DROP COLUMN discount_split;
 	ALTER TABLE payment_allocations DROP COLUMN discount_cents;
-END
-$$;--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "payment_allocation_stays_fixed"() RETURNS trigger
 	LANGUAGE plpgsql
 	SET search_path = pg_catalog, public, pg_temp
-AS $$
+AS $fn$
 BEGIN
 	IF (new.id, new.tenant_id, new.payment_id, new.kind, new.document_id, new.amount_cents,
 		new.allocated_on, new.created_at)
@@ -65,19 +64,19 @@ BEGIN
 
 	RETURN new;
 END;
-$$;--> statement-breakpoint
-ALTER TABLE "documents" DROP CONSTRAINT "documents_cash_discount";--> statement-breakpoint
-ALTER TABLE "customers" DROP CONSTRAINT "customers_cash_discount";--> statement-breakpoint
-ALTER TABLE "customers" DROP CONSTRAINT "customers_payment_term_days";--> statement-breakpoint
-ALTER TABLE "documents" DROP COLUMN "cash_discount_days";--> statement-breakpoint
-ALTER TABLE "documents" DROP COLUMN "cash_discount_hundredths";--> statement-breakpoint
-ALTER TABLE "customers" DROP COLUMN "cash_discount_days";--> statement-breakpoint
-ALTER TABLE "customers" DROP COLUMN "cash_discount_hundredths";--> statement-breakpoint
-ALTER TABLE "customers" DROP COLUMN "payment_term_days";--> statement-breakpoint
+$fn$;
+ALTER TABLE "documents" DROP CONSTRAINT "documents_cash_discount";
+ALTER TABLE "customers" DROP CONSTRAINT "customers_cash_discount";
+ALTER TABLE "customers" DROP CONSTRAINT "customers_payment_term_days";
+ALTER TABLE "documents" DROP COLUMN "cash_discount_days";
+ALTER TABLE "documents" DROP COLUMN "cash_discount_hundredths";
+ALTER TABLE "customers" DROP COLUMN "cash_discount_days";
+ALTER TABLE "customers" DROP COLUMN "cash_discount_hundredths";
+ALTER TABLE "customers" DROP COLUMN "payment_term_days";
 CREATE OR REPLACE FUNCTION "document_stays_fixed"() RETURNS trigger
 	LANGUAGE plpgsql
 	SET search_path = pg_catalog, public, pg_temp
-AS $$
+AS $fn$
 DECLARE
 	bookkeeping text[] := ARRAY['status', 'updated_at', 'updated_by', 'device_id',
 		'version', 'change_sequence'];
@@ -136,11 +135,11 @@ BEGIN
 	RAISE EXCEPTION 'Ein festgeschriebener Beleg wird nicht geändert, sondern storniert und neu ausgestellt.'
 		USING ERRCODE = 'OG001';
 END;
-$$;--> statement-breakpoint
+$fn$;
 CREATE OR REPLACE FUNCTION "document_takes_its_issued_totals"() RETURNS trigger
 	LANGUAGE plpgsql
 	SET search_path = pg_catalog, public, pg_temp
-AS $$
+AS $fn$
 BEGIN
 	-- Only where it changes something: an update that changes nothing meets the
 	-- last refusal of `document_stays_fixed`, and the snapshot would not be
@@ -151,6 +150,8 @@ BEGIN
 			AND issued_totals IS DISTINCT FROM new.content -> 'totals';
 	RETURN NULL;
 END;
-$$;--> statement-breakpoint
-ALTER TABLE "documents" DROP CONSTRAINT "documents_issued_payment_term";--> statement-breakpoint
+$fn$;
+ALTER TABLE "documents" DROP CONSTRAINT "documents_issued_payment_term";
 ALTER TABLE "documents" DROP COLUMN "issued_payment_term";
+END
+$$;
