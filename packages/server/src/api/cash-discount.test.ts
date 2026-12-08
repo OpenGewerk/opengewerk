@@ -535,6 +535,34 @@ describe('a payment that takes the cash discount (#329)', () => {
     expect(await balanceOf(east, '8400')).toBe(-98_000)
   })
 
+  /**
+   * The setting can change after the invoice was booked, as a new period from
+   * a day before its work. Payment and discount follow where the invoice put
+   * its tax, here tax due, not the setting of today.
+   */
+  it('follows how the invoice was booked when the setting changed since', async () => {
+    const later = await business('Betrieb, der später umstellt')
+    const discounted = await customer(later, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(later, discounted)
+
+    await issue(later, invoice)
+    await http()
+      .post('/settings/parameters')
+      .set('x-test-identity', as(later.id, 'owner'))
+      .send({ key: 'cash_accounting.permitted', from: '2026-01-01', value: 1 })
+      .expect(201)
+    await pay(later, discounted, {
+      amountCents: 116_620,
+      shares: [{ documentId: invoice, amountCents: 116_620, discountCents: 2_380 }],
+    }).expect(201)
+
+    expect(await openOf(later, invoice)).toBe(0)
+    expect(await balanceOf(later, '1400')).toBe(0)
+    expect(await balanceOf(later, '1766')).toBe(0)
+    expect(await balanceOf(later, '1776')).toBe(-18_620)
+    expect(await balanceOf(later, '8400')).toBe(-98_000)
+  })
+
   it('is refused late, above what was printed and without settling the invoice', async () => {
     const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
     const invoice = await draft(north, discounted, { documentDate: monthAgo })
@@ -598,6 +626,52 @@ describe('a payment that takes the cash discount (#329)', () => {
       shares: [{ documentId: invoice, amountCents: 116_620 }],
     }).expect(201)
     expect(await openOf(north, invoice)).toBe(2_380)
+  })
+
+  /**
+   * A payment taken back leaves the invoice open again, beside one that
+   * already took the discount: the invoice offers it once, and the payment
+   * that pays the rest pays it in full.
+   */
+  it('is granted once, however the invoice comes to be open again', async () => {
+    const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(north, discounted)
+    const { number } = await issue(north, invoice)
+    const first = (
+      await pay(north, discounted, {
+        amountCents: 50_000,
+        shares: [{ documentId: invoice, amountCents: 50_000 }],
+      }).expect(201)
+    ).body as { payment: { id: string } }
+
+    await pay(north, discounted, {
+      amountCents: 66_620,
+      shares: [{ documentId: invoice, amountCents: 66_620, discountCents: 2_380 }],
+    }).expect(201)
+    await http()
+      .post(`/payments/${first.payment.id}/reversal`)
+      .set('x-test-identity', north.office)
+      .send({})
+      .expect(200)
+    expect(await openOf(north, invoice)).toBe(50_000)
+
+    expect(
+      (
+        (
+          await pay(north, discounted, {
+            amountCents: 47_620,
+            shares: [{ documentId: invoice, amountCents: 47_620, discountCents: 2_380 }],
+          }).expect(422)
+        ).body as { message: string }
+      ).message,
+    ).toBe(
+      `Für die Rechnung ${number} ist schon 23,80\u00a0€ Skonto gewährt, angeboten hat sie 23,80\u00a0€.`,
+    )
+    await pay(north, discounted, {
+      amountCents: 50_000,
+      shares: [{ documentId: invoice, amountCents: 50_000 }],
+    }).expect(201)
+    expect(await openOf(north, invoice)).toBe(0)
   })
 
   it('is refused on an invoice that offers none', async () => {

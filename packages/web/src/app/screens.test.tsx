@@ -548,6 +548,63 @@ describe('the conflict screen', () => {
     expect([...server.resolved].sort()).toEqual(['k-1', 'k-2', 'k-3'])
   })
 
+  /**
+   * The device sends only the half of the cash discount it changed. The draft
+   * takes the other half from what the device saw, never from a pair written
+   * since, so it is whole and the one the device meant (#329). Where what the
+   * device saw makes no pair, the draft keeps the pair it found; zero and
+   * zero stays no discount.
+   */
+  it.each<{
+    readonly wanted: SyncConflict['wanted']
+    readonly seen: SyncConflict['seen']
+    readonly found: SyncConflict['found']
+    readonly pair: Readonly<Record<string, number | null>>
+  }>([
+    {
+      wanted: { cashDiscountHundredths: 300 },
+      seen: { cashDiscountHundredths: 200, cashDiscountDays: 10 },
+      found: { cashDiscountHundredths: 0, cashDiscountDays: 0 },
+      pair: { cashDiscountHundredths: 300, cashDiscountDays: 10 },
+    },
+    {
+      wanted: { cashDiscountHundredths: 300 },
+      seen: { cashDiscountHundredths: 200 },
+      found: { cashDiscountHundredths: 0, cashDiscountDays: 0 },
+      pair: { cashDiscountHundredths: null, cashDiscountDays: null },
+    },
+    {
+      wanted: { cashDiscountHundredths: 0, cashDiscountDays: 0 },
+      seen: { cashDiscountHundredths: 200, cashDiscountDays: 10 },
+      found: { cashDiscountHundredths: 200, cashDiscountDays: 10 },
+      pair: { cashDiscountHundredths: 0, cashDiscountDays: 0 },
+    },
+  ])('keeps the cash discount of the draft one pair', async ({ wanted, seen, found, pair }) => {
+    server.open = [fixed({ id: 'k-1', entity: 'documents', recordId: 'd-1', wanted, seen, found })]
+
+    const client = await withClient(server, issuedReport)
+
+    render(
+      <InApplication>
+        <SyncProvider client={client}>
+          <ConflictScreen />
+        </SyncProvider>
+      </InApplication>,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Als neuen Entwurf anlegen' }))
+    expect(await screen.findByText(/Nichts zu entscheiden/)).toBeDefined()
+    await client.synchronise()
+
+    const [head] = created('documents')
+
+    // A draft without a discount leaves both out.
+    expect({
+      cashDiscountHundredths: head?.values['cashDiscountHundredths'] ?? null,
+      cashDiscountDays: head?.values['cashDiscountDays'] ?? null,
+    }).toEqual(pair)
+  })
+
   it('offers no new draft of the invoice of a period of a maintenance contract (#1037)', async () => {
     server.open = [
       fixed({

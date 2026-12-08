@@ -1878,6 +1878,26 @@ describe('the cash discount', () => {
     expect(server.operationsOn('documents')).toHaveLength(0)
   })
 
+  it('says while typing that a discount longer than the term goes out without it', async () => {
+    await mount('/belege/d-1')
+    const person = userEvent.setup()
+
+    await person.type(await screen.findByLabelText('Zahlungsziel in Tagen'), '14')
+    await person.type(screen.getByLabelText('Skonto in %'), '2')
+    await person.type(screen.getByLabelText('Skontofrist in Tagen'), '20')
+
+    expect(
+      await screen.findByText(
+        'Die Skontofrist von 20 Tagen ist länger als das Zahlungsziel (14 Tage), deshalb nennt der Beleg kein Skonto.',
+      ),
+    ).toBeDefined()
+
+    await person.clear(screen.getByLabelText('Skontofrist in Tagen'))
+    await person.type(screen.getByLabelText('Skontofrist in Tagen'), '10')
+
+    expect(screen.queryByText(/ist länger als das Zahlungsziel/)).toBeNull()
+  })
+
   it('is not asked on a progress invoice, which offers none', async () => {
     await mount('/belege/d-1', {
       documents: [document({ kind: 'progress_invoice' })],
@@ -3960,7 +3980,8 @@ describe('the cash discount of an issued invoice (#329)', () => {
     status: 'issued',
     number: 'RE-2026-0329',
     issuedAt: '2026-09-22T08:00:00.000Z',
-    issuedPaymentTerm: {
+    // As the sync carries it: a value of JSON as text.
+    issuedPaymentTerm: JSON.stringify({
       days: 14,
       dueOn: '2026-10-06',
       cashDiscounts: [
@@ -3972,7 +3993,7 @@ describe('the cash discount of an issued invoice (#329)', () => {
           payableCents: 116_620,
         },
       ],
-    },
+    }),
   })
 
   function offered() {
@@ -4005,6 +4026,27 @@ describe('the cash discount of an issued invoice (#329)', () => {
     expect(head.queryByText(/3 %/)).toBeNull()
     expect(head.getByText('06.10.2026')).toBeDefined()
     expect(head.getByText('14 Tage')).toBeDefined()
+  })
+
+  /**
+   * An invoice for nothing went out without a term, and so without a
+   * discount: its head offers none, not the one its customer has since.
+   */
+  it('offers none in the head of an invoice that went out without a term', async () => {
+    offered()
+    await mount('/belege/d-1', {
+      documents: [{ ...invoice, issuedPaymentTerm: null, issuedTotals: frozenAt(0) }],
+      document_lines: [line('l-1', 1)],
+      customers: [
+        { ...customer, paymentTermDays: 30, cashDiscountHundredths: 300, cashDiscountDays: 5 },
+      ],
+    })
+
+    const head = within(await screen.findByRole('region', { name: 'Kopf und Texte' }))
+
+    expect(head.getByText('Betreff')).toBeDefined()
+    expect(head.queryByText('Skonto')).toBeNull()
+    expect(head.queryByText(/3 %/)).toBeNull()
   })
 
   it('is taken at the card of the invoice, and no more than it offers', async () => {

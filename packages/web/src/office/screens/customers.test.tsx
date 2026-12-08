@@ -843,6 +843,9 @@ describe('the payment terms of a customer (#329)', () => {
     await user.click(screen.getByRole('button', { name: 'Kunde anlegen' }))
 
     expect(await screen.findByText(/höchstens zwei Stellen nach dem Komma/)).toBeDefined()
+    // The rate is what to mend, not the days beside it.
+    expect(screen.getByLabelText('Skonto in %').className).toContain('border-conflict')
+    expect(screen.getByLabelText('Skontofrist in Tagen').className).not.toContain('border-conflict')
 
     // Zero and zero is for a document; a customer without one leaves both empty.
     await user.clear(screen.getByLabelText('Skonto in %'))

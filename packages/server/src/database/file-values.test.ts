@@ -56,6 +56,8 @@ const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
       ],
     )
   },
+  // The payment term and cash discount an issued document froze (#329), figures and no file.
+  'documents.issued_payment_term': null,
   // The totals an issued document froze (#1035), figures and no file.
   'documents.issued_totals': null,
   // What a recurring invoice took from its contract (#1037), figures and no file.
@@ -64,6 +66,8 @@ const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
   'funding_programs.evidence': null,
   'instance_settings.measures': null,
   'instance_settings.subprocessors': null,
+  // The part of an invoice a cash discount granted with an allocation stands for (#329).
+  'payment_allocations.discount_split': null,
   // The part of an invoice an allocation of a payment pays (#327), figures and no file.
   'payment_allocations.split': null,
   // The protocols of a handover, by their ids.

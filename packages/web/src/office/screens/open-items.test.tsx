@@ -290,6 +290,17 @@ describe('the open items', () => {
     expect(await within(dialog).findByText(/bietet höchstens 137,37\s€ Skonto an/)).toBeDefined()
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
 
+    // A ticked discount without a part of the payment would drop out unsaid.
+    await person.clear(within(dialog).getByLabelText('Betrag für RE-2026-0240'))
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(
+      await within(dialog).findByText(
+        'Skonto für RE-2026-0240 gibt es nur mit einem Betrag aus dieser Zahlung.',
+      ),
+    ).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+
     await person.clear(within(dialog).getByLabelText('Betrag für RE-2026-0240'))
     await person.type(within(dialog).getByLabelText('Betrag für RE-2026-0240'), '6730,89')
     await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))

@@ -34,6 +34,7 @@ import { Check } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 
+import { issuedTotalsOf } from '../../app/issued-totals.js'
 import { documentKindOf, taxTreatmentLabel, taxTreatmentOf } from '../../app/labels.js'
 import { useMay } from '../../app/queries.js'
 import { parameterHistory } from '../../session/parameters.js'
@@ -107,7 +108,8 @@ function discountFact(document: RecordState, customer: RecordState | null): stri
  * The payment term an issued document froze (#329), as the database copied it
  * from its snapshot, or null for a draft, for a kind without a term, and for
  * a document this device pulled before the copy came. One frozen before
- * version 17 offered no discount.
+ * version 17 offered no discount. The sync carries a value of JSON as text,
+ * as it does the frozen totals.
  */
 function frozenTerm(document: RecordState): {
   readonly days: number
@@ -118,7 +120,16 @@ function frozenTerm(document: RecordState): {
     readonly until: IsoDate | null
   }[]
 } | null {
-  const value = document['issuedPaymentTerm']
+  const carried = document['issuedPaymentTerm']
+  let value: unknown = carried
+
+  if (typeof carried === 'string') {
+    try {
+      value = JSON.parse(carried) as unknown
+    } catch {
+      return null
+    }
+  }
 
   if (typeof value !== 'object' || value === null) {
     return null
@@ -312,14 +323,18 @@ function HeaderFacts({
   const statesTerm = statesPaymentTerm(kind)
   const own = ownTerm(document)
   // An issued document shows what it went out with (#329); a draft what
-  // would apply to it today.
+  // would apply to it today. One whose frozen totals came but no term went
+  // out without one, an invoice for nothing, and offers no discount either,
+  // whatever its customer has since.
   const frozen = document['status'] === 'draft' ? null : frozenTerm(document)
+  const wentOutWithout =
+    frozen === null && document['status'] !== 'draft' && issuedTotalsOf(document) !== null
   const days = frozen?.days ?? own ?? customerTerm(customer) ?? setting
   const notice = statesTerm ? termNotice(document, customer, days) : null
   const discount =
     frozen !== null
       ? frozenDiscountFact(frozen.cashDiscounts, discountOf(document) !== null)
-      : offersCashDiscount(kind)
+      : offersCashDiscount(kind) && !wentOutWithout
         ? discountFact(document, customer)
         : null
   const discountNotice =
@@ -540,6 +555,18 @@ function HeaderForm({
   const notice = statesTerm
     ? termNotice({ ...document, documentDate: values.documentDate }, customer, termAsTyped)
     : null
+  // A discount longer than the term goes out without it (#329): said while
+  // typing, not first in the facts after saving.
+  const discountNotice =
+    offersDiscount && discountProblem === null && termAsTyped !== null
+      ? cashDiscountNotice(
+          cashDiscountOf(
+            { hundredths: discountHundredths, days: discountDays },
+            discountOf(customer),
+          ),
+          termAsTyped,
+        )
+      : null
   // The period as it is sent: a last day without a first is dropped below,
   // so it is no mistake here either.
   const periodProblem = invoice
@@ -762,6 +789,11 @@ function HeaderForm({
         {notice ? (
           <div role="note">
             <NoteBox tone="waiting">{notice}</NoteBox>
+          </div>
+        ) : null}
+        {discountNotice ? (
+          <div role="note">
+            <NoteBox tone="waiting">{discountNotice}</NoteBox>
           </div>
         ) : null}
 

@@ -3731,6 +3731,132 @@ describe('the documents issued before 0159', () => {
   })
 })
 
+describe('the documents issued before 0179', () => {
+  const before = () =>
+    readMigrationIndex().findIndex((entry) => entry.tag === '0179_payment_terms_of_customers')
+  const customer = newId<'customer'>()
+  const issued = newId<'document'>()
+  const cancelled = newId<'document'>()
+  const draft = newId<'document'>()
+  // An invoice for nothing froze no term: it stays without one.
+  const none = newId<'document'>()
+  const term = (days: number) => ({ days, dueOn: `2021-01-${String(4 + days).padStart(2, '0')}` })
+
+  it('take the payment term of their snapshot, and a draft none', async () => {
+    expect(before()).toBeGreaterThan(0)
+
+    await resetSchema(admin)
+    await runMigrations(ownerDatabaseUrl(), releaseFolder(before()))
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [tenant.id, tenant.name])
+    await admin.query(
+      "insert into customers (id, tenant_id, kind, name) values ($1, $2, 'private', 'Familie Arslan')",
+      [customer, tenant.id],
+    )
+    for (const document of [issued, cancelled, draft, none]) {
+      await admin.query(
+        `insert into documents (id, tenant_id, customer_id, kind, document_date)
+         values ($1, $2, $3, 'final_invoice', '2021-01-04')`,
+        [document, tenant.id, customer],
+      )
+    }
+    for (const [index, document] of [issued, cancelled, none].entries()) {
+      await admin.query(
+        `update documents set status = 'issued', number = $2, issued_at = now() where id = $1`,
+        [document, `RE-2021-000${String(index + 1)}`],
+      )
+      await admin.query(
+        'insert into document_snapshots (tenant_id, document_id, content) values ($1, $2, $3)',
+        [
+          tenant.id,
+          document,
+          { version: 16, paymentTerm: document === none ? null : term(7 * (index + 1)) },
+        ],
+      )
+    }
+    await admin.query(`update documents set status = 'cancelled' where id = $1`, [cancelled])
+
+    await runMigrations(ownerDatabaseUrl(), migrationsFolder)
+
+    const { rows } = await admin.query<{ id: string; issued_payment_term: unknown }>(
+      'select id, issued_payment_term from documents where id = any($1)',
+      [[issued, cancelled, draft, none]],
+    )
+
+    expect(Object.fromEntries(rows.map((row) => [row.id, row.issued_payment_term]))).toEqual({
+      [issued]: term(7),
+      [cancelled]: term(14),
+      [draft]: null,
+      [none]: null,
+    })
+    // And it stays as it went out, as the totals do.
+    await expect(
+      admin.query('update documents set issued_payment_term = $2 where id = $1', [
+        issued,
+        term(30),
+      ]),
+    ).rejects.toThrow()
+  })
+})
+
+/**
+ * The rollback of 0179 (#329) stops while a payment that stands granted a
+ * cash discount: without it the invoice would be open again beside a booking
+ * that settled it. Also played statement by statement.
+ */
+describe('the rollback of 0179', () => {
+  it('keeps the discounts granted, also played statement by statement', async () => {
+    await resetSchema(admin)
+    await runMigrations(ownerDatabaseUrl(), migrationsFolder)
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [tenant.id, tenant.name])
+
+    const customer = await admin.query<{ id: string }>(
+      `insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Berg') returning id`,
+      [tenant.id],
+    )
+    const invoice = await admin.query<{ id: string }>(
+      `insert into documents (tenant_id, customer_id, kind, document_date)
+       values ($1, $2, 'final_invoice', '2026-09-21') returning id`,
+      [tenant.id, customer.rows[0]?.id],
+    )
+    const payment = await admin.query<{ id: string }>(
+      `insert into payments (tenant_id, customer_id, amount_cents, received_on, journal)
+       values ($1, $2, 116620, '2026-09-25', 'outside') returning id`,
+      [tenant.id, customer.rows[0]?.id],
+    )
+    const split = (grossCents: number) =>
+      JSON.stringify({ netCents: grossCents, taxCents: 0, grossCents, byRate: [] })
+
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents,
+         allocated_on, split, discount_cents, discount_split)
+       values ($1, $2, 'invoice', $3, 116620, '2026-09-25', $4, 2380, $5)`,
+      [tenant.id, payment.rows[0]?.id, invoice.rows[0]?.id, split(116_620), split(2_380)],
+    )
+
+    const failures: string[] = []
+    const rollback = readFileSync(
+      join(migrationsFolder, 'down', '0179_payment_terms_of_customers.sql'),
+      'utf8',
+    )
+
+    for (const statement of statementsOf(rollback)) {
+      await admin.query(statement).catch((error: unknown) => {
+        failures.push(reasonOf(error))
+      })
+    }
+
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toContain('Die Rücknahme von 0179 würde es löschen')
+    expect(
+      (
+        await admin.query<{ discount: number }>(
+          'select discount_cents as discount from payment_allocations',
+        )
+      ).rows,
+    ).toEqual([{ discount: 2380 }])
+  })
+})
+
 /**
  * The rollback of 0128 (#313): an entry in the history is what somebody said
  * or noted. The rollback deletes none; while there is one, it stops.

@@ -42,6 +42,38 @@ function picked(source: Values, fields: readonly string[]): Record<string, unkno
   )
 }
 
+const discountFields = ['cashDiscountHundredths', 'cashDiscountDays'] as const
+
+/**
+ * The cash discount of the draft as one pair (#329). A device sends only the
+ * half it changed, so the other half comes from what it saw. Taken from the
+ * issued document instead, it could be half of another pair, 300 from the
+ * device beside 0 days written since, a discount nobody gave and half of one
+ * the server refuses. Where what the device saw does not make a whole pair,
+ * the draft keeps the pair of the issued document. Zero and zero, no
+ * discount, stays as it is.
+ */
+function wantedDiscount(fixed: Values, head: SyncConflict | undefined): Record<string, unknown> {
+  const wanted = head?.wanted ?? {}
+
+  if (discountFields.every((field) => wanted[field] === undefined)) {
+    return {}
+  }
+
+  const pair = { ...picked(head?.seen ?? {}, discountFields), ...picked(wanted, discountFields) }
+  const hundredths = pair['cashDiscountHundredths']
+  const days = pair['cashDiscountDays']
+
+  if (hundredths !== undefined && days !== undefined && (hundredths === null) === (days === null)) {
+    return { cashDiscountHundredths: hundredths, cashDiscountDays: days }
+  }
+
+  return {
+    cashDiscountHundredths: fixed['cashDiscountHundredths'] ?? null,
+    cashDiscountDays: fixed['cashDiscountDays'] ?? null,
+  }
+}
+
 /**
  * The document a conflict about an issued document is about, or null when
  * there is no draft to be made from it (#139).
@@ -153,7 +185,11 @@ export async function draftFromFixed(
   const kind = documentKindOf(fixed)
   const named = `${documentKindLabel[kind]}${number ? ` ${number}` : ''}`
   const reference = supplement ? `Nachtrag zu ${named}` : `Geänderte Fassung von ${named}`
-  const values = { ...picked(fixed, headFields), ...picked(head?.wanted ?? {}, headFields) }
+  const values = {
+    ...picked(fixed, headFields),
+    ...picked(head?.wanted ?? {}, headFields),
+    ...wantedDiscount(fixed, head),
+  }
   const given = typeof values['subject'] === 'string' ? values['subject'].trim() : ''
   const subject = given === '' ? reference : `${reference}: ${given}`
 

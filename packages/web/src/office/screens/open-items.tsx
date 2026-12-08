@@ -772,6 +772,14 @@ export function PaymentDialog({
           (invoice) =>
             `So viel fordert die Rechnung ${invoice.number ?? ''} nicht. Offen ist noch ${euros(invoice.openCents)}.`,
         )[0] ??
+      // A ticked discount goes with a part of this payment: without one the
+      // invoice would drop out of it, and the discount with it, unsaid.
+      invoices
+        .filter((invoice) => taken(invoice) && (parseEuros(partOf(invoice.documentId)) ?? 0) <= 0)
+        .map(
+          (invoice) =>
+            `Skonto für ${invoice.number ?? 'die Rechnung'} gibt es nur mit einem Betrag aus dieser Zahlung.`,
+        )[0] ??
       // A ticked discount takes no more than the invoice offered, and it
       // takes something; the server says the same.
       invoices

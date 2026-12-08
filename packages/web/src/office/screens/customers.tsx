@@ -5,6 +5,7 @@ import {
   customerKinds,
   customerStandingLabel,
   type IsoDate,
+  largestCashDiscountHundredths,
   prospectSourceLabel,
   prospectSources,
   type RecordState,
@@ -172,12 +173,20 @@ function paymentTermsProblem(
       ? 'Ein Kunde ohne Skonto hat beide Felder leer.'
       : cashDiscountProblem(values.cashDiscountHundredths, values.cashDiscountDays)
 
-  return discount === null
-    ? null
-    : {
-        field: values.cashDiscountHundredths === null ? 'cashDiscountPercent' : 'cashDiscountDays',
-        message: discount,
-      }
+  if (discount === null) {
+    return null
+  }
+
+  // The rate is the field to mend when it is missing, not a number of
+  // hundredths ("zwei") or out of range; otherwise it is the days.
+  const hundredths = values.cashDiscountHundredths
+  const rateWrong =
+    hundredths === null ||
+    !Number.isInteger(hundredths) ||
+    hundredths <= 0 ||
+    hundredths > largestCashDiscountHundredths
+
+  return { field: rateWrong ? 'cashDiscountPercent' : 'cashDiscountDays', message: discount }
 }
 
 /** A rate in hundredths as the field shows it: "2", "2,5". */

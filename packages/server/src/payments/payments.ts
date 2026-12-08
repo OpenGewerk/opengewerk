@@ -46,6 +46,7 @@ import {
   documents,
   documentSnapshots,
   journalEntries,
+  journalLines,
   paymentAllocations,
   payments,
 } from '../database/schema/index.js'
@@ -520,15 +521,36 @@ async function cashAccountingOf(tx: TenantTransaction, content: DocumentContent)
   return (await parameterAt(tx, 'cash_accounting.permitted', supplyDateOf(content)))?.value === 1
 }
 
-/** Whether an invoice has its booking in the journal (#322). */
-async function hasBooking(tx: TenantTransaction, documentId: DocumentId): Promise<boolean> {
-  const [row] = await tx
-    .select({ id: journalEntries.id })
+/**
+ * Whether an invoice was booked taxed on what is received, read off its own
+ * booking (#329): its tax went to tax not due. The setting for the day of the
+ * work can change after the invoice was booked, as a new period from a day
+ * before it; what is booked on a payment and on a discount follows where the
+ * tax of the invoice is, not the setting today. Null where the invoice has
+ * no booking.
+ */
+async function bookedWithCashAccounting(
+  tx: TenantTransaction,
+  chart: Chart,
+  documentId: DocumentId,
+): Promise<boolean | null> {
+  const rows = await tx
+    .select({ bookedOn: journalEntries.bookedOn, account: journalLines.account })
     .from(journalEntries)
+    .leftJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
     .where(and(eq(journalEntries.documentId, documentId), eq(journalEntries.kind, 'regular')))
-    .limit(1)
 
-  return row !== undefined
+  if (rows.length === 0) {
+    return null
+  }
+
+  return rows.some(
+    (row) =>
+      row.account !== null &&
+      (['output_vat_not_due_standard', 'output_vat_not_due_reduced'] as const).some(
+        (purpose) => accountFor(chart, purpose, row.bookedOn as IsoDate).number === row.account,
+      ),
+  )
 }
 
 // --- Booking -----------------------------------------------------------------
@@ -613,8 +635,9 @@ async function bookAllocation(
   /** The part a cash discount granted with it stands for (#329), or null. */
   discountSplit: BilledAmount | null = null,
 ): Promise<void> {
-  const invoiceBooked = await hasBooking(tx, invoice.id)
-  const cashAccounting = await cashAccountingOf(tx, invoice.content)
+  const bookedWith = await bookedWithCashAccounting(tx, chart, invoice.id)
+  const invoiceBooked = bookedWith !== null
+  const cashAccounting = bookedWith ?? (await cashAccountingOf(tx, invoice.content))
   const booking = allocationBookingOf({
     kind: invoice.kind,
     taxTreatment: invoice.content.taxTreatment,
@@ -856,7 +879,7 @@ export async function recordPayment(
         amountCents: share.amountCents,
         discountCents: share.discountCents ?? 0,
         openCents: open,
-        paidLastOn: await lastPaidOn(tx, invoice),
+        ...(await earlierOf(tx, invoice)),
       },
       await holidayOf(tx),
     )
@@ -939,11 +962,22 @@ export async function recordPayment(
   return { payment: asPayment(payment), allocations: allocations.map(asAllocation) }
 }
 
-/** The last day something of an invoice came in on it, or null when nothing did. */
-async function lastPaidOn(tx: TenantTransaction, invoice: Invoice): Promise<IsoDate | null> {
-  const days = (await activeAllocationsOf(tx, invoice.id)).map((row) => row.allocatedOn as IsoDate)
+/**
+ * What the payments still standing did at an invoice, as the cash discount
+ * (#329) asks it: the last day something of it came in on, or null when
+ * nothing did, and how much discount they granted.
+ */
+async function earlierOf(
+  tx: TenantTransaction,
+  invoice: Invoice,
+): Promise<{ readonly paidLastOn: IsoDate | null; readonly grantedCents: number }> {
+  const rows = await activeAllocationsOf(tx, invoice.id)
+  const days = rows.map((row) => row.allocatedOn as IsoDate)
 
-  return days.length === 0 ? null : days.reduce((last, day) => (day > last ? day : last))
+  return {
+    paidLastOn: days.length === 0 ? null : days.reduce((last, day) => (day > last ? day : last)),
+    grantedCents: rows.reduce((sum, row) => sum + row.discountCents, 0),
+  }
 }
 
 /**
@@ -1060,7 +1094,7 @@ export async function recordPaymentOn(
           amountCents: 0,
           discountCents: discount,
           openCents: open,
-          paidLastOn: await lastPaidOn(tx, invoice),
+          ...(await earlierOf(tx, invoice)),
         },
         await holidayOf(tx),
       ) ??

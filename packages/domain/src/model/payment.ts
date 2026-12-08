@@ -322,6 +322,12 @@ export function cashDiscountRefusal(
     readonly openCents: number
     /** The last day an earlier part of the invoice came in, or null. */
     readonly paidLastOn?: IsoDate | null
+    /**
+     * What the payments still standing granted of the discount already. One
+     * of them taken back leaves the invoice open again, and the discount is
+     * offered once, not once more.
+     */
+    readonly grantedCents?: number
   },
   holiday: (on: IsoDate) => boolean,
 ): string | null {
@@ -347,6 +353,15 @@ export function cashDiscountRefusal(
     payment.paidLastOn > cashDiscountLastDay(offered.until, holiday)
   ) {
     return `Ein Teil der Rechnung ${named} ist nach dem letzten Tag der Skontofrist eingegangen. Der Rest bleibt offen.`
+  }
+
+  const granted = payment.grantedCents ?? 0
+
+  if (granted > 0 && payment.discountCents + granted > (offered.amountCents ?? 0)) {
+    return (
+      `Für die Rechnung ${named} ist schon ${euros.format(granted / 100)} Skonto gewährt, ` +
+      `angeboten hat sie ${euros.format((offered.amountCents ?? 0) / 100)}.`
+    )
   }
 
   if (payment.discountCents > (offered.amountCents ?? 0)) {
