@@ -79,16 +79,20 @@ fi
 # belongs to a start without flock, and the next start says how to remove it.
 # The mark lies beside the directory, not in it, and the directory stays
 # empty: one the update made as root is then one the owner may still remove,
-# as the folder it lies in is theirs. Going, the mark goes first, so that a
-# mark is only ever there beside the directory of a start with flock.
+# as the folder it lies in is theirs. Going, and replacing, the mark goes
+# first, so that a start that stops in between leaves a directory without
+# one, which holds the next start up. A mark can still be left alone, when
+# somebody removes only the directory; a start with flock makes its
+# directory before its mark, so a directory newer than the mark is another
+# start's, and stays.
 lockdir="$here/.start.lock.d"
 lockmark="$here/.start.lock.flock"
-if [ -n "${flocked:-}" ] && [ -e "$lockmark" ]; then
-  rm -rf "$lockdir"
+if [ -n "${flocked:-}" ] && [ -e "$lockmark" ] && ! [ "$lockdir" -nt "$lockmark" ]; then
   rm -f "$lockmark"
+  rm -rf "$lockdir"
 fi
 if ! mkdir "$lockdir" 2> /dev/null; then
-  fail "Für diese Instanz läuft gerade ein anderer Start, oder ein abgebrochener hat seine Sperre hinterlassen. Dieser ändert nichts. Läuft sicher keiner mehr: rm -r \"$lockdir\", dann noch einmal starten."
+  fail "Für diese Instanz läuft gerade ein anderer Start, oder ein abgebrochener hat seine Sperre hinterlassen. Dieser ändert nichts. Läuft sicher keiner mehr: rm -rf \"$lockdir\" \"$lockmark\", dann noch einmal starten."
 fi
 if [ -n "${flocked:-}" ]; then
   trap 'rm -f "$lockmark"; rm -rf "$lockdir"' EXIT

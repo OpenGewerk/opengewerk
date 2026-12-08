@@ -851,6 +851,26 @@ if command -v flock > /dev/null 2>&1; then
     exit 1
   fi
   check 'Ein Start zur Zeit: die Sperre eines abgebrochenen Starts mit flock hält keinen auf'
+
+  # A mark left alone, as when somebody removed only the directory, and then
+  # the directory of another start: newer than the mark, it is not the one
+  # the mark was set for, and it stays.
+  : > "$work/docker/.start.lock.flock"
+  sleep 1.1
+  mkdir "$work/docker/.start.lock.d"
+  if out=$(CLUSTER='' OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+    printf 'FEHLER: start.sh nahm einem anderen Start seine Sperre
+'
+    exit 1
+  fi
+  if [ ! -d "$work/docker/.start.lock.d" ]; then
+    printf 'FEHLER: start.sh entfernte die Sperre eines anderen Starts
+'
+    exit 1
+  fi
+  printf '%s' "$out" | grep -qF '.start.lock.flock'
+  rm -rf "$work/docker/.start.lock.d" "$work/docker/.start.lock.flock"
+  check 'Ein Start zur Zeit: ein liegen gebliebenes Kennzeichen nimmt keinem anderen Start die Sperre'
 fi
 
 echo 'Startskript: alles in Ordnung.'
