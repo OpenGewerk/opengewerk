@@ -31,6 +31,11 @@ cp "$source_dir/start.sh" "$source_dir/setup.sh" "$source_dir/.env.example" \
 # not set; "fails" makes the question fail.
 cat > "$work/bin/docker" <<'FAKE'
 #!/bin/sh
+# HANG_UNTIL holds every call until that file is there, for a start that is
+# killed while it waits on Docker.
+if [ -n "${HANG_UNTIL:-}" ]; then
+  while [ ! -e "$HANG_UNTIL" ]; do sleep 0.1; done
+fi
 eval "seen=\${${WATCHED:-OPENGEWERK_VERSION}:-}"
 printf '%s|%s\n' "$seen" "$*" >> "$CALLS"
 case "$*" in
@@ -864,11 +869,26 @@ check 'Ein Start zur Zeit: auch über ein Verzeichnis, das der Start wieder mitn
 # as root, and the owner may not write in a directory it made: here one this
 # user may not write in either.
 if command -v flock > /dev/null 2>&1; then
-  mkdir "$work/docker/.start.lock.d"
-  # Older than the mark, as the directory of a start with flock is.
-  touch -t 202601010000 "$work/docker/.start.lock.d"
+  # A real start, killed while it waits on Docker, so that the pair it leaves
+  # is the one start.sh makes, with the times the clock gave it.
+  go="$work/go"
+  rm -f "$go"
+  CLUSTER='' HANG_UNTIL="$go" OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null > /dev/null 2>&1 &
+  killed=$!
+  for _ in $(seq 100); do
+    [ -e "$work/docker/.start.lock.flock" ] && break
+    sleep 0.1
+  done
+  kill -9 "$killed"
+  wait "$killed" 2> /dev/null || true
+  # Its call to Docker still holds flock; let it go.
+  : > "$go"
+  sleep 0.5
+  if [ ! -d "$work/docker/.start.lock.d" ] || [ ! -e "$work/docker/.start.lock.flock" ]; then
+    printf 'FEHLER: der abgebrochene Start ließ kein Paar aus Sperre und Kennzeichen liegen\n'
+    exit 1
+  fi
   chmod 555 "$work/docker/.start.lock.d"
-  : > "$work/docker/.start.lock.flock"
   CLUSTER='' start
   if [ -e "$work/docker/.start.lock.d" ] || [ -e "$work/docker/.start.lock.flock" ]; then
     printf 'FEHLER: start.sh ließ die ersetzte Sperre liegen\n'

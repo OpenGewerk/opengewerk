@@ -82,10 +82,11 @@ fi
 # as the folder it lies in is theirs. Going, and replacing, the mark goes
 # first, so that a start that stops in between leaves a directory without
 # one, which holds the next start up. A mark can still be left alone, when
-# somebody removes only the directory; a start with flock makes its
-# directory before its mark, so only a mark newer than the directory belongs
-# to it. One as old as the mark could be another start's, made in the same
-# tick of the clock, and stays: the start says how to remove it. Only a directory that is there is replaced: while it
+# somebody removes only the directory. A start with flock dates its
+# directory back before it sets its mark, as the clock of the kernel gives
+# both the same time otherwise; so only a mark newer than the directory
+# belongs to it. One as old as the mark could be another start's, made in the
+# same tick of the clock, and stays: the start says how to remove it. Only a directory that is there is replaced: while it
 # is, no other start makes one, and a start without flock that makes its own
 # after it went finds the mkdir below refused. A mark without a directory is
 # only taken away, never the directory a start makes meanwhile.
@@ -105,6 +106,7 @@ fi
 if [ -n "${flocked:-}" ]; then
   trap 'rm -f "$lockmark"; rm -rf "$lockdir"' EXIT
   trap 'exit 1' INT TERM HUP
+  touch -t 200001010000 "$lockdir"
   : > "$lockmark"
 else
   trap 'rm -rf "$lockdir"' EXIT
