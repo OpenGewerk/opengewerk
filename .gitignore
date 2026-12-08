@@ -3,6 +3,7 @@ node_modules/
 # The lock of a running start (docker/start.sh).
 docker/.start.lock
 docker/.start.lock.d/
+docker/.start.lock.flock
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

@@ -838,12 +838,15 @@ check 'Ein Start zur Zeit: auch über ein Verzeichnis, das der Start wieder mitn
 
 # Where there is flock, the directory a start with flock left behind, killed
 # hard as the update in a stopped container, holds no later start up: it is
-# marked, and the start that holds flock now replaces it.
+# marked, and the start that holds flock now replaces it. The update starts
+# as root, and the owner may not write in a directory it made: here one this
+# user may not write in either.
 if command -v flock > /dev/null 2>&1; then
   mkdir "$work/docker/.start.lock.d"
-  : > "$work/docker/.start.lock.d/flock"
+  chmod 555 "$work/docker/.start.lock.d"
+  : > "$work/docker/.start.lock.flock"
   CLUSTER='' start
-  if [ -d "$work/docker/.start.lock.d" ]; then
+  if [ -e "$work/docker/.start.lock.d" ] || [ -e "$work/docker/.start.lock.flock" ]; then
     printf 'FEHLER: start.sh ließ die ersetzte Sperre liegen\n'
     exit 1
   fi

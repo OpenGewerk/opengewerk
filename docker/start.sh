@@ -77,17 +77,26 @@ fi
 # a marked directory behind, and the next start that holds flock knows that
 # no start with flock runs and replaces it. A directory without the mark
 # belongs to a start without flock, and the next start says how to remove it.
+# The mark lies beside the directory, not in it, and the directory stays
+# empty: one the update made as root is then one the owner may still remove,
+# as the folder it lies in is theirs. Going, the mark goes first, so that a
+# mark is only ever there beside the directory of a start with flock.
 lockdir="$here/.start.lock.d"
-if [ -n "${flocked:-}" ] && [ -f "$lockdir/flock" ]; then
+lockmark="$here/.start.lock.flock"
+if [ -n "${flocked:-}" ] && [ -e "$lockmark" ]; then
   rm -rf "$lockdir"
+  rm -f "$lockmark"
 fi
 if ! mkdir "$lockdir" 2> /dev/null; then
   fail "Für diese Instanz läuft gerade ein anderer Start, oder ein abgebrochener hat seine Sperre hinterlassen. Dieser ändert nichts. Läuft sicher keiner mehr: rm -r \"$lockdir\", dann noch einmal starten."
 fi
-trap 'rm -rf "$lockdir"' EXIT
-trap 'exit 1' INT TERM HUP
 if [ -n "${flocked:-}" ]; then
-  : > "$lockdir/flock"
+  trap 'rm -f "$lockmark"; rm -rf "$lockdir"' EXIT
+  trap 'exit 1' INT TERM HUP
+  : > "$lockmark"
+else
+  trap 'rm -rf "$lockdir"' EXIT
+  trap 'exit 1' INT TERM HUP
 fi
 
 # The prefix goes into the name of a variable that is read with eval below,
