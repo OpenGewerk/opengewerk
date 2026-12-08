@@ -120,7 +120,7 @@ export CALLS PATH
 # Which engine start.sh talks to is what case 13 checks; nothing of the
 # machine this runs on comes in, a version exported in its shell neither
 # (#1124).
-unset DOCKER_CONTEXT DOCKER_HOST CONTEXT_FAILS CONTEXT_IN_USE DOCKER_SERVER DOCKER_SERVERS DOCKER_ID DOCKER_IDS \
+unset HANG_UNTIL DOCKER_CONTEXT DOCKER_HOST CONTEXT_FAILS CONTEXT_IN_USE DOCKER_SERVER DOCKER_SERVERS DOCKER_ID DOCKER_IDS \
   WATCHED SETUP_NEEDED TRUSTED_ORIGINS APP_LOCKED OPENGEWERK_VERSION CLUSTER MOVE_FAILS POSTGRES_RUNNING
 
 check() {
@@ -881,9 +881,9 @@ if command -v flock > /dev/null 2>&1; then
   done
   kill -9 "$killed"
   wait "$killed" 2> /dev/null || true
-  # Its call to Docker still holds flock; let it go.
+  # Its call to Docker still holds flock; let it go, and wait until it has.
   : > "$go"
-  sleep 0.5
+  flock -w 10 "$work/docker/.start.lock" true
   if [ ! -d "$work/docker/.start.lock.d" ] || [ ! -e "$work/docker/.start.lock.flock" ]; then
     printf 'FEHLER: der abgebrochene Start ließ kein Paar aus Sperre und Kennzeichen liegen\n'
     exit 1
