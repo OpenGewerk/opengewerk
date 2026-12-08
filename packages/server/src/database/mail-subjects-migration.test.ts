@@ -158,6 +158,10 @@ beforeAll(async () => {
                '${crossedTaskMail}', '2026-11-10 10:00:01+01', 900101, 'x', 'opengewerk_app'),
               ('${tenant}', gen_random_uuid(), 'mail_outbox', '${crossedDeadlineMail}', 'insert', 'id', null,
                '${crossedDeadlineMail}', '2026-11-10 10:00:01+01', 900102, 'x', 'opengewerk_app');
+     -- The head of the chain past the entries written by hand, so that what
+     -- the tests write afterwards stands behind them whichever runs alone.
+     insert into audit_chains (tenant_id, next_sequence, head_hash) values ('${tenant}', 900200, 'x')
+       on conflict (tenant_id) do update set next_sequence = 900200, head_hash = 'x';
      -- A contract deleted since, which listed the installation.
      insert into audit_entries (tenant_id, change_id, table_name, record_id, operation, field, old_value, new_value,
                                 changed_at, sequence, hash, database_role)
