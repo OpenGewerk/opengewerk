@@ -3,7 +3,7 @@ import { crc32 } from 'node:zlib'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addMonths, berlinClock, type TenantId } from '@opengewerk/domain'
+import { addMonths, berlinClock, type TenantId, withheldAuditValue } from '@opengewerk/domain'
 import {
   Database,
   type FileStorage,
@@ -508,6 +508,41 @@ describe('the answer to a customer', () => {
     expect(text).not.toContain(south)
     // Its contact is a person of its own, with an answer of its own.
     expect(text).not.toContain('paul@')
+  })
+
+  // A site of another customer came to him: its history in the answer says
+  // that it hung on somebody before, and not on whom (opengewerk#1218).
+  it('keeps the key of another customer out of the history of his rows', async () => {
+    const { customer } = await seidel()
+    const other = newId<'customer'>()
+    const came = newId<'site'>()
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Otto Vorher');
+       insert into sites (id, tenant_id, customer_id, designation) values ('${came}', '${north}', '${other}', 'Remise');
+       commit;
+       begin;
+       set local app.user_id = 'bruno';
+       update sites set customer_id = '${customer}' where id = '${came}';
+       commit;`,
+    )
+
+    const id = (await record('customer', customer).expect(201)).body.request.id as string
+    const { json, html } = await answerOf(id)
+    const changes = (json as unknown as { changes: Record<string, unknown>[] }).changes
+
+    expect(
+      changes
+        .filter((change) => change['recordId'] === came && change['field'] === 'customer_id')
+        .map((change) => [change['operation'], change['before'], change['after']]),
+    ).toEqual([
+      ['insert', null, withheldAuditValue],
+      ['update', withheldAuditValue, customer],
+    ])
+    expect(JSON.stringify(json)).not.toContain(other)
+    expect(html).not.toContain(other)
   })
 
   // The answer says which mails were about him or one of his sites when they

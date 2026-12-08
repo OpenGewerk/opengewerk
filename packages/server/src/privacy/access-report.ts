@@ -473,12 +473,27 @@ function withheldInLog(table: string, field: string): boolean {
   return (withheldColumns[table] ?? []).includes(field) || language.isSecret(table, field)
 }
 
-/** The entries of the change log of rows, oldest first. */
+/**
+ * The entries of the change log of rows, oldest first. A key that points at
+ * a row about somebody, which the answer does not give, is there without its
+ * value (opengewerk#1218): a site that came from another customer names him
+ * in its history, and his key has no place in this answer.
+ */
 async function changesOf(
   tx: TenantTransaction,
+  schema: ReportSchema,
   reached: Reached,
+  subjectId: string,
   tables: readonly string[],
 ): Promise<ReportChange[]> {
+  const own = new Set([subjectId, ...reached.ids()])
+  const personal = new Set(
+    schema.keys
+      .filter((key) => (aboutOf(key.parent) ?? []).length > 0)
+      .map((key) => `${key.child}.${key.childColumn}`),
+  )
+  const foreign = (table: string, field: string, value: string | null) =>
+    value !== null && personal.has(`${table}.${field}`) && !own.has(value)
   const ids = tables.flatMap((table) =>
     reached
       .of(table)
@@ -511,14 +526,16 @@ async function changesOf(
       }
 
       const hidden = withheldInLog(row.table_name, row.field)
+      const before = hidden || foreign(row.table_name, row.field, row.old_value)
+      const after = hidden || foreign(row.table_name, row.field, row.new_value)
 
       changes.push({
         table: row.table_name,
         recordId: row.record_id,
         field: row.field,
         operation: row.operation,
-        before: hidden && row.old_value !== null ? withheldAuditValue : row.old_value,
-        after: hidden && row.new_value !== null ? withheldAuditValue : row.new_value,
+        before: before && row.old_value !== null ? withheldAuditValue : row.old_value,
+        after: after && row.new_value !== null ? withheldAuditValue : row.new_value,
         by: row.user_id,
         at: plain(row.changed_at) as string,
         reason: row.reason,
@@ -705,7 +722,7 @@ async function customerReport(
     ),
   )
 
-  return finish(tx, 'customer', customerId, reached, [])
+  return finish(tx, schema, 'customer', customerId, reached, [])
 }
 
 async function contactReport(
@@ -756,7 +773,7 @@ async function contactReport(
     )
   }
 
-  return finish(tx, 'contact', contactId, reached, [])
+  return finish(tx, schema, 'contact', contactId, reached, [])
 }
 
 async function prospectReport(
@@ -782,7 +799,7 @@ async function prospectReport(
   )
   reached.add('mail_outbox', await mailsTo(tx, schema, [prospect['email']]))
 
-  return finish(tx, 'prospect', prospectId, reached, [])
+  return finish(tx, schema, 'prospect', prospectId, reached, [])
 }
 
 async function personReport(
@@ -934,18 +951,19 @@ async function personReport(
     }
   }
 
-  return finish(tx, 'person', personId, reached, actions)
+  return finish(tx, schema, 'person', personId, reached, actions)
 }
 
 async function finish(
   tx: TenantTransaction,
+  schema: ReportSchema,
   subject: PersonalSubject,
   subjectId: string,
   reached: Reached,
   actions: readonly ReportAction[],
 ): Promise<AccessReport> {
   const tables = reportedTables(reached, subject)
-  const changes = await changesOf(tx, reached, [...tables.keys()])
+  const changes = await changesOf(tx, schema, reached, subjectId, [...tables.keys()])
   const files = await filesOf(tx, reached)
 
   return {
