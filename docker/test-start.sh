@@ -711,7 +711,7 @@ CLUSTER='' start
 grep -q '|compose -f .*compose.yaml run --rm --no-deps -T --entrypoint sh postgres -c ' "$CALLS"
 grep -q '|compose -f .*compose.yaml run --rm migrate$' "$CALLS"
 absent 'run --rm --no-deps postgres-previous'
-absent ' stop postgres'
+absent ' stop --timeout 120 postgres'
 CLUSTER=older start
 moved || {
   printf 'FEHLER: der Umzug lief nicht vor der Migration in dieser Reihenfolge:\n'

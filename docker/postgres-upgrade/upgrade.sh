@@ -61,9 +61,12 @@ fi
 old=$root/$old_major/docker
 
 # The programs of the version before, run once: a volume filled from an older
-# package, on another base, fails here and not halfway through.
+# package, on another base, fails here and not halfway through. pg_ctl needs
+# little more than the C library; the server itself loads ICU, OpenSSL and the
+# rest, so it is run as well.
 previous_major=$("$previous/bin/pg_ctl" --version 2>/dev/null | sed -n 's/^pg_ctl (PostgreSQL) \([0-9]*\).*/\1/p') || previous_major=''
-if [ "$previous_major" != "$old_major" ]; then
+server_major=$("$previous/bin/postgres" --version 2>/dev/null | sed -n 's/^postgres (PostgreSQL) \([0-9]*\).*/\1/p') || server_major=''
+if [ "$previous_major" != "$old_major" ] || [ "$server_major" != "$old_major" ]; then
   fail "Die Programme von PostgreSQL $old_major unter $previous fehlen oder laufen nicht (gefunden: ${previous_major:-keine}). Umgezogen ist nichts. Stammen sie aus einem älteren Paket, hilft es, das Volume mit den Programmen zu entfernen (docs/betrieb.md)."
 fi
 
@@ -77,22 +80,23 @@ rm -rf "$work"
 needed=$(du -sk "$old" | cut -f1)
 available=$(df -Pk "$root" | awk 'NR == 2 { print $4 }')
 if [ "$available" -lt $((needed + needed / 10)) ]; then
-  fail "Für den Umzug fehlt Platz: der Cluster braucht rund $((needed / 1024)) MB ein zweites Mal, frei sind $((available / 1024)) MB. Umgezogen ist nichts."
+  fail "Für den Umzug fehlt Platz: der Cluster braucht rund $((needed / 1024)) MB ein zweites Mal und ein Zehntel davon als Reserve, zusammen $(((needed + needed / 10) / 1024)) MB, frei sind $((available / 1024)) MB. Umgezogen ist nichts."
 fi
 
 # A cluster the server before did not shut down cleanly, after a hard stop
 # or a move broken off while pg_upgrade had it running, is brought to a clean
 # end first, the way its own image would on its next start: started once
 # without TCP and stopped again. Nothing else runs on this volume now; start.sh
-# stopped the database before.
+# stopped the database before. Recovery after a crash can take long, so the
+# wait is an hour rather than the minute pg_ctl gives by default.
 state=$("$previous/bin/pg_controldata" "$old" | sed -n 's/^Database cluster state:[[:space:]]*//p')
 if [ "$state" != 'shut down' ] || [ -f "$old/postmaster.pid" ]; then
   say "Der Cluster von PostgreSQL $old_major wurde nicht sauber beendet ($state); er wird einmal gestartet und wieder angehalten."
   rm -f "$old/postmaster.pid"
-  "$previous/bin/pg_ctl" --pgdata "$old" --wait --silent \
+  "$previous/bin/pg_ctl" --pgdata "$old" --wait --timeout 3600 --silent \
     --options "-c listen_addresses='' -c unix_socket_directories=/var/run/postgresql" start > /dev/null ||
     fail "Der Cluster von PostgreSQL $old_major ließ sich nicht starten, um ihn sauber zu beenden. Umgezogen ist nichts."
-  "$previous/bin/pg_ctl" --pgdata "$old" --wait --silent --mode fast stop > /dev/null ||
+  "$previous/bin/pg_ctl" --pgdata "$old" --wait --timeout 3600 --silent --mode fast stop > /dev/null ||
     fail "Der Cluster von PostgreSQL $old_major ließ sich nicht wieder anhalten. Umgezogen ist nichts."
 fi
 
