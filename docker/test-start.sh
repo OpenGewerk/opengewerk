@@ -66,6 +66,23 @@ case "$*" in
     [ -z "${CONTEXT_FAILS:-}" ] || exit 1
     printf '%s\n' "${CONTEXT_IN_USE-default}"
     ;;
+  'compose -f '*' --profile upgrade config --services')
+    # The same names with the profile of the move of a cluster (#1197), whose
+    # service start.sh looks for.
+    all="$*"
+    file=${all#compose -f }
+    sed -n 's/^  \([a-z][a-z-]*\):$/\1/p' "${file% --profile upgrade config --services}"
+    ;;
+  *' --profile upgrade run --rm --no-deps -T --entrypoint sh postgres-upgrade -c '*)
+    # What the volume holds: CLUSTER as the question answers it, "older" for
+    # a cluster of the version before and none of the current one, nothing
+    # when there is nothing to move; "fails" makes the question fail.
+    [ "${CLUSTER:-}" != fails ] || exit 2
+    printf '%s' "${CLUSTER:-}"
+    ;;
+  *' --profile upgrade run --rm --no-deps postgres-upgrade')
+    [ "${MOVE_FAILS:-}" != yes ] || exit 1
+    ;;
   'compose -f '*' config --services')
     # The names at the second level of the compose.yaml named, as near to the
     # services as start.sh needs: whether one of them is the updater.
@@ -90,7 +107,7 @@ export CALLS PATH
 # machine this runs on comes in, a version exported in its shell neither
 # (#1124).
 unset DOCKER_CONTEXT DOCKER_HOST CONTEXT_FAILS CONTEXT_IN_USE DOCKER_SERVER DOCKER_SERVERS DOCKER_ID DOCKER_IDS \
-  WATCHED SETUP_NEEDED TRUSTED_ORIGINS APP_LOCKED OPENGEWERK_VERSION
+  WATCHED SETUP_NEEDED TRUSTED_ORIGINS APP_LOCKED OPENGEWERK_VERSION CLUSTER MOVE_FAILS
 
 check() {
   printf 'check: %s\n' "$1"
@@ -671,5 +688,44 @@ start
 pulled '0\.9\.0'
 pin ''
 check 'Fassung ohne Abbild eines Dienstes: abgelehnt mit dem Satz zur .env oder zur Umgebung, 0.9.0 startet'
+
+# The move of a cluster of the version of PostgreSQL before (#1197): asked of
+# the volume before the migration; with nothing to move nothing more, with a
+# cluster of the version before the database stopped and both services run,
+# in that order and before the migration; a move that fails, and a volume
+# that cannot be read, stop the start before the migration.
+moved() {
+  awk '/\|compose -f .*compose.yaml stop postgres$/ { stopped = NR }
+       /\|compose -f .*compose.yaml --profile upgrade run --rm --no-deps postgres-previous$/ { programs = NR }
+       /\|compose -f .*compose.yaml --profile upgrade run --rm --no-deps postgres-upgrade$/ { move = NR }
+       /\|compose -f .*compose.yaml run --rm migrate$/ { migrated = NR }
+       END { exit !(stopped && stopped < programs && programs < move && move < migrated) }' "$CALLS"
+}
+pin ''
+CLUSTER='' start
+grep -q '|compose -f .*compose.yaml --profile upgrade run --rm --no-deps -T --entrypoint sh postgres-upgrade -c ' "$CALLS"
+grep -q '|compose -f .*compose.yaml run --rm migrate$' "$CALLS"
+absent 'run --rm --no-deps postgres-previous'
+absent ' stop postgres'
+CLUSTER=older start
+moved || {
+  printf 'FEHLER: der Umzug lief nicht vor der Migration in dieser Reihenfolge:\n'
+  cat "$CALLS"
+  exit 1
+}
+: > "$CALLS"
+if out=$(CLUSTER=older MOVE_FAILS=yes OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief nach einem gescheiterten Umzug weiter\n'
+  exit 1
+fi
+absent ' run --rm migrate'
+printf '%s' "$out" | grep -qF 'Der alte Cluster ist unverändert'
+: > "$CALLS"
+if CLUSTER=fails OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null > /dev/null 2>&1; then
+  printf 'FEHLER: start.sh lief weiter, obwohl sich das Volume nicht lesen ließ\n'
+  exit 1
+fi
+absent ' run --rm migrate'
+check 'Umzug der Datenbank: nur bei einem Cluster der Fassung davor, vor der Migration, ein gescheiterter hält den Start an'
 
 echo 'Startskript: alles in Ordnung.'

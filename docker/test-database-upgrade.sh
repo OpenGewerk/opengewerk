@@ -1,0 +1,137 @@
+#!/bin/sh
+# Moves a cluster of PostgreSQL 18 with data onto 19 the way start.sh does it
+# (opengewerk#1197), with real containers: the cluster set up by the image of
+# 18 as an installation has it, then the two services of the profile upgrade,
+# then the database of compose.yaml on 19. Afterwards the data and both roles
+# are there, the cluster of 18 lies beside it unchanged, a dump of the moved
+# database goes back into a database of its own, and a second run moves
+# nothing.
+#
+#   sh docker/test-database-upgrade.sh
+#
+# Runs in a compose project of its own and removes it with its volumes at the
+# end. Prints what it checks and stops at the first thing that is wrong.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+project=opengewerk-database-upgrade-test
+old_image=$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(postgres:18-alpine@sha256:[0-9a-f]\{64\}\).*/\1/p' "$here/compose.yaml" | head -n 1)
+
+# What compose.yaml insists on; only the three of the database are used here.
+export COMPOSE_PROJECT_NAME=$project
+export POSTGRES_PASSWORD=superuser-for-the-test
+export OPENGEWERK_OWNER_PASSWORD="owner-with-a-'-quote"
+export OPENGEWERK_APP_PASSWORD=app-for-the-test
+export SESSION_SECRET=unused RENDERER_TOKEN=unused TRUSTED_ORIGINS=http://localhost:3000
+unset COMPOSE_FILE COMPOSE_PROFILES
+
+compose() {
+  docker compose -f "$here/compose.yaml" "$@"
+}
+
+ok() {
+  printf 'ok   %s\n' "$*"
+}
+
+fail() {
+  printf 'FAIL %s\n' "$*" >&2
+  exit 1
+}
+
+old_container=$project-postgres-18
+cleanup() {
+  docker rm -f "$old_container" > /dev/null 2>&1 || true
+  compose --profile upgrade down --volumes --remove-orphans > /dev/null 2>&1 || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+cleanup
+
+[ -n "$old_image" ] || fail 'compose.yaml nennt kein Abbild von PostgreSQL 18 für den Umzug'
+
+# The volumes as Compose makes them, with its labels.
+compose --profile upgrade run --rm --no-deps -T --entrypoint true postgres-upgrade > /dev/null
+
+# An installation of 18: the cluster as its image sets it up, with both roles
+# from postgres-init, and a table of the owner with a row in it.
+docker run -d --name "$old_container" \
+  --volume "${project}_database:/var/lib/postgresql" \
+  --volume "$here/postgres-init:/docker-entrypoint-initdb.d:ro" \
+  --env POSTGRES_PASSWORD --env POSTGRES_DB=opengewerk \
+  --env OPENGEWERK_OWNER_PASSWORD --env OPENGEWERK_APP_PASSWORD \
+  "$old_image" > /dev/null
+for _ in $(seq 60); do
+  # The image starts a server for its setup first and stops it again; ready
+  # is the one that answers over TCP.
+  if docker exec "$old_container" pg_isready --host 127.0.0.1 --username postgres --dbname opengewerk > /dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+docker exec --env PGPASSWORD="$OPENGEWERK_OWNER_PASSWORD" "$old_container" \
+  psql --host 127.0.0.1 --username opengewerk_owner --dbname opengewerk --quiet --set ON_ERROR_STOP=1 \
+  --command "create table kept (word text); insert into kept values ('Zählerschrank')" > /dev/null
+docker exec "$old_container" postgres --version | grep -q 'PostgreSQL) 18\.' ||
+  fail 'der Cluster vor dem Umzug ist nicht von PostgreSQL 18'
+docker stop "$old_container" > /dev/null
+ok 'ein Cluster von PostgreSQL 18 mit Daten und beiden Rollen'
+
+# What start.sh asks of the volume before it moves anything.
+# shellcheck disable=SC2016
+pending() {
+  compose --profile upgrade run --rm --no-deps -T --entrypoint sh postgres-upgrade -c '[ -f "/var/lib/postgresql/$PG_MAJOR/docker/PG_VERSION" ] && exit 0; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0' | tr -d '\r'
+}
+[ "$(pending)" = older ] || fail 'start.sh sähe den Cluster von 18 nicht als umzuziehen'
+ok 'die Frage von start.sh findet den Cluster von 18'
+
+# The move, as start.sh runs it.
+compose --profile upgrade run --rm --no-deps postgres-previous
+compose --profile upgrade run --rm --no-deps postgres-upgrade
+ok 'der Umzug ist durchgelaufen'
+
+[ -z "$(pending)" ] || fail 'nach dem Umzug sähe start.sh noch etwas umzuziehen'
+ok 'danach findet die Frage von start.sh nichts mehr'
+
+# The database of compose.yaml on 19, on the moved cluster.
+compose up -d --wait --wait-timeout 120 postgres > /dev/null
+compose exec -T postgres postgres --version | grep -q 'PostgreSQL) 19\.' ||
+  fail 'die Datenbank läuft nicht auf PostgreSQL 19'
+# Signed in over the network of the stack, as the application and the
+# migration do: on 127.0.0.1 the image lets anybody in without a password, and
+# a move that lost the rules of pg_hba.conf or the passwords would pass there.
+over_network() {
+  role=$1 password=$2
+  shift 2
+  docker run --rm --network "${project}_default" --env PGPASSWORD="$password" --entrypoint psql "$old_image" \
+    --host postgres --username "$role" --dbname opengewerk --tuples-only --no-align --set ON_ERROR_STOP=1 "$@"
+}
+[ "$(over_network opengewerk_owner "$OPENGEWERK_OWNER_PASSWORD" --command 'select word from kept' | tr -d '\r')" = 'Zählerschrank' ] ||
+  fail 'die Zeile von vorher fehlt nach dem Umzug, oder der Eigentümer kommt über das Netz nicht hinein'
+ok 'die Daten sind auf 19 da, der Eigentümer meldet sich über das Netz mit seinem Passwort an'
+over_network opengewerk_app "$OPENGEWERK_APP_PASSWORD" --command 'select 1' > /dev/null ||
+  fail 'die Rolle der Anwendung kann sich nach dem Umzug nicht über das Netz anmelden'
+if over_network opengewerk_app wrong-password --command 'select 1' > /dev/null 2>&1; then
+  fail 'nach dem Umzug kommt die Anwendung mit einem falschen Passwort hinein'
+fi
+ok 'die Rolle der Anwendung meldet sich über das Netz an, nur mit ihrem Passwort'
+
+compose exec -T postgres sh -c 'test -f /var/lib/postgresql/18/docker/PG_VERSION && cat /var/lib/postgresql/18/docker/PG_VERSION' |
+  tr -d '\r' | grep -qx 18 || fail 'der Cluster von 18 liegt nicht mehr daneben'
+ok 'der Cluster von 18 liegt unverändert daneben'
+
+# A dump of the moved database goes back into a database of its own.
+compose exec -T postgres sh -c '
+  createdb --username postgres restored &&
+  pg_dump --username postgres --dbname opengewerk | psql --username postgres --dbname restored --quiet --set ON_ERROR_STOP=1 > /dev/null' ||
+  fail 'der Abzug der umgezogenen Datenbank ließ sich nicht zurückspielen'
+[ "$(compose exec -T postgres psql --username postgres --dbname restored --tuples-only --no-align \
+  --command 'select word from kept' | tr -d '\r')" = 'Zählerschrank' ] ||
+  fail 'nach dem Zurückspielen fehlt die Zeile'
+ok 'ein Abzug der umgezogenen Datenbank lässt sich zurückspielen'
+
+# A second run, as the next start does it: nothing to move.
+compose stop postgres > /dev/null
+compose --profile upgrade run --rm --no-deps -T postgres-upgrade | grep -q 'umzuziehen ist nichts' ||
+  fail 'ein zweiter Lauf hätte wieder umgezogen'
+ok 'ein zweiter Lauf zieht nichts um'

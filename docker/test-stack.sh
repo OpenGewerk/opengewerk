@@ -424,6 +424,12 @@ print(f"Datenbank {database}, Sicherung auf {backup_base}")
 if backup_base != database:
     problems.append("Die Sicherung baut nicht auf dem Abbild der Datenbank, pg_dump passt dann nicht zum Server.")
 
+# The move of a cluster (#1197) runs pg_upgrade of the image the database
+# then starts in; another one would move it for a different server.
+upgrade = (services.get("postgres-upgrade") or {}).get("image")
+if upgrade is not None and upgrade != database:
+    problems.append("Der Umzug des Clusters läuft nicht im Abbild der Datenbank.")
+
 if not services or problems:
     print("\n".join(problems or ["Kein Dienst gefunden."]))
     sys.exit(1)

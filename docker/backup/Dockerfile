@@ -9,7 +9,7 @@
 # By its digest (#687), the same one the database runs in compose.yaml;
 # "test-stack.sh base-images" holds the two together when Dependabot moves
 # them one after the other.
-FROM postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+FROM postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
 
 # tzdata for the schedule, which runs at night in the time zone of the
 # instance and not in UTC (#130).

@@ -304,6 +304,29 @@ case "$version" in
 esac
 
 engine_new_enough
+
+# A cluster of the version of PostgreSQL before is moved onto the current one
+# before the database starts (opengewerk#1197): the image of a new major
+# version finds no cluster of its own and would set up an empty one beside the
+# old, and the migration would run on that. Asked of the volume without
+# starting the database, and only where the application has the service for
+# the move. The cluster before stays as it was; it is the way back.
+if compose --profile upgrade config --services 2>/dev/null | grep -qx postgres-upgrade; then
+  # shellcheck disable=SC2016
+  pending=$(compose --profile upgrade run --rm --no-deps -T --entrypoint sh postgres-upgrade -c '[ -f "/var/lib/postgresql/$PG_MAJOR/docker/PG_VERSION" ] && exit 0; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0') ||
+    fail 'Welche Fassung von PostgreSQL die Daten haben, ließ sich nicht lesen, der Grund steht darüber. Eine laufende Instanz arbeitet unverändert weiter.'
+
+  if [ "$(printf '%s' "$pending" | tr -d '\r')" = older ]; then
+    say 'Die Datenbank zieht auf eine neue Fassung von PostgreSQL um. Dafür hält sie an, bis die Instanz wieder läuft.'
+    compose stop postgres ||
+      fail 'Die Datenbank ließ sich für den Umzug nicht anhalten, der Grund steht darüber. Umgezogen ist nichts.'
+    compose --profile upgrade run --rm --no-deps postgres-previous ||
+      fail 'Die Programme der Fassung davor ließen sich nicht bereitstellen, der Grund steht darüber. Umgezogen ist nichts; mit der Fassung davor startet die Instanz wie vorher.'
+    compose --profile upgrade run --rm --no-deps postgres-upgrade ||
+      fail 'Der Umzug der Datenbank ist gescheitert, der Grund steht darüber. Der alte Cluster ist unverändert; mit der Fassung davor startet die Instanz wie vorher.'
+  fi
+fi
+
 say 'Die Datenbank wird eingerichtet oder auf den neuen Stand gebracht.'
 compose run --rm migrate ||
   fail 'Die Migration ist gescheitert, der Grund steht darüber. Eine laufende Instanz arbeitet unverändert weiter, die Datenbank steht auf dem Stand davor.'

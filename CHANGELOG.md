@@ -44,6 +44,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Die Datenbank läuft auf PostgreSQL 19, die Sicherung und die Testdatenbanken mit (#1197). Eine Installation zieht
+  ihren Cluster beim nächsten `sh docker/start.sh` selbst um, bevor die Datenbank startet: mit `pg_upgrade`, und der
+  Cluster von 18 bleibt unverändert als Weg zurück liegen. Ohne diesen Schritt hätte 19 einen leeren Cluster neben den
+  alten gelegt, und die Instanz wäre ohne ihre Daten gestartet. Der Umzug braucht kurz den doppelten Platz der
+  Datenbank; wie der alte Cluster danach entfernt wird, steht in `docs/betrieb.md`.
+
 - „Stornieren und neu anlegen“ steht an jeder festgeschriebenen Dauerrechnung eines Wartungsvertrags oben neben
   „Stornieren“, nicht mehr nur, wenn sich ihr Steuersatz geändert hat (#1130). Warum: Eine Dauerrechnung, die aus
   einem anderen Grund storniert werden musste, ließ sich sonst nur von Hand neu anlegen, ohne Vertrag und mit dem Satz
