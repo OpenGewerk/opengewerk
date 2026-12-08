@@ -1086,6 +1086,31 @@ describe('deleting a site (#848)', () => {
       (await admin.query('select subject, last_error from mail_outbox where job_id = $1', [job]))
         .rows,
     ).toEqual([{ subject: '', last_error: 'Objekt gelöscht' }])
+
+    // One written after the deletion, in the log and in time, is not left
+    // over from it: what is left to empty stays empty, and the mail stays.
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                                job_id)
+         values ('${north}', 'job_instructions', 'job_instructions:${job}:after', 'Elektro Nord',
+                 'paul@lindner.example', 'Paul Lindner', 'Ihr Auftrag, später', 'Objekt: Haus', '${job}');
+       commit;`,
+    )
+
+    const listed = (await http().get('/privacy').set('x-test-identity', owner).expect(200))
+      .body as { unfinished: unknown[] }
+
+    expect(listed.unfinished).toEqual([])
+    expect(
+      (
+        await admin.query('select subject from mail_outbox where job_id = $1 and cause like $2', [
+          job,
+          '%:after',
+        ])
+      ).rows,
+    ).toEqual([{ subject: 'Ihr Auftrag, später' }])
   })
 
   // An installation went to another site, with a deadline of its own and
