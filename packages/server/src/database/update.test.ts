@@ -2171,9 +2171,14 @@ describe('the rollback of a migration that came with a version of the content', 
     expect(versions).toEqual(versions.map((_, position) => 12 + position))
   })
 
-  it.each(contentVersions)(
-    'stops at $tag while a document has version $version',
-    async ({ version, tag }) => {
+  // Each one with its own version and with the newest, which it holds back too.
+  const stops = contentVersions.flatMap((entry) =>
+    [...new Set([entry.version, documentContentVersion])].map((fixed) => ({ ...entry, fixed })),
+  )
+
+  it.each(stops)(
+    'stops at $tag while a document has version $fixed',
+    async ({ version, tag, fixed }) => {
       const position = readMigrationIndex().findIndex((migration) => migration.tag === tag)
       expect(position, `${tag} is no migration`).toBeGreaterThan(-1)
 
@@ -2221,7 +2226,7 @@ describe('the rollback of a migration that came with a version of the content', 
         client.release()
       }
 
-      await fixedWith(version)
+      await fixedWith(fixed)
       const before = await shapeOfDatabase()
       const failures: string[] = []
 
