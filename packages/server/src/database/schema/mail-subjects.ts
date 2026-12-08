@@ -1,7 +1,7 @@
 import { tenantIsolation } from '@opengewerk/platform-server'
 import { applicationRole, tenantColumn } from '@opengewerk/platform-server/schema'
 import { sql } from 'drizzle-orm'
-import { check, index, pgPolicy, pgTable, primaryKey, text, uuid } from 'drizzle-orm/pg-core'
+import { boolean, check, index, pgPolicy, pgTable, primaryKey, text, uuid } from 'drizzle-orm/pg-core'
 
 /** Whom a mail can be about: a customer or a site, as a deletion erases them. */
 export const mailSubjectKinds = ['customer', 'site'] as const
@@ -28,6 +28,10 @@ export const mailSubjects = pgTable(
     mailId: uuid('mail_id').notNull(),
     kind: text('kind', { enum: mailSubjectKinds }).notNull(),
     recordId: uuid('record_id').notNull(),
+    // Recalculated by migration 0178 from the change log for a mail written
+    // before it, rather than seen when the mail was written: the order of
+    // such a mail and a deletion it crossed is less sure (`erasure_mails`).
+    recalculated: boolean('recalculated').notNull().default(false),
   },
   (table) => [
     primaryKey({ columns: [table.mailId, table.kind, table.recordId] }),

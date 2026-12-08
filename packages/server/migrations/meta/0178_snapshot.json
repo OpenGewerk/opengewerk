@@ -1,5 +1,5 @@
 {
-  "id": "5d45a76b-d798-4fe4-8364-2945c0e8234d",
+  "id": "d06247d7-6f4c-4ad5-b3ea-bddf51469fbe",
   "prevId": "3f596795-6818-472c-a56a-f1c115832a49",
   "version": "7",
   "dialect": "postgresql",
@@ -17208,6 +17208,13 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "recalculated": {
+          "name": "recalculated",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {

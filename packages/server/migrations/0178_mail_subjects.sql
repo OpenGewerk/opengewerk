@@ -3,6 +3,7 @@ CREATE TABLE "mail_subjects" (
 	"mail_id" uuid NOT NULL,
 	"kind" text NOT NULL,
 	"record_id" uuid NOT NULL,
+	"recalculated" boolean DEFAULT false NOT NULL,
 	CONSTRAINT "mail_subjects_mail_id_kind_record_id_pk" PRIMARY KEY("mail_id","kind","record_id"),
 	CONSTRAINT "mail_subjects_kind" CHECK ("mail_subjects"."kind" in ('customer', 'site'))
 );
@@ -176,9 +177,10 @@ ALTER TABLE "mail_outbox" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 -- its keys in the change log as far as that still holds it: which key a
 -- field held from which place in the log until which. A logged write waits
 -- for every other of the business until it commits, so the places keep the
--- order in which a mail and a move saw each other (a mail that read its links
--- before it was written reads them again after, `writeUnlessOvertaken`, and
--- starts over if they changed); the times are when their
+-- order in which a mail and a move saw each other (since #1173 a mail that
+-- read its links before it was written reads them again after,
+-- `writeUnlessOvertaken`, and starts over if they changed; for the rest
+-- `erasure_mails` keeps the exceptions of 0177); the times are when their
 -- transactions began. A mail is placed by its own first entry; one without
 -- an entry falls back on its time, and the time since a value held is then
 -- the latest among the changes up to it. A side of a change that a deletion
@@ -322,8 +324,8 @@ WITH mail_jobs AS (
 	SELECT o.id, r.job_id FROM mail_outbox o
 	  JOIN early_start_requests r ON r.tenant_id = o.tenant_id AND r.id = o.early_start_request_id
 )
-INSERT INTO "mail_subjects" ("tenant_id", "mail_id", "kind", "record_id")
-SELECT DISTINCT s.tenant_id, s.mail_id, s.kind, s.record_id
+INSERT INTO "mail_subjects" ("tenant_id", "mail_id", "kind", "record_id", "recalculated")
+SELECT DISTINCT s.tenant_id, s.mail_id, s.kind, s.record_id, true
   FROM (
 	SELECT o.tenant_id, o.id, 'customer', x.val
 	  FROM mail_subject_mails o
@@ -464,8 +466,9 @@ ALTER TABLE "mail_subjects" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 -- means before in the change log: a logged write waits for every other of
 -- the business until it commits, so a mail written while the deletion ran
 -- stands before or after all of it, and the time of either is only when its
--- transaction began. Without an entry of either there, their times decide,
--- with the exceptions of 0177. Then every reminder to him from before 0136,
+-- transaction began. Without an entry of either there, their times decide.
+-- The exceptions of 0177 stay for a task deleted by then, and for a deadline
+-- where the order is not sure. Then every reminder to him from before 0136,
 -- named by its cause alone, and the mails about the task of a request to
 -- delete him. A mail about what was his and has moved since goes with him,
 -- one about what came to him later does not (opengewerk#1215). With
@@ -494,6 +497,7 @@ AS $$
 	candidates AS MATERIALIZED (
 		SELECT e.id AS erasure_id, e.kind, e.record_id, e.created_at AS erased_at, e.place AS erased_place,
 		       o.id AS mail_id, o.created_at, o.customer_id, o.task_id, o.deadline_id, o.subject,
+		       s.recalculated,
 		       (SELECT min(a.sequence) FROM public.audit_entries a
 		         WHERE a.tenant_id = o.tenant_id AND a.table_name = 'mail_outbox' AND a.record_id = o.id
 		           AND a.operation = 'insert') AS place
@@ -514,19 +518,21 @@ AS $$
 	SELECT c.erasure_id, c.mail_id
 	  FROM candidates c
 	 WHERE (c.kind = 'customer' AND c.customer_id = c.record_id)
-	    OR CASE WHEN c.place IS NOT NULL AND c.erased_place IS NOT NULL THEN c.place < c.erased_place
-	            -- Without the places, by the times, which leave a race open: a
-	            -- mail about a task deleted by then, and one about a deadline
-	            -- there was by then, written up to an hour after it, unless it
-	            -- says the deletion, go with it as well.
-	            ELSE c.created_at <= c.erased_at
-	              OR EXISTS (SELECT 1 FROM public.tasks t
-	                          WHERE t.id = c.task_id AND t.deleted_at <= c.erased_at)
-	              OR (c.deadline_id IS NOT NULL AND c.created_at < c.erased_at + interval '1 hour'
-	                  AND c.subject NOT LIKE '%, Gelöscht'
-	                  AND EXISTS (SELECT 1 FROM public.deadlines d
-	                               WHERE d.id = c.deadline_id AND d.created_at <= c.erased_at))
-	       END
+	    OR (CASE WHEN c.place IS NOT NULL AND c.erased_place IS NOT NULL THEN c.place < c.erased_place
+	             ELSE c.created_at <= c.erased_at END)
+	    -- A mail about a task deleted by then: no mail is written for such a
+	    -- task any more, but before #1173 a run that had read it could still
+	    -- write one after the deletion.
+	    OR EXISTS (SELECT 1 FROM public.tasks t
+	                WHERE t.id = c.task_id AND t.deleted_at <= c.erased_at)
+	    -- And as in 0177 one about a deadline there was by then, written up to
+	    -- an hour after it, unless it says the deletion: only where its order
+	    -- is not sure, a mail from before 0178 or one without its place.
+	    OR ((c.recalculated OR c.place IS NULL OR c.erased_place IS NULL)
+	        AND c.deadline_id IS NOT NULL AND c.created_at < c.erased_at + interval '1 hour'
+	        AND c.subject NOT LIKE '%, Gelöscht'
+	        AND EXISTS (SELECT 1 FROM public.deadlines d
+	                     WHERE d.id = c.deadline_id AND d.created_at <= c.erased_at))
 	UNION
 	SELECT e.id, o.id
 	  FROM erased e

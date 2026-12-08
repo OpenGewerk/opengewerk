@@ -34,6 +34,9 @@ const [listed, unlisted] = [newId(), newId()]
 const [overlapping, ahead] = [newId(), newId()]
 const [job, filled, reminder, direct, changed] = [newId(), newId(), newId(), newId(), newId()]
 const [gone, goneVisit, fromGone] = [newId(), newId(), newId()]
+const crossed = newId<'customer'>()
+const [crossedTask, crossedDeadline, crossedErasure] = [newId(), newId(), newId()]
+const [crossedBefore, crossedTaskMail, crossedDeadlineMail] = [newId(), newId(), newId()]
 
 let admin: Pool | undefined
 let folder: string | undefined
@@ -122,6 +125,39 @@ beforeAll(async () => {
                                 changed_at, sequence, hash, database_role)
        values ('${tenant}', gen_random_uuid(), 'mail_outbox', '${changed}', 'insert', 'customer_id', null, '${first}',
                '2026-11-01 08:00+01', 900032, 'x', 'opengewerk_app');
+     -- A deletion of a customer that a mail run from before #1173 crossed: it
+     -- read his task and deadline before and wrote after, so its mails stand
+     -- behind the deletion in the log and name him all the same.
+     insert into customers (id, tenant_id, kind, name) values ('${crossed}', '${tenant}', 'private', 'Gekreuzt');
+     insert into tasks (id, tenant_id, title, due_on, assignee_user_id, customer_id, deleted_at)
+       values ('${crossedTask}', '${tenant}', 'Anrufen', current_date, 'bruno', '${crossed}', '2026-11-10 10:00+01');
+     insert into deadlines (id, tenant_id, kind, source_id, source_label, customer_id, anchor_on, due_on, created_at)
+       values ('${crossedDeadline}', '${tenant}', 'installation.inspection', gen_random_uuid(), 'Prüfung',
+               '${crossed}', current_date, current_date, '2026-11-01 08:00+01');
+     insert into erasures (id, tenant_id, kind, record_id, label, automatic, redactions, created_by, created_at)
+       values ('${crossedErasure}', '${tenant}', 'customer', '${crossed}', 'Gekreuzt', false, 0, 'bruno',
+               '2026-11-10 10:00+01');
+     insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                              task_id, deadline_id, created_at)
+       values ('${crossedBefore}', '${tenant}', 'deadline_due', 'deadline_due:${crossedBefore}', 'Elektro Nord',
+               'bruno@nord.example', 'Bruno', 'Fällig: Gekreuzt', 'Prüfung', null, '${crossedDeadline}',
+               '2026-11-10 09:59+01'),
+              ('${crossedTaskMail}', '${tenant}', 'task_due', 'task_due:${crossedTaskMail}', 'Elektro Nord',
+               'bruno@nord.example', 'Bruno', 'Fällig: Gekreuzt', 'Anrufen', '${crossedTask}', null,
+               '2026-11-10 10:00:01+01'),
+              ('${crossedDeadlineMail}', '${tenant}', 'deadline_due', 'deadline_due:${crossedDeadlineMail}',
+               'Elektro Nord', 'bruno@nord.example', 'Bruno', 'Fällig: Gekreuzt', 'Prüfung', null, '${crossedDeadline}',
+               '2026-11-10 10:00:01+01');
+     insert into audit_entries (tenant_id, change_id, table_name, record_id, operation, field, old_value, new_value,
+                                changed_at, sequence, hash, database_role)
+       values ('${tenant}', gen_random_uuid(), 'mail_outbox', '${crossedBefore}', 'insert', 'id', null,
+               '${crossedBefore}', '2026-11-10 09:59+01', 900099, 'x', 'opengewerk_app'),
+              ('${tenant}', gen_random_uuid(), 'erasures', '${crossedErasure}', 'insert', 'id', null,
+               '${crossedErasure}', '2026-11-10 10:00+01', 900100, 'x', 'opengewerk_app'),
+              ('${tenant}', gen_random_uuid(), 'mail_outbox', '${crossedTaskMail}', 'insert', 'id', null,
+               '${crossedTaskMail}', '2026-11-10 10:00:01+01', 900101, 'x', 'opengewerk_app'),
+              ('${tenant}', gen_random_uuid(), 'mail_outbox', '${crossedDeadlineMail}', 'insert', 'id', null,
+               '${crossedDeadlineMail}', '2026-11-10 10:00:01+01', 900102, 'x', 'opengewerk_app');
      -- A contract deleted since, which listed the installation.
      insert into audit_entries (tenant_id, change_id, table_name, record_id, operation, field, old_value, new_value,
                                 changed_at, sequence, hash, database_role)
@@ -564,5 +600,50 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
       `customer:${sooner}`,
       `site:${sooner}`,
     ])
+  })
+
+  // The mails of a run from before #1173 that crossed a deletion stand behind
+  // it in the log and name the deleted one: they go with it as in 0177. A
+  // mail written since in the same hour about the same deadline, whose order
+  // is sure, does not.
+  it('keeps the exceptions of 0177 for mails from before it that crossed a deletion, and only for them', async () => {
+    const since = newId()
+
+    await database().query(
+      `begin;
+       select set_config('app.tenant_id', '${tenant}', true);
+       select set_config('app.user_id', 'bruno', true);
+       insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject,
+                                body, deadline_id, created_at)
+         values ('${since}', '${tenant}', 'deadline_due', 'deadline_due:${since}', 'Elektro Nord', 'bruno@nord.example',
+                 'Bruno', 'Fällig', 'Prüfung', '${crossedDeadline}', '2026-11-10 10:00:02+01');
+       commit;`,
+    )
+
+    const reader = await database().connect()
+    let found: string[]
+    let broken: Error | undefined
+
+    try {
+      await reader.query('begin')
+      await reader.query("select set_config('app.tenant_id', $1, true)", [tenant])
+      found = (
+        await reader.query<{ mail_id: string }>(
+          'select mail_id from erasure_mails(array[$1]::uuid[])',
+          [crossedErasure],
+        )
+      ).rows.map((row) => row.mail_id)
+      await reader.query('commit')
+    } catch (error) {
+      broken = error as Error
+      await reader.query('rollback').catch((failed: unknown) => {
+        broken = failed as Error
+      })
+      throw error
+    } finally {
+      reader.release(broken)
+    }
+
+    expect(found.sort()).toEqual([crossedBefore, crossedTaskMail, crossedDeadlineMail].sort())
   })
 })
