@@ -623,6 +623,57 @@ describe('the conflict screen', () => {
     },
   )
 
+  /**
+   * A device that saved the subject and then the discount offline sent two
+   * operations, and the server keeps a conflict for each. The draft takes
+   * both, the discount of the later one included (CodeRabbit on #1227).
+   */
+  it('takes every change to the head into the draft, in the order it was made', async () => {
+    server.open = [
+      fixed({
+        id: 'k-2',
+        operationId: 'o-2' as SyncConflict['operationId'],
+        entity: 'documents',
+        recordId: 'd-1',
+        wanted: { cashDiscountHundredths: 300, cashDiscountDays: 10 },
+        seen: { cashDiscountHundredths: 200, cashDiscountDays: 10 },
+      }),
+      fixed({
+        id: 'k-1',
+        operationId: 'o-1' as SyncConflict['operationId'],
+        entity: 'documents',
+        recordId: 'd-1',
+        wanted: { subject: 'Zählerschrank im Keller' },
+        seen: { subject: 'Zählerschrank' },
+      }),
+    ]
+
+    const client = await withClient(server, issuedReport)
+
+    render(
+      <InApplication>
+        <SyncProvider client={client}>
+          <ConflictScreen />
+        </SyncProvider>
+      </InApplication>,
+    )
+
+    await userEvent.click(
+      (
+        await screen.findAllByRole('button', { name: 'Als neuen Entwurf anlegen' })
+      )[0] as HTMLElement,
+    )
+    expect(await screen.findByText(/Nichts zu entscheiden/)).toBeDefined()
+    expect(screen.queryByText(/ließ sich nicht ganz übernehmen/)).toBeNull()
+    await client.synchronise()
+
+    const [head] = created('documents')
+
+    expect(head?.values['cashDiscountHundredths']).toBe(300)
+    expect(head?.values['cashDiscountDays']).toBe(10)
+    expect(String(head?.values['subject'])).toMatch(/Zählerschrank im Keller$/)
+  })
+
   it('offers no new draft of the invoice of a period of a maintenance contract (#1037)', async () => {
     server.open = [
       fixed({

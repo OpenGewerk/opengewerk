@@ -1650,6 +1650,23 @@ export interface OfferedDiscount {
   readonly lastDay: IsoDate
 }
 
+/**
+ * The discount still offered on an invoice (#329), or null: none once one is
+ * granted, since it is granted once, and none once a part came in after its
+ * last day, since the discount is for paying all of it in time. Both as the
+ * server refuses them, with the reversed payments left out.
+ */
+function stillOffered(
+  offered: OfferedDiscount | null,
+  earlier: { readonly grantedCents: number; readonly paidLastOn: IsoDate | null },
+): OfferedDiscount | null {
+  if (offered === null || earlier.grantedCents > 0) {
+    return null
+  }
+
+  return earlier.paidLastOn !== null && earlier.paidLastOn > offered.lastDay ? null : offered
+}
+
 function offeredDiscount(
   content: DocumentContent,
   holiday: (on: IsoDate) => boolean,
@@ -1744,10 +1761,19 @@ export async function paymentsOf(
     billedCents: currentContent(snapshot.content).billed.grossCents,
     receivedCents: rows.reduce((sum, row) => sum + row.allocation.amountCents, 0),
     discountCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
-    // A discount is granted once (#329): granted already, none is offered.
-    cashDiscount: rows.some((row) => row.allocation.discountCents > 0)
-      ? null
-      : offeredDiscount(currentContent(snapshot.content), await holidayOf(tx)),
+    cashDiscount: stillOffered(
+      offeredDiscount(currentContent(snapshot.content), await holidayOf(tx)),
+      {
+        grantedCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
+        paidLastOn: rows.reduce<IsoDate | null>(
+          (last, row) =>
+            last === null || (row.allocation.allocatedOn as IsoDate) > last
+              ? (row.allocation.allocatedOn as IsoDate)
+              : last,
+          null,
+        ),
+      },
+    ),
     takenOffBy:
       document.kind === 'progress_invoice' ? await supersededBy(tx, document.number) : null,
   }
@@ -1763,7 +1789,9 @@ export interface OpenAmount {
 /** What came in on every invoice, by invoice, the reversed payments left out. */
 async function allocatedByInvoice(
   tx: TenantTransaction,
-): Promise<Map<string, { readonly settled: number; readonly paid: number }>> {
+): Promise<
+  Map<string, { readonly settled: number; readonly paid: number; readonly lastOn: IsoDate | null }>
+> {
   const rows = await tx
     .select({
       documentId: paymentAllocations.documentId,
@@ -1773,6 +1801,8 @@ async function allocatedByInvoice(
       settled: sql<string>`coalesce(sum(${paymentAllocations.amountCents}::bigint + ${paymentAllocations.discountCents}), 0)`,
       // What came in as money, without the discounts.
       paid: sql<string>`coalesce(sum(${paymentAllocations.amountCents}::bigint), 0)`,
+      // The day the last part came in, against the last day of a discount.
+      lastOn: sql<string | null>`max(${paymentAllocations.allocatedOn})::text`,
     })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
@@ -1782,7 +1812,11 @@ async function allocatedByInvoice(
   return new Map(
     rows.map((row) => [
       row.documentId as string,
-      { settled: Number(row.settled), paid: Number(row.paid) },
+      {
+        settled: Number(row.settled),
+        paid: Number(row.paid),
+        lastOn: row.lastOn === null ? null : (row.lastOn as IsoDate),
+      },
     ]),
   )
 }
@@ -1959,11 +1993,10 @@ export async function openItems(
       openCents: item.openCents,
       state: item.state,
       overdueDays: item.overdueDays,
-      // A discount is granted once (#329): granted already, none is offered.
-      cashDiscount:
-        (cameIn.get(row.id)?.settled ?? 0) > receivedCents
-          ? null
-          : offeredDiscount(content, holiday),
+      cashDiscount: stillOffered(offeredDiscount(content, holiday), {
+        grantedCents: (cameIn.get(row.id)?.settled ?? 0) - receivedCents,
+        paidLastOn: cameIn.get(row.id)?.lastOn ?? null,
+      }),
     })
   }
 

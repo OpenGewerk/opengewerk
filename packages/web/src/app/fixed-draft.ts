@@ -87,6 +87,37 @@ function wantedDiscount(
 }
 
 /**
+ * Every change a device made to the head of an issued document, as one: a
+ * device that saved the subject and then the cash discount offline sent two
+ * operations, and the server keeps a conflict for each. Taken in the order
+ * they were made, by their operation (version 7, ordered by time): what was
+ * wanted last counts, and what was seen first, before the device changed
+ * anything. Undefined without any.
+ */
+function combinedHead(heads: readonly SyncConflict[]): SyncConflict | undefined {
+  const ordered = [...heads].sort((left, right) =>
+    left.operationId < right.operationId ? -1 : left.operationId > right.operationId ? 1 : 0,
+  )
+  const [first] = ordered
+
+  if (first === undefined) {
+    return undefined
+  }
+
+  return {
+    ...first,
+    wanted: Object.assign(
+      {},
+      ...ordered.map((conflict) => conflict.wanted),
+    ) as SyncConflict['wanted'],
+    seen: Object.assign(
+      {},
+      ...[...ordered].reverse().map((conflict) => conflict.seen),
+    ) as SyncConflict['seen'],
+  }
+}
+
+/**
  * The document a conflict about an issued document is about, or null when
  * there is no draft to be made from it (#139).
  *
@@ -192,7 +223,7 @@ export async function draftFromFixed(
 
   const group = conflicts.filter((conflict) => fixedDocumentOf(client, conflict) === documentId)
   const supplement = group.every((conflict) => isAddition(client, conflict))
-  const head = group.find((conflict) => conflict.entity === 'documents')
+  const head = combinedHead(group.filter((conflict) => conflict.entity === 'documents'))
   const number = maybeText(fixed, 'number')
   const kind = documentKindOf(fixed)
   const named = `${documentKindLabel[kind]}${number ? ` ${number}` : ''}`

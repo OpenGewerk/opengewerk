@@ -569,6 +569,35 @@ describe('the open items', () => {
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
+  it('forget the ticked discounts of a customer when another one is chosen (#329)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items?customerId=c-1', {
+      invoices: [{ ...final, cashDiscount: { amountCents: 13_737, lastDay: '2026-10-12' } }],
+      credits: [],
+      bankAccount: '1200',
+    })
+    serverSays('POST', '/payments', { payment: { id: 'p-1' } }, 201)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zahlung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung erfassen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+    await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '6730,89')
+    await person.click(await within(dialog).findByRole('checkbox', { name: /abziehen/ }))
+    await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-2')
+    await within(dialog).findByLabelText('Betrag für RE-2026-0231')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    await waitFor(() => {
+      expect(calls.some((call) => call.method === 'POST')).toBe(true)
+    })
+    expect(within(dialog).queryByText(/ist inzwischen nicht mehr offen/)).toBeNull()
+  })
+
   it('keep a refund to send again when the server turns away the second try for no reason of its own', async () => {
     signedInAs()
     serverSays('POST', '/payments/p-9/refunds', { message: 'Keine Antwort' }, 502)

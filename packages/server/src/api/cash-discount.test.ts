@@ -965,11 +965,26 @@ describe('a cash discount at the card of an invoice (#329)', () => {
     }
 
     // A part late, then the rest recorded with a day in time.
-    await pay(north, discounted, {
-      amountCents: 50_000,
-      receivedOn: addDays(monthAgo as IsoDate, 20),
-      shares: [{ documentId: invoice, amountCents: 50_000 }],
-    }).expect(201)
+    const late = (
+      await pay(north, discounted, {
+        amountCents: 50_000,
+        receivedOn: addDays(monthAgo as IsoDate, 20),
+        shares: [{ documentId: invoice, amountCents: 50_000 }],
+      }).expect(201)
+    ).body as { payment: { id: string } }
+    const atInvoice = async () =>
+      (
+        (
+          await http()
+            .get(`/documents/${invoice}/payments`)
+            .set('x-test-identity', north.office)
+            .expect(200)
+        ).body as { cashDiscount: unknown }
+      ).cashDiscount
+
+    // Offered no more, in the list and at the invoice, as the server refuses it.
+    expect(await offerOf(north, invoice)).toBeNull()
+    expect(await atInvoice()).toBeNull()
 
     expect(
       (
@@ -982,6 +997,15 @@ describe('a cash discount at the card of an invoice (#329)', () => {
         ).body as { message: string }
       ).message,
     ).toMatch(/nach dem letzten Tag der Skontofrist eingegangen/u)
+
+    // Once the late part is reversed, the offer is back.
+    await http()
+      .post(`/payments/${late.payment.id}/reversal`)
+      .set('x-test-identity', north.office)
+      .send({})
+      .expect(200)
+    expect(await offerOf(north, invoice)).not.toBeNull()
+    expect(await atInvoice()).not.toBeNull()
   })
 })
 

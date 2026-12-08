@@ -848,6 +848,8 @@ export function PaymentDialog({
               onChange={(value) => {
                 setCustomerId(value)
                 setTyped({})
+                // The ticks were for the invoices of the customer before.
+                setDiscounted({})
                 setProblem(null)
               }}
             />
