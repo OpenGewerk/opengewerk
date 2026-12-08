@@ -3,6 +3,7 @@ import { tenantColumn } from '@opengewerk/platform-server/schema'
 import { sql } from 'drizzle-orm'
 import {
   bigint,
+  boolean,
   check,
   date,
   foreignKey,
@@ -66,6 +67,13 @@ export const journalEntries = pgTable(
     allocationId: reference<'payment-allocation'>('allocation_id'),
     /** The booking a reversal cancels. */
     reversesId: reference<'journal-entry'>('reverses_id'),
+    /**
+     * Whether the document this books was taxed on what was received (#1230),
+     * as the business stood on the day of its work when it was booked: the
+     * payments and discounts on it book their tax by this, not by the setting
+     * of today. Empty for every other booking and for one from before.
+     */
+    cashAccounting: boolean('cash_accounting'),
     createdBy: text('created_by'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     postedAt: timestamp('posted_at', { withTimezone: true }),

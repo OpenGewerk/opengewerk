@@ -233,6 +233,31 @@ async function offerOf(of: Business, documentId: string): Promise<unknown> {
   return listed === undefined ? 'not listed' : listed.cashDiscount
 }
 
+/**
+ * Sets the taxation kept with the booking of a document past its seal, which
+ * no booking does (#1230). In one transaction: the trigger is off only for
+ * this change, and no other connection sees it off.
+ */
+async function rewriteKept(documentId: string, value: boolean | null): Promise<void> {
+  const client = await admin.connect()
+
+  try {
+    await client.query('begin')
+    await client.query('alter table journal_entries disable trigger journal_entries_sealed_once')
+    await client.query('update journal_entries set cash_accounting = $2 where document_id = $1', [
+      documentId,
+      value,
+    ])
+    await client.query('alter table journal_entries enable trigger journal_entries_sealed_once')
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
 let north: Business
 let east: Business
 
@@ -636,6 +661,66 @@ describe('a payment that takes the cash discount (#329)', () => {
     expect(await balanceOf(cash, '1400')).toBe(0)
     expect(await balanceOf(cash, '1776')).toBe(-18_620)
     expect(await balanceOf(cash, '8400')).toBe(-98_000)
+  })
+
+  /**
+   * Since #1230 the booking of an invoice keeps the taxation it was made
+   * under, and a payment goes by that before what the lines tell: they do not
+   * tell it in every case. Here the lines say tax due and the kept value says
+   * taxed on what was received, set by hand past the seal, which no booking
+   * does; the payment moves the tax as under cash accounting.
+   */
+  it('goes by the taxation kept with the booking of the invoice before its lines', async () => {
+    const kept = await business('Betrieb mit vermerkter Versteuerung')
+    const plain = await customer(kept)
+    const invoice = await draft(kept, plain)
+
+    await issue(kept, invoice)
+    expect(
+      (
+        await admin.query<{ cash: boolean | null }>(
+          `select cash_accounting as cash from journal_entries where document_id = $1`,
+          [invoice],
+        )
+      ).rows,
+    ).toEqual([{ cash: false }])
+    await rewriteKept(invoice, true)
+
+    await pay(kept, plain, {
+      amountCents: 119_000,
+      shares: [{ documentId: invoice, amountCents: 119_000 }],
+    }).expect(201)
+
+    // The payment moved the tax from not due to due, as under cash accounting.
+    expect(await balanceOf(kept, '1766')).toBe(19_000)
+  })
+
+  /**
+   * A booking from before 0180 keeps no taxation (#1230): it is read by its
+   * lines as before, and a setting changed after it does not move its tax.
+   */
+  it('reads a booking from before the taxation was kept by its lines', async () => {
+    const before = await business('Betrieb mit Buchung von davor')
+    const discounted = await customer(before, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(before, discounted)
+
+    await issue(before, invoice)
+    await rewriteKept(invoice, null)
+
+    await http()
+      .post('/settings/parameters')
+      .set('x-test-identity', as(before.id, 'owner'))
+      .send({ key: 'cash_accounting.permitted', from: '2026-01-01', value: 1 })
+      .expect(201)
+    await pay(before, discounted, {
+      amountCents: 116_620,
+      shares: [{ documentId: invoice, amountCents: 116_620, discountCents: 2_380 }],
+    }).expect(201)
+
+    expect(await openOf(before, invoice)).toBe(0)
+    expect(await balanceOf(before, '1766')).toBe(0)
+    expect(await balanceOf(before, '1776')).toBe(-18_620)
+    expect(await balanceOf(before, '8400')).toBe(-98_000)
   })
 
   it('is refused late, above what was printed and without settling the invoice', async () => {

@@ -300,6 +300,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       payment_id: 'Zahlung',
       allocation_id: 'Zuordnung einer Zahlung',
       reverses_id: 'Storniert die Buchung',
+      cash_accounting: 'Ist-Versteuerung',
       created_by: 'Gebucht von',
       posted_at: 'Gebucht am',
     },

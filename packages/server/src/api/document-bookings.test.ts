@@ -172,9 +172,10 @@ async function bookingOf(documentId: string) {
     booked_on: string
     document_date: string
     reverses_id: string | null
+    cash_accounting: boolean | null
   }>(
     `select id, kind, to_char(booked_on, 'YYYY-MM-DD') as booked_on,
-            to_char(document_date, 'YYYY-MM-DD') as document_date, reverses_id
+            to_char(document_date, 'YYYY-MM-DD') as document_date, reverses_id, cash_accounting
        from journal_entries where document_id = $1`,
     [documentId],
   )
@@ -268,6 +269,8 @@ describe('an issued invoice', () => {
       kind: 'regular',
       booked_on: '2026-09-15',
       document_date: issued.documentDate,
+      // The taxation goes with the booking (#1230).
+      cash_accounting: false,
       count: 1,
       lines: [
         { account: '1400', side: 'debit', amount_cents: 207_893 },
@@ -433,6 +436,7 @@ describe('the way a business is taxed and set up', () => {
 
     expect(await bookingOf(invoice.id)).toMatchObject({
       booked_on: issued.documentDate,
+      cash_accounting: true,
       lines: [
         { account: '1400', side: 'debit', amount_cents: 207_893 },
         { account: '8400', side: 'credit', amount_cents: 174_700 },
