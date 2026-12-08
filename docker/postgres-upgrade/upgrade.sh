@@ -67,10 +67,18 @@ old=$root/$old_major/docker
 previous_major=$("$previous/bin/pg_ctl" --version 2>/dev/null | sed -n 's/^pg_ctl (PostgreSQL) \([0-9]*\).*/\1/p') || previous_major=''
 server_major=$("$previous/bin/postgres" --version 2>/dev/null | sed -n 's/^postgres (PostgreSQL) \([0-9]*\).*/\1/p') || server_major=''
 if [ "$previous_major" != "$old_major" ] || [ "$server_major" != "$old_major" ]; then
-  fail "Die Programme von PostgreSQL $old_major unter $previous fehlen oder laufen nicht (gefunden: ${previous_major:-keine}). Umgezogen ist nichts. Stammen sie aus einem älteren Paket, hilft es, das Volume mit den Programmen zu entfernen (docs/betrieb.md)."
+  fail "Die Programme von PostgreSQL $old_major unter $previous fehlen oder laufen nicht (pg_ctl meldet ${previous_major:-keine Fassung}, der Server ${server_major:-keine Fassung}). Umgezogen ist nichts. Stammen sie aus einem älteren Paket, hilft es, das Volume mit den Programmen zu entfernen (docs/betrieb.md)."
 fi
 
 say "Der Cluster von PostgreSQL $old_major wird auf $new_major umgezogen. Der alte bleibt unverändert unter $old liegen."
+
+# The image of the new version makes its folder before it gives up on the
+# volume of an older one, so after a start of it there is an empty one; mv
+# would put the cluster inside it. One with anything in it is not touched.
+if [ -d "$new" ]; then
+  rmdir "$new" 2>/dev/null ||
+    fail "Unter $new liegt etwas, aber kein ganzer Cluster. Umgezogen ist nichts; was dort liegt, sieht sich besser jemand an, bevor es entfernt wird."
+fi
 
 # A move broken off before leaves its half here. It goes before the room is
 # measured, or the half would count against the room for the next try.
@@ -146,6 +154,11 @@ for file in pg_hba.conf pg_ident.conf postgresql.auto.conf; do
     cp "$old/$file" "$work/$file"
   fi
 done
+
+# What the old cluster looked like once moved. start.sh compares it on every
+# later start: a cluster before that ran again since, on the way back, holds
+# what the moved one lacks.
+printf '%s %s\n' "$old_major" "$(cksum < "$old/global/pg_control")" > "$root/$new_major/moved-from"
 
 mv "$work" "$new"
 rm -rf "$kept_log"

@@ -83,10 +83,18 @@ ok 'ein Cluster von PostgreSQL 18 mit Daten und beiden Rollen, hart beendet'
 # What start.sh asks of the volume before it moves anything.
 # shellcheck disable=SC2016
 pending() {
-  compose run --rm --no-deps -T --entrypoint sh postgres -c '[ -f "/var/lib/postgresql/$PG_MAJOR/docker/PG_VERSION" ] && exit 0; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0' | tr -d '\r'
+  compose run --rm --no-deps -T --entrypoint sh postgres -c 'new=/var/lib/postgresql/$PG_MAJOR; if [ -f "$new/docker/PG_VERSION" ]; then if [ -f "$new/moved-from" ]; then read -r major sum < "$new/moved-from"; control=/var/lib/postgresql/$major/docker/global/pg_control; [ -f "$control" ] && [ "$(cksum < "$control")" != "$sum" ] && echo diverged; fi; exit 0; fi; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0' | tr -d '\r'
 }
 [ "$(pending)" = older ] || fail 'start.sh sähe den Cluster von 18 nicht als umzuziehen'
 ok 'die Frage von start.sh findet den Cluster von 18'
+
+# The image of 19 does not start on the volume, as an installation that
+# started it before start.sh had moved anything would find. It leaves its empty
+# folder behind, which the move has to clear.
+if timeout 120 docker compose -f "$here/compose.yaml" run --rm --no-deps -T postgres > /dev/null 2>&1; then
+  fail 'das Abbild von 19 startete auf dem Volume von 18'
+fi
+ok 'das Abbild von 19 startet auf dem Volume von 18 nicht'
 
 # What a move broken off before leaves: half a new cluster beside the old one.
 # initdb refuses a folder that is not empty, so the move only goes through when
@@ -126,11 +134,16 @@ fi
 ok 'die Rolle der Anwendung meldet sich über das Netz an, nur mit ihrem Passwort'
 
 
-# A dump of the moved database goes back into a database of its own.
-compose exec -T postgres sh -c '
-  createdb --username postgres restored &&
-  pg_dump --username postgres --dbname opengewerk | psql --username postgres --dbname restored --quiet --set ON_ERROR_STOP=1 > /dev/null' ||
+# A dump of the moved database goes back into a database of its own: first
+# whole into a file, so that a dump that fails halfway is not taken for one.
+dump=$(mktemp)
+compose exec -T postgres pg_dump --username postgres --dbname opengewerk > "$dump" ||
+  fail 'die umgezogene Datenbank ließ sich nicht abziehen'
+compose exec -T postgres createdb --username postgres restored ||
+  fail 'die Datenbank zum Zurückspielen ließ sich nicht anlegen'
+compose exec -T postgres psql --username postgres --dbname restored --quiet --set ON_ERROR_STOP=1 < "$dump" > /dev/null ||
   fail 'der Abzug der umgezogenen Datenbank ließ sich nicht zurückspielen'
+rm -f "$dump"
 [ "$(compose exec -T postgres psql --username postgres --dbname restored --tuples-only --no-align \
   --command 'select word from kept' | tr -d '\r')" = 'Zählerschrank' ] ||
   fail 'nach dem Zurückspielen fehlt die Zeile'
@@ -155,3 +168,11 @@ done
   --command 'select word from kept' | tr -d '\r')" = 'Zählerschrank' ] ||
   fail 'das Abbild von 18 startet auf dem Cluster davor nicht mit seinen Daten'
 ok 'der Weg zurück: das Abbild von 18 startet auf dem Cluster davor, mit seinen Daten'
+
+# After that way back the moved cluster lacks what 18 wrote since: the next
+# start must not take it.
+docker exec "$old_container" psql --username postgres --dbname opengewerk --quiet \
+  --command "insert into kept values ('Wechselrichter')" > /dev/null
+docker stop "$old_container" > /dev/null
+[ "$(pending)" = diverged ] || fail 'start.sh nähme nach dem Weg zurück den älteren Cluster von 19'
+ok 'nach dem Weg zurück nimmt start.sh den älteren Cluster von 19 nicht'

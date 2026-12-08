@@ -50,7 +50,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   nur den Cluster von 18 und bricht ab, und mit ihm die Instanz. Scheitert der Umzug, läuft eine Datenbank, die vorher
   lief, wieder auf 18. Bis der alte Cluster von Hand entfernt ist, liegt die Datenbank zweimal auf der Platte; fehlt
   dafür der Platz, zieht der Start nichts um und sagt es. Wie der alte Cluster entfernt wird, steht in
-  `docs/betrieb.md`.
+  `docs/betrieb.md`. Lief der Cluster von 18 nach dem Umzug noch einmal, etwa auf dem Weg zurück, startet die Instanz
+  nicht auf dem älteren Cluster von 19, sondern der Start hält an und sagt, was zu tun ist.
 
 - „Stornieren und neu anlegen“ steht an jeder festgeschriebenen Dauerrechnung eines Wartungsvertrags oben neben
   „Stornieren“, nicht mehr nur, wenn sich ihr Steuersatz geändert hat (#1130). Warum: Eine Dauerrechnung, die aus

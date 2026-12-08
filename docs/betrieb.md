@@ -1234,6 +1234,21 @@ die Programme der Fassung davor fehlen oder nicht laufen, stammt das Volume
 `postgres-18` meist aus einem älteren Paket; dann hilft
 `docker volume rm opengewerk_postgres-18` und ein neuer Start.
 
+Wer auf dem Weg zurück mit der Fassung davor weiterarbeitet, entfernt vor dem
+nächsten Update den umgezogenen Cluster, solange die alte Fassung läuft:
+
+```bash
+docker compose -f docker/compose.yaml exec postgres rm -rf /var/lib/postgresql/19
+```
+
+Dann zieht der nächste Start erneut um. Was nur auf der neuen Fassung
+geschrieben wurde, geht dabei verloren; wer es braucht, zieht es vorher von
+Hand heraus. Ohne diesen Schritt hält `start.sh` an und sagt, dass der Cluster
+davor nach dem Umzug noch einmal benutzt wurde, statt die Instanz auf dem
+älteren Stand zu starten. Das Abbild der neuen Fassung allein, etwa mit
+`docker compose up`, prüft das nicht; deshalb startet ein Update immer mit
+`sh docker/start.sh`.
+
 Bis der alte Cluster entfernt ist, liegt die Datenbank zweimal auf der Platte.
 Läuft die neue Fassung, werden der alte Cluster und die Programme der Fassung
 davor von Hand entfernt, zuerst eine Sicherung:

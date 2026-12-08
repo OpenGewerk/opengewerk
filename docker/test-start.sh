@@ -742,6 +742,17 @@ if CLUSTER=fails OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/star
   exit 1
 fi
 absent ' run --rm migrate'
+: > "$CALLS"
+# The cluster before ran again after the move: nothing stops, nothing moves,
+# nothing migrates.
+if out=$(CLUSTER=diverged OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief weiter, obwohl der Cluster davor nach dem Umzug noch einmal lief\n'
+  exit 1
+fi
+absent ' run --rm migrate'
+absent ' stop --timeout 120 postgres'
+absent 'run --rm --no-deps postgres-upgrade'
+printf '%s' "$out" | grep -qF 'nach dem Umzug noch einmal benutzt'
 check 'Umzug der Datenbank: nur bei einem Cluster der Fassung davor, vor der Migration, ein gescheiterter hält den Start an'
 
 echo 'Startskript: alles in Ordnung.'

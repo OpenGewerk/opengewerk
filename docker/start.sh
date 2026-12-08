@@ -311,10 +311,16 @@ engine_new_enough
 # with it neither does the instance. Asked of the volume through the service
 # of the database without starting it, and only where the application has the
 # service for the move. The cluster before stays as it was; it is the way back.
+# Did the cluster before run again after the move, on that way back, the moved
+# one lacks what was written since, and nothing starts on it.
 if compose --profile upgrade config --services 2>/dev/null | grep -qx postgres-upgrade; then
   # shellcheck disable=SC2016
-  pending=$(compose run --rm --no-deps -T --entrypoint sh postgres -c '[ -f "/var/lib/postgresql/$PG_MAJOR/docker/PG_VERSION" ] && exit 0; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0') ||
+  pending=$(compose run --rm --no-deps -T --entrypoint sh postgres -c 'new=/var/lib/postgresql/$PG_MAJOR; if [ -f "$new/docker/PG_VERSION" ]; then if [ -f "$new/moved-from" ]; then read -r major sum < "$new/moved-from"; control=/var/lib/postgresql/$major/docker/global/pg_control; [ -f "$control" ] && [ "$(cksum < "$control")" != "$sum" ] && echo diverged; fi; exit 0; fi; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0') ||
     fail 'Welche Fassung von PostgreSQL die Daten haben, ließ sich nicht lesen, der Grund steht darüber. Eine laufende Instanz arbeitet unverändert weiter.'
+
+  if [ "$(printf '%s' "$pending" | tr -d '\r')" = diverged ]; then
+    fail 'Der Cluster der Fassung von PostgreSQL davor wurde nach dem Umzug noch einmal benutzt, etwa auf dem Weg zurück, und dem umgezogenen fehlt, was seitdem geschrieben wurde. Die Instanz startet deshalb nicht auf ihm, eine laufende arbeitet unverändert weiter. Wie es weitergeht, steht in docs/betrieb.md unter "Eine neue Hauptfassung von PostgreSQL".'
+  fi
 
   if [ "$(printf '%s' "$pending" | tr -d '\r')" = older ]; then
     # Whether the database runs now, on the version before: a move that fails
