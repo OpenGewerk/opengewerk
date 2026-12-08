@@ -233,6 +233,31 @@ async function offerOf(of: Business, documentId: string): Promise<unknown> {
   return listed === undefined ? 'not listed' : listed.cashDiscount
 }
 
+/**
+ * Sets the taxation kept with the booking of a document past its seal, which
+ * no booking does (#1230). In one transaction: the trigger is off only for
+ * this change, and no other connection sees it off.
+ */
+async function rewriteKept(documentId: string, value: boolean | null): Promise<void> {
+  const client = await admin.connect()
+
+  try {
+    await client.query('begin')
+    await client.query('alter table journal_entries disable trigger journal_entries_sealed_once')
+    await client.query('update journal_entries set cash_accounting = $2 where document_id = $1', [
+      documentId,
+      value,
+    ])
+    await client.query('alter table journal_entries enable trigger journal_entries_sealed_once')
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
 let north: Business
 let east: Business
 
@@ -659,16 +684,7 @@ describe('a payment that takes the cash discount (#329)', () => {
         )
       ).rows,
     ).toEqual([{ cash: false }])
-    await admin.query('alter table journal_entries disable trigger journal_entries_sealed_once')
-
-    try {
-      await admin.query(
-        'update journal_entries set cash_accounting = true where document_id = $1',
-        [invoice],
-      )
-    } finally {
-      await admin.query('alter table journal_entries enable trigger journal_entries_sealed_once')
-    }
+    await rewriteKept(invoice, true)
 
     await pay(kept, plain, {
       amountCents: 119_000,
@@ -689,16 +705,7 @@ describe('a payment that takes the cash discount (#329)', () => {
     const invoice = await draft(before, discounted)
 
     await issue(before, invoice)
-    await admin.query('alter table journal_entries disable trigger journal_entries_sealed_once')
-
-    try {
-      await admin.query(
-        'update journal_entries set cash_accounting = null where document_id = $1',
-        [invoice],
-      )
-    } finally {
-      await admin.query('alter table journal_entries enable trigger journal_entries_sealed_once')
-    }
+    await rewriteKept(invoice, null)
 
     await http()
       .post('/settings/parameters')
