@@ -422,6 +422,21 @@ describe('a cash discount somebody enters (#329)', () => {
       ).toBe('Zum Skonto gehören der Satz in Prozent und die Frist in Tagen.')
     }
 
+    // One half beside the other kept is a whole pair, and goes through.
+    await http()
+      .patch(`/documents/${id}`)
+      .set('x-test-identity', north.office)
+      .send({ cashDiscountDays: 12 })
+      .expect(200)
+    expect(
+      (
+        await admin.query<{ hundredths: number; days: number }>(
+          'select cash_discount_hundredths as hundredths, cash_discount_days as days from documents where id = $1',
+          [id],
+        )
+      ).rows,
+    ).toEqual([{ hundredths: 200, days: 12 }])
+
     // Both cleared together is no discount of its own.
     await http()
       .patch(`/documents/${id}`)
