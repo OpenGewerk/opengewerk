@@ -195,7 +195,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Änderungsprotokoll nach, in der Reihenfolge seiner Einträge, auch für Zeilen, die seitdem gelöscht wurden. Den
   Kunden, den Migration 0171 bei wartenden Mails nachgetragen hat, nimmt sie nicht als Empfänger. Einschränkung: Wo eine Löschung den Wert vor einem Umzug
   schon geschwärzt hat, fehlt der Bezug, solange keine spätere Änderung ihn nennt. Die
-  Auskunft an einen Kunden nennt die Mails, die ihn betrafen, mit seinen Objekten darin, als Kennungen.
+  Auskunft an einen Kunden nennt die Mails, die ihn betrafen, mit den Objekten, die sie damals nannten, als Kennungen.
 - Die Löschung eines Kunden oder Objekts leert jetzt auch den Fehlertext einer Mail, die vorher fehlgeschlagen war
   (#1214, GHSA-5fh3-qwjq-hmm2). Das ist die Antwort des Mailservers, und bei einer abgelehnten Adresse nennt sie diese.
   Bisher blieb sie im Postausgang stehen. Für frühere Löschungen holt „Reste schwärzen“ unter „Einstellungen,

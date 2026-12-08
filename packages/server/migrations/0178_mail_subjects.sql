@@ -21,9 +21,9 @@ GRANT SELECT, INSERT ON "mail_subjects" TO "opengewerk_app";--> statement-breakp
 -- the job of its appointment or of its early start, the job's customer and
 -- site; of its document, its customer; and the customer it went to. As the
 -- role that writes the mail: what it reads, the mail names. The paths are
--- those a deletion empties a mail by. A change of the mail adds what a link
--- it changed names now, and nothing over a link it left as it was: what that
--- names today the mail never was about.
+-- those a deletion empties a mail by. Only when it is written: what a mail
+-- says is written with it and stays, so a link changed later, which nothing
+-- in the application does, would name what the mail never was about.
 CREATE FUNCTION "record_mail_subjects"() RETURNS trigger
 	LANGUAGE plpgsql
 	SET search_path = pg_catalog, public, pg_temp
@@ -37,17 +37,6 @@ DECLARE
 	v_document uuid := new.document_id;
 	v_customer uuid := new.customer_id;
 BEGIN
-	IF tg_op = 'UPDATE' THEN
-		v_task := CASE WHEN new.task_id IS DISTINCT FROM old.task_id THEN new.task_id END;
-		v_deadline := CASE WHEN new.deadline_id IS DISTINCT FROM old.deadline_id THEN new.deadline_id END;
-		v_job := CASE WHEN new.job_id IS DISTINCT FROM old.job_id THEN new.job_id END;
-		v_appointment := CASE WHEN new.appointment_id IS DISTINCT FROM old.appointment_id THEN new.appointment_id END;
-		v_early_start := CASE WHEN new.early_start_request_id IS DISTINCT FROM old.early_start_request_id
-		                      THEN new.early_start_request_id END;
-		v_document := CASE WHEN new.document_id IS DISTINCT FROM old.document_id THEN new.document_id END;
-		v_customer := CASE WHEN new.customer_id IS DISTINCT FROM old.customer_id THEN new.customer_id END;
-	END IF;
-
 	-- Each link only when the mail has it: the deadline run writes many.
 	IF v_task IS NOT NULL THEN
 		INSERT INTO public.mail_subjects (tenant_id, mail_id, kind, record_id)
@@ -167,8 +156,7 @@ $$;--> statement-breakpoint
 -- reads nothing under FORCE, so whoever writes a mail as the owner lifts it
 -- from the tables the trigger reads and from `mail_subjects` first.
 CREATE TRIGGER "record_mail_subjects"
-	AFTER INSERT OR UPDATE OF "task_id", "deadline_id", "job_id", "document_id", "appointment_id",
-	                          "early_start_request_id", "customer_id" ON "mail_outbox"
+	AFTER INSERT ON "mail_outbox"
 	FOR EACH ROW EXECUTE FUNCTION "record_mail_subjects"();--> statement-breakpoint
 ALTER TABLE "mail_outbox" ENABLE ALWAYS TRIGGER "record_mail_subjects";--> statement-breakpoint
 ALTER TABLE "tasks" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -435,12 +423,17 @@ SELECT DISTINCT s.tenant_id, s.mail_id, s.kind, s.record_id
 	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.kind = 'privacy.erasure_request' AND d.task_id = o.task_id
 	  JOIN erasure_requests r ON r.tenant_id = d.tenant_id AND r.id = d.source_id
 	UNION ALL
-	SELECT o.tenant_id, o.id, 'customer', o.customer_id
+	SELECT o.tenant_id, o.id, 'customer',
+	       coalesce((SELECT nullif(a.new_value, '')::uuid FROM audit_entries a
+	                  WHERE a.tenant_id = o.tenant_id AND a.table_name = 'mail_outbox' AND a.record_id = o.id
+	                    AND a.operation = 'insert' AND a.field = 'customer_id'
+	                  ORDER BY a.sequence LIMIT 1),
+	                CASE WHEN NOT EXISTS (SELECT 1 FROM audit_entries a
+	                                       WHERE a.tenant_id = o.tenant_id AND a.table_name = 'mail_outbox'
+	                                         AND a.record_id = o.id AND a.operation = 'update'
+	                                         AND a.field = 'customer_id')
+	                     THEN o.customer_id END)
 	  FROM mail_outbox o
-	 WHERE o.customer_id IS NOT NULL
-	   AND NOT EXISTS (SELECT 1 FROM audit_entries a
-	                    WHERE a.tenant_id = o.tenant_id AND a.table_name = 'mail_outbox' AND a.record_id = o.id
-	                      AND a.operation = 'update' AND a.field = 'customer_id')
 	UNION ALL
 	SELECT o.tenant_id, o.id, 'customer', split_part(o.cause, ':', 3)::uuid
 	  FROM mail_outbox o
@@ -467,16 +460,15 @@ ALTER TABLE "mail_outbox" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "mail_subjects" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 -- The mails of a deletion: every mail that was about the deleted customer or
 -- site when it was written, as `mail_subjects` holds it, and written before
--- the deletion; a mail to the customer whenever it was written, one about a
--- task deleted by then likewise, and one about a deadline up to an hour after
--- it, unless it says the deletion. Before means before in the change log: a
--- logged write waits for every other of the business until it commits, so a
--- mail written while the deletion ran stands before or after all of it, and
--- the time of either is only when its transaction began. Without an entry of
--- either there, their times decide. Then every reminder to him from before
--- 0136, named by its cause alone, and the mails about the task of a request
--- to delete him. A mail about what was his and has moved since goes with
--- him, one about what came to him later does not (opengewerk#1215). With
+-- the deletion, and a mail to the customer whenever it was written. Before
+-- means before in the change log: a logged write waits for every other of
+-- the business until it commits, so a mail written while the deletion ran
+-- stands before or after all of it, and the time of either is only when its
+-- transaction began. Without an entry of either there, their times decide,
+-- with the exceptions of 0177. Then every reminder to him from before 0136,
+-- named by its cause alone, and the mails about the task of a request to
+-- delete him. A mail about what was his and has moved since goes with him,
+-- one about what came to him later does not (opengewerk#1215). With
 -- erasures, only their own mails.
 DROP FUNCTION IF EXISTS "erasure_mails"();--> statement-breakpoint
 CREATE FUNCTION "erasure_mails"(p_erasures uuid[] DEFAULT NULL) RETURNS TABLE (erasure_id uuid, mail_id uuid)
@@ -521,13 +513,20 @@ AS $$
 	)
 	SELECT c.erasure_id, c.mail_id
 	  FROM candidates c
-	 WHERE (CASE WHEN c.place IS NOT NULL AND c.erased_place IS NOT NULL THEN c.place < c.erased_place
-	             ELSE c.created_at <= c.erased_at END)
-	    OR (c.kind = 'customer' AND c.customer_id = c.record_id)
-	    OR EXISTS (SELECT 1 FROM public.tasks t
-	                WHERE t.id = c.task_id AND t.deleted_at <= c.erased_at)
-	    OR (c.deadline_id IS NOT NULL AND c.created_at < c.erased_at + interval '1 hour'
-	        AND c.subject NOT LIKE '%, Gelöscht')
+	 WHERE (c.kind = 'customer' AND c.customer_id = c.record_id)
+	    OR CASE WHEN c.place IS NOT NULL AND c.erased_place IS NOT NULL THEN c.place < c.erased_place
+	            -- Without the places, by the times, which leave a race open: a
+	            -- mail about a task deleted by then, and one about a deadline
+	            -- there was by then, written up to an hour after it, unless it
+	            -- says the deletion, go with it as well.
+	            ELSE c.created_at <= c.erased_at
+	              OR EXISTS (SELECT 1 FROM public.tasks t
+	                          WHERE t.id = c.task_id AND t.deleted_at <= c.erased_at)
+	              OR (c.deadline_id IS NOT NULL AND c.created_at < c.erased_at + interval '1 hour'
+	                  AND c.subject NOT LIKE '%, Gelöscht'
+	                  AND EXISTS (SELECT 1 FROM public.deadlines d
+	                               WHERE d.id = c.deadline_id AND d.created_at <= c.erased_at))
+	       END
 	UNION
 	SELECT e.id, o.id
 	  FROM erased e

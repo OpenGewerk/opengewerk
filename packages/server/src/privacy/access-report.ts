@@ -690,19 +690,19 @@ async function customerReport(
   reached.add('secrets', await rowsWhere(tx, schema, 'secrets', 'record_id', ids))
   reached.add('sync_conflicts', await rowsWhere(tx, schema, 'sync_conflicts', 'record_id', ids))
   reached.add('mail_outbox', await mailsTo(tx, schema, [customer['email']]))
-  // Which mails were about it when they were written, and which of its sites
-  // each named (opengewerk#1215): keys alone. A mail about a site of it from
-  // when the site was another customer's stays out; it was not about him.
-  const subjects = await rowsWhere(tx, schema, 'mail_subjects', 'record_id', [customerId, ...ids])
-  const aboutHim = new Set(
-    subjects
-      .filter((row) => row['kind'] === 'customer' && row['record_id'] === customerId)
-      .map((row) => row['mail_id']),
-  )
+  // Which mails were about it when they were written, with the sites each
+  // named then, its own or since another's (opengewerk#1215): keys alone. A
+  // mail about a site of it from when the site was another customer's stays
+  // out, and so does any other customer a mail of it named.
+  const aboutHim = (await rowsWhere(tx, schema, 'mail_subjects', 'record_id', [customerId]))
+    .filter((row) => row['kind'] === 'customer')
+    .map((row) => String(row['mail_id']))
 
   reached.add(
     'mail_subjects',
-    subjects.filter((row) => aboutHim.has(row['mail_id'])),
+    (await rowsWhere(tx, schema, 'mail_subjects', 'mail_id', aboutHim)).filter(
+      (row) => row['kind'] === 'site' || row['record_id'] === customerId,
+    ),
   )
 
   return finish(tx, 'customer', customerId, reached, [])

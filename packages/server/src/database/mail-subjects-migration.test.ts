@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs'
 
 import { newId } from '@opengewerk/platform-server'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { runMigrations } from './migrations.js'
@@ -32,7 +32,7 @@ const [early, late, between] = [newId(), newId(), newId()]
 const [meter, contract, visit] = [newId(), newId(), newId()]
 const [listed, unlisted] = [newId(), newId()]
 const [overlapping, ahead] = [newId(), newId()]
-const [job, filled, reminder, direct] = [newId(), newId(), newId(), newId()]
+const [job, filled, reminder, direct, changed] = [newId(), newId(), newId(), newId(), newId()]
 const [gone, goneVisit, fromGone] = [newId(), newId(), newId()]
 
 let admin: Pool | undefined
@@ -115,7 +115,13 @@ beforeAll(async () => {
               ${entry(900005, 'jobs', job, 'customer_id', first, second, '2026-11-02 08:00+01')},
               -- The customers 0171 filled in for waiting mails from before 0136.
               ${entry(900030, 'mail_outbox', filled, 'customer_id', null, second, '2026-11-20 08:00+01')},
-              ${entry(900031, 'mail_outbox', reminder, 'customer_id', null, third, '2026-11-20 08:00+01')};
+              ${entry(900031, 'mail_outbox', reminder, 'customer_id', null, third, '2026-11-20 08:00+01')},
+              -- A mail to the first whose customer was changed to the second later.
+              ${entry(900033, 'mail_outbox', changed, 'customer_id', first, second, '2026-11-21 08:00+01')};
+     insert into audit_entries (tenant_id, change_id, table_name, record_id, operation, field, old_value, new_value,
+                                changed_at, sequence, hash, database_role)
+       values ('${tenant}', gen_random_uuid(), 'mail_outbox', '${changed}', 'insert', 'customer_id', null, '${first}',
+               '2026-11-01 08:00+01', 900032, 'x', 'opengewerk_app');
      -- A contract deleted since, which listed the installation.
      insert into audit_entries (tenant_id, change_id, table_name, record_id, operation, field, old_value, new_value,
                                 changed_at, sequence, hash, database_role)
@@ -140,7 +146,9 @@ beforeAll(async () => {
      insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                               customer_id, created_at)
        values ('${direct}', '${tenant}', 'job_received', 'job_received:${direct}', 'Elektro Nord', 'erste@example.org',
-               'Erste', 'Anfrage', 'Danke', '${first}', '2026-11-01 08:00+01');
+               'Erste', 'Anfrage', 'Danke', '${first}', '2026-11-01 08:00+01'),
+              ('${changed}', '${tenant}', 'job_received', 'job_received:${changed}', 'Elektro Nord',
+               'erste@example.org', 'Erste', 'Anfrage', 'Danke', '${second}', '2026-11-01 08:00+01');
      insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                               deadline_id, created_at)
        values ('${fromGone}', '${tenant}', 'deadline_due', 'deadline_due:${fromGone}', 'Elektro Nord',
@@ -206,6 +214,8 @@ describe('what the mails from before 0178 were about (opengewerk#1215)', () => {
 
   it('takes the customer a mail went to where it named him when it was written', async () => {
     expect(await subjectsOf(direct)).toEqual([`customer:${first}`])
+    // And where it was changed since, as its first entry in the log names him.
+    expect(await subjectsOf(changed)).toEqual([`customer:${first}`])
   })
 
   it('takes the customer of a waiting mail that 0171 filled in from its links, not from that column', async () => {
@@ -260,12 +270,11 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
 
     expect(await subjectsOf(written)).toEqual(sorted([`customer:${fourth}`, `site:${elsewhere}`]))
 
-    // One that gives it another task adds what that task names now.
+    // Nor one that gives it another task: what it says was written with the
+    // links it had.
     await database().query(`update mail_outbox set task_id = $2 where id = $1`, [written, task])
 
-    expect(await subjectsOf(written)).toEqual(
-      sorted([`customer:${fourth}`, `site:${elsewhere}`, `customer:${second}`, `site:${site}`]),
-    )
+    expect(await subjectsOf(written)).toEqual(sorted([`customer:${fourth}`, `site:${elsewhere}`]))
   })
 
   it('lets the application change and remove none, and add none beside a mail of another business', async () => {
@@ -393,5 +402,154 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
     expect(
       found.filter((row) => [before, after, toHim].some((mail) => row.endsWith(mail))).sort(),
     ).toEqual([`customer:${toHim}`, `site:${before}`])
+  })
+
+  // Without places in the log, the times decide as in 0177: a mail about a
+  // deadline up to an hour after the deletion goes with it, but only one
+  // about a deadline there was by then.
+  it('takes a later mail about a deadline only where the deadline was there by the deletion', async () => {
+    const [older, newer, aboutOlder, aboutNewer] = [newId(), newId(), newId(), newId()]
+    const erasure = newId<'erasure'>()
+    const deadlineMail = (id: string, deadline: string) =>
+      `('${id}', '${tenant}', 'deadline_due', 'deadline_due:${id}', 'Elektro Nord', 'bruno@nord.example', 'Bruno',
+        'Fällig', 'Prüfung', '${deadline}', now())`
+
+    await database().query(
+      `begin;
+       set local session_replication_role = replica;
+       insert into deadlines (id, tenant_id, kind, source_id, source_label, site_id, anchor_on, due_on,
+                              created_at)
+         values ('${older}', '${tenant}', 'installation.inspection', gen_random_uuid(), 'Prüfung', '${blacked}', current_date,
+                 current_date, now() - interval '2 hours');
+       insert into erasures (id, tenant_id, kind, record_id, label, automatic, redactions, created_by, created_at)
+         values ('${erasure}', '${tenant}', 'site', '${blacked}', 'Scheune', false, 0, 'bruno',
+                 now() - interval '30 minutes');
+       insert into deadlines (id, tenant_id, kind, source_id, source_label, site_id, anchor_on, due_on,
+                              created_at)
+         values ('${newer}', '${tenant}', 'installation.inspection', gen_random_uuid(), 'Prüfung', '${blacked}', current_date,
+                 current_date, now());
+       insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject,
+                                body, deadline_id, created_at)
+         values ${deadlineMail(aboutOlder, older)}, ${deadlineMail(aboutNewer, newer)};
+       commit;`,
+    )
+
+    const reader = await database().connect()
+    let found: string[]
+    let broken: Error | undefined
+
+    try {
+      await reader.query('begin')
+      await reader.query("select set_config('app.tenant_id', $1, true)", [tenant])
+      found = (
+        await reader.query<{ mail_id: string }>(
+          'select mail_id from erasure_mails(array[$1]::uuid[])',
+          [erasure],
+        )
+      ).rows.map((row) => row.mail_id)
+      await reader.query('commit')
+    } catch (error) {
+      broken = error as Error
+      await reader.query('rollback').catch((failed: unknown) => {
+        broken = failed as Error
+      })
+      throw error
+    } finally {
+      reader.release(broken)
+    }
+
+    expect(found.filter((mail) => mail === aboutOlder || mail === aboutNewer)).toEqual([aboutOlder])
+  })
+
+  // Two transactions at the same time, as a mail and a deletion run: the one
+  // that writes to the log first comes first, whichever began first. A mail
+  // written while the deletion waited to begin writing goes with it; one
+  // that had to wait for the deletion does not.
+  it('orders a mail and a deletion running at the same time by the log, not by when they began', async () => {
+    const atHof = newId()
+    const [sooner, later] = [newId(), newId()]
+    const [ofSite, ofCustomer] = [newId<'erasure'>(), newId<'erasure'>()]
+    const begin = async (client: PoolClient) => {
+      await client.query('begin')
+      await client.query("select set_config('app.tenant_id', $1, true)", [tenant])
+      await client.query("select set_config('app.user_id', 'bruno', true)")
+      // Its time: when it began.
+      await client.query('select now()')
+    }
+    const jobMail = (id: string) =>
+      `insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject,
+                                body, job_id)
+       values ('${id}', '${tenant}', 'job_instructions', 'job_instructions:${id}', 'Elektro Nord', 'zweite@example.org',
+               'Zweite', 'Auftrag', 'Hof', '${atHof}')`
+    const erasure = (id: string, kind: string, record: string) =>
+      `insert into erasures (id, tenant_id, kind, record_id, label, automatic, redactions, created_by)
+       values ('${id}', '${tenant}', '${kind}', '${record}', 'Gleichzeitig', false, 0, 'bruno')`
+
+    await database().query(
+      `begin;
+       select set_config('app.tenant_id', '${tenant}', true);
+       select set_config('app.user_id', 'bruno', true);
+       insert into jobs (id, tenant_id, customer_id, site_id, kind, designation)
+         values ('${atHof}', '${tenant}', '${second}', '${site}', 'service', 'Wallbox');
+       commit;`,
+    )
+
+    const deleting = await database().connect()
+    const writing = await database().connect()
+
+    try {
+      // The deletion begins first, the mail writes and commits before the
+      // deletion writes its line: the mail comes first in the log.
+      await begin(deleting)
+      await begin(writing)
+      await writing.query(jobMail(sooner))
+      await writing.query('commit')
+      await deleting.query(erasure(ofSite, 'site', site))
+      await deleting.query('commit')
+
+      // The mail begins first, the deletion writes its line first: the mail
+      // waits for it and comes after it in the log.
+      await begin(writing)
+      await begin(deleting)
+      await deleting.query(erasure(ofCustomer, 'customer', second))
+      const waiting = writing.query(jobMail(later))
+      await deleting.query('commit')
+      await waiting
+      await writing.query('commit')
+    } finally {
+      deleting.release()
+      writing.release()
+    }
+
+    const reader = await database().connect()
+    let found: string[]
+    let broken: Error | undefined
+
+    try {
+      await reader.query('begin')
+      await reader.query("select set_config('app.tenant_id', $1, true)", [tenant])
+      found = (
+        await reader.query<{ erasure_id: string; mail_id: string }>(
+          'select erasure_id, mail_id from erasure_mails(array[$1, $2]::uuid[])',
+          [ofSite, ofCustomer],
+        )
+      ).rows.map((row) => `${row.erasure_id === ofSite ? 'site' : 'customer'}:${row.mail_id}`)
+      await reader.query('commit')
+    } catch (error) {
+      broken = error as Error
+      await reader.query('rollback').catch((failed: unknown) => {
+        broken = failed as Error
+      })
+      throw error
+    } finally {
+      reader.release(broken)
+    }
+
+    // The sooner mail stands before both deletions in the log, the later one
+    // after the deletion of its customer, which it had to wait for.
+    expect(found.filter((row) => row.endsWith(sooner) || row.endsWith(later)).sort()).toEqual([
+      `customer:${sooner}`,
+      `site:${sooner}`,
+    ])
   })
 })
