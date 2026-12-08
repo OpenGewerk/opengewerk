@@ -859,13 +859,11 @@ if command -v flock > /dev/null 2>&1; then
   sleep 1.1
   mkdir "$work/docker/.start.lock.d"
   if out=$(CLUSTER='' OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
-    printf 'FEHLER: start.sh nahm einem anderen Start seine Sperre
-'
+    printf 'FEHLER: start.sh nahm einem anderen Start seine Sperre\n'
     exit 1
   fi
   if [ ! -d "$work/docker/.start.lock.d" ]; then
-    printf 'FEHLER: start.sh entfernte die Sperre eines anderen Starts
-'
+    printf 'FEHLER: start.sh entfernte die Sperre eines anderen Starts\n'
     exit 1
   fi
   printf '%s' "$out" | grep -qF '.start.lock.flock'
