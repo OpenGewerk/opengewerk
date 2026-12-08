@@ -408,6 +408,21 @@ if printf '%s\n' "$services" | tr -d '\r' | grep -qx postgres-upgrade; then
     # has to bring to an end first.
     compose stop --timeout 120 postgres ||
       fail 'Die Datenbank ließ sich für den Umzug nicht anhalten, der Grund steht darüber. Umgezogen ist nichts.'
+    # Nothing else may run on the cluster: the move brings one that was not
+    # shut down cleanly to an end by starting it once, and a second server on
+    # the same files, from another container, would break them. The volume of
+    # the database as Compose names it, by the labels it gave it.
+    project=$(compose config | sed -n 's/^name:[[:space:]]*//p' | head -n 1) ||
+      move_failed 'Der Name der Instanz ließ sich nicht lesen, der Grund steht darüber. Umgezogen ist nichts.'
+    volume=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=database) ||
+      move_failed 'Das Volume der Datenbank ließ sich nicht finden, der Grund steht darüber. Umgezogen ist nichts.'
+    if [ -n "$volume" ]; then
+      users=$(docker ps --quiet --filter "volume=$volume") ||
+        move_failed 'Ob noch ein Container die Daten benutzt, ließ sich nicht lesen, der Grund steht darüber. Umgezogen ist nichts.'
+      if [ -n "$users" ]; then
+        move_failed "Auf den Daten der Datenbank läuft noch ein anderer Container ($(printf '%s' "$users" | tr '\n' ' ')). Umgezogen ist nichts; ist er beendet, noch einmal starten."
+      fi
+    fi
     compose --profile upgrade run --rm --no-deps postgres-previous ||
       move_failed 'Die Programme der Fassung davor ließen sich nicht bereitstellen, der Grund steht darüber. Umgezogen ist nichts.'
     compose --profile upgrade run --rm --no-deps postgres-upgrade || {

@@ -99,7 +99,8 @@ fi
 # or a move broken off while pg_upgrade had it running, is brought to a clean
 # end first, the way its own image would on its next start: started once
 # without TCP and stopped again. Nothing else runs on this volume now: start.sh
-# stopped the database before, and the lock keeps a second move out. Recovery after a crash can take long, so the
+# stopped the database and found no other container on its data before, and
+# the lock keeps a second move out. Recovery after a crash can take long, so the
 # wait is an hour rather than the minute pg_ctl gives by default.
 state=$("$previous/bin/pg_controldata" "$old" | sed -n 's/^Database cluster state:[[:space:]]*//p')
 if [ "$state" != 'shut down' ] || [ -f "$old/postmaster.pid" ]; then

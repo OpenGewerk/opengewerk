@@ -67,6 +67,16 @@ case "$*" in
     echo 'nur {{.ServerVersion}}|{{.ID}} fragt start.sh' >&2
     exit 1
     ;;
+  'compose -f '*' config')
+    printf 'name: opengewerk\nservices:\n'
+    ;;
+  'volume ls --quiet --filter label=com.docker.compose.project=opengewerk --filter label=com.docker.compose.volume=database')
+    printf 'opengewerk_database\n'
+    ;;
+  'ps --quiet --filter volume=opengewerk_database')
+    # A container that still runs on the data: VOLUME_IN_USE, none when empty.
+    [ -z "${VOLUME_IN_USE:-}" ] || printf '%s\n' "$VOLUME_IN_USE"
+    ;;
   'context show')
     [ -z "${CONTEXT_FAILS:-}" ] || exit 1
     printf '%s\n' "${CONTEXT_IN_USE-default}"
@@ -761,6 +771,18 @@ if CLUSTER=fails OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/star
   exit 1
 fi
 absent ' run --rm migrate'
+: > "$CALLS"
+# Another container still runs on the data: nothing moves, and the database
+# that ran is started again.
+if out=$(CLUSTER=older VOLUME_IN_USE=abc123 POSTGRES_RUNNING=def456 OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh zog um, obwohl noch ein Container auf den Daten lief\n'
+  exit 1
+fi
+absent 'run --rm --no-deps postgres-previous'
+absent 'run --rm --no-deps postgres-upgrade'
+absent ' run --rm migrate'
+printf '%s' "$out" | grep -qF 'läuft noch ein anderer Container (abc123'
+printf '%s' "$out" | grep -qF 'Die Datenbank läuft wieder auf der Fassung davor'
 : > "$CALLS"
 # A list of the services that cannot be read is no list without the move:
 # the start stops before it asks the volume or migrates.
