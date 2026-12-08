@@ -32,7 +32,7 @@ const [early, late, between] = [newId(), newId(), newId()]
 const [meter, contract, visit] = [newId(), newId(), newId()]
 const [listed, unlisted] = [newId(), newId()]
 const [overlapping, ahead] = [newId(), newId()]
-const [job, filled, reminder] = [newId(), newId(), newId()]
+const [job, filled, reminder, direct] = [newId(), newId(), newId(), newId()]
 const [gone, goneVisit, fromGone] = [newId(), newId(), newId()]
 
 let admin: Pool | undefined
@@ -136,6 +136,11 @@ beforeAll(async () => {
        values ('${reminder}', '${tenant}', 'customer_reminder',
                'customer_reminder:maintenance:${third}:${newId()}:2026-11-01', 'Elektro Nord', 'dritte@example.org',
                'Dritte', 'Wartung', 'Wartung', '${third}', '2026-11-01 08:00+01');
+     -- A mail to a customer that named him when it was written, and nothing else.
+     insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                              customer_id, created_at)
+       values ('${direct}', '${tenant}', 'job_received', 'job_received:${direct}', 'Elektro Nord', 'erste@example.org',
+               'Erste', 'Anfrage', 'Danke', '${first}', '2026-11-01 08:00+01');
      insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
                               deadline_id, created_at)
        values ('${fromGone}', '${tenant}', 'deadline_due', 'deadline_due:${fromGone}', 'Elektro Nord',
@@ -197,6 +202,10 @@ describe('what the mails from before 0178 were about (opengewerk#1215)', () => {
   it('places a mail by its entry in the log where it has one, not by its time', async () => {
     expect(await subjectsOf(overlapping)).toEqual(sorted([`customer:${second}`, `site:${site}`]))
     expect(await subjectsOf(ahead)).toEqual(sorted([`customer:${first}`, `site:${site}`]))
+  })
+
+  it('takes the customer a mail went to where it named him when it was written', async () => {
+    expect(await subjectsOf(direct)).toEqual([`customer:${first}`])
   })
 
   it('takes the customer of a waiting mail that 0171 filled in from its links, not from that column', async () => {
