@@ -65,6 +65,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   das nicht in jedem Fall ablesen, etwa bei einer Schlussrechnung, deren Abzüge die eigene Steuer aufheben. Dann
   entschied die heutige Einstellung, und wurde sie nach dem Buchen rückwirkend geändert, landeten Zahlung und Skonto
   auf dem falschen Steuerkonto. Buchungen von vor 0180 lesen weiter wie bisher.
+- Die Datenbank läuft auf PostgreSQL 19, die Sicherung und die Testdatenbanken mit (#1197). Eine Installation zieht
+  ihren Cluster beim nächsten `sh docker/start.sh` selbst um, bevor die Datenbank startet: mit `pg_upgrade`, und der
+  Cluster von 18 bleibt unverändert als Weg zurück liegen. Ohne diesen Schritt startet 19 gar nicht: Das Abbild findet
+  nur den Cluster von 18 und bricht ab, und mit ihm die Instanz. Scheitert der Umzug, läuft eine Datenbank, die vorher
+  lief, wieder auf 18. Bis der alte Cluster von Hand entfernt ist, liegt die Datenbank zweimal auf der Platte; fehlt
+  dafür der Platz, zieht der Start nichts um und sagt es. Wie der alte Cluster entfernt wird, steht in
+  `docs/betrieb.md`. Lief der Cluster von 18 nach dem Umzug noch einmal, etwa auf dem Weg zurück, startet die Instanz
+  nicht auf dem älteren Cluster von 19, sondern der Start hält an und sagt, was zu tun ist.
 - „Stornieren und neu anlegen“ steht an jeder festgeschriebenen Dauerrechnung eines Wartungsvertrags oben neben
   „Stornieren“, nicht mehr nur, wenn sich ihr Steuersatz geändert hat (#1130). Warum: Eine Dauerrechnung, die aus
   einem anderen Grund storniert werden musste, ließ sich sonst nur von Hand neu anlegen, ohne Vertrag und mit dem Satz

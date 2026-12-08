@@ -50,6 +50,69 @@ fail() {
   exit 1
 }
 
+# One start at a time for an installation (opengewerk#1197): a second one
+# would ask the volume while the first moves the cluster, and stop the
+# database the first is moving or migrating. Held until this script ends,
+# also when it is killed, so none is left behind. Opened for writing where this
+# user may, since NFS locks only a descriptor open for writing; for reading
+# where not: the update from the office starts as root, and a file it made is
+# one the owner of the installation may read but not write.
+if command -v flock > /dev/null 2>&1; then
+  [ -e "$here/.start.lock" ] || : > "$here/.start.lock"
+  if [ -w "$here/.start.lock" ]; then
+    exec 9<> "$here/.start.lock"
+  else
+    exec 9< "$here/.start.lock"
+  fi
+  flock -n 9 ||
+    fail 'Für diese Instanz läuft gerade ein anderer Start. Dieser ändert nichts; ist der andere durch, läuft die Instanz.'
+  flocked=yes
+fi
+
+# A directory as well, with flock or without: mkdir makes it or finds it in
+# one step. Without flock, as in Git Bash or on macOS, it is the only lock,
+# and beside flock it keeps such a start and this one apart. It goes when
+# this script ends, also on Ctrl+C. A start with flock marks it: one killed
+# hard, as the update from the office when its container is stopped, leaves
+# a marked directory behind, and the next start that holds flock knows that
+# no start with flock runs and replaces it. A directory without the mark
+# belongs to a start without flock, and the next start says how to remove it.
+# The mark lies beside the directory, not in it, and the directory stays
+# empty: one the update made as root is then one the owner may still remove,
+# as the folder it lies in is theirs. Going, and replacing, the mark goes
+# first, so that a start that stops in between leaves a directory without
+# one, which holds the next start up. A mark can still be left alone, when
+# somebody removes only the directory. A start with flock dates its
+# directory back before it sets its mark, as the clock of the kernel gives
+# both the same time otherwise; so only a mark newer than the directory
+# belongs to it. One as old as the mark could be another start's, made in the
+# same tick of the clock, and stays: the start says how to remove it. Only a directory that is there is replaced: while it
+# is, no other start makes one, and a start without flock that makes its own
+# after it went finds the mkdir below refused. A mark without a directory is
+# only taken away, never the directory a start makes meanwhile.
+lockdir="$here/.start.lock.d"
+lockmark="$here/.start.lock.flock"
+if [ -n "${flocked:-}" ] && [ -e "$lockmark" ]; then
+  if [ -d "$lockdir" ] && [ "$lockmark" -nt "$lockdir" ]; then
+    rm -f "$lockmark"
+    rm -rf "$lockdir"
+  elif ! [ -e "$lockdir" ]; then
+    rm -f "$lockmark"
+  fi
+fi
+if ! mkdir "$lockdir" 2> /dev/null; then
+  fail "Für diese Instanz läuft gerade ein anderer Start, oder ein abgebrochener hat seine Sperre hinterlassen. Dieser ändert nichts. Läuft sicher keiner mehr: rm -rf \"$lockdir\" \"$lockmark\", dann noch einmal starten."
+fi
+if [ -n "${flocked:-}" ]; then
+  trap 'rm -f "$lockmark"; rm -rf "$lockdir"' EXIT
+  trap 'exit 1' INT TERM HUP
+  touch -t 200001010000 "$lockdir"
+  : > "$lockmark"
+else
+  trap 'rm -rf "$lockdir"' EXIT
+  trap 'exit 1' INT TERM HUP
+fi
+
 # The prefix goes into the name of a variable that is read with eval below,
 # so it is held to what a name of a variable may be and nothing more.
 case "$APPLICATION_PREFIX" in
@@ -304,6 +367,85 @@ case "$version" in
 esac
 
 engine_new_enough
+
+# A cluster of the version of PostgreSQL before is moved onto the current one
+# before the database starts (opengewerk#1197): the image of a new major
+# version that finds only the cluster of an older one does not start, and
+# with it neither does the instance. Asked of the volume through the service
+# of the database without starting it, and only where the application has the
+# service for the move. The cluster before stays as it was; it is the way back.
+# Did the cluster before run again after the move, on that way back, the moved
+# one lacks what was written since, and nothing starts on it.
+# A list that could not be read stops the start: taken for one without the
+# service, a cluster of the version before would go to the migration unmoved.
+services=$(compose --profile upgrade config --services) ||
+  fail 'Die Dienste der Instanz ließen sich nicht lesen, der Grund steht darüber. Eine laufende Instanz arbeitet unverändert weiter.'
+if printf '%s\n' "$services" | tr -d '\r' | grep -qx postgres-upgrade; then
+  # shellcheck disable=SC2016
+  pending=$(compose run --rm --no-deps -T --entrypoint sh postgres -c 'new=/var/lib/postgresql/$PG_MAJOR; if [ -f "$new/docker/PG_VERSION" ]; then if [ -f "$new/moved-from" ]; then read -r major sum < "$new/moved-from"; control=/var/lib/postgresql/$major/docker/global/pg_control; [ -f "$control" ] && [ "$(cksum < "$control")" != "$sum" ] && echo diverged; fi; exit 0; fi; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0') ||
+    fail 'Welche Fassung von PostgreSQL die Daten haben, ließ sich nicht lesen, der Grund steht darüber. Eine laufende Instanz arbeitet unverändert weiter.'
+
+  if [ "$(printf '%s' "$pending" | tr -d '\r')" = diverged ]; then
+    fail 'Der Cluster der Fassung von PostgreSQL davor wurde nach dem Umzug noch einmal benutzt, etwa auf dem Weg zurück, und dem umgezogenen fehlt, was seitdem geschrieben wurde. Die Instanz startet deshalb nicht auf ihm, eine laufende arbeitet unverändert weiter. Wie es weitergeht, steht in docs/betrieb.md unter "Eine neue Hauptfassung von PostgreSQL".'
+  fi
+
+  if [ "$(printf '%s' "$pending" | tr -d '\r')" = older ]; then
+    # Whether the database runs now, on the version before: a move that fails
+    # starts it again, so that a running instance goes on as it was.
+    # Not knowing it stops here, before anything is stopped: a move that then
+    # fails would leave a database down that ran.
+    running=$(compose ps --status running --quiet postgres) ||
+      fail 'Ob die Datenbank gerade läuft, ließ sich nicht lesen, der Grund steht darüber. Umgezogen ist nichts.'
+    move_failed() {
+      if [ -n "$running" ] && compose start postgres > /dev/null 2>&1; then
+        fail "$1 Die Datenbank läuft wieder auf der Fassung davor, eine laufende Instanz arbeitet unverändert weiter."
+      fi
+      fail "$1 Mit dem Paket der Fassung davor startet die Instanz wie vorher."
+    }
+
+    say 'Die Datenbank zieht auf eine neue Fassung von PostgreSQL um. Dafür hält sie an, bis die Instanz wieder läuft.'
+    # With time for a clean shutdown: one cut short leaves a cluster the move
+    # has to bring to an end first.
+    compose stop --timeout 120 postgres ||
+      fail 'Die Datenbank ließ sich für den Umzug nicht anhalten, der Grund steht darüber. Umgezogen ist nichts.'
+    # Nothing else may run on the cluster: the move brings one that was not
+    # shut down cleanly to an end by starting it once, and a second server on
+    # the same files, from another container, would break them. The volume of
+    # the database as Compose names it, by the labels it gave it, or by the
+    # name it gives one it did not make. It is there: the question above found
+    # a cluster in it. Not found, nothing is known about it, and nothing moves.
+    config=$(compose config) ||
+      move_failed 'Der Name der Instanz ließ sich nicht lesen, der Grund steht darüber. Umgezogen ist nichts.'
+    project=$(printf '%s\n' "$config" | sed -n 's/^name:[[:space:]]*//p' | head -n 1)
+    [ -n "$project" ] ||
+      move_failed 'Der Name der Instanz ließ sich nicht lesen. Umgezogen ist nichts.'
+    volume=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=database) ||
+      move_failed 'Das Volume der Datenbank ließ sich nicht finden, der Grund steht darüber. Umgezogen ist nichts.'
+    if [ -z "$volume" ] && docker volume inspect "${project}_database" > /dev/null 2>&1; then
+      volume="${project}_database"
+    fi
+    [ -n "$volume" ] ||
+      move_failed "Das Volume der Datenbank ließ sich nicht finden, weder über die Angaben von Compose noch als ${project}_database. Umgezogen ist nichts."
+    users=$(docker ps --quiet --filter "volume=$volume") ||
+      move_failed 'Ob noch ein Container die Daten benutzt, ließ sich nicht lesen, der Grund steht darüber. Umgezogen ist nichts.'
+    if [ -n "$users" ]; then
+      move_failed "Auf den Daten der Datenbank läuft noch ein anderer Container ($(printf '%s' "$users" | tr '\n' ' ')). Umgezogen ist nichts; ist er beendet, noch einmal starten."
+    fi
+    compose --profile upgrade run --rm --no-deps postgres-previous ||
+      move_failed 'Die Programme der Fassung davor ließen sich nicht bereitstellen, der Grund steht darüber. Umgezogen ist nichts.'
+    compose --profile upgrade run --rm --no-deps postgres-upgrade || {
+      status=$?
+      # Another start moves the cluster right now and has stopped the
+      # database for it; started again here, it would run beside that move.
+      if [ "$status" = 75 ]; then
+        fail 'Ein anderer Start zieht die Datenbank gerade um. Dieser fasst sie nicht an und endet hier; ist der andere durch, läuft die Instanz mit ihm.'
+      fi
+      move_failed 'Der Umzug der Datenbank ist gescheitert, der Grund steht darüber. Der alte Cluster ist unverändert.'
+    }
+    engine_new_enough
+  fi
+fi
+
 say 'Die Datenbank wird eingerichtet oder auf den neuen Stand gebracht.'
 compose run --rm migrate ||
   fail 'Die Migration ist gescheitert, der Grund steht darüber. Eine laufende Instanz arbeitet unverändert weiter, die Datenbank steht auf dem Stand davor.'

@@ -39,7 +39,7 @@ x-hardening: &hardening
 
 services:
   postgres:
-    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     restart: unless-stopped
     logging: *logging
     <<: *hardening
@@ -79,6 +79,50 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+
+  # The move of a cluster of the version of PostgreSQL before onto the one
+  # above (opengewerk#1197). start.sh runs both services, and only when the
+  # volume holds a cluster of an older version and none of the current one:
+  # the image of the database of a new major version does not start on such a
+  # volume, and with it neither does the instance. Neither starts with the
+  # stack.
+  #
+  # The programs of the version before. Docker fills the volume with /usr/local
+  # of this image the first time it is mounted, and that is all the service
+  # does. The volume carries the version in its name, so that the next move
+  # gets the programs of its own version and not these.
+  postgres-previous:
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    profiles: [upgrade]
+    logging: *logging
+    <<: *hardening
+    user: postgres
+    read_only: true
+    network_mode: none
+    entrypoint: ['true']
+    volumes:
+      - postgres-18:/usr/local
+    restart: 'no'
+  # pg_upgrade in the image of the database, with those programs beside it
+  # and the cluster before left as it is (docker/postgres-upgrade/upgrade.sh).
+  postgres-upgrade:
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    profiles: [upgrade]
+    logging: *logging
+    <<: *hardening
+    user: postgres
+    read_only: true
+    network_mode: none
+    # The sockets of both servers pg_upgrade starts, and the folder it stands in.
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
+    entrypoint: ['sh', '/upgrade/upgrade.sh']
+    volumes:
+      - database:/var/lib/postgresql
+      - postgres-18:/opt/previous:ro
+      - ./postgres-upgrade:/upgrade:ro
+    restart: 'no'
 
   # Brings the database up to date and exits. Runs on every "up", not only on
   # the first: against a database that is already current the run does
@@ -488,6 +532,9 @@ networks:
 
 volumes:
   database:
+  # The programs of PostgreSQL 18 for a move onto 19 (postgres-previous).
+  # About 100 MB; after the move it can go (docs/betrieb.md).
+  postgres-18:
   files:
   # Where the archives land by default. An installation that means it points
   # BACKUP_TARGET at a path on another machine, because a backup on the same

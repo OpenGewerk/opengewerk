@@ -247,7 +247,7 @@ jobs:
     # from the real thing.
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_USER: opengewerk
           POSTGRES_PASSWORD: opengewerk
@@ -488,7 +488,7 @@ jobs:
     # else, and a service container would not reach it there.
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_USER: opengewerk
           POSTGRES_PASSWORD: opengewerk
@@ -612,6 +612,14 @@ jobs:
       - name: Startskript prüfen
         working-directory: docker
         run: sh test-start.sh
+
+      # A cluster of PostgreSQL 18 with data moved onto 19 the way start.sh
+      # does it (#1197), with real containers: the data and both roles are
+      # there afterwards, the cluster before lies beside it, a dump goes back,
+      # and a second run moves nothing.
+      - name: Umzug der Datenbank auf eine neue Fassung prüfen
+        working-directory: docker
+        run: sh test-database-upgrade.sh
 
       # The templates for a reverse proxy in docker/proxy, read the way nginx
       # and Apache read them, each in the oldest release a supported

@@ -7,6 +7,13 @@ updates:
     directory: /docker
     schedule:
       interval: weekly
+    # A new major version of PostgreSQL moves the cluster (#1197): the image
+    # of the database, the one for the move and the programs of the version
+    # before in postgres-previous change together, by hand. Within a major
+    # version Dependabot moves them as before.
+    ignore:
+      - dependency-name: postgres
+        update-types: ['version-update:semver-major']
 
   # The bases the images are built on, by their digest (#687): node for the
   # application, the database image for the backup, the Docker CLI and cosign
@@ -20,6 +27,9 @@ updates:
       - /docker/updater
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: postgres
+        update-types: ['version-update:semver-major']
 
   # The actions in the workflows. Those from outside GitHub are pinned to a
   # commit in release.yml (#155); a pin that nobody moves keeps its version

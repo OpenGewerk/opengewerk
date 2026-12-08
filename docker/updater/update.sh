@@ -72,6 +72,10 @@ leave() {
   if [ -n "$owner" ] && [ -f "$install/docker/.env" ]; then
     chown "$owner" "$install/docker/.env" || true
   fi
+  # The lock of start.sh as well, which a start in here makes as root.
+  if [ -n "$owner" ] && [ -f "$install/docker/.start.lock" ]; then
+    chown "$owner" "$install/docker/.start.lock" || true
+  fi
   rm -rf "$work"
   exit "$status"
 }
@@ -182,6 +186,12 @@ step_of_start() {
   fi
 }
 
+# The lock of start.sh made here before it runs, as the owner's: a start in
+# here runs as root, and one stopped hard would otherwise leave a lock the
+# owner may only read, which some file systems do not lock for reading.
+if [ -n "$owner" ] && [ ! -e "$install/docker/.start.lock" ]; then
+  : > "$install/docker/.start.lock" && chown "$owner" "$install/docker/.start.lock" || true
+fi
 sh "$install/docker/start.sh" >> "$log" 2>&1 &
 started=$!
 while kill -0 "$started" 2>/dev/null; do

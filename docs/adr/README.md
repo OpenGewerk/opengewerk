@@ -39,7 +39,7 @@ Die ADRs 0002 bis 0008 wurden am 18.09.2026 gemeinsam entschieden, nachdem sie e
 | 0006 | Eingebaute Auth über better-auth (Passkeys, TOTP, Magic-Link fürs Kundenportal), OIDC optional, Rollen und Rechte plus RLS |
 | 0007 | Inhaltsadressierter Dateispeicher (Dateisystem oder S3), PDF über Chromium in einem eigenen Container, E-Rechnung in TypeScript mit KoSIT-Validierung, Mustang als Notausgang |
 | 0008 | Gewerke als Datenpakete plus Compile-Time-Module im Monorepo, Elektro/PV als erstes Paket |
-| 0009 | pnpm Workspaces mit Turborepo, Node 24, TypeScript 7, Vitest mit fast-check, ESLint mit Prettier, PostgreSQL 18 |
+| 0009 | pnpm Workspaces mit Turborepo, Node 24, TypeScript 7, Vitest mit fast-check, ESLint mit Prettier, PostgreSQL 19 (Nachtrag vom 08.12.2026) |
 | 0010 | Das Fundament in eigenen Paketen unter `packages/platform/`, Fachliches über Register; weitere Anwendungen binden einen festen Stand als Git-Submodul ein |
 | 0011 | Lager, Artikel und Lieferanten als Regeln in `platform-domain` und Tabellenfabrik in `platform-server`; der Bestand ist die Summe seiner Buchungen |
 | 0012 | Qualifikationen als Regeln in `platform-domain` und Tabellenfabrik in `platform-server`; eine Qualifikation nennt genau eine Art, ihr Nachweis bleibt an ihr |

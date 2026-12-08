@@ -454,12 +454,12 @@ In der `.env` steht dafür höchstens eine Zeile, und meist bleibt sie leer. Jed
 | Dienst | Abbild | Speicher im Leerlauf |
 | --- | --- | --- |
 | Anwendung | 291 MB | 81 MiB unter einem Limit von 1 GB, 195 MiB ohne Limit |
-| PostgreSQL 18 | 433 MB | 33 MiB |
+| PostgreSQL 19 | 446 MB | 33 MiB |
 | Renderer (abschaltbar) | 3,9 GB | 342 MiB |
-| Nächtliche Sicherung | 452 MB, davon 433 MB mit PostgreSQL geteilt | 1,8 MiB |
+| Nächtliche Sicherung | 465 MB, davon 446 MB mit PostgreSQL geteilt | 1,8 MiB |
 
 Gemessen am 19.09.2026 mit `docker stats --no-stream` auf einer leeren
-Instanz. Die zwei Zahlen bei der Anwendung sind die wichtigste Angabe hier:
+Instanz, die Abbilder von PostgreSQL und Sicherung am 08.12.2026 mit 19. Die zwei Zahlen bei der Anwendung sind die wichtigste Angabe hier:
 Node wählt seinen Heap nach dem verfügbaren Speicher, und auf einer Maschine
 mit 30 GB nimmt es sich mehr, als es braucht. Bekommt der Container ein Limit,
 schrumpft der Bedarf auf ein Drittel. Für das Ziel aus ADR 0002, zwei Gigabyte
@@ -1201,6 +1201,68 @@ nur die jeweils neueste, und wie sie ausgeliefert wird, steht in der
 [SECURITY.md](https://github.com/OpenGewerk/.github/blob/main/SECURITY.md) der
 Organisation.
 
+### Eine neue Hauptfassung von PostgreSQL
+
+Seit 18 legt das Abbild der Datenbank den Cluster je Hauptfassung in ein eigenes
+Verzeichnis im Volume, `/var/lib/postgresql/<fassung>/docker`. Eine neue
+Hauptfassung, die dort nur den Cluster einer früheren findet, startet nicht,
+und mit ihr die Instanz nicht. Deshalb zieht `sh docker/start.sh` einen Cluster
+der Fassung davor selbst um, bevor die Datenbank startet (#1197):
+
+1. Es fragt das Volume, ohne die Datenbank zu starten. Liegt dort ein Cluster
+   der aktuellen Fassung, geschieht nichts weiter.
+2. Liegt dort nur einer einer früheren Fassung, hält es die Datenbank an,
+   mit bis zu zwei Minuten Zeit für ein sauberes Ende, und stellt die
+   Programme der Fassung davor in einem eigenen Volume bereit (Dienst
+   `postgres-previous`, Volume `postgres-18`, rund 100 MB).
+3. Der Dienst `postgres-upgrade` prüft, ob die Platte die Datenbank ein
+   zweites Mal fasst, mit einem Zehntel Reserve. Hat der Server der Fassung
+   davor nicht sauber geendet, etwa nach einem Absturz, startet er ihn einmal
+   ohne Netz und hält ihn wieder an. Dann legt er den neuen Cluster an und
+   zieht die Daten mit `pg_upgrade` im Kopiermodus hinüber. Rollen,
+   Passwörter, `pg_hba.conf` und was mit `ALTER SYSTEM` gesetzt ist, kommen
+   mit.
+4. Danach läuft die Migration wie bei jedem Update auf dem neuen Cluster.
+
+Der alte Cluster bleibt dabei unverändert liegen, er ist der Weg zurück:
+Scheitert der Umzug, sagt der Start das und hält an. Lief die Datenbank vorher,
+läuft sie wieder auf der Fassung davor, und eine laufende Instanz arbeitet
+weiter; mit dem Paket der Fassung davor startet die Instanz wie vorher. Das
+Protokoll von `pg_upgrade` liegt dann im Volume unter
+`/var/lib/postgresql/19/pg_upgrade_output.d.failed`. Meldet der Umzug, dass
+die Programme der Fassung davor fehlen oder nicht laufen, stammt das Volume
+`postgres-18` meist aus einem älteren Paket; dann hilft
+`docker volume rm opengewerk_postgres-18` und ein neuer Start.
+
+Wer auf dem Weg zurück mit der Fassung davor weiterarbeitet, entfernt vor dem
+nächsten Update den umgezogenen Cluster, solange die alte Fassung läuft:
+
+```bash
+docker compose -f docker/compose.yaml exec postgres rm -rf /var/lib/postgresql/19
+```
+
+Dann zieht der nächste Start erneut um. Was nur auf der neuen Fassung
+geschrieben wurde, geht dabei verloren; wer es braucht, zieht es vorher von
+Hand heraus. Ohne diesen Schritt hält `start.sh` an und sagt, dass der Cluster
+davor nach dem Umzug noch einmal benutzt wurde, statt die Instanz auf dem
+älteren Stand zu starten. Das Abbild der neuen Fassung allein, etwa mit
+`docker compose up`, prüft das nicht; deshalb startet ein Update immer mit
+`sh docker/start.sh`.
+
+Bis der alte Cluster entfernt ist, liegt die Datenbank zweimal auf der Platte.
+Läuft die neue Fassung, werden der alte Cluster und die Programme der Fassung
+davor von Hand entfernt, zuerst eine Sicherung:
+
+```bash
+docker compose -f docker/compose.yaml exec postgres rm -rf /var/lib/postgresql/18
+docker volume rm opengewerk_postgres-18
+```
+
+Statistiken, die `pg_upgrade` nicht mitnimmt, sammelt PostgreSQL im Betrieb von
+selbst; wer nach einem großen Umzug nicht darauf warten will, ruft
+`docker compose -f docker/compose.yaml exec postgres vacuumdb -U postgres --all --analyze-in-stages --missing-stats-only`
+auf.
+
 ## Reverse Proxy
 
 Vor die Anwendung gehört ein Reverse Proxy mit TLS. Sie lauscht absichtlich nur
@@ -1288,8 +1350,8 @@ Was darüber hinaus zu wissen ist, auch für einen anderen Proxy wie Caddy:
 
 - **Das Volume gehört auf `/var/lib/postgresql`, nicht auf `.../data`.** Die
   Abbilder ab PostgreSQL 18 legen die Daten in einem Unterverzeichnis je
-  Hauptversion ab, damit ein späteres `pg_upgrade --link` nicht über eine
-  Mount-Grenze stolpert. Auf dem alten Pfad startet der Container gar nicht
+  Hauptversion ab, und darauf baut der Umzug auf eine neue Hauptfassung (siehe
+  "Eine neue Hauptfassung von PostgreSQL"). Auf dem alten Pfad startet der Container gar nicht
   erst, mit einer langen Meldung, in der die eine entscheidende Zeile
   untergeht.
 - **Die `.env` ist die einzige Datei mit Zugangsdaten.** `chmod 600`, und sie

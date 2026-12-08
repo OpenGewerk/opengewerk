@@ -50,7 +50,7 @@ Wer dabei an der Oberfläche baut, lässt die Vorschau laufen und startet danebe
 
 ## Datenbank
 
-Die Tests des Datenmodells laufen gegen eine echte PostgreSQL 18, nicht gegen eine Nachbildung. Geprüft werden Fremdschlüssel, Check-Constraints und `uuidv7()`, also genau das, was eine Nachbildung anders macht als der Ernstfall.
+Die Tests des Datenmodells laufen gegen eine echte PostgreSQL 19, nicht gegen eine Nachbildung. Geprüft werden Fremdschlüssel, Check-Constraints und `uuidv7()`, also genau das, was eine Nachbildung anders macht als der Ernstfall.
 
 ```bash
 docker compose -f docker/compose.test.yaml up -d

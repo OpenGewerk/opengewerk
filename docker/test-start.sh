@@ -31,6 +31,11 @@ cp "$source_dir/start.sh" "$source_dir/setup.sh" "$source_dir/.env.example" \
 # not set; "fails" makes the question fail.
 cat > "$work/bin/docker" <<'FAKE'
 #!/bin/sh
+# HANG_UNTIL holds every call until that file is there, for a start that is
+# killed while it waits on Docker.
+if [ -n "${HANG_UNTIL:-}" ]; then
+  while [ ! -e "$HANG_UNTIL" ]; do sleep 0.1; done
+fi
 eval "seen=\${${WATCHED:-OPENGEWERK_VERSION}:-}"
 printf '%s|%s\n' "$seen" "$*" >> "$CALLS"
 case "$*" in
@@ -62,9 +67,53 @@ case "$*" in
     echo 'nur {{.ServerVersion}}|{{.ID}} fragt start.sh' >&2
     exit 1
     ;;
+  'compose -f '*' config')
+    # CONFIG_FAILS makes it fail.
+    [ -z "${CONFIG_FAILS:-}" ] || exit 1
+    printf 'name: opengewerk\nservices:\n'
+    ;;
+  'volume ls --quiet --filter label=com.docker.compose.project=opengewerk --filter label=com.docker.compose.volume=database')
+    # VOLUME_LABELS=no for a volume Compose did not make, without its labels.
+    [ "${VOLUME_LABELS:-yes}" = no ] || printf 'opengewerk_database\n'
+    ;;
+  'volume inspect opengewerk_database')
+    # VOLUME_NAMED=no when there is none by that name either.
+    [ "${VOLUME_NAMED:-yes}" = yes ] || exit 1
+    printf '[]\n'
+    ;;
+  'ps --quiet --filter volume=opengewerk_database')
+    # A container that still runs on the data: VOLUME_IN_USE, none when empty.
+    [ -z "${VOLUME_IN_USE:-}" ] || printf '%s\n' "$VOLUME_IN_USE"
+    ;;
   'context show')
     [ -z "${CONTEXT_FAILS:-}" ] || exit 1
     printf '%s\n' "${CONTEXT_IN_USE-default}"
+    ;;
+  'compose -f '*' --profile upgrade config --services')
+    # The same names with the profile of the move of a cluster (#1197), whose
+    # service start.sh looks for; SERVICES_FAIL makes the list fail.
+    [ -z "${SERVICES_FAIL:-}" ] || exit 1
+    all="$*"
+    file=${all#compose -f }
+    sed -n 's/^  \([a-z][a-z-]*\):$/\1/p' "${file% --profile upgrade config --services}"
+    ;;
+  *' run --rm --no-deps -T --entrypoint sh postgres -c '*)
+    # What the volume holds: CLUSTER as the question answers it, "older" for
+    # a cluster of the version before and none of the current one, nothing
+    # when there is nothing to move; "fails" makes the question fail.
+    [ "${CLUSTER:-}" != fails ] || exit 2
+    printf '%s' "${CLUSTER:-}"
+    ;;
+  *' --profile upgrade run --rm --no-deps postgres-upgrade')
+    [ "${MOVE_FAILS:-}" != yes ] || exit 1
+    # Another move holds the volume.
+    [ "${MOVE_FAILS:-}" != busy ] || exit 75
+    ;;
+  *' ps --status running --quiet postgres')
+    # Whether the database ran before the move: POSTGRES_RUNNING, not when
+    # it is not set; PS_FAILS makes the question fail.
+    [ -z "${PS_FAILS:-}" ] || exit 1
+    printf '%s' "${POSTGRES_RUNNING:-}"
     ;;
   'compose -f '*' config --services')
     # The names at the second level of the compose.yaml named, as near to the
@@ -89,8 +138,8 @@ export CALLS PATH
 # Which engine start.sh talks to is what case 13 checks; nothing of the
 # machine this runs on comes in, a version exported in its shell neither
 # (#1124).
-unset DOCKER_CONTEXT DOCKER_HOST CONTEXT_FAILS CONTEXT_IN_USE DOCKER_SERVER DOCKER_SERVERS DOCKER_ID DOCKER_IDS \
-  WATCHED SETUP_NEEDED TRUSTED_ORIGINS APP_LOCKED OPENGEWERK_VERSION
+unset HANG_UNTIL DOCKER_CONTEXT DOCKER_HOST CONTEXT_FAILS CONTEXT_IN_USE DOCKER_SERVER DOCKER_SERVERS DOCKER_ID DOCKER_IDS \
+  WATCHED SETUP_NEEDED TRUSTED_ORIGINS APP_LOCKED OPENGEWERK_VERSION CLUSTER MOVE_FAILS POSTGRES_RUNNING
 
 check() {
   printf 'check: %s\n' "$1"
@@ -671,5 +720,266 @@ start
 pulled '0\.9\.0'
 pin ''
 check 'Fassung ohne Abbild eines Dienstes: abgelehnt mit dem Satz zur .env oder zur Umgebung, 0.9.0 startet'
+
+# The move of a cluster of the version of PostgreSQL before (#1197): asked of
+# the volume before the migration; with nothing to move nothing more, with a
+# cluster of the version before the database stopped and both services run,
+# in that order and before the migration; a move that fails, and a volume
+# that cannot be read, stop the start before the migration.
+moved() {
+  awk '/\|compose -f .*compose.yaml stop --timeout 120 postgres$/ { stopped = NR }
+       /\|compose -f .*compose.yaml --profile upgrade run --rm --no-deps postgres-previous$/ { programs = NR }
+       /\|compose -f .*compose.yaml --profile upgrade run --rm --no-deps postgres-upgrade$/ { move = NR }
+       /\|compose -f .*compose.yaml run --rm migrate$/ && !migrated { migrated = NR }
+       END { exit !(stopped && stopped < programs && programs < move && move < migrated) }' "$CALLS"
+}
+pin ''
+CLUSTER='' start
+grep -q '|compose -f .*compose.yaml run --rm --no-deps -T --entrypoint sh postgres -c ' "$CALLS"
+grep -q '|compose -f .*compose.yaml run --rm migrate$' "$CALLS"
+absent 'run --rm --no-deps postgres-previous'
+absent ' stop --timeout 120 postgres'
+CLUSTER=older start
+moved || {
+  printf 'FEHLER: der Umzug lief nicht vor der Migration in dieser Reihenfolge:\n'
+  cat "$CALLS"
+  exit 1
+}
+: > "$CALLS"
+if out=$(CLUSTER=older MOVE_FAILS=yes OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief nach einem gescheiterten Umzug weiter\n'
+  exit 1
+fi
+absent ' run --rm migrate'
+# The database did not run before: it is not started again.
+absent ' start postgres'
+printf '%s' "$out" | grep -qF 'Der alte Cluster ist unverändert'
+: > "$CALLS"
+# It ran before: it runs again, on the version before.
+if out=$(CLUSTER=older MOVE_FAILS=yes POSTGRES_RUNNING=abc123 OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief nach einem gescheiterten Umzug weiter\n'
+  exit 1
+fi
+absent ' run --rm migrate'
+grep -q '|compose -f .*compose.yaml start postgres$' "$CALLS"
+printf '%s' "$out" | grep -qF 'Die Datenbank läuft wieder auf der Fassung davor'
+: > "$CALLS"
+# Another start moves the cluster right now: the database stays stopped, even
+# when it ran before this start asked.
+if out=$(CLUSTER=older MOVE_FAILS=busy POSTGRES_RUNNING=abc123 OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief weiter, obwohl ein anderer Start gerade umzieht\n'
+  exit 1
+fi
+absent ' run --rm migrate'
+absent ' start postgres'
+printf '%s' "$out" | grep -qF 'Ein anderer Start zieht die Datenbank gerade um'
+: > "$CALLS"
+if CLUSTER=fails OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null > /dev/null 2>&1; then
+  printf 'FEHLER: start.sh lief weiter, obwohl sich das Volume nicht lesen ließ\n'
+  exit 1
+fi
+absent ' run --rm migrate'
+: > "$CALLS"
+# Another container still runs on the data: nothing moves, and the database
+# that ran is started again.
+if out=$(CLUSTER=older VOLUME_IN_USE=abc123 POSTGRES_RUNNING=def456 OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh zog um, obwohl noch ein Container auf den Daten lief\n'
+  exit 1
+fi
+absent 'run --rm --no-deps postgres-previous'
+absent 'run --rm --no-deps postgres-upgrade'
+absent ' run --rm migrate'
+printf '%s' "$out" | grep -qF 'läuft noch ein anderer Container (abc123'
+printf '%s' "$out" | grep -qF 'Die Datenbank läuft wieder auf der Fassung davor'
+: > "$CALLS"
+# Also on a volume without the labels of Compose, found by its name.
+if out=$(CLUSTER=older VOLUME_LABELS=no VOLUME_IN_USE=abc123 OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh zog um, obwohl auf einem Volume ohne Labels noch ein Container lief\n'
+  exit 1
+fi
+absent 'run --rm --no-deps postgres-upgrade'
+printf '%s' "$out" | grep -qF 'läuft noch ein anderer Container (abc123'
+: > "$CALLS"
+# Not found at all, or without the name of the instance: nothing moves.
+for case in 'VOLUME_LABELS=no VOLUME_NAMED=no' 'CONFIG_FAILS=yes'; do
+  if out=$(env $case CLUSTER=older OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+    printf 'FEHLER: start.sh zog um, ohne zu wissen, ob jemand auf den Daten läuft (%s)\n' "$case"
+    exit 1
+  fi
+  absent 'run --rm --no-deps postgres-upgrade'
+  : > "$CALLS"
+done
+# A list of the services that cannot be read is no list without the move:
+# the start stops before it asks the volume or migrates.
+if out=$(CLUSTER=older SERVICES_FAIL=yes OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief weiter, obwohl sich die Dienste nicht lesen ließen\n'
+  exit 1
+fi
+absent ' run --rm migrate'
+absent ' stop --timeout 120 postgres'
+printf '%s' "$out" | grep -qF 'Die Dienste der Instanz ließen sich nicht lesen'
+: > "$CALLS"
+# Not knowing whether the database runs, the start stops nothing: a move that
+# then failed would leave down a database that ran.
+if out=$(CLUSTER=older PS_FAILS=yes OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief weiter, obwohl sich nicht lesen ließ, ob die Datenbank läuft\n'
+  exit 1
+fi
+absent ' stop --timeout 120 postgres'
+absent ' run --rm migrate'
+printf '%s' "$out" | grep -qF 'Ob die Datenbank gerade läuft, ließ sich nicht lesen'
+: > "$CALLS"
+# The cluster before ran again after the move: nothing stops, nothing moves,
+# nothing migrates.
+if out=$(CLUSTER=diverged OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief weiter, obwohl der Cluster davor nach dem Umzug noch einmal lief\n'
+  exit 1
+fi
+absent ' run --rm migrate'
+absent ' stop --timeout 120 postgres'
+absent 'run --rm --no-deps postgres-upgrade'
+printf '%s' "$out" | grep -qF 'nach dem Umzug noch einmal benutzt'
+check 'Umzug der Datenbank: nur bei einem Cluster der Fassung davor, vor der Migration, ein gescheiterter hält den Start an'
+
+# One start at a time for an installation (opengewerk#1197): while another
+# holds the lock, a start ends at once and asks nothing. Only where the
+# system has flock, as start.sh itself.
+if command -v flock > /dev/null 2>&1; then
+  lock="$work/docker/.start.lock"
+  release="$work/release"
+  : > "$CALLS"
+  # Held until the test says so, not for a while: on a slow machine it would
+  # be let go before the start below asks.
+  (
+    exec 9> "$lock"
+    flock 9
+    for _ in $(seq 600); do
+      [ -e "$release" ] && break
+      sleep 0.1
+    done
+  ) &
+  holder=$!
+  for _ in $(seq 50); do
+    if ! flock -n "$lock" true; then
+      break
+    fi
+    sleep 0.1
+  done
+  if out=$(CLUSTER=older OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+    : > "$release"
+    printf 'FEHLER: start.sh lief neben einem anderen Start\n'
+    exit 1
+  fi
+  : > "$release"
+  wait "$holder"
+  if [ -s "$CALLS" ]; then
+    printf 'FEHLER: start.sh fragte neben einem anderen Start schon etwas:\n'
+    cat "$CALLS"
+    exit 1
+  fi
+  printf '%s' "$out" | grep -qF 'Für diese Instanz läuft gerade ein anderer Start'
+  check 'Ein Start zur Zeit: neben einem anderen endet er, bevor er etwas fragt'
+
+  # A lock the update from the office made as root is one this user may read
+  # and not write: the start takes it all the same.
+  chmod 444 "$lock"
+  CLUSTER='' start
+  chmod 644 "$lock"
+  check 'Ein Start zur Zeit: auch mit einer Sperrdatei, die er nicht schreiben darf'
+fi
+
+# The directory holds a second start off as well, with flock or without, and
+# a start that ends takes it along (opengewerk#1197): a start where flock is
+# missing takes only the directory, and the two keep apart through it.
+: > "$CALLS"
+mkdir "$work/docker/.start.lock.d"
+if out=$(CLUSTER=older OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief neben einem anderen Start\n'
+  exit 1
+fi
+if [ -s "$CALLS" ] || [ ! -d "$work/docker/.start.lock.d" ]; then
+  printf 'FEHLER: start.sh fragte neben einem anderen Start etwas oder nahm dessen Sperre weg\n'
+  exit 1
+fi
+printf '%s' "$out" | grep -qF 'rm -r'
+rmdir "$work/docker/.start.lock.d"
+CLUSTER='' start
+if [ -d "$work/docker/.start.lock.d" ]; then
+  printf 'FEHLER: start.sh ließ seine Sperre liegen\n'
+  exit 1
+fi
+check 'Ein Start zur Zeit: auch über ein Verzeichnis, das der Start wieder mitnimmt'
+
+# Where there is flock, the directory a start with flock left behind, killed
+# hard as the update in a stopped container, holds no later start up: it is
+# marked, and the start that holds flock now replaces it. The update starts
+# as root, and the owner may not write in a directory it made: here one this
+# user may not write in either.
+if command -v flock > /dev/null 2>&1; then
+  # A real start, killed while it waits on Docker, so that the pair it leaves
+  # is the one start.sh makes, with the times the clock gave it.
+  go="$work/go"
+  rm -f "$go"
+  CLUSTER='' HANG_UNTIL="$go" OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null > /dev/null 2>&1 &
+  killed=$!
+  for _ in $(seq 100); do
+    [ -e "$work/docker/.start.lock.flock" ] && break
+    sleep 0.1
+  done
+  kill -9 "$killed"
+  wait "$killed" 2> /dev/null || true
+  # Its call to Docker still holds flock; let it go, and wait until it has.
+  : > "$go"
+  # BusyBox has no flock -w.
+  for _ in $(seq 100); do
+    flock -n "$work/docker/.start.lock" true && break
+    sleep 0.1
+  done
+  if [ ! -d "$work/docker/.start.lock.d" ] || [ ! -e "$work/docker/.start.lock.flock" ]; then
+    printf 'FEHLER: der abgebrochene Start ließ kein Paar aus Sperre und Kennzeichen liegen\n'
+    exit 1
+  fi
+  chmod 555 "$work/docker/.start.lock.d"
+  CLUSTER='' start
+  if [ -e "$work/docker/.start.lock.d" ] || [ -e "$work/docker/.start.lock.flock" ]; then
+    printf 'FEHLER: start.sh ließ die ersetzte Sperre liegen\n'
+    exit 1
+  fi
+  check 'Ein Start zur Zeit: die Sperre eines abgebrochenen Starts mit flock hält keinen auf'
+
+  # A mark left alone, as when somebody removed only the directory, and then
+  # the directory of another start: newer than the mark, it is not the one
+  # the mark was set for, and it stays.
+  : > "$work/docker/.start.lock.flock"
+  sleep 1.1
+  mkdir "$work/docker/.start.lock.d"
+  if out=$(CLUSTER='' OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+    printf 'FEHLER: start.sh nahm einem anderen Start seine Sperre\n'
+    exit 1
+  fi
+  if [ ! -d "$work/docker/.start.lock.d" ]; then
+    printf 'FEHLER: start.sh entfernte die Sperre eines anderen Starts\n'
+    exit 1
+  fi
+  printf '%s' "$out" | grep -qF '.start.lock.flock'
+  rm -rf "$work/docker/.start.lock.d" "$work/docker/.start.lock.flock"
+  check 'Ein Start zur Zeit: ein liegen gebliebenes Kennzeichen nimmt keinem anderen Start die Sperre'
+
+  # As old as the mark, which a clock of coarse ticks gives a directory made
+  # in the same tick: not the mark's for sure, so it stays.
+  : > "$work/docker/.start.lock.flock"
+  mkdir "$work/docker/.start.lock.d"
+  touch -r "$work/docker/.start.lock.flock" "$work/docker/.start.lock.d"
+  if CLUSTER='' OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null > /dev/null 2>&1; then
+    printf 'FEHLER: start.sh nahm eine Sperre gleichen Alters wie das Kennzeichen\n'
+    exit 1
+  fi
+  if [ ! -d "$work/docker/.start.lock.d" ]; then
+    printf 'FEHLER: start.sh entfernte eine Sperre gleichen Alters wie das Kennzeichen\n'
+    exit 1
+  fi
+  rm -rf "$work/docker/.start.lock.d" "$work/docker/.start.lock.flock"
+  check 'Ein Start zur Zeit: eine Sperre gleichen Alters wie das Kennzeichen bleibt'
+fi
 
 echo 'Startskript: alles in Ordnung.'
