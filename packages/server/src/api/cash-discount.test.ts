@@ -679,6 +679,43 @@ describe('a payment that takes the cash discount (#329)', () => {
     expect(await balanceOf(kept, '1766')).toBe(19_000)
   })
 
+  /**
+   * A booking from before 0180 keeps no taxation (#1230): it is read by its
+   * lines as before, and a setting changed after it does not move its tax.
+   */
+  it('reads a booking from before the taxation was kept by its lines', async () => {
+    const before = await business('Betrieb mit Buchung von davor')
+    const discounted = await customer(before, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(before, discounted)
+
+    await issue(before, invoice)
+    await admin.query('alter table journal_entries disable trigger journal_entries_sealed_once')
+
+    try {
+      await admin.query(
+        'update journal_entries set cash_accounting = null where document_id = $1',
+        [invoice],
+      )
+    } finally {
+      await admin.query('alter table journal_entries enable trigger journal_entries_sealed_once')
+    }
+
+    await http()
+      .post('/settings/parameters')
+      .set('x-test-identity', as(before.id, 'owner'))
+      .send({ key: 'cash_accounting.permitted', from: '2026-01-01', value: 1 })
+      .expect(201)
+    await pay(before, discounted, {
+      amountCents: 116_620,
+      shares: [{ documentId: invoice, amountCents: 116_620, discountCents: 2_380 }],
+    }).expect(201)
+
+    expect(await openOf(before, invoice)).toBe(0)
+    expect(await balanceOf(before, '1766')).toBe(0)
+    expect(await balanceOf(before, '1776')).toBe(-18_620)
+    expect(await balanceOf(before, '8400')).toBe(-98_000)
+  })
+
   it('is refused late, above what was printed and without settling the invoice', async () => {
     const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
     const invoice = await draft(north, discounted, { documentDate: monthAgo })
