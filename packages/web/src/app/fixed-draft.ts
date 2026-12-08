@@ -1,4 +1,4 @@
-import type { SyncConflict } from '@opengewerk/domain'
+import { cashDiscountProblem, type SyncConflict } from '@opengewerk/domain'
 import { today } from '@opengewerk/platform-web/format'
 import { maybeText, refusalFor } from '@opengewerk/platform-web/sync'
 
@@ -50,6 +50,7 @@ const discountFields = ['cashDiscountHundredths', 'cashDiscountDays'] as const
  * issued document instead, it could be half of another pair, 300 from the
  * device beside 0 days written since, a discount nobody gave and half of one
  * the server refuses. Where what the device saw does not make a whole pair,
+ * or makes one the server refuses (300 beside the 0 days of no discount),
  * the draft keeps the pair of the issued document. Zero and zero, no
  * discount, stays as it is.
  */
@@ -67,7 +68,11 @@ function wantedDiscount(
   const hundredths = pair['cashDiscountHundredths']
   const days = pair['cashDiscountDays']
 
-  if (hundredths !== undefined && days !== undefined && (hundredths === null) === (days === null)) {
+  if (
+    hundredths !== undefined &&
+    days !== undefined &&
+    cashDiscountProblem(hundredths, days) === null
+  ) {
     return { values: { cashDiscountHundredths: hundredths, cashDiscountDays: days }, kept: false }
   }
 

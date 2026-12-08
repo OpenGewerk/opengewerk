@@ -577,6 +577,14 @@ describe('the conflict screen', () => {
       said: true,
     },
     {
+      // 300 beside the 0 days of no discount is no pair the server takes.
+      wanted: { cashDiscountHundredths: 300 },
+      seen: { cashDiscountHundredths: 0, cashDiscountDays: 0 },
+      found: { cashDiscountHundredths: 0, cashDiscountDays: 0 },
+      pair: { cashDiscountHundredths: null, cashDiscountDays: null },
+      said: true,
+    },
+    {
       wanted: { cashDiscountHundredths: 0, cashDiscountDays: 0 },
       seen: { cashDiscountHundredths: 200, cashDiscountDays: 10 },
       found: { cashDiscountHundredths: 200, cashDiscountDays: 10 },
