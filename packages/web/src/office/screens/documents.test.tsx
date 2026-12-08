@@ -1683,6 +1683,8 @@ describe('invoices in the chain', () => {
           serviceFrom: '2026-09-01',
           serviceUntil: '2026-09-15',
           issuedTotals: frozenAt(120_000),
+          // Frozen with it since #329, as the sync carries it.
+          issuedPaymentTerm: JSON.stringify({ days: 14, dueOn: '2026-10-05', cashDiscounts: [] }),
         }),
       ],
       document_lines: [line('l-1', 1)],
@@ -1835,6 +1837,78 @@ describe('the payment term', () => {
     await screen.findByRole('heading', { level: 1, name: 'Regiebericht' })
 
     expect(screen.queryByText('Zahlungsziel')).toBeNull()
+  })
+  it('takes the customer’s own over the setting, and says so (#329)', async () => {
+    await mount('/belege/d-1', { customers: [{ ...customer, paymentTermDays: 30 }] })
+
+    expect(
+      (await screen.findByLabelText('Zahlungsziel in Tagen')).getAttribute('placeholder'),
+    ).toBe('30')
+    expect(screen.getByText(/Leer lassen für das Zahlungsziel des Kunden, 30 Tage\./)).toBeDefined()
+  })
+})
+
+/** The cash discount in the head of a document (#329): its own, or its customer's. */
+describe('the cash discount', () => {
+  it('is set for this document alone, the rate read with a comma', async () => {
+    await mount('/belege/d-1')
+    const person = userEvent.setup()
+
+    await person.type(await screen.findByLabelText('Skonto in %'), '2,5')
+    await person.type(screen.getByLabelText('Skontofrist in Tagen'), '10')
+    await person.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => {
+      expect(server.operationsOn('documents')).toHaveLength(1)
+    })
+    expect(valuesOf(server.operationsOn('documents')[0])).toMatchObject({
+      cashDiscountHundredths: 250,
+      cashDiscountDays: 10,
+    })
+  })
+
+  it('refuses half a discount before anything is queued', async () => {
+    await mount('/belege/d-1')
+    const person = userEvent.setup()
+
+    await person.type(await screen.findByLabelText('Skontofrist in Tagen'), '10')
+    await person.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Zum Skonto gehören der Satz in Prozent und die Frist in Tagen.',
+    )
+    expect(server.operationsOn('documents')).toHaveLength(0)
+  })
+
+  it('says while typing that a discount longer than the term goes out without it', async () => {
+    await mount('/belege/d-1')
+    const person = userEvent.setup()
+
+    await person.type(await screen.findByLabelText('Zahlungsziel in Tagen'), '14')
+    await person.type(screen.getByLabelText('Skonto in %'), '2')
+    await person.type(screen.getByLabelText('Skontofrist in Tagen'), '20')
+
+    expect(
+      await screen.findByText(
+        'Die Skontofrist von 20 Tagen ist länger als das Zahlungsziel (14 Tage), deshalb nennt der Beleg kein Skonto.',
+      ),
+    ).toBeDefined()
+
+    await person.clear(screen.getByLabelText('Skontofrist in Tagen'))
+    await person.type(screen.getByLabelText('Skontofrist in Tagen'), '10')
+
+    expect(screen.queryByText(/ist länger als das Zahlungsziel/)).toBeNull()
+  })
+
+  it('is not asked on a progress invoice, which offers none', async () => {
+    await mount('/belege/d-1', {
+      documents: [document({ kind: 'progress_invoice' })],
+      document_lines: [line('l-1', 1)],
+    })
+
+    await screen.findByLabelText('Zahlungsziel in Tagen')
+
+    expect(screen.queryByLabelText('Skonto in %')).toBeNull()
   })
 })
 
@@ -3899,5 +3973,111 @@ describe('an issued recurring invoice made by hand (#1037)', () => {
     expect(await screen.findByText(/Diese Rechnung weist 19\s% Umsatzsteuer aus/)).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Stornieren und neu anlegen' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Stornieren' })).toBeDefined()
+  })
+})
+
+describe('the cash discount of an issued invoice (#329)', () => {
+  const invoice = document({
+    kind: 'final_invoice',
+    status: 'issued',
+    number: 'RE-2026-0329',
+    issuedAt: '2026-09-22T08:00:00.000Z',
+    // As the sync carries it: a value of JSON as text.
+    issuedPaymentTerm: JSON.stringify({
+      days: 14,
+      dueOn: '2026-10-06',
+      cashDiscounts: [
+        {
+          hundredths: 200,
+          days: 10,
+          until: '2026-10-02',
+          amountCents: 2_380,
+          payableCents: 116_620,
+        },
+      ],
+    }),
+  })
+
+  function offered() {
+    serverSays('GET', '/documents/d-1/payments', () => ({
+      status: 200,
+      body: {
+        payments: [],
+        billedCents: 119_000,
+        receivedCents: 0,
+        discountCents: 0,
+        cashDiscount: { amountCents: 2_380, lastDay: '2099-12-31' },
+        takenOffBy: null,
+      },
+    }))
+  }
+
+  it('shows in the head what the invoice froze, not what its customer has today', async () => {
+    offered()
+    await mount('/belege/d-1', {
+      documents: [invoice],
+      document_lines: [line('l-1', 1)],
+      customers: [
+        { ...customer, paymentTermDays: 30, cashDiscountHundredths: 300, cashDiscountDays: 5 },
+      ],
+    })
+
+    const head = within(await screen.findByRole('region', { name: 'Kopf und Texte' }))
+
+    expect(head.getByText('2 % bis 02.10.2026')).toBeDefined()
+    expect(head.queryByText(/3 %/)).toBeNull()
+    expect(head.getByText('06.10.2026')).toBeDefined()
+    expect(head.getByText('14 Tage')).toBeDefined()
+  })
+
+  /**
+   * An invoice for nothing went out without a term, and so without a
+   * discount: its head offers none, not the one its customer has since.
+   */
+  it('offers none in the head of an invoice that went out without a term', async () => {
+    offered()
+    await mount('/belege/d-1', {
+      documents: [{ ...invoice, issuedPaymentTerm: null, issuedTotals: frozenAt(0) }],
+      document_lines: [line('l-1', 1)],
+      customers: [
+        { ...customer, paymentTermDays: 30, cashDiscountHundredths: 300, cashDiscountDays: 5 },
+      ],
+    })
+
+    const head = within(await screen.findByRole('region', { name: 'Kopf und Texte' }))
+
+    expect(head.getByText('Betreff')).toBeDefined()
+    expect(head.queryByText('Skonto')).toBeNull()
+    expect(head.queryByText(/3 %/)).toBeNull()
+  })
+
+  it('is taken at the card of the invoice, and no more than it offers', async () => {
+    offered()
+    serverSays('POST', '/documents/d-1/payments', (body) => ({
+      status: 201,
+      body: { payment: { id: 'p-9', customerId: 'c-1', ...(body as object) } },
+    }))
+
+    await mount('/belege/d-1', { documents: [invoice], document_lines: [line('l-1', 1)] })
+    const person = userEvent.setup()
+    const card = within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
+
+    await person.click(card.getByRole('checkbox', { name: /Skonto 23,80\s€ abziehen/ }))
+    await person.type(card.getByLabelText('Betrag in Euro'), '1000')
+    await person.click(card.getByRole('button', { name: 'Eingang erfassen' }))
+
+    expect(await card.findByText(/bietet höchstens 23,80\s€ Skonto an/)).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+
+    await person.clear(card.getByLabelText('Betrag in Euro'))
+    await person.type(card.getByLabelText('Betrag in Euro'), '1166,20')
+    await person.click(card.getByRole('button', { name: 'Eingang erfassen' }))
+
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/documents/d-1/payments')
+          ?.body,
+      ).toMatchObject({ amountCents: 116_620, discountCents: 2_380 })
+    })
   })
 })

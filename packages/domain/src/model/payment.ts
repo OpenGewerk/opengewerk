@@ -1,5 +1,6 @@
 import type { DocumentKind } from './document.js'
-import type { IsoDate } from '@opengewerk/platform-domain'
+import { addDays, type IsoDate } from '@opengewerk/platform-domain'
+import type { CashDiscountContent, PaymentTermContent } from './document-content.js'
 import type { CustomerId, DocumentId } from './identifier.js'
 
 /**
@@ -49,6 +50,11 @@ export interface PaymentAllocation {
   readonly documentId: DocumentId | null
   readonly amountCents: number
   readonly allocatedOn: IsoDate
+  /**
+   * The cash discount granted with it (#329): what the customer kept because
+   * the payment came in time. Zero where none was granted.
+   */
+  readonly discountCents: number
 }
 
 export const paymentAllocationKinds = ['invoice', 'refund'] as const
@@ -88,7 +94,8 @@ function isCents(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0
 }
 
-const tooLarge = 'Ein Betrag geht bis 21.474.836,47 €.'
+/** What the form and the route say about an amount above `largestPaymentCents`. */
+export const amountTooLarge = 'Ein Betrag geht bis 21.474.836,47 €.'
 
 /**
  * What is wrong with a payment as somebody typed it, as a sentence, or null.
@@ -110,7 +117,7 @@ export function paymentProblem(
   }
 
   if (amountCents > largestPaymentCents) {
-    return tooLarge
+    return amountTooLarge
   }
 
   if (!isDay(receivedOn)) {
@@ -128,6 +135,12 @@ export function paymentProblem(
 export interface Share {
   readonly documentId: string
   readonly amountCents: number
+  /**
+   * The cash discount the office grants with this share (#329), when the
+   * customer took one; nothing or zero for none. Whether the invoice offers
+   * it on the day of the payment is `cashDiscountRefusal`.
+   */
+  readonly discountCents?: number
 }
 
 /**
@@ -145,7 +158,11 @@ export function sharesProblem(amountCents: number, shares: unknown): string | nu
   let total = 0
 
   for (const share of shares as readonly unknown[]) {
-    const { documentId, amountCents: part } = (share ?? {}) as Record<string, unknown>
+    const {
+      documentId,
+      amountCents: part,
+      discountCents,
+    } = (share ?? {}) as Record<string, unknown>
 
     if (typeof documentId !== 'string' || documentId === '') {
       return 'Zu jedem Betrag gehört eine Rechnung.'
@@ -153,6 +170,20 @@ export function sharesProblem(amountCents: number, shares: unknown): string | nu
 
     if (!isCents(part)) {
       return 'Jeder Betrag einer Rechnung ist ein Betrag in Euro und Cent über null.'
+    }
+
+    if (
+      discountCents !== undefined &&
+      discountCents !== null &&
+      discountCents !== 0 &&
+      !isCents(discountCents)
+    ) {
+      return 'Das Skonto ist ein Betrag in Euro und Cent.'
+    }
+
+    // The column keeps whole cents up to the largest amount, as for a payment.
+    if (typeof discountCents === 'number' && discountCents > largestPaymentCents) {
+      return amountTooLarge
     }
 
     // A key is the same key in capitals.
@@ -235,3 +266,121 @@ export function suggestedShares(
 
   return { shares, restCents: left }
 }
+
+/**
+ * The last day a payment takes a cash discount (#329): the day the document
+ * printed, or when that is a Saturday, a Sunday or a public holiday where the
+ * business is, the next working day (section 193 BGB). The document prints
+ * the day as it counts, without moving it; the customer may still pay on the
+ * next working day.
+ */
+export function cashDiscountLastDay(until: IsoDate, holiday: (on: IsoDate) => boolean): IsoDate {
+  let day = until
+
+  for (;;) {
+    const weekday = new Date(`${day}T00:00:00Z`).getUTCDay()
+
+    if (weekday !== 0 && weekday !== 6 && !holiday(day)) {
+      return day
+    }
+
+    day = addDays(day, 1)
+  }
+}
+
+/**
+ * The cash discount a payment on an invoice may take on the day it came in
+ * (#329), or null: the one the invoice printed, when the day is not after its
+ * last day. Proposed by the form and checked by the server.
+ */
+export function cashDiscountOnDay(
+  term: PaymentTermContent | null,
+  receivedOn: IsoDate,
+  holiday: (on: IsoDate) => boolean,
+): CashDiscountContent | null {
+  return (
+    term?.cashDiscounts.find(
+      (discount) =>
+        discount.until !== null &&
+        discount.amountCents !== null &&
+        receivedOn <= cashDiscountLastDay(discount.until, holiday),
+    ) ?? null
+  )
+}
+
+/**
+ * What is wrong with a cash discount granted with a payment, as a sentence,
+ * or null (#329). The invoice offers one on the day the money came in, and
+ * no earlier part of it came in after the last day; the discount is not more
+ * than it printed, and the payment settles the invoice together with it: a
+ * discount is for paying, not for paying part. After the last day the rest
+ * stays open.
+ */
+export function cashDiscountRefusal(
+  invoice: {
+    readonly number: string | null
+    readonly paymentTerm: PaymentTermContent | null
+  },
+  payment: {
+    readonly receivedOn: IsoDate
+    readonly amountCents: number
+    readonly discountCents: number
+    readonly openCents: number
+    /** The last day an earlier part of the invoice came in, or null. */
+    readonly paidLastOn?: IsoDate | null
+    /**
+     * What the payments still standing granted of the discount already. One
+     * of them taken back leaves the invoice open again, and the discount is
+     * offered once, not once more.
+     */
+    readonly grantedCents?: number
+  },
+  holiday: (on: IsoDate) => boolean,
+): string | null {
+  if (payment.discountCents === 0) {
+    return null
+  }
+
+  const named = invoice.number ?? ''
+  const offered = cashDiscountOnDay(invoice.paymentTerm, payment.receivedOn, holiday)
+
+  if (offered === null) {
+    return invoice.paymentTerm?.cashDiscounts.some((discount) => discount.until !== null)
+      ? `Die Skontofrist der Rechnung ${named} war am Tag der Zahlung abgelaufen. Der Rest bleibt offen.`
+      : `Die Rechnung ${named} bietet kein Skonto an.`
+  }
+
+  // A part that came in after the last day was paid late, and the discount
+  // is for paying all of it in time.
+  if (
+    payment.paidLastOn !== undefined &&
+    payment.paidLastOn !== null &&
+    offered.until !== null &&
+    payment.paidLastOn > cashDiscountLastDay(offered.until, holiday)
+  ) {
+    return `Ein Teil der Rechnung ${named} ist nach dem letzten Tag der Skontofrist eingegangen. Der Rest bleibt offen.`
+  }
+
+  const granted = payment.grantedCents ?? 0
+
+  // Once for an invoice, also where less than offered was taken the first
+  // time: a payment beside it that was taken back leaves no second discount.
+  if (granted > 0) {
+    return `Für die Rechnung ${named} ist schon ${euros.format(granted / 100)} Skonto gewährt, und Skonto gibt es je Rechnung einmal.`
+  }
+
+  if (payment.discountCents > (offered.amountCents ?? 0)) {
+    return `Die Rechnung ${named} bietet höchstens ${euros.format((offered.amountCents ?? 0) / 100)} Skonto an.`
+  }
+
+  if (payment.amountCents + payment.discountCents !== payment.openCents) {
+    return (
+      `Skonto gibt es nur, wenn die Zahlung die Rechnung ${named} damit ausgleicht. ` +
+      `Offen sind ${euros.format(payment.openCents / 100)}.`
+    )
+  }
+
+  return null
+}
+
+const euros = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })

@@ -627,6 +627,8 @@ export function PaymentDialog({
   const [amount, setAmount] = useState('')
   const [receivedOn, setReceivedOn] = useState<string>(() => today())
   const [typed, setTyped] = useState<Readonly<Record<string, string>>>({})
+  // The invoices whose cash discount the customer took (#329), by key.
+  const [discounted, setDiscounted] = useState<Readonly<Record<string, boolean>>>({})
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const open = useQuery({
@@ -663,19 +665,51 @@ export function PaymentDialog({
         ? 'Die offenen Rechnungen dieses Kunden ließen sich nicht laden. Bitte den Dialog schließen und noch einmal öffnen.'
         : 'Die offenen Rechnungen dieses Kunden werden geladen.'
   const invoices = open.data?.invoices ?? []
-  const suggested = suggestedShares(amountCents ?? 0, invoices)
+  // The cash discount an invoice offers on the day the money came in (#329),
+  // as the server worked out its last day; null after it, or for none.
+  // An answer without the field, from a server before #329 behind a tab
+  // left open, offers none.
+  const offeredOn = (invoice: (typeof invoices)[number]) => {
+    const offer = invoice.cashDiscount ?? null
+
+    return offer !== null && receivedOn <= offer.lastDay ? offer : null
+  }
+  const taken = (invoice: (typeof invoices)[number]) =>
+    discounted[invoice.documentId] === true && offeredOn(invoice) !== null
+  const anyOffered = invoices.some((invoice) => offeredOn(invoice) !== null)
+  // A ticked discount leaves that much less for the payment to pay.
+  const suggested = suggestedShares(
+    amountCents ?? 0,
+    invoices.map((invoice) =>
+      taken(invoice)
+        ? { ...invoice, openCents: invoice.openCents - (offeredOn(invoice)?.amountCents ?? 0) }
+        : invoice,
+    ),
+  )
   // A typed amount wins over the suggestion; an empty field is nothing.
   const partOf = (documentId: string): string =>
     typed[documentId] ??
     centsAsInput(
       suggested.shares.find((share) => share.documentId === documentId)?.amountCents ?? 0,
     )
+  // With a ticked discount the rest of the invoice is the discount: what the
+  // server takes only when it is not more than the invoice offered.
+  const discountOf = (invoice: (typeof invoices)[number]): number =>
+    taken(invoice) ? invoice.openCents - (parseEuros(partOf(invoice.documentId)) ?? 0) : 0
   const shares: Share[] = invoices.flatMap((invoice) => {
     const cents = parseEuros(partOf(invoice.documentId)) ?? 0
+    const discountCents = discountOf(invoice)
 
-    return cents > 0 ? [{ documentId: invoice.documentId, amountCents: cents }] : []
+    return cents > 0
+      ? [
+          discountCents > 0
+            ? { documentId: invoice.documentId, amountCents: cents, discountCents }
+            : { documentId: invoice.documentId, amountCents: cents },
+        ]
+      : []
   })
   const allocated = shares.reduce((sum, share) => sum + share.amountCents, 0)
+  const discountTotal = shares.reduce((sum, share) => sum + (share.discountCents ?? 0), 0)
   const rest = (amountCents ?? 0) - allocated
 
   // Closed while it is open whether the last request arrived: the lists
@@ -697,24 +731,29 @@ export function PaymentDialog({
       return
     }
 
-    // An invoice somebody typed an amount for that is no longer open, paid at
-    // the same moment elsewhere: its amount would go to the credit unseen.
-    const gone = Object.entries(typed).filter(
-      ([documentId, part]) =>
-        (parseEuros(part) ?? 1) !== 0 &&
-        !invoices.some((invoice) => invoice.documentId === documentId),
-    )
+    // An invoice somebody typed an amount for, or ticked its discount, that
+    // is no longer open, paid at the same moment elsewhere: its amount would
+    // go to the credit unseen.
+    const stillOpen = (documentId: string) =>
+      invoices.some((invoice) => invoice.documentId === documentId)
+    const gone = [
+      ...Object.entries(typed).filter(
+        ([documentId, part]) => (parseEuros(part) ?? 1) !== 0 && !stillOpen(documentId),
+      ),
+      ...Object.entries(discounted).filter(
+        ([documentId, ticked]) => ticked && !stillOpen(documentId),
+      ),
+    ]
 
     if (gone.length > 0) {
       setTyped((before) =>
-        Object.fromEntries(
-          Object.entries(before).filter(([documentId]) =>
-            invoices.some((invoice) => invoice.documentId === documentId),
-          ),
-        ),
+        Object.fromEntries(Object.entries(before).filter(([documentId]) => stillOpen(documentId))),
+      )
+      setDiscounted((before) =>
+        Object.fromEntries(Object.entries(before).filter(([documentId]) => stillOpen(documentId))),
       )
       setProblem(
-        'Eine Rechnung, für die ein Betrag eingetragen war, ist inzwischen nicht mehr offen. Bitte die Verteilung prüfen.',
+        'Eine Rechnung, für die ein Betrag eingetragen oder Skonto angekreuzt war, ist inzwischen nicht mehr offen. Bitte die Verteilung prüfen.',
       )
 
       return
@@ -740,6 +779,27 @@ export function PaymentDialog({
         .map(
           (invoice) =>
             `So viel fordert die Rechnung ${invoice.number ?? ''} nicht. Offen ist noch ${euros(invoice.openCents)}.`,
+        )[0] ??
+      // A ticked discount goes with a part of this payment: without one the
+      // invoice would drop out of it, and the discount with it, unsaid.
+      invoices
+        .filter((invoice) => taken(invoice) && (parseEuros(partOf(invoice.documentId)) ?? 0) <= 0)
+        .map(
+          (invoice) =>
+            `Skonto für ${invoice.number ?? 'die Rechnung'} gibt es nur mit einem Betrag aus dieser Zahlung.`,
+        )[0] ??
+      // A ticked discount takes no more than the invoice offered, and it
+      // takes something; the server says the same.
+      invoices
+        .filter(
+          (invoice) =>
+            taken(invoice) &&
+            (discountOf(invoice) <= 0 ||
+              discountOf(invoice) > (offeredOn(invoice)?.amountCents ?? 0)),
+        )
+        .map(
+          (invoice) =>
+            `Die Rechnung ${invoice.number ?? ''} bietet höchstens ${euros(offeredOn(invoice)?.amountCents ?? 0)} Skonto an. Mit Skonto zahlt der Kunde ${euros(invoice.openCents - (offeredOn(invoice)?.amountCents ?? 0))} oder mehr.`,
         )[0] ??
       null
 
@@ -788,6 +848,8 @@ export function PaymentDialog({
               onChange={(value) => {
                 setCustomerId(value)
                 setTyped({})
+                // The ticks were for the invoices of the customer before.
+                setDiscounted({})
                 setProblem(null)
               }}
             />
@@ -840,7 +902,8 @@ export function PaymentDialog({
                   <Column numeric className="w-[100px]">
                     Offen
                   </Column>
-                  <Column numeric className="w-[170px]">
+                  {anyOffered ? <Column className="w-[170px]">Skonto</Column> : null}
+                  <Column numeric className={anyOffered ? 'w-[150px]' : 'w-[170px]'}>
                     Diese Zahlung
                   </Column>
                 </tr>
@@ -857,6 +920,42 @@ export function PaymentDialog({
                     <Cell numeric className="font-medium">
                       {centsAsInput(invoice.openCents)}
                     </Cell>
+                    {anyOffered ? (
+                      <Cell>
+                        {offeredOn(invoice) === null ? null : (
+                          <label className="flex items-start gap-2 text-[14px]">
+                            <input
+                              type="checkbox"
+                              className="mt-[3px]"
+                              checked={taken(invoice)}
+                              disabled={unclear !== null}
+                              onChange={(event) => {
+                                const checked = event.target.checked
+
+                                setDiscounted((before) => ({
+                                  ...before,
+                                  [invoice.documentId]: checked,
+                                }))
+                                // The suggestion follows the box; a typed amount
+                                // would keep paying the whole invoice.
+                                setTyped((before) => {
+                                  const { [invoice.documentId]: _dropped, ...rest } = before
+
+                                  return rest
+                                })
+                                setProblem(null)
+                              }}
+                            />
+                            <span>
+                              {`${euros(offeredOn(invoice)?.amountCents ?? 0)} abziehen`}
+                              <span className="block text-[13px] text-ink-muted">
+                                {`bis ${date(offeredOn(invoice)?.lastDay ?? receivedOn)}`}
+                              </span>
+                            </span>
+                          </label>
+                        )}
+                      </Cell>
+                    ) : null}
                     <Cell numeric>
                       <span className="flex items-center gap-2">
                         <label className="sr-only" htmlFor={`anteil-${invoice.documentId}`}>
@@ -885,7 +984,11 @@ export function PaymentDialog({
             </TablePanel>
           ) : null}
           <div className="flex flex-wrap items-center gap-2.5 text-[14px]">
-            <span className="text-ink-muted">{`Zugeordnet ${euros(allocated)}`}</span>
+            <span className="text-ink-muted">
+              {discountTotal > 0
+                ? `Zugeordnet ${euros(allocated)}, Skonto ${euros(discountTotal)}`
+                : `Zugeordnet ${euros(allocated)}`}
+            </span>
             <span className="grow" />
             <span className="font-semibold">
               {rest >= 0
@@ -893,11 +996,19 @@ export function PaymentDialog({
                 : `Mehr verteilt als eingegangen: ${euros(-rest)}`}
             </span>
           </div>
-          <p className="m-0 text-[13px] leading-normal text-ink-muted">
-            Verteilt wird zuerst auf die Rechnung, die am längsten fällig ist; jeder Betrag lässt
-            sich ändern. Was übrig bleibt, wird Guthaben des Kunden. Barzahlungen kommen mit dem
-            Kassenbuch.
-          </p>
+          {anyOffered ? (
+            <p className="m-0 text-[13px] leading-normal text-ink-muted">
+              Skonto gibt es, wenn die Zahlung bis zum letzten Tag der Frist eingeht und die
+              Rechnung damit ausgleicht. Fällt der Tag auf ein Wochenende oder einen Feiertag, zählt
+              der nächste Werktag.
+            </p>
+          ) : (
+            <p className="m-0 text-[13px] leading-normal text-ink-muted">
+              Verteilt wird zuerst auf die Rechnung, die am längsten fällig ist; jeder Betrag lässt
+              sich ändern. Was übrig bleibt, wird Guthaben des Kunden. Barzahlungen kommen mit dem
+              Kassenbuch.
+            </p>
+          )}
           <Problem>{problem}</Problem>
           <DialogActions>
             <Button onClick={close} disabled={busy}>
@@ -1350,7 +1461,12 @@ function reversalSentence(payment: {
   const { invoices, refundedCents, creditCents } = payment.spread
   const went = [
     ...invoices.map(
-      (invoice) => `${invoice.number ?? 'Rechnung ohne Nummer'} mit ${euros(invoice.amountCents)}`,
+      (invoice) =>
+        `${invoice.number ?? 'Rechnung ohne Nummer'} mit ${euros(invoice.amountCents)}` +
+        // A cash discount granted with it goes with the reversal too (#329).
+        ((invoice.discountCents ?? 0) > 0
+          ? ` und ${euros(invoice.discountCents ?? 0)} Skonto`
+          : ''),
     ),
     ...(refundedCents > 0 ? [`zurückgezahlt ${euros(refundedCents)}`] : []),
     ...(creditCents > 0 ? [`Guthaben ${euros(creditCents)}`] : []),

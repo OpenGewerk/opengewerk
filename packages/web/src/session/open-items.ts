@@ -17,6 +17,11 @@ export interface OpenInvoice {
   readonly openCents: number
   readonly state: OpenItemState
   readonly overdueDays: number | null
+  /**
+   * The cash discount it offers (#329): its amount and the last day a payment
+   * takes it, past a weekend or a holiday already. Null for none.
+   */
+  readonly cashDiscount: { readonly amountCents: number; readonly lastDay: IsoDate } | null
 }
 
 /** What is left of a payment as the credit of its customer. */

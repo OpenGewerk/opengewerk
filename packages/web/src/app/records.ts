@@ -63,6 +63,8 @@ const documentOrder = [
   'serviceFrom',
   'serviceUntil',
   'paymentTermDays',
+  'cashDiscountHundredths',
+  'cashDiscountDays',
   'designation',
   'description',
   'quantityMilli',

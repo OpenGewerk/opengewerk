@@ -140,6 +140,9 @@ export interface KeptOfInvoice {
   readonly closingText: DocumentRow['closingText']
   readonly taxTreatment: DocumentRow['taxTreatment']
   readonly paymentTermDays: DocumentRow['paymentTermDays']
+  /** Its own cash discount (#329), kept like its term. */
+  readonly cashDiscountHundredths: DocumentRow['cashDiscountHundredths']
+  readonly cashDiscountDays: DocumentRow['cashDiscountDays']
   /**
    * What the invoice had taken: the flat price and the tax treatment. Null
    * for one laid out before it noted that: what it took is not known, and
@@ -186,6 +189,8 @@ export async function layOutPeriod(
       introText: kept?.introText ?? null,
       closingText: kept?.closingText ?? null,
       paymentTermDays: kept?.paymentTermDays ?? null,
+      cashDiscountHundredths: kept?.cashDiscountHundredths ?? null,
+      cashDiscountDays: kept?.cashDiscountDays ?? null,
       serviceFrom: period.from,
       serviceUntil: kept ? kept.serviceUntil : period.until,
       supplyOn: values.supplyOn,

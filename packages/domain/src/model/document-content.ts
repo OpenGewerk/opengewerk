@@ -37,9 +37,10 @@ import type { InstructionTemplate, WithdrawalVariant } from './instruction.js'
  * its reports, version 12 the graphic an instruction is printed as, version 13
  * how many units the price of a line is for, version 14 the order confirmation
  * a delivery note delivers, version 15 the guarantee of durability of a line,
- * version 16 the day of the supply apart from the period (#1037).
+ * version 16 the day of the supply apart from the period (#1037), version 17
+ * the cash discount of the payment term (#329).
  */
-export const documentContentVersion = 16
+export const documentContentVersion = 17
 
 export interface LogoContent {
   readonly fileId: FileId
@@ -204,7 +205,36 @@ export interface PaymentTermContent {
    * invoice that has no date yet.
    */
   readonly dueOn: IsoDate | null
+  /**
+   * The cash discounts the document offers (#329), at most one for now; empty
+   * when it offers none. Kept with the document like the due day, so that the
+   * payment that comes in is judged by what the customer read.
+   */
+  readonly cashDiscounts: readonly CashDiscountContent[]
 }
+
+/**
+ * A cash discount as a document printed it (#329). On an invoice with the
+ * last day it may be taken, the amount it takes off what the invoice asks
+ * for, and what is left to pay then; on a quote, an estimate or an order
+ * confirmation only rate and days, since the invoice they speak of has no
+ * date and no amount yet.
+ */
+export interface CashDiscountContent {
+  /** Hundredths of a percent: 200 is two per cent. */
+  readonly hundredths: number
+  /** Days after the document date. */
+  readonly days: number
+  /** Document date plus the days, on an invoice. */
+  readonly until: IsoDate | null
+  /** What the discount takes off the amount the invoice asks for. */
+  readonly amountCents: number | null
+  /** What the customer pays when taking it. */
+  readonly payableCents: number | null
+}
+
+/** A payment term as version 16 and earlier froze it: without a cash discount. */
+export type PaymentTermContentV16 = Omit<PaymentTermContent, 'cashDiscounts'>
 
 /**
  * The shipped model an instruction follows, as far as a record of what went
@@ -345,8 +375,14 @@ export interface ReportFieldContent {
   readonly text: string
 }
 
+/** The sixteenth shape, from #1037: the day of the supply, and no cash discount yet. */
+export interface DocumentContentV16 extends Omit<DocumentContent, 'version' | 'paymentTerm'> {
+  readonly version: 16
+  readonly paymentTerm: PaymentTermContentV16 | null
+}
+
 /** The fifteenth shape: every line may carry a guarantee of durability, and no day of the supply apart from the period yet. */
-export interface DocumentContentV15 extends Omit<DocumentContent, 'version' | 'supplyOn'> {
+export interface DocumentContentV15 extends Omit<DocumentContentV16, 'version' | 'supplyOn'> {
   readonly version: 15
 }
 
@@ -439,6 +475,7 @@ export interface DocumentContentV1 extends Omit<
 /** Any shape a snapshot may have been written in. */
 export type StoredDocumentContent =
   | DocumentContent
+  | DocumentContentV16
   | DocumentContentV15
   | DocumentContentV14
   | DocumentContentV13

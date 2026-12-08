@@ -1,6 +1,7 @@
 import type { IsoDate, StoreId, Synced } from '@opengewerk/platform-domain'
 
 import type { DocumentTotals } from '../rules/invoice.js'
+import type { PaymentTermContent, PaymentTermContentV16 } from './document-content.js'
 import type { RecurringTakenOver } from './maintenance-contract.js'
 import type {
   CustomerId,
@@ -533,6 +534,13 @@ export interface Document extends Synced {
    */
   readonly issuedTotals: DocumentTotals | null
   /**
+   * The payment term it froze when it was issued (#329), with its cash
+   * discount, copied here by the database like the totals. One frozen before
+   * version 17 has no list of discounts. Null for a draft and for a kind that
+   * states no term.
+   */
+  readonly issuedPaymentTerm: PaymentTermContent | PaymentTermContentV16 | null
+  /**
    * The account that made it (#786), set by the server, never by a device.
    * Null for a document made before anybody kept it and not found in the
    * change log either.
@@ -571,6 +579,13 @@ export interface Document extends Synced {
    * customer agreed on in the quote is the term of the invoice as well.
    */
   readonly paymentTermDays: number | null
+  /**
+   * The cash discount of this one document (#329), in hundredths of a
+   * percent and days: both null for its customer's, both zero for none
+   * although the customer has one. See `cashDiscountOf`.
+   */
+  readonly cashDiscountHundredths: number | null
+  readonly cashDiscountDays: number | null
   /**
    * The fields the business gives its reports (#78), filled in on site: the
    * version of the business's definition the report was started with, and

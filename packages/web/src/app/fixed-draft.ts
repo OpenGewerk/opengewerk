@@ -1,4 +1,4 @@
-import type { SyncConflict } from '@opengewerk/domain'
+import { cashDiscountProblem, type SyncConflict } from '@opengewerk/domain'
 import { today } from '@opengewerk/platform-web/format'
 import { maybeText, refusalFor } from '@opengewerk/platform-web/sync'
 
@@ -16,6 +16,8 @@ const headFields = [
   'closingText',
   'taxTreatment',
   'paymentTermDays',
+  'cashDiscountHundredths',
+  'cashDiscountDays',
   'serviceFrom',
   'serviceUntil',
 ] as const
@@ -38,6 +40,81 @@ function picked(source: Values, fields: readonly string[]): Record<string, unkno
   return Object.fromEntries(
     fields.filter((field) => source[field] !== undefined).map((field) => [field, source[field]]),
   )
+}
+
+const discountFields = ['cashDiscountHundredths', 'cashDiscountDays'] as const
+
+/**
+ * The cash discount of the draft as one pair (#329). A device sends only the
+ * half it changed, so the other half comes from what it saw. Taken from the
+ * issued document instead, it could be half of another pair, 300 from the
+ * device beside 0 days written since, a discount nobody gave and half of one
+ * the server refuses. Where what the device saw does not make a whole pair,
+ * or makes one the server refuses (300 beside the 0 days of no discount),
+ * the draft keeps the pair of the issued document. Zero and zero, no
+ * discount, stays as it is.
+ */
+function wantedDiscount(
+  fixed: Values,
+  head: SyncConflict | undefined,
+): { readonly values: Record<string, unknown>; readonly kept: boolean } {
+  const wanted = head?.wanted ?? {}
+
+  if (discountFields.every((field) => wanted[field] === undefined)) {
+    return { values: {}, kept: false }
+  }
+
+  const pair = { ...picked(head?.seen ?? {}, discountFields), ...picked(wanted, discountFields) }
+  const hundredths = pair['cashDiscountHundredths']
+  const days = pair['cashDiscountDays']
+
+  if (
+    hundredths !== undefined &&
+    days !== undefined &&
+    cashDiscountProblem(hundredths, days) === null
+  ) {
+    return { values: { cashDiscountHundredths: hundredths, cashDiscountDays: days }, kept: false }
+  }
+
+  // The change of the device is lost here, and the draft says so.
+  return {
+    values: {
+      cashDiscountHundredths: fixed['cashDiscountHundredths'] ?? null,
+      cashDiscountDays: fixed['cashDiscountDays'] ?? null,
+    },
+    kept: true,
+  }
+}
+
+/**
+ * Every change a device made to the head of an issued document, as one: a
+ * device that saved the subject and then the cash discount offline sent two
+ * operations, and the server keeps a conflict for each. Taken in the order
+ * they were made, by their operation (version 7, ordered by time): what was
+ * wanted last counts, and what was seen first, before the device changed
+ * anything. Undefined without any.
+ */
+function combinedHead(heads: readonly SyncConflict[]): SyncConflict | undefined {
+  const ordered = [...heads].sort((left, right) =>
+    left.operationId < right.operationId ? -1 : left.operationId > right.operationId ? 1 : 0,
+  )
+  const [first] = ordered
+
+  if (first === undefined) {
+    return undefined
+  }
+
+  return {
+    ...first,
+    wanted: Object.assign(
+      {},
+      ...ordered.map((conflict) => conflict.wanted),
+    ) as SyncConflict['wanted'],
+    seen: Object.assign(
+      {},
+      ...[...ordered].reverse().map((conflict) => conflict.seen),
+    ) as SyncConflict['seen'],
+  }
 }
 
 /**
@@ -146,12 +223,17 @@ export async function draftFromFixed(
 
   const group = conflicts.filter((conflict) => fixedDocumentOf(client, conflict) === documentId)
   const supplement = group.every((conflict) => isAddition(client, conflict))
-  const head = group.find((conflict) => conflict.entity === 'documents')
+  const head = combinedHead(group.filter((conflict) => conflict.entity === 'documents'))
   const number = maybeText(fixed, 'number')
   const kind = documentKindOf(fixed)
   const named = `${documentKindLabel[kind]}${number ? ` ${number}` : ''}`
   const reference = supplement ? `Nachtrag zu ${named}` : `Geänderte Fassung von ${named}`
-  const values = { ...picked(fixed, headFields), ...picked(head?.wanted ?? {}, headFields) }
+  const discount = wantedDiscount(fixed, head)
+  const values = {
+    ...picked(fixed, headFields),
+    ...picked(head?.wanted ?? {}, headFields),
+    ...discount.values,
+  }
   const given = typeof values['subject'] === 'string' ? values['subject'].trim() : ''
   const subject = given === '' ? reference : `${reference}: ${given}`
 
@@ -210,5 +292,13 @@ export async function draftFromFixed(
     }
   }
 
-  return { outcome: 'made', id: made.id, subject }
+  return discount.kept
+    ? {
+        outcome: 'made',
+        id: made.id,
+        subject:
+          `${subject}. Das Skonto, das auf diesem Gerät geändert wurde, ließ sich nicht ganz ` +
+          'übernehmen; der Entwurf hat das des festgeschriebenen Belegs, bitte dort prüfen',
+      }
+    : { outcome: 'made', id: made.id, subject }
 }

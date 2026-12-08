@@ -9,6 +9,22 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Zahlungsbedingungen je Kunde und Skonto (#329). Ein Kunde kann ein eigenes Zahlungsziel und ein Skonto haben,
+  zwischen der Einstellung des Betriebs und dem eigenen eines Belegs; ein Beleg kann ein eigenes Skonto haben oder mit
+  0 und 0 keins. Die Rechnung nennt das Skonto mit dem letzten Tag, dem Betrag und dem, was dann zu zahlen ist, auch in
+  der E-Rechnung (`#SKONTO#TAGE=…#PROZENT=…#` in BT-20); Angebot, Kostenvoranschlag und Auftragsbestätigung nennen
+  Satz und Tage. Eine Zahlung, die bis zum letzten Tag eingeht (am Wochenende oder Feiertag der nächste Werktag) und
+  die Rechnung mit dem Skonto ausgleicht, nimmt es im Dialog „Zahlung erfassen“ und an der Karte „Zahlungseingänge“ der Rechnung mit „… abziehen“ mit. Ein festgeschriebener Beleg zeigt im Kopf das Zahlungsziel und Skonto, mit denen er hinausging, nicht die heutigen des Kunden. Gebucht wird es
+  als Minderung der Erlöse je Steuersatz samt Umsatzsteuer, in einer Buchung mit der Zuordnung der Zahlung zur
+  Rechnung (der Eingang auf der Bank ist eine eigene), und ein Storno nimmt es zurück. Eine Rechnung von vor der Wahl des Kontenrahmens bekommt die Minderung unter Soll-Versteuerung ebenso, denn ihre Steuer war schon fällig; unter Ist-Versteuerung bucht ihr Skonto nichts. Ob die Umsatzsteuer dabei fällig
+  war, richtet sich nach der Buchung der Rechnung, nicht nach der heutigen Einstellung zur Ist-Versteuerung (nur wo die Buchung es nicht erkennen lässt, entscheidet
+  weiter die Einstellung, #1230); das gilt
+  seitdem auch für die Zuordnung ohne Skonto (#1228). Zahlung und Skonto müssen die Rechnung genau ausgleichen; hat sich der offene Betrag seit dem Öffnen der Karte geändert, wird die Zahlung abgelehnt, statt den Unterschied als Guthaben zu buchen. Ein Skonto wird je Rechnung einmal gewährt und danach nicht mehr angeboten, auch wenn eine Zahlung daneben
+  storniert wird. Abschlagsrechnungen bieten kein Skonto an, bis geklärt ist, wie die Schlussrechnung es abzieht.
+  Migration 0179, Fassung 17 von `DocumentContent`. Warum: Ein Zahlungsziel gab es nur für den Betrieb und den
+  einzelnen Beleg, und ein Skonto ließ sich weder anbieten noch beim Zahlungseingang abziehen; die Rechnung blieb dann
+  mit dem Skontobetrag offen.
+
 - Unter „Einstellungen, Datenschutz“ steht ein Hinweis, wenn Löschungen von früher nicht vollständig sind, und wer den
   Betrieb führt, schwärzt die Reste mit „Reste schwärzen“ in eigenem Namen (#1171). Warum: Migration 0170 holte das
   Leeren der Mails nur für Löschungen nach, deren Löschende den Betrieb noch führten, weil das Protokoll nennt, wer

@@ -1,8 +1,14 @@
-import { customerKinds, prospectSources, reminderGrounds } from '@opengewerk/domain'
+import {
+  customerKinds,
+  largestCashDiscountHundredths,
+  longestPaymentTermDays,
+  prospectSources,
+  reminderGrounds,
+} from '@opengewerk/domain'
 import { primaryId, syncColumns, tenantIsolation, timestamps } from '@opengewerk/platform-server'
 import { tenantColumn } from '@opengewerk/platform-server/schema'
 import { sql } from 'drizzle-orm'
-import { boolean, check, date, pgEnum, pgTable, text, unique } from 'drizzle-orm/pg-core'
+import { boolean, check, date, integer, pgEnum, pgTable, text, unique } from 'drizzle-orm/pg-core'
 
 export const customerKind = pgEnum('customer_kind', customerKinds)
 
@@ -43,6 +49,13 @@ export const customers = pgTable(
     taxExemptionCertificateNumber: text('tax_exemption_certificate_number'),
     taxExemptionValidUntil: date('tax_exemption_valid_until'),
 
+    // The payment terms of this customer (#329), between the business's and
+    // a document's own: the term in days and a cash discount in hundredths
+    // of a percent and days. Null where the customer has none of its own.
+    paymentTermDays: integer('payment_term_days'),
+    cashDiscountHundredths: integer('cash_discount_hundredths'),
+    cashDiscountDays: integer('cash_discount_days'),
+
     // What reminders of a due inspection or maintenance rest on without a
     // contract (#316), and since when; null for only a contract's.
     reminderGround: reminderGround('reminder_ground'),
@@ -72,6 +85,22 @@ export const customers = pgTable(
     // reaches this table, held here for every other way in.
     check('customers_country_code', sql`${table.country} ~ '^[A-Z]{2}$'`),
     // A ground has the day it was given, and none has none (`reminderGroundProblem`).
+    // What `paymentTermProblem` and `cashDiscountProblem` allow, held here for
+    // every other way in.
+    check(
+      'customers_payment_term_days',
+      sql`${table.paymentTermDays} is null
+        or ${table.paymentTermDays} between 0 and ${sql.raw(String(longestPaymentTermDays))}`,
+    ),
+    check(
+      'customers_cash_discount',
+      // Both or neither: one of the two alone would make the rest null, and a
+      // check that comes out null lets the row in.
+      sql`(${table.cashDiscountHundredths} is null) = (${table.cashDiscountDays} is null)
+        and (${table.cashDiscountHundredths} is null
+          or (${table.cashDiscountHundredths} between 1 and ${sql.raw(String(largestCashDiscountHundredths))}
+            and ${table.cashDiscountDays} between 1 and ${sql.raw(String(longestPaymentTermDays))}))`,
+    ),
     check(
       'customers_reminder_ground_on',
       sql`(${table.reminderGround} is null) = (${table.reminderGroundOn} is null)`,

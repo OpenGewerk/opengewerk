@@ -3,6 +3,9 @@ import {
   documentStatuses,
   documentTextLimits,
   type DocumentTotals,
+  type PaymentTermContent,
+  type PaymentTermContentV16,
+  largestCashDiscountHundredths,
   longestFormValues,
   longestPaymentTermDays,
   type RecurringTakenOver,
@@ -123,6 +126,16 @@ export const documents = pgTable(
      */
     issuedTotals: jsonb('issued_totals').$type<DocumentTotals>(),
     /**
+     * The payment term the document froze when it was issued, with its cash
+     * discount (#329), copied from its snapshot by the same trigger as the
+     * totals: the head of an issued document shows what it went out with,
+     * not what its customer has today. Null for a draft and for a kind that
+     * states no term. Reserved in the sync like the totals.
+     */
+    issuedPaymentTerm: jsonb('issued_payment_term').$type<
+      PaymentTermContentV16 | PaymentTermContent
+    >(),
+    /**
      * The account that made it (#786), written by the server and reserved in
      * the sync: whoever made a draft may delete it. No foreign key, for the
      * same reason as `issued_by`. Null for a document made before the column
@@ -150,6 +163,14 @@ export const documents = pgTable(
      * sync; both of those refuse a wrong value first, with the sentence.
      */
     paymentTermDays: integer('payment_term_days'),
+    /**
+     * The cash discount of this one document (#329), in hundredths of a
+     * percent and days, when it is not its customer's. Both null means the
+     * customer's applies; both zero that the document offers none although
+     * the customer has one. The check holds what `cashDiscountProblem` allows.
+     */
+    cashDiscountHundredths: integer('cash_discount_hundredths'),
+    cashDiscountDays: integer('cash_discount_days'),
     /**
      * The fields the business gives its reports (#78): the version of its
      * definition the report was started with, and the values as JSON text.
@@ -250,6 +271,15 @@ export const documents = pgTable(
         or ${table.paymentTermDays} between 0 and ${sql.raw(String(longestPaymentTermDays))}`,
     ),
     check(
+      'documents_cash_discount',
+      // Both or neither, as at the customer.
+      sql`(${table.cashDiscountHundredths} is null) = (${table.cashDiscountDays} is null)
+        and (${table.cashDiscountHundredths} is null
+          or (${table.cashDiscountHundredths} = 0 and ${table.cashDiscountDays} = 0)
+          or (${table.cashDiscountHundredths} between 1 and ${sql.raw(String(largestCashDiscountHundredths))}
+            and ${table.cashDiscountDays} between 1 and ${sql.raw(String(longestPaymentTermDays))}))`,
+    ),
+    check(
       'documents_field_values',
       sql`${table.fieldValues} is null
         or (${table.fieldsVersion} > 0
@@ -259,6 +289,10 @@ export const documents = pgTable(
     check(
       'documents_issued_totals',
       sql`${table.issuedTotals} is null or ${table.status} in ('issued', 'cancelled')`,
+    ),
+    check(
+      'documents_issued_payment_term',
+      sql`${table.issuedPaymentTerm} is null or ${table.status} in ('issued', 'cancelled')`,
     ),
     // The day of a maintenance is for a recurring invoice and its cancellation (#1037).
     check(
