@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { permissions, type RoleKey, roles, shippedRoles } from '@opengewerk/domain'
+import {
+  documentContentVersion,
+  permissions,
+  type RoleKey,
+  roles,
+  shippedRoles,
+} from '@opengewerk/domain'
 import { MigrationHistoryError, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -2122,6 +2128,128 @@ describe('the rollback of 0152', () => {
       ).rows,
     ).toEqual([{ declaration: 'Erklärung zum Nullsteuersatz' }])
   })
+})
+
+/**
+ * The migration that came with each version of the content of a document,
+ * from the first release on. A document fixed with that version keeps it, and
+ * the version before cannot read it (#1229).
+ */
+const contentVersions: readonly { readonly version: number; readonly tag: string }[] = [
+  { version: 12, tag: '0048_guarantee_notice' },
+  { version: 13, tag: '0060_line_price_base' },
+  { version: 14, tag: '0106_delivery_note_mail_on_signature' },
+  { version: 15, tag: '0108_article_durability' },
+  { version: 16, tag: '0160_contract_rate_day' },
+]
+
+/**
+ * What a rollback could change: columns, constraints, indexes, the values of
+ * the enums and the rows the rollbacks above delete.
+ */
+async function shapeOfDatabase(): Promise<string> {
+  const { rows } = await admin.query<{ shape: string }>(
+    `select string_agg(item, ',' order by item) as shape from (
+       select table_name || '.' || column_name || ':' || data_type as item
+         from information_schema.columns where table_schema = 'public'
+       union all select conrelid::regclass::text || '.' || conname
+         from pg_constraint where connamespace = 'public'::regnamespace
+       union all select indexname from pg_indexes where schemaname = 'public'
+       union all select t.typname || '.' || e.enumlabel
+         from pg_enum e join pg_type t on t.oid = e.enumtypid
+       union all select 'instructions:' || count(*) from instructions
+       union all select 'parameters:' || count(*) from tenant_parameters
+     ) items`,
+  )
+
+  return rows[0]?.shape ?? ''
+}
+
+/**
+ * The rollback of a migration that came with a version of the content stops
+ * while a document was fixed with that version or a later one (#1229), also
+ * played statement by statement as psql does, and changes nothing. One fixed
+ * with the version before does not stop it.
+ */
+describe('the rollback of a migration that came with a version of the content', () => {
+  it('is known for every version since the first release', () => {
+    const versions = contentVersions.map((entry) => entry.version)
+
+    expect(versions.at(-1)).toBe(documentContentVersion)
+    expect(versions).toEqual(versions.map((_, position) => 12 + position))
+  })
+
+  // Each one with its own version and with the newest, which it holds back too.
+  const stops = contentVersions.flatMap((entry) =>
+    [...new Set([entry.version, documentContentVersion])].map((fixed) => ({ ...entry, fixed })),
+  )
+
+  it.each(stops)(
+    'stops at $tag while a document has version $fixed',
+    async ({ version, tag, fixed }) => {
+      const position = readMigrationIndex().findIndex((migration) => migration.tag === tag)
+      expect(position, `${tag} is no migration`).toBeGreaterThan(-1)
+
+      await resetSchema(admin)
+      await runMigrations(ownerDatabaseUrl(), releaseFolder(position + 1))
+      await admin.query('insert into tenants (id, name) values ($1, $2)', [tenant.id, tenant.name])
+      // The setting 0106 deletes, so that its rollback has a row to delete.
+      if (tag === '0106_delivery_note_mail_on_signature') {
+        await admin.query(
+          `insert into tenant_parameters (tenant_id, key, valid_from, unit, value)
+           values ($1, 'delivery_note.mail_on_signature', '2026-11-01', 'flag', 1)`,
+          [tenant.id],
+        )
+      }
+
+      const customer = await admin.query<{ id: string }>(
+        `insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Brandt') returning id`,
+        [tenant.id],
+      )
+
+      async function fixedWith(contentVersion: number): Promise<void> {
+        const document = await admin.query<{ id: string }>(
+          `insert into documents (tenant_id, customer_id, kind, document_date)
+           values ($1, $2, 'final_invoice', '2026-11-02') returning id`,
+          [tenant.id, customer.rows[0]?.id],
+        )
+        await admin.query(
+          'insert into document_snapshots (tenant_id, document_id, content) values ($1, $2, $3)',
+          [tenant.id, document.rows[0]?.id, { version: contentVersion }],
+        )
+      }
+
+      const rollback = readFileSync(join(migrationsFolder, 'down', `${tag}.sql`), 'utf8')
+
+      // The version before: the rollback goes through, here in a transaction
+      // that is thrown away again.
+      await fixedWith(version - 1)
+      const client = await admin.connect()
+
+      try {
+        await client.query('begin')
+        await expect(client.query(rollback)).resolves.toBeDefined()
+      } finally {
+        await client.query('rollback')
+        client.release()
+      }
+
+      await fixedWith(fixed)
+      const before = await shapeOfDatabase()
+      const failures: string[] = []
+
+      for (const statement of statementsOf(rollback)) {
+        await admin.query(statement).catch((error: unknown) => {
+          failures.push(reasonOf(error))
+        })
+      }
+
+      expect(failures).toHaveLength(1)
+      expect(failures[0]).toContain(`mit Fassung ${version} ihres Inhalts`)
+      expect(failures[0]).toContain(`die Rücknahme von ${tag.slice(0, 4)} bricht deshalb ab`)
+      expect(await shapeOfDatabase()).toBe(before)
+    },
+  )
 })
 
 describe('the migrations in this repository', () => {
