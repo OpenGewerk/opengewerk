@@ -1,4 +1,5 @@
 import {
+  type AccountPurpose,
   accountFor,
   allocationBookingOf,
   allocationPosting,
@@ -522,18 +523,24 @@ async function cashAccountingOf(tx: TenantTransaction, content: DocumentContent)
 }
 
 /**
- * Whether an invoice was booked taxed on what is received, read off its own
- * booking (#329): its tax went to tax not due. The setting for the day of the
- * work can change after the invoice was booked, as a new period from a day
- * before it; what is booked on a payment and on a discount follows where the
- * tax of the invoice is, not the setting today. Null where the invoice has
- * no booking.
+ * How an invoice is booked in the journal (#322), and whether taxed on what
+ * is received, read off its own booking (#1228). The setting for the day of
+ * the work can change after the invoice was booked, as a new period from a
+ * day before it; what is booked on a payment and on a discount follows where
+ * the tax of the invoice is, not the setting today.
+ *
+ * Taxed on what is received, an invoice books no line on tax due: its own
+ * tax goes to tax not due. Taxed on what is agreed it books its own tax on
+ * tax due, and a final invoice moves the tax of progress invoices not paid by
+ * the work from tax not due to due, so a line on tax not due says nothing.
+ * Where the booking has no line on either, it carries no tax to tell by, and
+ * the setting decides as before; null there.
  */
-async function bookedWithCashAccounting(
+async function invoiceBookingOf(
   tx: TenantTransaction,
   chart: Chart,
   documentId: DocumentId,
-): Promise<boolean | null> {
+): Promise<{ readonly booked: boolean; readonly cashAccounting: boolean | null }> {
   const rows = await tx
     .select({ bookedOn: journalEntries.bookedOn, account: journalLines.account })
     .from(journalEntries)
@@ -541,16 +548,26 @@ async function bookedWithCashAccounting(
     .where(and(eq(journalEntries.documentId, documentId), eq(journalEntries.kind, 'regular')))
 
   if (rows.length === 0) {
-    return null
+    return { booked: false, cashAccounting: null }
   }
 
-  return rows.some(
-    (row) =>
-      row.account !== null &&
-      (['output_vat_not_due_standard', 'output_vat_not_due_reduced'] as const).some(
-        (purpose) => accountFor(chart, purpose, row.bookedOn as IsoDate).number === row.account,
-      ),
-  )
+  const on = (purposes: readonly AccountPurpose[]) =>
+    rows.some(
+      (row) =>
+        row.account !== null &&
+        purposes.some(
+          (purpose) => accountFor(chart, purpose, row.bookedOn as IsoDate).number === row.account,
+        ),
+    )
+
+  if (on(['output_vat_standard', 'output_vat_reduced'])) {
+    return { booked: true, cashAccounting: false }
+  }
+
+  return {
+    booked: true,
+    cashAccounting: on(['output_vat_not_due_standard', 'output_vat_not_due_reduced']) ? true : null,
+  }
 }
 
 // --- Booking -----------------------------------------------------------------
@@ -635,9 +652,10 @@ async function bookAllocation(
   /** The part a cash discount granted with it stands for (#329), or null. */
   discountSplit: BilledAmount | null = null,
 ): Promise<void> {
-  const bookedWith = await bookedWithCashAccounting(tx, chart, invoice.id)
-  const invoiceBooked = bookedWith !== null
-  const cashAccounting = bookedWith ?? (await cashAccountingOf(tx, invoice.content))
+  const invoiceBooking = await invoiceBookingOf(tx, chart, invoice.id)
+  const invoiceBooked = invoiceBooking.booked
+  const cashAccounting =
+    invoiceBooking.cashAccounting ?? (await cashAccountingOf(tx, invoice.content))
   const booking = allocationBookingOf({
     kind: invoice.kind,
     taxTreatment: invoice.content.taxTreatment,

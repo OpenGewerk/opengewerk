@@ -3855,6 +3855,49 @@ describe('the rollback of 0179', () => {
       ).rows,
     ).toEqual([{ discount: 2380 }])
   })
+
+  // A snapshot never changes, and the version before cannot read version 17
+  // (opengewerk#1229): one fixed with it stops the rollback as well.
+  it('keeps the documents fixed with version 17, also played statement by statement', async () => {
+    await resetSchema(admin)
+    await runMigrations(ownerDatabaseUrl(), migrationsFolder)
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [tenant.id, tenant.name])
+
+    const customer = await admin.query<{ id: string }>(
+      `insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Berg') returning id`,
+      [tenant.id],
+    )
+    const invoice = await admin.query<{ id: string }>(
+      `insert into documents (tenant_id, customer_id, kind, document_date)
+       values ($1, $2, 'final_invoice', '2026-09-21') returning id`,
+      [tenant.id, customer.rows[0]?.id],
+    )
+
+    await admin.query(
+      `update documents set status = 'issued', number = 'RE-2026-0001', issued_at = now() where id = $1`,
+      [invoice.rows[0]?.id],
+    )
+    await admin.query(
+      'insert into document_snapshots (tenant_id, document_id, content) values ($1, $2, $3)',
+      [tenant.id, invoice.rows[0]?.id, { version: 17, paymentTerm: null }],
+    )
+
+    const failures: string[] = []
+    const rollback = readFileSync(
+      join(migrationsFolder, 'down', '0179_payment_terms_of_customers.sql'),
+      'utf8',
+    )
+
+    for (const statement of statementsOf(rollback)) {
+      await admin.query(statement).catch((error: unknown) => {
+        failures.push(reasonOf(error))
+      })
+    }
+
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toContain('mit Fassung 17 ihres Inhalts festgeschrieben')
+    expect(await columnNames(admin, 'payment_allocations')).toContain('discount_cents')
+  })
 })
 
 /**

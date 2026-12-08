@@ -2227,6 +2227,29 @@ describe('a final invoice cancelled after it took a late payment', () => {
     expect(Number(rows[0]?.balance)).toBe(0)
   })
 
+  /**
+   * Taxed on what is agreed, the final invoice moves the tax of a progress
+   * invoice not paid by the work to tax due itself. That line on tax not due
+   * makes it no invoice taxed on what is received (#1228): a payment on it
+   * moves no tax, only the money.
+   */
+  it('moves no tax with a payment on a final invoice taxed on what is agreed', async () => {
+    const agreed = await business('Elektro Bergstraße GmbH', { chart: 'skr03' })
+    const progress = await issued(agreed, 'progress_invoice')
+    const final = await finalAfter(agreed, progress, 0)
+    const notDue = await balanceOf(agreed, '1766')
+    const due = await balanceOf(agreed, '1776')
+
+    await paid(agreed, {
+      amountCents: 10_000,
+      receivedOn: '2026-10-05',
+      shares: [{ documentId: final.id, amountCents: 10_000 }],
+    })
+
+    expect(await balanceOf(agreed, '1766')).toBe(notDue)
+    expect(await balanceOf(agreed, '1776')).toBe(due)
+  })
+
   it('moves the tax of a payment from before not yet booked only once, with the start run', async () => {
     const river = await business('Elektro Rhein-Neckar GmbH', { chart: 'skr03' })
     const progress = await issued(river, 'progress_invoice')

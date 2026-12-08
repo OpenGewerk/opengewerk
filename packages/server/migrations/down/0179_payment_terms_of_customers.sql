@@ -11,10 +11,21 @@
 --   select p.id, p.received_on, a.document_id, a.discount_cents
 --     from payment_allocations a join payments p on p.id = a.payment_id
 --    where a.discount_cents > 0 and p.reversed_at is null;
+--
+-- It stops as well while a document was fixed with version 17 of its
+-- content: a snapshot never changes, and the version before cannot read it
+-- (opengewerk#1229). Which they are, this shows:
+--
+--   select document_id from document_snapshots where content ->> 'version' = '17';
 DO $$
 BEGIN
 	ALTER TABLE payments NO FORCE ROW LEVEL SECURITY;
 	ALTER TABLE payment_allocations NO FORCE ROW LEVEL SECURITY;
+	ALTER TABLE document_snapshots NO FORCE ROW LEVEL SECURITY;
+
+	IF EXISTS (SELECT 1 FROM document_snapshots WHERE content ->> 'version' = '17') THEN
+		RAISE EXCEPTION 'Es gibt Belege, die mit Fassung 17 ihres Inhalts festgeschrieben wurden. Die Fassung davor kann sie nicht lesen, und ein festgeschriebener Beleg ändert sich nicht; die Rücknahme von 0179 bricht deshalb ab. Welche Belege es sind, zeigt die Abfrage in der Rücknahme von 0179.';
+	END IF;
 
 	IF EXISTS (
 		SELECT 1 FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
@@ -25,6 +36,7 @@ BEGIN
 
 	ALTER TABLE payments FORCE ROW LEVEL SECURITY;
 	ALTER TABLE payment_allocations FORCE ROW LEVEL SECURITY;
+	ALTER TABLE document_snapshots FORCE ROW LEVEL SECURITY;
 	-- In the same block as the check: however the rollback runs its
 	-- statements, the discount goes only when the check passed.
 	ALTER TABLE payment_allocations DROP CONSTRAINT payment_allocations_discount_split;
