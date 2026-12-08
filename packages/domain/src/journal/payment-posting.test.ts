@@ -1,12 +1,17 @@
+import type { IsoDate } from '@opengewerk/platform-domain'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import type { BilledAmount, RateTotal } from '../rules/invoice.js'
 import type { VatRate } from '../rules/tax.js'
 import { isBalanced, journalEntryProblem } from './journal.js'
+import { accountFor } from '../chart/chart.js'
 import {
   allocationBookingOf,
   allocationPosting,
+  bookedTaxationOf,
+  cashDiscountPosting,
+  combinedPosting,
   paymentBookingText,
   receiptPosting,
   refundPosting,
@@ -272,5 +277,165 @@ describe('the bookings of a payment', () => {
         },
       ),
     )
+  })
+})
+
+describe('what a cash discount books (#329)', () => {
+  const split = amount([rate('standard', 2_000), rate('reduced', 1_000)])
+  const discount = {
+    ...booked,
+    invoiceBooked: true,
+    cashAccounting: false,
+    taxTreatment: 'standard' as const,
+    split,
+  }
+
+  it('lessens the revenue and the tax due, rate by rate, against receivables', () => {
+    expect(cashDiscountPosting('skr03', discount)?.lines).toEqual([
+      { account: '1400', side: 'credit', amountCents: 3_450, taxKey: null },
+      { account: '8400', side: 'debit', amountCents: 2_000, taxKey: null },
+      { account: '1776', side: 'debit', amountCents: 380, taxKey: null },
+      { account: '8300', side: 'debit', amountCents: 1_000, taxKey: null },
+      { account: '1771', side: 'debit', amountCents: 70, taxKey: null },
+    ])
+  })
+
+  it('takes the tax off where it never falls due under cash accounting', () => {
+    expect(cashDiscountPosting('skr04', { ...discount, cashAccounting: true })?.lines).toEqual([
+      { account: '1200', side: 'credit', amountCents: 3_450, taxKey: null },
+      { account: '4400', side: 'debit', amountCents: 2_000, taxKey: null },
+      { account: '3816', side: 'debit', amountCents: 380, taxKey: null },
+      { account: '4300', side: 'debit', amountCents: 1_000, taxKey: null },
+      { account: '3811', side: 'debit', amountCents: 70, taxKey: null },
+    ])
+  })
+
+  it('lessens the one revenue of an invoice without tax by the gross', () => {
+    const plain = amount([rate('standard', 3_000, 0)])
+
+    expect(
+      cashDiscountPosting('skr03', { ...discount, taxTreatment: 'small_business', split: plain })
+        ?.lines,
+    ).toEqual([
+      { account: '1400', side: 'credit', amountCents: 3_000, taxKey: null },
+      { account: '8192', side: 'debit', amountCents: 3_000, taxKey: null },
+    ])
+    expect(
+      cashDiscountPosting('skr03', { ...discount, taxTreatment: 'reverse_charge', split: plain })
+        ?.lines,
+    ).toEqual([
+      { account: '1400', side: 'credit', amountCents: 3_000, taxKey: null },
+      { account: '8337', side: 'debit', amountCents: 3_000, taxKey: null },
+    ])
+  })
+
+  it('books nothing for an invoice without a booking of its own under cash accounting, nor for nothing', () => {
+    expect(
+      cashDiscountPosting('skr03', { ...discount, invoiceBooked: false, cashAccounting: true }),
+    ).toBeNull()
+    expect(cashDiscountPosting('skr03', { ...discount, split: amount([]) })).toBeNull()
+  })
+
+  it('corrects the tax due of an invoice from before the journal under accrual accounting', () => {
+    // Its tax fell due before the journal; the correction falls into the
+    // period of the payment, section 17 (1) UStG.
+    expect(cashDiscountPosting('skr03', { ...discount, invoiceBooked: false })?.lines).toEqual(
+      cashDiscountPosting('skr03', discount)?.lines,
+    )
+    expect(cashDiscountPosting('skr03', { ...discount, invoiceBooked: false })).not.toBeNull()
+  })
+
+  it('goes into the booking of its allocation, account by account', () => {
+    const payment = allocationPosting('skr03', {
+      ...booked,
+      booking: 'tax',
+      taxTreatment: 'standard',
+      split: amount([rate('standard', 10_000)]),
+    })
+    const granted = cashDiscountPosting('skr03', {
+      ...discount,
+      cashAccounting: true,
+      split: amount([rate('standard', 200)]),
+      text: 'Zahlung RE-2026-0240 mit Skonto',
+    })
+    const both = combinedPosting(payment, granted)
+
+    expect(both?.text).toBe('Zahlung RE-2026-0240 mit Skonto')
+    expect(both?.lines).toEqual([
+      { account: '1766', side: 'debit', amountCents: 1_938, taxKey: null },
+      { account: '1776', side: 'credit', amountCents: 1_900, taxKey: null },
+      { account: '1400', side: 'credit', amountCents: 238, taxKey: null },
+      { account: '8400', side: 'debit', amountCents: 200, taxKey: null },
+    ])
+    expect(both && isBalanced(both.lines)).toBe(true)
+    expect(combinedPosting(payment, null)).toBe(payment)
+    expect(combinedPosting(null, granted)).toBe(granted)
+    expect(combinedPosting(null, null)).toBeNull()
+  })
+
+  it('balances for any split, under either accounting', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 5_000_000 }),
+        fc.integer({ min: 0, max: 5_000_000 }),
+        fc.boolean(),
+        (standard, reduced, cash) => {
+          const drafted = cashDiscountPosting('skr04', {
+            ...discount,
+            cashAccounting: cash,
+            split: amount([rate('standard', standard), rate('reduced', reduced)]),
+          })
+
+          return (
+            drafted !== null &&
+            isBalanced(drafted.lines) &&
+            journalEntryProblem('skr04', drafted, new Set()) === null
+          )
+        },
+      ),
+    )
+  })
+})
+
+/**
+ * How an invoice was taxed, read off its own booking (#1228): a line on tax
+ * due says agreed, a credit on tax not due says received, and a debit on tax
+ * not due alone says neither, as a final invoice under either can leave it.
+ */
+describe('the taxation a booking of an invoice shows', () => {
+  const on = '2026-09-15' as IsoDate
+  const account = (purpose: Parameters<typeof accountFor>[1]) =>
+    accountFor('skr03', purpose, on).number
+  const line = (
+    purpose: Parameters<typeof accountFor>[1],
+    side: 'debit' | 'credit',
+  ): { account: string; side: 'debit' | 'credit'; bookedOn: IsoDate } => ({
+    account: account(purpose),
+    side,
+    bookedOn: on,
+  })
+
+  it('is agreed with a line on tax due, also beside the move of progress invoices', () => {
+    expect(bookedTaxationOf('skr03', [line('output_vat_standard', 'credit')])).toBe(false)
+    expect(
+      bookedTaxationOf('skr03', [
+        line('output_vat_not_due_standard', 'debit'),
+        line('output_vat_standard', 'credit'),
+      ]),
+    ).toBe(false)
+    expect(bookedTaxationOf('skr03', [line('output_vat_reduced', 'debit')])).toBe(false)
+  })
+
+  it('is received with a credit on tax not due', () => {
+    expect(bookedTaxationOf('skr03', [line('output_vat_not_due_standard', 'credit')])).toBe(true)
+    expect(bookedTaxationOf('skr03', [line('output_vat_not_due_reduced', 'credit')])).toBe(true)
+  })
+
+  it('does not tell with a debit on tax not due alone, nor without a line on tax', () => {
+    expect(bookedTaxationOf('skr03', [line('output_vat_not_due_standard', 'debit')])).toBeNull()
+    expect(
+      bookedTaxationOf('skr03', [line('receivables', 'debit'), line('revenue_standard', 'credit')]),
+    ).toBeNull()
+    expect(bookedTaxationOf('skr03', [])).toBeNull()
   })
 })

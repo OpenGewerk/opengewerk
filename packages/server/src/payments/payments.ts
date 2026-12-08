@@ -1,9 +1,15 @@
 import {
   accountFor,
   allocationBookingOf,
+  amountTooLarge,
   allocationPosting,
   type BilledAmount,
+  bookedTaxationOf,
+  cashDiscountLastDay,
+  cashDiscountPosting,
+  cashDiscountRefusal,
   type Chart,
+  combinedPosting,
   creditDayProblem,
   type CustomerId,
   currentContent,
@@ -11,6 +17,7 @@ import {
   type DocumentId,
   type IsoDate,
   type JournalEntryId,
+  largestPaymentCents,
   openItemOf,
   type OpenItemState,
   type Payment,
@@ -33,6 +40,7 @@ import { createHash } from 'node:crypto'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
+import { holidaySettingOf, holidaysOf } from '../absences/absences.js'
 import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
 import { book, bookingOf, reverse } from '../database/journal.js'
 import { parameterAt } from '../database/parameters.js'
@@ -41,6 +49,7 @@ import {
   documents,
   documentSnapshots,
   journalEntries,
+  journalLines,
   paymentAllocations,
   payments,
 } from '../database/schema/index.js'
@@ -139,13 +148,19 @@ async function earlierPayment(
 /** Whether the allocations a payment was written with are exactly these shares. */
 function spreadAs(shares: readonly Share[]): (first: readonly AllocationRow[]) => boolean {
   const wanted = shares
-    .map((share) => `${share.documentId.toLowerCase()} ${String(share.amountCents)}`)
+    .map(
+      (share) =>
+        `${share.documentId.toLowerCase()} ${String(share.amountCents)} ${String(share.discountCents ?? 0)}`,
+    )
     .sort()
     .join(',')
 
   return (first) =>
     first
-      .map((allocation) => `${allocation.documentId ?? ''} ${String(allocation.amountCents)}`)
+      .map(
+        (allocation) =>
+          `${allocation.documentId ?? ''} ${String(allocation.amountCents)} ${String(allocation.discountCents)}`,
+      )
       .sort()
       .join(',') === wanted
 }
@@ -209,6 +224,7 @@ function asAllocation(row: AllocationRow): PaymentAllocation {
     documentId: (row.documentId as DocumentId | null) ?? null,
     amountCents: row.amountCents,
     allocatedOn: row.allocatedOn as IsoDate,
+    discountCents: row.discountCents,
   }
 }
 
@@ -449,10 +465,13 @@ async function activeAllocationsOf(
   return rows.map((row) => row.allocation)
 }
 
-/** What is still open on an invoice: what it billed less what its allocations pay. */
+/**
+ * What is still open on an invoice: what it billed less what its allocations
+ * pay and the cash discounts granted with them (#329).
+ */
 async function openOf(tx: TenantTransaction, invoice: Invoice): Promise<number> {
   const allocated = (await activeAllocationsOf(tx, invoice.id)).reduce(
-    (sum, row) => sum + row.amountCents,
+    (sum, row) => sum + row.amountCents + row.discountCents,
     0,
   )
 
@@ -462,31 +481,42 @@ async function openOf(tx: TenantTransaction, invoice: Invoice): Promise<number> 
 /**
  * Works out the part of the invoice each allocation of it pays where a
  * payment from before #327 left it empty (migration 0167), in the order they
- * came in, and keeps it. Returns the parts of all allocations that count.
+ * came in, and keeps it. Returns the part each allocation pays, in the order
+ * of the allocations, and everything settled so far: those parts and the
+ * parts the cash discounts granted with them stand for (#329).
  */
 async function settledSplits(
   tx: TenantTransaction,
   invoice: Invoice,
   allocations: readonly AllocationRow[],
-): Promise<BilledAmount[]> {
-  const splits: BilledAmount[] = []
+): Promise<{ readonly parts: BilledAmount[]; readonly settled: BilledAmount[] }> {
+  const parts: BilledAmount[] = []
+  const settled: BilledAmount[] = []
 
   for (const allocation of allocations) {
+    // What a discount granted with it stands for counts as settled like the
+    // part it pays, but is no part of the allocation.
+    if (allocation.discountSplit !== null) {
+      settled.push(allocation.discountSplit as BilledAmount)
+    }
+
     if (allocation.split !== null) {
-      splits.push(allocation.split as BilledAmount)
+      parts.push(allocation.split as BilledAmount)
+      settled.push(allocation.split as BilledAmount)
       continue
     }
 
-    const split = splitOf(invoice.content.billed, splits, allocation.amountCents)
+    const split = splitOf(invoice.content.billed, settled, allocation.amountCents)
 
     await tx
       .update(paymentAllocations)
       .set({ split })
       .where(eq(paymentAllocations.id, allocation.id))
-    splits.push(split)
+    parts.push(split)
+    settled.push(split)
   }
 
-  return splits
+  return { parts, settled }
 }
 
 /** Whether the business was taxed on what it received on the day of the work of an invoice. */
@@ -494,15 +524,51 @@ async function cashAccountingOf(tx: TenantTransaction, content: DocumentContent)
   return (await parameterAt(tx, 'cash_accounting.permitted', supplyDateOf(content)))?.value === 1
 }
 
-/** Whether an invoice has its booking in the journal (#322). */
-async function hasBooking(tx: TenantTransaction, documentId: DocumentId): Promise<boolean> {
-  const [row] = await tx
-    .select({ id: journalEntries.id })
+/**
+ * How an invoice is booked in the journal (#322), and whether taxed on what
+ * is received, read off its own booking (#1228) by `bookedTaxationOf`. The
+ * setting for the day of the work can change after the invoice was booked, as
+ * a new period from a day before it; what is booked on a payment and on a
+ * discount follows where the tax of the invoice is, not the setting today.
+ * Where the booking does not tell, the setting decides as before; null there.
+ */
+async function invoiceBookingOf(
+  tx: TenantTransaction,
+  chart: Chart,
+  documentId: DocumentId,
+): Promise<{ readonly booked: boolean; readonly cashAccounting: boolean | null }> {
+  const rows = await tx
+    .select({
+      bookedOn: journalEntries.bookedOn,
+      account: journalLines.account,
+      side: journalLines.side,
+      cashAccounting: journalEntries.cashAccounting,
+    })
     .from(journalEntries)
+    .leftJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
     .where(and(eq(journalEntries.documentId, documentId), eq(journalEntries.kind, 'regular')))
-    .limit(1)
 
-  return row !== undefined
+  if (rows.length === 0) {
+    return { booked: false, cashAccounting: null }
+  }
+
+  // Kept with the booking since #1230; one from before tells it by its lines
+  // where they do.
+  const kept = rows.find((row) => row.cashAccounting !== null)?.cashAccounting ?? null
+
+  return {
+    booked: true,
+    cashAccounting:
+      kept ??
+      bookedTaxationOf(
+        chart,
+        rows.flatMap((row) =>
+          row.account === null || (row.side !== 'debit' && row.side !== 'credit')
+            ? []
+            : [{ account: row.account, side: row.side, bookedOn: row.bookedOn as IsoDate }],
+        ),
+      ),
+  }
 }
 
 // --- Booking -----------------------------------------------------------------
@@ -535,9 +601,15 @@ async function allocate(
   on: IsoDate,
   text: string,
   key: string | null = null,
+  discountCents = 0,
 ): Promise<AllocationRow> {
-  const before = await settledSplits(tx, invoice, await activeAllocationsOf(tx, invoice.id))
+  const before = (await settledSplits(tx, invoice, await activeAllocationsOf(tx, invoice.id)))
+    .settled
   const split = splitOf(invoice.content.billed, before, amountCents)
+  // The discount settles the rest of the invoice (#329), so its part is what
+  // is left once this amount is paid.
+  const discountSplit =
+    discountCents === 0 ? null : splitOf(invoice.content.billed, [...before, split], discountCents)
   const [row] = await tx
     .insert(paymentAllocations)
     .values({
@@ -549,6 +621,8 @@ async function allocate(
       amountCents,
       allocatedOn: on,
       split,
+      discountCents,
+      discountSplit,
     })
     .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
@@ -562,7 +636,7 @@ async function allocate(
   }
 
   if (chart !== null) {
-    await bookAllocation(tx, tenantId, chart, row, invoice, split, text)
+    await bookAllocation(tx, tenantId, chart, row, invoice, split, text, discountSplit)
   }
 
   return row
@@ -576,21 +650,44 @@ async function bookAllocation(
   invoice: Invoice,
   split: BilledAmount,
   text: string,
+  /** The part a cash discount granted with it stands for (#329), or null. */
+  discountSplit: BilledAmount | null = null,
 ): Promise<void> {
+  const invoiceBooking = await invoiceBookingOf(tx, chart, invoice.id)
+  const invoiceBooked = invoiceBooking.booked
+  const cashAccounting =
+    invoiceBooking.cashAccounting ?? (await cashAccountingOf(tx, invoice.content))
   const booking = allocationBookingOf({
     kind: invoice.kind,
     taxTreatment: invoice.content.taxTreatment,
-    booked: await hasBooking(tx, invoice.id),
-    cashAccounting: await cashAccountingOf(tx, invoice.content),
+    booked: invoiceBooked,
+    cashAccounting,
   })
-  const draft = allocationPosting(chart, {
-    booking,
-    taxTreatment: invoice.content.taxTreatment,
-    split,
-    bookedOn: await firstOpenDayFrom(tx, chart, allocation.allocatedOn as IsoDate),
-    documentDate: allocation.allocatedOn as IsoDate,
-    text,
-  })
+  const bookedOn = await firstOpenDayFrom(tx, chart, allocation.allocatedOn as IsoDate)
+  const documentDate = allocation.allocatedOn as IsoDate
+  // One booking per allocation, so that reversing the payment reverses each
+  // exactly: a discount granted with it goes into the same one.
+  const draft = combinedPosting(
+    allocationPosting(chart, {
+      booking,
+      taxTreatment: invoice.content.taxTreatment,
+      split,
+      bookedOn,
+      documentDate,
+      text,
+    }),
+    discountSplit === null
+      ? null
+      : cashDiscountPosting(chart, {
+          invoiceBooked,
+          cashAccounting,
+          taxTreatment: invoice.content.taxTreatment,
+          split: discountSplit,
+          bookedOn,
+          documentDate,
+          text: `${text} mit Skonto`,
+        }),
+  )
 
   if (draft !== null) {
     await book(tx, {
@@ -791,6 +888,24 @@ export async function recordPayment(
           `${euros(open)}.`,
       )
     }
+
+    // A cash discount (#329) the invoice offered on the day the money came
+    // in, and that settles it together with the amount.
+    const discount = cashDiscountRefusal(
+      { number: invoice.number, paymentTerm: invoice.content.paymentTerm },
+      {
+        receivedOn,
+        amountCents: share.amountCents,
+        discountCents: share.discountCents ?? 0,
+        openCents: open,
+        ...(await earlierOf(tx, invoice)),
+      },
+      await holidayOf(tx),
+    )
+
+    if (discount !== null) {
+      throw new PaymentRefused(discount)
+    }
   }
 
   const chart = await chosenChartOf(tx)
@@ -857,11 +972,47 @@ export async function recordPayment(
         share.amountCents,
         receivedOn,
         `Zahlung ${invoice.number ?? ''}`,
+        null,
+        share.discountCents ?? 0,
       ),
     )
   }
 
   return { payment: asPayment(payment), allocations: allocations.map(asAllocation) }
+}
+
+/**
+ * What the payments still standing did at an invoice, as the cash discount
+ * (#329) asks it: the last day something of it came in on, or null when
+ * nothing did, and how much discount they granted.
+ */
+async function earlierOf(
+  tx: TenantTransaction,
+  invoice: Invoice,
+): Promise<{ readonly paidLastOn: IsoDate | null; readonly grantedCents: number }> {
+  const rows = await activeAllocationsOf(tx, invoice.id)
+  // The day the money came in, not the day it went to the invoice: credit
+  // that came in on time and was set off later was paid on time.
+  const received = await tx
+    .select({ receivedOn: payments.receivedOn })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(paymentAllocations.documentId, invoice.id), isNull(payments.reversedAt)))
+  const days = received.map((row) => row.receivedOn as IsoDate)
+
+  return {
+    paidLastOn: days.length === 0 ? null : days.reduce((last, day) => (day > last ? day : last)),
+    grantedCents: rows.reduce((sum, row) => sum + row.discountCents, 0),
+  }
+}
+
+/**
+ * Whether a day is a public holiday where the business is, for the last day
+ * of a cash discount (#329). Without a state set no day is one, and only the
+ * weekend moves the day.
+ */
+async function holidayOf(tx: TenantTransaction): Promise<(on: IsoDate) => boolean> {
+  return holidaysOf(await holidaySettingOf(tx))
 }
 
 /**
@@ -873,7 +1024,13 @@ export async function recordPaymentOn(
   tx: TenantTransaction,
   tenantId: TenantId,
   documentId: DocumentId,
-  payment: { readonly amountCents: unknown; readonly receivedOn: unknown; readonly key?: unknown },
+  payment: {
+    readonly amountCents: unknown
+    readonly receivedOn: unknown
+    readonly key?: unknown
+    /** A cash discount the customer took (#329), checked by `recordPayment`. */
+    readonly discountCents?: unknown
+  },
   today: IsoDate,
 ): Promise<RecordedPayment> {
   const problem = paymentProblem(payment, today)
@@ -904,6 +1061,27 @@ export async function recordPaymentOn(
     throw new PaymentRefused(invoice)
   }
 
+  // The cash discount the customer took (#329), read before a request sent
+  // again is told apart: the same key with another discount is another
+  // payment, not the one written.
+  const discountCents =
+    payment.discountCents === undefined || payment.discountCents === null
+      ? 0
+      : payment.discountCents
+
+  if (
+    discountCents !== 0 &&
+    (typeof discountCents !== 'number' || !Number.isSafeInteger(discountCents) || discountCents < 0)
+  ) {
+    throw new PaymentRefused('Das Skonto ist ein Betrag in Euro und Cent.')
+  }
+
+  if (discountCents > largestPaymentCents) {
+    throw new PaymentRefused(amountTooLarge)
+  }
+
+  const discount = discountCents as number
+
   // Sent again after a lost answer: what the first request wrote, before the
   // part on the invoice is worked out from what is open now, which that
   // first request made less.
@@ -921,7 +1099,10 @@ export async function recordPaymentOn(
           },
           // The key is this invoice's: the first request went here, or all
           // of it became credit because the invoice asked for nothing.
-          (first) => first.every((allocation) => allocation.documentId === invoice.id),
+          // With the discount it took: all of it credit took none.
+          (first) =>
+            first.every((allocation) => allocation.documentId === invoice.id) &&
+            first.reduce((sum, allocation) => sum + allocation.discountCents, 0) === discount,
         )
 
   if (replay !== null) {
@@ -934,7 +1115,32 @@ export async function recordPaymentOn(
     throw new PaymentRefused(supersededSentence(final, invoice.number, 'Die Zahlung'))
   }
 
-  const onInvoice = Math.min(await openOf(tx, invoice), payment.amountCents as number)
+  // With a cash discount (#329) the payment pays what is open less the
+  // discount, and the discount the rest: the two settle the invoice exactly.
+  // Judged on the whole payment before anything is spread. Cut to what is
+  // open now, a payment the card worked out for an amount that changed since
+  // would settle the invoice anyway and leave the difference as credit
+  // nobody confirmed; a discount larger than what is open would turn the
+  // whole payment into credit.
+  const open = await openOf(tx, invoice)
+  const onInvoice = Math.min(open - discount, payment.amountCents as number)
+
+  if (discount > 0 && (payment.amountCents as number) + discount !== open) {
+    throw new PaymentRefused(
+      cashDiscountRefusal(
+        { number: invoice.number, paymentTerm: invoice.content.paymentTerm },
+        {
+          receivedOn: payment.receivedOn as IsoDate,
+          amountCents: payment.amountCents as number,
+          discountCents: discount,
+          openCents: open,
+          ...(await earlierOf(tx, invoice)),
+        },
+        await holidayOf(tx),
+      ) ??
+        `Skonto gibt es nur, wenn die Zahlung die Rechnung ${invoice.number ?? ''} damit ausgleicht.`,
+    )
+  }
 
   return recordPayment(
     tx,
@@ -943,7 +1149,14 @@ export async function recordPaymentOn(
       customerId: invoice.customerId,
       amountCents: payment.amountCents,
       receivedOn: payment.receivedOn,
-      shares: onInvoice > 0 ? [{ documentId: invoice.id, amountCents: onInvoice }] : [],
+      shares:
+        onInvoice > 0
+          ? [
+              discount === 0
+                ? { documentId: invoice.id, amountCents: onInvoice }
+                : { documentId: invoice.id, amountCents: onInvoice, discountCents: discount },
+            ]
+          : [],
       key: payment.key,
     },
     today,
@@ -1353,6 +1566,8 @@ export interface InvoicePayment {
   readonly allocationId: string
   /** What of the payment went to this invoice. */
   readonly amountCents: number
+  /** The cash discount granted with it (#329), zero for none. */
+  readonly discountCents: number
   /** The day it took effect on this invoice. */
   readonly receivedOn: IsoDate
   /** The day the whole payment came in, which a set-off of its credit is not. */
@@ -1370,6 +1585,8 @@ export interface Spread {
   readonly invoices: readonly {
     readonly number: string | null
     readonly amountCents: number
+    /** The cash discount granted with it (#329), which its reversal takes back. */
+    readonly discountCents: number
     /** The issued final invoice that takes this one off, which keeps the payment from its reversal. */
     readonly takenOffBy: string | null
   }[]
@@ -1393,6 +1610,7 @@ async function spreadsOf(
       paymentId: paymentAllocations.paymentId,
       kind: paymentAllocations.kind,
       amountCents: paymentAllocations.amountCents,
+      discountCents: paymentAllocations.discountCents,
       number: documents.number,
       paymentCents: payments.amountCents,
     })
@@ -1422,6 +1640,7 @@ async function spreadsOf(
       .map((row) => ({
         number: row.number,
         amountCents: row.amountCents,
+        discountCents: row.discountCents,
         takenOffBy: row.number === null ? null : (finals.get(row.number) ?? null),
       }))
     const refundedCents = own
@@ -1435,12 +1654,56 @@ async function spreadsOf(
   return spreads
 }
 
+/**
+ * The cash discount an invoice offers (#329), as a form proposes it: its
+ * amount and the last day a payment takes it, moved past a weekend or a
+ * holiday (section 193 BGB). Null for an invoice that offers none.
+ */
+export interface OfferedDiscount {
+  readonly amountCents: number
+  readonly lastDay: IsoDate
+}
+
+/**
+ * The discount still offered on an invoice (#329), or null: none once one is
+ * granted, since it is granted once, and none once a part came in after its
+ * last day, since the discount is for paying all of it in time. Both as the
+ * server refuses them, with the reversed payments left out.
+ */
+function stillOffered(
+  offered: OfferedDiscount | null,
+  earlier: { readonly grantedCents: number; readonly paidLastOn: IsoDate | null },
+): OfferedDiscount | null {
+  if (offered === null || earlier.grantedCents > 0) {
+    return null
+  }
+
+  return earlier.paidLastOn !== null && earlier.paidLastOn > offered.lastDay ? null : offered
+}
+
+function offeredDiscount(
+  content: DocumentContent,
+  holiday: (on: IsoDate) => boolean,
+): OfferedDiscount | null {
+  const discount = content.paymentTerm?.cashDiscounts.find(
+    (each) => each.until !== null && each.amountCents !== null,
+  )
+
+  return discount?.until && discount.amountCents !== null
+    ? { amountCents: discount.amountCents, lastDay: cashDiscountLastDay(discount.until, holiday) }
+    : null
+}
+
 /** What came in on an invoice, and what that leaves open. */
 export interface PaymentsOf {
   readonly payments: readonly InvoicePayment[]
   /** What the invoice asks for, gross, as its frozen state says. */
   readonly billedCents: number
   readonly receivedCents: number
+  /** The cash discounts granted on it (#329), which settle it as well. */
+  readonly discountCents: number
+  /** The cash discount it offers (#329), or null. */
+  readonly cashDiscount: OfferedDiscount | null
   /**
    * The number of the issued final invoice that takes this progress invoice
    * off, or null: then nothing on it is open any more, and nothing on it is
@@ -1500,6 +1763,7 @@ export async function paymentsOf(
       id: payment.id,
       allocationId: allocation.id,
       amountCents: allocation.amountCents,
+      discountCents: allocation.discountCents,
       receivedOn: allocation.allocatedOn as IsoDate,
       paymentReceivedOn: payment.receivedOn as IsoDate,
       paymentCents: payment.amountCents,
@@ -1510,6 +1774,21 @@ export async function paymentsOf(
     })),
     billedCents: currentContent(snapshot.content).billed.grossCents,
     receivedCents: rows.reduce((sum, row) => sum + row.allocation.amountCents, 0),
+    discountCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
+    cashDiscount: stillOffered(
+      offeredDiscount(currentContent(snapshot.content), await holidayOf(tx)),
+      {
+        grantedCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
+        // The day the money came in, as `earlierOf` reads it.
+        paidLastOn: rows.reduce<IsoDate | null>(
+          (last, row) =>
+            last === null || (row.payment.receivedOn as IsoDate) > last
+              ? (row.payment.receivedOn as IsoDate)
+              : last,
+          null,
+        ),
+      },
+    ),
     takenOffBy:
       document.kind === 'progress_invoice' ? await supersededBy(tx, document.number) : null,
   }
@@ -1523,18 +1802,39 @@ export interface OpenAmount {
 }
 
 /** What came in on every invoice, by invoice, the reversed payments left out. */
-async function allocatedByInvoice(tx: TenantTransaction): Promise<Map<string, number>> {
+async function allocatedByInvoice(
+  tx: TenantTransaction,
+): Promise<
+  Map<string, { readonly settled: number; readonly paid: number; readonly lastOn: IsoDate | null }>
+> {
   const rows = await tx
     .select({
       documentId: paymentAllocations.documentId,
-      cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)`,
+      // With the cash discounts granted (#329): they settle as the money
+      // does. Added as bigint, since two amounts that each fit a column of
+      // whole cents need not fit one together.
+      settled: sql<string>`coalesce(sum(${paymentAllocations.amountCents}::bigint + ${paymentAllocations.discountCents}), 0)`,
+      // What came in as money, without the discounts.
+      paid: sql<string>`coalesce(sum(${paymentAllocations.amountCents}::bigint), 0)`,
+      // The day the money of the last part came in, against the last day of
+      // a discount, as `earlierOf` reads it.
+      lastOn: sql<string | null>`max(${payments.receivedOn})::text`,
     })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
     .where(and(eq(paymentAllocations.kind, 'invoice'), isNull(payments.reversedAt)))
     .groupBy(paymentAllocations.documentId)
 
-  return new Map(rows.map((row) => [row.documentId as string, Number(row.cents)]))
+  return new Map(
+    rows.map((row) => [
+      row.documentId as string,
+      {
+        settled: Number(row.settled),
+        paid: Number(row.paid),
+        lastOn: row.lastOn === null ? null : (row.lastOn as IsoDate),
+      },
+    ]),
+  )
 }
 
 /**
@@ -1574,7 +1874,7 @@ export async function openAmounts(tx: TenantTransaction): Promise<readonly OpenA
             {
               documentId: row.id as DocumentId,
               billedCents: content.billed.grossCents,
-              receivedCents: cameIn.get(row.id) ?? 0,
+              receivedCents: cameIn.get(row.id)?.settled ?? 0,
             },
           ]
     })
@@ -1595,6 +1895,8 @@ export interface OpenInvoice {
   readonly openCents: number
   readonly state: OpenItemState
   readonly overdueDays: number | null
+  /** The cash discount it offers (#329), for the form that records a payment. */
+  readonly cashDiscount: OfferedDiscount | null
 }
 
 /** What is left of a payment as the credit of its customer. */
@@ -1665,6 +1967,7 @@ export async function openItems(
   const cameIn = await allocatedByInvoice(tx)
   const superseded = await supersededNumbers(tx)
   const invoices: OpenInvoice[] = []
+  const holiday = await holidayOf(tx)
 
   for (const row of issued) {
     if (!receivesPayments(row.kind)) {
@@ -1677,11 +1980,11 @@ export async function openItems(
       continue
     }
 
-    const receivedCents = cameIn.get(row.id) ?? 0
+    const receivedCents = cameIn.get(row.id)?.paid ?? 0
     const item = openItemOf(
       {
         billedCents: content.billed.grossCents,
-        allocatedCents: receivedCents,
+        allocatedCents: cameIn.get(row.id)?.settled ?? 0,
         dueOn: content.paymentTerm?.dueOn ?? null,
         cancelled: false,
         superseded: row.number !== null && superseded.has(row.number),
@@ -1706,6 +2009,10 @@ export async function openItems(
       openCents: item.openCents,
       state: item.state,
       overdueDays: item.overdueDays,
+      cashDiscount: stillOffered(offeredDiscount(content, holiday), {
+        grantedCents: (cameIn.get(row.id)?.settled ?? 0) - receivedCents,
+        paidLastOn: cameIn.get(row.id)?.lastOn ?? null,
+      }),
     })
   }
 
@@ -1980,7 +2287,7 @@ export async function bookPendingPayments(
 
     for (const invoice of invoices) {
       const all = await activeAllocationsOf(tx, invoice.id)
-      const splits = await settledSplits(tx, invoice, all)
+      const splits = (await settledSplits(tx, invoice, all)).parts
 
       if (!books || chart === null) {
         continue
@@ -1997,6 +2304,9 @@ export async function bookPendingPayments(
             invoice,
             splits[index] as BilledAmount,
             `Zahlung ${invoice.number ?? ''}`,
+            // A discount with it, which no payment from before #327 has;
+            // passed all the same, so that this way books what `allocate` does.
+            (allocation.discountSplit as BilledAmount | null) ?? null,
           )
         }
       }

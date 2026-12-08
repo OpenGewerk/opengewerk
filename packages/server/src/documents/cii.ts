@@ -1,4 +1,5 @@
 import {
+  cashDiscountLinesForEInvoice,
   closesProgressInvoices,
   compactVatId,
   type DeductionContent,
@@ -575,6 +576,10 @@ function paymentMeans(content: DocumentContent): string {
  * and both go in, because a person reads the one and a program the other. An
  * invoice that asks for nothing has no term, see `paymentTermOf`, and a
  * cancellation never has one.
+ *
+ * A cash discount (#329) goes in twice as well: in the sentence, and after it
+ * in the lines XRechnung reads (BR-DE-18), each on a line of its own and
+ * ended by a line break.
  */
 function paymentTerms(content: DocumentContent): string {
   const term = content.paymentTerm
@@ -585,7 +590,14 @@ function paymentTerms(content: DocumentContent): string {
 
   return (
     '<ram:SpecifiedTradePaymentTerms>' +
-    element('ram:Description', paymentTermText(term)) +
+    (term.cashDiscounts.length === 0
+      ? element('ram:Description', paymentTermText(term))
+      : // Not through `element`, which trims: the line break after the last
+        // line of a discount is part of what BR-DE-18 asks for.
+        `<ram:Description>${escaped(
+          `${paymentTermText(term).trim()}
+${cashDiscountLinesForEInvoice(term)}`,
+        )}</ram:Description>`) +
     (term.dueOn === null ? '' : `<ram:DueDateDateTime>${date(term.dueOn)}</ram:DueDateDateTime>`) +
     '</ram:SpecifiedTradePaymentTerms>'
   )

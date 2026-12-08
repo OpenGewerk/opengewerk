@@ -1254,6 +1254,20 @@
       "when": 1796693039509,
       "tag": "0178_mail_subjects",
       "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "7",
+      "when": 1796717130779,
+      "tag": "0179_payment_terms_of_customers",
+      "breakpoints": true
+    },
+    {
+      "idx": 180,
+      "version": "7",
+      "when": 1796767971329,
+      "tag": "0180_journal_entry_taxation",
+      "breakpoints": true
     }
   ]
 }

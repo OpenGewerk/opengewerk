@@ -9,6 +9,22 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Zahlungsbedingungen je Kunde und Skonto (#329). Ein Kunde kann ein eigenes Zahlungsziel und ein Skonto haben,
+  zwischen der Einstellung des Betriebs und dem eigenen eines Belegs; ein Beleg kann ein eigenes Skonto haben oder mit
+  0 und 0 keins. Die Rechnung nennt das Skonto mit dem letzten Tag, dem Betrag und dem, was dann zu zahlen ist, auch in
+  der E-Rechnung (`#SKONTO#TAGE=…#PROZENT=…#` in BT-20); Angebot, Kostenvoranschlag und Auftragsbestätigung nennen
+  Satz und Tage. Eine Zahlung, die bis zum letzten Tag eingeht (am Wochenende oder Feiertag der nächste Werktag) und
+  die Rechnung mit dem Skonto ausgleicht, nimmt es im Dialog „Zahlung erfassen“ und an der Karte „Zahlungseingänge“ der Rechnung mit „… abziehen“ mit. Ein festgeschriebener Beleg zeigt im Kopf das Zahlungsziel und Skonto, mit denen er hinausging, nicht die heutigen des Kunden. Gebucht wird es
+  als Minderung der Erlöse je Steuersatz samt Umsatzsteuer, in einer Buchung mit der Zuordnung der Zahlung zur
+  Rechnung (der Eingang auf der Bank ist eine eigene), und ein Storno nimmt es zurück. Eine Rechnung von vor der Wahl des Kontenrahmens bekommt die Minderung unter Soll-Versteuerung ebenso, denn ihre Steuer war schon fällig; unter Ist-Versteuerung bucht ihr Skonto nichts. Ob die Umsatzsteuer dabei fällig
+  war, richtet sich nach der Buchung der Rechnung, nicht nach der heutigen Einstellung zur Ist-Versteuerung (seit #1230 hält die Buchung die Versteuerung selbst fest; nur bei
+  einer Buchung von davor, die es nicht erkennen lässt, entscheidet weiter die Einstellung); das gilt
+  seitdem auch für die Zuordnung ohne Skonto (#1228). Zahlung und Skonto müssen die Rechnung genau ausgleichen; hat sich der offene Betrag seit dem Öffnen der Karte geändert, wird die Zahlung abgelehnt, statt den Unterschied als Guthaben zu buchen. Ein Skonto wird je Rechnung einmal gewährt und danach nicht mehr angeboten, auch wenn eine Zahlung daneben
+  storniert wird. Abschlagsrechnungen bieten kein Skonto an, bis geklärt ist, wie die Schlussrechnung es abzieht.
+  Migration 0179, Fassung 17 von `DocumentContent`. Warum: Ein Zahlungsziel gab es nur für den Betrieb und den
+  einzelnen Beleg, und ein Skonto ließ sich weder anbieten noch beim Zahlungseingang abziehen; die Rechnung blieb dann
+  mit dem Skontobetrag offen.
+
 - Unter „Einstellungen, Datenschutz“ steht ein Hinweis, wenn Löschungen von früher nicht vollständig sind, und wer den
   Betrieb führt, schwärzt die Reste mit „Reste schwärzen“ in eigenem Namen (#1171). Warum: Migration 0170 holte das
   Leeren der Mails nur für Löschungen nach, deren Löschende den Betrieb noch führten, weil das Protokoll nennt, wer
@@ -44,6 +60,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Die Buchung eines Belegs hält fest, ob er unter Ist- oder Soll-Versteuerung gebucht wurde (#1230, Migration 0180).
+  Zahlungen und Skonto auf die Rechnung buchen ihre Umsatzsteuer danach. Warum: Aus den Zeilen der Buchung ließ sich
+  das nicht in jedem Fall ablesen, etwa bei einer Schlussrechnung, deren Abzüge die eigene Steuer aufheben. Dann
+  entschied die heutige Einstellung, und wurde sie nach dem Buchen rückwirkend geändert, landeten Zahlung und Skonto
+  auf dem falschen Steuerkonto. Buchungen von vor 0180 lesen weiter wie bisher.
 - Die Datenbank läuft auf PostgreSQL 19, die Sicherung und die Testdatenbanken mit (#1197). Eine Installation zieht
   ihren Cluster beim nächsten `sh docker/start.sh` selbst um, bevor die Datenbank startet: mit `pg_upgrade`, und der
   Cluster von 18 bleibt unverändert als Weg zurück liegen. Ohne diesen Schritt startet 19 gar nicht: Das Abbild findet
@@ -52,7 +73,6 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   dafür der Platz, zieht der Start nichts um und sagt es. Wie der alte Cluster entfernt wird, steht in
   `docs/betrieb.md`. Lief der Cluster von 18 nach dem Umzug noch einmal, etwa auf dem Weg zurück, startet die Instanz
   nicht auf dem älteren Cluster von 19, sondern der Start hält an und sagt, was zu tun ist.
-
 - „Stornieren und neu anlegen“ steht an jeder festgeschriebenen Dauerrechnung eines Wartungsvertrags oben neben
   „Stornieren“, nicht mehr nur, wenn sich ihr Steuersatz geändert hat (#1130). Warum: Eine Dauerrechnung, die aus
   einem anderen Grund storniert werden musste, ließ sich sonst nur von Hand neu anlegen, ohne Vertrag und mit dem Satz
@@ -119,6 +139,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Die Rücknahmen der Migrationen 0048, 0060, 0106, 0108 und 0160 halten an, solange ein Beleg in der Fassung seines
+  Inhalts festgeschrieben ist, die mit der Migration kam, oder in einer neueren (#1229). Warum: Ein festgeschriebener
+  Beleg ändert sich nicht, und die Fassung davor kann ihn nicht lesen. In den offenen Posten fehlte er dann still,
+  Druck und E-Rechnung brachen ab. Welche Belege anhalten, zeigt eine Abfrage in der Rücknahme. Jede der fünf steht
+  jetzt in einem einzigen Block und ändert deshalb nichts, wenn sie anhält, auch unter psql Anweisung für Anweisung;
+  bei 0160 lief der Rest bisher weiter, wenn ihre Prüfung der Dauerrechnungen anschlug.
 - Die Auskunft nennt in der Historie der Zeilen keinen Schlüssel mehr, der auf einen anderen Kunden, einen Lead, einen
   Kontakt oder eine ihrer Zeilen zeigt (#1218, #1223). Kam etwa ein Objekt von einem anderen Kunden zu ihm, stand dessen
   Kennung beim Anlegen und beim Umzug darin. Jetzt steht dort nur, dass ein Wert gesetzt war. Das gilt auch für die

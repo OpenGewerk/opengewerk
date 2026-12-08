@@ -45,6 +45,8 @@ export interface Booking {
   /** The payment the booking books, and the allocation of it (#327). */
   readonly paymentId?: string
   readonly allocationId?: string
+  /** For the booking of a document: whether it was taxed on what was received (#1230). */
+  readonly cashAccounting?: boolean
 }
 
 type EntryRow = typeof journalEntries.$inferSelect
@@ -103,6 +105,7 @@ export async function book(tx: TenantTransaction, booking: Booking): Promise<Jou
     paymentId: booking.paymentId ?? null,
     allocationId: booking.allocationId ?? null,
     reversesId: null,
+    cashAccounting: booking.cashAccounting ?? null,
     lines: booking.draft.lines,
   })
 }
@@ -160,6 +163,7 @@ async function write(
     readonly paymentId: string | null
     readonly allocationId: string | null
     readonly reversesId: JournalEntryId | null
+    readonly cashAccounting?: boolean | null
     readonly lines: readonly JournalLine[]
   },
 ): Promise<JournalEntry> {
@@ -176,6 +180,7 @@ async function write(
       paymentId: entry.paymentId as never,
       allocationId: entry.allocationId as never,
       reversesId: entry.reversesId,
+      cashAccounting: entry.cashAccounting ?? null,
     })
     .returning()
 

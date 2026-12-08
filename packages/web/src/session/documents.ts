@@ -153,6 +153,8 @@ export interface InvoicePayment {
   readonly id: string
   readonly allocationId: string
   readonly amountCents: number
+  /** The cash discount granted with it (#329), zero for none. */
+  readonly discountCents: number
   readonly receivedOn: IsoDate
   /** The day the whole payment came in, which a set-off of its credit is not. */
   readonly paymentReceivedOn: IsoDate
@@ -169,6 +171,8 @@ export interface Spread {
   readonly invoices: readonly {
     readonly number: string | null
     readonly amountCents: number
+    /** The cash discount granted with it (#329), which its reversal takes back. */
+    readonly discountCents?: number
     /** The issued final invoice that takes this one off, which keeps the payment from its reversal. */
     readonly takenOffBy?: string | null
   }[]
@@ -181,6 +185,13 @@ export interface PaymentsOf {
   readonly payments: readonly InvoicePayment[]
   readonly billedCents: number
   readonly receivedCents: number
+  /** The cash discounts granted on it (#329), which settle it as well. */
+  readonly discountCents: number
+  /**
+   * The cash discount it offers (#329): its amount and the last day a payment
+   * takes it, past a weekend or a holiday already. Null for none.
+   */
+  readonly cashDiscount?: { readonly amountCents: number; readonly lastDay: IsoDate } | null
   /** The final invoice that takes this progress invoice off, or null (#327). */
   readonly takenOffBy: string | null
 }
@@ -212,7 +223,13 @@ export function openAmounts(): Promise<readonly OpenAmount[]> {
  */
 export function recordPayment(
   id: string,
-  payment: { readonly amountCents: number; readonly receivedOn: IsoDate; readonly key: string },
+  payment: {
+    readonly amountCents: number
+    readonly receivedOn: IsoDate
+    readonly key: string
+    /** The cash discount the customer took (#329); left out for none. */
+    readonly discountCents?: number
+  },
 ): Promise<{ readonly payment: Payment }> {
   return request<{ readonly payment: Payment }>(`/documents/${encodeURIComponent(id)}/payments`, {
     method: 'POST',

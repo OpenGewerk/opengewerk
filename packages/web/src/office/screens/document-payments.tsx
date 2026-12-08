@@ -54,6 +54,8 @@ export function PaymentsCard({
   })
   const [amount, setAmount] = useState('')
   const [receivedOn, setReceivedOn] = useState<string>(today())
+  // Whether the customer took the cash discount the invoice offers (#329).
+  const [discounted, setDiscounted] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
   // Drawn per payment: one sent again after a lost answer is recorded once,
@@ -63,6 +65,7 @@ export function PaymentsCard({
   const [unclear, setUnclear] = useState<{
     readonly amountCents: number
     readonly receivedOn: IsoDate
+    readonly discountCents?: number
   } | null>(null)
 
   const [reversing, setReversing] = useState<InvoicePayment | null>(null)
@@ -74,12 +77,16 @@ export function PaymentsCard({
   }
 
   const record = useMutation({
-    mutationFn: (payment: { readonly amountCents: number; readonly receivedOn: IsoDate }) =>
-      recordPayment(documentId, { ...payment, key }),
+    mutationFn: (payment: {
+      readonly amountCents: number
+      readonly receivedOn: IsoDate
+      readonly discountCents?: number
+    }) => recordPayment(documentId, { ...payment, key }),
     onSuccess: () => {
       setKey(uuidv7())
       setUnclear(null)
       setAmount('')
+      setDiscounted(false)
       setTrouble(null)
       changed()
     },
@@ -110,10 +117,20 @@ export function PaymentsCard({
   }
 
   const { payments, billedCents, receivedCents } = answer.data
+  // A cash discount granted settles as the money does (#329); an answer from
+  // a server before it names none.
+  const discountCents = answer.data.discountCents ?? 0
   // Taken off by a final invoice, it is open no more: the final invoice asks
   // for the rest, and the server records and reverses nothing on it (#327).
   const takenOffBy = answer.data.takenOffBy ?? null
-  const open = takenOffBy === null ? Math.max(billedCents - receivedCents, 0) : 0
+  const open = takenOffBy === null ? Math.max(billedCents - receivedCents - discountCents, 0) : 0
+  // The cash discount the invoice offers on the day the money came in (#329),
+  // as the server worked out its last day; null after it, or for none.
+  const offered =
+    answer.data.cashDiscount && receivedOn <= answer.data.cashDiscount.lastDay
+      ? answer.data.cashDiscount
+      : null
+  const taking = discounted && offered !== null
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -125,13 +142,24 @@ export function PaymentsCard({
     }
 
     const amountCents = parseEuros(amount)
+    // With the discount ticked, what the payment leaves open is the discount,
+    // and that is not more than the invoice offered; the server says the same.
+    const discount = taking && amountCents !== null ? Math.max(open - amountCents, 0) : 0
     // More than is open is no mistake: the rest becomes the customer's credit (#327).
-    const found = paymentProblem({ amountCents, receivedOn }, today() as IsoDate)
+    const found =
+      paymentProblem({ amountCents, receivedOn }, today() as IsoDate) ??
+      (taking && discount > (offered?.amountCents ?? 0)
+        ? `Die Rechnung bietet höchstens ${euros(offered?.amountCents ?? 0)} Skonto an. Mit Skonto zahlt der Kunde ${euros(open - (offered?.amountCents ?? 0))} oder mehr.`
+        : null)
 
     setProblem(found)
 
     if (found === null && amountCents !== null) {
-      record.mutate({ amountCents, receivedOn: receivedOn as IsoDate })
+      record.mutate(
+        discount > 0
+          ? { amountCents, receivedOn: receivedOn as IsoDate, discountCents: discount }
+          : { amountCents, receivedOn: receivedOn as IsoDate },
+      )
     }
   }
 
@@ -147,6 +175,7 @@ export function PaymentsCard({
         <Facts>
           <Fact label="Gefordert">{euros(billedCents)}</Fact>
           <Fact label="Eingegangen">{euros(receivedCents)}</Fact>
+          {discountCents > 0 ? <Fact label="Skonto">{euros(discountCents)}</Fact> : null}
           {takenOffBy === null ? (
             <Fact label="Offen">
               {open > 0 ? (
@@ -177,6 +206,11 @@ export function PaymentsCard({
                       {`aus einer Zahlung über ${euros(payment.paymentCents)}`}
                     </span>
                   ) : null}
+                  {(payment.discountCents ?? 0) > 0 ? (
+                    <span className="block text-[12px] text-ink-faint">
+                      {`mit ${euros(payment.discountCents)} Skonto`}
+                    </span>
+                  ) : null}
                 </span>
                 {mayWrite && takenOffBy === null ? (
                   <Button
@@ -204,7 +238,7 @@ export function PaymentsCard({
                 label="Betrag in Euro"
                 numeric
                 inputMode="decimal"
-                placeholder={centsAsInput(open)}
+                placeholder={centsAsInput(taking ? open - (offered?.amountCents ?? 0) : open)}
                 disabled={unclear !== null || record.isPending}
                 value={amount}
                 {...(problem === null ? {} : { problem })}
@@ -225,6 +259,26 @@ export function PaymentsCard({
                 }}
               />
             </div>
+            {offered !== null ? (
+              <label className="flex items-start gap-2 text-[14px]">
+                <input
+                  type="checkbox"
+                  className="mt-[3px]"
+                  checked={discounted}
+                  disabled={unclear !== null || record.isPending}
+                  onChange={(event) => {
+                    setDiscounted(event.target.checked)
+                    setProblem(null)
+                  }}
+                />
+                <span>
+                  {`Skonto ${euros(offered.amountCents)} abziehen`}
+                  <span className="block text-[13px] text-ink-muted">
+                    {`bis ${date(offered.lastDay)}`}
+                  </span>
+                </span>
+              </label>
+            ) : null}
             <Button type="submit" tone="primary" icon={Plus} wide disabled={record.isPending}>
               {record.isPending
                 ? 'Einen Moment'

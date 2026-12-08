@@ -1,5 +1,6 @@
 import {
   type ArticleId,
+  cashDiscountOf,
   currentContent,
   defaultPaymentTermDays,
   type DocumentContent,
@@ -301,7 +302,13 @@ export async function contentAndGapsOf(
     cashAccounting:
       (await parameterAt(tx, 'cash_accounting.permitted', supplyDateOf(document)))?.value === 1,
     deductions: await deductionsFor(tx, document, { lock: lockPredecessors }),
-    paymentTermDays: await paymentTermDaysOf(tx, document),
+    paymentTermDays: await paymentTermDaysOf(tx, document, customer ?? null),
+    cashDiscount: cashDiscountOf(
+      { hundredths: document.cashDiscountHundredths, days: document.cashDiscountDays },
+      customer
+        ? { hundredths: customer.cashDiscountHundredths, days: customer.cashDiscountDays }
+        : null,
+    ),
     instructions: instructions.contents,
     jobNumber: job?.number ?? null,
     // The fields the business gives its reports (#78), in the version the
@@ -327,17 +334,22 @@ export async function contentOf(
 
 /**
  * The payment term that applies to a document, in days: its own when it
- * states one, else the business's setting on the document's date, else the
- * default. Asked for every kind, and only the kinds that state a term print
+ * states one, else its customer's (#329), else the business's setting on the
+ * document's date, else the default. Asked for every kind, and only the kinds that state a term print
  * it; reading one parameter too many costs less than a second list of kinds
  * to keep in step with `statesPaymentTerm`.
  */
 export async function paymentTermDaysOf(
   tx: TenantTransaction,
   document: Pick<DocumentRow, 'paymentTermDays' | 'documentDate'>,
+  customer: { readonly paymentTermDays: number | null } | null = null,
 ): Promise<number> {
   if (document.paymentTermDays !== null) {
     return document.paymentTermDays
+  }
+
+  if (customer !== null && customer.paymentTermDays !== null) {
+    return customer.paymentTermDays
   }
 
   const setting = await parameterAt(tx, 'invoice.payment_term_days', document.documentDate)

@@ -1,7 +1,14 @@
 import type { DocumentKind } from '../model/document.js'
 import type { PaymentTermContent } from '../model/document-content.js'
 import type { IsoDate } from '@opengewerk/platform-domain'
-import { carriesDueDate, statesPaymentTerm } from '../model/payment-term.js'
+import {
+  type CashDiscountTerm,
+  carriesDueDate,
+  cashDiscountCents,
+  cashDiscountWithinTerm,
+  offersCashDiscount,
+  statesPaymentTerm,
+} from '../model/payment-term.js'
 import type { BilledAmount } from './invoice.js'
 import { addDays, applyRate, type RuleSet, withoutNegativeZero } from '@opengewerk/platform-domain'
 
@@ -74,16 +81,63 @@ export function paymentTermOf(
   days: number,
   documentDate: IsoDate,
   billed: Pick<BilledAmount, 'grossCents'>,
+  cashDiscount: CashDiscountTerm | null = null,
 ): PaymentTermContent | null {
   if (!statesPaymentTerm(kind)) {
     return null
   }
 
+  // A discount that ends after the due day is left off (#329); the head of
+  // the document says so, see `cashDiscountNotice`.
+  const discount =
+    cashDiscount !== null && offersCashDiscount(kind) && cashDiscountWithinTerm(cashDiscount, days)
+      ? cashDiscount
+      : null
+
   if (!carriesDueDate(kind)) {
-    return { days, dueOn: null }
+    return {
+      days,
+      dueOn: null,
+      cashDiscounts:
+        discount === null
+          ? []
+          : [
+              {
+                hundredths: discount.hundredths,
+                days: discount.days,
+                until: null,
+                amountCents: null,
+                payableCents: null,
+              },
+            ],
+    }
   }
 
-  return billed.grossCents > 0 ? { days, dueOn: addDays(documentDate, days) } : null
+  if (billed.grossCents <= 0) {
+    return null
+  }
+
+  const amountCents =
+    discount === null ? 0 : cashDiscountCents(billed.grossCents, discount.hundredths)
+
+  return {
+    days,
+    dueOn: addDays(documentDate, days),
+    // A discount that comes to nothing, on an amount of a few cents, is not
+    // offered: the sentence would promise a deduction of 0,00 €.
+    cashDiscounts:
+      discount === null || amountCents === 0
+        ? []
+        : [
+            {
+              hundredths: discount.hundredths,
+              days: discount.days,
+              until: addDays(documentDate, discount.days),
+              amountCents,
+              payableCents: billed.grossCents - amountCents,
+            },
+          ],
+  }
 }
 
 /**

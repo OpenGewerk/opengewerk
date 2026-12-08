@@ -267,6 +267,32 @@ describe('a booking', () => {
     expect(rows[0]?.lines).toBe(2)
   })
 
+  it('takes no other taxation at its seal, not from the owner either (#1230)', async () => {
+    const tenant = await business()
+    const refused = await refusedBy(
+      asOwner(async (client) => {
+        const { rows } = await client.query<{ id: string }>(
+          `insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text)
+           values ($1, 'skr03', 'opening', '2026-01-01', '2026-01-01', 'Offen') returning id`,
+          [tenant],
+        )
+        const id = rows[0]?.id
+
+        await client.query(
+          `insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+           values ($1, $2, 1, '1000', 'debit', 50), ($1, $2, 2, '9000', 'credit', 50)`,
+          [tenant, id],
+        )
+        await client.query(
+          'update journal_entries set posted_at = now(), cash_accounting = true where id = $1',
+          [id],
+        )
+      }),
+    )
+
+    expect(refused).toMatchObject({ code: changedNot })
+  })
+
   it('does not commit unsealed, and takes no line after its seal', async () => {
     const tenant = await business()
     const unsealed = await refusedBy(

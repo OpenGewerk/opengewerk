@@ -161,7 +161,9 @@ export async function bookDocument(
     return null
   }
 
-  const entry = await book(tx, { tenantId, chart, draft, documentId })
+  // The taxation goes with the booking (#1230): its lines do not always
+  // tell it, and the setting can change after it.
+  const entry = await book(tx, { tenantId, chart, draft, documentId, cashAccounting })
 
   // The payments that came in after the work moved their tax when they came
   // (#327); this booking moves it with the work, so theirs are reversed, in

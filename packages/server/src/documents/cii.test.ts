@@ -13,6 +13,7 @@ import {
   acrossTheChange,
   cancellation,
   cashAccounting,
+  cashDiscount,
   content,
   finalInvoice,
   item,
@@ -395,6 +396,29 @@ describe('an e-invoice', () => {
     expect(read(ciiInvoice(singleDay, 'en16931'), `${terms}/ram:Description`)).toEqual([
       'Zahlbar sofort ohne Abzug.',
     ])
+  })
+
+  it('states a cash discount in the sentence and in the line XRechnung reads (#329, BR-DE-18)', () => {
+    const [description] = read(
+      ciiInvoice(cashDiscount, 'xrechnung'),
+      `${settlement}/ram:SpecifiedTradePaymentTerms/ram:Description`,
+    )
+
+    expect(description).toBe(
+      'Zahlbar ohne Abzug bis zum 21.10.2026. Bei Zahlung bis zum 01.10.2026 gewähren wir ' +
+        '2 % Skonto (29,51\u00a0€), zu zahlen sind dann 1.446,09\u00a0€.\n' +
+        '#SKONTO#TAGE=10#PROZENT=2.00#\n',
+    )
+
+    // What the rule of the KoSIT asks, as it asks it: every line that starts
+    // with # matches its expression, and a line break follows the last one.
+    const skonto =
+      /(^|\r?\n)#(SKONTO)#TAGE=([0-9]+#PROZENT=[0-9]+\.[0-9]{2})(#BASISBETRAG=-?[0-9]+\.[0-9]{2})?#$/u
+    const lines = (description ?? '').split(/\r?\n/u).filter((line) => line.trim().startsWith('#'))
+
+    expect(lines).toHaveLength(1)
+    expect(lines.every((line) => skonto.test(line.trim()))).toBe(true)
+    expect((description ?? '').split(/#.+#/u).at(-1)).toMatch(/^\s*\n/u)
   })
 
   it('asks nothing of the customer where nothing is owed', () => {

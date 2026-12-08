@@ -51,6 +51,15 @@ export interface Customer extends Synced, Address {
   readonly taxExemptionValidUntil: IsoDate | null
 
   /**
+   * The customer's own payment terms (#329), between the business's setting
+   * and a document's own: the term in days, and a cash discount in
+   * hundredths of a percent and days. Null where it has none of its own.
+   */
+  readonly paymentTermDays: number | null
+  readonly cashDiscountHundredths: number | null
+  readonly cashDiscountDays: number | null
+
+  /**
    * What reminders of a due inspection or maintenance rest on when no
    * contract brings them (#316): a consent, a customer of the business under
    * § 7 Abs. 3 UWG, or that they stopped them; null for only a contract's.

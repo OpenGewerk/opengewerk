@@ -2,9 +2,16 @@ import type { IsoDate, RecordState } from '@opengewerk/domain'
 import {
   addDays,
   carriesDueDate,
+  cashDiscountHundredthsFrom,
+  cashDiscountNotice,
+  cashDiscountOf,
+  cashDiscountProblem,
   isInvoice,
+  largestCashDiscountHundredths,
   longPaymentTermNotice,
+  offersCashDiscount,
   paymentTermLabel,
+  percentText,
   servicePeriodProblem,
   shippedRules,
   statesPaymentTerm,
@@ -28,6 +35,7 @@ import { Check } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 
+import { issuedTotalsOf } from '../../app/issued-totals.js'
 import { documentKindOf, taxTreatmentLabel, taxTreatmentOf } from '../../app/labels.js'
 import { useMay } from '../../app/queries.js'
 import { parameterHistory } from '../../session/parameters.js'
@@ -41,20 +49,181 @@ function ownTerm(document: RecordState): number | null {
   return typeof value === 'number' ? value : null
 }
 
+/** The payment term of the customer (#329), or null when it has none of its own. */
+function customerTerm(customer: RecordState | null): number | null {
+  const value = customer?.['paymentTermDays']
+
+  return typeof value === 'number' ? value : null
+}
+
 /**
- * The payment term a document shows, and where it comes from: its own, or
- * the business's setting on its date. The setting is only known to whoever
- * may read the settings; everybody else learns that it applies, not what it
- * says.
+ * The payment term a document shows, and where it comes from: its own, its
+ * customer's (#329), or the business's setting on its date. The setting is
+ * only known to whoever may read the settings; everybody else learns that it
+ * applies, not what it says.
  */
-function termFact(own: number | null, setting: number | null): string {
+function termFact(own: number | null, customer: number | null, setting: number | null): string {
   if (own !== null) {
     return `${paymentTermLabel(own)}, nur für diesen Beleg`
+  }
+
+  if (customer !== null) {
+    return `${paymentTermLabel(customer)}, vom Kunden`
   }
 
   return setting === null
     ? 'aus den Einstellungen'
     : `${paymentTermLabel(setting)}, aus den Einstellungen`
+}
+
+/** A cash discount stored as two numbers, or null where either is missing. */
+function discountOf(
+  record: RecordState | null,
+): { readonly hundredths: number; readonly days: number } | null {
+  const hundredths = record?.['cashDiscountHundredths']
+  const days = record?.['cashDiscountDays']
+
+  return typeof hundredths === 'number' && typeof days === 'number' ? { hundredths, days } : null
+}
+
+/**
+ * The cash discount a document shows (#329), and where it comes from: its
+ * own, none of its own, or its customer's; null where there is none to show.
+ */
+function discountFact(document: RecordState, customer: RecordState | null): string | null {
+  const own = discountOf(document)
+  const theirs = discountOf(customer)
+  const phrase = (discount: { readonly hundredths: number; readonly days: number }) =>
+    `${percentText(discount.hundredths)} % in ${paymentTermLabel(discount.days)}`
+
+  if (own !== null) {
+    return own.hundredths === 0
+      ? 'kein Skonto, nur für diesen Beleg'
+      : `${phrase(own)}, nur für diesen Beleg`
+  }
+
+  return theirs === null ? null : `${phrase(theirs)}, vom Kunden`
+}
+
+/**
+ * The payment term an issued document froze (#329), as the database copied it
+ * from its snapshot, or null for a draft, for a kind without a term, and for
+ * a document this device pulled before the copy came. One frozen before
+ * version 17 offered no discount. The sync carries a value of JSON as text,
+ * as it does the frozen totals.
+ */
+function frozenTerm(document: RecordState): {
+  readonly days: number
+  readonly dueOn: IsoDate | null
+  readonly cashDiscounts: readonly {
+    readonly hundredths: number
+    readonly days: number
+    readonly until: IsoDate | null
+  }[]
+} | null {
+  const carried = document['issuedPaymentTerm']
+  let value: unknown = carried
+
+  if (typeof carried === 'string') {
+    try {
+      value = JSON.parse(carried) as unknown
+    } catch {
+      return null
+    }
+  }
+
+  if (typeof value !== 'object' || value === null) {
+    return null
+  }
+
+  const term = value as Record<string, unknown>
+  const discounts = Array.isArray(term['cashDiscounts']) ? term['cashDiscounts'] : []
+
+  if (typeof term['days'] !== 'number') {
+    return null
+  }
+
+  return {
+    days: term['days'],
+    dueOn: typeof term['dueOn'] === 'string' ? (term['dueOn'] as IsoDate) : null,
+    cashDiscounts: discounts.flatMap((entry: unknown) => {
+      const discount = (entry ?? {}) as Record<string, unknown>
+
+      return typeof discount['hundredths'] === 'number' && typeof discount['days'] === 'number'
+        ? [
+            {
+              hundredths: discount['hundredths'],
+              days: discount['days'],
+              until: typeof discount['until'] === 'string' ? (discount['until'] as IsoDate) : null,
+            },
+          ]
+        : []
+    }),
+  }
+}
+
+/**
+ * Where the term an issued document froze came from, as far as can be told
+ * today: its own, or else the customer's or the setting when one of them
+ * still says the same; otherwise the days alone.
+ */
+function frozenTermFact(
+  days: number,
+  own: number | null,
+  customer: number | null,
+  setting: number | null,
+): string {
+  // Its own, as long as it still says what went out: a change of this
+  // device not sent yet may lie over the document issued elsewhere.
+  if (own !== null) {
+    return own === days ? termFact(own, null, null) : paymentTermLabel(days)
+  }
+
+  if (customer !== null && customer === days) {
+    return termFact(null, customer, null)
+  }
+
+  if (customer === null && setting !== null && setting === days) {
+    return termFact(null, null, setting)
+  }
+
+  return paymentTermLabel(days)
+}
+
+/**
+ * The cash discount an issued document froze (#329), in the words of its
+ * head, or null where it offered none.
+ */
+function frozenDiscountFact(
+  discounts: readonly {
+    readonly hundredths: number
+    readonly days: number
+    readonly until: IsoDate | null
+  }[],
+  own: boolean,
+): string | null {
+  const [discount] = discounts
+
+  if (discount === undefined) {
+    return null
+  }
+
+  const when =
+    discount.until === null
+      ? `in ${paymentTermLabel(discount.days)}`
+      : `bis ${date(discount.until)}`
+
+  return `${percentText(discount.hundredths)} % ${when}${own ? ', nur für diesen Beleg' : ''}`
+}
+
+/** The discount that applies to a document, own or the customer's, as `cashDiscountOf` picks it. */
+function appliedDiscount(document: RecordState, customer: RecordState | null) {
+  const own = discountOf(document)
+
+  return cashDiscountOf(
+    { hundredths: own?.hundredths ?? null, days: own?.days ?? null },
+    discountOf(customer),
+  )
 }
 
 /**
@@ -156,13 +325,35 @@ function HeaderFacts({
   const kind = documentKindOf(document)
   const statesTerm = statesPaymentTerm(kind)
   const own = ownTerm(document)
-  const days = own ?? setting
+  // An issued document shows what it went out with (#329); a draft what
+  // would apply to it today. One whose frozen totals came but no term went
+  // out without one, an invoice for nothing, and offers no discount either,
+  // whatever its customer has since.
+  const frozen = document['status'] === 'draft' ? null : frozenTerm(document)
+  const wentOutWithout =
+    frozen === null && document['status'] !== 'draft' && issuedTotalsOf(document) !== null
+  // One that went out without a term states none now either.
+  const days = wentOutWithout ? null : (frozen?.days ?? own ?? customerTerm(customer) ?? setting)
   const notice = statesTerm ? termNotice(document, customer, days) : null
+  const discount =
+    frozen !== null
+      ? frozenDiscountFact(frozen.cashDiscounts, discountOf(document) !== null)
+      : // Only a draft takes the discount it would have today: an issued
+        // document without a frozen term never shows its customer's.
+        document['status'] === 'draft' && offersCashDiscount(kind) && !wentOutWithout
+        ? discountFact(document, customer)
+        : null
+  const discountNotice =
+    frozen === null && discount !== null && days !== null
+      ? cashDiscountNotice(appliedDiscount(document, customer), days)
+      : null
   // An invoice that asks for nothing states no day, as `paymentTermOf` has it.
   const dueOn =
-    carriesDueDate(kind) && days !== null && billedCents !== null && billedCents > 0
-      ? addDays(text(document, 'documentDate') as IsoDate, days)
-      : null
+    frozen !== null
+      ? frozen.dueOn
+      : carriesDueDate(kind) && days !== null && billedCents !== null && billedCents > 0
+        ? addDays(text(document, 'documentDate') as IsoDate, days)
+        : null
   const intro = maybeText(document, 'introText')
   const closing = maybeText(document, 'closingText')
 
@@ -181,10 +372,32 @@ function HeaderFacts({
             label: 'Zahlungsziel',
             value: (
               <>
-                {termFact(own, setting)}
+                {frozen !== null
+                  ? frozenTermFact(frozen.days, own, customerTerm(customer), setting)
+                  : wentOutWithout
+                    ? 'keins'
+                    : termFact(own, customerTerm(customer), setting)}
                 {notice ? (
                   <span role="note" className="block font-semibold">
                     {notice}
+                  </span>
+                ) : null}
+              </>
+            ),
+          },
+        ]
+      : []),
+    // The cash discount (#329), where the document or its customer has one.
+    ...(discount !== null
+      ? [
+          {
+            label: 'Skonto',
+            value: (
+              <>
+                {discount}
+                {discountNotice ? (
+                  <span role="note" className="block font-semibold">
+                    {discountNotice}
                   </span>
                 ) : null}
               </>
@@ -233,6 +446,9 @@ interface HeadValues {
   readonly serviceUntil: string
   readonly taxTreatment: string
   readonly term: string
+  /** The document's own cash discount (#329), empty for its customer's. */
+  readonly discountPercent: string
+  readonly discountDays: string
   readonly introText: string
   readonly closingText: string
   /** Where a delivery note is delivered from (#299); empty for none. */
@@ -249,6 +465,12 @@ function storedValues(document: RecordState): HeadValues {
     serviceUntil: text(document, 'serviceUntil'),
     taxTreatment: taxTreatmentOf(document),
     term: own === null ? '' : String(own),
+    discountPercent:
+      typeof document['cashDiscountHundredths'] === 'number'
+        ? String(document['cashDiscountHundredths'] / 100).replace('.', ',')
+        : '',
+    discountDays:
+      typeof document['cashDiscountDays'] === 'number' ? String(document['cashDiscountDays']) : '',
     introText: text(document, 'introText'),
     closingText: text(document, 'closingText'),
     storeId: maybeText(document, 'storeId') ?? '',
@@ -315,13 +537,51 @@ function HeaderForm({
     }
   }
 
-  // Empty is not a mistake here, it hands the document back to the setting.
+  // Empty is not a mistake here, it hands the document back to its customer's
+  // term or the setting.
   const termRead = values.term.trim() === '' ? null : daysFrom(values.term)
   const termProblem = termRead !== null && 'problem' in termRead ? termRead.problem : null
-  const termAsTyped = termRead === null ? setting : 'days' in termRead ? termRead.days : null
+  const termAsTyped =
+    termRead === null
+      ? (customerTerm(customer) ?? setting)
+      : 'days' in termRead
+        ? termRead.days
+        : null
+  // The document's own cash discount (#329): both empty for its customer's,
+  // both zero for none; judged as the server judges it.
+  const offersDiscount = offersCashDiscount(kind)
+  const discountHundredths = cashDiscountHundredthsFrom(values.discountPercent)
+  const discountDays =
+    values.discountDays.trim() === ''
+      ? null
+      : /^\d+$/u.test(values.discountDays.trim())
+        ? Number(values.discountDays.trim())
+        : Number.NaN
+  const discountProblem = offersDiscount
+    ? cashDiscountProblem(discountHundredths, discountDays)
+    : null
+  // The rate is the field to mend when it is missing or out of range, as at
+  // the customer; otherwise the days.
+  const discountRateWrong =
+    discountHundredths === null ||
+    !Number.isInteger(discountHundredths) ||
+    discountHundredths <= 0 ||
+    discountHundredths > largestCashDiscountHundredths
   const notice = statesTerm
     ? termNotice({ ...document, documentDate: values.documentDate }, customer, termAsTyped)
     : null
+  // A discount longer than the term goes out without it (#329): said while
+  // typing, not first in the facts after saving.
+  const discountNotice =
+    offersDiscount && discountProblem === null && termAsTyped !== null
+      ? cashDiscountNotice(
+          cashDiscountOf(
+            { hundredths: discountHundredths, days: discountDays },
+            discountOf(customer),
+          ),
+          termAsTyped,
+        )
+      : null
   // The period as it is sent: a last day without a first is dropped below,
   // so it is no mistake here either.
   const periodProblem = invoice
@@ -337,7 +597,7 @@ function HeaderForm({
     // The server would refuse either with the same sentence; said here, it
     // never reaches the outbox, where a refusal would hold up everything
     // behind it. A service period that ended before it began did, until #118.
-    const problem = periodProblem ?? termProblem
+    const problem = periodProblem ?? termProblem ?? discountProblem
 
     if (problem !== null) {
       setTrouble(problem)
@@ -367,6 +627,9 @@ function HeaderForm({
         ...(statesTerm
           ? { paymentTermDays: termRead !== null && 'days' in termRead ? termRead.days : null }
           : {}),
+        ...(offersDiscount
+          ? { cashDiscountHundredths: discountHundredths, cashDiscountDays: discountDays }
+          : {}),
         introText: asTextOrNull(values.introText),
         closingText: asTextOrNull(values.closingText),
         ...(delivery ? { storeId: asTextOrNull(values.storeId) } : {}),
@@ -383,6 +646,13 @@ function HeaderForm({
   }
 
   const shownSetting = setting === null ? '' : `, ${paymentTermLabel(setting)}`
+  // A customer with a term of its own (#329) hands it to the empty field.
+  const theirs = customerTerm(customer)
+  const termHint =
+    theirs === null
+      ? `Leer lassen für das Zahlungsziel aus den Einstellungen${shownSetting}. 0 heißt sofort zahlbar.`
+      : `Leer lassen für das Zahlungsziel des Kunden, ${paymentTermLabel(theirs)}. 0 heißt sofort zahlbar.`
+  const termPlaceholder = theirs ?? setting
 
   return (
     <Panel
@@ -452,14 +722,49 @@ function HeaderForm({
               name="paymentTermDays"
               inputMode="numeric"
               numeric
-              placeholder={setting === null ? undefined : String(setting)}
+              placeholder={termPlaceholder === null ? undefined : String(termPlaceholder)}
               value={values.term}
               onChange={(event) => {
                 set('term')(event.target.value)
               }}
               {...(termProblem === null ? {} : { problem: termProblem })}
-              hint={`Leer lassen für das Zahlungsziel aus den Einstellungen${shownSetting}. 0 heißt sofort zahlbar.`}
+              hint={termHint}
             />
+          ) : null}
+          {offersDiscount ? (
+            // Under the term, in its two columns, as the board draws it (#329).
+            <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 lg:col-start-3">
+              <Field
+                label="Skonto in %"
+                name="cashDiscountPercent"
+                inputMode="decimal"
+                numeric
+                placeholder="kein"
+                value={values.discountPercent}
+                onChange={(event) => {
+                  set('discountPercent')(event.target.value)
+                }}
+                {...(discountProblem === null || !discountRateWrong
+                  ? {}
+                  : { problem: discountProblem })}
+                hint="Leer lassen für das Skonto des Kunden. 0 in beiden Feldern heißt kein Skonto."
+              />
+              <Field
+                label="Skontofrist in Tagen"
+                name="cashDiscountDays"
+                inputMode="numeric"
+                numeric
+                placeholder="kein"
+                value={values.discountDays}
+                onChange={(event) => {
+                  set('discountDays')(event.target.value)
+                }}
+                {...(discountProblem === null || discountRateWrong
+                  ? {}
+                  : { problem: discountProblem })}
+                hint="Endet spätestens mit dem Zahlungsziel."
+              />
+            </div>
           ) : null}
           {delivery ? (
             <SelectField
@@ -504,6 +809,11 @@ function HeaderForm({
         {notice ? (
           <div role="note">
             <NoteBox tone="waiting">{notice}</NoteBox>
+          </div>
+        ) : null}
+        {discountNotice ? (
+          <div role="note">
+            <NoteBox tone="waiting">{discountNotice}</NoteBox>
           </div>
         ) : null}
 
