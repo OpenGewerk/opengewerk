@@ -189,11 +189,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Löschung liest nur noch dort. Eine Mail über das, was erst später zu ihm kam, bleibt stehen (#1217), egal wie nah
   die Zeitpunkte von Mail und Umzug beieinander liegen. Das Schwärzen erreicht die Tabelle nicht: Eine spätere Löschung
   findet die Mail auch dann, wenn eine frühere die Historie im Änderungsprotokoll geschwärzt hat (ADR 0013, Nachtrag
-  vom 07.12.2026). Neu geht eine Mail über einen Auftrag auch mit der Löschung seines Objekts. „Reste schwärzen“ holt
-  das für frühere Löschungen nach. Für Mails von vor diesem Update rechnet Migration 0178 die Bezüge einmal aus dem
-  Änderungsprotokoll nach, in der Reihenfolge seiner Einträge. Einschränkung: Wo eine Löschung den Wert vor einem Umzug
+  vom 07.12.2026). Neu geht eine Mail über einen Auftrag auch mit der Löschung seines Objekts. Ob eine Mail vor der
+  Löschung geschrieben wurde, entscheidet ihr Platz im Änderungsprotokoll, nicht ihr Zeitstempel: Eine Mail aus der
+  Zeit, in der die Löschung lief, blieb sonst stehen. „Reste schwärzen“ holt das für frühere Löschungen nach. Für Mails von vor diesem Update rechnet Migration 0178 die Bezüge einmal aus dem
+  Änderungsprotokoll nach, in der Reihenfolge seiner Einträge, auch für Zeilen, die seitdem gelöscht wurden. Den
+  Kunden, den Migration 0171 bei wartenden Mails nachgetragen hat, nimmt sie nicht als Empfänger. Einschränkung: Wo eine Löschung den Wert vor einem Umzug
   schon geschwärzt hat, fehlt der Bezug, solange keine spätere Änderung ihn nennt. Die
-  Auskunft an einen Kunden nennt die Mails, die ihn oder eines seiner Objekte betrafen, mit ihren Kennungen.
+  Auskunft an einen Kunden nennt die Mails, die ihn betrafen, mit seinen Objekten darin, als Kennungen.
 - Die Löschung eines Kunden oder Objekts leert jetzt auch den Fehlertext einer Mail, die vorher fehlgeschlagen war
   (#1214, GHSA-5fh3-qwjq-hmm2). Das ist die Antwort des Mailservers, und bei einer abgelehnten Adresse nennt sie diese.
   Bisher blieb sie im Postausgang stehen. Für frühere Löschungen holt „Reste schwärzen“ unter „Einstellungen,

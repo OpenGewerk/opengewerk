@@ -516,9 +516,9 @@ describe('the answer to a customer', () => {
   it('gives which mails were about him, and none about somebody else', async () => {
     const { customer } = await seidel()
     const other = newId<'customer'>()
-    const theirs = newId<'site'>()
-    const [mine, notMine] = [newId<'task'>(), newId<'task'>()]
-    const [aboutHim, aboutThem] = [newId(), newId()]
+    const [theirs, came] = [newId<'site'>(), newId<'site'>()]
+    const [mine, notMine, before] = [newId<'task'>(), newId<'task'>(), newId<'task'>()]
+    const [aboutHim, aboutThem, aboutCame] = [newId(), newId(), newId()]
     const mail = (id: string, task: string) =>
       `insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject,
                                 body, task_id)
@@ -537,6 +537,15 @@ describe('the answer to a customer', () => {
          values ('${notMine}', '${north}', 'Zähler', current_date, 'bruno', '${theirs}');
        ${mail(aboutHim, mine)};
        ${mail(aboutThem, notMine)};
+       -- A site of the other that came to him later, with a mail from before.
+       insert into sites (id, tenant_id, customer_id, designation) values ('${came}', '${north}', '${other}', 'Remise');
+       insert into tasks (id, tenant_id, title, due_on, assignee_user_id, site_id)
+         values ('${before}', '${north}', 'Zähler', current_date, 'bruno', '${came}');
+       ${mail(aboutCame, before)};
+       commit;
+       begin;
+       set local app.user_id = 'bruno';
+       update sites set customer_id = '${customer}' where id = '${came}';
        commit;`,
     )
     const [hisSite] = (
@@ -551,13 +560,14 @@ describe('the answer to a customer', () => {
         .map(
           (row) => `${String(row['mail_id'])}:${String(row['kind'])}:${String(row['record_id'])}`,
         )
-        .filter((row) => row.startsWith(aboutHim) || row.startsWith(aboutThem))
+        .filter((row) => [aboutHim, aboutThem, aboutCame].some((mail) => row.startsWith(mail)))
         .sort(),
     ).toEqual(
       [`${aboutHim}:customer:${customer}`, `${aboutHim}:site:${hisSite?.site_id ?? ''}`].sort(),
     )
     expect(JSON.stringify(json.tables['mail_subjects'])).not.toContain(other)
     expect(JSON.stringify(json.tables['mail_subjects'])).not.toContain(theirs)
+    expect(JSON.stringify(json.tables['mail_subjects'])).not.toContain(came)
   })
 
   it('stands in the change log with who drew it, and comes again on request', async () => {

@@ -32,8 +32,10 @@ const [early, late, between] = [newId(), newId(), newId()]
 const [meter, contract, visit] = [newId(), newId(), newId()]
 const [listed, unlisted] = [newId(), newId()]
 const [overlapping, ahead] = [newId(), newId()]
+const [job, filled, reminder] = [newId(), newId(), newId()]
+const [gone, goneVisit, fromGone] = [newId(), newId(), newId()]
 
-let admin: Pool
+let admin: Pool | undefined
 let folder: string | undefined
 
 /** An entry of the log as the trigger wrote it, its fingerprint aside. */
@@ -60,7 +62,7 @@ function mail(id: string, about: string, at: string) {
 
 /** The subjects of a mail, sorted. */
 async function subjectsOf(mailId: string): Promise<string[]> {
-  const { rows } = await admin.query<{ kind: string; record_id: string }>(
+  const { rows } = await database().query<{ kind: string; record_id: string }>(
     'select kind, record_id from mail_subjects where mail_id = $1 order by kind, record_id',
     [mailId],
   )
@@ -69,6 +71,15 @@ async function subjectsOf(mailId: string): Promise<string[]> {
 }
 
 const sorted = (subjects: string[]) => [...subjects].sort()
+
+/** The pool, once `beforeAll` made it. */
+function database(): Pool {
+  if (admin === undefined) {
+    throw new Error('No database')
+  }
+
+  return admin
+}
 
 beforeAll(async () => {
   admin = await connect()
@@ -81,7 +92,7 @@ beforeAll(async () => {
   // from the first customer to the second; the other site from the first to
   // the third, the new side of that change blacked out by a deletion, and on
   // to the fourth.
-  await admin.query(
+  await database().query(
     `begin;
      set local session_replication_role = replica;
      insert into tenants (id, name) values ('${tenant}', 'Elektro Nord GmbH'), ('${otherTenant}', 'Elektro Süd GmbH');
@@ -100,7 +111,35 @@ beforeAll(async () => {
        values ${entry(900001, 'sites', site, 'customer_id', first, second, '2026-11-02 08:00+01')},
               ${entry(900002, 'sites', blacked, 'customer_id', first, null, '2026-11-02 08:00+01')},
               ${entry(900003, 'sites', blacked, 'customer_id', third, fourth, '2026-11-04 08:00+01')},
-              ${entry(900004, 'maintenance_contracts', contract, 'installation_ids', `["${meter}"]`, '[]', '2026-11-02 08:00+01')};
+              ${entry(900004, 'maintenance_contracts', contract, 'installation_ids', `["${meter}"]`, '[]', '2026-11-02 08:00+01')},
+              ${entry(900005, 'jobs', job, 'customer_id', first, second, '2026-11-02 08:00+01')},
+              -- The customers 0171 filled in for waiting mails from before 0136.
+              ${entry(900030, 'mail_outbox', filled, 'customer_id', null, second, '2026-11-20 08:00+01')},
+              ${entry(900031, 'mail_outbox', reminder, 'customer_id', null, third, '2026-11-20 08:00+01')};
+     -- A contract deleted since, which listed the installation.
+     insert into audit_entries (tenant_id, change_id, table_name, record_id, operation, field, old_value, new_value,
+                                changed_at, sequence, hash, database_role)
+       values ('${tenant}', gen_random_uuid(), 'maintenance_contracts', '${gone}', 'delete', 'installation_ids',
+               '["${meter}"]', null, '2026-11-05 08:00+01', 900006, 'x', 'opengewerk_app'),
+              ('${tenant}', gen_random_uuid(), 'maintenance_contracts', '${gone}', 'delete', 'site_id',
+               '${site}', null, '2026-11-05 08:00+01', 900007, 'x', 'opengewerk_app');
+     insert into deadlines (id, tenant_id, kind, source_id, source_label, anchor_on, due_on)
+       values ('${goneVisit}', '${tenant}', 'maintenance.visit', '${gone}', 'Wartung', current_date, current_date);
+     insert into jobs (id, tenant_id, customer_id, kind, designation)
+       values ('${job}', '${tenant}', '${second}', 'service', 'Wallbox');
+     insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                              job_id, customer_id, created_at)
+       values ('${filled}', '${tenant}', 'job_instructions', 'job_instructions:${filled}', 'Elektro Nord',
+               'erste@example.org', 'Erste', 'Auftrag', 'Wallbox', '${job}', '${second}', '2026-11-01 08:00+01');
+     insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                              customer_id, created_at)
+       values ('${reminder}', '${tenant}', 'customer_reminder',
+               'customer_reminder:maintenance:${third}:${newId()}:2026-11-01', 'Elektro Nord', 'dritte@example.org',
+               'Dritte', 'Wartung', 'Wartung', '${third}', '2026-11-01 08:00+01');
+     insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body,
+                              deadline_id, created_at)
+       values ('${fromGone}', '${tenant}', 'deadline_due', 'deadline_due:${fromGone}', 'Elektro Nord',
+               'bruno@nord.example', 'Bruno', 'Fällig', 'Wartung', '${goneVisit}', '2026-11-01 08:00+01');
      -- A mail whose transaction began before the site moved and wrote after:
      -- its place in the log comes after the move, its time before. And one
      -- the other way round, written before the move but stamped after it.
@@ -137,7 +176,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await admin.end()
+  await admin?.end()
 
   if (folder !== undefined) {
     rmSync(folder, { recursive: true, force: true })
@@ -160,6 +199,15 @@ describe('what the mails from before 0178 were about (opengewerk#1215)', () => {
     expect(await subjectsOf(ahead)).toEqual(sorted([`customer:${first}`, `site:${site}`]))
   })
 
+  it('takes the customer of a waiting mail that 0171 filled in from its links, not from that column', async () => {
+    expect(await subjectsOf(filled)).toEqual([`customer:${first}`])
+    expect(await subjectsOf(reminder)).toEqual([`customer:${third}`])
+  })
+
+  it('takes the site and installations of a contract deleted since from its deletion in the log', async () => {
+    expect(await subjectsOf(fromGone)).toEqual(sorted([`site:${elsewhere}`, `site:${site}`]))
+  })
+
   it('takes a side of a change a deletion blacked out from the change after it', async () => {
     expect(await subjectsOf(between)).toEqual(sorted([`customer:${third}`, `site:${blacked}`]))
   })
@@ -169,7 +217,7 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
   it('is what its links name when it is written, and stays when they move', async () => {
     const written = newId()
 
-    await admin.query(
+    await database().query(
       `begin;
        set local role opengewerk_app;
        select set_config('app.tenant_id', '${tenant}', true);
@@ -183,7 +231,7 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
 
     expect(await subjectsOf(written)).toEqual(sorted([`customer:${fourth}`, `site:${elsewhere}`]))
 
-    await admin.query(
+    await database().query(
       `begin;
        set local role opengewerk_app;
        select set_config('app.tenant_id', '${tenant}', true);
@@ -196,7 +244,7 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
     expect(await subjectsOf(written)).toEqual(sorted([`customer:${fourth}`, `site:${elsewhere}`]))
 
     // A change of the mail that leaves its links adds nothing they name today.
-    await admin.query(
+    await database().query(
       `update mail_outbox set task_id = task_id, subject = 'Fällig!' where id = $1`,
       [written],
     )
@@ -204,7 +252,7 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
     expect(await subjectsOf(written)).toEqual(sorted([`customer:${fourth}`, `site:${elsewhere}`]))
 
     // One that gives it another task adds what that task names now.
-    await admin.query(`update mail_outbox set task_id = $2 where id = $1`, [written, task])
+    await database().query(`update mail_outbox set task_id = $2 where id = $1`, [written, task])
 
     expect(await subjectsOf(written)).toEqual(
       sorted([`customer:${fourth}`, `site:${elsewhere}`, `customer:${second}`, `site:${site}`]),
@@ -213,7 +261,7 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
 
   it('lets the application change and remove none, and add none beside a mail of another business', async () => {
     const attempt = async (statement: string) => {
-      const application = await admin.connect()
+      const application = await database().connect()
 
       try {
         await application.query('begin')
@@ -225,14 +273,22 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
       } catch (error) {
         return (error as Error).message
       } finally {
-        await application.query('rollback')
-        application.release()
+        let broken: Error | undefined
+
+        try {
+          await application.query('rollback')
+        } catch (error) {
+          broken = error as Error
+        } finally {
+          // A connection whose rollback failed is not handed back to the pool.
+          application.release(broken)
+        }
       }
     }
 
     const southern = newId()
 
-    await admin.query(
+    await database().query(
       `begin;
        set local session_replication_role = replica;
        insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject, body)
@@ -254,5 +310,79 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
       ),
     ).toContain('row-level security')
     expect(await subjectsOf(early)).toEqual(sorted([`customer:${first}`, `site:${site}`]))
+  })
+
+  // A mail written while a deletion runs stands before or after all of it in
+  // the log, whatever its time says: the times are when the transactions
+  // began.
+  it('takes a mail into a deletion by its place in the log, not by its time', async () => {
+    const [atSite, before, after, toHim] = [newId(), newId(), newId(), newId()]
+    const [erasure, ofHim] = [newId<'erasure'>(), newId<'erasure'>()]
+    const write = (statements: string) =>
+      database().query(
+        `begin;
+         select set_config('app.tenant_id', '${tenant}', true);
+         select set_config('app.user_id', 'bruno', true);
+         ${statements};
+         commit;`,
+      )
+    const jobMail = (id: string, at: string) =>
+      `insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject,
+                                body, job_id, created_at)
+       values ('${id}', '${tenant}', 'job_instructions', 'job_instructions:${id}', 'Elektro Nord',
+               'vierte@example.org', 'Vierte', 'Auftrag', 'Anderswo', '${atSite}', ${at})`
+
+    await write(
+      `insert into jobs (id, tenant_id, customer_id, site_id, kind, designation)
+         values ('${atSite}', '${tenant}', '${fourth}', '${elsewhere}', 'service', 'Wallbox')`,
+    )
+    // Before the deletion in the log, stamped after it.
+    await write(jobMail(before, 'now()'))
+    await write(
+      `insert into erasures (id, tenant_id, kind, record_id, label, automatic, redactions, created_by, created_at)
+         values ('${erasure}', '${tenant}', 'site', '${elsewhere}', 'Anderswo', false, 0, 'bruno',
+                 now() - interval '1 hour')`,
+    )
+    // After it in the log, stamped before it.
+    await write(jobMail(after, "now() - interval '2 hours'"))
+    // A mail to a customer goes with him even when it came after his deletion.
+    await write(
+      `insert into erasures (id, tenant_id, kind, record_id, label, automatic, redactions, created_by)
+         values ('${ofHim}', '${tenant}', 'customer', '${third}', 'Dritte', false, 0, 'bruno')`,
+    )
+    await write(
+      `insert into mail_outbox (id, tenant_id, kind, cause, sender_name, recipient_address, recipient_name, subject,
+                                body, customer_id)
+       values ('${toHim}', '${tenant}', 'job_received', 'job_received:${toHim}', 'Elektro Nord', 'dritte@example.org',
+               'Dritte', 'Anfrage', 'Danke', '${third}')`,
+    )
+
+    const reader = await database().connect()
+    let found: string[]
+    let broken: Error | undefined
+
+    try {
+      await reader.query('begin')
+      await reader.query("select set_config('app.tenant_id', $1, true)", [tenant])
+      found = (
+        await reader.query<{ erasure_id: string; mail_id: string }>(
+          'select erasure_id, mail_id from erasure_mails(array[$1, $2]::uuid[])',
+          [erasure, ofHim],
+        )
+      ).rows.map((row) => `${row.erasure_id === erasure ? 'site' : 'customer'}:${row.mail_id}`)
+      await reader.query('commit')
+    } catch (error) {
+      broken = error as Error
+      await reader.query('rollback').catch((failed: unknown) => {
+        broken = failed as Error
+      })
+      throw error
+    } finally {
+      reader.release(broken)
+    }
+
+    expect(
+      found.filter((row) => [before, after, toHim].some((mail) => row.endsWith(mail))).sort(),
+    ).toEqual([`customer:${toHim}`, `site:${before}`])
   })
 })

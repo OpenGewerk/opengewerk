@@ -188,13 +188,15 @@ ALTER TABLE "mail_outbox" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 -- its keys in the change log as far as that still holds it: which key a
 -- field held from which place in the log until which. A logged write waits
 -- for every other of the business until it commits, so the places keep the
--- order in which a mail and a move saw each other; the times are when their
+-- order in which a mail and a move saw each other (a mail that read its links
+-- before it was written reads them again after, `writeUnlessOvertaken`, and
+-- starts over if they changed); the times are when their
 -- transactions began. A mail is placed by its own first entry; one without
 -- an entry falls back on its time, and the time since a value held is then
 -- the latest among the changes up to it. A side of a change that a deletion
 -- blacked out takes the other side of its neighbour, or the value of today
 -- after the last change. A field that never changed holds its value of today
--- for all time. As the owner, past the policies of the tables it reads; the
+-- for all time, a row deleted since the one it had when it went. As the owner, past the policies of the tables it reads; the
 -- change log is open to the owner.
 CREATE TEMPORARY TABLE mail_subject_links AS
 	WITH moves AS (
@@ -221,6 +223,11 @@ CREATE TEMPORARY TABLE mail_subject_links AS
 		UNION ALL SELECT r.tenant_id, 'defects', r.id, 'installation_id', r.installation_id FROM defects r
 		UNION ALL SELECT r.tenant_id, 'defects', r.id, 'job_id', r.job_id FROM defects r
 		UNION ALL SELECT r.tenant_id, 'maintenance_contracts', r.id, 'site_id', r.site_id FROM maintenance_contracts r
+		-- A row deleted since holds what it held when it went.
+		UNION ALL
+		SELECT a.tenant_id, a.table_name, a.record_id, a.field, nullif(a.old_value, '')::uuid
+		  FROM audit_entries a
+		 WHERE a.operation = 'delete' AND ((a.table_name = 'sites' AND a.field IN ('customer_id')) OR (a.table_name = 'jobs' AND a.field IN ('customer_id', 'site_id')) OR (a.table_name = 'tasks' AND a.field IN ('customer_id', 'site_id', 'job_id')) OR (a.table_name = 'documents' AND a.field IN ('customer_id')) OR (a.table_name = 'deadlines' AND a.field IN ('customer_id', 'site_id', 'job_id', 'document_id', 'installation_id')) OR (a.table_name = 'installations' AND a.field IN ('site_id')) OR (a.table_name = 'appliances' AND a.field IN ('site_id')) OR (a.table_name = 'defects' AND a.field IN ('installation_id', 'job_id')) OR (a.table_name = 'maintenance_contracts' AND a.field IN ('site_id')))
 	),
 	steps AS (
 		SELECT m.tenant_id, m.tbl, m.id, m.fld, m.sequence, m.new_value AS val,
@@ -255,12 +262,19 @@ CREATE INDEX ON mail_subject_links (tenant_id, tbl, id, fld);--> statement-break
 ANALYZE mail_subject_links;--> statement-breakpoint
 -- Which installations a maintenance contract listed from when until when,
 -- from the changes of its list in the change log, the same way; a contract
--- whose list never changed lists today's for all time.
+-- whose list never changed lists today's for all time, or, deleted since,
+-- the one it had when it went.
 CREATE TEMPORARY TABLE mail_subject_lists AS
 	WITH moves AS (
 		SELECT a.tenant_id, a.record_id AS id, a.sequence, a.old_value, a.new_value, a.changed_at
 		  FROM audit_entries a
 		 WHERE a.operation = 'update' AND a.table_name = 'maintenance_contracts' AND a.field = 'installation_ids'
+	),
+	gone AS (
+		SELECT a.tenant_id, a.record_id AS id, a.old_value
+		  FROM audit_entries a
+		 WHERE a.operation = 'delete' AND a.table_name = 'maintenance_contracts' AND a.field = 'installation_ids'
+		   AND a.old_value IS NOT NULL
 	),
 	steps AS (
 		SELECT m.tenant_id, m.id, m.sequence, m.new_value AS val, lead(m.old_value) OVER w AS next_old,
@@ -276,12 +290,14 @@ CREATE TEMPORARY TABLE mail_subject_lists AS
 	held AS (
 		SELECT s.tenant_id, s.id,
 		       coalesce(s.val, s.next_old,
-		                CASE WHEN s.next_sequence IS NULL THEN to_jsonb(c.installation_ids)::text END) AS val,
+		                CASE WHEN s.next_sequence IS NULL
+		                     THEN coalesce(to_jsonb(c.installation_ids)::text, g.old_value) END) AS val,
 		       s.since,
 		       lead(s.since) OVER (PARTITION BY s.tenant_id, s.id ORDER BY s.sequence) AS until,
 		       s.sequence AS from_seq, s.next_sequence AS to_seq
 		  FROM steps s
 		  LEFT JOIN maintenance_contracts c ON c.tenant_id = s.tenant_id AND c.id = s.id
+		  LEFT JOIN gone g ON g.tenant_id = s.tenant_id AND g.id = s.id
 	)
 	SELECT h.tenant_id, h.id AS contract_id, i.value::uuid AS installation_id, h.since, h.until, h.from_seq, h.to_seq
 	  FROM held h
@@ -291,7 +307,14 @@ CREATE TEMPORARY TABLE mail_subject_lists AS
 	SELECT c.tenant_id, c.id, ci.id, '-infinity'::timestamptz, NULL::timestamptz, 0, NULL::bigint
 	  FROM maintenance_contracts c
 	 CROSS JOIN LATERAL unnest(c.installation_ids) AS ci (id)
-	 WHERE NOT EXISTS (SELECT 1 FROM moves m WHERE m.tenant_id = c.tenant_id AND m.id = c.id);--> statement-breakpoint
+	 WHERE NOT EXISTS (SELECT 1 FROM moves m WHERE m.tenant_id = c.tenant_id AND m.id = c.id)
+	UNION ALL
+	-- A contract deleted since lists what it listed when it went.
+	SELECT g.tenant_id, g.id, i.value::uuid, '-infinity'::timestamptz, NULL::timestamptz, 0, NULL::bigint
+	  FROM gone g
+	 CROSS JOIN LATERAL jsonb_array_elements_text(g.old_value::jsonb) AS i (value)
+	 WHERE jsonb_typeof(g.old_value::jsonb) = 'array'
+	   AND NOT EXISTS (SELECT 1 FROM moves m WHERE m.tenant_id = g.tenant_id AND m.id = g.id);--> statement-breakpoint
 CREATE INDEX ON mail_subject_lists (tenant_id, contract_id);--> statement-breakpoint
 ANALYZE mail_subject_lists;--> statement-breakpoint
 -- Every mail with the place of its first entry in the change log, if any.
@@ -412,7 +435,17 @@ SELECT DISTINCT s.tenant_id, s.mail_id, s.kind, s.record_id
 	  JOIN deadlines d ON d.tenant_id = o.tenant_id AND d.kind = 'privacy.erasure_request' AND d.task_id = o.task_id
 	  JOIN erasure_requests r ON r.tenant_id = d.tenant_id AND r.id = d.source_id
 	UNION ALL
-	SELECT o.tenant_id, o.id, 'customer', o.customer_id FROM mail_outbox o WHERE o.customer_id IS NOT NULL
+	SELECT o.tenant_id, o.id, 'customer', o.customer_id
+	  FROM mail_outbox o
+	 WHERE o.customer_id IS NOT NULL
+	   AND NOT EXISTS (SELECT 1 FROM audit_entries a
+	                    WHERE a.tenant_id = o.tenant_id AND a.table_name = 'mail_outbox' AND a.record_id = o.id
+	                      AND a.operation = 'update' AND a.field = 'customer_id')
+	UNION ALL
+	SELECT o.tenant_id, o.id, 'customer', split_part(o.cause, ':', 3)::uuid
+	  FROM mail_outbox o
+	 WHERE o.kind::text = 'customer_reminder'
+	   AND split_part(o.cause, ':', 3) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
   ) AS s (tenant_id, mail_id, kind, record_id)
  WHERE s.record_id IS NOT NULL;--> statement-breakpoint
 DROP TABLE mail_subject_links;--> statement-breakpoint
@@ -434,13 +467,17 @@ ALTER TABLE "mail_outbox" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "mail_subjects" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 -- The mails of a deletion: every mail that was about the deleted customer or
 -- site when it was written, as `mail_subjects` holds it, and written before
--- the deletion; one about a task deleted by then whenever it was written, and
--- one about a deadline up to an hour after it, unless it says the deletion.
--- Then every mail to the customer, every reminder to him from before 0136,
--- named by its cause alone, and the mails about the task of a request to
--- delete him. A mail about what was his and has moved since goes with him,
--- one about what came to him later does not, whatever the times of the mail
--- and the move say (opengewerk#1215). With erasures, only their own mails.
+-- the deletion; a mail to the customer whenever it was written, one about a
+-- task deleted by then likewise, and one about a deadline up to an hour after
+-- it, unless it says the deletion. Before means before in the change log: a
+-- logged write waits for every other of the business until it commits, so a
+-- mail written while the deletion ran stands before or after all of it, and
+-- the time of either is only when its transaction began. Without an entry of
+-- either there, their times decide. Then every reminder to him from before
+-- 0136, named by its cause alone, and the mails about the task of a request
+-- to delete him. A mail about what was his and has moved since goes with
+-- him, one about what came to him later does not (opengewerk#1215). With
+-- erasures, only their own mails.
 DROP FUNCTION IF EXISTS "erasure_mails"();--> statement-breakpoint
 CREATE FUNCTION "erasure_mails"(p_erasures uuid[] DEFAULT NULL) RETURNS TABLE (erasure_id uuid, mail_id uuid)
 	LANGUAGE sql
@@ -448,15 +485,30 @@ CREATE FUNCTION "erasure_mails"(p_erasures uuid[] DEFAULT NULL) RETURNS TABLE (e
 	SET search_path = pg_catalog, public, pg_temp
 	-- By hashing: right after many mails or deletions were written, the
 	-- statistics still count a few, and nested loops would read the outbox
-	-- once for every deletion.
+	-- once for every deletion. The places in the change log are read per row,
+	-- through its index.
 	SET enable_nestloop = off
 AS $$
 	WITH tenant AS (SELECT nullif(current_setting('app.tenant_id', true), '')::uuid AS id),
-	erased AS (
-		SELECT e.id, e.kind::text AS kind, e.record_id, e.created_at
+	erased AS MATERIALIZED (
+		SELECT e.id, e.kind::text AS kind, e.record_id, e.created_at,
+		       (SELECT min(a.sequence) FROM public.audit_entries a
+		         WHERE a.tenant_id = e.tenant_id AND a.table_name = 'erasures' AND a.record_id = e.id
+		           AND a.operation = 'insert') AS place
 		  FROM public.erasures e, tenant
 		 WHERE e.tenant_id = tenant.id AND e.kind::text IN ('customer', 'site')
 		   AND (p_erasures IS NULL OR e.id = ANY (p_erasures))
+	),
+	candidates AS MATERIALIZED (
+		SELECT e.id AS erasure_id, e.kind, e.record_id, e.created_at AS erased_at, e.place AS erased_place,
+		       o.id AS mail_id, o.created_at, o.customer_id, o.task_id, o.deadline_id, o.subject,
+		       (SELECT min(a.sequence) FROM public.audit_entries a
+		         WHERE a.tenant_id = o.tenant_id AND a.table_name = 'mail_outbox' AND a.record_id = o.id
+		           AND a.operation = 'insert') AS place
+		  FROM erased e
+		  JOIN public.mail_subjects s ON s.kind = e.kind AND s.record_id = e.record_id
+		  JOIN public.mail_outbox o ON o.tenant_id = s.tenant_id AND o.id = s.mail_id, tenant
+		 WHERE s.tenant_id = tenant.id
 	),
 	-- The reminders from before 0136 that name a customer in their cause
 	-- alone, read once: joined by an expression, the outbox would be read
@@ -467,16 +519,15 @@ AS $$
 		  FROM public.mail_outbox o, tenant
 		 WHERE o.kind::text = 'customer_reminder' AND o.customer_id IS NULL AND o.tenant_id = tenant.id
 	)
-	SELECT e.id, o.id
-	  FROM erased e
-	  JOIN public.mail_subjects s ON s.kind = e.kind AND s.record_id = e.record_id
-	  JOIN public.mail_outbox o ON o.tenant_id = s.tenant_id AND o.id = s.mail_id, tenant
-	 WHERE s.tenant_id = tenant.id
-	   AND (o.created_at <= e.created_at
-	     OR EXISTS (SELECT 1 FROM public.tasks t
-	                 WHERE t.tenant_id = o.tenant_id AND t.id = o.task_id AND t.deleted_at <= e.created_at)
-	     OR (o.deadline_id IS NOT NULL AND o.created_at < e.created_at + interval '1 hour'
-	         AND o.subject NOT LIKE '%, Gelöscht'))
+	SELECT c.erasure_id, c.mail_id
+	  FROM candidates c
+	 WHERE (CASE WHEN c.place IS NOT NULL AND c.erased_place IS NOT NULL THEN c.place < c.erased_place
+	             ELSE c.created_at <= c.erased_at END)
+	    OR (c.kind = 'customer' AND c.customer_id = c.record_id)
+	    OR EXISTS (SELECT 1 FROM public.tasks t
+	                WHERE t.id = c.task_id AND t.deleted_at <= c.erased_at)
+	    OR (c.deadline_id IS NOT NULL AND c.created_at < c.erased_at + interval '1 hour'
+	        AND c.subject NOT LIKE '%, Gelöscht')
 	UNION
 	SELECT e.id, o.id
 	  FROM erased e
@@ -485,11 +536,6 @@ AS $$
 	                         AND d.kind = 'privacy.erasure_request' AND d.task_id IS NOT NULL
 	  JOIN public.mail_outbox o ON o.tenant_id = d.tenant_id AND o.task_id = d.task_id, tenant
 	 WHERE e.kind = 'customer' AND r.tenant_id = tenant.id
-	UNION
-	SELECT e.id, o.id
-	  FROM erased e
-	  JOIN public.mail_outbox o ON o.customer_id = e.record_id, tenant
-	 WHERE e.kind = 'customer' AND o.tenant_id = tenant.id
 	UNION
 	-- A reminder to him from before 0136 names him in its cause alone,
 	-- customer_reminder:<kind>:<customer>:..., read as its third part.

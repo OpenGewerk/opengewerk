@@ -690,11 +690,19 @@ async function customerReport(
   reached.add('secrets', await rowsWhere(tx, schema, 'secrets', 'record_id', ids))
   reached.add('sync_conflicts', await rowsWhere(tx, schema, 'sync_conflicts', 'record_id', ids))
   reached.add('mail_outbox', await mailsTo(tx, schema, [customer['email']]))
-  // Which mails were about it or one of its sites when they were written
-  // (opengewerk#1215): keys alone, by the customer or site they name.
+  // Which mails were about it when they were written, and which of its sites
+  // each named (opengewerk#1215): keys alone. A mail about a site of it from
+  // when the site was another customer's stays out; it was not about him.
+  const subjects = await rowsWhere(tx, schema, 'mail_subjects', 'record_id', [customerId, ...ids])
+  const aboutHim = new Set(
+    subjects
+      .filter((row) => row['kind'] === 'customer' && row['record_id'] === customerId)
+      .map((row) => row['mail_id']),
+  )
+
   reached.add(
     'mail_subjects',
-    await rowsWhere(tx, schema, 'mail_subjects', 'record_id', [customerId, ...ids]),
+    subjects.filter((row) => aboutHim.has(row['mail_id'])),
   )
 
   return finish(tx, 'customer', customerId, reached, [])

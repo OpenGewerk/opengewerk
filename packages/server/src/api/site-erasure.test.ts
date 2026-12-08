@@ -1014,14 +1014,13 @@ describe('deleting a site (#848)', () => {
       { cause: `task_due:${task}:before`, subject: '', last_error: 'Objekt gelöscht' },
     ])
 
-    // Their values in the log are blacked out with the reason of the deletion,
-    // those of the mail from after it are not, and its line counts every
-    // value it blacked out.
+    // Their values in the log are gone, blacked out with the reason of the
+    // deletion, those of the mail from after it are still there, and its line
+    // counts every value it blacked out.
     const reason = erasureKindWords.site.reason
     const log = await admin.query<{ cause: string; open: number; redacted: number }>(
       `select o.cause,
-              count(*) filter (where (a.old_value is not null and old_side.entry_id is null)
-                                  or (a.new_value is not null and new_side.entry_id is null))::int as open,
+              count(*) filter (where a.old_value is not null or a.new_value is not null)::int as open,
               count(old_side.entry_id) filter (where old_side.reason = $1)::int
                 + count(new_side.entry_id) filter (where new_side.reason = $1)::int as redacted
          from mail_outbox o
@@ -1033,7 +1032,11 @@ describe('deleting a site (#848)', () => {
       [reason],
     )
 
-    expect(log.rows.length).toBeGreaterThan(1)
+    // Every mail of the test has its entries: none can slip through by having none.
+    expect(log.rows.map((row) => row.cause)).toEqual([
+      `task_due:${task}:after`,
+      `task_due:${task}:before`,
+    ])
 
     for (const row of log.rows) {
       if (row.cause.endsWith(':after')) {
