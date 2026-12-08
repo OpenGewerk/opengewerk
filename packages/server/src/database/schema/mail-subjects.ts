@@ -1,7 +1,16 @@
 import { tenantIsolation } from '@opengewerk/platform-server'
 import { applicationRole, tenantColumn } from '@opengewerk/platform-server/schema'
 import { sql } from 'drizzle-orm'
-import { boolean, check, index, pgPolicy, pgTable, primaryKey, text, uuid } from 'drizzle-orm/pg-core'
+import {
+  boolean,
+  check,
+  index,
+  pgPolicy,
+  pgTable,
+  primaryKey,
+  text,
+  uuid,
+} from 'drizzle-orm/pg-core'
 
 /** Whom a mail can be about: a customer or a site, as a deletion erases them. */
 export const mailSubjectKinds = ['customer', 'site'] as const
