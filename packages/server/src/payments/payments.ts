@@ -2177,6 +2177,9 @@ export async function bookPendingPayments(
             invoice,
             splits[index] as BilledAmount,
             `Zahlung ${invoice.number ?? ''}`,
+            // A discount with it, which no payment from before #327 has;
+            // passed all the same, so that this way books what `allocate` does.
+            (allocation.discountSplit as BilledAmount | null) ?? null,
           )
         }
       }
