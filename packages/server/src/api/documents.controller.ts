@@ -287,16 +287,28 @@ function checkPaymentTerm(values: Partial<Record<string, unknown>>): void {
 }
 
 /**
- * Refuses a cash discount no form would send (#329). The two fields go
- * together: a route that changes one names the other as well, so that the
- * pair is judged as it will be stored.
+ * Refuses a cash discount no form would send (#329), judged as the pair will
+ * be stored (#1232): a change that brings one of the two fields is judged
+ * with the other as the document holds it, as the sync and the route of the
+ * customer do. One half set to null beside the other kept is half a discount.
  */
-function checkCashDiscount(values: Partial<Record<string, unknown>>): void {
+function checkCashDiscount(
+  values: Partial<Record<string, unknown>>,
+  stored: { readonly hundredths: unknown; readonly days: unknown } = {
+    hundredths: null,
+    days: null,
+  },
+): void {
   if (values['cashDiscountHundredths'] === undefined && values['cashDiscountDays'] === undefined) {
     return
   }
 
-  const problem = cashDiscountProblem(values['cashDiscountHundredths'], values['cashDiscountDays'])
+  const problem = cashDiscountProblem(
+    values['cashDiscountHundredths'] === undefined
+      ? stored.hundredths
+      : values['cashDiscountHundredths'],
+    values['cashDiscountDays'] === undefined ? stored.days : values['cashDiscountDays'],
+  )
 
   if (problem !== null) {
     throw new BadRequestException(problem)
@@ -389,11 +401,27 @@ export class DocumentsController {
     const values = pick(body, writableFields)
     requireSomething(values)
     checkPaymentTerm(values)
-    checkCashDiscount(values)
     checkTexts(values)
 
     return this.database.forTenant(identity, async (tx) => {
       await requireReferences(tx, documents, values, false)
+
+      // The discount as it stands, under the lock the update takes anyway.
+      if (
+        values['cashDiscountHundredths'] !== undefined ||
+        values['cashDiscountDays'] !== undefined
+      ) {
+        const [stored] = await tx
+          .select({
+            hundredths: documents.cashDiscountHundredths,
+            days: documents.cashDiscountDays,
+          })
+          .from(documents)
+          .where(and(eq(documents.id, id as DocumentId), isNull(documents.deletedAt)))
+          .for('no key update')
+
+        checkCashDiscount(values, stored)
+      }
 
       // The period as it was, read under the lock the update takes anyway, so
       // that the day of a maintenance follows a period that moves and not one

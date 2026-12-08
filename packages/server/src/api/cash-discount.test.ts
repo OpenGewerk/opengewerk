@@ -425,6 +425,50 @@ describe('a cash discount somebody enters (#329)', () => {
       ).message,
     ).toBe('Das Skonto liegt über 0 und höchstens bei 20 %.')
 
+    // Half the pair set to null beside the other kept is half a discount, as
+    // the sync has it, said by the route and not first by the database (#1232).
+    await http()
+      .patch(`/documents/${id}`)
+      .set('x-test-identity', north.office)
+      .send({ cashDiscountHundredths: 200, cashDiscountDays: 10 })
+      .expect(200)
+
+    for (const half of [{ cashDiscountHundredths: null }, { cashDiscountDays: null }]) {
+      expect(
+        (
+          (
+            await http()
+              .patch(`/documents/${id}`)
+              .set('x-test-identity', north.office)
+              .send(half)
+              .expect(400)
+          ).body as { message: string }
+        ).message,
+      ).toBe('Zum Skonto gehören der Satz in Prozent und die Frist in Tagen.')
+    }
+
+    // One half beside the other kept is a whole pair, and goes through.
+    await http()
+      .patch(`/documents/${id}`)
+      .set('x-test-identity', north.office)
+      .send({ cashDiscountDays: 12 })
+      .expect(200)
+    expect(
+      (
+        await admin.query<{ hundredths: number; days: number }>(
+          'select cash_discount_hundredths as hundredths, cash_discount_days as days from documents where id = $1',
+          [id],
+        )
+      ).rows,
+    ).toEqual([{ hundredths: 200, days: 12 }])
+
+    // Both cleared together is no discount of its own.
+    await http()
+      .patch(`/documents/${id}`)
+      .set('x-test-identity', north.office)
+      .send({ cashDiscountHundredths: null, cashDiscountDays: null })
+      .expect(200)
+
     const operation = (...changes: readonly (readonly [string, unknown, unknown?])[]) => ({
       id: newId<'operation'>(),
       entity: 'documents',
