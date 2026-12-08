@@ -54,12 +54,17 @@ fail() {
 # would ask the volume while the first moves the cluster, and stop the
 # database the first is moving or migrating. Held until this script ends,
 # also when it is killed, so none is left behind. Where the system has no
-# flock, starts are not held apart, as before. Opened for reading: the update
-# from the office starts as root, and a file it made is one the owner of the
-# installation may read but not write.
+# flock, starts are not held apart, as before. Opened for writing where this
+# user may, since NFS locks only a descriptor open for writing; for reading
+# where not: the update from the office starts as root, and a file it made is
+# one the owner of the installation may read but not write.
 if command -v flock > /dev/null 2>&1; then
   [ -e "$here/.start.lock" ] || : > "$here/.start.lock"
-  exec 9< "$here/.start.lock"
+  if [ -w "$here/.start.lock" ]; then
+    exec 9<> "$here/.start.lock"
+  else
+    exec 9< "$here/.start.lock"
+  fi
   flock -n 9 ||
     fail 'Für diese Instanz läuft gerade ein anderer Start. Dieser ändert nichts; ist der andere durch, läuft die Instanz.'
 fi
