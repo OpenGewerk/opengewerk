@@ -767,4 +767,38 @@ absent 'run --rm --no-deps postgres-upgrade'
 printf '%s' "$out" | grep -qF 'nach dem Umzug noch einmal benutzt'
 check 'Umzug der Datenbank: nur bei einem Cluster der Fassung davor, vor der Migration, ein gescheiterter hält den Start an'
 
+# One start at a time for an installation (opengewerk#1197): while another
+# holds the lock, a start ends at once and asks nothing. Only where the
+# system has flock, as start.sh itself.
+if command -v flock > /dev/null 2>&1; then
+  lock="$work/docker/.start.lock"
+  : > "$CALLS"
+  (
+    exec 9> "$lock"
+    flock 9
+    sleep 3
+  ) &
+  holder=$!
+  for _ in $(seq 50); do
+    if ! flock -n "$lock" true; then
+      break
+    fi
+    sleep 0.1
+  done
+  if out=$(CLUSTER=older OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+    printf 'FEHLER: start.sh lief neben einem anderen Start
+'
+    exit 1
+  fi
+  wait "$holder"
+  if [ -s "$CALLS" ]; then
+    printf 'FEHLER: start.sh fragte neben einem anderen Start schon etwas:
+'
+    cat "$CALLS"
+    exit 1
+  fi
+  printf '%s' "$out" | grep -qF 'Für diese Instanz läuft gerade ein anderer Start'
+  check 'Ein Start zur Zeit: neben einem anderen endet er, bevor er etwas fragt'
+fi
+
 echo 'Startskript: alles in Ordnung.'

@@ -24,6 +24,11 @@ services:
       POSTGRES_USER: opengewerk
       POSTGRES_PASSWORD: opengewerk
       POSTGRES_DB: opengewerk_test
+    # In memory, not in the volume the image asks for: an anonymous volume
+    # outlives a new image of the container, and the next major version of
+    # PostgreSQL refuses the cluster of the one before in it (opengewerk#1197).
+    tmpfs:
+      - /var/lib/postgresql
     ports:
       - '127.0.0.1:5433:5432'
     healthcheck:

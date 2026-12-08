@@ -50,6 +50,17 @@ fail() {
   exit 1
 }
 
+# One start at a time for an installation (opengewerk#1197): a second one
+# would ask the volume while the first moves the cluster, and stop the
+# database the first is moving or migrating. Held until this script ends,
+# also when it is killed, so none is left behind. Where the system has no
+# flock, starts are not held apart, as before.
+if command -v flock > /dev/null 2>&1; then
+  exec 9> "$here/.start.lock"
+  flock -n 9 ||
+    fail 'Für diese Instanz läuft gerade ein anderer Start. Dieser ändert nichts; ist der andere durch, läuft die Instanz.'
+fi
+
 # The prefix goes into the name of a variable that is read with eval below,
 # so it is held to what a name of a variable may be and nothing more.
 case "$APPLICATION_PREFIX" in
