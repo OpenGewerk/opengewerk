@@ -2012,7 +2012,13 @@ function statementsOf(text: string): string[] {
 
     // psql ends a statement at its semicolon, also where drizzle's marker
     // follows it on the same line.
-    if (!quoted && line.replace(/--> statement-breakpoint\s*$/u, '').trimEnd().endsWith(';')) {
+    if (
+      !quoted &&
+      line
+        .replace(/--> statement-breakpoint\s*$/u, '')
+        .trimEnd()
+        .endsWith(';')
+    ) {
       statements.push(current)
       current = ''
     }
