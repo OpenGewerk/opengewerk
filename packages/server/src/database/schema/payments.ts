@@ -85,6 +85,13 @@ export const payments = pgTable(
  *
  * Never changed and never removed on its own: it goes with its payment, which
  * is reversed as a whole.
+ *
+ * A `release` (#330) gives back to its payment what a Rechnungskorrektur took
+ * off an invoice the payment had paid: it names the invoice and the
+ * correction, and the part of the invoice it stands for in `split`, net and
+ * tax by rate. What it gives back is the customer's credit again, as an
+ * overpayment is (#327). It counts against what the payment paid on the
+ * invoice, never for it.
  */
 export const paymentAllocations = pgTable(
   'payment_allocations',
@@ -107,6 +114,8 @@ export const paymentAllocations = pgTable(
      */
     discountCents: integer('discount_cents').notNull().default(0),
     discountSplit: jsonb('discount_split'),
+    /** The Rechnungskorrektur a release gives back for (#330). Empty for every other kind. */
+    correctionId: reference<'document'>('correction_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -123,14 +132,27 @@ export const paymentAllocations = pgTable(
       name: 'payment_allocations_document_in_tenant',
     }).onDelete('restrict'),
     check('payment_allocations_amount_positive', sql`${table.amountCents} > 0`),
-    check('payment_allocations_kind_known', sql`${table.kind} in ('invoice', 'refund')`),
+    foreignKey({
+      columns: [table.tenantId, table.correctionId],
+      foreignColumns: [documents.tenantId, documents.id],
+      name: 'payment_allocations_correction_in_tenant',
+    }).onDelete('restrict'),
+    check('payment_allocations_kind_known', sql`${table.kind} in ('invoice', 'refund', 'release')`),
     check(
       'payment_allocations_invoice_names_document',
-      sql`(${table.kind} = 'invoice') = (${table.documentId} is not null)`,
+      sql`(${table.kind} in ('invoice', 'release')) = (${table.documentId} is not null)`,
+    ),
+    check(
+      'payment_allocations_release_names_correction',
+      sql`(${table.kind} = 'release') = (${table.correctionId} is not null)`,
+    ),
+    check(
+      'payment_allocations_release_with_split',
+      sql`${table.kind} <> 'release' or ${table.split} is not null`,
     ),
     check(
       'payment_allocations_refund_without_split',
-      sql`${table.kind} = 'invoice' or ${table.split} is null`,
+      sql`${table.kind} <> 'refund' or ${table.split} is null`,
     ),
     check('payment_allocations_discount_not_negative', sql`${table.discountCents} >= 0`),
     check(

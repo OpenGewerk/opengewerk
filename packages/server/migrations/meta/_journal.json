@@ -1268,6 +1268,13 @@
       "when": 1796767971329,
       "tag": "0180_journal_entry_taxation",
       "breakpoints": true
+    },
+    {
+      "idx": 181,
+      "version": "7",
+      "when": 1796774078268,
+      "tag": "0181_allocation_release",
+      "breakpoints": true
     }
   ]
 }
