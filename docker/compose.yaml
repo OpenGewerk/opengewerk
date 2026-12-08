@@ -83,8 +83,9 @@ services:
   # The move of a cluster of the version of PostgreSQL before onto the one
   # above (opengewerk#1197). start.sh runs both services, and only when the
   # volume holds a cluster of an older version and none of the current one:
-  # the image of the database would otherwise set up an empty cluster beside
-  # it, and the migration would run on that. Neither starts with the stack.
+  # the image of the database of a new major version does not start on such a
+  # volume, and with it neither does the instance. Neither starts with the
+  # stack.
   #
   # The programs of the version before. Docker fills the volume with /usr/local
   # of this image the first time it is mounted, and that is all the service

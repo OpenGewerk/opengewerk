@@ -5,14 +5,15 @@
 # /opt/previous and the volume of the database under /var/lib/postgresql.
 #
 # The images from PostgreSQL 18 on keep a cluster per major version beside
-# each other, /var/lib/postgresql/<version>/docker. A newer image finds no
-# cluster of its own version and would set up an empty one; this moves the
+# each other, /var/lib/postgresql/<version>/docker. A newer image that finds
+# only the cluster of an older version does not start at all; this moves the
 # data over first, with pg_upgrade in its copy mode. The cluster before stays
-# as it was, untouched: it is the way back, with the image before, until it is
-# removed by hand (docs/betrieb.md).
+# as it was: it is the way back, with the image before, until it is removed by
+# hand (docs/betrieb.md).
 #
 # Ends with 0 when there is nothing to move or the move went through, and with
-# 1 and a sentence on what happened otherwise. Prints no value of the database.
+# 1 and a sentence on what happened otherwise; then nothing of the new cluster
+# is left but the log of pg_upgrade. Prints no value of the database.
 set -eu
 
 say() {
@@ -31,6 +32,7 @@ new=$root/$new_major/docker
 # off leaves no cluster of the new version that the next start would take for
 # a whole one.
 work=$root/$new_major/upgrading
+kept_log=$root/$new_major/pg_upgrade_output.d.failed
 previous=/opt/previous
 
 if [ -f "$new/PG_VERSION" ]; then
@@ -58,21 +60,53 @@ fi
 
 old=$root/$old_major/docker
 
-if [ ! -x "$previous/bin/pg_ctl" ]; then
-  fail "Die Programme von PostgreSQL $old_major fehlen unter $previous. Gestartet wird nichts, der Cluster von $old_major bleibt unverändert."
-fi
-
-previous_major=$("$previous/bin/pg_ctl" --version | sed -n 's/^pg_ctl (PostgreSQL) \([0-9]*\).*/\1/p')
+# The programs of the version before, run once: a volume filled from an older
+# package, on another base, fails here and not halfway through.
+previous_major=$("$previous/bin/pg_ctl" --version 2>/dev/null | sed -n 's/^pg_ctl (PostgreSQL) \([0-9]*\).*/\1/p') || previous_major=''
 if [ "$previous_major" != "$old_major" ]; then
-  fail "Unter $previous liegen die Programme von PostgreSQL $previous_major, der Cluster ist von $old_major. Gestartet wird nichts, der Cluster bleibt unverändert."
+  fail "Die Programme von PostgreSQL $old_major unter $previous fehlen oder laufen nicht (gefunden: ${previous_major:-keine}). Umgezogen ist nichts. Stammen sie aus einem älteren Paket, hilft es, das Volume mit den Programmen zu entfernen (docs/betrieb.md)."
 fi
 
 say "Der Cluster von PostgreSQL $old_major wird auf $new_major umgezogen. Der alte bleibt unverändert unter $old liegen."
+
+# Room for a copy of the old cluster, with a tenth to spare.
+needed=$(du -sk "$old" | cut -f1)
+available=$(df -Pk "$root" | awk 'NR == 2 { print $4 }')
+if [ "$available" -lt $((needed + needed / 10)) ]; then
+  fail "Für den Umzug fehlt Platz: der Cluster braucht rund $((needed / 1024)) MB ein zweites Mal, frei sind $((available / 1024)) MB. Umgezogen ist nichts."
+fi
+
+# A cluster the server before did not shut down cleanly, after a hard stop
+# or a move broken off while pg_upgrade had it running, is brought to a clean
+# end first, the way its own image would on its next start: started once
+# without TCP and stopped again. Nothing else runs on this volume now; start.sh
+# stopped the database before.
+state=$("$previous/bin/pg_controldata" "$old" | sed -n 's/^Database cluster state:[[:space:]]*//p')
+if [ "$state" != 'shut down' ] || [ -f "$old/postmaster.pid" ]; then
+  say "Der Cluster von PostgreSQL $old_major wurde nicht sauber beendet ($state); er wird einmal gestartet und wieder angehalten."
+  rm -f "$old/postmaster.pid"
+  "$previous/bin/pg_ctl" --pgdata "$old" --wait --silent \
+    --options "-c listen_addresses='' -c unix_socket_directories=/var/run/postgresql" start > /dev/null ||
+    fail "Der Cluster von PostgreSQL $old_major ließ sich nicht starten, um ihn sauber zu beenden. Umgezogen ist nichts."
+  "$previous/bin/pg_ctl" --pgdata "$old" --wait --silent --mode fast stop > /dev/null ||
+    fail "Der Cluster von PostgreSQL $old_major ließ sich nicht wieder anhalten. Umgezogen ist nichts."
+fi
 
 # A move broken off before leaves its half here; it is set up again.
 rm -rf "$work"
 mkdir -p "$work"
 chmod 700 "$work"
+
+# What is left of a move that failed: the log of pg_upgrade, kept beside the
+# clusters, and nothing of the new cluster.
+give_up() {
+  rm -rf "$kept_log"
+  if [ -d "$work/pg_upgrade_output.d" ]; then
+    mv "$work/pg_upgrade_output.d" "$kept_log"
+  fi
+  rm -rf "$work"
+  fail "$1"
+}
 
 # The new cluster as the entrypoint of the image would set it up: the same
 # superuser, encoding and locale as the old one (pg_upgrade checks them), and
@@ -84,7 +118,7 @@ else
   checksum_flag=--data-checksums
 fi
 initdb --pgdata "$work" --username postgres --encoding UTF8 "$checksum_flag" > /dev/null ||
-  fail "Der neue Cluster ließ sich nicht anlegen. Der Cluster von $old_major bleibt unverändert."
+  give_up "Der neue Cluster ließ sich nicht anlegen. Der Cluster von $old_major bleibt unverändert."
 
 # pg_upgrade writes its logs into the new cluster and wants a writable folder
 # to stand in; /tmp is a tmpfs of the service.
@@ -97,7 +131,7 @@ pg_upgrade \
   --socketdir /var/run/postgresql \
   --username postgres \
   --copy ||
-  fail "pg_upgrade ist gescheitert, der Grund steht darüber und unter $work/pg_upgrade_output.d. Der Cluster von $old_major bleibt unverändert; mit dem Abbild davor startet die Instanz wie vorher."
+  give_up "pg_upgrade ist gescheitert, der Grund steht darüber und unter $kept_log. Der Cluster von $old_major bleibt unverändert."
 
 # Who may connect and how, and what was set with ALTER SYSTEM, come from the
 # old cluster, as they were.
@@ -108,4 +142,5 @@ for file in pg_hba.conf pg_ident.conf postgresql.auto.conf; do
 done
 
 mv "$work" "$new"
+rm -rf "$kept_log"
 say "Der Cluster ist auf PostgreSQL $new_major umgezogen."

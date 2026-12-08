@@ -307,23 +307,36 @@ engine_new_enough
 
 # A cluster of the version of PostgreSQL before is moved onto the current one
 # before the database starts (opengewerk#1197): the image of a new major
-# version finds no cluster of its own and would set up an empty one beside the
-# old, and the migration would run on that. Asked of the volume without
-# starting the database, and only where the application has the service for
-# the move. The cluster before stays as it was; it is the way back.
+# version that finds only the cluster of an older one does not start, and
+# with it neither does the instance. Asked of the volume through the service
+# of the database without starting it, and only where the application has the
+# service for the move. The cluster before stays as it was; it is the way back.
 if compose --profile upgrade config --services 2>/dev/null | grep -qx postgres-upgrade; then
   # shellcheck disable=SC2016
-  pending=$(compose --profile upgrade run --rm --no-deps -T --entrypoint sh postgres-upgrade -c '[ -f "/var/lib/postgresql/$PG_MAJOR/docker/PG_VERSION" ] && exit 0; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0') ||
+  pending=$(compose run --rm --no-deps -T --entrypoint sh postgres -c '[ -f "/var/lib/postgresql/$PG_MAJOR/docker/PG_VERSION" ] && exit 0; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0') ||
     fail 'Welche Fassung von PostgreSQL die Daten haben, ließ sich nicht lesen, der Grund steht darüber. Eine laufende Instanz arbeitet unverändert weiter.'
 
   if [ "$(printf '%s' "$pending" | tr -d '\r')" = older ]; then
+    # Whether the database runs now, on the version before: a move that fails
+    # starts it again, so that a running instance goes on as it was.
+    running=$(compose ps --status running --quiet postgres 2>/dev/null) || running=''
+    move_failed() {
+      if [ -n "$running" ] && compose start postgres > /dev/null 2>&1; then
+        fail "$1 Die Datenbank läuft wieder auf der Fassung davor, eine laufende Instanz arbeitet unverändert weiter."
+      fi
+      fail "$1 Mit dem Paket der Fassung davor startet die Instanz wie vorher."
+    }
+
     say 'Die Datenbank zieht auf eine neue Fassung von PostgreSQL um. Dafür hält sie an, bis die Instanz wieder läuft.'
-    compose stop postgres ||
+    # With time for a clean shutdown: one cut short leaves a cluster the move
+    # has to bring to an end first.
+    compose stop --timeout 120 postgres ||
       fail 'Die Datenbank ließ sich für den Umzug nicht anhalten, der Grund steht darüber. Umgezogen ist nichts.'
     compose --profile upgrade run --rm --no-deps postgres-previous ||
-      fail 'Die Programme der Fassung davor ließen sich nicht bereitstellen, der Grund steht darüber. Umgezogen ist nichts; mit der Fassung davor startet die Instanz wie vorher.'
+      move_failed 'Die Programme der Fassung davor ließen sich nicht bereitstellen, der Grund steht darüber. Umgezogen ist nichts.'
     compose --profile upgrade run --rm --no-deps postgres-upgrade ||
-      fail 'Der Umzug der Datenbank ist gescheitert, der Grund steht darüber. Der alte Cluster ist unverändert; mit der Fassung davor startet die Instanz wie vorher.'
+      move_failed 'Der Umzug der Datenbank ist gescheitert, der Grund steht darüber. Der alte Cluster ist unverändert.'
+    engine_new_enough
   fi
 fi
 

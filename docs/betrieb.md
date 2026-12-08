@@ -1205,26 +1205,38 @@ Organisation.
 
 Seit 18 legt das Abbild der Datenbank den Cluster je Hauptfassung in ein eigenes
 Verzeichnis im Volume, `/var/lib/postgresql/<fassung>/docker`. Eine neue
-Hauptfassung findet dort keinen eigenen Cluster und legte einen leeren an; die
-Instanz liefe dann ohne ihre Daten. Deshalb zieht `sh docker/start.sh` einen
-Cluster der Fassung davor selbst um, bevor die Datenbank startet (#1197):
+Hauptfassung, die dort nur den Cluster einer früheren findet, startet nicht,
+und mit ihr die Instanz nicht. Deshalb zieht `sh docker/start.sh` einen Cluster
+der Fassung davor selbst um, bevor die Datenbank startet (#1197):
 
 1. Es fragt das Volume, ohne die Datenbank zu starten. Liegt dort ein Cluster
    der aktuellen Fassung, geschieht nichts weiter.
-2. Liegt dort nur einer einer früheren Fassung, hält es die Datenbank an und
-   stellt die Programme der Fassung davor in einem eigenen Volume bereit
-   (Dienst `postgres-previous`, Volume `postgres-18`, rund 100 MB).
-3. Der Dienst `postgres-upgrade` legt den neuen Cluster an und zieht die Daten
-   mit `pg_upgrade` im Kopiermodus hinüber. Rollen, Passwörter, `pg_hba.conf`
-   und was mit `ALTER SYSTEM` gesetzt ist, kommen mit.
+2. Liegt dort nur einer einer früheren Fassung, hält es die Datenbank an,
+   mit bis zu zwei Minuten Zeit für ein sauberes Ende, und stellt die
+   Programme der Fassung davor in einem eigenen Volume bereit (Dienst
+   `postgres-previous`, Volume `postgres-18`, rund 100 MB).
+3. Der Dienst `postgres-upgrade` prüft, ob die Platte die Datenbank ein
+   zweites Mal fasst, mit einem Zehntel Reserve. Hat der Server der Fassung
+   davor nicht sauber geendet, etwa nach einem Absturz, startet er ihn einmal
+   ohne Netz und hält ihn wieder an. Dann legt er den neuen Cluster an und
+   zieht die Daten mit `pg_upgrade` im Kopiermodus hinüber. Rollen,
+   Passwörter, `pg_hba.conf` und was mit `ALTER SYSTEM` gesetzt ist, kommen
+   mit.
 4. Danach läuft die Migration wie bei jedem Update auf dem neuen Cluster.
 
 Der alte Cluster bleibt dabei unverändert liegen, er ist der Weg zurück:
-Scheitert der Umzug, sagt der Start das und hält an, und mit dem Paket der
-Fassung davor startet die Instanz wie vorher. Der Umzug braucht deshalb kurz
-den doppelten Platz der Datenbank. Läuft die neue Fassung, werden der alte
-Cluster und die Programme der Fassung davor von Hand entfernt, zuerst eine
-Sicherung:
+Scheitert der Umzug, sagt der Start das und hält an. Lief die Datenbank vorher,
+läuft sie wieder auf der Fassung davor, und eine laufende Instanz arbeitet
+weiter; mit dem Paket der Fassung davor startet die Instanz wie vorher. Das
+Protokoll von `pg_upgrade` liegt dann im Volume unter
+`/var/lib/postgresql/19/pg_upgrade_output.d.failed`. Meldet der Umzug, dass
+die Programme der Fassung davor fehlen oder nicht laufen, stammt das Volume
+`postgres-18` meist aus einem älteren Paket; dann hilft
+`docker volume rm opengewerk_postgres-18` und ein neuer Start.
+
+Bis der alte Cluster entfernt ist, liegt die Datenbank zweimal auf der Platte.
+Läuft die neue Fassung, werden der alte Cluster und die Programme der Fassung
+davor von Hand entfernt, zuerst eine Sicherung:
 
 ```bash
 docker compose -f docker/compose.yaml exec postgres rm -rf /var/lib/postgresql/18

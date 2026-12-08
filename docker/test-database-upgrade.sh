@@ -2,10 +2,11 @@
 # Moves a cluster of PostgreSQL 18 with data onto 19 the way start.sh does it
 # (opengewerk#1197), with real containers: the cluster set up by the image of
 # 18 as an installation has it, then the two services of the profile upgrade,
-# then the database of compose.yaml on 19. Afterwards the data and both roles
-# are there, the cluster of 18 lies beside it unchanged, a dump of the moved
-# database goes back into a database of its own, and a second run moves
-# nothing.
+# then the database of compose.yaml on 19. The server of 18 ends hard, as
+# after a crash or a stop cut short, and the move brings its cluster to a
+# clean end first. Afterwards the data and both roles are there, a dump of the
+# moved database goes back into a database of its own, a second run moves
+# nothing, and the image of 18 still starts on the cluster before.
 #
 #   sh docker/test-database-upgrade.sh
 #
@@ -74,13 +75,15 @@ docker exec --env PGPASSWORD="$OPENGEWERK_OWNER_PASSWORD" "$old_container" \
   --command "create table kept (word text); insert into kept values ('Zählerschrank')" > /dev/null
 docker exec "$old_container" postgres --version | grep -q 'PostgreSQL) 18\.' ||
   fail 'der Cluster vor dem Umzug ist nicht von PostgreSQL 18'
-docker stop "$old_container" > /dev/null
-ok 'ein Cluster von PostgreSQL 18 mit Daten und beiden Rollen'
+# Ended hard, as after a crash: the cluster is left in production.
+docker kill --signal KILL "$old_container" > /dev/null
+docker rm "$old_container" > /dev/null
+ok 'ein Cluster von PostgreSQL 18 mit Daten und beiden Rollen, hart beendet'
 
 # What start.sh asks of the volume before it moves anything.
 # shellcheck disable=SC2016
 pending() {
-  compose --profile upgrade run --rm --no-deps -T --entrypoint sh postgres-upgrade -c '[ -f "/var/lib/postgresql/$PG_MAJOR/docker/PG_VERSION" ] && exit 0; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0' | tr -d '\r'
+  compose run --rm --no-deps -T --entrypoint sh postgres -c '[ -f "/var/lib/postgresql/$PG_MAJOR/docker/PG_VERSION" ] && exit 0; for cluster in /var/lib/postgresql/*/docker; do [ -f "$cluster/PG_VERSION" ] && echo older && exit 0; done; exit 0' | tr -d '\r'
 }
 [ "$(pending)" = older ] || fail 'start.sh sähe den Cluster von 18 nicht als umzuziehen'
 ok 'die Frage von start.sh findet den Cluster von 18'
@@ -116,9 +119,6 @@ if over_network opengewerk_app wrong-password --command 'select 1' > /dev/null 2
 fi
 ok 'die Rolle der Anwendung meldet sich über das Netz an, nur mit ihrem Passwort'
 
-compose exec -T postgres sh -c 'test -f /var/lib/postgresql/18/docker/PG_VERSION && cat /var/lib/postgresql/18/docker/PG_VERSION' |
-  tr -d '\r' | grep -qx 18 || fail 'der Cluster von 18 liegt nicht mehr daneben'
-ok 'der Cluster von 18 liegt unverändert daneben'
 
 # A dump of the moved database goes back into a database of its own.
 compose exec -T postgres sh -c '
@@ -135,3 +135,17 @@ compose stop postgres > /dev/null
 compose --profile upgrade run --rm --no-deps -T postgres-upgrade | grep -q 'umzuziehen ist nichts' ||
   fail 'ein zweiter Lauf hätte wieder umgezogen'
 ok 'ein zweiter Lauf zieht nichts um'
+
+# The way back: the image of 18 starts on the cluster before, with the row.
+docker run -d --name "$old_container" --volume "${project}_database:/var/lib/postgresql" \
+  --env POSTGRES_PASSWORD "$old_image" > /dev/null
+for _ in $(seq 60); do
+  if docker exec "$old_container" pg_isready --host 127.0.0.1 --username postgres --dbname opengewerk > /dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+[ "$(docker exec "$old_container" psql --username postgres --dbname opengewerk --tuples-only --no-align \
+  --command 'select word from kept' | tr -d '\r')" = 'Zählerschrank' ] ||
+  fail 'das Abbild von 18 startet auf dem Cluster davor nicht mit seinen Daten'
+ok 'der Weg zurück: das Abbild von 18 startet auf dem Cluster davor, mit seinen Daten'
