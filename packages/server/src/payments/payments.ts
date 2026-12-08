@@ -542,6 +542,7 @@ async function invoiceBookingOf(
       bookedOn: journalEntries.bookedOn,
       account: journalLines.account,
       side: journalLines.side,
+      cashAccounting: journalEntries.cashAccounting,
     })
     .from(journalEntries)
     .leftJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
@@ -551,16 +552,22 @@ async function invoiceBookingOf(
     return { booked: false, cashAccounting: null }
   }
 
+  // Kept with the booking since #1230; one from before tells it by its lines
+  // where they do.
+  const kept = rows.find((row) => row.cashAccounting !== null)?.cashAccounting ?? null
+
   return {
     booked: true,
-    cashAccounting: bookedTaxationOf(
-      chart,
-      rows.flatMap((row) =>
-        row.account === null || (row.side !== 'debit' && row.side !== 'credit')
-          ? []
-          : [{ account: row.account, side: row.side, bookedOn: row.bookedOn as IsoDate }],
+    cashAccounting:
+      kept ??
+      bookedTaxationOf(
+        chart,
+        rows.flatMap((row) =>
+          row.account === null || (row.side !== 'debit' && row.side !== 'credit')
+            ? []
+            : [{ account: row.account, side: row.side, bookedOn: row.bookedOn as IsoDate }],
+        ),
       ),
-    ),
   }
 }
 

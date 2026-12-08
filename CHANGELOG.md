@@ -17,8 +17,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   die Rechnung mit dem Skonto ausgleicht, nimmt es im Dialog „Zahlung erfassen“ und an der Karte „Zahlungseingänge“ der Rechnung mit „… abziehen“ mit. Ein festgeschriebener Beleg zeigt im Kopf das Zahlungsziel und Skonto, mit denen er hinausging, nicht die heutigen des Kunden. Gebucht wird es
   als Minderung der Erlöse je Steuersatz samt Umsatzsteuer, in einer Buchung mit der Zuordnung der Zahlung zur
   Rechnung (der Eingang auf der Bank ist eine eigene), und ein Storno nimmt es zurück. Eine Rechnung von vor der Wahl des Kontenrahmens bekommt die Minderung unter Soll-Versteuerung ebenso, denn ihre Steuer war schon fällig; unter Ist-Versteuerung bucht ihr Skonto nichts. Ob die Umsatzsteuer dabei fällig
-  war, richtet sich nach der Buchung der Rechnung, nicht nach der heutigen Einstellung zur Ist-Versteuerung (nur wo die Buchung es nicht erkennen lässt, entscheidet
-  weiter die Einstellung, #1230); das gilt
+  war, richtet sich nach der Buchung der Rechnung, nicht nach der heutigen Einstellung zur Ist-Versteuerung (seit #1230 hält die Buchung die Versteuerung selbst fest; nur bei
+  einer Buchung von davor, die es nicht erkennen lässt, entscheidet weiter die Einstellung); das gilt
   seitdem auch für die Zuordnung ohne Skonto (#1228). Zahlung und Skonto müssen die Rechnung genau ausgleichen; hat sich der offene Betrag seit dem Öffnen der Karte geändert, wird die Zahlung abgelehnt, statt den Unterschied als Guthaben zu buchen. Ein Skonto wird je Rechnung einmal gewährt und danach nicht mehr angeboten, auch wenn eine Zahlung daneben
   storniert wird. Abschlagsrechnungen bieten kein Skonto an, bis geklärt ist, wie die Schlussrechnung es abzieht.
   Migration 0179, Fassung 17 von `DocumentContent`. Warum: Ein Zahlungsziel gab es nur für den Betrieb und den
@@ -60,6 +60,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Die Buchung eines Belegs hält fest, ob er unter Ist- oder Soll-Versteuerung gebucht wurde (#1230, Migration 0180).
+  Zahlungen und Skonto auf die Rechnung buchen ihre Umsatzsteuer danach. Warum: Aus den Zeilen der Buchung ließ sich
+  das nicht in jedem Fall ablesen, etwa bei einer Schlussrechnung, deren Abzüge die eigene Steuer aufheben. Dann
+  entschied die heutige Einstellung, und wurde sie nach dem Buchen rückwirkend geändert, landeten Zahlung und Skonto
+  auf dem falschen Steuerkonto. Buchungen von vor 0180 lesen weiter wie bisher.
 - „Stornieren und neu anlegen“ steht an jeder festgeschriebenen Dauerrechnung eines Wartungsvertrags oben neben
   „Stornieren“, nicht mehr nur, wenn sich ihr Steuersatz geändert hat (#1130). Warum: Eine Dauerrechnung, die aus
   einem anderen Grund storniert werden musste, ließ sich sonst nur von Hand neu anlegen, ohne Vertrag und mit dem Satz

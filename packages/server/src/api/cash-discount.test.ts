@@ -638,6 +638,47 @@ describe('a payment that takes the cash discount (#329)', () => {
     expect(await balanceOf(cash, '8400')).toBe(-98_000)
   })
 
+  /**
+   * Since #1230 the booking of an invoice keeps the taxation it was made
+   * under, and a payment goes by that before what the lines tell: they do not
+   * tell it in every case. Here the lines say tax due and the kept value says
+   * taxed on what was received, set by hand past the seal, which no booking
+   * does; the payment moves the tax as under cash accounting.
+   */
+  it('goes by the taxation kept with the booking of the invoice before its lines', async () => {
+    const kept = await business('Betrieb mit vermerkter Versteuerung')
+    const plain = await customer(kept)
+    const invoice = await draft(kept, plain)
+
+    await issue(kept, invoice)
+    expect(
+      (
+        await admin.query<{ cash: boolean | null }>(
+          `select cash_accounting as cash from journal_entries where document_id = $1`,
+          [invoice],
+        )
+      ).rows,
+    ).toEqual([{ cash: false }])
+    await admin.query('alter table journal_entries disable trigger journal_entries_sealed_once')
+
+    try {
+      await admin.query(
+        'update journal_entries set cash_accounting = true where document_id = $1',
+        [invoice],
+      )
+    } finally {
+      await admin.query('alter table journal_entries enable trigger journal_entries_sealed_once')
+    }
+
+    await pay(kept, plain, {
+      amountCents: 119_000,
+      shares: [{ documentId: invoice, amountCents: 119_000 }],
+    }).expect(201)
+
+    // The payment moved the tax from not due to due, as under cash accounting.
+    expect(await balanceOf(kept, '1766')).toBe(19_000)
+  })
+
   it('is refused late, above what was printed and without settling the invoice', async () => {
     const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
     const invoice = await draft(north, discounted, { documentDate: monthAgo })
