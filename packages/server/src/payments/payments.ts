@@ -984,7 +984,14 @@ async function earlierOf(
   invoice: Invoice,
 ): Promise<{ readonly paidLastOn: IsoDate | null; readonly grantedCents: number }> {
   const rows = await activeAllocationsOf(tx, invoice.id)
-  const days = rows.map((row) => row.allocatedOn as IsoDate)
+  // The day the money came in, not the day it went to the invoice: credit
+  // that came in on time and was set off later was paid on time.
+  const received = await tx
+    .select({ receivedOn: payments.receivedOn })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(paymentAllocations.documentId, invoice.id), isNull(payments.reversedAt)))
+  const days = received.map((row) => row.receivedOn as IsoDate)
 
   return {
     paidLastOn: days.length === 0 ? null : days.reduce((last, day) => (day > last ? day : last)),
@@ -1765,10 +1772,11 @@ export async function paymentsOf(
       offeredDiscount(currentContent(snapshot.content), await holidayOf(tx)),
       {
         grantedCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
+        // The day the money came in, as `earlierOf` reads it.
         paidLastOn: rows.reduce<IsoDate | null>(
           (last, row) =>
-            last === null || (row.allocation.allocatedOn as IsoDate) > last
-              ? (row.allocation.allocatedOn as IsoDate)
+            last === null || (row.payment.receivedOn as IsoDate) > last
+              ? (row.payment.receivedOn as IsoDate)
               : last,
           null,
         ),
@@ -1801,8 +1809,9 @@ async function allocatedByInvoice(
       settled: sql<string>`coalesce(sum(${paymentAllocations.amountCents}::bigint + ${paymentAllocations.discountCents}), 0)`,
       // What came in as money, without the discounts.
       paid: sql<string>`coalesce(sum(${paymentAllocations.amountCents}::bigint), 0)`,
-      // The day the last part came in, against the last day of a discount.
-      lastOn: sql<string | null>`max(${paymentAllocations.allocatedOn})::text`,
+      // The day the money of the last part came in, against the last day of
+      // a discount, as `earlierOf` reads it.
+      lastOn: sql<string | null>`max(${payments.receivedOn})::text`,
     })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))

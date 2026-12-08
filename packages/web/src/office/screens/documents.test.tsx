@@ -1683,6 +1683,8 @@ describe('invoices in the chain', () => {
           serviceFrom: '2026-09-01',
           serviceUntil: '2026-09-15',
           issuedTotals: frozenAt(120_000),
+          // Frozen with it since #329, as the sync carries it.
+          issuedPaymentTerm: JSON.stringify({ days: 14, dueOn: '2026-10-05', cashDiscounts: [] }),
         }),
       ],
       document_lines: [line('l-1', 1)],

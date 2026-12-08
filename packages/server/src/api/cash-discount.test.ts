@@ -1007,6 +1007,46 @@ describe('a cash discount at the card of an invoice (#329)', () => {
     expect(await offerOf(north, invoice)).not.toBeNull()
     expect(await atInvoice()).not.toBeNull()
   })
+
+  /**
+   * What counts is the day the money came in, not the day it went to the
+   * invoice: credit that came in on time and was set off after the last day
+   * was paid on time (CodeRabbit on #1227).
+   */
+  it('counts credit by the day it came in, not the day it was set off', async () => {
+    const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(north, discounted, { documentDate: monthAgo })
+
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${monthAgo}T10:00:00+01:00`) })
+
+    try {
+      await issue(north, invoice)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const credit = (
+      await pay(north, discounted, {
+        amountCents: 50_000,
+        receivedOn: addDays(monthAgo as IsoDate, 5),
+        shares: [],
+      }).expect(201)
+    ).body as { payment: { id: string } }
+
+    await http()
+      .post(`/payments/${credit.payment.id}/set-offs`)
+      .set('x-test-identity', north.office)
+      .send({ documentId: invoice, amountCents: 50_000, on: addDays(monthAgo as IsoDate, 20) })
+      .expect(201)
+
+    expect(await offerOf(north, invoice)).not.toBeNull()
+    await pay(north, discounted, {
+      amountCents: 66_620,
+      receivedOn: addDays(monthAgo as IsoDate, 9),
+      shares: [{ documentId: invoice, amountCents: 66_620, discountCents: 2_380 }],
+    }).expect(201)
+    expect(await openOf(north, invoice)).toBe(0)
+  })
 })
 
 describe('the payment term an issued document froze (#329)', () => {

@@ -7,6 +7,7 @@ import {
   cashDiscountOf,
   cashDiscountProblem,
   isInvoice,
+  largestCashDiscountHundredths,
   longPaymentTermNotice,
   offersCashDiscount,
   paymentTermLabel,
@@ -331,7 +332,8 @@ function HeaderFacts({
   const frozen = document['status'] === 'draft' ? null : frozenTerm(document)
   const wentOutWithout =
     frozen === null && document['status'] !== 'draft' && issuedTotalsOf(document) !== null
-  const days = frozen?.days ?? own ?? customerTerm(customer) ?? setting
+  // One that went out without a term states none now either.
+  const days = wentOutWithout ? null : (frozen?.days ?? own ?? customerTerm(customer) ?? setting)
   const notice = statesTerm ? termNotice(document, customer, days) : null
   const discount =
     frozen !== null
@@ -372,7 +374,9 @@ function HeaderFacts({
               <>
                 {frozen !== null
                   ? frozenTermFact(frozen.days, own, customerTerm(customer), setting)
-                  : termFact(own, customerTerm(customer), setting)}
+                  : wentOutWithout
+                    ? 'keins'
+                    : termFact(own, customerTerm(customer), setting)}
                 {notice ? (
                   <span role="note" className="block font-semibold">
                     {notice}
@@ -556,6 +560,13 @@ function HeaderForm({
   const discountProblem = offersDiscount
     ? cashDiscountProblem(discountHundredths, discountDays)
     : null
+  // The rate is the field to mend when it is missing or out of range, as at
+  // the customer; otherwise the days.
+  const discountRateWrong =
+    discountHundredths === null ||
+    !Number.isInteger(discountHundredths) ||
+    discountHundredths <= 0 ||
+    discountHundredths > largestCashDiscountHundredths
   const notice = statesTerm
     ? termNotice({ ...document, documentDate: values.documentDate }, customer, termAsTyped)
     : null
@@ -733,7 +744,9 @@ function HeaderForm({
                 onChange={(event) => {
                   set('discountPercent')(event.target.value)
                 }}
-                {...(discountProblem === null ? {} : { problem: discountProblem })}
+                {...(discountProblem === null || !discountRateWrong
+                  ? {}
+                  : { problem: discountProblem })}
                 hint="Leer lassen für das Skonto des Kunden. 0 in beiden Feldern heißt kein Skonto."
               />
               <Field
@@ -746,6 +759,9 @@ function HeaderForm({
                 onChange={(event) => {
                   set('discountDays')(event.target.value)
                 }}
+                {...(discountProblem === null || discountRateWrong
+                  ? {}
+                  : { problem: discountProblem })}
                 hint="Endet spätestens mit dem Zahlungsziel."
               />
             </div>
