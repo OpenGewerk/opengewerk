@@ -850,7 +850,7 @@ function RetentionSection() {
     <TablePanel
       title="Aufbewahrungsfristen"
       caption="Aufbewahrungsfristen"
-      note="Eine Frist läuft nicht ab, solange die Unterlagen für Steuern von Bedeutung sind, deren Festsetzungsfrist noch läuft (§ 147 Abs. 3 Satz 5 AO). Deshalb schlägt der Löschlauf vor, und wer den Betrieb führt, bestätigt. Rechnungen, Gutschriften, Stornos und Regieberichte eines Kunden zählen als Buchungsbelege, seine übrigen Belege als Geschäftsbriefe. Urlaub und Urlaubsanspruch eines Jahres bleiben so lange wie die Arbeitszeiten desselben Jahres. Lohnunterlagen eines Jahres, das die Rentenversicherung noch nicht geprüft hat, bleiben bis zum Ende des Jahres nach ihrer Prüfung (§ 28f Abs. 1 SGB IV)."
+      note="Eine Frist läuft nicht ab, solange die Unterlagen für Steuern von Bedeutung sind, deren Festsetzungsfrist noch läuft (§ 147 Abs. 3 Satz 5 AO). Deshalb schlägt der Löschlauf vor, und wer den Betrieb führt, bestätigt. Rechnungen, Rechnungskorrekturen, Stornos und Regieberichte eines Kunden zählen als Buchungsbelege, seine übrigen Belege als Geschäftsbriefe. Urlaub und Urlaubsanspruch eines Jahres bleiben so lange wie die Arbeitszeiten desselben Jahres. Lohnunterlagen eines Jahres, das die Rentenversicherung noch nicht geprüft hat, bleiben bis zum Ende des Jahres nach ihrer Prüfung (§ 28f Abs. 1 SGB IV)."
       cards={rows.map((row) => ({
         key: row.kind,
         title: row.label,

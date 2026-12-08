@@ -31,7 +31,11 @@ export const documentKinds = [
   'progress_invoice',
   'partial_invoice',
   'final_invoice',
-  /** Gutschrift, a correction and not a deletion. */
+  /**
+   * Rechnungskorrektur, a correction of part of an issued invoice and not a
+   * deletion (#330). Not "Gutschrift": in the VAT act that is the bill the
+   * customer writes (section 14 (2) sentence 2 UStG).
+   */
   'credit_note',
   'cancellation_invoice',
   /** Dauerrechnung for maintenance contracts. */
@@ -317,7 +321,7 @@ export function whyFixed(document: {
 
       return isInvoice(document.kind)
         ? 'Die Rechnung ist festgeschrieben und wird nicht mehr geändert. Korrigiert wird sie ' +
-            'durch eine Stornorechnung oder eine Gutschrift.'
+            'durch eine Stornorechnung oder eine Rechnungskorrektur.'
         : 'Der Beleg ist festgeschrieben und wird nicht mehr geändert: so, wie er ' +
             'festgeschrieben wurde, liegt er beim Kunden. Soll sich etwas ändern, entsteht dafür ein ' +
             'neuer Beleg.'

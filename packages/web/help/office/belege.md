@@ -1,11 +1,11 @@
 # Belege
 
-Hier stehen Angebote, Kostenvoranschläge, Auftragsbestätigungen, Rechnungen, Gutschriften und Lieferscheine. Ein Beleg ist zuerst ein Entwurf. Festgeschrieben bekommt er seine Nummer und ändert sich nicht mehr.
+Hier stehen Angebote, Kostenvoranschläge, Auftragsbestätigungen, Rechnungen, Rechnungskorrekturen und Lieferscheine. Ein Beleg ist zuerst ein Entwurf. Festgeschrieben bekommt er seine Nummer und ändert sich nicht mehr.
 
 ## Schritt für Schritt
 
 1. Einen Beleg am Auftrag oder am Kunden anlegen und Positionen eintragen, frei oder aus den Artikeln.
-2. Den Entwurf prüfen und festschreiben. Danach lässt er sich nur noch stornieren oder mit einer Gutschrift ausgleichen.
+2. Den Entwurf prüfen und festschreiben. Danach lässt er sich nur noch stornieren oder mit einer Rechnungskorrektur ausgleichen.
 3. Verschicken: Eine Rechnung an ein Unternehmen im Inland geht als E-Rechnung, an einen Verbraucher als PDF.
 4. Was auf eine Rechnung eingeht, an der Rechnung unter „Zahlungseingänge“ erfassen. Was über den offenen Betrag hinausgeht, wird Guthaben des Kunden; alles Weitere steht unter [Offene Posten](/offene-posten).
 

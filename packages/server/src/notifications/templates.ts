@@ -241,7 +241,7 @@ const asObject: Readonly<Record<DocumentKind, string>> = {
   progress_invoice: 'die Abschlagsrechnung',
   partial_invoice: 'die Teilrechnung',
   final_invoice: 'die Rechnung',
-  credit_note: 'die Gutschrift',
+  credit_note: 'die Rechnungskorrektur',
   cancellation_invoice: 'die Stornorechnung',
   recurring_invoice: 'die Dauerrechnung',
 }

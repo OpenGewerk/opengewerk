@@ -97,7 +97,7 @@ const titles: Readonly<Record<DocumentKind, string>> = {
   progress_invoice: 'Abschlagsrechnung',
   partial_invoice: 'Teilrechnung',
   final_invoice: 'Rechnung',
-  credit_note: 'Gutschrift',
+  credit_note: 'Rechnungskorrektur',
   cancellation_invoice: 'Stornorechnung',
   recurring_invoice: 'Dauerrechnung',
 }

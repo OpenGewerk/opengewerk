@@ -117,7 +117,7 @@ export const processingActivities = [
     subjects: 'Kunden; Beschäftigte, die einen Beleg festschreiben oder unterschreiben lassen',
     data: 'Belege mit Positionen, Unterschriften, E-Rechnungen, Zahlungen, Aufträge und ihre Notizen',
     deletion:
-      'Rechnungen, Gutschriften, Stornos und Regieberichte acht Jahre, andere festgeschriebene Belege sechs Jahre nach dem Ende des Jahres, danach mit dem Kunden',
+      'Rechnungen, Rechnungskorrekturen, Stornos und Regieberichte acht Jahre, andere festgeschriebene Belege sechs Jahre nach dem Ende des Jahres, danach mit dem Kunden',
     purpose: 'Aufträge ausführen und abrechnen und die Belege aufbewahren',
     legalBasis: 'Art. 6 Abs. 1 Buchst. b und c DSGVO mit § 147 AO, § 14 UStG und § 257 HGB',
     uses: 'always',

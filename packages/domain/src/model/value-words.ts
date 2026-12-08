@@ -70,7 +70,7 @@ export const documentKindLabel: Readonly<Record<DocumentKind, string>> = {
   partial_invoice: 'Teilrechnung',
   // What makes one a Schlussrechnung is in the document, not in its kind (#132).
   final_invoice: 'Rechnung',
-  credit_note: 'Gutschrift',
+  credit_note: 'Rechnungskorrektur',
   cancellation_invoice: 'Stornorechnung',
   recurring_invoice: 'Dauerrechnung',
 }
