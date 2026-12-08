@@ -35,6 +35,13 @@ work=$root/$new_major/upgrading
 kept_log=$root/$new_major/pg_upgrade_output.d.failed
 previous=/opt/previous
 
+# One move at a time on a volume: two starts at once would otherwise share the
+# folder of the new cluster and the old cluster with it. The lock goes with the
+# process, also when it is killed, so none is left behind.
+exec 9> "$root/.upgrade.lock"
+flock -n 9 ||
+  fail "Auf diesem Volume zieht gerade ein anderer Lauf die Datenbank um. Dieser ändert nichts; ist der andere durch, startet sh docker/start.sh wie sonst."
+
 if [ -f "$new/PG_VERSION" ]; then
   say "Der Cluster von PostgreSQL $new_major ist da, umzuziehen ist nichts."
   exit 0
@@ -72,14 +79,6 @@ fi
 
 say "Der Cluster von PostgreSQL $old_major wird auf $new_major umgezogen. Der alte bleibt unverändert unter $old liegen."
 
-# The image of the new version makes its folder before it gives up on the
-# volume of an older one, so after a start of it there is an empty one; mv
-# would put the cluster inside it. One with anything in it is not touched.
-if [ -d "$new" ]; then
-  rmdir "$new" 2>/dev/null ||
-    fail "Unter $new liegt etwas, aber kein ganzer Cluster. Umgezogen ist nichts; was dort liegt, sieht sich besser jemand an, bevor es entfernt wird."
-fi
-
 # A move broken off before leaves its half here. It goes before the room is
 # measured, or the half would count against the room for the next try.
 rm -rf "$work"
@@ -94,8 +93,8 @@ fi
 # A cluster the server before did not shut down cleanly, after a hard stop
 # or a move broken off while pg_upgrade had it running, is brought to a clean
 # end first, the way its own image would on its next start: started once
-# without TCP and stopped again. Nothing else runs on this volume now; start.sh
-# stopped the database before. Recovery after a crash can take long, so the
+# without TCP and stopped again. Nothing else runs on this volume now: start.sh
+# stopped the database before, and the lock keeps a second move out. Recovery after a crash can take long, so the
 # wait is an hour rather than the minute pg_ctl gives by default.
 state=$("$previous/bin/pg_controldata" "$old" | sed -n 's/^Database cluster state:[[:space:]]*//p')
 if [ "$state" != 'shut down' ] || [ -f "$old/postmaster.pid" ]; then
@@ -123,8 +122,9 @@ give_up() {
 }
 
 # The new cluster as the entrypoint of the image would set it up: the same
-# superuser, encoding and locale as the old one (pg_upgrade checks them), and
-# with data checksums when the old one has them.
+# superuser as the old one, and with data checksums when the old one has them
+# (pg_upgrade checks both). Encoding and locale of the old one pg_upgrade takes
+# over itself, since PostgreSQL 16.
 checksums=$("$previous/bin/pg_controldata" "$old" | sed -n 's/^Data page checksum version:[[:space:]]*//p')
 if [ "${checksums:-0}" = 0 ]; then
   checksum_flag=--no-data-checksums
@@ -159,6 +159,14 @@ done
 # later start: a cluster before that ran again since, on the way back, holds
 # what the moved one lacks.
 printf '%s %s\n' "$old_major" "$(cksum < "$old/global/pg_control")" > "$root/$new_major/moved-from"
+
+# The image of the new version makes its folder before it gives up on the
+# volume of an older one, so after a start of it there is an empty one; mv
+# would put the cluster inside it. One with anything in it is not touched.
+if [ -d "$new" ]; then
+  rmdir "$new" 2>/dev/null ||
+    give_up "Unter $new liegt etwas, aber kein ganzer Cluster. Der Cluster von $old_major bleibt unverändert; was dort liegt, sieht sich besser jemand an, bevor es entfernt wird."
+fi
 
 mv "$work" "$new"
 rm -rf "$kept_log"

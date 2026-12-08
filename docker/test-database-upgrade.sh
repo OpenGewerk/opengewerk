@@ -104,6 +104,28 @@ compose run --rm --no-deps -T --user postgres --entrypoint sh postgres -c \
 
 # The move, as start.sh runs it.
 compose --profile upgrade run --rm --no-deps postgres-previous
+
+# A second move at the same time changes nothing: while another holds the lock
+# of the volume, the move ends without touching a cluster.
+holder=$(compose run -d --rm --no-deps --user postgres --entrypoint sh postgres -c \
+  'exec 9> /var/lib/postgresql/.upgrade.lock; flock 9; touch /var/lib/postgresql/.held; sleep 600' | tr -d '\r')
+for _ in $(seq 60); do
+  if compose run --rm --no-deps -T --entrypoint sh postgres -c 'test -f /var/lib/postgresql/.held' > /dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+if out=$(compose --profile upgrade run --rm --no-deps -T postgres-upgrade 2>&1); then
+  fail 'ein zweiter Umzug lief neben dem ersten'
+fi
+printf '%s' "$out" | grep -qF 'zieht gerade ein anderer Lauf die Datenbank um' ||
+  fail "ein zweiter Umzug endete aus einem anderen Grund: $out"
+docker rm -f "$holder" > /dev/null
+compose run --rm --no-deps -T --entrypoint sh postgres -c \
+  'rm /var/lib/postgresql/.held && [ "$(cat /var/lib/postgresql/19/upgrading/PG_VERSION)" = half ] && [ ! -e /var/lib/postgresql/19/docker/PG_VERSION ]' ||
+  fail 'der zweite Umzug hat neben dem ersten etwas verändert'
+ok 'ein zweiter Umzug zur selben Zeit ändert nichts'
+
 compose --profile upgrade run --rm --no-deps postgres-upgrade
 ok 'der Umzug ist durchgelaufen'
 
