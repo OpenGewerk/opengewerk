@@ -18,7 +18,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   als Minderung der Erlöse je Steuersatz samt Umsatzsteuer, in einer Buchung mit der Zuordnung der Zahlung zur
   Rechnung (der Eingang auf der Bank ist eine eigene), und ein Storno nimmt es zurück. Ob die Umsatzsteuer dabei fällig
   war, richtet sich nach der Buchung der Rechnung, nicht nach der heutigen Einstellung zur Ist-Versteuerung (nur wo die Buchung es nicht erkennen lässt, entscheidet
-  weiter die Einstellung); das gilt
+  weiter die Einstellung, #1230); das gilt
   seitdem auch für die Zuordnung ohne Skonto (#1228). Ein Skonto wird je Rechnung einmal gewährt, auch wenn eine Zahlung daneben
   storniert wird. Abschlagsrechnungen bieten kein Skonto an, bis geklärt ist, wie die Schlussrechnung es abzieht.
   Migration 0179, Fassung 17 von `DocumentContent`. Warum: Ein Zahlungsziel gab es nur für den Betrieb und den
