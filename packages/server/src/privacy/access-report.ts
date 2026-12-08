@@ -473,12 +473,79 @@ function withheldInLog(table: string, field: string): boolean {
   return (withheldColumns[table] ?? []).includes(field) || language.isSecret(table, field)
 }
 
-/** The entries of the change log of rows, oldest first. */
+/**
+ * The entries of the change log of rows, oldest first. A key that points at
+ * a row about somebody, which the answer does not give, is there without its
+ * value (opengewerk#1218): a site that came from another customer names him
+ * in its history, and his key has no place in this answer.
+ */
 async function changesOf(
   tx: TenantTransaction,
+  schema: ReportSchema,
   reached: Reached,
+  subjectId: string,
   tables: readonly string[],
 ): Promise<ReportChange[]> {
+  // The keys onto the rows of customers and leads and onto contacts, each
+  // with what it points at. A key onto an account names somebody of the
+  // staff, whom the answer names anyway; one onto a grid operator or a
+  // supplier names a business.
+  const targets = new Map(
+    schema.keys
+      .filter(
+        (key) =>
+          key.parent === 'contacts' ||
+          (aboutOf(key.parent) ?? []).some((about) => about === 'customer' || about === 'prospect'),
+      )
+      .map((key) => [`${key.child}.${key.childColumn}`, key] as const),
+  )
+  const owned = new Map<string, Set<unknown>>()
+  const ownedBy = (key: KeyColumn) => {
+    const name = `${key.parent}.${key.parentColumn}`
+    let values = owned.get(name)
+
+    if (values === undefined) {
+      values = new Set<unknown>([
+        subjectId,
+        ...reached.of(key.parent).map((row) => row[key.parentColumn]),
+      ])
+      owned.set(name, values)
+    }
+
+    return values
+  }
+  // Two keys the database does not know as such (opengewerk#1223): the
+  // installations a contract lists, and the record a deadline follows,
+  // which may be one of several tables.
+  const reachedIds = new Set<unknown>([subjectId, ...reached.ids()])
+  const unknownKey = (table: string, field: string, value: string) => {
+    if (table === 'deadlines' && field === 'source_id') {
+      return !reachedIds.has(value)
+    }
+
+    if (table === 'maintenance_contracts' && field === 'installation_ids') {
+      const own = new Set(reached.of('installations').map((row) => row['id']))
+      let listed: unknown
+
+      try {
+        listed = JSON.parse(value)
+      } catch {
+        return true
+      }
+
+      return !Array.isArray(listed) || listed.some((id) => !own.has(id))
+    }
+
+    return false
+  }
+  const foreign = (table: string, field: string, value: string | null) => {
+    const key = targets.get(`${table}.${field}`)
+
+    return (
+      value !== null &&
+      ((key !== undefined && !ownedBy(key).has(value)) || unknownKey(table, field, value))
+    )
+  }
   const ids = tables.flatMap((table) =>
     reached
       .of(table)
@@ -511,14 +578,16 @@ async function changesOf(
       }
 
       const hidden = withheldInLog(row.table_name, row.field)
+      const before = hidden || foreign(row.table_name, row.field, row.old_value)
+      const after = hidden || foreign(row.table_name, row.field, row.new_value)
 
       changes.push({
         table: row.table_name,
         recordId: row.record_id,
         field: row.field,
         operation: row.operation,
-        before: hidden && row.old_value !== null ? withheldAuditValue : row.old_value,
-        after: hidden && row.new_value !== null ? withheldAuditValue : row.new_value,
+        before: before && row.old_value !== null ? withheldAuditValue : row.old_value,
+        after: after && row.new_value !== null ? withheldAuditValue : row.new_value,
         by: row.user_id,
         at: plain(row.changed_at) as string,
         reason: row.reason,
@@ -705,7 +774,7 @@ async function customerReport(
     ),
   )
 
-  return finish(tx, 'customer', customerId, reached, [])
+  return finish(tx, schema, 'customer', customerId, reached, [])
 }
 
 async function contactReport(
@@ -756,7 +825,7 @@ async function contactReport(
     )
   }
 
-  return finish(tx, 'contact', contactId, reached, [])
+  return finish(tx, schema, 'contact', contactId, reached, [])
 }
 
 async function prospectReport(
@@ -782,7 +851,7 @@ async function prospectReport(
   )
   reached.add('mail_outbox', await mailsTo(tx, schema, [prospect['email']]))
 
-  return finish(tx, 'prospect', prospectId, reached, [])
+  return finish(tx, schema, 'prospect', prospectId, reached, [])
 }
 
 async function personReport(
@@ -934,18 +1003,19 @@ async function personReport(
     }
   }
 
-  return finish(tx, 'person', personId, reached, actions)
+  return finish(tx, schema, 'person', personId, reached, actions)
 }
 
 async function finish(
   tx: TenantTransaction,
+  schema: ReportSchema,
   subject: PersonalSubject,
   subjectId: string,
   reached: Reached,
   actions: readonly ReportAction[],
 ): Promise<AccessReport> {
   const tables = reportedTables(reached, subject)
-  const changes = await changesOf(tx, reached, [...tables.keys()])
+  const changes = await changesOf(tx, schema, reached, subjectId, [...tables.keys()])
   const files = await filesOf(tx, reached)
 
   return {
