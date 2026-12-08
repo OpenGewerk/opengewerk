@@ -37,6 +37,7 @@ const [gone, goneVisit, fromGone] = [newId(), newId(), newId()]
 const crossed = newId<'customer'>()
 const [crossedTask, crossedDeadline, crossedErasure] = [newId(), newId(), newId()]
 const [crossedBefore, crossedTaskMail, crossedDeadlineMail] = [newId(), newId(), newId()]
+const [lateDeadline, aboutLate] = [newId(), newId()]
 
 let admin: Pool | undefined
 let folder: string | undefined
@@ -133,7 +134,10 @@ beforeAll(async () => {
        values ('${crossedTask}', '${tenant}', 'Anrufen', current_date, 'bruno', '${crossed}', '2026-11-10 10:00+01');
      insert into deadlines (id, tenant_id, kind, source_id, source_label, customer_id, anchor_on, due_on, created_at)
        values ('${crossedDeadline}', '${tenant}', 'installation.inspection', gen_random_uuid(), 'Prüfung',
-               '${crossed}', current_date, current_date, '2026-11-01 08:00+01');
+               '${crossed}', current_date, current_date, '2026-11-01 08:00+01'),
+              -- Stamped before the deletion, written after it in the log.
+              ('${lateDeadline}', '${tenant}', 'installation.inspection', gen_random_uuid(), 'Prüfung',
+               '${crossed}', current_date, current_date, '2026-11-10 09:00+01');
      insert into erasures (id, tenant_id, kind, record_id, label, automatic, redactions, created_by, created_at)
        values ('${crossedErasure}', '${tenant}', 'customer', '${crossed}', 'Gekreuzt', false, 0, 'bruno',
                '2026-11-10 10:00+01');
@@ -147,10 +151,17 @@ beforeAll(async () => {
                '2026-11-10 10:00:01+01'),
               ('${crossedDeadlineMail}', '${tenant}', 'deadline_due', 'deadline_due:${crossedDeadlineMail}',
                'Elektro Nord', 'bruno@nord.example', 'Bruno', 'Fällig: Gekreuzt', 'Prüfung', null, '${crossedDeadline}',
-               '2026-11-10 10:00:01+01');
+               '2026-11-10 10:00:01+01'),
+              ('${aboutLate}', '${tenant}', 'deadline_due', 'deadline_due:${aboutLate}', 'Elektro Nord',
+               'bruno@nord.example', 'Bruno', 'Fällig: Gekreuzt', 'Prüfung', null, '${lateDeadline}',
+               '2026-11-10 10:00:02+01');
      insert into audit_entries (tenant_id, change_id, table_name, record_id, operation, field, old_value, new_value,
                                 changed_at, sequence, hash, database_role)
-       values ('${tenant}', gen_random_uuid(), 'mail_outbox', '${crossedBefore}', 'insert', 'id', null,
+       values ('${tenant}', gen_random_uuid(), 'deadlines', '${lateDeadline}', 'insert', 'id', null,
+               '${lateDeadline}', '2026-11-10 09:00+01', 900103, 'x', 'opengewerk_app'),
+              ('${tenant}', gen_random_uuid(), 'mail_outbox', '${aboutLate}', 'insert', 'id', null,
+               '${aboutLate}', '2026-11-10 10:00:02+01', 900104, 'x', 'opengewerk_app'),
+              ('${tenant}', gen_random_uuid(), 'mail_outbox', '${crossedBefore}', 'insert', 'id', null,
                '${crossedBefore}', '2026-11-10 09:59+01', 900099, 'x', 'opengewerk_app'),
               ('${tenant}', gen_random_uuid(), 'erasures', '${crossedErasure}', 'insert', 'id', null,
                '${crossedErasure}', '2026-11-10 10:00+01', 900100, 'x', 'opengewerk_app'),
@@ -552,11 +563,32 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
       await begin(writing)
       await begin(deleting)
       await deleting.query(erasure(ofCustomer, 'customer', second))
+      const writer = (await writing.query<{ pid: number }>('select pg_backend_pid() as pid'))
+        .rows[0]?.pid
       const waiting = writing.query(jobMail(later))
 
       // Caught here as well, so that a failed commit before it leaves no
       // rejection nobody waits for.
       waiting.catch(() => undefined)
+
+      // Until the mail waits for the chain of the log the deletion holds.
+      for (let tries = 0; ; tries += 1) {
+        const { rows } = await database().query<{ waits: boolean }>(
+          `select wait_event_type = 'Lock' as waits from pg_stat_activity where pid = $1`,
+          [writer],
+        )
+
+        if (rows[0]?.waits === true) {
+          break
+        }
+
+        if (tries > 100) {
+          throw new Error('The mail never waited for the deletion')
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+
       await deleting.query('commit')
       await waiting
       await writing.query('commit')
@@ -609,7 +641,8 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
   // The mails of a run from before #1173 that crossed a deletion stand behind
   // it in the log and name the deleted one: they go with it as in 0177. A
   // mail written since in the same hour about the same deadline, whose order
-  // is sure, does not.
+  // is sure, does not, nor one about a deadline that came after the deletion
+  // in the log, whatever its time says.
   it('keeps the exceptions of 0177 for mails from before it that crossed a deletion, and only for them', async () => {
     const since = newId()
 

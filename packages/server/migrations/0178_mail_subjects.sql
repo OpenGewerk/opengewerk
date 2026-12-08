@@ -527,12 +527,19 @@ AS $$
 	                WHERE t.id = c.task_id AND t.deleted_at <= c.erased_at)
 	    -- And as in 0177 one about a deadline there was by then, written up to
 	    -- an hour after it, unless it says the deletion: only where its order
-	    -- is not sure, a mail from before 0178 or one without its place.
+	    -- is not sure, a mail from before 0178 or one without its place. Whether
+	    -- the deadline was there goes by its place in the log as well.
 	    OR ((c.recalculated OR c.place IS NULL OR c.erased_place IS NULL)
 	        AND c.deadline_id IS NOT NULL AND c.created_at < c.erased_at + interval '1 hour'
 	        AND c.subject NOT LIKE '%, Gelöscht'
 	        AND EXISTS (SELECT 1 FROM public.deadlines d
-	                     WHERE d.id = c.deadline_id AND d.created_at <= c.erased_at))
+	                     WHERE d.id = c.deadline_id
+	                       AND (SELECT CASE WHEN c.erased_place IS NOT NULL AND min(a.sequence) IS NOT NULL
+	                                        THEN min(a.sequence) < c.erased_place
+	                                        ELSE d.created_at <= c.erased_at END
+	                              FROM public.audit_entries a
+	                             WHERE a.tenant_id = d.tenant_id AND a.table_name = 'deadlines'
+	                               AND a.record_id = d.id AND a.operation = 'insert')))
 	UNION
 	SELECT e.id, o.id
 	  FROM erased e
