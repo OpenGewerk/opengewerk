@@ -3796,6 +3796,27 @@ describe('the documents issued before 0179', () => {
       [draft]: null,
       [none]: null,
     })
+    // In the log of the business as something the migration did, and the
+    // three tables lifted for it are forced again (CodeRabbit).
+    const { rows: logged } = await admin.query<{ record_id: string; reason: string | null }>(
+      `select distinct record_id, reason from audit_entries
+        where table_name = 'documents' and field = 'issued_payment_term' order by record_id`,
+    )
+
+    expect(logged).toEqual(
+      [issued, cancelled].sort().map((id) => ({ record_id: id, reason: 'migration' })),
+    )
+
+    const { rows: forced } = await admin.query<{ relname: string; relforcerowsecurity: boolean }>(
+      `select relname, relforcerowsecurity from pg_class
+         where relname in ('audit_entries', 'document_snapshots', 'documents') order by relname`,
+    )
+
+    expect(forced).toEqual([
+      { relname: 'audit_entries', relforcerowsecurity: true },
+      { relname: 'document_snapshots', relforcerowsecurity: true },
+      { relname: 'documents', relforcerowsecurity: true },
+    ])
     // And it stays as it went out, as the totals do.
     await expect(
       admin.query('update documents set issued_payment_term = $2 where id = $1', [
