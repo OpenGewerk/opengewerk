@@ -513,12 +513,25 @@ describe('what a mail written since is about (opengewerk#1215)', () => {
       await begin(deleting)
       await deleting.query(erasure(ofCustomer, 'customer', second))
       const waiting = writing.query(jobMail(later))
+
+      // Caught here as well, so that a failed commit before it leaves no
+      // rejection nobody waits for.
+      waiting.catch(() => undefined)
       await deleting.query('commit')
       await waiting
       await writing.query('commit')
     } finally {
-      deleting.release()
-      writing.release()
+      // Whatever is still open is rolled back, so that no transaction keeps
+      // the chain of the log locked for the tests after this one; a
+      // connection that cannot even do that is not handed back.
+      for (const client of [deleting, writing]) {
+        let broken: Error | undefined
+
+        await client.query('rollback').catch((failed: unknown) => {
+          broken = failed as Error
+        })
+        client.release(broken)
+      }
     }
 
     const reader = await database().connect()
