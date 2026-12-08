@@ -126,6 +126,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Die Belegroute prüft das Skonto, wie das Paar gespeichert würde (#1232): Wer nur eine Hälfte auf leer setzt, während die andere bleibt,
+  bekommt jetzt den Satz „Zum Skonto gehören der Satz in Prozent und die Frist in Tagen.“ Warum: Bisher lehnte erst
+  die Datenbank ab, mit einem allgemeinen Fehler. Abgleich und Kundenroute prüften schon so.
 - Die Rücknahmen der Migrationen 0048, 0060, 0106, 0108 und 0160 halten an, solange ein Beleg in der Fassung seines
   Inhalts festgeschrieben ist, die mit der Migration kam, oder in einer neueren (#1229). Warum: Ein festgeschriebener
   Beleg ändert sich nicht, und die Fassung davor kann ihn nicht lesen. In den offenen Posten fehlte er dann still,
