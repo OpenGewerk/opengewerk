@@ -66,16 +66,18 @@ if command -v flock > /dev/null 2>&1; then
   fi
   flock -n 9 ||
     fail 'Für diese Instanz läuft gerade ein anderer Start. Dieser ändert nichts; ist der andere durch, läuft die Instanz.'
-else
-  # Without flock, as in Git Bash or on macOS, a directory: mkdir makes it or
-  # finds it in one step. It goes when this script ends, also on Ctrl+C; a
-  # start killed hard leaves it, and the next one says how to remove it.
-  if ! mkdir "$here/.start.lock.d" 2> /dev/null; then
-    fail "Für diese Instanz läuft gerade ein anderer Start, oder ein abgebrochener hat seine Sperre hinterlassen. Dieser ändert nichts. Läuft sicher keiner mehr: rm -r \"$here/.start.lock.d\", dann noch einmal starten."
-  fi
-  trap 'rmdir "$here/.start.lock.d" 2> /dev/null' EXIT
-  trap 'exit 1' INT TERM HUP
 fi
+
+# A directory as well, with flock or without: mkdir makes it or finds it in
+# one step. Without flock, as in Git Bash or on macOS, it is the only lock,
+# and beside flock it keeps such a start and this one apart. It goes when
+# this script ends, also on Ctrl+C; a start killed hard leaves it, and the
+# next one says how to remove it.
+if ! mkdir "$here/.start.lock.d" 2> /dev/null; then
+  fail "Für diese Instanz läuft gerade ein anderer Start, oder ein abgebrochener hat seine Sperre hinterlassen. Dieser ändert nichts. Läuft sicher keiner mehr: rm -r \"$here/.start.lock.d\", dann noch einmal starten."
+fi
+trap 'rmdir "$here/.start.lock.d" 2> /dev/null' EXIT
+trap 'exit 1' INT TERM HUP
 
 # The prefix goes into the name of a variable that is read with eval below,
 # so it is held to what a name of a variable may be and nothing more.

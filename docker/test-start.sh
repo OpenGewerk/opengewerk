@@ -814,28 +814,26 @@ if command -v flock > /dev/null 2>&1; then
   check 'Ein Start zur Zeit: auch mit einer Sperrdatei, die er nicht schreiben darf'
 fi
 
-# Without flock, the directory holds a second start off the same way, and a
-# start that ends takes it along (opengewerk#1197). Runs where there is no
-# flock, as in Git Bash; the CI runs the case above.
-if ! command -v flock > /dev/null 2>&1; then
-  : > "$CALLS"
-  mkdir "$work/docker/.start.lock.d"
-  if out=$(CLUSTER=older OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
-    printf 'FEHLER: start.sh lief neben einem anderen Start\n'
-    exit 1
-  fi
-  if [ -s "$CALLS" ] || [ ! -d "$work/docker/.start.lock.d" ]; then
-    printf 'FEHLER: start.sh fragte neben einem anderen Start etwas oder nahm dessen Sperre weg\n'
-    exit 1
-  fi
-  printf '%s' "$out" | grep -qF 'rm -r'
-  rmdir "$work/docker/.start.lock.d"
-  CLUSTER='' start
-  if [ -d "$work/docker/.start.lock.d" ]; then
-    printf 'FEHLER: start.sh ließ seine Sperre liegen\n'
-    exit 1
-  fi
-  check 'Ein Start zur Zeit ohne flock: über ein Verzeichnis, das der Start wieder mitnimmt'
+# The directory holds a second start off as well, with flock or without, and
+# a start that ends takes it along (opengewerk#1197): a start where flock is
+# missing takes only the directory, and the two keep apart through it.
+: > "$CALLS"
+mkdir "$work/docker/.start.lock.d"
+if out=$(CLUSTER=older OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief neben einem anderen Start\n'
+  exit 1
 fi
+if [ -s "$CALLS" ] || [ ! -d "$work/docker/.start.lock.d" ]; then
+  printf 'FEHLER: start.sh fragte neben einem anderen Start etwas oder nahm dessen Sperre weg\n'
+  exit 1
+fi
+printf '%s' "$out" | grep -qF 'rm -r'
+rmdir "$work/docker/.start.lock.d"
+CLUSTER='' start
+if [ -d "$work/docker/.start.lock.d" ]; then
+  printf 'FEHLER: start.sh ließ seine Sperre liegen\n'
+  exit 1
+fi
+check 'Ein Start zur Zeit: auch über ein Verzeichnis, das der Start wieder mitnimmt'
 
 echo 'Startskript: alles in Ordnung.'
