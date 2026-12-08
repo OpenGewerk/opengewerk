@@ -103,6 +103,105 @@ function discountFact(document: RecordState, customer: RecordState | null): stri
   return theirs === null ? null : `${phrase(theirs)}, vom Kunden`
 }
 
+/**
+ * The payment term an issued document froze (#329), as the database copied it
+ * from its snapshot, or null for a draft, for a kind without a term, and for
+ * a document this device pulled before the copy came. One frozen before
+ * version 17 offered no discount.
+ */
+function frozenTerm(document: RecordState): {
+  readonly days: number
+  readonly dueOn: IsoDate | null
+  readonly cashDiscounts: readonly {
+    readonly hundredths: number
+    readonly days: number
+    readonly until: IsoDate | null
+  }[]
+} | null {
+  const value = document['issuedPaymentTerm']
+
+  if (typeof value !== 'object' || value === null) {
+    return null
+  }
+
+  const term = value as Record<string, unknown>
+  const discounts = Array.isArray(term['cashDiscounts']) ? term['cashDiscounts'] : []
+
+  if (typeof term['days'] !== 'number') {
+    return null
+  }
+
+  return {
+    days: term['days'],
+    dueOn: typeof term['dueOn'] === 'string' ? (term['dueOn'] as IsoDate) : null,
+    cashDiscounts: discounts.flatMap((entry: unknown) => {
+      const discount = (entry ?? {}) as Record<string, unknown>
+
+      return typeof discount['hundredths'] === 'number' && typeof discount['days'] === 'number'
+        ? [
+            {
+              hundredths: discount['hundredths'],
+              days: discount['days'],
+              until: typeof discount['until'] === 'string' ? (discount['until'] as IsoDate) : null,
+            },
+          ]
+        : []
+    }),
+  }
+}
+
+/**
+ * Where the term an issued document froze came from, as far as can be told
+ * today: its own, or else the customer's or the setting when one of them
+ * still says the same; otherwise the days alone.
+ */
+function frozenTermFact(
+  days: number,
+  own: number | null,
+  customer: number | null,
+  setting: number | null,
+): string {
+  if (own !== null) {
+    return termFact(own, null, null)
+  }
+
+  if (customer !== null && customer === days) {
+    return termFact(null, customer, null)
+  }
+
+  if (customer === null && setting !== null && setting === days) {
+    return termFact(null, null, setting)
+  }
+
+  return paymentTermLabel(days)
+}
+
+/**
+ * The cash discount an issued document froze (#329), in the words of its
+ * head, or null where it offered none.
+ */
+function frozenDiscountFact(
+  discounts: readonly {
+    readonly hundredths: number
+    readonly days: number
+    readonly until: IsoDate | null
+  }[],
+  own: boolean,
+): string | null {
+  const [discount] = discounts
+
+  if (discount === undefined) {
+    return null
+  }
+
+  const when =
+    discount.until === null
+      ? `in ${paymentTermLabel(discount.days)}`
+      : `bis ${date(discount.until)}`
+
+  return `${percentText(discount.hundredths)} % ${when}${own ? ', nur für diesen Beleg' : ''}`
+}
+
 /** The discount that applies to a document, own or the customer's, as `cashDiscountOf` picks it. */
 function appliedDiscount(document: RecordState, customer: RecordState | null) {
   const own = discountOf(document)
@@ -212,18 +311,28 @@ function HeaderFacts({
   const kind = documentKindOf(document)
   const statesTerm = statesPaymentTerm(kind)
   const own = ownTerm(document)
-  const days = own ?? customerTerm(customer) ?? setting
+  // An issued document shows what it went out with (#329); a draft what
+  // would apply to it today.
+  const frozen = document['status'] === 'draft' ? null : frozenTerm(document)
+  const days = frozen?.days ?? own ?? customerTerm(customer) ?? setting
   const notice = statesTerm ? termNotice(document, customer, days) : null
-  const discount = offersCashDiscount(kind) ? discountFact(document, customer) : null
+  const discount =
+    frozen !== null
+      ? frozenDiscountFact(frozen.cashDiscounts, discountOf(document) !== null)
+      : offersCashDiscount(kind)
+        ? discountFact(document, customer)
+        : null
   const discountNotice =
-    discount !== null && days !== null
+    frozen === null && discount !== null && days !== null
       ? cashDiscountNotice(appliedDiscount(document, customer), days)
       : null
   // An invoice that asks for nothing states no day, as `paymentTermOf` has it.
   const dueOn =
-    carriesDueDate(kind) && days !== null && billedCents !== null && billedCents > 0
-      ? addDays(text(document, 'documentDate') as IsoDate, days)
-      : null
+    frozen !== null
+      ? frozen.dueOn
+      : carriesDueDate(kind) && days !== null && billedCents !== null && billedCents > 0
+        ? addDays(text(document, 'documentDate') as IsoDate, days)
+        : null
   const intro = maybeText(document, 'introText')
   const closing = maybeText(document, 'closingText')
 
@@ -242,7 +351,9 @@ function HeaderFacts({
             label: 'Zahlungsziel',
             value: (
               <>
-                {termFact(own, customerTerm(customer), setting)}
+                {frozen !== null
+                  ? frozenTermFact(frozen.days, own, customerTerm(customer), setting)
+                  : termFact(own, customerTerm(customer), setting)}
                 {notice ? (
                   <span role="note" className="block font-semibold">
                     {notice}

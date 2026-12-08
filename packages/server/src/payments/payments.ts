@@ -477,37 +477,42 @@ async function openOf(tx: TenantTransaction, invoice: Invoice): Promise<number> 
 /**
  * Works out the part of the invoice each allocation of it pays where a
  * payment from before #327 left it empty (migration 0167), in the order they
- * came in, and keeps it. Returns the parts of all allocations that count.
+ * came in, and keeps it. Returns the part each allocation pays, in the order
+ * of the allocations, and everything settled so far: those parts and the
+ * parts the cash discounts granted with them stand for (#329).
  */
 async function settledSplits(
   tx: TenantTransaction,
   invoice: Invoice,
   allocations: readonly AllocationRow[],
-): Promise<BilledAmount[]> {
-  const splits: BilledAmount[] = []
+): Promise<{ readonly parts: BilledAmount[]; readonly settled: BilledAmount[] }> {
+  const parts: BilledAmount[] = []
+  const settled: BilledAmount[] = []
 
   for (const allocation of allocations) {
-    // What a discount granted with it stands for (#329) counts as settled
-    // like the part it pays.
+    // What a discount granted with it stands for counts as settled like the
+    // part it pays, but is no part of the allocation.
     if (allocation.discountSplit !== null) {
-      splits.push(allocation.discountSplit as BilledAmount)
+      settled.push(allocation.discountSplit as BilledAmount)
     }
 
     if (allocation.split !== null) {
-      splits.push(allocation.split as BilledAmount)
+      parts.push(allocation.split as BilledAmount)
+      settled.push(allocation.split as BilledAmount)
       continue
     }
 
-    const split = splitOf(invoice.content.billed, splits, allocation.amountCents)
+    const split = splitOf(invoice.content.billed, settled, allocation.amountCents)
 
     await tx
       .update(paymentAllocations)
       .set({ split })
       .where(eq(paymentAllocations.id, allocation.id))
-    splits.push(split)
+    parts.push(split)
+    settled.push(split)
   }
 
-  return splits
+  return { parts, settled }
 }
 
 /** Whether the business was taxed on what it received on the day of the work of an invoice. */
@@ -558,7 +563,8 @@ async function allocate(
   key: string | null = null,
   discountCents = 0,
 ): Promise<AllocationRow> {
-  const before = await settledSplits(tx, invoice, await activeAllocationsOf(tx, invoice.id))
+  const before = (await settledSplits(tx, invoice, await activeAllocationsOf(tx, invoice.id)))
+    .settled
   const split = splitOf(invoice.content.billed, before, amountCents)
   // The discount settles the rest of the invoice (#329), so its part is what
   // is left once this amount is paid.
@@ -850,6 +856,7 @@ export async function recordPayment(
         amountCents: share.amountCents,
         discountCents: share.discountCents ?? 0,
         openCents: open,
+        paidLastOn: await lastPaidOn(tx, invoice),
       },
       await holidayOf(tx),
     )
@@ -930,6 +937,13 @@ export async function recordPayment(
   }
 
   return { payment: asPayment(payment), allocations: allocations.map(asAllocation) }
+}
+
+/** The last day something of an invoice came in on it, or null when nothing did. */
+async function lastPaidOn(tx: TenantTransaction, invoice: Invoice): Promise<IsoDate | null> {
+  const days = (await activeAllocationsOf(tx, invoice.id)).map((row) => row.allocatedOn as IsoDate)
+
+  return days.length === 0 ? null : days.reduce((last, day) => (day > last ? day : last))
 }
 
 /**
@@ -1018,15 +1032,41 @@ export async function recordPaymentOn(
   }
 
   // With a cash discount (#329) the payment pays what is open less the
-  // discount, and the discount the rest.
+  // discount, and the discount the rest. Judged before anything is spread: a
+  // discount that leaves the invoice no part of the payment would otherwise
+  // turn the whole payment into credit without a word.
   const discountCents =
     payment.discountCents === undefined || payment.discountCents === null
       ? 0
       : payment.discountCents
-  const onInvoice = Math.min(
-    (await openOf(tx, invoice)) - (typeof discountCents === 'number' ? discountCents : 0),
-    payment.amountCents as number,
-  )
+
+  if (
+    discountCents !== 0 &&
+    (typeof discountCents !== 'number' || !Number.isSafeInteger(discountCents) || discountCents < 0)
+  ) {
+    throw new PaymentRefused('Das Skonto ist ein Betrag in Euro und Cent.')
+  }
+
+  const discount = discountCents as number
+  const open = await openOf(tx, invoice)
+  const onInvoice = Math.min(open - discount, payment.amountCents as number)
+
+  if (discount > 0 && onInvoice <= 0) {
+    throw new PaymentRefused(
+      cashDiscountRefusal(
+        { number: invoice.number, paymentTerm: invoice.content.paymentTerm },
+        {
+          receivedOn: payment.receivedOn as IsoDate,
+          amountCents: 0,
+          discountCents: discount,
+          openCents: open,
+          paidLastOn: await lastPaidOn(tx, invoice),
+        },
+        await holidayOf(tx),
+      ) ??
+        `Skonto gibt es nur, wenn die Zahlung die Rechnung ${invoice.number ?? ''} damit ausgleicht.`,
+    )
+  }
 
   return recordPayment(
     tx,
@@ -1038,9 +1078,9 @@ export async function recordPaymentOn(
       shares:
         onInvoice > 0
           ? [
-              discountCents === 0
+              discount === 0
                 ? { documentId: invoice.id, amountCents: onInvoice }
-                : { documentId: invoice.id, amountCents: onInvoice, discountCents },
+                : { documentId: invoice.id, amountCents: onInvoice, discountCents: discount },
             ]
           : [],
       key: payment.key,
@@ -2120,7 +2160,7 @@ export async function bookPendingPayments(
 
     for (const invoice of invoices) {
       const all = await activeAllocationsOf(tx, invoice.id)
-      const splits = await settledSplits(tx, invoice, all)
+      const splits = (await settledSplits(tx, invoice, all)).parts
 
       if (!books || chart === null) {
         continue

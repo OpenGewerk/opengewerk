@@ -304,10 +304,11 @@ export function cashDiscountOnDay(
 
 /**
  * What is wrong with a cash discount granted with a payment, as a sentence,
- * or null (#329). The invoice offers one on the day the money came in, the
- * discount is not more than it printed, and the payment settles the invoice
- * together with it: a discount is for paying, not for paying part. After the
- * last day the rest stays open.
+ * or null (#329). The invoice offers one on the day the money came in, and
+ * no earlier part of it came in after the last day; the discount is not more
+ * than it printed, and the payment settles the invoice together with it: a
+ * discount is for paying, not for paying part. After the last day the rest
+ * stays open.
  */
 export function cashDiscountRefusal(
   invoice: {
@@ -319,6 +320,8 @@ export function cashDiscountRefusal(
     readonly amountCents: number
     readonly discountCents: number
     readonly openCents: number
+    /** The last day an earlier part of the invoice came in, or null. */
+    readonly paidLastOn?: IsoDate | null
   },
   holiday: (on: IsoDate) => boolean,
 ): string | null {
@@ -333,6 +336,17 @@ export function cashDiscountRefusal(
     return invoice.paymentTerm?.cashDiscounts.some((discount) => discount.until !== null)
       ? `Die Skontofrist der Rechnung ${named} war am Tag der Zahlung abgelaufen. Der Rest bleibt offen.`
       : `Die Rechnung ${named} bietet kein Skonto an.`
+  }
+
+  // A part that came in after the last day was paid late, and the discount
+  // is for paying all of it in time.
+  if (
+    payment.paidLastOn !== undefined &&
+    payment.paidLastOn !== null &&
+    offered.until !== null &&
+    payment.paidLastOn > cashDiscountLastDay(offered.until, holiday)
+  ) {
+    return `Ein Teil der Rechnung ${named} ist nach dem letzten Tag der Skontofrist eingegangen. Der Rest bleibt offen.`
   }
 
   if (payment.discountCents > (offered.amountCents ?? 0)) {

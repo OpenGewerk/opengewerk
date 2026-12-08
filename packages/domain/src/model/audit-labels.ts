@@ -198,6 +198,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       document_date: 'Belegdatum',
       issued_at: 'Festgeschrieben am',
       issued_totals: 'Festgeschriebene Summen',
+      issued_payment_term: 'Festgeschriebenes Zahlungsziel',
       supply_on: 'Tag der Leistung',
       taken_over: 'Aus dem Vertrag übernommen',
       issued_by: 'Festgeschrieben von',

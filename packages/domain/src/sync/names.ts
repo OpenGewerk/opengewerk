@@ -88,6 +88,7 @@ export const syncFieldNames: Readonly<Record<string, string>> = {
   maintenanceContractId: 'Wartungsvertrag',
   followsCall: 'Notdienstzuschlag folgt dem Anruf',
   issuedTotals: 'Festgeschriebene Summen',
+  issuedPaymentTerm: 'Festgeschriebenes Zahlungsziel',
   supplyOn: 'Tag der Leistung',
   takenOver: 'Aus dem Vertrag übernommen',
   maintenanceDueOn: 'Wartung fällig am',

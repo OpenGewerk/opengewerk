@@ -843,6 +843,15 @@ describe('the payment terms of a customer (#329)', () => {
     await user.click(screen.getByRole('button', { name: 'Kunde anlegen' }))
 
     expect(await screen.findByText(/höchstens zwei Stellen nach dem Komma/)).toBeDefined()
+
+    // Zero and zero is for a document; a customer without one leaves both empty.
+    await user.clear(screen.getByLabelText('Skonto in %'))
+    await user.type(screen.getByLabelText('Skonto in %'), '0')
+    await user.clear(screen.getByLabelText('Skontofrist in Tagen'))
+    await user.type(screen.getByLabelText('Skontofrist in Tagen'), '0')
+    await user.click(screen.getByRole('button', { name: 'Kunde anlegen' }))
+
+    expect(await screen.findByText('Ein Kunde ohne Skonto hat beide Felder leer.')).toBeDefined()
     expect(server.all('customers')).toHaveLength(0)
   })
 })

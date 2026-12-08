@@ -114,6 +114,7 @@ export const syncPolicies: Readonly<Record<string, SyncPolicy>> = {
       // What an issued document froze (#1035), copied by the database from
       // its snapshot.
       'issuedTotals',
+      'issuedPaymentTerm',
       // The day of the maintenance a recurring invoice pays for (#1037),
       // worked out by the server from its contract.
       'supplyOn',

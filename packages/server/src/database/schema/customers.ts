@@ -94,9 +94,12 @@ export const customers = pgTable(
     ),
     check(
       'customers_cash_discount',
-      sql`(${table.cashDiscountHundredths} is null and ${table.cashDiscountDays} is null)
-        or (${table.cashDiscountHundredths} between 1 and ${sql.raw(String(largestCashDiscountHundredths))}
-          and ${table.cashDiscountDays} between 1 and ${sql.raw(String(longestPaymentTermDays))})`,
+      // Both or neither: one of the two alone would make the rest null, and a
+      // check that comes out null lets the row in.
+      sql`(${table.cashDiscountHundredths} is null) = (${table.cashDiscountDays} is null)
+        and (${table.cashDiscountHundredths} is null
+          or (${table.cashDiscountHundredths} between 1 and ${sql.raw(String(largestCashDiscountHundredths))}
+            and ${table.cashDiscountDays} between 1 and ${sql.raw(String(longestPaymentTermDays))}))`,
     ),
     check(
       'customers_reminder_ground_on',

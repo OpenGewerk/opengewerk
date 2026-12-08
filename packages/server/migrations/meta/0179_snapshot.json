@@ -7395,7 +7395,7 @@
         },
         "customers_cash_discount": {
           "name": "customers_cash_discount",
-          "value": "(\"customers\".\"cash_discount_hundredths\" is null and \"customers\".\"cash_discount_days\" is null)\n        or (\"customers\".\"cash_discount_hundredths\" between 1 and 2000\n          and \"customers\".\"cash_discount_days\" between 1 and 365)"
+          "value": "(\"customers\".\"cash_discount_hundredths\" is null) = (\"customers\".\"cash_discount_days\" is null)\n        and (\"customers\".\"cash_discount_hundredths\" is null\n          or (\"customers\".\"cash_discount_hundredths\" between 1 and 2000\n            and \"customers\".\"cash_discount_days\" between 1 and 365))"
         },
         "customers_reminder_ground_on": {
           "name": "customers_reminder_ground_on",
@@ -8901,6 +8901,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "issued_payment_term": {
+          "name": "issued_payment_term",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "text",
@@ -9303,7 +9309,7 @@
         },
         "documents_cash_discount": {
           "name": "documents_cash_discount",
-          "value": "(\"documents\".\"cash_discount_hundredths\" is null and \"documents\".\"cash_discount_days\" is null)\n        or (\"documents\".\"cash_discount_hundredths\" = 0 and \"documents\".\"cash_discount_days\" = 0)\n        or (\"documents\".\"cash_discount_hundredths\" between 1 and 2000\n          and \"documents\".\"cash_discount_days\" between 1 and 365)"
+          "value": "(\"documents\".\"cash_discount_hundredths\" is null) = (\"documents\".\"cash_discount_days\" is null)\n        and (\"documents\".\"cash_discount_hundredths\" is null\n          or (\"documents\".\"cash_discount_hundredths\" = 0 and \"documents\".\"cash_discount_days\" = 0)\n          or (\"documents\".\"cash_discount_hundredths\" between 1 and 2000\n            and \"documents\".\"cash_discount_days\" between 1 and 365))"
         },
         "documents_field_values": {
           "name": "documents_field_values",
@@ -9312,6 +9318,10 @@
         "documents_issued_totals": {
           "name": "documents_issued_totals",
           "value": "\"documents\".\"issued_totals\" is null or \"documents\".\"status\" in ('issued', 'cancelled')"
+        },
+        "documents_issued_payment_term": {
+          "name": "documents_issued_payment_term",
+          "value": "\"documents\".\"issued_payment_term\" is null or \"documents\".\"status\" in ('issued', 'cancelled')"
         },
         "documents_supply_on": {
           "name": "documents_supply_on",

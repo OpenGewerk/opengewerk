@@ -239,6 +239,19 @@ describe('the cash discount of a payment (#329)', () => {
     ).toBe('Die Rechnung RE-2026-0240 bietet kein Skonto an.')
   })
 
+  it('is refused once an earlier part came in after the last day', () => {
+    expect(
+      cashDiscountRefusal(invoice, { ...inTime, paidLastOn: '2026-10-03' as IsoDate }, () => false),
+    ).toBe(
+      'Ein Teil der Rechnung RE-2026-0240 ist nach dem letzten Tag der Skontofrist eingegangen. Der Rest bleibt offen.',
+    )
+    // A part on the last day, or none, leaves it as it was.
+    expect(
+      cashDiscountRefusal(invoice, { ...inTime, paidLastOn: '2026-10-02' as IsoDate }, () => false),
+    ).toBeNull()
+    expect(cashDiscountRefusal(invoice, { ...inTime, paidLastOn: null }, () => false)).toBeNull()
+  })
+
   it('comes as whole cents with a share, or not at all', () => {
     const share = { documentId: 'a', amountCents: 116_620 }
 

@@ -14,7 +14,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   0 und 0 keins. Die Rechnung nennt das Skonto mit dem letzten Tag, dem Betrag und dem, was dann zu zahlen ist, auch in
   der E-Rechnung (`#SKONTO#TAGE=…#PROZENT=…#` in BT-20); Angebot, Kostenvoranschlag und Auftragsbestätigung nennen
   Satz und Tage. Eine Zahlung, die bis zum letzten Tag eingeht (am Wochenende oder Feiertag der nächste Werktag) und
-  die Rechnung mit dem Skonto ausgleicht, nimmt es im Dialog „Zahlung erfassen“ mit „… abziehen“ mit. Gebucht wird es
+  die Rechnung mit dem Skonto ausgleicht, nimmt es im Dialog „Zahlung erfassen“ und an der Karte „Zahlungseingänge“ der Rechnung mit „… abziehen“ mit. Ein festgeschriebener Beleg zeigt im Kopf das Zahlungsziel und Skonto, mit denen er hinausging, nicht die heutigen des Kunden. Gebucht wird es
   als Minderung der Erlöse je Steuersatz samt Umsatzsteuer, in derselben Buchung wie die Zahlung, und ein Storno nimmt
   es zurück. Abschlagsrechnungen bieten kein Skonto an, bis geklärt ist, wie die Schlussrechnung es abzieht.
   Migration 0179, Fassung 17 von `DocumentContent`. Warum: Ein Zahlungsziel gab es nur für den Betrieb und den

@@ -1,6 +1,7 @@
 import type { IsoDate, StoreId, Synced } from '@opengewerk/platform-domain'
 
 import type { DocumentTotals } from '../rules/invoice.js'
+import type { PaymentTermContent, PaymentTermContentV16 } from './document-content.js'
 import type { RecurringTakenOver } from './maintenance-contract.js'
 import type {
   CustomerId,
@@ -532,6 +533,13 @@ export interface Document extends Synced {
    * a draft and a signed report, whose totals are worked out from the lines.
    */
   readonly issuedTotals: DocumentTotals | null
+  /**
+   * The payment term it froze when it was issued (#329), with its cash
+   * discount, copied here by the database like the totals. One frozen before
+   * version 17 has no list of discounts. Null for a draft and for a kind that
+   * states no term.
+   */
+  readonly issuedPaymentTerm: PaymentTermContent | PaymentTermContentV16 | null
   /**
    * The account that made it (#786), set by the server, never by a device.
    * Null for a document made before anybody kept it and not found in the

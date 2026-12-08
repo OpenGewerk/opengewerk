@@ -165,7 +165,12 @@ function paymentTermsProblem(
     }
   }
 
-  const discount = cashDiscountProblem(values.cashDiscountHundredths, values.cashDiscountDays)
+  // Zero and zero is for a document that offers none; a customer without a
+  // discount has both empty, as the server answers too.
+  const discount =
+    values.cashDiscountHundredths === 0 && values.cashDiscountDays === 0
+      ? 'Ein Kunde ohne Skonto hat beide Felder leer.'
+      : cashDiscountProblem(values.cashDiscountHundredths, values.cashDiscountDays)
 
   return discount === null
     ? null

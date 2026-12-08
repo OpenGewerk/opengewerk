@@ -617,3 +617,189 @@ describe('a payment that takes the cash discount (#329)', () => {
     ).toBe(`Die Rechnung ${number} bietet kein Skonto an.`)
   })
 })
+
+describe('a cash discount at the card of an invoice (#329)', () => {
+  it('is refused rather than turned into credit, and checked before anything is written', async () => {
+    const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(north, discounted)
+    const { number } = await issue(north, invoice)
+    const at = (body: Record<string, unknown>) =>
+      http()
+        .post(`/documents/${invoice}/payments`)
+        .set('x-test-identity', north.office)
+        .send({ receivedOn: today, ...body })
+    const before = await admin.query(
+      'select count(*)::int as n from payments where tenant_id = $1',
+      [north.id],
+    )
+
+    // A discount as large as the invoice leaves it no part of the payment.
+    expect(
+      (
+        (await at({ amountCents: 1_000, discountCents: 119_000 }).expect(422)).body as {
+          message: string
+        }
+      ).message,
+    ).toBe(`Die Rechnung ${number} bietet höchstens 23,80\u00a0€ Skonto an.`)
+
+    for (const wrong of [-1, 1.5, '100']) {
+      expect(
+        (
+          (await at({ amountCents: 116_620, discountCents: wrong }).expect(422)).body as {
+            message: string
+          }
+        ).message,
+      ).toBe('Das Skonto ist ein Betrag in Euro und Cent.')
+    }
+
+    const after = await admin.query(
+      'select count(*)::int as n from payments where tenant_id = $1',
+      [north.id],
+    )
+
+    expect(after.rows[0]).toEqual(before.rows[0])
+  })
+
+  it('is refused once a part came in after the last day', async () => {
+    const discounted = await customer(north, { cashDiscountHundredths: 200, cashDiscountDays: 10 })
+    const invoice = await draft(north, discounted, { documentDate: monthAgo })
+
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${monthAgo}T10:00:00+01:00`) })
+
+    try {
+      await issue(north, invoice)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // A part late, then the rest recorded with a day in time.
+    await pay(north, discounted, {
+      amountCents: 50_000,
+      receivedOn: addDays(monthAgo as IsoDate, 20),
+      shares: [{ documentId: invoice, amountCents: 50_000 }],
+    }).expect(201)
+
+    expect(
+      (
+        (
+          await pay(north, discounted, {
+            amountCents: 66_620,
+            receivedOn: addDays(monthAgo as IsoDate, 9),
+            shares: [{ documentId: invoice, amountCents: 66_620, discountCents: 2_380 }],
+          }).expect(422)
+        ).body as { message: string }
+      ).message,
+    ).toMatch(/nach dem letzten Tag der Skontofrist eingegangen/u)
+  })
+})
+
+describe('the payment term an issued document froze (#329)', () => {
+  it('is on the document, stays when the customer changes, and changes for nobody', async () => {
+    const discounted = await customer(north, {
+      paymentTermDays: 30,
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+    const invoice = await draft(north, discounted)
+
+    await issue(north, invoice)
+
+    const frozen = await frozenTerm(invoice)
+    const onDocument = async () =>
+      (
+        await admin.query<{ issued_payment_term: unknown }>(
+          'select issued_payment_term from documents where id = $1',
+          [invoice],
+        )
+      ).rows[0]?.issued_payment_term
+
+    expect(frozen?.cashDiscounts).toHaveLength(1)
+    expect(await onDocument()).toEqual(frozen)
+
+    await http()
+      .patch(`/customers/${discounted}`)
+      .set('x-test-identity', north.office)
+      .send({ paymentTermDays: 7, cashDiscountHundredths: 300, cashDiscountDays: 5 })
+      .expect(200)
+
+    expect(await onDocument()).toEqual(frozen)
+    await expect(
+      admin.query(
+        `update documents set issued_payment_term = '{"days": 7, "dueOn": null, "cashDiscounts": []}'
+          where id = $1`,
+        [invoice],
+      ),
+    ).rejects.toThrow(/Zahlungsziel eines festgeschriebenen Belegs/u)
+  })
+
+  it('is empty on a draft, as the database holds it', async () => {
+    const id = await draft(north, await customer(north))
+
+    await expect(
+      admin.query(
+        `update documents set issued_payment_term = '{"days": 14, "dueOn": null, "cashDiscounts": []}'
+          where id = $1`,
+        [id],
+      ),
+    ).rejects.toThrow(/documents_issued_payment_term/u)
+  })
+})
+
+describe('half a cash discount (#329)', () => {
+  it('is refused by the database, at a customer and at a document', async () => {
+    const id = await customer(north)
+    const document = await draft(north, id)
+
+    for (const [table, key] of [
+      ['customers', id],
+      ['documents', document],
+    ] as const) {
+      await expect(
+        admin.query(`update ${table} set cash_discount_hundredths = 200 where id = $1`, [key]),
+      ).rejects.toThrow(/cash_discount/u)
+      await expect(
+        admin.query(`update ${table} set cash_discount_days = 10 where id = $1`, [key]),
+      ).rejects.toThrow(/cash_discount/u)
+    }
+  })
+
+  it('is refused for a customer made on a device, as zero and zero is', async () => {
+    const create = (fields: Record<string, unknown>) =>
+      http()
+        .post('/sync')
+        .set('x-test-identity', north.office)
+        .send({
+          deviceId: 'office-desktop',
+          operations: [
+            {
+              id: newId<'operation'>(),
+              entity: 'customers',
+              recordId: newId<'customer'>(),
+              kind: 'create',
+              baseVersion: null,
+              patches: Object.entries({ kind: 'private', name: 'Familie Kern', ...fields }).map(
+                ([field, to]) => ({ field, from: null, to }),
+              ),
+              recordedAt: new Date().toISOString(),
+            },
+          ],
+        })
+
+    expect(
+      (
+        (await create({ cashDiscountHundredths: 0, cashDiscountDays: 0 }).expect(400)).body as {
+          message: string
+        }
+      ).message,
+    ).toBe('Ein Kunde ohne Skonto hat beide Felder leer.')
+    expect(
+      ((await create({ cashDiscountDays: 10 }).expect(400)).body as { message: string }).message,
+    ).toBe('Zum Skonto gehören der Satz in Prozent und die Frist in Tagen.')
+
+    const made = await create({ cashDiscountHundredths: 200, cashDiscountDays: 10 }).expect(201)
+
+    expect(
+      (made.body as { receipts: { outcome: string }[] }).receipts.map((one) => one.outcome),
+    ).toEqual(['applied'])
+  })
+})

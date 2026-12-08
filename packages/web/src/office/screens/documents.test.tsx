@@ -3953,3 +3953,87 @@ describe('an issued recurring invoice made by hand (#1037)', () => {
     expect(screen.getByRole('button', { name: 'Stornieren' })).toBeDefined()
   })
 })
+
+describe('the cash discount of an issued invoice (#329)', () => {
+  const invoice = document({
+    kind: 'final_invoice',
+    status: 'issued',
+    number: 'RE-2026-0329',
+    issuedAt: '2026-09-22T08:00:00.000Z',
+    issuedPaymentTerm: {
+      days: 14,
+      dueOn: '2026-10-06',
+      cashDiscounts: [
+        {
+          hundredths: 200,
+          days: 10,
+          until: '2026-10-02',
+          amountCents: 2_380,
+          payableCents: 116_620,
+        },
+      ],
+    },
+  })
+
+  function offered() {
+    serverSays('GET', '/documents/d-1/payments', () => ({
+      status: 200,
+      body: {
+        payments: [],
+        billedCents: 119_000,
+        receivedCents: 0,
+        discountCents: 0,
+        cashDiscount: { amountCents: 2_380, lastDay: '2099-12-31' },
+        takenOffBy: null,
+      },
+    }))
+  }
+
+  it('shows in the head what the invoice froze, not what its customer has today', async () => {
+    offered()
+    await mount('/belege/d-1', {
+      documents: [invoice],
+      document_lines: [line('l-1', 1)],
+      customers: [
+        { ...customer, paymentTermDays: 30, cashDiscountHundredths: 300, cashDiscountDays: 5 },
+      ],
+    })
+
+    const head = within(await screen.findByRole('region', { name: 'Kopf und Texte' }))
+
+    expect(head.getByText('2 % bis 02.10.2026')).toBeDefined()
+    expect(head.queryByText(/3 %/)).toBeNull()
+    expect(head.getByText('06.10.2026')).toBeDefined()
+    expect(head.getByText('14 Tage')).toBeDefined()
+  })
+
+  it('is taken at the card of the invoice, and no more than it offers', async () => {
+    offered()
+    serverSays('POST', '/documents/d-1/payments', (body) => ({
+      status: 201,
+      body: { payment: { id: 'p-9', customerId: 'c-1', ...(body as object) } },
+    }))
+
+    await mount('/belege/d-1', { documents: [invoice], document_lines: [line('l-1', 1)] })
+    const person = userEvent.setup()
+    const card = within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
+
+    await person.click(card.getByRole('checkbox', { name: /Skonto 23,80\s€ abziehen/ }))
+    await person.type(card.getByLabelText('Betrag in Euro'), '1000')
+    await person.click(card.getByRole('button', { name: 'Eingang erfassen' }))
+
+    expect(await card.findByText(/bietet höchstens 23,80\s€ Skonto an/)).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+
+    await person.clear(card.getByLabelText('Betrag in Euro'))
+    await person.type(card.getByLabelText('Betrag in Euro'), '1166,20')
+    await person.click(card.getByRole('button', { name: 'Eingang erfassen' }))
+
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/documents/d-1/payments')
+          ?.body,
+      ).toMatchObject({ amountCents: 116_620, discountCents: 2_380 })
+    })
+  })
+})
