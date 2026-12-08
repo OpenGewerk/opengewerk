@@ -82,6 +82,8 @@ case "$*" in
     ;;
   *' --profile upgrade run --rm --no-deps postgres-upgrade')
     [ "${MOVE_FAILS:-}" != yes ] || exit 1
+    # Another move holds the volume.
+    [ "${MOVE_FAILS:-}" != busy ] || exit 75
     ;;
   *' ps --status running --quiet postgres')
     # Whether the database ran before the move: POSTGRES_RUNNING, not when
@@ -736,6 +738,16 @@ fi
 absent ' run --rm migrate'
 grep -q '|compose -f .*compose.yaml start postgres$' "$CALLS"
 printf '%s' "$out" | grep -qF 'Die Datenbank läuft wieder auf der Fassung davor'
+: > "$CALLS"
+# Another start moves the cluster right now: the database stays stopped, even
+# when it ran before this start asked.
+if out=$(CLUSTER=older MOVE_FAILS=busy POSTGRES_RUNNING=abc123 OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh lief weiter, obwohl ein anderer Start gerade umzieht\n'
+  exit 1
+fi
+absent ' run --rm migrate'
+absent ' start postgres'
+printf '%s' "$out" | grep -qF 'Ein anderer Start zieht die Datenbank gerade um'
 : > "$CALLS"
 if CLUSTER=fails OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null > /dev/null 2>&1; then
   printf 'FEHLER: start.sh lief weiter, obwohl sich das Volume nicht lesen ließ\n'

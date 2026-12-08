@@ -115,9 +115,10 @@ for _ in $(seq 60); do
   fi
   sleep 1
 done
-if out=$(compose --profile upgrade run --rm --no-deps -T postgres-upgrade 2>&1); then
-  fail 'ein zweiter Umzug lief neben dem ersten'
-fi
+status=0
+out=$(compose --profile upgrade run --rm --no-deps -T postgres-upgrade 2>&1) || status=$?
+# 75 is what start.sh tells from a move that failed.
+[ "$status" = 75 ] || fail "ein zweiter Umzug neben dem ersten endete mit $status statt 75"
 printf '%s' "$out" | grep -qF 'zieht gerade ein anderer Lauf die Datenbank um' ||
   fail "ein zweiter Umzug endete aus einem anderen Grund: $out"
 docker rm -f "$holder" > /dev/null

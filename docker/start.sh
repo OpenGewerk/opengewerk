@@ -340,8 +340,15 @@ if compose --profile upgrade config --services 2>/dev/null | grep -qx postgres-u
       fail 'Die Datenbank ließ sich für den Umzug nicht anhalten, der Grund steht darüber. Umgezogen ist nichts.'
     compose --profile upgrade run --rm --no-deps postgres-previous ||
       move_failed 'Die Programme der Fassung davor ließen sich nicht bereitstellen, der Grund steht darüber. Umgezogen ist nichts.'
-    compose --profile upgrade run --rm --no-deps postgres-upgrade ||
+    compose --profile upgrade run --rm --no-deps postgres-upgrade || {
+      status=$?
+      # Another start moves the cluster right now and has stopped the
+      # database for it; started again here, it would run beside that move.
+      if [ "$status" = 75 ]; then
+        fail 'Ein anderer Start zieht die Datenbank gerade um. Dieser fasst sie nicht an und endet hier; ist der andere durch, läuft die Instanz mit ihm.'
+      fi
       move_failed 'Der Umzug der Datenbank ist gescheitert, der Grund steht darüber. Der alte Cluster ist unverändert.'
+    }
     engine_new_enough
   fi
 fi

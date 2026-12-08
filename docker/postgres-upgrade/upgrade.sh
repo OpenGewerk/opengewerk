@@ -11,8 +11,9 @@
 # as it was: it is the way back, with the image before, until it is removed by
 # hand (docs/betrieb.md).
 #
-# Ends with 0 when there is nothing to move or the move went through, and with
-# 1 and a sentence on what happened otherwise; then nothing of the new cluster
+# Ends with 0 when there is nothing to move or the move went through, with 75
+# when another move holds the volume, and with 1 and a sentence on what
+# happened otherwise; then nothing of the new cluster
 # is left but the log of pg_upgrade. Prints no value of the database.
 set -eu
 
@@ -37,10 +38,14 @@ previous=/opt/previous
 
 # One move at a time on a volume: two starts at once would otherwise share the
 # folder of the new cluster and the old cluster with it. The lock goes with the
-# process, also when it is killed, so none is left behind.
+# process, also when it is killed, so none is left behind. A move kept out
+# ends with a code of its own: start.sh then leaves the database alone, which
+# the other move has stopped.
 exec 9> "$root/.upgrade.lock"
-flock -n 9 ||
-  fail "Auf diesem Volume zieht gerade ein anderer Lauf die Datenbank um. Dieser ändert nichts; ist der andere durch, startet sh docker/start.sh wie sonst."
+if ! flock -n 9; then
+  printf 'Datenbank: %s\n' "Auf diesem Volume zieht gerade ein anderer Lauf die Datenbank um. Dieser ändert nichts; ist der andere durch, startet sh docker/start.sh wie sonst." >&2
+  exit 75
+fi
 
 if [ -f "$new/PG_VERSION" ]; then
   say "Der Cluster von PostgreSQL $new_major ist da, umzuziehen ist nichts."
@@ -155,11 +160,6 @@ for file in pg_hba.conf pg_ident.conf postgresql.auto.conf; do
   fi
 done
 
-# What the old cluster looked like once moved. start.sh compares it on every
-# later start: a cluster before that ran again since, on the way back, holds
-# what the moved one lacks.
-printf '%s %s\n' "$old_major" "$(cksum < "$old/global/pg_control")" > "$root/$new_major/moved-from"
-
 # The image of the new version makes its folder before it gives up on the
 # volume of an older one, so after a start of it there is an empty one; mv
 # would put the cluster inside it. One with anything in it is not touched.
@@ -167,6 +167,11 @@ if [ -d "$new" ]; then
   rmdir "$new" 2>/dev/null ||
     give_up "Unter $new liegt etwas, aber kein ganzer Cluster. Der Cluster von $old_major bleibt unverändert; was dort liegt, sieht sich besser jemand an, bevor es entfernt wird."
 fi
+
+# What the old cluster looked like once moved. start.sh compares it on every
+# later start: a cluster before that ran again since, on the way back, holds
+# what the moved one lacks.
+printf '%s %s\n' "$old_major" "$(cksum < "$old/global/pg_control")" > "$root/$new_major/moved-from"
 
 mv "$work" "$new"
 rm -rf "$kept_log"
