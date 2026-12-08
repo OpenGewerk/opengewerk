@@ -2141,6 +2141,7 @@ const contentVersions: readonly { readonly version: number; readonly tag: string
   { version: 14, tag: '0106_delivery_note_mail_on_signature' },
   { version: 15, tag: '0108_article_durability' },
   { version: 16, tag: '0160_contract_rate_day' },
+  { version: 17, tag: '0179_payment_terms_of_customers' },
 ]
 
 /**
@@ -4067,7 +4068,7 @@ describe('the rollback of 0179', () => {
     }
 
     expect(failures).toHaveLength(1)
-    expect(failures[0]).toContain('mit Fassung 17 ihres Inhalts festgeschrieben')
+    expect(failures[0]).toContain('mit Fassung 17 ihres Inhalts oder einer neueren festgeschrieben')
     expect(await columnNames(admin, 'payment_allocations')).toContain('discount_cents')
     expect(await columnNames(admin, 'customers')).toContain('payment_term_days')
     expect(await columnNames(admin, 'documents')).toContain('issued_payment_term')
