@@ -68,10 +68,18 @@ case "$*" in
     exit 1
     ;;
   'compose -f '*' config')
+    # CONFIG_FAILS makes it fail.
+    [ -z "${CONFIG_FAILS:-}" ] || exit 1
     printf 'name: opengewerk\nservices:\n'
     ;;
   'volume ls --quiet --filter label=com.docker.compose.project=opengewerk --filter label=com.docker.compose.volume=database')
-    printf 'opengewerk_database\n'
+    # VOLUME_LABELS=no for a volume Compose did not make, without its labels.
+    [ "${VOLUME_LABELS:-yes}" = no ] || printf 'opengewerk_database\n'
+    ;;
+  'volume inspect opengewerk_database')
+    # VOLUME_NAMED=no when there is none by that name either.
+    [ "${VOLUME_NAMED:-yes}" = yes ] || exit 1
+    printf '[]\n'
     ;;
   'ps --quiet --filter volume=opengewerk_database')
     # A container that still runs on the data: VOLUME_IN_USE, none when empty.
@@ -784,6 +792,23 @@ absent ' run --rm migrate'
 printf '%s' "$out" | grep -qF 'läuft noch ein anderer Container (abc123'
 printf '%s' "$out" | grep -qF 'Die Datenbank läuft wieder auf der Fassung davor'
 : > "$CALLS"
+# Also on a volume without the labels of Compose, found by its name.
+if out=$(CLUSTER=older VOLUME_LABELS=no VOLUME_IN_USE=abc123 OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+  printf 'FEHLER: start.sh zog um, obwohl auf einem Volume ohne Labels noch ein Container lief\n'
+  exit 1
+fi
+absent 'run --rm --no-deps postgres-upgrade'
+printf '%s' "$out" | grep -qF 'läuft noch ein anderer Container (abc123'
+: > "$CALLS"
+# Not found at all, or without the name of the instance: nothing moves.
+for case in 'VOLUME_LABELS=no VOLUME_NAMED=no' 'CONFIG_FAILS=yes'; do
+  if out=$(env $case CLUSTER=older OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
+    printf 'FEHLER: start.sh zog um, ohne zu wissen, ob jemand auf den Daten läuft (%s)\n' "$case"
+    exit 1
+  fi
+  absent 'run --rm --no-deps postgres-upgrade'
+  : > "$CALLS"
+done
 # A list of the services that cannot be read is no list without the move:
 # the start stops before it asks the volume or migrates.
 if out=$(CLUSTER=older SERVICES_FAIL=yes OPENGEWERK_ADDRESS=http://127.0.0.1:23700 sh "$work/docker/start.sh" < /dev/null 2>&1); then
