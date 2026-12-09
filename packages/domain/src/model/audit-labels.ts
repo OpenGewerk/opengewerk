@@ -209,6 +209,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       service_from: 'Leistung ab',
       service_until: 'Leistung bis',
       maintenance_contract_id: 'Wartungsvertrag',
+      rebilled_invoice_id: 'Nachberechnung zu',
       intro_text: 'Text über den Positionen',
       closing_text: 'Text unter den Positionen',
       payment_term_days: 'Zahlungsziel',

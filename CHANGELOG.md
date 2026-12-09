@@ -42,14 +42,23 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   neben der Kundenliste zeigt beide Karten jetzt auch; „Offene Posten“ fehlte dort seit #327 (#1240). Damit das
   Bündelbudget des Büros hält, lädt die Kundenliste die beiden Karten und das Formular eines neuen Auftrags erst, wenn
   sie gebraucht werden; ihr erstes Bündel sinkt von 449,9 auf 387,5 kB.
+- Unterschied nach einem geänderten Vertragsende (#1239). Ändert sich das Ende eines Wartungsvertrags, nachdem die
+  Rechnungskorrektur über den Rest einer Dauerrechnung festgeschrieben ist, nennt die Rechnung, was die Korrektur
+  zurücknahm und was nach dem neuen Ende zurückzunehmen wäre. Der Unterschied wird anteilig nach Tagen zwischen dem
+  alten und dem neuen Ende gerechnet, je Position mit ihrem Steuersatz, sodass ein vor dem Festschreiben geänderter
+  Betrag bleibt. Bei einem früheren Ende legt „Rechnungskorrektur über den Unterschied“ eine weitere Korrektur an, bei
+  einem späteren oder einer zurückgenommenen Kündigung „Rechnung über den Unterschied“ eine Rechnung, die die Tage
+  wieder berechnet und die Dauerrechnung in `rebilled_invoice_id` nennt (Migration 0183); so hat es Moritz
+  entschieden, statt die Korrektur zu stornieren. Bisher korrigierte das Büro den Unterschied von Hand. Einschränkung:
+  Die Rechnung über den Unterschied nimmt ihren Steuersatz nach ihrem eigenen Zeitraum, nicht nach dem Tag der Wartung
+  der Dauerrechnung; ändert sich der Satz dazwischen, weist sie den neuen aus.
 - Rechnungskorrektur über den Rest einer Dauerrechnung nach einer Kündigung (#1040). Geht der Zeitraum einer
   festgeschriebenen Dauerrechnung über das Ende ihres gekündigten Wartungsvertrags hinaus, nennt der Dialog der Kündigung
   sie, und an der Rechnung steht, was anteilig nach Tagen berechnet bleibt. „Rechnungskorrektur über den Rest“ legt den
   Entwurf mit dem Rest als Minus je Position an, mit dem Steuersatz der Rechnung; den Betrag kann das Büro vor dem
   Festschreiben ändern; frühere Rechnungskorrekturen der Rechnung nennt der Hinweis, rechnet sie aber nicht ein. Solange
-  ein Entwurf wartet, öffnet der Hinweis ihn. Ist die Korrektur festgeschrieben und ändert
-  sich das Ende danach noch einmal, rechnet OpenGewerk den Unterschied nicht nach; das Büro korrigiert ihn selbst
-  (#1239). Bisher blieb eine schon verschickte Jahresrechnung nach einer Kündigung einfach stehen.
+  ein Entwurf wartet, öffnet der Hinweis ihn. Bisher blieb eine schon verschickte Jahresrechnung nach einer Kündigung
+  einfach stehen.
 - Zahlungsbedingungen je Kunde und Skonto (#329). Ein Kunde kann ein eigenes Zahlungsziel und ein Skonto haben,
   zwischen der Einstellung des Betriebs und dem eigenen eines Belegs; ein Beleg kann ein eigenes Skonto haben oder mit
   0 und 0 keins. Die Rechnung nennt das Skonto mit dem letzten Tag, dem Betrag und dem, was dann zu zahlen ist, auch in

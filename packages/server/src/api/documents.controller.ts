@@ -76,7 +76,9 @@ import {
 import { articlePricesOn, type PriceOfDay, pricedFromArticle } from '../documents/article-prices.js'
 import { contentAndGapsOf, issuerOf, withStoredLogo } from '../documents/content.js'
 import {
+  type AfterEndLine,
   afterEndLinesFor,
+  endMovedFor,
   contractFlatLineFor,
   correctionAfterNotice,
 } from '../contracts/invoice.js'
@@ -1094,22 +1096,21 @@ export class DocumentsController {
 
       await refuseTakenOff(tx, invoice)
 
-      const rest = afterEnd ? await afterEndLinesFor(tx, invoice) : null
+      let rest: { readonly lines: readonly AfterEndLine[] } | null = null
 
       if (afterEnd) {
+        await refuseWaitingAfterEnd(tx, invoice.id)
+
+        // Once one over the rest is issued, the end may have moved earlier
+        // since: then the correction takes back the difference (#1239).
+        rest =
+          (await correctionAfterNotice(tx, invoice.id))?.status === 'issued'
+            ? await movedEarlier(tx, invoice)
+            : await afterEndLinesFor(tx, invoice)
+
         if (rest === null || rest.lines.length === 0) {
           throw new ConflictException(
             'Der Vertrag dieser Rechnung endet nicht in ihrem Zeitraum. Eine Rechnungskorrektur über den Rest gibt es nur dann.',
-          )
-        }
-
-        const taken = await correctionAfterNotice(tx, invoice.id)
-
-        if (taken) {
-          throw new ConflictException(
-            taken.status === 'draft'
-              ? 'Zu dieser Rechnung gibt es schon den Entwurf einer Rechnungskorrektur. Ihn festschreiben oder löschen, bevor eine neue entsteht.'
-              : 'Den Rest nach dem Vertragsende nimmt schon eine festgeschriebene Rechnungskorrektur zurück. Hat sich das Ende seitdem geändert, wird der Unterschied von Hand korrigiert.',
           )
         }
       }
@@ -1153,6 +1154,92 @@ export class DocumentsController {
           })),
         )
       }
+
+      return created
+    })
+  }
+
+  /**
+   * An invoice over the days a Rechnungskorrektur over the rest of a
+   * recurring invoice took back and the contract now runs on for (#1239):
+   * after the correction was issued, the end moved later, or the notice was
+   * withdrawn. Decided by Moritz on 09.12.2026: an invoice over the
+   * difference, not a cancellation of the correction; what the correction,
+   * its payments and its bookings did stays.
+   *
+   * The draft names the recurring invoice in `rebilled_invoice_id`, bills the
+   * days between the old and the new end by the day, line by line with the
+   * rates of the recurring invoice, and the office may change it before
+   * issuing. Its right is the right to write documents, as for every draft.
+   * It locks the recurring invoice as a correction over the rest does, so
+   * that of two the second sees the draft of the first.
+   */
+  @Post(':id/rebill')
+  @RequiresPermission('document.write')
+  async rebill(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
+    return this.database.forTenant(identity, async (tx) => {
+      const [invoice] = await tx
+        .select()
+        .from(documents)
+        .where(and(eq(documents.id, id as DocumentId), isNull(documents.deletedAt)))
+        .for('no key update')
+
+      if (!invoice) {
+        throw new NotFoundException()
+      }
+
+      if (invoice.status !== 'issued') {
+        throw new ConflictException(
+          'Nachberechnet wird eine festgeschriebene Dauerrechnung, deren Rest eine Rechnungskorrektur zurücknahm.',
+        )
+      }
+
+      await refuseWaitingAfterEnd(tx, invoice.id)
+
+      const moved = await endMovedFor(tx, invoice)
+
+      if (moved?.kind !== 'invoice') {
+        throw new ConflictException(
+          'Diese Rechnung ist nicht nachzuberechnen: Eine Rechnung über den Unterschied gibt es nur, wenn der Vertrag nach ' +
+            'einer Rechnungskorrektur über den Rest später endet oder nicht mehr in ihrem Zeitraum.',
+        )
+      }
+
+      const [created] = await tx
+        .insert(documents)
+        .values({
+          tenantId: identity.tenantId,
+          createdBy: identity.userId,
+          customerId: invoice.customerId,
+          jobId: invoice.jobId,
+          siteId: invoice.siteId,
+          installationId: invoice.installationId,
+          rebilledInvoiceId: invoice.id,
+          kind: 'final_invoice',
+          documentDate: todayInGermany(),
+          subject: invoice.subject,
+          taxTreatment: invoice.taxTreatment,
+          // The terms of the recurring invoice it bills again.
+          paymentTermDays: invoice.paymentTermDays,
+          cashDiscountHundredths: invoice.cashDiscountHundredths,
+          cashDiscountDays: invoice.cashDiscountDays,
+          serviceFrom: moved.from,
+          serviceUntil: moved.until === moved.from ? null : moved.until,
+        })
+        .returning()
+
+      if (!created) {
+        throw new Error('The invoice was written and is not readable afterwards.')
+      }
+
+      await tx.insert(documentLines).values(
+        moved.lines.map((line, index) => ({
+          tenantId: identity.tenantId,
+          documentId: created.id,
+          position: index + 1,
+          ...line,
+        })),
+      )
 
       return created
     })
@@ -2163,4 +2250,60 @@ async function fixDocument(
   }
 
   return issueWith(tx, identity, report, content)
+}
+
+/**
+ * A draft that puts right the rest of a recurring invoice waits (#1040,
+ * #1239): a Rechnungskorrektur of it or an invoice that bills it again. The
+ * office issues or deletes it before another is made, so that two never take
+ * back or bill the same days.
+ */
+async function refuseWaitingAfterEnd(tx: TenantTransaction, invoiceId: string): Promise<void> {
+  const [waiting] = await tx
+    .select({ kind: documents.kind })
+    .from(documents)
+    .where(
+      and(
+        or(
+          and(
+            eq(documents.predecessorDocumentId, invoiceId as DocumentId),
+            eq(documents.kind, 'credit_note'),
+          ),
+          eq(documents.rebilledInvoiceId, invoiceId as DocumentId),
+        ),
+        eq(documents.status, 'draft'),
+        isNull(documents.deletedAt),
+      ),
+    )
+    .limit(1)
+
+  if (waiting) {
+    throw new ConflictException(
+      waiting.kind === 'credit_note'
+        ? 'Zu dieser Rechnung gibt es schon den Entwurf einer Rechnungskorrektur. Ihn festschreiben oder löschen, bevor eine neue entsteht.'
+        : 'Zu dieser Rechnung gibt es schon den Entwurf einer Rechnung über den Unterschied. Ihn festschreiben oder löschen, bevor eine neue entsteht.',
+    )
+  }
+}
+
+/** The lines that take back more of a recurring invoice whose end moved earlier after its correction over the rest (#1239). */
+async function movedEarlier(
+  tx: TenantTransaction,
+  invoice: DocumentRow,
+): Promise<{ readonly lines: readonly AfterEndLine[] }> {
+  const moved = await endMovedFor(tx, invoice)
+
+  if (moved === null) {
+    throw new ConflictException(
+      'Den Rest nach dem Vertragsende nimmt schon eine festgeschriebene Rechnungskorrektur zurück, und das Ende ist seitdem dasselbe.',
+    )
+  }
+
+  if (moved.kind === 'invoice') {
+    throw new ConflictException(
+      'Der Vertrag endet jetzt später, als die Rechnungskorrektur über den Rest annahm. Den Unterschied berechnet eine Rechnung über den Unterschied, keine weitere Rechnungskorrektur.',
+    )
+  }
+
+  return moved
 }

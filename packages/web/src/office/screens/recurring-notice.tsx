@@ -24,7 +24,9 @@ import { documentStatusOf } from '../../app/labels.js'
 import { useMay } from '../../app/queries.js'
 import {
   type AfterEnd,
+  type EndMoved,
   makeCorrection,
+  makeRebill,
   recurringCheck,
   refreshRecurring,
   renewRecurring,
@@ -110,10 +112,11 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   const client = useSync()
   const queries = useQueryClient()
   const writes = useMay('document.write')
-  // A correction over the rest made on the server and not yet on this
-  // device (#1040). Held here, so that it outlasts the notice going while
-  // the connection is away.
+  // A correction over the rest (#1040) or an invoice over the difference
+  // (#1239) made on the server and not yet on this device. Held here, so
+  // that it outlasts the notice going while the connection is away.
   const [madeId, setMadeId] = useState<string | undefined>(undefined)
+  const [madeKind, setMadeKind] = useState<'correction' | 'invoice'>('correction')
   // Once the exchange brings it, also deleted elsewhere meanwhile, it is
   // here, and what is said of it and the button follow what it is.
   const madeHere = useRecord('documents', madeId)
@@ -140,33 +143,61 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   const changes = check.data?.changes ?? []
   // An issued invoice whose contract ended within its period (#1040).
   const afterEnd = status === 'issued' && online ? (check.data?.afterEnd ?? null) : null
-  // A draft of a correction of this invoice waits: the button opens it, and
-  // the server makes no second one over the rest until it is issued or gone.
-  const waitingDraft = useRelated('documents', 'predecessorDocumentId', documentId).find(
+  // How the end moved after the rest was put right (#1239).
+  const endMoved = status === 'issued' && online ? (check.data?.endMoved ?? null) : null
+  // A draft of a correction of this invoice, or of an invoice that bills it
+  // again, waits: the button opens it, and the server makes no second one
+  // until it is issued or gone.
+  const waitingCorrection = useRelated('documents', 'predecessorDocumentId', documentId).find(
     (row) => row['kind'] === 'credit_note' && row['status'] === 'draft' && row['deletedAt'] == null,
   )
+  const waitingRebill = useRelated('documents', 'rebilledInvoiceId', documentId).find(
+    (row) => row['status'] === 'draft' && row['deletedAt'] == null,
+  )
+  const waitingDraft = waitingCorrection ?? waitingRebill
   // Said also without a connection, when the notice itself is gone.
   const madeNote =
     madeAfterEnd && !waitingDraft ? (
       <p role="status" className="text-body text-ink-muted">
-        Die Rechnungskorrektur ist angelegt. Sobald der Abgleich sie auf dieses Gerät gebracht hat,
-        öffnet der Hinweis sie.
+        {madeKind === 'invoice'
+          ? 'Die Rechnung über den Unterschied ist angelegt. Sobald der Abgleich sie auf dieses Gerät gebracht hat, öffnet der Hinweis sie.'
+          : 'Die Rechnungskorrektur ist angelegt. Sobald der Abgleich sie auf dieses Gerät gebracht hat, öffnet der Hinweis sie.'}
       </p>
     ) : null
+  const made = (kind: 'correction' | 'invoice') => (id: string) => {
+    setMadeKind(kind)
+    setMadeId(id)
+  }
   const endNote =
-    afterEnd || madeNote ? (
+    afterEnd || endMoved || madeNote ? (
       <div className="flex flex-col gap-2">
         {afterEnd ? (
-          <AfterEndNotice
-            documentId={documentId}
-            serviceUntil={document['serviceUntil']}
-            afterEnd={afterEnd}
+          <EndNotice
+            sentence={firstSentence(afterEnd, document['serviceUntil'])}
+            label="Rechnungskorrektur über den Rest"
+            make={() => makeCorrection(documentId, { afterEnd: true })}
             writes={writes}
             made={madeAfterEnd}
             waiting={waitingDraft}
-            onMade={(id) => {
-              setMadeId(id)
-            }}
+            onMade={made('correction')}
+          />
+        ) : endMoved ? (
+          <EndNotice
+            sentence={movedSentence(endMoved)}
+            label={
+              endMoved.kind === 'correction'
+                ? 'Rechnungskorrektur über den Unterschied'
+                : 'Rechnung über den Unterschied'
+            }
+            make={() =>
+              endMoved.kind === 'correction'
+                ? makeCorrection(documentId, { afterEnd: true })
+                : makeRebill(documentId)
+            }
+            writes={writes}
+            made={madeAfterEnd}
+            waiting={waitingDraft}
+            onMade={made(endMoved.kind)}
           />
         ) : null}
         {madeNote}
@@ -287,28 +318,66 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   )
 }
 
+/** What the notice says of an issued recurring invoice whose contract ended within its period (#1040). */
+function firstSentence(afterEnd: AfterEnd, serviceUntil: unknown): string {
+  return (
+    `Der Vertrag endet am ${date(afterEnd.endsOn)}, diese Rechnung berechnet den Zeitraum bis ${date(serviceUntil)}. ` +
+    `Anteilig nach Tagen bleiben ${String(afterEnd.keptDays)} von ${String(afterEnd.allDays)} Tagen berechnet, ` +
+    `${euros(afterEnd.keptCents)} netto. Die Rechnungskorrektur nimmt den Rest zurück, ${euros(afterEnd.backCents)} netto; ` +
+    'den Betrag kann das Büro vor dem Festschreiben ändern.' +
+    ((afterEnd.earlierCents ?? 0) > 0
+      ? ` Frühere Rechnungskorrekturen über ${euros(afterEnd.earlierCents ?? 0)} netto sind nicht eingerechnet; ob sie anteilig zählen, entscheidet das Büro am Betrag des Entwurfs.`
+      : '')
+  )
+}
+
 /**
- * The notice at an issued recurring invoice whose contract ended within its
- * period (#1040, the boards "Dauerrechnung, der Vertrag endet vorher"): what
- * stays billed by the day, and the Rechnungskorrektur over the rest, made as
- * a draft with that line, whose amount the office may change.
+ * What the notice says once the end moved after the rest was put right
+ * (#1239, the boards "Dauerrechnung, das Ende ist nach der Korrektur früher"
+ * and "später"): what was taken back, what is to be by the end of today, and
+ * the draft over the difference.
  */
-function AfterEndNotice({
-  documentId,
-  serviceUntil,
-  afterEnd,
+function movedSentence(moved: EndMoved): string {
+  const by = moved.settledBy ?? ''
+  const before =
+    moved.settledKind === 'correction'
+      ? `Die Rechnungskorrektur ${by} nahm den Zeitraum nach dem ${date(moved.settledEnd)} zurück, ${euros(moved.takenCents)} netto. `
+      : `Die Rechnung ${by} berechnete den Zeitraum bis ${date(moved.settledEnd)} wieder; zurückgenommen bleiben ${euros(moved.takenCents)} netto. `
+  const now =
+    moved.endsOn === null
+      ? 'Der Vertrag endet jetzt nicht mehr im Zeitraum dieser Rechnung; zurückzunehmen ist nichts. '
+      : `Der Vertrag endet jetzt am ${date(moved.endsOn)}; nach Tagen sind ${euros(moved.dueCents)} netto zurückzunehmen. `
+  const then =
+    moved.kind === 'correction'
+      ? `Die Rechnungskorrektur über den Unterschied nimmt ${euros(moved.differenceCents)} netto mehr zurück, anteilig nach Tagen zwischen dem alten und dem neuen Ende; `
+      : `Die Rechnung über den Unterschied berechnet den Zeitraum ${date(moved.from)} bis ${date(moved.until)} wieder, ${euros(moved.differenceCents)} netto; `
+
+  return `${before}${now}${then}den Betrag kann das Büro vor dem Festschreiben ändern.`
+}
+
+/**
+ * The notice at an issued recurring invoice whose rest after the end of its
+ * contract is to be put right (#1040, #1239): what the server says, and the
+ * button that makes the draft, a Rechnungskorrektur or an invoice over the
+ * difference, whose amount the office may change. A draft that waits opens
+ * instead.
+ */
+function EndNotice({
+  sentence,
+  label,
+  make,
   writes,
   made,
   waiting,
   onMade,
 }: {
-  readonly documentId: string
-  readonly serviceUntil: unknown
-  readonly afterEnd: AfterEnd
+  readonly sentence: string
+  readonly label: string
+  readonly make: () => Promise<RecordState>
   readonly writes: boolean
   /** Made on the server and not yet here: no second one, and the button to open it comes with the exchange. */
   readonly made: boolean
-  /** The draft of a correction of the invoice that waits, if one does. */
+  /** The draft that puts the rest right and waits, if one does. */
   readonly waiting: RecordState | undefined
   readonly onMade: (id: string) => void
 }) {
@@ -316,12 +385,12 @@ function AfterEndNotice({
   const navigate = useNavigate()
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
-  async function correct() {
+  async function act() {
     setWorking(true)
     setTrouble(null)
 
     try {
-      const created = await makeCorrection(documentId, { afterEnd: true })
+      const created = await make()
       const id = String(created['id'])
 
       onMade(id)
@@ -333,7 +402,12 @@ function AfterEndNotice({
       }
     } catch (error) {
       setTrouble(
-        reasonOf(error, 'Keine Verbindung. Eine Rechnungskorrektur entsteht mit Verbindung.'),
+        reasonOf(
+          error,
+          label.startsWith('Rechnungskorrektur')
+            ? 'Keine Verbindung. Eine Rechnungskorrektur entsteht mit Verbindung.'
+            : 'Keine Verbindung. Eine Rechnung entsteht mit Verbindung.',
+        ),
       )
     } finally {
       setWorking(false)
@@ -352,22 +426,18 @@ function AfterEndNotice({
                 tone="primary"
                 onClick={() => void navigate({ to: `/belege/${String(waiting['id'])}` })}
               >
-                Entwurf der Rechnungskorrektur öffnen
+                {waiting['kind'] === 'credit_note'
+                  ? 'Entwurf der Rechnungskorrektur öffnen'
+                  : 'Entwurf der Rechnung öffnen'}
               </Button>
             ) : writes && !made ? (
-              <Button tone="primary" icon={Plus} disabled={working} onClick={() => void correct()}>
-                Rechnungskorrektur über den Rest
+              <Button tone="primary" icon={Plus} disabled={working} onClick={() => void act()}>
+                {label}
               </Button>
             ) : null
           }
         >
-          {`Der Vertrag endet am ${date(afterEnd.endsOn)}, diese Rechnung berechnet den Zeitraum bis ${date(serviceUntil)}. ` +
-            `Anteilig nach Tagen bleiben ${String(afterEnd.keptDays)} von ${String(afterEnd.allDays)} Tagen berechnet, ` +
-            `${euros(afterEnd.keptCents)} netto. Die Rechnungskorrektur nimmt den Rest zurück, ${euros(afterEnd.backCents)} netto; ` +
-            'den Betrag kann das Büro vor dem Festschreiben ändern.' +
-            ((afterEnd.earlierCents ?? 0) > 0
-              ? ` Frühere Rechnungskorrekturen über ${euros(afterEnd.earlierCents ?? 0)} netto sind nicht eingerechnet; ob sie anteilig zählen, entscheidet das Büro am Betrag des Entwurfs.`
-              : '')}
+          {sentence}
         </NoteBox>
       </div>
       {trouble ? (
