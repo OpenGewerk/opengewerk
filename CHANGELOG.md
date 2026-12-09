@@ -176,6 +176,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Ein eigenes Konto unter „Einstellungen, Kontenrahmen“ bestätigt die Seite jetzt mit „Konto 4987 ist angelegt.“, auch
+  wenn das Neulesen danach scheitert (#1147). Bisher leerte sie nur das Formular, und weil die Liste noch den Stand von
+  vorher zeigte, war nicht zu sehen, ob das Konto angelegt war oder noch einmal angelegt werden musste.
+
 - Die Belegroute prüft das Skonto, wie das Paar gespeichert würde (#1232): Wer nur eine Hälfte auf leer setzt, während die andere bleibt,
   bekommt jetzt den Satz „Zum Skonto gehören der Satz in Prozent und die Frist in Tagen.“ Warum: Bisher lehnte erst
   die Datenbank ab, mit einem allgemeinen Fehler. Abgleich und Kundenroute prüften schon so.

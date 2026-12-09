@@ -582,6 +582,9 @@ function NewOwnPanel({ chart, writing: busy }: { readonly chart: Chart } & Writi
   const [number, setNumber] = useState('')
   const [name, setName] = useState('')
   const [trouble, setTrouble] = useState<string | null>(null)
+  // The account the server took, said apart from whether the list could be
+  // read again after it (#1147), until somebody types anew.
+  const [created, setCreated] = useState<string | null>(null)
   // The chart the account was begun under. A number means another account in
   // the other chart, so if the chart changes while it is typed, the server
   // hears of the chart it was meant for and refuses rather than keeping it there.
@@ -590,6 +593,7 @@ function NewOwnPanel({ chart, writing: busy }: { readonly chart: Chart } & Writi
   // Emptied, the draft is gone, and the next one is begun under the chart shown then.
   // Spaces alone are empty as well, as the button to create takes them.
   function typed(nextNumber: string, nextName: string) {
+    setCreated(null)
     setBegunFor((before) =>
       nextNumber.trim() === '' && nextName.trim() === '' ? null : (before ?? chart),
     )
@@ -605,11 +609,13 @@ function NewOwnPanel({ chart, writing: busy }: { readonly chart: Chart } & Writi
         await createOwnAccount(begunFor ?? chart, number.trim(), name)
 
         setTrouble(null)
+        setCreated(number.trim())
         await readAgain(queries)
         setNumber('')
         setName('')
         setBegunFor(null)
       } catch (error) {
+        setCreated(null)
         setTrouble(saidWhy(error, 'Das Konto ließ sich nicht anlegen.'))
 
         // A conflict tells of a change meanwhile, such as another chart chosen
@@ -658,7 +664,7 @@ function NewOwnPanel({ chart, writing: busy }: { readonly chart: Chart } & Writi
             }}
           />
         </div>
-        <div>
+        <div className="flex flex-wrap items-center gap-3">
           <Button
             type="submit"
             icon={Plus}
@@ -666,6 +672,7 @@ function NewOwnPanel({ chart, writing: busy }: { readonly chart: Chart } & Writi
           >
             Konto anlegen
           </Button>
+          {created ? <Saved>{`Konto ${created} ist angelegt.`}</Saved> : null}
         </div>
         {trouble ? (
           <p role="alert" className="text-body font-semibold text-conflict">
