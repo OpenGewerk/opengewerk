@@ -69,12 +69,15 @@ export function CorrectionCard({
             <Fact label="Gefordert">{euros(figures.billedCents)}</Fact>
           )}
           {paid ? <Fact label="Eingegangen">{euros(paid.receivedCents)}</Fact> : null}
-          {open === null ? null : (
+          {paid?.takenOffBy ? (
+            // A final invoice took it off: what is open there, not here.
+            <Fact label="Abgezogen">{`von der Schlussrechnung ${paid.takenOffBy}`}</Fact>
+          ) : open === null ? null : (
             <Fact label={issued ? 'Offen' : 'Offen jetzt'}>
               <span className={open > 0 ? 'font-bold text-waiting' : undefined}>{euros(open)}</span>
             </Fact>
           )}
-          {!issued && after !== null ? (
+          {!issued && after !== null && !paid?.takenOffBy ? (
             <Fact label="Nach der Korrektur">{euros(after)}</Fact>
           ) : null}
         </Facts>
