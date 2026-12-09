@@ -1606,5 +1606,16 @@ describe('the parts of a payment after a correction (#1236)', () => {
     )
 
     expect(Number(reversed.rows[0]?.count)).toBe(0)
+
+    // The final invoice makes the tax of the whole work due: nothing is left
+    // as not due at either rate.
+    for (const rate of ['standard', 'reduced'] as const) {
+      expect(
+        await balanceOf(
+          accrual.id,
+          accountFor('skr03', `output_vat_not_due_${rate}`, '2026-09-25').number,
+        ),
+      ).toBe(0)
+    }
   })
 })
