@@ -199,7 +199,17 @@ export async function contentAndGapsOf(
   tx: TenantTransaction,
   document: DocumentRow,
   rules: RuleSet,
-  { lockPredecessors = false }: { readonly lockPredecessors?: boolean } = {},
+  {
+    lockPredecessors = false,
+    issuing = false,
+  }: {
+    readonly lockPredecessors?: boolean
+    /**
+     * Put together to be issued, by one who may issue. Only then a
+     * correction reckons its tax against the cash discount granted (#1251).
+     */
+    readonly issuing?: boolean
+  } = {},
 ): Promise<{ readonly content: DocumentContent; readonly gaps: readonly InstructionGap[] }> {
   const rows = await tx
     .select()
@@ -331,7 +341,11 @@ export async function contentAndGapsOf(
     ...(document.kind === 'credit_note' && document.predecessorDocumentId
       ? {
           taxLeft: [
-            ...(await leftOfInvoice(tx, document.predecessorDocumentId, document.id)).byRate,
+            ...(
+              await leftOfInvoice(tx, document.predecessorDocumentId, document.id, {
+                withDiscount: issuing,
+              })
+            ).byRate,
           ].map(([rate, left]) => ({
             rate: rate as VatRate,
             netCents: left.net,

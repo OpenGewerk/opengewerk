@@ -4,13 +4,16 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { accountFor, type DocumentContent } from '@opengewerk/domain'
+import { accountFor, type DocumentContent, shippedRules } from '@opengewerk/domain'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
+import { eq } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { documents } from '../database/schema/index.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { contentOf } from '../documents/content.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
@@ -1784,6 +1787,58 @@ describe('a Rechnungskorrektur (#330)', () => {
     const third = await correctionOf(invoice.id, -1)
 
     expect(String((await issue(third.id).expect(422)).body.message)).toContain('nur noch')
+  })
+
+  it('says nothing about a cash discount in the draft of a correction (#1251)', async () => {
+    // Two invoices of 100,03 € net, a discount of 2,38 € granted on one.
+    const plain = await draft('final_invoice', period)
+    const discounted = await draft('final_invoice', {
+      ...period,
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+
+    for (const invoice of [plain, discounted]) {
+      await add(invoice.id, {
+        designation: 'Zählerschrank setzen',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_003,
+      })
+      await issue(invoice.id).expect(201)
+    }
+
+    await http()
+      .post('/payments')
+      .set('x-test-identity', office())
+      .send({
+        customerId,
+        amountCents: 11_666,
+        receivedOn: '2026-09-20',
+        shares: [{ documentId: discounted.id, amountCents: 11_666, discountCents: 238 }],
+      })
+      .expect(201)
+
+    const ofPlain = await correctionOf(plain.id, -9_997)
+    const ofDiscounted = await correctionOf(discounted.id, -9_997)
+    const taxOf = (id: string) =>
+      database.forTenant({ tenantId: north.id } as never, async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(documents)
+          .where(eq(documents.id, id as never))
+
+        return row ? (await contentOf(tx, row, shippedRules)).totals.taxCents : undefined
+      })
+
+    // A draft, which anyone who writes documents may print, reckons without
+    // the payment: both say the same, -19,00 €. With the discount the second
+    // would say -18,99 €.
+    expect([await taxOf(ofPlain.id), await taxOf(ofDiscounted.id)]).toEqual([-1_900, -1_900])
+    // Issuing, by one who may issue, reckons with it: more than is left besides it is refused.
+    expect(String((await issue(ofDiscounted.id).expect(422)).body.message)).toContain(
+      'gewährten Skonto',
+    )
   })
 
   it('is no link of the chain, and an invoice may have more than one', async () => {

@@ -136,6 +136,7 @@ export async function contentForIssuing(
     // successor that builds on it.
     const { content, gaps } = await contentAndGapsOf(tx, document, shippedRules, {
       lockPredecessors: true,
+      issuing: true,
     })
 
     return {

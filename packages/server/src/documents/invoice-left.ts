@@ -22,12 +22,15 @@ export interface LeftAtRate {
  * discount granted on it (#329), which no release gives back. In all and at
  * each rate. A correction takes back no more than this when it is issued, and
  * reckons its tax against it (#1250). `except` leaves one correction out, the
- * one being reckoned.
+ * one being reckoned. `withDiscount: false` leaves the cash discount out: it
+ * is a payment, and the draft of a correction, which anyone who writes
+ * documents may make and print, says nothing about payments (#1251).
  */
 export async function leftOfInvoice(
   tx: TenantTransaction,
   invoiceId: string,
   except?: string,
+  { withDiscount = true }: { readonly withDiscount?: boolean } = {},
 ): Promise<{
   readonly asked: number
   readonly discount: number
@@ -51,20 +54,22 @@ export async function leftOfInvoice(
         isNull(documents.deletedAt),
       ),
     )
-  const grantedRows = await tx
-    .select({
-      cents: paymentAllocations.discountCents,
-      split: paymentAllocations.discountSplit,
-    })
-    .from(paymentAllocations)
-    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
-    .where(
-      and(
-        eq(paymentAllocations.documentId, invoiceId as never),
-        eq(paymentAllocations.kind, 'invoice'),
-        isNull(payments.reversedAt),
-      ),
-    )
+  const grantedRows = !withDiscount
+    ? []
+    : await tx
+        .select({
+          cents: paymentAllocations.discountCents,
+          split: paymentAllocations.discountSplit,
+        })
+        .from(paymentAllocations)
+        .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+        .where(
+          and(
+            eq(paymentAllocations.documentId, invoiceId as never),
+            eq(paymentAllocations.kind, 'invoice'),
+            isNull(payments.reversedAt),
+          ),
+        )
   const byRate = new Map<string, LeftAtRate>()
   const add = (
     entry: { rate: string; netCents: number; taxCents: number; grossCents: number },
