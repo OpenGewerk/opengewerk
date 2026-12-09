@@ -748,6 +748,15 @@ function CustomerRecord({
     />
   )
 
+  // What is open and every payment, at the top of the right column in each
+  // layout: also beside the list (#1165), where the open items were missing.
+  const money = customerId ? (
+    <>
+      <OpenItemsCard key={customerId} customerId={customerId} />
+      <CustomerPaymentsCard key={`payments-${customerId}`} customerId={customerId} />
+    </>
+  ) : null
+
   if (layout === 'three') {
     return (
       <>
@@ -763,6 +772,7 @@ function CustomerRecord({
             {tasks}
           </div>
           <div className="flex w-[380px] shrink-0 flex-col gap-3">
+            {money}
             {facts}
             {contacts}
             {privacy}
@@ -784,6 +794,7 @@ function CustomerRecord({
             {historyPanel}
           </div>
           <div className="flex w-[340px] shrink-0 flex-col gap-3">
+            {money}
             {facts}
             {contacts}
             {tasks}
@@ -813,10 +824,7 @@ function CustomerRecord({
         }
         side={
           <>
-            {customerId ? <OpenItemsCard key={customerId} customerId={customerId} /> : null}
-            {customerId ? (
-              <CustomerPaymentsCard key={`payments-${customerId}`} customerId={customerId} />
-            ) : null}
+            {money}
             {facts}
             {contacts}
             {customerId ? <ContractsCard filter={{ customerId }} /> : null}

@@ -1477,7 +1477,9 @@ function reversalSentence(payment: {
     ...(creditCents > 0 ? [`Guthaben ${euros(creditCents)}`] : []),
   ]
   const opened = payment.onHiddenInvoices
-    ? 'Was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen, und das Guthaben entfällt. '
+    ? creditCents > 0
+      ? 'Was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen, und das Guthaben entfällt. '
+      : 'Was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen. '
     : invoices.length === 0
       ? // Paid back in full, it has no credit left to lose (#1165).
         creditCents > 0

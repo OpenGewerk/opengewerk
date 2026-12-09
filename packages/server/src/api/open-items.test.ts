@@ -2429,7 +2429,7 @@ describe('the deadline of an open invoice', () => {
 
 describe('every payment of a customer (#1165)', () => {
   it('lists settled and reversed ones too, newest first, and from there a paid-back one is reversed', async () => {
-    const west = await business('Elektro West GmbH')
+    const west = await business('Elektro West GmbH', { chart: 'skr03' })
     const invoice = await issued(west)
     const list = async (of: Business, customerId: string) =>
       (
@@ -2488,6 +2488,18 @@ describe('every payment of a customer (#1165)', () => {
       .send({ creditCents: 0, releasedCents: 0 })
       .expect(200)
     expect((await list(west, west.customerId))[2]).toMatchObject({ reversedOn: today })
+
+    // Every booking of it is reversed, the refund's as well.
+    const bookings = await bookingsOfPayment(back.id)
+    const regular = bookings.filter((entry) => entry.kind === 'regular')
+
+    expect(regular.length).toBeGreaterThan(0)
+    expect(
+      bookings
+        .filter((entry) => entry.kind === 'reversal')
+        .map((entry) => entry.reverses_id)
+        .sort(),
+    ).toEqual(regular.map((entry) => entry.id).sort())
 
     // Nobody else reads them: another business, nor a technician.
     const south = await business('Elektro Süd GmbH')
