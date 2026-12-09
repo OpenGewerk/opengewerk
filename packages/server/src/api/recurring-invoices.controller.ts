@@ -15,7 +15,7 @@ import {
   totalsFor,
 } from '@opengewerk/domain'
 import { Database, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, gte, isNull } from 'drizzle-orm'
 
 import { afterEndLinesFor } from '../contracts/invoice.js'
 import { type PeriodLine, layOutPeriod, periodValues } from '../contracts/recurring.js'
@@ -264,6 +264,13 @@ async function afterEndOf(
     return null
   }
 
+  const [contract] = await tx
+    .select({ endsOn: maintenanceContracts.endsOn, cancelledOn: maintenanceContracts.cancelledOn })
+    .from(maintenanceContracts)
+    .where(eq(maintenanceContracts.id, document.maintenanceContractId as never))
+  const endsOn = contract?.endsOn as IsoDate
+  // Only a correction dated on or after the day the notice came in puts the
+  // end right; an earlier one, a discount say, was about something else.
   const [corrected] = await tx
     .select({ id: documents.id })
     .from(documents)
@@ -273,18 +280,13 @@ async function afterEndOf(
         eq(documents.kind, 'credit_note'),
         eq(documents.status, 'issued'),
         isNull(documents.deletedAt),
+        gte(documents.documentDate, contract?.cancelledOn ?? endsOn),
       ),
     )
 
   if (corrected) {
     return null
   }
-
-  const [contract] = await tx
-    .select({ endsOn: maintenanceContracts.endsOn })
-    .from(maintenanceContracts)
-    .where(eq(maintenanceContracts.id, document.maintenanceContractId as never))
-  const endsOn = contract?.endsOn as IsoDate
   const period = { from: document.serviceFrom as IsoDate, until: document.serviceUntil as IsoDate }
   const { kept, all } = daysUntilEnd(period, endsOn)
   const total = (await linesOf(tx, document.id))

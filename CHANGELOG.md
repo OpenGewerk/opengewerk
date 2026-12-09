@@ -30,6 +30,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   danach noch gefordert sind; die Summe stimmt, die Aufteilung je Satz nicht immer (#1236). Eine Rechnungskorrektur
   nimmt nicht mehr zurück, als neben einem gewährten Skonto noch steht. Nach einer Korrektur rechnet das Skonto mit dem, was die Rechnung noch fordert, zum gedruckten Satz und bis zum gedruckten Tag.
 
+- Rechnungskorrektur über den Rest einer Dauerrechnung nach einer Kündigung (#1040). Geht der Zeitraum einer
+  festgeschriebenen Dauerrechnung über das Ende ihres gekündigten Wartungsvertrags hinaus, nennt der Dialog der Kündigung
+  sie, und an der Rechnung steht, was anteilig nach Tagen berechnet bleibt. „Rechnungskorrektur über den Rest“ legt den
+  Entwurf mit dem Rest als Minus je Position an, mit dem Steuersatz der Rechnung; den Betrag kann das Büro vor dem
+  Festschreiben ändern. Bisher blieb eine schon verschickte Jahresrechnung nach einer Kündigung einfach stehen.
 - Zahlungsbedingungen je Kunde und Skonto (#329). Ein Kunde kann ein eigenes Zahlungsziel und ein Skonto haben,
   zwischen der Einstellung des Betriebs und dem eigenen eines Belegs; ein Beleg kann ein eigenes Skonto haben oder mit
   0 und 0 keins. Die Rechnung nennt das Skonto mit dem letzten Tag, dem Betrag und dem, was dann zu zahlen ist, auch in

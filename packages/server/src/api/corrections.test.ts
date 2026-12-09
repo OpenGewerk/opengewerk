@@ -804,13 +804,32 @@ describe('a Rechnungskorrektur (#330)', () => {
         ).body as { afterEnd?: unknown }
       ).afterEnd
 
-    expect(await checked()).toEqual({
+    const named = {
       endsOn: '2027-03-31',
       keptDays: 90,
       allDays: 365,
       keptCents: 11_540,
       backCents: 35_260,
-    })
+    }
+
+    expect(await checked()).toEqual(named)
+
+    // A correction dated before the notice came in, a discount say, was about
+    // something else: the invoice still names the end.
+    const discount = await correctionOf(recurring.id, -1_000)
+    const dated = `(select document_date from documents where id = '${discount.id}')`
+
+    await issue(discount.id).expect(201)
+    await admin.query(
+      `update maintenance_contracts set cancelled_on = ${dated} + 1 where id = $1`,
+      [contractId],
+    )
+    expect(await checked()).toEqual(named)
+    // One of the day the notice came in or later counts.
+    await admin.query(`update maintenance_contracts set cancelled_on = ${dated} where id = $1`, [
+      contractId,
+    ])
+    expect(await checked()).toBeNull()
 
     const answer = await http()
       .post(`/documents/${recurring.id}/corrections`)

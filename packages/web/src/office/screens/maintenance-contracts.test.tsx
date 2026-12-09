@@ -324,6 +324,62 @@ describe('the maintenance contracts of the office (#294)', () => {
     ])
   })
 
+  it('names in the notice the issued recurring invoices that bill past the new end (#1040)', async () => {
+    const past = addDays(firstEnd, 1)
+    const beyond = (id: string, number: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      customerId: 'c-1',
+      siteId: 's-1',
+      kind: 'recurring_invoice',
+      status: 'issued',
+      number,
+      documentDate: past,
+      serviceFrom: addMonths(past, -1),
+      serviceUntil: past,
+      maintenanceContractId: 'wv-2',
+      ...extra,
+    })
+
+    server.put('documents', beyond('r-7', 'RE-2027-0007'))
+    // A correction from before the day the notice comes in was about something else.
+    server.put('documents', {
+      id: 'k-7',
+      customerId: 'c-1',
+      kind: 'credit_note',
+      status: 'issued',
+      number: 'RK-2026-0009',
+      documentDate: addDays(on, -1),
+      predecessorDocumentId: 'r-7',
+    })
+    // Put right by an issued Rechnungskorrektur, cancelled, or still a draft: not named.
+    server.put('documents', beyond('r-8', 'RE-2027-0008'))
+    server.put('documents', {
+      id: 'k-8',
+      customerId: 'c-1',
+      kind: 'credit_note',
+      status: 'issued',
+      number: 'RK-2027-0001',
+      documentDate: on,
+      predecessorDocumentId: 'r-8',
+    })
+    server.put('documents', beyond('r-9', 'RE-2027-0009', { status: 'cancelled' }))
+    server.put('documents', beyond('r-10', 'RE-2027-0010', { status: 'draft', number: null }))
+
+    const user = userEvent.setup()
+    await mount('/wartungsvertraege/wv-2')
+
+    await user.click(await screen.findByRole('button', { name: 'Kündigen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Wartungsvertrag kündigen' })
+
+    expect(dialog.textContent).toContain(
+      `Die Dauerrechnung RE-2027-0007 berechnet den Zeitraum bis ${date(past)}.`,
+    )
+    expect(dialog.textContent).not.toContain('RE-2027-0008')
+    expect(dialog.textContent).not.toContain('RE-2027-0009')
+    expect(dialog.textContent).not.toContain('RE-2026-0241')
+  })
+
   it('offers no notice and no change to a technician', async () => {
     roles = ['technician']
     await mount('/wartungsvertraege/wv-1')

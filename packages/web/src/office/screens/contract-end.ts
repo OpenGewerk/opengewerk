@@ -3,6 +3,9 @@ import type { IsoDate, RecordState } from '@opengewerk/domain'
 /**
  * The issued recurring invoices of a contract whose period runs past its end
  * and that no issued Rechnungskorrektur put right yet (#1040), oldest first.
+ * Only a correction dated on or after the day the notice came in counts; an
+ * earlier one was about something else. Before the notice is given, the day
+ * it comes in is that of the dialog.
  * OpenGewerk names them where the notice is entered and at each of them, there
  * with the way to the correction. Read from what the device holds: the
  * documents of the contract and the corrections that name them.
@@ -11,6 +14,7 @@ export function beyondEnd(
   invoices: readonly RecordState[],
   documents: readonly RecordState[],
   endsOn: IsoDate,
+  receivedOn: IsoDate,
 ): RecordState[] {
   const corrected = new Set(
     documents
@@ -18,7 +22,8 @@ export function beyondEnd(
         (document) =>
           document['kind'] === 'credit_note' &&
           document['status'] === 'issued' &&
-          document['deletedAt'] == null,
+          document['deletedAt'] == null &&
+          String(document['documentDate']) >= receivedOn,
       )
       .map((document) => String(document['predecessorDocumentId'])),
   )

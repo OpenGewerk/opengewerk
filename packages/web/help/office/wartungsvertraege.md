@@ -10,6 +10,10 @@ Ein Wartungsvertrag hängt an einem Kunden und seinen Anlagen. Er nennt Interval
 4. Auf Wunsch schreibt OpenGewerk die Dauerrechnung selbst fest und verschickt sie.
 5. Kündigen geht bis zum letzten Tag der Kündigungsfrist, der am Vertrag steht.
 
+## Gekündigt, aber schon abgerechnet
+
+Ist eine Dauerrechnung schon festgeschrieben, die über das neue Ende des Vertrags hinaus abrechnet, etwa ein ganzes Jahr, nennt der Dialog der Kündigung sie. An der Rechnung steht dann, wie viele Tage bis zum Ende bleiben und welcher Betrag berechnet bleibt: die Pauschale anteilig nach Tagen, auf den Cent gerundet. „Rechnungskorrektur über den Rest“ legt eine Rechnungskorrektur als Entwurf an, die den Rest mit Minus zurücknimmt. Den Betrag kann das Büro vor dem Festschreiben noch ändern. Ist die Korrektur festgeschrieben, verschwindet der Hinweis. Eine Korrektur von vor dem Eingang der Kündigung, etwa ein Nachlass, zählt dafür nicht.
+
 ## Wenn sich etwas ändert
 
 Nennen Vertrag oder Kunde heute andere Werte, als ein Entwurf übernommen hat, zeigt er einen Hinweis, und „Neue Werte übernehmen“ setzt die Werte von heute. Das gilt auch für einen Entwurf, den „Stornieren und neu anlegen“ angelegt hat: Er behält die Werte der stornierten Rechnung, und der Hinweis nennt, was der Vertrag heute anders sagt. Was im Entwurf von Hand geändert wurde, bleibt, wie es ist, und der Hinweis nennt es nicht. Bringt ein Update für den Tag der Leistung einer festgeschriebenen Dauerrechnung einen anderen Steuersatz, nennt sie beide Sätze. „Stornieren und neu anlegen“ steht oben an jeder festgeschriebenen Dauerrechnung eines Vertrags, auch wenn sich nichts geändert hat. Es schreibt die Stornorechnung und legt die Rechnung für denselben Zeitraum neu als Entwurf an, der wieder am Vertrag hängt.
