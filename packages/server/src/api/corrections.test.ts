@@ -162,6 +162,82 @@ async function releasesOf(invoiceId: string) {
   return rows
 }
 
+/** A business of its own with SKR03 chosen, under cash accounting when asked, and a customer. */
+async function booking(name: string, cash = false) {
+  const id = newId<'tenant'>()
+
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [id, name])
+  await readyToInvoice(admin, id)
+  await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [id, 'skr03'])
+
+  if (cash) {
+    await http()
+      .post('/settings/parameters')
+      .set('x-test-identity', as(id, 'owner'))
+      .send({ key: 'cash_accounting.permitted', from: '2026-01-01', value: 1 })
+      .expect(201)
+  }
+
+  const customer = await http()
+    .post('/customers')
+    .set('x-test-identity', as(id, 'office'))
+    .send({ kind: 'business', name: 'Bäckerei Hoffmann e.K.', ...invoiceable })
+    .expect(201)
+
+  return { id, customerId: (customer.body as { id: string }).id, office: as(id, 'office') }
+}
+
+async function balanceOf(tenantId: string, account: string): Promise<number> {
+  const { rows } = await admin.query<{ balance: string }>(
+    `select coalesce(sum(case l.side when 'debit' then l.amount_cents else -l.amount_cents end), 0) as balance
+       from journal_lines l join journal_entries e on e.id = l.entry_id
+      where e.tenant_id = $1 and l.account = $2`,
+    [tenantId, account],
+  )
+
+  return Number(rows[0]?.balance ?? 0)
+}
+
+/** A corrected invoice of 1.190,00 €, 238,00 € taken back, in a business of its own. */
+async function correctedIn(of: Awaited<ReturnType<typeof booking>>) {
+  const at = (path: string) => http().post(path).set('x-test-identity', of.office)
+  const invoice = (
+    await at('/documents')
+      .send({
+        customerId: of.customerId,
+        kind: 'final_invoice',
+        documentDate: '2026-09-18',
+        ...period,
+      })
+      .expect(201)
+  ).body as DocumentRow
+
+  await at(`/documents/${invoice.id}/lines`)
+    .send({
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+    })
+    .expect(201)
+  await at(`/documents/${invoice.id}/issue`).expect(201)
+
+  const correction = (await at(`/documents/${invoice.id}/corrections`).expect(201))
+    .body as DocumentRow
+
+  await at(`/documents/${correction.id}/lines`)
+    .send({
+      designation: 'Nachlass',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: -20_000,
+    })
+    .expect(201)
+  await at(`/documents/${correction.id}/issue`).expect(201)
+
+  return { invoice, correction }
+}
+
 beforeAll(async () => {
   admin = await connect()
   await resetToMigrated()
@@ -370,6 +446,23 @@ describe('a Rechnungskorrektur (#330)', () => {
       .expect(200)
     expect(await openOf(invoice.id)).toBe(119_000 - 23_800)
     expect(await creditOf(paid)).toBe(0)
+  })
+
+  it('books the lessening of revenue and tax against receivables, as the invoice was taxed', async () => {
+    const accrual = await booking('Betrieb unter Soll-Versteuerung')
+
+    await correctedIn(accrual)
+    // 1.190,00 € booked, 238,00 € taken back: on receivables, revenue and the tax due.
+    expect(await balanceOf(accrual.id, '1400')).toBe(119_000 - 23_800)
+    expect(await balanceOf(accrual.id, '8400')).toBe(-100_000 + 20_000)
+    expect(await balanceOf(accrual.id, '1776')).toBe(-19_000 + 3_800)
+
+    const cash = await booking('Betrieb unter Ist-Versteuerung', true)
+
+    await correctedIn(cash)
+    // Under cash accounting the tax comes off the tax not due.
+    expect(await balanceOf(cash.id, '1766')).toBe(-19_000 + 3_800)
+    expect(await balanceOf(cash.id, '1776')).toBe(0)
   })
 
   it('keeps the corrected invoice from being cancelled, and a draft correction of a cancelled one from being issued', async () => {

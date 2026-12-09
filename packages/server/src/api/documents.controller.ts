@@ -88,6 +88,7 @@ import { choicesOf } from '../documents/instructions.js'
 import { proposedTreatment } from '../documents/treatment.js'
 import { documentTitle } from '../documents/template.js'
 import {
+  bookCorrection,
   keptByFinal,
   PaymentRefused,
   releaseForCorrection,
@@ -690,6 +691,14 @@ export class DocumentsController {
           id: dated.id,
           invoiceId: dated.predecessorDocumentId,
           on: content.documentDate,
+          billed: content.billed,
+        })
+        await bookCorrection(tx, identity.tenantId, {
+          id: dated.id,
+          number: issued.number,
+          invoiceId: dated.predecessorDocumentId,
+          on: content.documentDate,
+          taxTreatment: content.taxTreatment,
           billed: content.billed,
         })
       }

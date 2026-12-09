@@ -2257,6 +2257,65 @@ export async function receivedOn(
 }
 
 /**
+ * Books an issued Rechnungskorrektur (#330) as what it is, a lessening of the
+ * price, booked as a cash discount is (#329): revenue by rate and the tax on
+ * it against the receivable, on the accounts of the taxation the invoice was
+ * booked under (#1230), in the month of the correction (section 17 (1)
+ * UStG). Nothing before the business chose its chart. Under cash accounting
+ * the tax comes off the tax not due: the part a payment had made due goes
+ * back with the money, when the credit is paid back or set off.
+ */
+export async function bookCorrection(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  correction: {
+    readonly id: string
+    readonly number: string | null
+    readonly invoiceId: string
+    readonly on: IsoDate
+    readonly taxTreatment: DocumentContent['taxTreatment']
+    /** What the correction lessened the invoice by, with the minus sign. */
+    readonly billed: BilledAmount
+  },
+): Promise<void> {
+  const chart = await chosenChartOf(tx)
+
+  if (chart === null) {
+    return
+  }
+
+  const invoice = await invoiceFor(tx, correction.invoiceId)
+
+  if (typeof invoice === 'string') {
+    return
+  }
+
+  const invoiceBooking = await invoiceBookingOf(tx, chart, invoice.id)
+  const cashAccounting =
+    invoiceBooking.cashAccounting ?? (await cashAccountingOf(tx, invoice.content))
+  const bookedOn = await firstOpenDayFrom(tx, chart, correction.on)
+  const draft = cashDiscountPosting(chart, {
+    invoiceBooked: invoiceBooking.booked,
+    cashAccounting,
+    taxTreatment: correction.taxTreatment,
+    split: negated(correction.billed),
+    bookedOn,
+    documentDate: correction.on,
+    text: `Rechnungskorrektur ${correction.number ?? ''} zu ${invoice.number ?? ''}`.trim(),
+  })
+
+  if (draft !== null) {
+    await book(tx, {
+      tenantId,
+      chart,
+      draft,
+      documentId: correction.id as DocumentId,
+      cashAccounting,
+    })
+  }
+}
+
+/**
  * Gives back to its payments what an issued Rechnungskorrektur took off an
  * invoice they had paid (#330): once the invoice asks for less than its
  * allocations settle, the difference becomes the customer's credit again,
