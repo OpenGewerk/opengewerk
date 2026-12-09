@@ -196,8 +196,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Netto, gerundet wie jede Rechnung, und wer den Rest ganz zurücknimmt, nimmt auch die ganze Steuer zurück; Steuer
   hinzu nimmt eine Korrektur nie. Die Steuer einer Korrektur kann dadurch um wenige Cent vom Netto mal Satz abweichen,
   was die Regeln der E-Rechnung zulassen. Ein Entwurf rechnet ohne das Skonto, das eine Zahlung ist und das sieht, wer
-  Zahlungen sehen darf (#1251). Einschränkung: Die Steuer eines Entwurfs, auf dem Bildschirm wie im PDF, kann sich
-  beim Festschreiben noch um einen Cent ändern.
+  Zahlungen sehen darf (#1251). Einschränkung: Der Bildschirm eines Entwurfs rechnet die Steuer nach seinen Positionen, sein PDF gegen die Rechnung ohne das Skonto; beide können sich um einen Cent unterscheiden und beim Festschreiben noch um einen Cent ändern.
 - Ein eigenes Konto unter „Einstellungen, Kontenrahmen“ bestätigt die Seite jetzt mit „Konto 4987 ist angelegt.“, auch
   wenn das Neulesen danach scheitert (#1147). Bisher leerte sie nur das Formular, und weil die Liste noch den Stand von
   vorher zeigte, war nicht zu sehen, ob das Konto angelegt war oder noch einmal angelegt werden musste.

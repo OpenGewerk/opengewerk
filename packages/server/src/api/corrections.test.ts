@@ -1841,6 +1841,41 @@ describe('a Rechnungskorrektur (#330)', () => {
     )
   })
 
+  it('reckons the tax of an issued correction against the cash discount granted (#1251)', async () => {
+    // 4,35 € net, 0,83 € tax; 5,02 € paid with 0,16 € discount granted.
+    const invoice = await draft('final_invoice', {
+      ...period,
+      cashDiscountHundredths: 300,
+      cashDiscountDays: 10,
+    })
+
+    await add(invoice.id, {
+      designation: 'Kleinmaterial',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 435,
+    })
+    await issue(invoice.id).expect(201)
+    await http()
+      .post('/payments')
+      .set('x-test-identity', office())
+      .send({
+        customerId,
+        amountCents: 502,
+        receivedOn: '2026-09-20',
+        shares: [{ documentId: invoice.id, amountCents: 502, discountCents: 16 }],
+      })
+      .expect(201)
+
+    // All the net left besides the discount: its tax is what is left of the
+    // tax there, 0,80 €, not 0,81 € by its own rounding, which would take
+    // back more than is left.
+    const correction = await correctionOf(invoice.id, -422)
+
+    await issue(correction.id).expect(201)
+    expect((await snapshotOf(correction.id))?.totals.byRate[0]?.taxCents).toBe(-80)
+  })
+
   it('is no link of the chain, and an invoice may have more than one', async () => {
     const progress = await issuedInvoice('progress_invoice')
 
