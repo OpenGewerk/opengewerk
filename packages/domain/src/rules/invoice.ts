@@ -144,6 +144,9 @@ export function totalsFor(
   }
 }
 
+/** How far the tax of a correction may lie off its net times its rate, in cents (#1250). */
+const maxDriftCents = 50
+
 /** What the invoice a Rechnungskorrektur corrects still asks for at a rate, net and tax. */
 export interface RateLeft {
   readonly rate: VatRate
@@ -182,8 +185,15 @@ export function correctionTotals(
     const taxAfter = vatOn(rules, { netCents: after, rate: entry.rate }, suppliedOn).taxCents
     // Never more tax than nought: where earlier corrections, rounded each by
     // itself, or a cash discount left less tax than the tax on the net left, a
-    // correction gives none back, it takes none.
-    const taxCents = withoutNegativeZero(Math.min(taxAfter - there.taxCents, 0))
+    // correction gives none back, it takes none. And never more than half a
+    // euro off its net times its rate, well within the tolerance of BR-CO-17
+    // (under one unit), however far earlier ones drifted: what is more goes
+    // back with the next.
+    const reckoned = Math.min(
+      Math.max(taxAfter - there.taxCents, entry.taxCents - maxDriftCents),
+      entry.taxCents + maxDriftCents,
+    )
+    const taxCents = withoutNegativeZero(Math.min(reckoned, 0))
 
     return { ...entry, taxCents, grossCents: withoutNegativeZero(entry.netCents + taxCents) }
   })

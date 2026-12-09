@@ -643,6 +643,13 @@ describe('correctionTotals (#1250)', () => {
     expect(second.grossCents).toBe(-368)
   })
 
+  it('lies no more than half a euro off its net times its rate, however far earlier ones drifted', () => {
+    // 100,00 € and 19,00 € tax, of which 600 corrections of 0,01 € each took
+    // back no tax: 94,00 € net and 19,00 € tax left, the tax on 93,99 € is
+    // 17,86 €. One cent of net takes back 0,50 €, not 1,14 €.
+    expect(back(-1, { netCents: 9_400, taxCents: 1_900 }).taxCents).toBe(-50)
+  })
+
   it('takes back no tax, rather than give some, where less is left than the net left carries', () => {
     // 9,00 € net and 1,70 € tax left, as twenty corrections of 0,05 € each
     // rounded by themselves left it; the tax on 8,99 € is 1,71 €.
