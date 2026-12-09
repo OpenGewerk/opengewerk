@@ -46,10 +46,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Rechnungskorrektur über den Rest einer Dauerrechnung festgeschrieben ist, nennt die Rechnung, was die Korrektur
   zurücknahm und was nach dem neuen Ende zurückzunehmen wäre. Der Unterschied wird anteilig nach Tagen zwischen dem
   alten und dem neuen Ende gerechnet, je Position mit ihrem Steuersatz, sodass ein vor dem Festschreiben geänderter
-  Betrag bleibt. Bei einem früheren Ende legt „Rechnungskorrektur über den Unterschied“ eine weitere Korrektur an, bei
+  Betrag bleibt. Bei einem früheren Ende legt „Rechnungskorrektur über den Unterschied“ eine weitere Korrektur an, an der Rechnung, die die Tage berechnet: an einer Rechnung über den Unterschied für deren Tage, für Tage davor danach an der Dauerrechnung (#1244). Bei
   einem späteren oder einer zurückgenommenen Kündigung „Rechnung über den Unterschied“ eine Rechnung, die die Tage
   wieder berechnet und die Dauerrechnung in `rebilled_invoice_id` nennt (Migration 0183); so hat es Moritz
-  entschieden, statt die Korrektur zu stornieren. Bisher korrigierte das Büro den Unterschied von Hand. Einschränkung:
+  entschieden, statt die Korrektur zu stornieren. Eine Rechnung über einen einzigen Tag zählt mit diesem Tag als Ende (#1245). Bisher korrigierte das Büro den Unterschied von Hand. Einschränkung:
   Die Rechnung über den Unterschied nimmt ihren Steuersatz nach ihrem eigenen Zeitraum, nicht nach dem Tag der Wartung
   der Dauerrechnung; ändert sich der Satz dazwischen, weist sie den neuen aus.
 - Rechnungskorrektur über den Rest einer Dauerrechnung nach einer Kündigung (#1040). Geht der Zeitraum einer

@@ -154,7 +154,16 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   const waitingRebill = useRelated('documents', 'rebilledInvoiceId', documentId).find(
     (row) => row['status'] === 'draft' && row['deletedAt'] == null,
   )
-  const waitingDraft = waitingCorrection ?? waitingRebill
+  // And one of the invoice that billed the days again, which a correction
+  // over the difference puts right (#1244).
+  const waitingAtTarget = useRelated(
+    'documents',
+    'predecessorDocumentId',
+    endMoved && endMoved.target.id !== documentId ? endMoved.target.id : undefined,
+  ).find(
+    (row) => row['kind'] === 'credit_note' && row['status'] === 'draft' && row['deletedAt'] == null,
+  )
+  const waitingDraft = waitingCorrection ?? waitingRebill ?? waitingAtTarget
   // Said also without a connection, when the notice itself is gone.
   const madeNote =
     madeAfterEnd && !waitingDraft ? (
@@ -183,7 +192,7 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
           />
         ) : endMoved ? (
           <EndNotice
-            sentence={movedSentence(endMoved)}
+            sentence={movedSentence(endMoved, documentId)}
             label={
               endMoved.kind === 'correction'
                 ? 'Rechnungskorrektur über den Unterschied'
@@ -337,7 +346,7 @@ function firstSentence(afterEnd: AfterEnd, serviceUntil: unknown): string {
  * and "später"): what was taken back, what is to be by the end of today, and
  * the draft over the difference.
  */
-function movedSentence(moved: EndMoved): string {
+function movedSentence(moved: EndMoved, documentId: string): string {
   const by = moved.settledBy ?? ''
   const before =
     moved.settledKind === 'correction'
@@ -347,12 +356,31 @@ function movedSentence(moved: EndMoved): string {
     moved.endsOn === null
       ? 'Der Vertrag endet jetzt nicht mehr im Zeitraum dieser Rechnung; zurückzunehmen ist nichts. '
       : `Der Vertrag endet jetzt am ${date(moved.endsOn)}; nach Tagen sind ${euros(moved.dueCents)} netto zurückzunehmen. `
+  // A correction of an invoice that billed the days again (#1244): it names
+  // that invoice, and where the new end reaches back past it, the rest comes
+  // after it as the next step.
+  const elsewhere = moved.target.id !== documentId
+  const rest = elsewhere && moved.endsOn !== null && moved.endsOn < dayBefore(moved.from)
   const then =
     moved.kind === 'correction'
-      ? `Die Rechnungskorrektur über den Unterschied nimmt ${euros(moved.differenceCents)} netto mehr zurück, anteilig nach Tagen zwischen dem alten und dem neuen Ende; `
+      ? elsewhere
+        ? `Die Rechnungskorrektur über den Unterschied nimmt an der Rechnung ${moved.target.number ?? ''}, die den Zeitraum ${date(moved.from)} bis ${date(moved.until)} wieder berechnet, ${euros(moved.differenceCents)} netto zurück; `
+        : `Die Rechnungskorrektur über den Unterschied nimmt ${euros(moved.differenceCents)} netto mehr zurück, anteilig nach Tagen zwischen dem alten und dem neuen Ende; `
       : `Die Rechnung über den Unterschied berechnet den Zeitraum ${date(moved.from)} bis ${date(moved.until)} wieder, ${euros(moved.differenceCents)} netto; `
+  const after = rest
+    ? ' Den Rest bis zum neuen Ende bietet der Hinweis an, sobald sie festgeschrieben ist.'
+    : ''
 
-  return `${before}${now}${then}den Betrag kann das Büro vor dem Festschreiben ändern.`
+  return `${before}${now}${then}den Betrag kann das Büro vor dem Festschreiben ändern.${after}`
+}
+
+/** The day before a day. */
+function dayBefore(day: IsoDate): IsoDate {
+  const previous = new Date(`${day}T12:00:00Z`)
+
+  previous.setUTCDate(previous.getUTCDate() - 1)
+
+  return previous.toISOString().slice(0, 10) as IsoDate
 }
 
 /**

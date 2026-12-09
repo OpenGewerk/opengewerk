@@ -4107,6 +4107,7 @@ describe('what has changed for a recurring invoice (#1037)', () => {
     differenceCents: 3_846,
     from: '2027-04-01',
     until: '2027-04-30',
+    target: { id: 'd-1', number: 'RE-2027-0012' },
   }
   const issuedRecurring = () =>
     recurring({
@@ -4210,6 +4211,61 @@ describe('what has changed for a recurring invoice (#1037)', () => {
     expect(calls.filter((call) => call.path === '/documents/d-1/corrections')).toEqual([
       { method: 'POST', path: '/documents/d-1/corrections', body: { afterEnd: true } },
     ])
+  })
+
+  it('names the invoice that billed the days again as the one a correction puts right, and opens its waiting draft (#1244)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: {
+        changes: [],
+        afterEnd: null,
+        endMoved: {
+          ...movedLater,
+          kind: 'correction',
+          settledEnd: '2027-04-30',
+          settledBy: 'RE-2027-0020',
+          settledKind: 'invoice',
+          endsOn: '2027-02-28',
+          takenCents: 31_414,
+          dueCents: 39_235,
+          target: { id: 'd-7', number: 'RE-2027-0020' },
+        },
+      },
+    }))
+    serverSays('GET', '/documents/d-8/instructions', () => ({
+      status: 200,
+      body: { fixed: true, variant: 'none', choices: [], printed: [], gaps: [] },
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [
+        issuedRecurring(),
+        document({
+          id: 'd-8',
+          kind: 'credit_note',
+          status: 'draft',
+          predecessorDocumentId: 'd-7',
+          documentDate: '2026-12-09',
+        }),
+      ],
+      document_lines: [line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 46_800 })],
+    })
+    const person = userEvent.setup()
+
+    expect(
+      await screen.findByText(
+        /Die Rechnungskorrektur über den Unterschied nimmt an der Rechnung RE-2027-0020, die den Zeitraum 01\.04\.2027 bis 30\.04\.2027 wieder berechnet, 38,46\s€ netto zurück; den Betrag kann das Büro vor dem Festschreiben ändern\. Den Rest bis zum neuen Ende bietet der Hinweis an, sobald sie festgeschrieben ist\.$/,
+      ),
+    ).toBeDefined()
+
+    await person.click(
+      screen.getByRole('button', { name: 'Entwurf der Rechnungskorrektur öffnen' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Rechnungskorrektur' }),
+    ).toBeDefined()
+    expect(calls.filter((call) => call.path === '/documents/d-1/corrections')).toEqual([])
   })
 
   it('opens the waiting draft of an invoice over the difference instead of making a second one (#1239)', async () => {

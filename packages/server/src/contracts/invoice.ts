@@ -8,7 +8,7 @@ import {
   visitDescription,
 } from '@opengewerk/domain'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, desc, eq, exists, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, inArray, isNull, or, sql } from 'drizzle-orm'
 
 import { documentLines, documents, jobs, maintenanceContracts } from '../database/schema/index.js'
 
@@ -198,8 +198,8 @@ const markedPattern = ', nach dem Vertragsende am [0-9]{2}[.][0-9]{2}[.][0-9]{4}
  * the office set, or else a draft, which the office issues or deletes before
  * it makes another. Null where there is none. One about something else, a
  * goodwill credit or a discount, does not count. Once one is issued, none
- * comes over the rest again, also after the end moved: what differs then the
- * office puts right itself.
+ * comes over the rest again; after the end moved, `endMovedFor` puts the
+ * difference right (#1239).
  */
 export async function correctionAfterNotice(
   tx: TenantTransaction,
@@ -280,6 +280,13 @@ export interface EndMoved {
   /** The days the difference covers. */
   readonly from: IsoDate
   readonly until: IsoDate
+  /**
+   * The invoice a correction puts right: the one that bills these days, the
+   * recurring invoice or an invoice that billed them again (#1244). Where the
+   * days of the new end reach back past such an invoice, its own days come
+   * first, and the rest is the next step.
+   */
+  readonly target: { readonly id: string; readonly number: string | null }
   /** The lines, with the sign the document takes them with: a minus on a correction. */
   readonly lines: readonly AfterEndLine[]
 }
@@ -287,18 +294,80 @@ export interface EndMoved {
 /** The end a designation of a correction over the rest names, read back from `afterEndMark`. */
 const markedEnd = /, nach dem Vertragsende am (\d{2})\.(\d{2})\.(\d{4})$/u
 
+/** The day before a day. */
+function dayBefore(day: IsoDate): IsoDate {
+  const previous = new Date(`${day}T12:00:00Z`)
+
+  previous.setUTCDate(previous.getUTCDate() - 1)
+
+  return previous.toISOString().slice(0, 10) as IsoDate
+}
+
+/**
+ * The invoices that bill a recurring invoice again (#1239), issued and not
+ * cancelled, with the last day each bills: one of a single day names no end
+ * (#1245).
+ */
+export async function rebillsOf(
+  tx: TenantTransaction,
+  invoiceId: string,
+): Promise<
+  readonly {
+    readonly id: string
+    readonly number: string | null
+    readonly issuedAt: Date | null
+    readonly from: IsoDate
+    readonly until: IsoDate
+  }[]
+> {
+  const rows = await tx
+    .select({
+      id: documents.id,
+      number: documents.number,
+      issuedAt: documents.issuedAt,
+      serviceFrom: documents.serviceFrom,
+      serviceUntil: documents.serviceUntil,
+    })
+    .from(documents)
+    .where(
+      and(
+        eq(documents.rebilledInvoiceId, invoiceId as never),
+        eq(documents.kind, 'final_invoice'),
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+      ),
+    )
+    .orderBy(desc(documents.issuedAt))
+
+  return rows.flatMap((row) =>
+    row.serviceFrom === null
+      ? []
+      : [
+          {
+            id: row.id,
+            number: row.number,
+            issuedAt: row.issuedAt,
+            from: row.serviceFrom as IsoDate,
+            until: (row.serviceUntil ?? row.serviceFrom) as IsoDate,
+          },
+        ],
+  )
+}
+
 /**
  * What changed after the rest of an issued recurring invoice was put right
  * (#1239), or null: no issued Rechnungskorrektur over the rest, or the end of
  * today is the one put right last. Which end that is says the document issued
- * last of those that put it right: a correction over the rest by the end its
- * lines name, an invoice that bills the invoice again (`rebilled_invoice_id`)
- * by the end of its period.
+ * last of those that put it right: a correction over the rest, of the
+ * recurring invoice or of an invoice that billed it again, by the end its
+ * lines name, and an invoice that bills it again (`rebilled_invoice_id`) by
+ * the last day of its period.
  */
 export async function endMovedFor(
   tx: TenantTransaction,
   invoice: {
     readonly id: string
+    readonly number: string | null
     readonly kind: string
     readonly maintenanceContractId: string | null
     readonly serviceFrom: string | null
@@ -315,12 +384,15 @@ export async function endMovedFor(
   }
 
   const period = { from: invoice.serviceFrom as IsoDate, until: invoice.serviceUntil as IsoDate }
-  // The lines of the issued corrections over the rest, the latest first.
+  const rebills = await rebillsOf(tx, invoice.id)
+  // The lines of the issued corrections over the rest, of the recurring
+  // invoice and of the invoices that billed it again, the latest first.
   const taken = await tx
     .select({
       id: documents.id,
       number: documents.number,
       issuedAt: documents.issuedAt,
+      predecessor: documents.predecessorDocumentId,
       designation: documentLines.designation,
       netCents: documentLines.netCents,
     })
@@ -328,7 +400,10 @@ export async function endMovedFor(
     .innerJoin(documentLines, eq(documentLines.documentId, documents.id))
     .where(
       and(
-        eq(documents.predecessorDocumentId, invoice.id as never),
+        inArray(documents.predecessorDocumentId, [
+          invoice.id,
+          ...rebills.map((rebill) => rebill.id),
+        ] as never[]),
         eq(documents.kind, 'credit_note'),
         eq(documents.status, 'issued'),
         isNull(documents.deletedAt),
@@ -338,38 +413,20 @@ export async function endMovedFor(
     )
     .orderBy(desc(documents.issuedAt), asc(documentLines.position))
 
-  if (taken.length === 0) {
+  // Only once the recurring invoice itself was put right.
+  if (!taken.some((line) => line.predecessor === invoice.id)) {
     return null
   }
 
-  // The issued invoices that bill it again, the latest first.
-  const billed = await tx
-    .select({
-      id: documents.id,
-      number: documents.number,
-      issuedAt: documents.issuedAt,
-      serviceUntil: documents.serviceUntil,
-    })
-    .from(documents)
-    .where(
-      and(
-        eq(documents.rebilledInvoiceId, invoice.id as never),
-        eq(documents.kind, 'final_invoice'),
-        eq(documents.status, 'issued'),
-        isNull(documents.deletedAt),
-      ),
-    )
-    .orderBy(desc(documents.issuedAt))
-
   const lastTaken = taken[0]
-  const lastBilled = billed[0]
+  const lastBilled = rebills[0]
   const byBill =
     lastBilled !== undefined &&
     lastTaken !== undefined &&
     (lastBilled.issuedAt?.getTime() ?? 0) > (lastTaken.issuedAt?.getTime() ?? 0)
   const read = markedEnd.exec(lastTaken?.designation ?? '')
   const settledEnd = byBill
-    ? ((lastBilled.serviceUntil ?? period.until) as IsoDate)
+    ? lastBilled.until
     : read
       ? (`${read[3]}-${read[2]}-${read[1]}` as IsoDate)
       : null
@@ -391,28 +448,36 @@ export async function endMovedFor(
     return null
   }
 
+  const earlier = end < settledEnd
+  // Moved earlier, the days go back to the invoice that bills them: an
+  // invoice that billed them again where the end put right lies in its
+  // period, and only as far back as its first day; the rest is the next step.
+  const holder = earlier
+    ? rebills.find((rebill) => rebill.from <= settledEnd && settledEnd <= rebill.until)
+    : undefined
+  const reach = holder !== undefined && end < dayBefore(holder.from) ? dayBefore(holder.from) : end
+  const target = holder ?? { id: invoice.id, number: invoice.number }
   const lines = await tx
     .select()
     .from(documentLines)
     .where(and(eq(documentLines.documentId, invoice.id as never), isNull(documentLines.deletedAt)))
     .orderBy(asc(documentLines.position), asc(documentLines.id))
   const items = lines.filter((line) => line.kind === 'item')
-  const earlier = end < settledEnd
-  const from = earlier ? dayAfter(end) : dayAfter(settledEnd)
+  const from = earlier ? dayAfter(reach) : dayAfter(settledEnd)
   const until = earlier ? settledEnd : end
-  const { kept, all } = daysUntilEnd(period, end)
+  const { kept, all } = daysUntilEnd(period, reach)
   const { kept: keptBefore } = daysUntilEnd(period, settledEnd)
   const moved = items.flatMap((line) => {
-    // What stays billed by the end put right less what stays by the end of
-    // today: more than nought where the end moved earlier.
+    // What stays billed by the end put right less what stays by the new
+    // one: more than nought where the end moved earlier.
     const more =
-      keptUntilEnd(line.netCents, period, settledEnd) - keptUntilEnd(line.netCents, period, end)
+      keptUntilEnd(line.netCents, period, settledEnd) - keptUntilEnd(line.netCents, period, reach)
 
     if (more === 0) {
       return []
     }
 
-    const mark = earlier ? afterEndMark(end) : `, ${germanDay(from)} bis ${germanDay(until)}`
+    const mark = earlier ? afterEndMark(reach) : `, ${germanDay(from)} bis ${germanDay(until)}`
 
     return [
       {
@@ -466,6 +531,7 @@ export async function endMovedFor(
     differenceCents: Math.abs(moved.reduce((sum, line) => sum + line.netCents, 0)),
     from,
     until,
+    target: { id: target.id, number: target.number },
     lines: moved,
   }
 }

@@ -1097,16 +1097,24 @@ export class DocumentsController {
       await refuseTakenOff(tx, invoice)
 
       let rest: { readonly lines: readonly AfterEndLine[] } | null = null
+      // The invoice the correction puts right: the one asked for, or, once
+      // the end moved earlier into days an invoice billed again, that one
+      // (#1244).
+      let corrected: DocumentRow = invoice
 
       if (afterEnd) {
         await refuseWaitingAfterEnd(tx, invoice.id)
 
         // Once one over the rest is issued, the end may have moved earlier
         // since: then the correction takes back the difference (#1239).
-        rest =
-          (await correctionAfterNotice(tx, invoice.id))?.status === 'issued'
-            ? await movedEarlier(tx, invoice)
-            : await afterEndLinesFor(tx, invoice)
+        if ((await correctionAfterNotice(tx, invoice.id))?.status === 'issued') {
+          const moved = await movedEarlier(tx, invoice)
+
+          rest = moved
+          corrected = moved.target
+        } else {
+          rest = await afterEndLinesFor(tx, invoice)
+        }
 
         if (rest === null || rest.lines.length === 0) {
           throw new ConflictException(
@@ -1120,23 +1128,25 @@ export class DocumentsController {
         .values({
           tenantId: identity.tenantId,
           createdBy: identity.userId,
-          customerId: invoice.customerId,
-          jobId: invoice.jobId,
-          siteId: invoice.siteId,
-          installationId: invoice.installationId,
-          predecessorDocumentId: invoice.id,
+          customerId: corrected.customerId,
+          jobId: corrected.jobId,
+          siteId: corrected.siteId,
+          installationId: corrected.installationId,
+          predecessorDocumentId: corrected.id,
           kind: 'credit_note',
           documentDate: todayInGermany(),
-          subject: invoice.subject,
-          taxTreatment: invoice.taxTreatment,
+          subject: corrected.subject,
+          taxTreatment: corrected.taxTreatment,
           // The day of the supply of the invoice, which decides the rate of
           // the tax (section 17 (1) UStG): the day of the maintenance a
           // recurring invoice names, as a single day, since it may lie
           // outside its period; otherwise its period, or its date where it
           // names no other day.
-          serviceFrom: invoice.supplyOn ?? invoice.serviceFrom ?? suppliedOn(invoice),
+          serviceFrom: corrected.supplyOn ?? corrected.serviceFrom ?? suppliedOn(corrected),
           serviceUntil:
-            invoice.supplyOn === null && invoice.serviceFrom !== null ? invoice.serviceUntil : null,
+            corrected.supplyOn === null && corrected.serviceFrom !== null
+              ? corrected.serviceUntil
+              : null,
         })
         .returning()
 
@@ -2266,7 +2276,12 @@ async function refuseWaitingAfterEnd(tx: TenantTransaction, invoiceId: string): 
       and(
         or(
           and(
-            eq(documents.predecessorDocumentId, invoiceId as DocumentId),
+            or(
+              eq(documents.predecessorDocumentId, invoiceId as DocumentId),
+              // A correction of an invoice that billed it again (#1244).
+              sql`${documents.predecessorDocumentId} in (select id from documents
+                where rebilled_invoice_id = ${invoiceId} and deleted_at is null)`,
+            ),
             eq(documents.kind, 'credit_note'),
           ),
           eq(documents.rebilledInvoiceId, invoiceId as DocumentId),
@@ -2286,11 +2301,16 @@ async function refuseWaitingAfterEnd(tx: TenantTransaction, invoiceId: string): 
   }
 }
 
-/** The lines that take back more of a recurring invoice whose end moved earlier after its correction over the rest (#1239). */
+/**
+ * The lines that take back more of a recurring invoice whose end moved
+ * earlier after its correction over the rest (#1239), and the invoice they
+ * put right: the recurring invoice, or the invoice that billed these days
+ * again (#1244), locked as the recurring invoice is.
+ */
 async function movedEarlier(
   tx: TenantTransaction,
   invoice: DocumentRow,
-): Promise<{ readonly lines: readonly AfterEndLine[] }> {
+): Promise<{ readonly lines: readonly AfterEndLine[]; readonly target: DocumentRow }> {
   const moved = await endMovedFor(tx, invoice)
 
   if (moved === null) {
@@ -2305,5 +2325,21 @@ async function movedEarlier(
     )
   }
 
-  return moved
+  if (moved.target.id === invoice.id) {
+    return { lines: moved.lines, target: invoice }
+  }
+
+  const [target] = await tx
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, moved.target.id as DocumentId), isNull(documents.deletedAt)))
+    .for('no key update')
+
+  if (target?.status !== 'issued') {
+    throw new ConflictException(
+      'Die Rechnung, die diese Tage wieder berechnet, ist nicht mehr festgeschrieben. Den Hinweis neu laden.',
+    )
+  }
+
+  return { lines: moved.lines, target }
 }

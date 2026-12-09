@@ -360,7 +360,8 @@ export function afterEndMark(endsOn: IsoDate): string {
 /**
  * The mark of `afterEndMark` for any end, as a pattern a designation ends
  * with. A correction over the rest counts whatever end it names: once one is
- * issued, no second one comes over the rest, also after the end moved.
+ * issued, no second one comes over the rest, and what differs after the end
+ * moved is the difference of #1239, which names the new end in turn.
  */
 export const afterEndMarked = /, nach dem Vertragsende am \d{2}\.\d{2}\.\d{4}$/u
 
