@@ -1,5 +1,6 @@
 import { addDays, addMonths, type IsoDate, type RuleSet } from '@opengewerk/platform-domain'
 
+import { daysBetween } from './appointment.js'
 import type { MaintenanceContractId } from './identifier.js'
 
 /**
@@ -314,6 +315,66 @@ export function nextPeriod(
   }
 
   return null
+}
+
+/**
+ * What of the price of a period stays billed once the contract ends within it
+ * (#1040, decided by Moritz on 27.11.2026): the price times the days up to
+ * the end, the end included, divided by the days of the period, rounded to the
+ * cent. All of it when the contract ends on the last day of the period or
+ * after it, nothing when it ends before the first.
+ */
+export function keptUntilEnd(
+  cents: number,
+  period: { readonly from: IsoDate; readonly until: IsoDate },
+  endsOn: IsoDate,
+): number {
+  if (endsOn >= period.until) {
+    return cents
+  }
+
+  if (endsOn < period.from) {
+    return 0
+  }
+
+  // Half a cent away from zero, on a line with a minus as on one without,
+  // as the net of a line is rounded.
+  const kept = Math.round(
+    (Math.abs(cents) * (daysBetween(period.from, endsOn) + 1)) /
+      (daysBetween(period.from, period.until) + 1),
+  )
+
+  return cents < 0 ? -kept : kept
+}
+
+/**
+ * What the lines of a Rechnungskorrektur over the rest after the end of a
+ * contract carry at the end of their designation (#1040). By it that
+ * correction is known, at any amount the office set, and one about something
+ * else, a goodwill credit say, is not.
+ */
+export function afterEndMark(endsOn: IsoDate): string {
+  return `, nach dem Vertragsende am ${germanDay(endsOn)}`
+}
+
+/**
+ * The mark of `afterEndMark` for any end, as a pattern a designation ends
+ * with. A correction over the rest counts whatever end it names: once one is
+ * issued, no second one comes over the rest, also after the end moved.
+ */
+export const afterEndMarked = /, nach dem Vertragsende am \d{2}\.\d{2}\.\d{4}$/u
+
+/** The days of a period up to the end of the contract and all of them, for the sentence of a correction. */
+export function daysUntilEnd(
+  period: { readonly from: IsoDate; readonly until: IsoDate },
+  endsOn: IsoDate,
+): { readonly kept: number; readonly all: number } {
+  const all = daysBetween(period.from, period.until) + 1
+
+  return {
+    kept: Math.min(Math.max(daysBetween(period.from, endsOn) + 1, 0), all),
+    all,
+  }
 }
 
 /**

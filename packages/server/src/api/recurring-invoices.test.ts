@@ -1146,7 +1146,7 @@ describe('what has changed for a recurring invoice (#1037)', () => {
     const issued = (await invoicesOf(made)).find((invoice) => invoice.status === 'issued')
     const id = String(issued?.id)
 
-    expect((await check(id).expect(200)).body).toEqual({ changes: [] })
+    expect((await check(id).expect(200)).body).toEqual({ changes: [], afterEnd: null })
 
     // As an earlier version would have issued it: at 16 per cent.
     await pastTheTriggers(
@@ -1165,6 +1165,7 @@ describe('what has changed for a recurring invoice (#1037)', () => {
           now: 1900,
         },
       ],
+      afterEnd: null,
     })
   })
 

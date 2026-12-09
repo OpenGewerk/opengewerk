@@ -48,6 +48,7 @@ import {
   FactList,
   ListCard,
   ListScreen,
+  NoteBox,
   PageHead,
   RecordColumns,
   Screen,
@@ -64,7 +65,7 @@ import {
 } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { Check, FileClock, Pencil, Trash2 } from 'lucide-react'
+import { Check, FileClock, Pencil, Trash2, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
@@ -89,6 +90,7 @@ import {
   withdrawNotice,
 } from '../../session/maintenance-contracts.js'
 import { nextMaintenanceOf } from './contract-card.js'
+import { beyondEnd, numbersOf } from './contract-end.js'
 
 const toneOf: Readonly<Record<'running' | 'ending' | 'over', StatusTone>> = {
   running: 'done',
@@ -717,6 +719,8 @@ function ContractView({ contract }: { readonly contract: MaintenanceContractEntr
       {noticeOpen ? (
         <NoticeDialog
           contract={contract}
+          billed={billed}
+          documents={documents}
           onClose={() => {
             setNoticeOpen(false)
           }}
@@ -758,16 +762,24 @@ function ContractView({ contract }: { readonly contract: MaintenanceContractEntr
  */
 function NoticeDialog({
   contract,
+  billed,
+  documents,
   onClose,
   onGiven,
 }: {
   readonly contract: MaintenanceContractEntry
+  /** Its recurring invoices and every document, for those the notice cuts short (#1040). */
+  readonly billed: readonly RecordState[]
+  readonly documents: readonly RecordState[]
   readonly onClose: () => void
   readonly onGiven: (receivedOn: string) => Promise<void>
 }) {
   const [receivedOn, setReceivedOn] = useState(today())
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(receivedOn)
   const ends = valid ? endAfterNotice(contract, receivedOn as IsoDate) : null
+  // The lines tell a correction over the rest by the end they name.
+  const lines = useRecords('document_lines')
+  const cut = ends === null ? [] : beyondEnd(billed, documents, lines, ends)
 
   return (
     <Dialog title="Wartungsvertrag kündigen" width={520} onClose={onClose}>
@@ -800,6 +812,13 @@ function NoticeDialog({
             <strong>Endet am {date(ends)}.</strong> Wartungen nach diesem Tag entstehen nicht mehr;
             schon angelegte Serviceaufträge bleiben.
           </p>
+        ) : null}
+        {cut.length > 0 ? (
+          <NoteBox tone="waiting" icon={TriangleAlert}>
+            {cut.length === 1
+              ? `Die Dauerrechnung ${numbersOf(cut)} berechnet den Zeitraum bis ${date(cut[0]?.['serviceUntil'])}. Nach dem Kündigen steht an ihr der Weg zur Rechnungskorrektur über den Rest, anteilig nach Tagen.`
+              : `Die Dauerrechnungen ${numbersOf(cut)} berechnen Zeiträume über dieses Ende hinaus. Nach dem Kündigen steht an jeder der Weg zur Rechnungskorrektur über den Rest, anteilig nach Tagen.`}
+          </NoteBox>
         ) : null}
         <DialogActions>
           <Button onClick={onClose}>Abbrechen</Button>

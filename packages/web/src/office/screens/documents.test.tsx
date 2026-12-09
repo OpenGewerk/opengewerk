@@ -11,7 +11,7 @@ import { lineNetCents, receivedShare } from '@opengewerk/domain'
 import { date, today } from '@opengewerk/platform-web/format'
 import { SyncProvider, openLocalStore } from '@opengewerk/platform-web/sync'
 import type { DirectWriter, PullResult, SyncTransport } from '@opengewerk/platform-web/sync'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -19,7 +19,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -440,6 +440,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  // The queries listen to the same event of the browser, once for all tests:
+  // left offline, every later test would wait for a network forever.
+  onlineManager.setOnline(true)
 })
 
 /** A position from the cable with its copper (#462), the markup on the surcharge or not. */
@@ -3918,6 +3921,179 @@ describe('what has changed for a recurring invoice (#1037)', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Dauerrechnung' })).toBeDefined()
     expect(calls.filter((call) => call.path === '/documents/d-1/renewal')).toHaveLength(1)
+  })
+
+  it('names at an issued invoice the end of its contract within its period and makes the correction over the rest (#1040)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: {
+        changes: [],
+        afterEnd: {
+          endsOn: '2027-03-31',
+          keptDays: 90,
+          allDays: 365,
+          keptCents: 11_540,
+          backCents: 35_260,
+          earlierCents: 10_000,
+        },
+      },
+    }))
+    serverSays('POST', '/documents/d-1/corrections', () => {
+      const made = recurring({
+        id: 'd-5',
+        kind: 'credit_note',
+        status: 'draft',
+        number: null,
+        predecessorDocumentId: 'd-1',
+      })
+
+      server.put('documents', made)
+
+      return { status: 201, body: made }
+    })
+
+    await mount('/belege/d-1', {
+      documents: [
+        recurring({
+          status: 'issued',
+          number: 'RE-2027-0012',
+          serviceFrom: '2027-01-01',
+          serviceUntil: '2027-12-31',
+          issuedTotals: frozenAt(46_800),
+        }),
+      ],
+      document_lines: [line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 46_800 })],
+    })
+    const person = userEvent.setup()
+
+    expect(
+      await screen.findByText(
+        /^Der Vertrag endet am 31\.03\.2027, diese Rechnung berechnet den Zeitraum bis 31\.12\.2027\. Anteilig nach Tagen bleiben 90 von 365 Tagen berechnet, 115,40\s€ netto\. Die Rechnungskorrektur nimmt den Rest zurück, 352,60\s€ netto;/,
+      ),
+    ).toBeDefined()
+    expect(
+      screen.getByText(
+        /Frühere Rechnungskorrekturen über 100,00\s€ netto sind nicht eingerechnet; ob sie anteilig zählen, entscheidet das Büro/,
+      ),
+    ).toBeDefined()
+
+    await person.click(screen.getByRole('button', { name: 'Rechnungskorrektur über den Rest' }))
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Rechnungskorrektur' }),
+    ).toBeDefined()
+    expect(calls.filter((call) => call.path === '/documents/d-1/corrections')).toEqual([
+      { method: 'POST', path: '/documents/d-1/corrections', body: { afterEnd: true } },
+    ])
+  })
+
+  it('stays on the invoice while the made correction is not yet on the device, and makes no second one (#1040)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: {
+        changes: [],
+        afterEnd: {
+          endsOn: '2027-03-31',
+          keptDays: 90,
+          allDays: 365,
+          keptCents: 11_540,
+          backCents: 35_260,
+        },
+      },
+    }))
+    // Made on the server, and the exchange does not bring it.
+    serverSays('POST', '/documents/d-1/corrections', () => ({
+      status: 201,
+      body: document({ id: 'd-6', kind: 'credit_note', status: 'draft' }),
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [
+        recurring({
+          status: 'issued',
+          number: 'RE-2027-0012',
+          serviceFrom: '2027-01-01',
+          serviceUntil: '2027-12-31',
+          issuedTotals: frozenAt(46_800),
+        }),
+      ],
+      document_lines: [line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 46_800 })],
+    })
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', { name: 'Rechnungskorrektur über den Rest' }),
+    )
+
+    expect(
+      await screen.findByText(/^Die Rechnungskorrektur ist angelegt\. Sobald der Abgleich sie/),
+    ).toBeDefined()
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Dauerrechnung RE-2027-0012' }),
+    ).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Rechnungskorrektur über den Rest' })).toBeNull()
+
+    // Without a connection the notice goes, and what was made is still said.
+    act(() => {
+      window.dispatchEvent(new Event('offline'))
+    })
+
+    await waitFor(() => {
+      expect(screen.queryByText(/^Der Vertrag endet am 31\.03\.2027/)).toBeNull()
+    })
+    expect(screen.getByText(/^Die Rechnungskorrektur ist angelegt\./)).toBeDefined()
+  })
+
+  it('opens the waiting draft of a correction instead of making a second one over the rest (#1040)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: {
+        changes: [],
+        afterEnd: {
+          endsOn: '2027-03-31',
+          keptDays: 90,
+          allDays: 365,
+          keptCents: 11_540,
+          backCents: 35_260,
+        },
+      },
+    }))
+
+    serverSays('GET', '/documents/d-5/instructions', () => ({
+      status: 200,
+      body: { fixed: true, variant: 'none', choices: [], printed: [], gaps: [] },
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [
+        recurring({
+          status: 'issued',
+          number: 'RE-2027-0012',
+          serviceFrom: '2027-01-01',
+          serviceUntil: '2027-12-31',
+          issuedTotals: frozenAt(46_800),
+        }),
+        document({
+          id: 'd-5',
+          kind: 'credit_note',
+          status: 'draft',
+          predecessorDocumentId: 'd-1',
+          documentDate: '2026-12-09',
+        }),
+      ],
+      document_lines: [line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 46_800 })],
+    })
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', { name: 'Entwurf der Rechnungskorrektur öffnen' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Rechnungskorrektur' }),
+    ).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Rechnungskorrektur über den Rest' })).toBeNull()
+    expect(calls.filter((call) => call.path === '/documents/d-1/corrections')).toEqual([])
   })
 
   it('stays on the invoice and says so when the exchange after laying it out again fails', async () => {

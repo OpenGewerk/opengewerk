@@ -14,8 +14,9 @@ import {
   totalsFor,
 } from '@opengewerk/domain'
 import { Database, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 
+import { afterEndLinesFor, correctionAfterNotice } from '../contracts/invoice.js'
 import { type PeriodLine, layOutPeriod, periodValues } from '../contracts/recurring.js'
 import { documentLines, documents, maintenanceContracts } from '../database/schema/index.js'
 import { todayInGermany } from '../today.js'
@@ -231,6 +232,66 @@ async function recurringDocument(
 }
 
 /**
+ * What an issued recurring invoice bills after its contract ended within its
+ * period (#1040), for the notice at it: the end, the days kept of the period
+ * and the net amounts kept and to take back. Null where there is none, and
+ * once an issued Rechnungskorrektur names the invoice.
+ */
+interface AfterEnd {
+  readonly endsOn: IsoDate
+  readonly keptDays: number
+  readonly allDays: number
+  readonly keptCents: number
+  readonly backCents: number
+  /**
+   * What issued Rechnungskorrekturen of the invoice took back before, net. They
+   * are not reckoned into the rest: one may be a price put right, which would
+   * count by the day, or goodwill for what went wrong before the end, which
+   * would not. The notice names them, and the office sets the amount.
+   */
+  readonly earlierCents: number
+}
+
+async function afterEndOf(
+  tx: TenantTransaction,
+  document: typeof documents.$inferSelect,
+): Promise<AfterEnd | null> {
+  // One reading of the end for the days and the amounts alike.
+  const rest = await afterEndLinesFor(tx, document)
+
+  if (rest === null || rest.lines.length === 0) {
+    return null
+  }
+
+  if ((await correctionAfterNotice(tx, document.id))?.status === 'issued') {
+    return null
+  }
+
+  const [earlier] = await tx
+    .select({ cents: sql<string>`coalesce(-sum(${documentLines.netCents}), 0)` })
+    .from(documentLines)
+    .innerJoin(documents, eq(documents.id, documentLines.documentId))
+    .where(
+      and(
+        eq(documents.predecessorDocumentId, document.id),
+        eq(documents.kind, 'credit_note'),
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+        isNull(documentLines.deletedAt),
+      ),
+    )
+
+  return {
+    endsOn: rest.endsOn,
+    keptDays: rest.keptDays,
+    allDays: rest.allDays,
+    keptCents: rest.keptCents,
+    backCents: rest.backCents,
+    earlierCents: Number(earlier?.cents ?? 0),
+  }
+}
+
+/**
  * What has changed for a recurring invoice since it was made, and the two
  * ways to act on it (#1037, Feature-Gliederung 3.5). A draft takes over the
  * values its contract and customer have today; an issued invoice stays as it
@@ -247,7 +308,7 @@ export class RecurringInvoicesController {
   check(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('documentId') documentId: string,
-  ): Promise<{ readonly changes: RecurringChange[] }> {
+  ): Promise<{ readonly changes: RecurringChange[]; readonly afterEnd?: AfterEnd | null }> {
     return this.database.forTenant(identity, async (tx) => {
       const document = await recurringDocument(tx, documentId, false)
 
@@ -258,7 +319,7 @@ export class RecurringInvoicesController {
       const lines = await linesOf(tx, document.id)
 
       if (document.status === 'issued') {
-        return { changes: issuedChanges(document, lines) }
+        return { changes: issuedChanges(document, lines), afterEnd: await afterEndOf(tx, document) }
       }
 
       const contract = await contractOf(tx, document)

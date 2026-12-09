@@ -8,15 +8,27 @@ import {
 import { Button } from '@opengewerk/platform-web'
 import { date, euros, percent } from '@opengewerk/platform-web/format'
 import { NoteBox } from '@opengewerk/platform-web/office'
-import { useRecord, useSync, useSyncStatus } from '@opengewerk/platform-web/sync'
+import {
+  useBinnedRecords,
+  useRecord,
+  useRelated,
+  useSync,
+  useSyncStatus,
+} from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Check, RotateCcw, TriangleAlert } from 'lucide-react'
+import { Check, Plus, RotateCcw, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 
 import { documentStatusOf } from '../../app/labels.js'
 import { useMay } from '../../app/queries.js'
-import { recurringCheck, refreshRecurring, renewRecurring } from '../../session/documents.js'
+import {
+  type AfterEnd,
+  makeCorrection,
+  recurringCheck,
+  refreshRecurring,
+  renewRecurring,
+} from '../../session/documents.js'
 import { StepPanel, StepText } from './document-frame.js'
 import { reasonOf } from './document-steps.js'
 
@@ -98,6 +110,15 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   const client = useSync()
   const queries = useQueryClient()
   const writes = useMay('document.write')
+  // A correction over the rest made on the server and not yet on this
+  // device (#1040). Held here, so that it outlasts the notice going while
+  // the connection is away.
+  const [madeId, setMadeId] = useState<string | undefined>(undefined)
+  // Once the exchange brings it, also deleted elsewhere meanwhile, it is
+  // here, and what is said of it and the button follow what it is.
+  const madeHere = useRecord('documents', madeId)
+  const madeBinned = useBinnedRecords('documents').some((row) => row['id'] === madeId)
+  const madeAfterEnd = madeId !== undefined && madeHere === null && !madeBinned
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   // The version of the draft that took over on the server while this device
@@ -111,8 +132,46 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
     queryKey: ['recurring-check', documentId, document['version'], lastSyncedAt?.getTime() ?? null],
     queryFn: () => recurringCheck(documentId),
     enabled: online && asked,
+    // What the server said stays while it is asked again after an exchange,
+    // so that the notices do not go and come back, and what a step at them
+    // set (a correction made and not yet here) is not lost.
+    placeholderData: (previous) => previous,
   })
   const changes = check.data?.changes ?? []
+  // An issued invoice whose contract ended within its period (#1040).
+  const afterEnd = status === 'issued' && online ? (check.data?.afterEnd ?? null) : null
+  // A draft of a correction of this invoice waits: the button opens it, and
+  // the server makes no second one over the rest until it is issued or gone.
+  const waitingDraft = useRelated('documents', 'predecessorDocumentId', documentId).find(
+    (row) => row['kind'] === 'credit_note' && row['status'] === 'draft' && row['deletedAt'] == null,
+  )
+  // Said also without a connection, when the notice itself is gone.
+  const madeNote =
+    madeAfterEnd && !waitingDraft ? (
+      <p role="status" className="text-body text-ink-muted">
+        Die Rechnungskorrektur ist angelegt. Sobald der Abgleich sie auf dieses Gerät gebracht hat,
+        öffnet der Hinweis sie.
+      </p>
+    ) : null
+  const endNote =
+    afterEnd || madeNote ? (
+      <div className="flex flex-col gap-2">
+        {afterEnd ? (
+          <AfterEndNotice
+            documentId={documentId}
+            serviceUntil={document['serviceUntil']}
+            afterEnd={afterEnd}
+            writes={writes}
+            made={madeAfterEnd}
+            waiting={waitingDraft}
+            onMade={(id) => {
+              setMadeId(id)
+            }}
+          />
+        ) : null}
+        {madeNote}
+      </div>
+    ) : null
 
   // Without a connection neither button can act, and what the server said
   // may be out of date: nothing to say until it is back. What a step that
@@ -124,6 +183,15 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   ) : null
 
   if (!online || !asked || changes.length === 0) {
+    if (endNote) {
+      return (
+        <div className="flex flex-col gap-2">
+          {endNote}
+          {alert}
+        </div>
+      )
+    }
+
     if (alert) {
       return alert
     }
@@ -203,17 +271,110 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   const sentence = issuedSentence(changes)
 
   if (sentence === '') {
-    return null
+    return endNote
   }
 
   return (
     <div className="flex flex-col gap-2">
+      {endNote}
       <div role="status">
         <NoteBox tone="conflict" icon={TriangleAlert}>
           {sentence}
         </NoteBox>
       </div>
       {alert}
+    </div>
+  )
+}
+
+/**
+ * The notice at an issued recurring invoice whose contract ended within its
+ * period (#1040, the boards "Dauerrechnung, der Vertrag endet vorher"): what
+ * stays billed by the day, and the Rechnungskorrektur over the rest, made as
+ * a draft with that line, whose amount the office may change.
+ */
+function AfterEndNotice({
+  documentId,
+  serviceUntil,
+  afterEnd,
+  writes,
+  made,
+  waiting,
+  onMade,
+}: {
+  readonly documentId: string
+  readonly serviceUntil: unknown
+  readonly afterEnd: AfterEnd
+  readonly writes: boolean
+  /** Made on the server and not yet here: no second one, and the button to open it comes with the exchange. */
+  readonly made: boolean
+  /** The draft of a correction of the invoice that waits, if one does. */
+  readonly waiting: RecordState | undefined
+  readonly onMade: (id: string) => void
+}) {
+  const client = useSync()
+  const navigate = useNavigate()
+  const [working, setWorking] = useState(false)
+  const [trouble, setTrouble] = useState<string | null>(null)
+  async function correct() {
+    setWorking(true)
+    setTrouble(null)
+
+    try {
+      const created = await makeCorrection(documentId, { afterEnd: true })
+      const id = String(created['id'])
+
+      onMade(id)
+      // An exchange that fails does not throw; it leaves the device as it was.
+      await client.synchronise().catch(() => undefined)
+
+      if (client.get('documents', id)) {
+        await navigate({ to: `/belege/${id}` })
+      }
+    } catch (error) {
+      setTrouble(
+        reasonOf(error, 'Keine Verbindung. Eine Rechnungskorrektur entsteht mit Verbindung.'),
+      )
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div role="status">
+        <NoteBox
+          tone="waiting"
+          icon={TriangleAlert}
+          action={
+            waiting ? (
+              <Button
+                tone="primary"
+                onClick={() => void navigate({ to: `/belege/${String(waiting['id'])}` })}
+              >
+                Entwurf der Rechnungskorrektur öffnen
+              </Button>
+            ) : writes && !made ? (
+              <Button tone="primary" icon={Plus} disabled={working} onClick={() => void correct()}>
+                Rechnungskorrektur über den Rest
+              </Button>
+            ) : null
+          }
+        >
+          {`Der Vertrag endet am ${date(afterEnd.endsOn)}, diese Rechnung berechnet den Zeitraum bis ${date(serviceUntil)}. ` +
+            `Anteilig nach Tagen bleiben ${String(afterEnd.keptDays)} von ${String(afterEnd.allDays)} Tagen berechnet, ` +
+            `${euros(afterEnd.keptCents)} netto. Die Rechnungskorrektur nimmt den Rest zurück, ${euros(afterEnd.backCents)} netto; ` +
+            'den Betrag kann das Büro vor dem Festschreiben ändern.' +
+            ((afterEnd.earlierCents ?? 0) > 0
+              ? ` Frühere Rechnungskorrekturen über ${euros(afterEnd.earlierCents ?? 0)} netto sind nicht eingerechnet; ob sie anteilig zählen, entscheidet das Büro am Betrag des Entwurfs.`
+              : '')}
+        </NoteBox>
+      </div>
+      {trouble ? (
+        <p role="alert" className="text-body font-semibold text-conflict">
+          {trouble}
+        </p>
+      ) : null}
     </div>
   )
 }

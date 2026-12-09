@@ -757,6 +757,256 @@ describe('a Rechnungskorrektur (#330)', () => {
     ])
   })
 
+  it('takes back what a recurring invoice bills after its contract ended, by the day (#1040)', async () => {
+    const quoteId = newId<'document'>()
+
+    await admin.query(
+      `insert into documents (id, tenant_id, customer_id, kind, status, number, document_date, issued_at, issued_by, subject)
+       values ($1, $2, $3, 'quote', 'issued', $4, '2026-12-01', now(), 'britta', 'Wartung')`,
+      [quoteId, north.id, customerId, `AN-${quoteId.slice(-6)}`],
+    )
+
+    const { rows: made } = await admin.query<{ id: string }>(
+      `insert into maintenance_contracts (tenant_id, number, designation, customer_id, quote_id, starts_on,
+         first_visit_on, interval_months, term_months, renewal, notice_months, price_kind, flat_cents,
+         payment_rhythm, cancelled_on, ends_on)
+       values ($1, $2, 'Wartung Elektroanlage', $3, $4, '2026-01-01', '2026-06-01', 12, 12, 'indefinite', 1,
+               'flat', 46800, 'yearly', '2027-02-15', '2027-03-31')
+       returning id`,
+      [north.id, `WV-${quoteId.slice(-6)}`, customerId, quoteId],
+    )
+    const contractId = made[0]?.id
+    const recurring = await draft('recurring_invoice', {
+      serviceFrom: '2027-01-01',
+      serviceUntil: '2027-12-31',
+    })
+
+    await add(recurring.id, {
+      designation: 'Wartung Elektroanlage',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 46_800,
+    })
+    await admin.query('update documents set maintenance_contract_id = $1 where id = $2', [
+      contractId,
+      recurring.id,
+    ])
+    await issue(recurring.id).expect(201)
+
+    // The invoice names the end of its contract, what stays and what goes back.
+    const checked = async () =>
+      (
+        (
+          await http()
+            .get(`/documents/${recurring.id}/recurring-check`)
+            .set('x-test-identity', office())
+            .expect(200)
+        ).body as { afterEnd?: unknown }
+      ).afterEnd
+
+    const named = {
+      endsOn: '2027-03-31',
+      keptDays: 90,
+      allDays: 365,
+      keptCents: 11_540,
+      backCents: 35_260,
+      earlierCents: 0,
+    }
+
+    expect(await checked()).toEqual(named)
+
+    // A correction about something else, a goodwill credit after the notice
+    // came in, takes back nothing of the rest: the invoice still names it.
+    const goodwill = await correctionOf(recurring.id, -1_000)
+
+    await issue(goodwill.id).expect(201)
+    // It is named beside the rest, not reckoned into it: whether it counts by
+    // the day the office decides at the amount of the draft.
+    expect(await checked()).toEqual({ ...named, earlierCents: 1_000 })
+
+    const answer = await http()
+      .post(`/documents/${recurring.id}/corrections`)
+      .set('x-test-identity', office())
+      .send({ afterEnd: true })
+      .expect(201)
+    const correction = answer.body as DocumentRow
+    const { rows: lines } = await admin.query<{
+      designation: string
+      description: string
+      unit_price_cents: number
+      net_cents: number
+      vat_rate: string
+    }>(
+      `select designation, description, unit_price_cents, net_cents, vat_rate
+         from document_lines where document_id = $1 and deleted_at is null`,
+      [correction.id],
+    )
+
+    // 468,00 € for 365 days, 90 of them up to 31.03.2027: 115,40 € stay, 352,60 € go back.
+    expect(lines).toEqual([
+      {
+        designation: 'Wartung Elektroanlage, nach dem Vertragsende am 31.03.2027',
+        description: 'Anteilig nach Tagen: 90 von 365 Tagen bleiben berechnet.',
+        unit_price_cents: -35_260,
+        net_cents: -35_260,
+        vat_rate: 'standard',
+      },
+    ])
+    // While its draft waits, no second one comes over the rest.
+    const again = () =>
+      http()
+        .post(`/documents/${recurring.id}/corrections`)
+        .set('x-test-identity', office())
+        .send({ afterEnd: true })
+
+    expect(String((await again().expect(409)).body.message)).toContain('schon den Entwurf')
+
+    // The correction over the rest counts by the end its lines name: issued,
+    // the invoice names nothing more, and none comes over the rest again.
+    await issue(correction.id).expect(201)
+    expect(await checked()).toBeNull()
+    expect(String((await again().expect(409)).body.message)).toContain('festgeschriebene')
+
+    // Ends the contract elsewhere afterwards, the correction names an end that
+    // is no longer it, and still no second one comes over the rest: what
+    // differs the office puts right itself.
+    await admin.query("update maintenance_contracts set ends_on = '2027-06-30' where id = $1", [
+      contractId,
+    ])
+    expect(await checked()).toBeNull()
+    expect(String((await again().expect(409)).body.message)).toContain('festgeschriebene')
+    await admin.query("update maintenance_contracts set ends_on = '2027-03-31' where id = $1", [
+      contractId,
+    ])
+
+    // A line with a minus gives back its part after the end as well: of a
+    // discount of 46,80 € over 01.02. to 31.07.2027, 59 of 181 days stay.
+    const discounted = await draft('recurring_invoice', {
+      serviceFrom: '2027-02-01',
+      serviceUntil: '2027-07-31',
+    })
+
+    await add(discounted.id, {
+      designation: 'Wartung Elektroanlage',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 46_800,
+    })
+    await add(discounted.id, {
+      designation: 'Nachlass',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: -4_680,
+    })
+    await admin.query('update documents set maintenance_contract_id = $1 where id = $2', [
+      contractId,
+      discounted.id,
+    ])
+    await issue(discounted.id).expect(201)
+
+    const rest = (
+      await http()
+        .post(`/documents/${discounted.id}/corrections`)
+        .set('x-test-identity', office())
+        .send({ afterEnd: true })
+        .expect(201)
+    ).body as DocumentRow
+    const { rows: restLines } = await admin.query<{ designation: string; net_cents: number }>(
+      `select designation, net_cents from document_lines
+        where document_id = $1 and deleted_at is null order by position`,
+      [rest.id],
+    )
+
+    // 468,00 € x 59 / 181 = 152,55 € stay; -46,80 € x 59 / 181 = -15,26 € stay.
+    expect(restLines).toEqual([
+      {
+        designation: 'Wartung Elektroanlage, nach dem Vertragsende am 31.03.2027',
+        net_cents: -31_545,
+      },
+      { designation: 'Nachlass, nach dem Vertragsende am 31.03.2027', net_cents: 3_154 },
+    ])
+    await issue(rest.id).expect(201)
+
+    // A long designation keeps the end within the 1000 characters a line may have.
+    const long = await draft('recurring_invoice', {
+      serviceFrom: '2027-08-01',
+      serviceUntil: '2027-12-31',
+    })
+
+    await add(long.id, {
+      designation: 'W'.repeat(990),
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 19_500,
+    })
+    await admin.query('update documents set maintenance_contract_id = $1 where id = $2', [
+      contractId,
+      long.id,
+    ])
+    await issue(long.id).expect(201)
+
+    // It locks the invoice against a second one over the rest at the same
+    // time: held for share elsewhere, which a plain correction passes, it waits.
+    const holder = await admin.connect()
+    let answered = false
+
+    let pending: Promise<{ status: number; body: unknown }> | undefined
+
+    try {
+      await holder.query('begin')
+      await holder.query('select id from documents where id = $1 for share', [long.id])
+      pending = http()
+        .post(`/documents/${long.id}/corrections`)
+        .set('x-test-identity', office())
+        .send({ afterEnd: true })
+        .then((response) => {
+          answered = true
+
+          return response
+        })
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(answered).toBe(false)
+    } finally {
+      await holder.query('commit')
+      holder.release()
+    }
+
+    const reply = await (pending ?? Promise.reject(new Error('The request was not sent.')))
+
+    expect(reply.status).toBe(201)
+
+    const shortened = reply.body as DocumentRow
+    const { rows: longLines } = await admin.query<{ designation: string; net_cents: number }>(
+      'select designation, net_cents from document_lines where document_id = $1 and deleted_at is null',
+      [shortened.id],
+    )
+
+    const end = ', nach dem Vertragsende am 31.03.2027'
+
+    expect(longLines).toEqual([
+      { designation: `${'W'.repeat(1000 - end.length)}${end}`, net_cents: -19_500 },
+    ])
+
+    // Only for such an invoice: not once its contract runs on, nor for one that is no recurring invoice.
+    await admin.query(
+      'update maintenance_contracts set cancelled_on = null, ends_on = null where id = $1',
+      [contractId],
+    )
+    await http()
+      .post(`/documents/${recurring.id}/corrections`)
+      .set('x-test-identity', office())
+      .send({ afterEnd: true })
+      .expect(409)
+
+    const plain = await issuedInvoice()
+
+    await http()
+      .post(`/documents/${plain.id}/corrections`)
+      .set('x-test-identity', office())
+      .send({ afterEnd: true })
+      .expect(409)
+  })
+
   it('is no link of the chain, and an invoice may have more than one', async () => {
     const progress = await issuedInvoice('progress_invoice')
 
