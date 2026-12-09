@@ -422,6 +422,78 @@ describe('a Rechnungskorrektur (#330)', () => {
       .expect(201)
   })
 
+  it('takes a corrected progress invoice off a final invoice by what it asks for after its corrections', async () => {
+    const accrual = await booking('Soll-Betrieb mit Abschlag')
+    const at = (path: string) => http().post(path).set('x-test-identity', accrual.office)
+    const line = (unitPriceCents: number) => ({
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents,
+    })
+    const progress = (
+      await at('/documents')
+        .send({
+          customerId: accrual.customerId,
+          kind: 'progress_invoice',
+          documentDate: '2026-09-18',
+          ...period,
+        })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${progress.id}/lines`).send(line(100_000)).expect(201)
+
+    const issued = (await at(`/documents/${progress.id}/issue`).expect(201)).body as DocumentRow
+    const correction = (await at(`/documents/${progress.id}/corrections`).expect(201))
+      .body as DocumentRow
+
+    await at(`/documents/${correction.id}/lines`).send(line(-20_000)).expect(201)
+    await at(`/documents/${correction.id}/issue`).expect(201)
+    // A progress invoice owes its tax with the payment: it comes off the tax not due.
+    expect(await balanceOf(accrual.id, '1766')).toBe(-19_000 + 3_800)
+    expect(await balanceOf(accrual.id, '1776')).toBe(0)
+
+    // A second correction, drafted before the final invoice and issued after it.
+    const late = (await at(`/documents/${progress.id}/corrections`).expect(201)).body as DocumentRow
+
+    await at(`/documents/${late.id}/lines`).send(line(-10_000)).expect(201)
+
+    const final = (
+      await at(`/documents/${progress.id}/successors`)
+        .send({ kind: 'final_invoice', documentDate: '2026-09-18' })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${final.id}/issue`)
+      .send({ received: { [issued.number ?? '']: 0 } })
+      .expect(201)
+    // The final invoice, with the lines of the progress invoice, books the
+    // whole work and takes off what the progress invoice booked after its
+    // correction, nothing more.
+    expect(await balanceOf(accrual.id, '8400')).toBe(-100_000)
+    expect(await balanceOf(accrual.id, '1776')).toBe(-19_000)
+    expect(await balanceOf(accrual.id, '1766')).toBe(0)
+
+    // Taken off, the progress invoice is corrected no more.
+    const { rows } = await admin.query<{ number: string }>(
+      'select number from documents where id = $1',
+      [final.id],
+    )
+    const number = rows[0]?.number ?? ''
+    const sentence =
+      `Die Schlussrechnung ${number} zieht die Abschlagsrechnung ${issued.number ?? ''} ` +
+      `schon ab. Was nicht mehr stimmt, korrigiert deshalb eine Rechnungskorrektur der Schlussrechnung ${number}.`
+
+    expect(
+      ((await at(`/documents/${progress.id}/corrections`).expect(409)).body as { message: string })
+        .message,
+    ).toBe(sentence)
+    expect(
+      ((await at(`/documents/${late.id}/issue`).expect(409)).body as { message: string }).message,
+    ).toBe(sentence)
+  })
+
   it('lessens what is open on an invoice nothing or a part came in on', async () => {
     const unpaid = await issuedInvoice()
 

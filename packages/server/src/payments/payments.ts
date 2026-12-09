@@ -263,7 +263,7 @@ function figuresOf(stored: unknown): DocumentContent | null {
  * as it was frozen: what each lessened the invoice by, net and tax by rate,
  * with the minus sign. An invoice without one is missing.
  */
-async function correctionsOf(
+export async function correctionsOf(
   tx: TenantTransaction,
   invoiceIds?: readonly string[],
 ): Promise<Map<string, BilledAmount>> {
@@ -303,7 +303,7 @@ async function correctionsOf(
 }
 
 /** What an invoice asks for after its corrections (#330), net and tax by rate. */
-function askedOf(billed: BilledAmount, corrected: BilledAmount | undefined): BilledAmount {
+export function askedOf(billed: BilledAmount, corrected: BilledAmount | undefined): BilledAmount {
   return corrected ? addSplits(billed, corrected) : billed
 }
 

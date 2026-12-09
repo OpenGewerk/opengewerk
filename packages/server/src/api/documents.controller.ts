@@ -1057,6 +1057,8 @@ export class DocumentsController {
         )
       }
 
+      await refuseTakenOff(tx, invoice)
+
       const [created] = await tx
         .insert(documents)
         .values({
@@ -1259,11 +1261,51 @@ async function datedForIssue(
  * than it still asks for after the corrections issued before. The invoice is
  * locked already: the route of issuing locks the predecessor of every draft.
  */
+/**
+ * Refuses the correction of a progress invoice that a later invoice of its
+ * chain takes off already (#330): the final invoice took off what it asked
+ * for then, and a cumulative progress invoice what it billed. A correction now
+ * would leave that taking off wrong. What does not add up any more, a
+ * correction of the invoice that took it off puts right.
+ */
+async function refuseTakenOff(
+  tx: TenantTransaction,
+  invoice: Pick<DocumentRow, 'kind' | 'number'>,
+): Promise<void> {
+  if (invoice.kind !== 'progress_invoice' || invoice.number === null) {
+    return
+  }
+
+  const { rows } = await tx.execute<{ kind: DocumentKind; number: string | null }>(sql`
+    select d.kind, d.number
+      from documents d
+      join document_snapshots s on s.document_id = d.id
+     where d.kind in ('final_invoice', 'progress_invoice') and d.status = 'issued'
+       and d.deleted_at is null
+       and s.content -> 'deductions' @> ${JSON.stringify([{ number: invoice.number }])}::jsonb
+     limit 1`)
+  const later = rows[0]
+
+  if (later) {
+    // Taking a progress invoice off, a final invoice is a Schlussrechnung.
+    const named =
+      `${later.kind === 'final_invoice' ? 'Schlussrechnung' : 'Abschlagsrechnung'} ${later.number ?? ''}`.trim()
+
+    throw new ConflictException(
+      `Die ${named} zieht die Abschlagsrechnung ${invoice.number} schon ab. Was nicht mehr ` +
+        `stimmt, korrigiert deshalb eine Rechnungskorrektur der ${named}.`,
+    )
+  }
+}
+
 async function checkCorrection(
   tx: TenantTransaction,
   correction: DocumentRow,
   content: DocumentContent,
 ): Promise<void> {
+  // Locked for update, as the release locks it after: two corrections of the
+  // same invoice wait for each other, and the invoice that takes it off,
+  // which reads it under a share lock, waits for this or this for it.
   const [invoice] =
     correction.predecessorDocumentId === null
       ? []
@@ -1273,6 +1315,7 @@ async function checkCorrection(
           .where(
             and(eq(documents.id, correction.predecessorDocumentId), isNull(documents.deletedAt)),
           )
+          .for('update')
 
   if (!invoice || !isCancellable(invoice.kind)) {
     throw new UnprocessableEntityException(
@@ -1287,6 +1330,8 @@ async function checkCorrection(
       `Die ${named} ist storniert. Eine stornierte Rechnung wird nicht mehr korrigiert.`,
     )
   }
+
+  await refuseTakenOff(tx, invoice)
 
   if (content.taxTreatment !== invoice.taxTreatment) {
     throw new UnprocessableEntityException(

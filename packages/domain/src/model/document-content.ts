@@ -150,6 +150,7 @@ export interface DeductionContent {
   readonly number: string
   readonly documentDate: IsoDate
   readonly taxTreatment: TaxTreatment
+  /** What the progress invoice billed, less what its Rechnungskorrekturen took back (#330). */
   readonly billed: BilledAmount
   /**
    * What came in on the progress invoice by the time the final invoice was
