@@ -4254,7 +4254,7 @@ describe('what has changed for a recurring invoice (#1037)', () => {
 
     expect(
       await screen.findByText(
-        /Die Rechnungskorrektur über den Unterschied nimmt an der Rechnung RE-2027-0020, die den Zeitraum 01\.04\.2027 bis 30\.04\.2027 wieder berechnet, 38,46\s€ netto zurück; den Betrag kann das Büro vor dem Festschreiben ändern\. Den Rest bis zum neuen Ende bietet der Hinweis an, sobald sie festgeschrieben ist\.$/,
+        /Die Rechnungskorrektur über den Unterschied nimmt an der Rechnung RE-2027-0020, die diese Tage wieder berechnet, den Zeitraum 01\.04\.2027 bis 30\.04\.2027 zurück, 38,46\s€ netto; den Betrag kann das Büro vor dem Festschreiben ändern\. Den Rest bis zum neuen Ende bietet der Hinweis an, sobald sie festgeschrieben ist\.$/,
       ),
     ).toBeDefined()
 

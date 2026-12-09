@@ -493,7 +493,7 @@ export async function endMovedFor(
         designation: `${line.designation.slice(0, 1000 - mark.length)}${mark}`,
         description: earlier
           ? `Anteilig nach Tagen: ${String(kept)} statt ${String(keptBefore)} von ${String(all)} Tagen bleiben berechnet.`
-          : `Anteilig nach Tagen: ${String(kept - keptBefore)} von ${String(all)} Tagen der Dauerrechnung werden wieder berechnet.`,
+          : `Zur Dauerrechnung ${invoice.number ?? ''}: ${String(kept - keptBefore)} von ${String(all)} Tagen werden anteilig wieder berechnet.`,
         quantityMilli: 1000,
         unit: 'flat_rate' as const,
         // A correction takes back with a minus, an invoice bills with a plus.

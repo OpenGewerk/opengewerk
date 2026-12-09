@@ -365,7 +365,7 @@ function movedSentence(moved: EndMoved, documentId: string): string {
   const then =
     moved.kind === 'correction'
       ? elsewhere
-        ? `Die Rechnungskorrektur über den Unterschied nimmt an der Rechnung ${moved.target.number ?? ''}, die den Zeitraum ${date(moved.from)} bis ${date(moved.until)} wieder berechnet, ${euros(moved.differenceCents)} netto zurück; `
+        ? `Die Rechnungskorrektur über den Unterschied nimmt an der Rechnung ${moved.target.number ?? ''}, die diese Tage wieder berechnet, den Zeitraum ${date(moved.from)} bis ${date(moved.until)} zurück, ${euros(moved.differenceCents)} netto; `
         : `Die Rechnungskorrektur über den Unterschied nimmt ${euros(moved.differenceCents)} netto mehr zurück, anteilig nach Tagen zwischen dem alten und dem neuen Ende; `
       : `Die Rechnung über den Unterschied berechnet den Zeitraum ${date(moved.from)} bis ${date(moved.until)} wieder, ${euros(moved.differenceCents)} netto; `
   const after = rest

@@ -1048,7 +1048,8 @@ describe('a Rechnungskorrektur (#330)', () => {
       contractId,
       recurring.id,
     ])
-    await issue(recurring.id).expect(201)
+    const recurringNumber = ((await issue(recurring.id).expect(201)).body as { number: string })
+      .number
 
     const moved = async () =>
       (
@@ -1137,8 +1138,7 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect(await linesOf(bill.id)).toEqual([
       {
         designation: 'Wartung Elektroanlage, 01.04.2027 bis 30.04.2027',
-        description:
-          'Anteilig nach Tagen: 30 von 365 Tagen der Dauerrechnung werden wieder berechnet.',
+        description: `Zur Dauerrechnung ${recurringNumber}: 30 von 365 Tagen werden anteilig wieder berechnet.`,
         net_cents: 3_846,
         vat_rate: 'standard',
       },

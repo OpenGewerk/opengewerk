@@ -2305,7 +2305,7 @@ async function fixDocument(
  */
 async function refuseWaitingAfterEnd(tx: TenantTransaction, invoiceId: string): Promise<void> {
   const [waiting] = await tx
-    .select({ kind: documents.kind })
+    .select({ kind: documents.kind, predecessor: documents.predecessorDocumentId })
     .from(documents)
     .where(
       and(
@@ -2330,7 +2330,9 @@ async function refuseWaitingAfterEnd(tx: TenantTransaction, invoiceId: string): 
   if (waiting) {
     throw new ConflictException(
       waiting.kind === 'credit_note'
-        ? 'Zu dieser Rechnung gibt es schon den Entwurf einer Rechnungskorrektur. Ihn festschreiben oder löschen, bevor eine neue entsteht.'
+        ? waiting.predecessor === invoiceId
+          ? 'Zu dieser Rechnung gibt es schon den Entwurf einer Rechnungskorrektur. Ihn festschreiben oder löschen, bevor eine neue entsteht.'
+          : 'Zu einer Rechnung über den Unterschied dieser Rechnung gibt es schon den Entwurf einer Rechnungskorrektur. Ihn festschreiben oder löschen, bevor eine neue entsteht.'
         : 'Zu dieser Rechnung gibt es schon den Entwurf einer Rechnung über den Unterschied. Ihn festschreiben oder löschen, bevor eine neue entsteht.',
     )
   }
