@@ -1,6 +1,5 @@
 import { ConflictException, Controller, Get, NotFoundException, Param, Post } from '@nestjs/common'
 import {
-  daysUntilEnd,
   type DocumentId,
   type IsoDate,
   lastServiceDay,
@@ -250,9 +249,10 @@ async function afterEndOf(
   tx: TenantTransaction,
   document: typeof documents.$inferSelect,
 ): Promise<AfterEnd | null> {
-  const back = await afterEndLinesFor(tx, document)
+  // One reading of the end for the days and the amounts alike.
+  const rest = await afterEndLinesFor(tx, document)
 
-  if (back === null || back.length === 0) {
+  if (rest === null || rest.lines.length === 0) {
     return null
   }
 
@@ -260,19 +260,13 @@ async function afterEndOf(
     return null
   }
 
-  const [contract] = await tx
-    .select({ endsOn: maintenanceContracts.endsOn })
-    .from(maintenanceContracts)
-    .where(eq(maintenanceContracts.id, document.maintenanceContractId as never))
-  const endsOn = contract?.endsOn as IsoDate
-  const period = { from: document.serviceFrom as IsoDate, until: document.serviceUntil as IsoDate }
-  const { kept, all } = daysUntilEnd(period, endsOn)
-  const total = (await linesOf(tx, document.id))
-    .filter((line) => line.kind === 'item')
-    .reduce((sum, line) => sum + line.netCents, 0)
-  const backCents = back.reduce((sum, line) => sum - line.netCents, 0)
-
-  return { endsOn, keptDays: kept, allDays: all, keptCents: total - backCents, backCents }
+  return {
+    endsOn: rest.endsOn,
+    keptDays: rest.keptDays,
+    allDays: rest.allDays,
+    keptCents: rest.keptCents,
+    backCents: rest.backCents,
+  }
 }
 
 /**

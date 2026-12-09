@@ -337,9 +337,14 @@ export function keptUntilEnd(
     return 0
   }
 
-  return Math.round(
-    (cents * (daysBetween(period.from, endsOn) + 1)) / (daysBetween(period.from, period.until) + 1),
+  // Half a cent away from zero, on a line with a minus as on one without,
+  // as the net of a line is rounded.
+  const kept = Math.round(
+    (Math.abs(cents) * (daysBetween(period.from, endsOn) + 1)) /
+      (daysBetween(period.from, period.until) + 1),
   )
+
+  return cents < 0 ? -kept : kept
 }
 
 /** The days of a period up to the end of the contract and all of them, for the sentence of a correction. */

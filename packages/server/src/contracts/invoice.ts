@@ -91,6 +91,20 @@ export interface AfterEndLine {
 }
 
 /**
+ * What a recurring invoice bills after its contract ended, all from one
+ * reading of the end: the lines that take it back, the end, the days kept of
+ * the period and the net amounts kept and taken back.
+ */
+export interface AfterEndRest {
+  readonly lines: readonly AfterEndLine[]
+  readonly endsOn: IsoDate
+  readonly keptDays: number
+  readonly allDays: number
+  readonly keptCents: number
+  readonly backCents: number
+}
+
+/**
  * The lines of a Rechnungskorrektur of an issued recurring invoice whose
  * contract ends within its period (#1040): for each line of the invoice what
  * it bills after the end, with the sign turned. A line with a minus, a
@@ -110,7 +124,7 @@ export async function afterEndLinesFor(
     readonly serviceFrom: string | null
     readonly serviceUntil: string | null
   },
-): Promise<AfterEndLine[] | null> {
+): Promise<AfterEndRest | null> {
   if (
     invoice.kind !== 'recurring_invoice' ||
     invoice.maintenanceContractId === null ||
@@ -142,10 +156,11 @@ export async function afterEndLinesFor(
   // characters a designation may have.
   const after = `, nach dem Vertragsende am ${endsOn.slice(8, 10)}.${endsOn.slice(5, 7)}.${endsOn.slice(0, 4)}`
 
-  return lines.flatMap((line) => {
+  const items = lines.filter((line) => line.kind === 'item')
+  const rest = items.flatMap((line) => {
     const back = line.netCents - keptUntilEnd(line.netCents, period, endsOn)
 
-    return line.kind !== 'item' || back === 0
+    return back === 0
       ? []
       : [
           {
@@ -160,6 +175,16 @@ export async function afterEndLinesFor(
           },
         ]
   })
+  const backCents = rest.reduce((sum, line) => sum - line.netCents, 0)
+
+  return {
+    lines: rest,
+    endsOn,
+    keptDays: kept,
+    allDays: all,
+    keptCents: items.reduce((sum, line) => sum + line.netCents, 0) - backCents,
+    backCents,
+  }
 }
 
 /**

@@ -1088,7 +1088,7 @@ export class DocumentsController {
       const rest = afterEnd ? await afterEndLinesFor(tx, invoice) : null
 
       if (afterEnd) {
-        if (rest === null || rest.length === 0) {
+        if (rest === null || rest.lines.length === 0) {
           throw new ConflictException(
             'Der Vertrag dieser Rechnung endet nicht in ihrem Zeitraum. Eine Rechnungskorrektur über den Rest gibt es nur dann.',
           )
@@ -1136,7 +1136,7 @@ export class DocumentsController {
 
       if (rest !== null) {
         await tx.insert(documentLines).values(
-          rest.map((line, index) => ({
+          rest.lines.map((line, index) => ({
             tenantId: identity.tenantId,
             documentId: created.id,
             position: index + 1,

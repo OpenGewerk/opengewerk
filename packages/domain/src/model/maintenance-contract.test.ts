@@ -358,6 +358,11 @@ describe('the part of a period kept once the contract ends in it (#1040)', () =>
     expect(daysUntilEnd(year, '2027-03-31' as IsoDate)).toEqual({ kept: 90, all: 365 })
     // The first day alone is one day of the period.
     expect(keptUntilEnd(36_500, year, '2027-01-01' as IsoDate)).toBe(100)
+    // A discount keeps its half cent away from zero too: -46,81 € x 15 / 30.
+    const april = { from: '2027-04-01' as IsoDate, until: '2027-04-30' as IsoDate }
+
+    expect(keptUntilEnd(-4_681, april, '2027-04-15' as IsoDate)).toBe(-2_341)
+    expect(keptUntilEnd(4_681, april, '2027-04-15' as IsoDate)).toBe(2_341)
   })
 
   it('keeps all of it when the contract ends with the period or after, nothing before it', () => {

@@ -104,6 +104,10 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   const client = useSync()
   const queries = useQueryClient()
   const writes = useMay('document.write')
+  // A correction over the rest made on the server and not yet on this
+  // device (#1040). Held here, so that it outlasts the notice going while
+  // the connection is away.
+  const [madeAfterEnd, setMadeAfterEnd] = useState(false)
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   // The version of the draft that took over on the server while this device
@@ -131,6 +135,10 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
       serviceUntil={document['serviceUntil']}
       afterEnd={afterEnd}
       writes={writes}
+      made={madeAfterEnd}
+      onMade={() => {
+        setMadeAfterEnd(true)
+      }}
     />
   ) : null
 
@@ -259,19 +267,21 @@ function AfterEndNotice({
   serviceUntil,
   afterEnd,
   writes,
+  made,
+  onMade,
 }: {
   readonly documentId: string
   readonly serviceUntil: unknown
   readonly afterEnd: AfterEnd
   readonly writes: boolean
+  /** Made on the server and not yet here: no second one, and the button to open it comes with the exchange. */
+  readonly made: boolean
+  readonly onMade: () => void
 }) {
   const client = useSync()
   const navigate = useNavigate()
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
-  // Made on the server, and not yet on this device: no second one, and the
-  // button to open it comes with the exchange that brings it.
-  const [made, setMade] = useState(false)
   // A draft of a correction of this invoice waits: the button opens it, and
   // the server makes no second one over the rest until it is issued or gone.
   const waiting = useRelated('documents', 'predecessorDocumentId', documentId).find(
@@ -286,16 +296,12 @@ function AfterEndNotice({
       const created = await makeCorrection(documentId, { afterEnd: true })
       const id = String(created['id'])
 
-      setMade(true)
+      onMade()
       // An exchange that fails does not throw; it leaves the device as it was.
       await client.synchronise().catch(() => undefined)
 
       if (client.get('documents', id)) {
         await navigate({ to: `/belege/${id}` })
-      } else {
-        setTrouble(
-          'Die Rechnungskorrektur ist angelegt. Sobald der Abgleich sie auf dieses Gerät gebracht hat, öffnet der Hinweis sie.',
-        )
       }
     } catch (error) {
       setTrouble(
@@ -333,6 +339,12 @@ function AfterEndNotice({
             'den Betrag kann das Büro vor dem Festschreiben ändern.'}
         </NoteBox>
       </div>
+      {made && !waiting ? (
+        <p role="status" className="text-body text-ink-muted">
+          Die Rechnungskorrektur ist angelegt. Sobald der Abgleich sie auf dieses Gerät gebracht
+          hat, öffnet der Hinweis sie.
+        </p>
+      ) : null}
       {trouble ? (
         <p role="alert" className="text-body font-semibold text-conflict">
           {trouble}
