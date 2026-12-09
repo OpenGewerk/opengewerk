@@ -188,38 +188,29 @@ export async function afterEndLinesFor(
   }
 }
 
+/** `afterEndMarked` for PostgreSQL, as a regular expression of its own. */
+const markedPattern = ', nach dem Vertragsende am [0-9]{2}[.][0-9]{2}[.][0-9]{4}$'
+
 /**
  * Which Rechnungskorrektur of a recurring invoice already takes back what it
  * bills after the end of its contract (#1040): an issued one with a line that
- * names this end (`afterEndMark`), at whatever amount the office set, or else
- * a draft, which the office issues or deletes before it makes another. Null
- * where there is none. An issued one about something else, a goodwill credit
- * or a discount, does not count, before the notice or after it.
+ * carries the mark of `afterEndMark`, for whatever end and at whatever amount
+ * the office set, or else a draft, which the office issues or deletes before
+ * it makes another. Null where there is none. One about something else, a
+ * goodwill credit or a discount, does not count. Once one is issued, none
+ * comes over the rest again, also after the end moved: what differs then the
+ * office puts right itself.
  */
 export async function correctionAfterNotice(
   tx: TenantTransaction,
-  invoice: { readonly id: string; readonly maintenanceContractId: string | null },
+  invoiceId: string,
 ): Promise<{ readonly id: string; readonly status: 'issued' | 'draft' } | null> {
-  if (invoice.maintenanceContractId === null) {
-    return null
-  }
-
-  const [contract] = await tx
-    .select({ endsOn: maintenanceContracts.endsOn })
-    .from(maintenanceContracts)
-    .where(eq(maintenanceContracts.id, invoice.maintenanceContractId as never))
-
-  if (!contract?.endsOn) {
-    return null
-  }
-
-  const mark = afterEndMark(contract.endsOn as IsoDate)
   const found = await tx
     .select({ id: documents.id, status: documents.status })
     .from(documents)
     .where(
       and(
-        eq(documents.predecessorDocumentId, invoice.id as never),
+        eq(documents.predecessorDocumentId, invoiceId as never),
         eq(documents.kind, 'credit_note'),
         isNull(documents.deletedAt),
         or(
@@ -234,7 +225,7 @@ export async function correctionAfterNotice(
                   and(
                     eq(documentLines.documentId, documents.id),
                     isNull(documentLines.deletedAt),
-                    sql`right(${documentLines.designation}, ${mark.length}) = ${mark}`,
+                    sql`${documentLines.designation} ~ ${markedPattern}`,
                   ),
                 ),
             ),

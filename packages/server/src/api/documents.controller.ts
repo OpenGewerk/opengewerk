@@ -1094,13 +1094,13 @@ export class DocumentsController {
           )
         }
 
-        const taken = await correctionAfterNotice(tx, invoice)
+        const taken = await correctionAfterNotice(tx, invoice.id)
 
         if (taken) {
           throw new ConflictException(
             taken.status === 'draft'
               ? 'Zu dieser Rechnung gibt es schon den Entwurf einer Rechnungskorrektur. Ihn festschreiben oder löschen, bevor eine neue entsteht.'
-              : 'Den Rest nach dem Vertragsende nimmt schon eine festgeschriebene Rechnungskorrektur zurück.',
+              : 'Den Rest nach dem Vertragsende nimmt schon eine festgeschriebene Rechnungskorrektur zurück. Hat sich das Ende seitdem geändert, wird der Unterschied von Hand korrigiert.',
           )
         }
       }

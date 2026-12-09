@@ -8,7 +8,13 @@ import {
 import { Button } from '@opengewerk/platform-web'
 import { date, euros, percent } from '@opengewerk/platform-web/format'
 import { NoteBox } from '@opengewerk/platform-web/office'
-import { useRecord, useRelated, useSync, useSyncStatus } from '@opengewerk/platform-web/sync'
+import {
+  useBinnedRecords,
+  useRecord,
+  useRelated,
+  useSync,
+  useSyncStatus,
+} from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Check, Plus, RotateCcw, TriangleAlert } from 'lucide-react'
@@ -107,7 +113,12 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   // A correction over the rest made on the server and not yet on this
   // device (#1040). Held here, so that it outlasts the notice going while
   // the connection is away.
-  const [madeAfterEnd, setMadeAfterEnd] = useState(false)
+  const [madeId, setMadeId] = useState<string | undefined>(undefined)
+  // Once the exchange brings it, also deleted elsewhere meanwhile, it is
+  // here, and what is said of it and the button follow what it is.
+  const madeHere = useRecord('documents', madeId)
+  const madeBinned = useBinnedRecords('documents').some((row) => row['id'] === madeId)
+  const madeAfterEnd = madeId !== undefined && madeHere === null && !madeBinned
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   // The version of the draft that took over on the server while this device
@@ -153,8 +164,8 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
             writes={writes}
             made={madeAfterEnd}
             waiting={waitingDraft}
-            onMade={() => {
-              setMadeAfterEnd(true)
+            onMade={(id) => {
+              setMadeId(id)
             }}
           />
         ) : null}
@@ -299,7 +310,7 @@ function AfterEndNotice({
   readonly made: boolean
   /** The draft of a correction of the invoice that waits, if one does. */
   readonly waiting: RecordState | undefined
-  readonly onMade: () => void
+  readonly onMade: (id: string) => void
 }) {
   const client = useSync()
   const navigate = useNavigate()
@@ -313,7 +324,7 @@ function AfterEndNotice({
       const created = await makeCorrection(documentId, { afterEnd: true })
       const id = String(created['id'])
 
-      onMade()
+      onMade(id)
       // An exchange that fails does not throw; it leaves the device as it was.
       await client.synchronise().catch(() => undefined)
 

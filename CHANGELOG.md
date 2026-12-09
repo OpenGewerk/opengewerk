@@ -34,7 +34,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   festgeschriebenen Dauerrechnung über das Ende ihres gekündigten Wartungsvertrags hinaus, nennt der Dialog der Kündigung
   sie, und an der Rechnung steht, was anteilig nach Tagen berechnet bleibt. „Rechnungskorrektur über den Rest“ legt den
   Entwurf mit dem Rest als Minus je Position an, mit dem Steuersatz der Rechnung; den Betrag kann das Büro vor dem
-  Festschreiben ändern; solange ein Entwurf wartet, öffnet der Hinweis ihn. Bisher blieb eine schon verschickte Jahresrechnung nach einer Kündigung einfach stehen.
+  Festschreiben ändern; solange ein Entwurf wartet, öffnet der Hinweis ihn. Ist die Korrektur festgeschrieben und ändert
+  sich das Ende danach noch einmal, rechnet OpenGewerk den Unterschied nicht nach; das Büro korrigiert ihn selbst
+  (#1239). Bisher blieb eine schon verschickte Jahresrechnung nach einer Kündigung einfach stehen.
 - Zahlungsbedingungen je Kunde und Skonto (#329). Ein Kunde kann ein eigenes Zahlungsziel und ein Skonto haben,
   zwischen der Einstellung des Betriebs und dem eigenen eines Belegs; ein Beleg kann ein eigenes Skonto haben oder mit
   0 und 0 keins. Die Rechnung nennt das Skonto mit dem letzten Tag, dem Betrag und dem, was dann zu zahlen ist, auch in

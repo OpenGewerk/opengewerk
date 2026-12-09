@@ -256,7 +256,7 @@ async function afterEndOf(
     return null
   }
 
-  if ((await correctionAfterNotice(tx, document))?.status === 'issued') {
+  if ((await correctionAfterNotice(tx, document.id))?.status === 'issued') {
     return null
   }
 

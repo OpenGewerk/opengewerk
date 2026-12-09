@@ -1,11 +1,11 @@
-import { afterEndMark, type IsoDate, type RecordState } from '@opengewerk/domain'
+import { afterEndMarked, type IsoDate, type RecordState } from '@opengewerk/domain'
 
 /**
  * The issued recurring invoices of a contract whose period runs past its end
  * and that no issued Rechnungskorrektur put right yet (#1040), oldest first.
- * A correction counts with a line that names this end (`afterEndMark`), as
- * the server knows it; one about something else, a goodwill credit say, does
- * not.
+ * A correction counts with a line that carries the mark of a correction over
+ * the rest (`afterEndMarked`), for whatever end, as the server knows it; one
+ * about something else, a goodwill credit say, does not.
  * OpenGewerk names them where the notice is entered and at each of them, there
  * with the way to the correction. Read from what the device holds: the
  * documents of the contract and the corrections that name them.
@@ -16,11 +16,11 @@ export function beyondEnd(
   lines: readonly RecordState[],
   endsOn: IsoDate,
 ): RecordState[] {
-  const mark = afterEndMark(endsOn)
   const marked = new Set(
     lines
       .filter(
-        (line) => line['deletedAt'] == null && String(line['designation'] ?? '').endsWith(mark),
+        (line) =>
+          line['deletedAt'] == null && afterEndMarked.test(String(line['designation'] ?? '')),
       )
       .map((line) => String(line['documentId'])),
   )

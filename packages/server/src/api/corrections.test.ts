@@ -864,12 +864,14 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect(await checked()).toBeNull()
     expect(String((await again().expect(409)).body.message)).toContain('festgeschriebene')
 
-    // Ends the contract elsewhere, the correction names an end that is no
-    // longer it: the invoice names the new one again.
+    // Ends the contract elsewhere afterwards, the correction names an end that
+    // is no longer it, and still no second one comes over the rest: what
+    // differs the office puts right itself.
     await admin.query("update maintenance_contracts set ends_on = '2027-06-30' where id = $1", [
       contractId,
     ])
-    expect(await checked()).toMatchObject({ endsOn: '2027-06-30', keptDays: 181 })
+    expect(await checked()).toBeNull()
+    expect(String((await again().expect(409)).body.message)).toContain('festgeschriebene')
     await admin.query("update maintenance_contracts set ends_on = '2027-03-31' where id = $1", [
       contractId,
     ])

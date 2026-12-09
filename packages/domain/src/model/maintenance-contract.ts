@@ -350,12 +350,19 @@ export function keptUntilEnd(
 /**
  * What the lines of a Rechnungskorrektur over the rest after the end of a
  * contract carry at the end of their designation (#1040). By it that
- * correction is known for this end, at any amount the office set, and one
- * about something else, a goodwill credit say, is not.
+ * correction is known, at any amount the office set, and one about something
+ * else, a goodwill credit say, is not.
  */
 export function afterEndMark(endsOn: IsoDate): string {
   return `, nach dem Vertragsende am ${germanDay(endsOn)}`
 }
+
+/**
+ * The mark of `afterEndMark` for any end, as a pattern a designation ends
+ * with. A correction over the rest counts whatever end it names: once one is
+ * issued, no second one comes over the rest, also after the end moved.
+ */
+export const afterEndMarked = /, nach dem Vertragsende am \d{2}\.\d{2}\.\d{4}$/u
 
 /** The days of a period up to the end of the contract and all of them, for the sentence of a correction. */
 export function daysUntilEnd(
