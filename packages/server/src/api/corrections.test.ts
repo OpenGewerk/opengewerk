@@ -1499,6 +1499,55 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect((checked.body as { endMoved?: unknown }).endMoved).toBeNull()
   })
 
+  it('cancels an invoice over the difference only after the later ones (#1248)', async () => {
+    const { recurring, contractId } = await putRightUntil('2027-03-31', '2027-02-15')
+    const endsOn = (day: string) =>
+      admin.query('update maintenance_contracts set ends_on = $1 where id = $2', [day, contractId])
+    const rebill = async () =>
+      (
+        await http()
+          .post(`/documents/${recurring.id}/rebill`)
+          .set('x-test-identity', office())
+          .expect(201)
+      ).body as DocumentRow
+    const cancel = (id: string) =>
+      http().post(`/documents/${id}/cancellation`).set('x-test-identity', office()).send({})
+
+    await endsOn('2027-04-30')
+
+    const april = await rebill()
+
+    await issue(april.id).expect(201)
+    await endsOn('2027-05-31')
+
+    const may = await rebill()
+
+    // Neither while the later one waits as a draft nor once it is issued.
+    expect(String((await cancel(april.id).expect(409)).body.message)).toContain(
+      'Erst jene stornieren',
+    )
+    await issue(may.id).expect(201)
+    expect(String((await cancel(april.id).expect(409)).body.message)).toContain(
+      'Erst jene stornieren',
+    )
+
+    // The later one first, then this one: the notice bills April and May again.
+    await cancel(may.id).expect(201)
+    await cancel(april.id).expect(201)
+
+    const checked = await http()
+      .get(`/documents/${recurring.id}/recurring-check`)
+      .set('x-test-identity', office())
+      .expect(200)
+
+    expect((checked.body as { endMoved?: unknown }).endMoved).toMatchObject({
+      kind: 'invoice',
+      settledEnd: '2027-03-31',
+      from: '2027-04-01',
+      until: '2027-05-31',
+    })
+  })
+
   it('is no link of the chain, and an invoice may have more than one', async () => {
     const progress = await issuedInvoice('progress_invoice')
 

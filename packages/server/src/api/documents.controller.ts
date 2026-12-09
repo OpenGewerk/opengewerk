@@ -1107,7 +1107,10 @@ export class DocumentsController {
 
         // Once one over the rest is issued, the end may have moved earlier
         // since: then the correction takes back the difference (#1239).
-        if ((await correctionAfterNotice(tx, invoice.id))?.status === 'issued') {
+        if (
+          invoice.kind === 'recurring_invoice' &&
+          (await correctionAfterNotice(tx, invoice.id))?.status === 'issued'
+        ) {
           const moved = await movedEarlier(tx, invoice)
 
           rest = moved
@@ -1179,7 +1182,8 @@ export class DocumentsController {
    *
    * The draft names the recurring invoice in `rebilled_invoice_id`, bills the
    * days between the old and the new end by the day, line by line with the
-   * rates of the recurring invoice, and the office may change it before
+   * rate keys of the recurring invoice; the percentage follows its own period
+   * (a limitation in the CHANGELOG). The office may change it before
    * issuing. Its right is the right to write documents, as for every draft.
    * It locks the recurring invoice as a correction over the rest does, so
    * that of two the second sees the draft of the first.
@@ -1767,6 +1771,35 @@ export async function cancelInvoice(
       `Auf diese Rechnung baut die ${title} ${later.number ?? ''} auf. ` +
         'Erst jene stornieren, dann diese.',
     )
+  }
+
+  // An invoice that bills a recurring invoice again (#1239) after which a
+  // later one bills the next days again, issued or as a draft: the later one
+  // goes first, or the days of this one would stay unbilled behind the end
+  // the later one sets (#1248). The route that makes the later one reads this
+  // one for share, so the two wait for each other.
+  if (original.rebilledInvoiceId !== null) {
+    const [after] = await tx
+      .select({ number: documents.number })
+      .from(documents)
+      .where(
+        and(
+          eq(documents.rebilledInvoiceId, original.rebilledInvoiceId),
+          inArray(documents.status, ['draft', 'issued']),
+          isNull(documents.deletedAt),
+          ne(documents.id, original.id),
+          sql`coalesce(${documents.serviceFrom}, ${documents.documentDate}) >
+            coalesce(${original.serviceUntil ?? original.serviceFrom}::date, ${original.documentDate}::date)`,
+        ),
+      )
+      .limit(1)
+
+    if (after) {
+      throw new ConflictException(
+        `Nach dieser Rechnung berechnet die Rechnung ${after.number ?? '(Entwurf)'} die folgenden Tage der Dauerrechnung wieder. ` +
+          'Erst jene stornieren oder den Entwurf löschen, dann diese.',
+      )
+    }
   }
 
   // A correction issued on it lessened it already (#330). The cancellation
