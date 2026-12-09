@@ -1873,4 +1873,103 @@ describe('the parts of a payment after a correction (#1236)', () => {
     // The payment is outside the journal, the part it moves is not: booked.
     expect(rows.map((row) => Number(row.booked))).toEqual([1])
   })
+
+  it('books the share of the move that the booked part of a payment stands for', async () => {
+    const cash = await booking('Ist-Betrieb, eine Zahlung vor und nach dem Kontenrahmen', true)
+    const at = (path: string) => http().post(path).set('x-test-identity', cash.office)
+
+    await admin.query('delete from chart_choices where tenant_id = $1', [cash.id])
+
+    const invoice = (
+      await at('/documents')
+        .send({
+          customerId: cash.customerId,
+          kind: 'final_invoice',
+          documentDate: '2026-09-18',
+          ...period,
+        })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${invoice.id}/lines`)
+      .send({
+        designation: 'Leuchten',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+      })
+      .expect(201)
+    await at(`/documents/${invoice.id}/lines`)
+      .send({
+        designation: 'Fachbuch',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+        vatRate: 'reduced',
+      })
+      .expect(201)
+    await at(`/documents/${invoice.id}/issue`).expect(201)
+
+    // 200,00 € before the chart: 100,00 € on the invoice, outside the journal, 100,00 € credit.
+    const paid = (
+      await at('/payments')
+        .send({
+          customerId: cash.customerId,
+          amountCents: 20_000,
+          receivedOn: '2026-09-19',
+          shares: [{ documentId: invoice.id, amountCents: 10_000 }],
+        })
+        .expect(201)
+    ).body as { payment: { id: string } }
+
+    await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [
+      cash.id,
+      'skr03',
+    ])
+    // The credit set off after the chart: this half is booked.
+    await at(`/payments/${paid.payment.id}/set-offs`)
+      .send({ documentId: invoice.id, amountCents: 10_000, on: '2026-09-20' })
+      .expect(201)
+
+    const correction = (await at(`/documents/${invoice.id}/corrections`).send({}).expect(201))
+      .body as DocumentRow
+
+    await at(`/documents/${correction.id}/lines`)
+      .send({
+        designation: 'Leuchten zurück',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: -10_000,
+      })
+      .expect(201)
+    await at(`/documents/${correction.id}/issue`).expect(201)
+
+    const { rows } = await admin.query<{
+      id: string
+      split: { byRate: { rate: string; taxCents: number }[] }
+    }>(`select id, split from payment_allocations where payment_id = $1 and kind = 'reshare'`, [
+      paid.payment.id,
+    ])
+    const moved = rows[0]
+    const standardTax =
+      moved?.split.byRate.find((entry) => entry.rate === 'standard')?.taxCents ?? 0
+    const lines = await admin.query<{ account: string; side: string; amount_cents: number }>(
+      `select l.account, l.side, l.amount_cents from journal_lines l
+         join journal_entries e on e.id = l.entry_id where e.allocation_id = $1`,
+      [moved?.id],
+    )
+    const due = accountFor('skr03', 'output_vat_standard', '2026-09-20').number
+
+    // Half of the money is booked: half of the tax at 19 % moves.
+    expect(standardTax).not.toBe(0)
+    expect(
+      lines.rows
+        .filter((line) => line.account === due)
+        .reduce(
+          (sum, line) =>
+            sum + (line.side === 'debit' ? Number(line.amount_cents) : -Number(line.amount_cents)),
+          0,
+        ),
+    ).toBe(-Math.round(standardTax / 2))
+  })
 })

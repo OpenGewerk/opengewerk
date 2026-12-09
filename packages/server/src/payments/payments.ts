@@ -2938,13 +2938,14 @@ export async function reshareAfterCorrection(
       continue
     }
 
-    // Booked only where every part the payment paid on this invoice is
-    // booked (#1236): one paid before the chart was chosen booked nothing, and
-    // the same payment may have booked a set-off of its credit since. Where
-    // only some are, the move stays unbooked; the CHANGELOG says so.
-    const ownParts = rows
-      .filter((each) => each.kind === 'invoice' && (each.paymentId as string) === paymentId)
-      .map((each) => each.id as string)
+    // Booked as far as the parts the payment paid on this invoice are booked
+    // (#1236): one paid before the chart was chosen booked nothing, and the
+    // same payment may have booked a set-off of its credit since. Where only
+    // some are, the share of the move their money stands for is booked.
+    const own = rows.filter(
+      (each) => each.kind === 'invoice' && (each.paymentId as string) === paymentId,
+    )
+    const ownParts = own.map((each) => each.id as string)
     const booked =
       ownParts.length === 0
         ? []
@@ -2958,7 +2959,13 @@ export async function reshareAfterCorrection(
               ),
             )
 
-    if (ownParts.length === 0 || booked.length < ownParts.length) {
+    const bookedIds = new Set(booked.map((entry) => entry.allocationId as string))
+    const total = own.reduce((sum, each) => sum + each.amountCents, 0)
+    const bookedCents = own
+      .filter((each) => bookedIds.has(each.id as string))
+      .reduce((sum, each) => sum + each.amountCents, 0)
+
+    if (total === 0 || bookedCents === 0) {
       continue
     }
 
@@ -2966,7 +2973,7 @@ export async function reshareAfterCorrection(
     const draft = allocationPosting(chart, {
       booking,
       taxTreatment: invoice.content.taxTreatment,
-      split: difference,
+      split: bookedCents === total ? difference : shareOfMove(difference, bookedCents, total),
       bookedOn: await firstOpenDayFrom(tx, chart, correction.on),
       documentDate: correction.on,
       text: `Rechnungskorrektur ${correction.number ?? ''} zu ${invoice.number ?? ''}, Anteile je Steuersatz`.replace(
@@ -2985,6 +2992,39 @@ export async function reshareAfterCorrection(
         cashAccounting,
       })
     }
+  }
+}
+
+/**
+ * The share of a move between rates that so much of a payment's money stands
+ * for (#1236), each rate's net and tax rounded to the cent, the rounding at
+ * the rate with the largest move so that the share stays nought gross.
+ */
+function shareOfMove(move: BilledAmount, cents: number, of: number): BilledAmount {
+  const part = (value: number) => Math.round((value * cents) / of)
+  const byRate = move.byRate.map((entry) => {
+    const netCents = part(entry.netCents)
+    const taxCents = part(entry.taxCents)
+
+    return { ...entry, netCents, taxCents, grossCents: netCents + taxCents }
+  })
+  const off = byRate.reduce((sum, entry) => sum + entry.grossCents, 0)
+  const largest = byRate.reduce(
+    (best, entry, index) =>
+      Math.abs(entry.grossCents) > Math.abs(byRate[best]?.grossCents ?? 0) ? index : best,
+    0,
+  )
+  const balanced = byRate.map((entry, index) =>
+    index === largest && off !== 0
+      ? { ...entry, netCents: entry.netCents - off, grossCents: entry.grossCents - off }
+      : entry,
+  )
+
+  return {
+    netCents: balanced.reduce((sum, entry) => sum + entry.netCents, 0),
+    taxCents: balanced.reduce((sum, entry) => sum + entry.taxCents, 0),
+    grossCents: 0,
+    byRate: balanced,
   }
 }
 
