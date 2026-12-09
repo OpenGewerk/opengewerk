@@ -639,6 +639,38 @@ describe('a Rechnungskorrektur (#330)', () => {
     )
   })
 
+  it('takes the day of the maintenance a recurring invoice names, even before its period', async () => {
+    const recurring = await draft('recurring_invoice', {
+      serviceFrom: '2026-08-01',
+      serviceUntil: '2026-08-31',
+    })
+
+    await add(recurring.id, {
+      designation: 'Wartungspauschale August',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 10_000,
+    })
+    // The last maintenance before the period, as a contract paid by the
+    // visit names it; set as the deadline engine sets it.
+    await admin.query('update documents set supply_on = $1 where id = $2', [
+      '2026-03-10',
+      recurring.id,
+    ])
+    await issue(recurring.id).expect(201)
+
+    const correction = (await correct(recurring.id).expect(201)).body as DocumentRow
+
+    expect([correction.serviceFrom, correction.serviceUntil]).toEqual(['2026-03-10', null])
+    await add(correction.id, {
+      designation: 'Nachlass',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: -1_000,
+    })
+    await issue(correction.id).expect(201)
+  })
+
   it('is no link of the chain, and an invoice may have more than one', async () => {
     const progress = await issuedInvoice('progress_invoice')
 

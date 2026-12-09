@@ -1084,12 +1084,13 @@ export class DocumentsController {
           subject: invoice.subject,
           taxTreatment: invoice.taxTreatment,
           // The day of the supply of the invoice, which decides the rate of
-          // the tax (section 17 (1) UStG): its period, the day of the
-          // maintenance a recurring invoice names, or its date where it
+          // the tax (section 17 (1) UStG): the day of the maintenance a
+          // recurring invoice names, as a single day, since it may lie
+          // outside its period; otherwise its period, or its date where it
           // names no other day.
-          serviceFrom: invoice.serviceFrom ?? suppliedOn(invoice),
+          serviceFrom: invoice.supplyOn ?? invoice.serviceFrom ?? suppliedOn(invoice),
           serviceUntil:
-            invoice.supplyOn ?? (invoice.serviceFrom === null ? null : invoice.serviceUntil),
+            invoice.supplyOn === null && invoice.serviceFrom !== null ? invoice.serviceUntil : null,
         })
         .returning()
 
