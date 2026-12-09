@@ -163,7 +163,8 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   ).find(
     (row) => row['kind'] === 'credit_note' && row['status'] === 'draft' && row['deletedAt'] == null,
   )
-  const waitingDraft = waitingCorrection ?? waitingRebill ?? waitingAtTarget
+  // The one at the invoice the step puts right first: any of them holds it.
+  const waitingDraft = waitingAtTarget ?? waitingCorrection ?? waitingRebill
   // Said also without a connection, when the notice itself is gone.
   const madeNote =
     madeAfterEnd && !waitingDraft ? (

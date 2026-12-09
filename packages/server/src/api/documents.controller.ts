@@ -1206,7 +1206,9 @@ export class DocumentsController {
 
       await refuseWaitingAfterEnd(tx, invoice.id)
 
-      const moved = await endMovedFor(tx, invoice)
+      // The invoices that billed it again locked, so that a cancellation of
+      // one does not pass meanwhile (#1246).
+      const moved = await endMovedFor(tx, invoice, true)
 
       if (moved?.kind !== 'invoice') {
         throw new ConflictException(
@@ -2311,7 +2313,7 @@ async function movedEarlier(
   tx: TenantTransaction,
   invoice: DocumentRow,
 ): Promise<{ readonly lines: readonly AfterEndLine[]; readonly target: DocumentRow }> {
-  const moved = await endMovedFor(tx, invoice)
+  const moved = await endMovedFor(tx, invoice, true)
 
   if (moved === null) {
     throw new ConflictException(

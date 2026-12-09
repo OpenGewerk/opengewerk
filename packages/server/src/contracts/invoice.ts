@@ -306,11 +306,14 @@ function dayBefore(day: IsoDate): IsoDate {
 /**
  * The invoices that bill a recurring invoice again (#1239), issued and not
  * cancelled, with the last day each bills: one of a single day names no end
- * (#1245).
+ * (#1245). Locked for share where a route acts on them (#1246): a
+ * cancellation, which locks one for update, waits for the route or the route
+ * for it, and whichever comes second sees what the first left.
  */
 export async function rebillsOf(
   tx: TenantTransaction,
   invoiceId: string,
+  lock = false,
 ): Promise<
   readonly {
     readonly id: string
@@ -320,7 +323,7 @@ export async function rebillsOf(
     readonly until: IsoDate
   }[]
 > {
-  const rows = await tx
+  const query = tx
     .select({
       id: documents.id,
       number: documents.number,
@@ -338,6 +341,7 @@ export async function rebillsOf(
       ),
     )
     .orderBy(desc(documents.issuedAt))
+  const rows = lock ? await query.for('share') : await query
 
   return rows.flatMap((row) =>
     row.serviceFrom === null
@@ -373,6 +377,7 @@ export async function endMovedFor(
     readonly serviceFrom: string | null
     readonly serviceUntil: string | null
   },
+  lock = false,
 ): Promise<EndMoved | null> {
   if (
     invoice.kind !== 'recurring_invoice' ||
@@ -384,7 +389,7 @@ export async function endMovedFor(
   }
 
   const period = { from: invoice.serviceFrom as IsoDate, until: invoice.serviceUntil as IsoDate }
-  const rebills = await rebillsOf(tx, invoice.id)
+  const rebills = await rebillsOf(tx, invoice.id, lock)
   // The lines of the issued corrections over the rest, of the recurring
   // invoice and of the invoices that billed it again, the latest first.
   const taken = await tx
@@ -463,7 +468,10 @@ export async function endMovedFor(
     .where(and(eq(documentLines.documentId, invoice.id as never), isNull(documentLines.deletedAt)))
     .orderBy(asc(documentLines.position), asc(documentLines.id))
   const items = lines.filter((line) => line.kind === 'item')
-  const from = earlier ? dayAfter(reach) : dayAfter(settledEnd)
+  // Never before the period: an end before it took back all of it, and the
+  // days before it the recurring invoice never billed (#1247).
+  const after = dayAfter(earlier ? reach : settledEnd)
+  const from = after < period.from ? period.from : after
   const until = earlier ? settledEnd : end
   const { kept, all } = daysUntilEnd(period, reach)
   const { kept: keptBefore } = daysUntilEnd(period, settledEnd)

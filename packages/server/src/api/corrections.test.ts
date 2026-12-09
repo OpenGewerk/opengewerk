@@ -1156,6 +1156,36 @@ describe('a Rechnungskorrektur (#330)', () => {
     // Issued, its period is the end that stands.
     expect(await moved()).toBeNull()
 
+    // The invoices that billed it again are read locked (#1246): one held
+    // for update, as a cancellation holds it, makes the route wait.
+    await endsOn('2027-05-31')
+
+    const blocker = await admin.connect()
+    let waitedFor = false
+    let held: Promise<{ status: number; body: unknown }> | undefined
+
+    try {
+      await blocker.query('begin')
+      await blocker.query('select id from documents where id = $1 for update', [bill.id])
+      held = rebilled().then((response) => {
+        waitedFor = true
+
+        return response
+      })
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(waitedFor).toBe(false)
+    } finally {
+      await blocker.query('commit')
+      blocker.release()
+    }
+
+    const may = await (held ?? Promise.reject(new Error('The request was not sent.')))
+
+    expect(may.status).toBe(201)
+    await admin.query('update documents set deleted_at = now() where id = $1', [
+      (may.body as DocumentRow).id,
+    ])
+
     // Earlier, on 28.02.2027: 59 days stay, 75,65 €. April goes back at the
     // invoice that billed it again (#1244), then March at the recurring one.
     await endsOn('2027-02-28')
@@ -1367,7 +1397,8 @@ describe('a Rechnungskorrektur (#330)', () => {
     ).rejects.toThrow(/documents_rebilled_by_an_invoice/)
   })
 
-  it('reads the end of an invoice over the difference of a single day from its first day (#1245)', async () => {
+  /** A recurring invoice for 2027 at 468,00 € whose contract ends on a day, with its correction over the rest issued. */
+  async function putRightUntil(endsOn: string, noticeOn: string) {
     const quoteId = newId<'document'>()
 
     await admin.query(
@@ -1381,9 +1412,9 @@ describe('a Rechnungskorrektur (#330)', () => {
          first_visit_on, interval_months, term_months, renewal, notice_months, price_kind, flat_cents,
          payment_rhythm, cancelled_on, ends_on)
        values ($1, $2, 'Wartung Elektroanlage', $3, $4, '2026-01-01', '2026-06-01', 12, 12, 'indefinite', 1,
-               'flat', 46800, 'yearly', '2027-02-15', '2027-03-31')
+               'flat', 46800, 'yearly', $5, $6)
        returning id`,
-      [north.id, `WV-${quoteId.slice(-6)}`, customerId, quoteId],
+      [north.id, `WV-${quoteId.slice(-6)}`, customerId, quoteId, noticeOn, endsOn],
     )
     const recurring = await draft('recurring_invoice', {
       serviceFrom: '2027-01-01',
@@ -1409,8 +1440,44 @@ describe('a Rechnungskorrektur (#330)', () => {
       .expect(201)
 
     await issue((rest.body as DocumentRow).id).expect(201)
+
+    return { recurring, contractId: made[0]?.id }
+  }
+
+  it('bills again from the first day of the period at the earliest (#1247)', async () => {
+    // Ended before the period, the correction took all of it back; the
+    // notice withdrawn, the invoice bills the period, not the days before it.
+    const { recurring, contractId } = await putRightUntil('2026-12-10', '2026-11-01')
+
+    await admin.query(
+      'update maintenance_contracts set cancelled_on = null, ends_on = null where id = $1',
+      [contractId],
+    )
+
+    const bill = (
+      await http()
+        .post(`/documents/${recurring.id}/rebill`)
+        .set('x-test-identity', office())
+        .expect(201)
+    ).body as DocumentRow & { serviceFrom: string; serviceUntil: string | null }
+
+    expect([bill.serviceFrom, bill.serviceUntil]).toEqual(['2027-01-01', '2027-12-31'])
+
+    const { rows } = await admin.query<{ designation: string; net_cents: number }>(
+      'select designation, net_cents from document_lines where document_id = $1 and deleted_at is null',
+      [bill.id],
+    )
+
+    expect(rows).toEqual([
+      { designation: 'Wartung Elektroanlage, 01.01.2027 bis 31.12.2027', net_cents: 46_800 },
+    ])
+  })
+
+  it('reads the end of an invoice over the difference of a single day from its first day (#1245)', async () => {
+    const { recurring, contractId } = await putRightUntil('2027-03-31', '2027-02-15')
+
     await admin.query("update maintenance_contracts set ends_on = '2027-04-01' where id = $1", [
-      made[0]?.id,
+      contractId,
     ])
 
     const day = (
