@@ -117,6 +117,10 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
     queryKey: ['recurring-check', documentId, document['version'], lastSyncedAt?.getTime() ?? null],
     queryFn: () => recurringCheck(documentId),
     enabled: online && asked,
+    // What the server said stays while it is asked again after an exchange,
+    // so that the notices do not go and come back, and what a step at them
+    // set (a correction made and not yet here) is not lost.
+    placeholderData: (previous) => previous,
   })
   const changes = check.data?.changes ?? []
   // An issued invoice whose contract ended within its period (#1040).
@@ -265,6 +269,9 @@ function AfterEndNotice({
   const navigate = useNavigate()
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
+  // Made on the server, and not yet on this device: no second one, and the
+  // button to open it comes with the exchange that brings it.
+  const [made, setMade] = useState(false)
   // A draft of a correction of this invoice waits: the button opens it, and
   // the server makes no second one over the rest until it is issued or gone.
   const waiting = useRelated('documents', 'predecessorDocumentId', documentId).find(
@@ -277,9 +284,19 @@ function AfterEndNotice({
 
     try {
       const created = await makeCorrection(documentId, { afterEnd: true })
+      const id = String(created['id'])
 
-      await client.synchronise()
-      await navigate({ to: `/belege/${String(created['id'])}` })
+      setMade(true)
+      // An exchange that fails does not throw; it leaves the device as it was.
+      await client.synchronise().catch(() => undefined)
+
+      if (client.get('documents', id)) {
+        await navigate({ to: `/belege/${id}` })
+      } else {
+        setTrouble(
+          'Die Rechnungskorrektur ist angelegt. Sobald der Abgleich sie auf dieses Gerät gebracht hat, öffnet der Hinweis sie.',
+        )
+      }
     } catch (error) {
       setTrouble(
         reasonOf(error, 'Keine Verbindung. Eine Rechnungskorrektur entsteht mit Verbindung.'),
@@ -303,7 +320,7 @@ function AfterEndNotice({
               >
                 Entwurf der Rechnungskorrektur öffnen
               </Button>
-            ) : writes ? (
+            ) : writes && !made ? (
               <Button tone="primary" icon={Plus} disabled={working} onClick={() => void correct()}>
                 Rechnungskorrektur über den Rest
               </Button>

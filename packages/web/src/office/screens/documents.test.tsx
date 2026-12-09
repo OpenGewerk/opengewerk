@@ -3978,6 +3978,53 @@ describe('what has changed for a recurring invoice (#1037)', () => {
     ])
   })
 
+  it('stays on the invoice while the made correction is not yet on the device, and makes no second one (#1040)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: {
+        changes: [],
+        afterEnd: {
+          endsOn: '2027-03-31',
+          keptDays: 90,
+          allDays: 365,
+          keptCents: 11_540,
+          backCents: 35_260,
+        },
+      },
+    }))
+    // Made on the server, and the exchange does not bring it.
+    serverSays('POST', '/documents/d-1/corrections', () => ({
+      status: 201,
+      body: document({ id: 'd-6', kind: 'credit_note', status: 'draft' }),
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [
+        recurring({
+          status: 'issued',
+          number: 'RE-2027-0012',
+          serviceFrom: '2027-01-01',
+          serviceUntil: '2027-12-31',
+          issuedTotals: frozenAt(46_800),
+        }),
+      ],
+      document_lines: [line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 46_800 })],
+    })
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', { name: 'Rechnungskorrektur über den Rest' }),
+    )
+
+    expect(
+      await screen.findByText(/^Die Rechnungskorrektur ist angelegt\. Sobald der Abgleich sie/),
+    ).toBeDefined()
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Dauerrechnung RE-2027-0012' }),
+    ).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Rechnungskorrektur über den Rest' })).toBeNull()
+  })
+
   it('opens the waiting draft of a correction instead of making a second one over the rest (#1040)', async () => {
     serverSays('GET', '/documents/d-1/recurring-check', () => ({
       status: 200,

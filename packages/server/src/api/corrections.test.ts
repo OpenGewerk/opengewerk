@@ -943,25 +943,28 @@ describe('a Rechnungskorrektur (#330)', () => {
     const holder = await admin.connect()
     let answered = false
 
-    await holder.query('begin')
-    await holder.query('select id from documents where id = $1 for share', [long.id])
+    let pending: Promise<{ status: number; body: unknown }> | undefined
 
-    const pending = http()
-      .post(`/documents/${long.id}/corrections`)
-      .set('x-test-identity', office())
-      .send({ afterEnd: true })
-      .then((response) => {
-        answered = true
+    try {
+      await holder.query('begin')
+      await holder.query('select id from documents where id = $1 for share', [long.id])
+      pending = http()
+        .post(`/documents/${long.id}/corrections`)
+        .set('x-test-identity', office())
+        .send({ afterEnd: true })
+        .then((response) => {
+          answered = true
 
-        return response
-      })
+          return response
+        })
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(answered).toBe(false)
+    } finally {
+      await holder.query('commit')
+      holder.release()
+    }
 
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    expect(answered).toBe(false)
-    await holder.query('commit')
-    holder.release()
-
-    const reply = await pending
+    const reply = await (pending ?? Promise.reject(new Error('The request was not sent.')))
 
     expect(reply.status).toBe(201)
 
