@@ -129,18 +129,38 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   const changes = check.data?.changes ?? []
   // An issued invoice whose contract ended within its period (#1040).
   const afterEnd = status === 'issued' && online ? (check.data?.afterEnd ?? null) : null
-  const endNote = afterEnd ? (
-    <AfterEndNotice
-      documentId={documentId}
-      serviceUntil={document['serviceUntil']}
-      afterEnd={afterEnd}
-      writes={writes}
-      made={madeAfterEnd}
-      onMade={() => {
-        setMadeAfterEnd(true)
-      }}
-    />
-  ) : null
+  // A draft of a correction of this invoice waits: the button opens it, and
+  // the server makes no second one over the rest until it is issued or gone.
+  const waitingDraft = useRelated('documents', 'predecessorDocumentId', documentId).find(
+    (row) => row['kind'] === 'credit_note' && row['status'] === 'draft' && row['deletedAt'] == null,
+  )
+  // Said also without a connection, when the notice itself is gone.
+  const madeNote =
+    madeAfterEnd && !waitingDraft ? (
+      <p role="status" className="text-body text-ink-muted">
+        Die Rechnungskorrektur ist angelegt. Sobald der Abgleich sie auf dieses Gerät gebracht hat,
+        öffnet der Hinweis sie.
+      </p>
+    ) : null
+  const endNote =
+    afterEnd || madeNote ? (
+      <div className="flex flex-col gap-2">
+        {afterEnd ? (
+          <AfterEndNotice
+            documentId={documentId}
+            serviceUntil={document['serviceUntil']}
+            afterEnd={afterEnd}
+            writes={writes}
+            made={madeAfterEnd}
+            waiting={waitingDraft}
+            onMade={() => {
+              setMadeAfterEnd(true)
+            }}
+          />
+        ) : null}
+        {madeNote}
+      </div>
+    ) : null
 
   // Without a connection neither button can act, and what the server said
   // may be out of date: nothing to say until it is back. What a step that
@@ -268,6 +288,7 @@ function AfterEndNotice({
   afterEnd,
   writes,
   made,
+  waiting,
   onMade,
 }: {
   readonly documentId: string
@@ -276,18 +297,14 @@ function AfterEndNotice({
   readonly writes: boolean
   /** Made on the server and not yet here: no second one, and the button to open it comes with the exchange. */
   readonly made: boolean
+  /** The draft of a correction of the invoice that waits, if one does. */
+  readonly waiting: RecordState | undefined
   readonly onMade: () => void
 }) {
   const client = useSync()
   const navigate = useNavigate()
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
-  // A draft of a correction of this invoice waits: the button opens it, and
-  // the server makes no second one over the rest until it is issued or gone.
-  const waiting = useRelated('documents', 'predecessorDocumentId', documentId).find(
-    (row) => row['kind'] === 'credit_note' && row['status'] === 'draft' && row['deletedAt'] == null,
-  )
-
   async function correct() {
     setWorking(true)
     setTrouble(null)
@@ -339,12 +356,6 @@ function AfterEndNotice({
             'den Betrag kann das Büro vor dem Festschreiben ändern.'}
         </NoteBox>
       </div>
-      {made && !waiting ? (
-        <p role="status" className="text-body text-ink-muted">
-          Die Rechnungskorrektur ist angelegt. Sobald der Abgleich sie auf dieses Gerät gebracht
-          hat, öffnet der Hinweis sie.
-        </p>
-      ) : null}
       {trouble ? (
         <p role="alert" className="text-body font-semibold text-conflict">
           {trouble}

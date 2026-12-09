@@ -11,7 +11,7 @@ import { lineNetCents, receivedShare } from '@opengewerk/domain'
 import { date, today } from '@opengewerk/platform-web/format'
 import { SyncProvider, openLocalStore } from '@opengewerk/platform-web/sync'
 import type { DirectWriter, PullResult, SyncTransport } from '@opengewerk/platform-web/sync'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -19,7 +19,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -440,6 +440,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  // The queries listen to the same event of the browser, once for all tests:
+  // left offline, every later test would wait for a network forever.
+  onlineManager.setOnline(true)
 })
 
 /** A position from the cable with its copper (#462), the markup on the surcharge or not. */
@@ -4023,6 +4026,16 @@ describe('what has changed for a recurring invoice (#1037)', () => {
       screen.getByRole('heading', { level: 1, name: 'Dauerrechnung RE-2027-0012' }),
     ).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Rechnungskorrektur über den Rest' })).toBeNull()
+
+    // Without a connection the notice goes, and what was made is still said.
+    act(() => {
+      window.dispatchEvent(new Event('offline'))
+    })
+
+    await waitFor(() => {
+      expect(screen.queryByText(/^Der Vertrag endet am 31\.03\.2027/)).toBeNull()
+    })
+    expect(screen.getByText(/^Die Rechnungskorrektur ist angelegt\./)).toBeDefined()
   })
 
   it('opens the waiting draft of a correction instead of making a second one over the rest (#1040)', async () => {
