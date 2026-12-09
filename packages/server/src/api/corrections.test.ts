@@ -793,6 +793,25 @@ describe('a Rechnungskorrektur (#330)', () => {
     ])
     await issue(recurring.id).expect(201)
 
+    // The invoice names the end of its contract, what stays and what goes back.
+    const checked = async () =>
+      (
+        (
+          await http()
+            .get(`/documents/${recurring.id}/recurring-check`)
+            .set('x-test-identity', office())
+            .expect(200)
+        ).body as { afterEnd?: unknown }
+      ).afterEnd
+
+    expect(await checked()).toEqual({
+      endsOn: '2027-03-31',
+      keptDays: 90,
+      allDays: 365,
+      keptCents: 11_540,
+      backCents: 35_260,
+    })
+
     const answer = await http()
       .post(`/documents/${recurring.id}/corrections`)
       .set('x-test-identity', office())
@@ -822,6 +841,8 @@ describe('a Rechnungskorrektur (#330)', () => {
       },
     ])
     await issue(correction.id).expect(201)
+    // Put right, it names nothing more.
+    expect(await checked()).toBeNull()
 
     // Only for such an invoice: not once its contract runs on, nor for one that is no recurring invoice.
     await admin.query(

@@ -1,5 +1,6 @@
 import { ConflictException, Controller, Get, NotFoundException, Param, Post } from '@nestjs/common'
 import {
+  daysUntilEnd,
   type DocumentId,
   type IsoDate,
   lastServiceDay,
@@ -16,6 +17,7 @@ import {
 import { Database, type TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 
+import { afterEndLinesFor } from '../contracts/invoice.js'
 import { type PeriodLine, layOutPeriod, periodValues } from '../contracts/recurring.js'
 import { documentLines, documents, maintenanceContracts } from '../database/schema/index.js'
 import { todayInGermany } from '../today.js'
@@ -238,6 +240,61 @@ async function recurringDocument(
  * all it had and the day of the maintenance of today, which the office
  * issues.
  */
+/**
+ * What an issued recurring invoice bills after its contract ended within its
+ * period (#1040), for the notice at it: the end, the days kept of the period
+ * and the net amounts kept and to take back. Null where there is none, and
+ * once an issued Rechnungskorrektur names the invoice.
+ */
+interface AfterEnd {
+  readonly endsOn: IsoDate
+  readonly keptDays: number
+  readonly allDays: number
+  readonly keptCents: number
+  readonly backCents: number
+}
+
+async function afterEndOf(
+  tx: TenantTransaction,
+  document: typeof documents.$inferSelect,
+): Promise<AfterEnd | null> {
+  const back = await afterEndLinesFor(tx, document)
+
+  if (back === null || back.length === 0) {
+    return null
+  }
+
+  const [corrected] = await tx
+    .select({ id: documents.id })
+    .from(documents)
+    .where(
+      and(
+        eq(documents.predecessorDocumentId, document.id),
+        eq(documents.kind, 'credit_note'),
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+      ),
+    )
+
+  if (corrected) {
+    return null
+  }
+
+  const [contract] = await tx
+    .select({ endsOn: maintenanceContracts.endsOn })
+    .from(maintenanceContracts)
+    .where(eq(maintenanceContracts.id, document.maintenanceContractId as never))
+  const endsOn = contract?.endsOn as IsoDate
+  const period = { from: document.serviceFrom as IsoDate, until: document.serviceUntil as IsoDate }
+  const { kept, all } = daysUntilEnd(period, endsOn)
+  const total = (await linesOf(tx, document.id))
+    .filter((line) => line.kind === 'item')
+    .reduce((sum, line) => sum + line.netCents, 0)
+  const backCents = back.reduce((sum, line) => sum - line.netCents, 0)
+
+  return { endsOn, keptDays: kept, allDays: all, keptCents: total - backCents, backCents }
+}
+
 @Controller('documents/:documentId')
 export class RecurringInvoicesController {
   constructor(private readonly database: Database) {}
@@ -247,7 +304,7 @@ export class RecurringInvoicesController {
   check(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('documentId') documentId: string,
-  ): Promise<{ readonly changes: RecurringChange[] }> {
+  ): Promise<{ readonly changes: RecurringChange[]; readonly afterEnd?: AfterEnd | null }> {
     return this.database.forTenant(identity, async (tx) => {
       const document = await recurringDocument(tx, documentId, false)
 
@@ -258,7 +315,7 @@ export class RecurringInvoicesController {
       const lines = await linesOf(tx, document.id)
 
       if (document.status === 'issued') {
-        return { changes: issuedChanges(document, lines) }
+        return { changes: issuedChanges(document, lines), afterEnd: await afterEndOf(tx, document) }
       }
 
       const contract = await contractOf(tx, document)

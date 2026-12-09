@@ -106,10 +106,13 @@ export function makeSuccessor(id: string, kind: DocumentKind): Promise<RecordSta
  * Makes a Rechnungskorrektur of an issued invoice (#330): a draft with the
  * invoice it corrects and no lines yet. The next exchange brings it down.
  */
-export function makeCorrection(id: string): Promise<RecordState> {
+export function makeCorrection(
+  id: string,
+  options: { readonly afterEnd?: boolean } = {},
+): Promise<RecordState> {
   return request<RecordState>(`/documents/${encodeURIComponent(id)}/corrections`, {
     method: 'POST',
-    body: JSON.stringify({}),
+    body: JSON.stringify(options.afterEnd ? { afterEnd: true } : {}),
   })
 }
 
@@ -363,12 +366,23 @@ export function removeSnippet(id: string): Promise<unknown> {
  * draft the values of its contract and customer of today, for an issued one
  * a rate the running version knows otherwise for its day of supply.
  */
-export function recurringCheck(
-  id: string,
-): Promise<{ readonly changes: readonly RecurringChange[] }> {
-  return request<{ readonly changes: readonly RecurringChange[] }>(
-    `/documents/${encodeURIComponent(id)}/recurring-check`,
-  )
+/** What an issued recurring invoice bills after its contract ended (#1040). */
+export interface AfterEnd {
+  readonly endsOn: IsoDate
+  readonly keptDays: number
+  readonly allDays: number
+  readonly keptCents: number
+  readonly backCents: number
+}
+
+export function recurringCheck(id: string): Promise<{
+  readonly changes: readonly RecurringChange[]
+  readonly afterEnd?: AfterEnd | null
+}> {
+  return request<{
+    readonly changes: readonly RecurringChange[]
+    readonly afterEnd?: AfterEnd | null
+  }>(`/documents/${encodeURIComponent(id)}/recurring-check`)
 }
 
 /** Takes the values of today over into a draft recurring invoice, nothing else. */

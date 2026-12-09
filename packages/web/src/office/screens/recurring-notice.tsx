@@ -11,12 +11,18 @@ import { NoteBox } from '@opengewerk/platform-web/office'
 import { useRecord, useSync, useSyncStatus } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Check, RotateCcw, TriangleAlert } from 'lucide-react'
+import { Check, Plus, RotateCcw, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 
 import { documentStatusOf } from '../../app/labels.js'
 import { useMay } from '../../app/queries.js'
-import { recurringCheck, refreshRecurring, renewRecurring } from '../../session/documents.js'
+import {
+  type AfterEnd,
+  makeCorrection,
+  recurringCheck,
+  refreshRecurring,
+  renewRecurring,
+} from '../../session/documents.js'
 import { StepPanel, StepText } from './document-frame.js'
 import { reasonOf } from './document-steps.js'
 
@@ -113,6 +119,16 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
     enabled: online && asked,
   })
   const changes = check.data?.changes ?? []
+  // An issued invoice whose contract ended within its period (#1040).
+  const afterEnd = status === 'issued' && online ? (check.data?.afterEnd ?? null) : null
+  const endNote = afterEnd ? (
+    <AfterEndNotice
+      documentId={documentId}
+      serviceUntil={document['serviceUntil']}
+      afterEnd={afterEnd}
+      writes={writes}
+    />
+  ) : null
 
   // Without a connection neither button can act, and what the server said
   // may be out of date: nothing to say until it is back. What a step that
@@ -124,6 +140,15 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   ) : null
 
   if (!online || !asked || changes.length === 0) {
+    if (endNote) {
+      return (
+        <div className="flex flex-col gap-2">
+          {endNote}
+          {alert}
+        </div>
+      )
+    }
+
     if (alert) {
       return alert
     }
@@ -203,17 +228,87 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   const sentence = issuedSentence(changes)
 
   if (sentence === '') {
-    return null
+    return endNote
   }
 
   return (
     <div className="flex flex-col gap-2">
+      {endNote}
       <div role="status">
         <NoteBox tone="conflict" icon={TriangleAlert}>
           {sentence}
         </NoteBox>
       </div>
       {alert}
+    </div>
+  )
+}
+
+/**
+ * The notice at an issued recurring invoice whose contract ended within its
+ * period (#1040, the boards "Dauerrechnung, der Vertrag endet vorher"): what
+ * stays billed by the day, and the Rechnungskorrektur over the rest, made as
+ * a draft with that line, whose amount the office may change.
+ */
+function AfterEndNotice({
+  documentId,
+  serviceUntil,
+  afterEnd,
+  writes,
+}: {
+  readonly documentId: string
+  readonly serviceUntil: unknown
+  readonly afterEnd: AfterEnd
+  readonly writes: boolean
+}) {
+  const client = useSync()
+  const navigate = useNavigate()
+  const [working, setWorking] = useState(false)
+  const [trouble, setTrouble] = useState<string | null>(null)
+
+  async function correct() {
+    setWorking(true)
+    setTrouble(null)
+
+    try {
+      const created = await makeCorrection(documentId, { afterEnd: true })
+
+      await client.synchronise()
+      await navigate({ to: `/belege/${String(created['id'])}` })
+    } catch (error) {
+      setTrouble(
+        reasonOf(error, 'Keine Verbindung. Eine Rechnungskorrektur entsteht mit Verbindung.'),
+      )
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div role="status">
+        <NoteBox
+          tone="waiting"
+          icon={TriangleAlert}
+          action={
+            writes ? (
+              <Button tone="primary" icon={Plus} disabled={working} onClick={() => void correct()}>
+                Rechnungskorrektur über den Rest
+              </Button>
+            ) : null
+          }
+        >
+          {`Der Vertrag endet am ${date(afterEnd.endsOn)}, diese Rechnung berechnet den Zeitraum bis ${date(serviceUntil)}. ` +
+            `Anteilig nach Tagen bleiben ${String(afterEnd.keptDays)} von ${String(afterEnd.allDays)} Tagen berechnet, ` +
+            `${euros(afterEnd.keptCents)} netto. Die Rechnungskorrektur nimmt den Rest zurück, ${euros(afterEnd.backCents)} netto; ` +
+            'den Betrag kann das Büro vor dem Festschreiben ändern.'}
+        </NoteBox>
+      </div>
+      {trouble ? (
+        <p role="alert" className="text-body font-semibold text-conflict">
+          {trouble}
+        </p>
+      ) : null}
     </div>
   )
 }
