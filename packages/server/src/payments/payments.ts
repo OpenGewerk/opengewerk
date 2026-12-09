@@ -2523,7 +2523,11 @@ export async function bookCorrection(
  * before the issue writes anything: every write takes the chain of the log,
  * and a set-off locks its payment before it writes, so a release that locked
  * the payment only after the issue had written would wait for it in a circle.
- * The invoice is locked by the issue already, with its chain.
+ * For no key update, as `lockedPayment` locks one: a set-off, a refund and a
+ * reversal wait for it, while the check of a foreign key that points at the
+ * payment, a booking of a final invoice issued meanwhile, goes through and
+ * does not wait for this in a circle either. The invoice is locked by the
+ * issue already, with its chain.
  */
 export async function lockPaymentsOfInvoice(
   tx: TenantTransaction,
@@ -2541,7 +2545,7 @@ export async function lockPaymentsOfInvoice(
       .from(payments)
       .where(inArray(payments.id, ids as never[]))
       .orderBy(asc(payments.id))
-      .for('update')
+      .for('no key update')
   }
 }
 
@@ -2612,7 +2616,7 @@ export async function releaseForCorrection(
     .from(payments)
     .where(inArray(payments.id, [...order].sort() as never[]))
     .orderBy(asc(payments.id))
-    .for('update')
+    .for('no key update')
 
   const lessened = negated(correction.billed)
   // Each release the share of what the correction lessened, worked out from

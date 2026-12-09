@@ -1265,13 +1265,6 @@ async function datedForIssue(
 }
 
 /**
- * What a Rechnungskorrektur has to be before it is issued (#330): a
- * correction of an invoice that is still issued, under the same treatment of
- * the tax, that lessens what the invoice asks for and does not take back more
- * than it still asks for after the corrections issued before. The invoice is
- * locked already: the route of issuing locks the predecessor of every draft.
- */
-/**
  * Refuses to issue a draft whose kind no longer follows its predecessor
  * (#129): a draft keeps the link its route made, and its kind can change
  * after, a Rechnungskorrektur into a second final invoice behind the first
@@ -1334,6 +1327,15 @@ async function refuseTakenOff(
   }
 }
 
+/**
+ * What a Rechnungskorrektur has to be before it is issued (#330): a
+ * correction of an invoice that is still issued and not taken off by a later
+ * one, for its customer, under its treatment of the tax and with its time of
+ * work, that lessens what the invoice asks for, and takes back no more than it
+ * still asks for after the corrections issued before and a cash discount
+ * granted, as a whole and at each rate. The invoice is locked already: the
+ * route of issuing locks the chain of every draft.
+ */
 async function checkCorrection(
   tx: TenantTransaction,
   correction: DocumentRow,
