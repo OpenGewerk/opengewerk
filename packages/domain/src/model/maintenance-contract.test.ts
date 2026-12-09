@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 
 import { shippedRules } from '../rules/shipped.js'
 import {
+  daysUntilEnd,
+  keptUntilEnd,
   consumerTermsNotice,
   contractStanding,
   type ContractTerms,
@@ -344,5 +346,24 @@ describe('the maintenance a period pays for (#1037)', () => {
       'Nach welchem Tag sich der Steuersatz richtet, fehlt.',
     )
     expect(maintenanceContractProblems({ rateDay: 'visit' })['rateDay']).toBeUndefined()
+  })
+})
+
+describe('the part of a period kept once the contract ends in it (#1040)', () => {
+  const year = { from: '2027-01-01' as IsoDate, until: '2027-12-31' as IsoDate }
+
+  it('keeps the price by the day up to the end, rounded to the cent', () => {
+    // 468,00 € x 90 / 365 = 115,397... €.
+    expect(keptUntilEnd(46_800, year, '2027-03-31' as IsoDate)).toBe(11_540)
+    expect(daysUntilEnd(year, '2027-03-31' as IsoDate)).toEqual({ kept: 90, all: 365 })
+    // The first day alone is one day of the period.
+    expect(keptUntilEnd(36_500, year, '2027-01-01' as IsoDate)).toBe(100)
+  })
+
+  it('keeps all of it when the contract ends with the period or after, nothing before it', () => {
+    expect(keptUntilEnd(46_800, year, '2027-12-31' as IsoDate)).toBe(46_800)
+    expect(keptUntilEnd(46_800, year, '2028-03-31' as IsoDate)).toBe(46_800)
+    expect(keptUntilEnd(46_800, year, '2026-12-31' as IsoDate)).toBe(0)
+    expect(daysUntilEnd(year, '2026-12-31' as IsoDate)).toEqual({ kept: 0, all: 365 })
   })
 })

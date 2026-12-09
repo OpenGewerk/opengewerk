@@ -1,8 +1,15 @@
-import { type IsoDate, type JobId, visitDescription } from '@opengewerk/domain'
+import {
+  daysUntilEnd,
+  type IsoDate,
+  type JobId,
+  keptUntilEnd,
+  type VatRate,
+  visitDescription,
+} from '@opengewerk/domain'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { eq } from 'drizzle-orm'
+import { and, asc, eq, isNull } from 'drizzle-orm'
 
-import { jobs, maintenanceContracts } from '../database/schema/index.js'
+import { documentLines, jobs, maintenanceContracts } from '../database/schema/index.js'
 
 /** The one line of an invoice out of the reports of a maintenance at a flat price. */
 export interface ContractFlatLine {
@@ -69,4 +76,84 @@ export async function contractFlatLineFor(
     vatRate: 'standard',
     netCents: found.flatCents,
   }
+}
+
+/** A line of a Rechnungskorrektur that takes back what a period bills after its contract ended. */
+export interface AfterEndLine {
+  readonly kind: 'item'
+  readonly designation: string
+  readonly description: string
+  readonly quantityMilli: number
+  readonly unit: 'flat_rate'
+  readonly unitPriceCents: number
+  readonly vatRate: VatRate
+  readonly netCents: number
+}
+
+/**
+ * The lines of a Rechnungskorrektur of an issued recurring invoice whose
+ * contract ends within its period (#1040): for each line of the invoice what
+ * it bills after the end, with the minus sign. Of each line the part up to
+ * the end stays billed, by the day and rounded to the cent (`keptUntilEnd`,
+ * decided by Moritz on 27.11.2026); the office may change the amount before
+ * issuing. Null where the invoice is no such one: not a recurring invoice of
+ * a contract, or one whose contract does not end before its period does.
+ */
+export async function afterEndLinesFor(
+  tx: TenantTransaction,
+  invoice: {
+    readonly id: string
+    readonly kind: string
+    readonly maintenanceContractId: string | null
+    readonly serviceFrom: string | null
+    readonly serviceUntil: string | null
+  },
+): Promise<AfterEndLine[] | null> {
+  if (
+    invoice.kind !== 'recurring_invoice' ||
+    invoice.maintenanceContractId === null ||
+    invoice.serviceFrom === null ||
+    invoice.serviceUntil === null
+  ) {
+    return null
+  }
+
+  const [contract] = await tx
+    .select({ endsOn: maintenanceContracts.endsOn })
+    .from(maintenanceContracts)
+    .where(eq(maintenanceContracts.id, invoice.maintenanceContractId as never))
+
+  const endsOn = (contract?.endsOn ?? null) as IsoDate | null
+  const period = { from: invoice.serviceFrom as IsoDate, until: invoice.serviceUntil as IsoDate }
+
+  if (endsOn === null || endsOn >= period.until) {
+    return null
+  }
+
+  const lines = await tx
+    .select()
+    .from(documentLines)
+    .where(and(eq(documentLines.documentId, invoice.id as never), isNull(documentLines.deletedAt)))
+    .orderBy(asc(documentLines.position), asc(documentLines.id))
+  const { kept, all } = daysUntilEnd(period, endsOn)
+  const end = `${endsOn.slice(8, 10)}.${endsOn.slice(5, 7)}.${endsOn.slice(0, 4)}`
+
+  return lines.flatMap((line) => {
+    const back = line.netCents - keptUntilEnd(line.netCents, period, endsOn)
+
+    return line.kind !== 'item' || back <= 0
+      ? []
+      : [
+          {
+            kind: 'item' as const,
+            designation: `${line.designation}, nach dem Vertragsende am ${end}`,
+            description: `Anteilig nach Tagen: ${kept} von ${all} Tagen bleiben berechnet.`,
+            quantityMilli: 1000,
+            unit: 'flat_rate' as const,
+            unitPriceCents: -back,
+            vatRate: line.vatRate as VatRate,
+            netCents: -back,
+          },
+        ]
+  })
 }

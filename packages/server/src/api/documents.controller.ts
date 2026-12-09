@@ -75,7 +75,7 @@ import {
 } from '../database/schema/index.js'
 import { articlePricesOn, type PriceOfDay, pricedFromArticle } from '../documents/article-prices.js'
 import { contentAndGapsOf, issuerOf, withStoredLogo } from '../documents/content.js'
-import { contractFlatLineFor } from '../contracts/invoice.js'
+import { afterEndLinesFor, contractFlatLineFor } from '../contracts/invoice.js'
 import { followPeriod } from '../contracts/period-day.js'
 import {
   followCall,
@@ -1037,7 +1037,17 @@ export class DocumentsController {
    */
   @Post(':id/corrections')
   @RequiresPermission('document.write')
-  async correction(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
+  async correction(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    // Over what a recurring invoice bills after its contract ended (#1040).
+    const afterEnd =
+      typeof body === 'object' &&
+      body !== null &&
+      (body as Record<string, unknown>)['afterEnd'] === true
+
     return this.database.forTenant(identity, async (tx) => {
       // A key share, as a successor reads its predecessor: the cancellation
       // of the invoice, which locks it for update, waits for this or this for
@@ -1096,6 +1106,25 @@ export class DocumentsController {
 
       if (!created) {
         throw new Error('The correction was written and is not readable afterwards.')
+      }
+
+      if (afterEnd) {
+        const lines = await afterEndLinesFor(tx, invoice)
+
+        if (lines === null || lines.length === 0) {
+          throw new ConflictException(
+            'Der Vertrag dieser Rechnung endet nicht in ihrem Zeitraum. Eine Rechnungskorrektur über den Rest gibt es nur dann.',
+          )
+        }
+
+        await tx.insert(documentLines).values(
+          lines.map((line, index) => ({
+            tenantId: identity.tenantId,
+            documentId: created.id,
+            position: index + 1,
+            ...line,
+          })),
+        )
       }
 
       return created

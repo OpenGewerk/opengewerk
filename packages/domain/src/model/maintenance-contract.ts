@@ -1,5 +1,6 @@
 import { addDays, addMonths, type IsoDate, type RuleSet } from '@opengewerk/platform-domain'
 
+import { daysBetween } from './appointment.js'
 import type { MaintenanceContractId } from './identifier.js'
 
 /**
@@ -314,6 +315,44 @@ export function nextPeriod(
   }
 
   return null
+}
+
+/**
+ * What of the price of a period stays billed once the contract ends within it
+ * (#1040, decided by Moritz on 27.11.2026): the price times the days up to
+ * the end, the end included, divided by the days of the period, rounded to the
+ * cent. All of it when the contract ends on the last day of the period or
+ * after it, nothing when it ends before the first.
+ */
+export function keptUntilEnd(
+  cents: number,
+  period: { readonly from: IsoDate; readonly until: IsoDate },
+  endsOn: IsoDate,
+): number {
+  if (endsOn >= period.until) {
+    return cents
+  }
+
+  if (endsOn < period.from) {
+    return 0
+  }
+
+  return Math.round(
+    (cents * (daysBetween(period.from, endsOn) + 1)) / (daysBetween(period.from, period.until) + 1),
+  )
+}
+
+/** The days of a period up to the end of the contract and all of them, for the sentence of a correction. */
+export function daysUntilEnd(
+  period: { readonly from: IsoDate; readonly until: IsoDate },
+  endsOn: IsoDate,
+): { readonly kept: number; readonly all: number } {
+  const all = daysBetween(period.from, period.until) + 1
+
+  return {
+    kept: Math.min(Math.max(daysBetween(period.from, endsOn) + 1, 0), all),
+    all,
+  }
 }
 
 /**
