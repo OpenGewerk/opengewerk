@@ -19,6 +19,7 @@ import {
 } from '../../session/documents.js'
 import { StepPanel, StepText } from './document-frame.js'
 import { confirmationKey, PaymentConfirmation } from './document-payments.js'
+import { paymentsChanged } from './open-items.js'
 
 /** What went wrong with a call to the server, in a sentence somebody can act on. */
 export function reasonOf(error: unknown, offline: string): string {
@@ -123,6 +124,11 @@ export function IssuePanel({
             ),
       )
       issued = true
+
+      // An issued invoice is open now, and a Rechnungskorrektur lessens what
+      // its invoice asks for (#330): the open items and the payments of an
+      // invoice are read again.
+      paymentsChanged(queries)
 
       if (then) {
         const created = await makeSuccessor(documentId, then)

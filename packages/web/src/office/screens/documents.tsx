@@ -664,6 +664,14 @@ function DocumentView({ document }: { readonly document: RecordState }) {
   const correctable = status === 'issued' && isCancellable(kind) && mayWrite
   const correction = kind === 'credit_note'
   const corrected = correction ? (predecessor ?? null) : null
+  // An issued Rechnungskorrektur names the invoice it belongs to, as the
+  // board "Rechnungskorrektur, festgeschrieben" has it.
+  const fixedNotice =
+    corrected && status === 'issued'
+      ? `Die Rechnungskorrektur ist festgeschrieben und wird nicht mehr geändert. Sie gehört zur ` +
+        `${documentKindLabel[documentKindOf(corrected)]} ${text(corrected, 'number')} und ist ` +
+        'kein Glied der Belegkette: Die Kette geht hinter der Rechnung weiter.'
+      : fixed
 
   async function correct() {
     setCorrecting(true)
@@ -849,7 +857,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
 
     body = (
       <>
-        {fixed ? <FixedNotice status={status}>{fixed}</FixedNotice> : null}
+        {fixedNotice ? <FixedNotice status={status}>{fixedNotice}</FixedNotice> : null}
         {intro ? <WorkDoneCard>{intro}</WorkDoneCard> : null}
         <LinesPanel document={document} editable={false} figures={figures} />
         {closingText ? (
@@ -945,7 +953,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
             sub={issuedLine(document, people)}
             chip={status === 'cancelled' ? 'STORNIERT' : 'FEST'}
           >
-            {fixed ? <FixedNotice status={status}>{fixed}</FixedNotice> : null}
+            {fixedNotice ? <FixedNotice status={status}>{fixedNotice}</FixedNotice> : null}
             {kind === 'cost_estimate' ? <EstimateNotice /> : null}
             <HeaderCard document={document} editable={false} billedCents={figures.billedCents} />
             <LinesPanel document={document} editable={false} figures={figures} />
