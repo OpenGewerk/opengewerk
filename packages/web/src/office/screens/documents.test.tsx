@@ -4348,6 +4348,77 @@ describe('what has changed for a recurring invoice (#1037)', () => {
     expect(screen.getByRole('button', { name: 'Entwurf der Rechnung öffnen' })).toBeDefined()
   })
 
+  it('still opens a waiting correction over the difference at the invoice itself, but not a goodwill one (#1249)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: { changes: [], afterEnd: null, endMoved: null },
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [
+        issuedRecurring(),
+        document({
+          id: 'd-5',
+          kind: 'credit_note',
+          status: 'draft',
+          predecessorDocumentId: 'd-1',
+          documentDate: '2026-12-09',
+        }),
+      ],
+      document_lines: [
+        line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 46_800 }),
+        line('l-5', 1, {
+          documentId: 'd-5',
+          designation: 'Wartung Elektroanlage, nach dem Vertragsende am 28.02.2027',
+          unit: 'flat_rate',
+          unitPriceCents: -3_975,
+        }),
+      ],
+    })
+
+    expect(
+      await screen.findByText(/^Ein Entwurf über den Unterschied nach dem Vertragsende wartet\./),
+    ).toBeDefined()
+    expect(
+      screen.getByRole('button', { name: 'Entwurf der Rechnungskorrektur öffnen' }),
+    ).toBeDefined()
+  })
+
+  it('says nothing of a waiting goodwill correction once nothing differs (#1249)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: { changes: [], afterEnd: null, endMoved: null },
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [
+        issuedRecurring(),
+        document({
+          id: 'd-5',
+          kind: 'credit_note',
+          status: 'draft',
+          predecessorDocumentId: 'd-1',
+          documentDate: '2026-12-09',
+        }),
+      ],
+      document_lines: [
+        line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 46_800 }),
+        line('l-5', 1, {
+          documentId: 'd-5',
+          designation: 'Kulanz',
+          unit: 'flat_rate',
+          unitPriceCents: -1_000,
+        }),
+      ],
+    })
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Dauerrechnung RE-2027-0012' }),
+    ).toBeDefined()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(screen.queryByText(/^Ein Entwurf über den Unterschied/)).toBeNull()
+  })
+
   it('opens the waiting draft of an invoice over the difference instead of making a second one (#1239)', async () => {
     serverSays('GET', '/documents/d-1/recurring-check', () => ({
       status: 200,

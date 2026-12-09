@@ -1,4 +1,5 @@
 import {
+  afterEndMarked,
   type IsoDate,
   type RecordState,
   type RecurringChange,
@@ -169,11 +170,24 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   )
   // The one at an invoice that billed the days again first: any of them holds it.
   const waitingDraft = waitingAtRebill ?? waitingCorrection ?? waitingRebill
+  // A waiting correction of this invoice is one over the rest or the
+  // difference when its lines carry the mark of the end; a goodwill credit
+  // is not.
+  const correctionLines = useRelated(
+    'document_lines',
+    'documentId',
+    waitingCorrection ? String(waitingCorrection['id']) : undefined,
+  )
+  const markedCorrection = correctionLines.some(
+    (line) => line['deletedAt'] == null && afterEndMarked.test(String(line['designation'] ?? '')),
+  )
+    ? waitingCorrection
+    : undefined
   // One over the difference that waits while nothing differs any more, the
   // end set back meanwhile: the notice still opens it.
   const waitingOnly =
     status === 'issued' && online && check.data !== undefined && !afterEnd && !endMoved
-      ? (waitingAtRebill ?? waitingRebill)
+      ? (waitingAtRebill ?? markedCorrection ?? waitingRebill)
       : undefined
   // Said also without a connection, when the notice itself is gone.
   const madeNote =
