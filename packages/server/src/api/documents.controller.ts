@@ -1792,7 +1792,8 @@ export async function cancelInvoice(
             eq(documents.status, 'draft'),
             and(
               eq(documents.status, 'issued'),
-              sql`${documents.issuedAt} > ${original.issuedAt ?? new Date(0)}`,
+              // Compared in the database, to the microsecond it keeps.
+              sql`${documents.issuedAt} > (select d.issued_at from documents d where d.id = ${original.id})`,
             ),
           ),
         ),
