@@ -171,6 +171,8 @@ export interface InvoicePayment {
   readonly paymentReceivedOn: IsoDate
   /** The whole payment, which may be more than this invoice got. */
   readonly paymentCents: number
+  /** What Rechnungskorrekturen gave back of it as credit (#330); missing from an older server. */
+  readonly releasedCents?: number
   /** Whether it came from a credit set off later. */
   readonly fromCredit: boolean
   /** Where the whole payment went, which its reversal opens again. */

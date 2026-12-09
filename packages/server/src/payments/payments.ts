@@ -1927,6 +1927,7 @@ async function spreadsOf(
       kind: paymentAllocations.kind,
       amountCents: paymentAllocations.amountCents,
       discountCents: paymentAllocations.discountCents,
+      documentId: paymentAllocations.documentId,
       number: documents.number,
       paymentCents: payments.amountCents,
     })
@@ -1951,14 +1952,39 @@ async function spreadsOf(
 
   for (const { id, cents } of amounts) {
     const own = byPayment.get(id) ?? []
-    const invoices = own
-      .filter((row) => row.kind === 'invoice')
+    // What a Rechnungskorrektur gave back of what the payment paid on an
+    // invoice (#330) is no longer paid on it: taken off its parts there, the
+    // last first, so that the parts and the credit add up to the payment.
+    const released = new Map<string, number>()
+
+    for (const row of own) {
+      if (row.kind === 'release' && row.documentId !== null) {
+        released.set(row.documentId, (released.get(row.documentId) ?? 0) + row.amountCents)
+      }
+    }
+
+    const paidOn = own.filter((row) => row.kind === 'invoice')
+    const kept = new Map<(typeof paidOn)[number], number>()
+
+    for (const row of [...paidOn].reverse()) {
+      const left = row.documentId === null ? 0 : (released.get(row.documentId) ?? 0)
+      const back = Math.min(left, row.amountCents)
+
+      kept.set(row, row.amountCents - back)
+
+      if (row.documentId !== null && back > 0) {
+        released.set(row.documentId, left - back)
+      }
+    }
+
+    const invoices = paidOn
       .map((row) => ({
         number: row.number,
-        amountCents: row.amountCents,
+        amountCents: kept.get(row) ?? row.amountCents,
         discountCents: row.discountCents,
         takenOffBy: row.number === null ? null : (finals.get(row.number) ?? null),
       }))
+      .filter((part) => part.amountCents > 0 || part.discountCents > 0)
     const refundedCents = own
       .filter((row) => row.kind === 'refund')
       .reduce((sum, row) => sum + row.amountCents, 0)
@@ -2082,6 +2108,26 @@ export async function paymentsOf(
   )
   const nowhere: Spread = { invoices: [], refundedCents: 0, creditCents: 0, releasedCents: 0 }
 
+  // What Rechnungskorrekturen gave back of each payment (#330), named at its
+  // last part on this invoice, the one the release came out of first.
+  const releasedOf = new Map<string, number>()
+
+  for (const { allocation } of rows) {
+    if (allocation.kind === 'release') {
+      const id = allocation.paymentId as string
+
+      releasedOf.set(id, (releasedOf.get(id) ?? 0) + allocation.amountCents)
+    }
+  }
+
+  const lastOf = new Map<string, string>()
+
+  for (const { allocation } of rows) {
+    if (allocation.kind === 'invoice') {
+      lastOf.set(allocation.paymentId as string, allocation.id as string)
+    }
+  }
+
   return {
     // A release is no payment (#330): it counts against what came in.
     payments: rows
@@ -2090,6 +2136,10 @@ export async function paymentsOf(
         id: payment.id,
         allocationId: allocation.id,
         amountCents: allocation.amountCents,
+        releasedCents:
+          lastOf.get(payment.id as string) === (allocation.id as string)
+            ? (releasedOf.get(payment.id as string) ?? 0)
+            : 0,
         discountCents: allocation.discountCents,
         receivedOn: allocation.allocatedOn as IsoDate,
         paymentReceivedOn: payment.receivedOn as IsoDate,

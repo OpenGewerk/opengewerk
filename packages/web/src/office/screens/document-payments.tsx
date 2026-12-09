@@ -206,6 +206,11 @@ export function PaymentsCard({
                       {`aus einer Zahlung über ${euros(payment.paymentCents)}`}
                     </span>
                   ) : null}
+                  {(payment.releasedCents ?? 0) > 0 ? (
+                    <span className="block text-[12px] text-ink-faint">
+                      {`davon ${euros(payment.releasedCents ?? 0)} durch eine Rechnungskorrektur wieder Guthaben`}
+                    </span>
+                  ) : null}
                   {(payment.discountCents ?? 0) > 0 ? (
                     <span className="block text-[12px] text-ink-faint">
                       {`mit ${euros(payment.discountCents)} Skonto`}

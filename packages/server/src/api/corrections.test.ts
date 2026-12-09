@@ -858,6 +858,26 @@ describe('a Rechnungskorrektur (#330)', () => {
     await issue((await correctionOf(invoice.id, -20_000)).id).expect(201)
     expect(await creditOf(paid)).toBe(23_800)
 
+    // What the dialog of the reversal names: what the payment still pays on
+    // the invoice, and the credit, together the payment.
+    const card = (
+      await http()
+        .get(`/documents/${invoice.id}/payments`)
+        .set('x-test-identity', office())
+        .expect(200)
+    ).body as {
+      payments: {
+        releasedCents: number
+        spread: { invoices: { amountCents: number }[]; creditCents: number }
+      }[]
+    }
+
+    // The card at the invoice names what went back as credit.
+    expect(card.payments[0]?.releasedCents).toBe(23_800)
+
+    expect(card.payments[0]?.spread.invoices.map((part) => part.amountCents)).toEqual([95_200])
+    expect(card.payments[0]?.spread.creditCents).toBe(23_800)
+
     // Confirmed against a credit that came another way, the reversal waits:
     // what was released says it (#330).
     await http()
