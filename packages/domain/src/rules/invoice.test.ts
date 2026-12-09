@@ -650,6 +650,12 @@ describe('correctionTotals (#1250)', () => {
     expect(back(-1, { netCents: 9_400, taxCents: 1_900 }).taxCents).toBe(-50)
   })
 
+  it('takes back no more tax than is left, also within the half euro', () => {
+    // 70,00 € net and 9,00 € tax left; the lines of a correction of all of
+    // it reckon 13,30 €, half a euro off is 12,80 €, but only 9,00 € is left.
+    expect(back(-7_000, { netCents: 7_000, taxCents: 900 }).taxCents).toBe(-900)
+  })
+
   it('takes back no tax, rather than give some, where less is left than the net left carries', () => {
     // 9,00 € net and 1,70 € tax left, as twenty corrections of 0,05 € each
     // rounded by themselves left it; the tax on 8,99 € is 1,71 €.
