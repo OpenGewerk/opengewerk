@@ -78,16 +78,6 @@ export function formatFor(
     return { format: 'pdf', reason: 'Nur eine Rechnung wird als E-Rechnung ausgestellt.' }
   }
 
-  // No route makes a credit note yet, and whether one is a correction of an
-  // invoice (code 384, with the invoice it corrects) or a credit of its own
-  // (code 381) is decided when there is one. Until then it is not guessed.
-  if (content.kind === 'credit_note') {
-    return {
-      format: 'pdf',
-      reason: 'Eine Gutschrift stellt OpenGewerk noch nicht als E-Rechnung aus.',
-    }
-  }
-
   if (!content.recipient.isBusiness) {
     return {
       format: 'pdf',

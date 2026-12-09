@@ -98,6 +98,11 @@ const unitOne = 'C62'
  * credit note: the KoSIT keeps 381 for a credit given independently of any
  * invoice. The quantities carry the minus sign, the prices never do, which is
  * exactly how a cancellation is mirrored here in the first place.
+ *
+ * A Rechnungskorrektur (#330) takes off part of what an invoice asks for, the
+ * price lessened afterwards, and is a credit note, 381: its amounts are what
+ * it credits, so they are positive (`credited`), and it names the invoice it
+ * lessens in BG-3. A 384 would restate the whole invoice as corrected.
  */
 function typeCode(content: DocumentContent): string {
   const codes: Readonly<Partial<Record<DocumentKind, string>>> = {
@@ -106,6 +111,7 @@ function typeCode(content: DocumentContent): string {
     final_invoice: closesProgressInvoices(content) ? '877' : '380',
     recurring_invoice: '380',
     cancellation_invoice: '384',
+    credit_note: '381',
   }
   const code = codes[content.kind]
 
@@ -116,6 +122,42 @@ function typeCode(content: DocumentContent): string {
   }
 
   return code
+}
+
+/** An amount turned round, every figure of it. */
+function turned<
+  T extends { readonly netCents: number; readonly taxCents: number; readonly grossCents: number },
+>(amount: T): T {
+  return {
+    ...amount,
+    netCents: -amount.netCents,
+    taxCents: -amount.taxCents,
+    grossCents: -amount.grossCents,
+  }
+}
+
+/**
+ * A Rechnungskorrektur as a credit note states it (#330): what it credits,
+ * with the plus sign. The content freezes its figures with the minus sign,
+ * as what lessens the invoice; here prices, line totals and totals are turned
+ * round, the quantities stay, so a lessening of one flat rate is one flat rate
+ * credited. Every other document as it is.
+ */
+function credited(content: DocumentContent): DocumentContent {
+  if (content.kind !== 'credit_note') {
+    return content
+  }
+
+  return {
+    ...content,
+    lines: content.lines.map((line) => ({
+      ...line,
+      unitPriceCents: -line.unitPriceCents,
+      netCents: -line.netCents,
+    })),
+    totals: { ...turned(content.totals), byRate: content.totals.byRate.map(turned) },
+    billed: { ...turned(content.billed), byRate: content.billed.byRate.map(turned) },
+  }
 }
 
 /** XML escaping for anything a person typed. */
@@ -612,11 +654,14 @@ ${cashDiscountLinesForEInvoice(term)}`,
 function notes(content: DocumentContent): string {
   const sentences = [
     content.subject,
-    content.corrects
-      ? `Hiermit stornieren wir die ${documentTitle(content.corrects.kind)} ` +
-        `${content.corrects.number} vom ${day(content.corrects.documentDate)} in voller Höhe. ` +
-        'Die Beträge sind die dieser Rechnung mit umgekehrtem Vorzeichen.'
-      : null,
+    content.corrects === null
+      ? null
+      : content.kind === 'credit_note'
+        ? `Diese Rechnungskorrektur mindert die ${documentTitle(content.corrects.kind)} ` +
+          `${content.corrects.number} vom ${day(content.corrects.documentDate)} um die folgenden Beträge.`
+        : `Hiermit stornieren wir die ${documentTitle(content.corrects.kind)} ` +
+          `${content.corrects.number} vom ${day(content.corrects.documentDate)} in voller Höhe. ` +
+          'Die Beträge sind die dieser Rechnung mit umgekehrtem Vorzeichen.',
     ...deductionSentences(content),
     ...content.notes,
   ]
@@ -656,9 +701,9 @@ function deductionSentences(content: DocumentContent): readonly string[] {
 }
 
 /**
- * The invoice a cancellation takes back, BG-3. The syntax holds one reference,
- * which is all a cancellation has; the progress invoices a final invoice takes
- * off are named by their lines instead.
+ * The invoice a cancellation takes back or a Rechnungskorrektur lessens, BG-3.
+ * The syntax holds one reference, which is all either has; the progress
+ * invoices a final invoice takes off are named by their lines instead.
  */
 function precedingInvoice(content: DocumentContent): string {
   const { corrects } = content
@@ -679,7 +724,9 @@ function precedingInvoice(content: DocumentContent): string {
  * Whether a document should go out as an e-invoice at all is `formatFor`,
  * whether it lacks something is `eInvoiceGaps`; both are asked before this.
  */
-export function ciiInvoice(content: DocumentContent, profile: EInvoiceProfile): string {
+export function ciiInvoice(frozen: DocumentContent, profile: EInvoiceProfile): string {
+  const content = credited(frozen)
+
   if (content.number === null) {
     throw new RuleError('Eine E-Rechnung gibt es erst für eine festgeschriebene Rechnung.')
   }

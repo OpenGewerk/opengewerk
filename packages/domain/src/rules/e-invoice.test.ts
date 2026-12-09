@@ -166,6 +166,15 @@ describe('the format of an invoice', () => {
     ).toBe('e_invoice')
   })
 
+  it('is an e-invoice for a Rechnungskorrektur to a business, by what it takes off', () => {
+    expect(formatFor(rules, invoice({ kind: 'credit_note' }, { netCents: -25_000 })).format).toBe(
+      'e_invoice',
+    )
+    expect(formatFor(rules, invoice({ kind: 'credit_note' }, { netCents: -21_008 })).format).toBe(
+      'pdf',
+    )
+  })
+
   it('is a PDF for everything that is not an invoice', () => {
     expect(formatFor(rules, invoice({ kind: 'quote' })).format).toBe('pdf')
     expect(formatFor(rules, invoice({ kind: 'time_and_material_report' })).format).toBe('pdf')

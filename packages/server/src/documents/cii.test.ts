@@ -15,6 +15,7 @@ import {
   cashAccounting,
   cashDiscount,
   content,
+  correction,
   finalInvoice,
   item,
   perHundred,
@@ -303,6 +304,26 @@ describe('an e-invoice', () => {
     ).not.toContain('Versteuerung nach vereinnahmten Entgelten.')
   })
 
+  it('makes a Rechnungskorrektur a credit note of what it takes off, naming the invoice it lessens', () => {
+    const xml = ciiInvoice(correction, 'xrechnung')
+
+    expect(read(xml, '//rsm:ExchangedDocument/ram:TypeCode')).toEqual(['381'])
+    expect(read(xml, `${settlement}/ram:InvoiceReferencedDocument/ram:IssuerAssignedID`)).toEqual([
+      'RE-2026-0003',
+    ])
+    expect(read(xml, '//rsm:ExchangedDocument/ram:IncludedNote/ram:Content')).toContain(
+      'Diese Rechnungskorrektur mindert die Rechnung RE-2026-0003 vom 21.09.2026 um die folgenden Beträge.',
+    )
+    // Frozen with the minus sign, credited with the plus sign.
+    expect(correction.billed.grossCents).toBe(-29_750)
+    expect(read(xml, `${summation}/ram:LineTotalAmount`)).toEqual(['250.00'])
+    expect(read(xml, `${summation}/ram:TaxTotalAmount`)).toEqual(['47.50'])
+    expect(read(xml, `${summation}/ram:DuePayableAmount`)).toEqual(['297.50'])
+    expect(read(xml, '//ram:SpecifiedLineTradeAgreement//ram:ChargeAmount')).toEqual(['250.00'])
+    expect(read(xml, '//ram:SpecifiedLineTradeDelivery/ram:BilledQuantity')).toEqual(['1'])
+    expect(read(xml, `${settlement}/ram:SpecifiedTradePaymentTerms`)).toEqual([])
+  })
+
   it('makes a cancellation a correction of the invoice it names, with the quantities turned round', () => {
     const xml = ciiInvoice(cancellation, 'xrechnung')
 
@@ -436,7 +457,7 @@ describe('an e-invoice', () => {
 
   it('is refused for what is not an issued invoice this software can write as one', () => {
     expect(() => ciiInvoice({ ...finalInvoice, number: null }, 'xrechnung')).toThrow(RuleError)
-    expect(() => ciiInvoice({ ...finalInvoice, kind: 'credit_note' }, 'xrechnung')).toThrow(
+    expect(() => ciiInvoice({ ...finalInvoice, kind: 'delivery_note' }, 'xrechnung')).toThrow(
       RuleError,
     )
     expect(() =>
