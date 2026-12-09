@@ -163,8 +163,8 @@ export interface RateLeft {
  * rounded. On its own each correction rounds its tax by itself, and two that
  * together take back everything could take back a cent more than was charged.
  * The tax of a rate then differs from its net times the rate by a cent or two,
- * which the rules of the e-invoice allow (BR-CO-17); by `maxDriftCents` at
- * most, unless that would take back more tax than is left.
+ * which the rules of the e-invoice allow (BR-CO-17); never by more than
+ * `maxDriftCents`.
  *
  * A rate the invoice no longer has, or one the correction would take below
  * nought, stays as the lines reckon it: issuing refuses it anyway.
@@ -194,10 +194,17 @@ export function correctionTotals(
       Math.max(taxAfter - there.taxCents, entry.taxCents - maxDriftCents),
       entry.taxCents + maxDriftCents,
     )
-    // And never more than is left of the tax there.
-    const taxCents = withoutNegativeZero(
-      Math.max(Math.min(reckoned, 0), -Math.max(there.taxCents, 0)),
-    )
+    // And never more than is left of the tax there. Where that would put it
+    // more than half a euro off, the lines reckon it, and issuing refuses
+    // what takes back more than is left, as before: no e-invoice outside
+    // BR-CO-17 comes out of it.
+    const bounded = Math.max(Math.min(reckoned, 0), -Math.max(there.taxCents, 0))
+
+    if (Math.abs(bounded - entry.taxCents) > maxDriftCents) {
+      return entry
+    }
+
+    const taxCents = withoutNegativeZero(bounded)
 
     return { ...entry, taxCents, grossCents: withoutNegativeZero(entry.netCents + taxCents) }
   })

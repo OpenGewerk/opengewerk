@@ -654,10 +654,13 @@ describe('correctionTotals (#1250)', () => {
     expect(back(-100, { netCents: 1_000, taxCents: -1 }).taxCents).toBe(0)
   })
 
-  it('takes back no more tax than is left, also within the half euro', () => {
+  it('leaves the tax to the lines where what is left lies more than half a euro off', () => {
     // 70,00 € net and 9,00 € tax left; the lines of a correction of all of
-    // it reckon 13,30 €, half a euro off is 12,80 €, but only 9,00 € is left.
-    expect(back(-7_000, { netCents: 7_000, taxCents: 900 }).taxCents).toBe(-900)
+    // it reckon 13,30 €. 9,00 € would lie 4,30 € off, outside BR-CO-17: the
+    // lines' 13,30 € stand, and issuing refuses them as more than is left.
+    expect(back(-7_000, { netCents: 7_000, taxCents: 900 }).taxCents).toBe(-1_330)
+    // Within half a euro, no more than is left: 13,20 € left on 70,00 €.
+    expect(back(-7_000, { netCents: 7_000, taxCents: 1_320 }).taxCents).toBe(-1_320)
   })
 
   it('takes back no tax, rather than give some, where less is left than the net left carries', () => {
