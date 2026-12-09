@@ -470,6 +470,33 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect(await openOf(invoice.id)).toBe(0)
   })
 
+  it('lessens each rate by no more than the invoice asks for at it', async () => {
+    const invoice = await draft('final_invoice', period)
+
+    await add(invoice.id, {
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+    })
+    await add(invoice.id, {
+      designation: 'Fachbuch',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+      vatRate: 'reduced',
+    })
+    await issue(invoice.id).expect(201)
+
+    // 1.785,00 € at 19 % is less than the 2.260,00 € asked for, and more than the 1.190,00 € at 19 %.
+    const tooMuch = await correctionOf(invoice.id, -150_000)
+
+    expect(((await issue(tooMuch.id).expect(422)).body as { message: string }).message).toMatch(
+      /^Die Rechnungskorrektur mindert zu 19 % 1\.785,00.€, die Rechnung .* fordert zu diesem Satz nach ihren Korrekturen aber nur noch 1\.190,00.€\.$/,
+    )
+    await issue((await correctionOf(invoice.id, -100_000)).id).expect(201)
+  })
+
   it('is no link of the chain, and an invoice may have more than one', async () => {
     const progress = await issuedInvoice('progress_invoice')
 

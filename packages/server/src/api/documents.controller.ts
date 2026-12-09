@@ -1427,6 +1427,29 @@ async function checkCorrection(
         `${centsFormat.format(left / 100)}.`,
     )
   }
+
+  // And at each rate no more than the invoice asks for at it: the tax of a
+  // supply is lessened as it was charged (section 17 (1) UStG), and a rate
+  // the invoice does not have is lessened nowhere.
+  const askedAt = new Map<string, number>()
+
+  for (const row of frozen) {
+    for (const entry of currentContent(row.content).billed.byRate) {
+      askedAt.set(entry.rate, (askedAt.get(entry.rate) ?? 0) + entry.grossCents)
+    }
+  }
+
+  for (const entry of content.billed.byRate) {
+    const there = askedAt.get(entry.rate) ?? 0
+
+    if (-entry.grossCents > there) {
+      throw new UnprocessableEntityException(
+        `Die Rechnungskorrektur mindert zu ${(entry.basisPoints / 100).toLocaleString('de-DE')} % ` +
+          `${centsFormat.format(-entry.grossCents / 100)}, die ${named} fordert zu diesem Satz nach ihren ` +
+          `Korrekturen aber nur noch ${centsFormat.format(there / 100)}.`,
+      )
+    }
+  }
 }
 
 /** A report the customer signed and nobody issued yet, which a signature fixed without a number. */
