@@ -812,7 +812,14 @@ async function returnedOf(
       continue
     }
 
-    const { booking } = await allocationBookingFor(tx, chart, invoice)
+    const { booking, cashAccounting } = await allocationBookingFor(tx, chart, invoice)
+    // Taken off by a final invoice under accrual accounting, a progress
+    // invoice has its tax in the tax the final invoice booked with the whole
+    // work: money going back moves none of it.
+    const withWork =
+      invoice.kind === 'progress_invoice' &&
+      !cashAccounting &&
+      (await supersededBy(tx, invoice.number)) !== null
     const whole = release.split as BilledAmount
     const before = Math.min(usedUp, whole.grossCents)
 
@@ -825,7 +832,7 @@ async function returnedOf(
     const taken = Math.min(rest, whole.grossCents - before)
 
     parts.push({
-      booking,
+      booking: withWork ? 'none' : booking,
       taxTreatment: invoice.content.taxTreatment,
       split: addSplits(receivedShare(whole, before + taken), negated(receivedShare(whole, before))),
     })

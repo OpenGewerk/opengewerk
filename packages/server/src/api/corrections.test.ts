@@ -494,6 +494,76 @@ describe('a Rechnungskorrektur (#330)', () => {
     ).toBe(sentence)
   })
 
+  it('moves no tax with money going back once a final invoice booked the whole work', async () => {
+    const accrual = await booking('Soll-Betrieb mit bezahltem Abschlag')
+    const at = (path: string) => http().post(path).set('x-test-identity', accrual.office)
+    const line = (unitPriceCents: number) => ({
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents,
+    })
+    const progress = (
+      await at('/documents')
+        .send({
+          customerId: accrual.customerId,
+          kind: 'progress_invoice',
+          documentDate: '2026-09-18',
+          serviceFrom: '2026-09-01',
+          serviceUntil: '2026-09-30',
+        })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${progress.id}/lines`).send(line(100_000)).expect(201)
+
+    const issued = (await at(`/documents/${progress.id}/issue`).expect(201)).body as DocumentRow
+    // Paid in full before the work was done, a payment in advance.
+    const paid = (
+      await at('/payments')
+        .send({
+          customerId: accrual.customerId,
+          amountCents: 119_000,
+          receivedOn: '2026-09-20',
+          shares: [{ documentId: progress.id, amountCents: 119_000 }],
+        })
+        .expect(201)
+    ).body as { payment: { id: string } }
+    const correction = (await at(`/documents/${progress.id}/corrections`).expect(201))
+      .body as DocumentRow
+
+    await at(`/documents/${correction.id}/lines`).send(line(-20_000)).expect(201)
+    await at(`/documents/${correction.id}/issue`).expect(201)
+
+    // Before the final invoice, a payment in advance paid back takes its tax back.
+    const before = await balanceOf(accrual.id, '1776')
+
+    await at(`/payments/${paid.payment.id}/refunds`)
+      .send({ amountCents: 11_900, on: '2026-10-01' })
+      .expect(201)
+    expect(await balanceOf(accrual.id, '1776')).toBe(before + 1_900)
+
+    const final = (
+      await at(`/documents/${progress.id}/successors`)
+        .send({ kind: 'final_invoice', documentDate: '2026-10-05' })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${final.id}/issue`)
+      .send({ received: { [issued.number ?? '']: 95_200 } })
+      .expect(201)
+
+    // After it, the final invoice has the tax of the whole work.
+    const due = await balanceOf(accrual.id, '1776')
+    const notDue = await balanceOf(accrual.id, '1766')
+
+    await at(`/payments/${paid.payment.id}/refunds`)
+      .send({ amountCents: 11_900, on: '2026-10-06' })
+      .expect(201)
+    expect(await balanceOf(accrual.id, '1776')).toBe(due)
+    expect(await balanceOf(accrual.id, '1766')).toBe(notDue)
+  })
+
   it('lessens what is open on an invoice nothing or a part came in on', async () => {
     const unpaid = await issuedInvoice()
 
