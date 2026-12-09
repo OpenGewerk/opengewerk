@@ -35,7 +35,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   „Stornieren“ mit derselben Rückfrage wie in den offenen Posten. Bisher stand eine Zahlung, die ganz Guthaben war und
   danach zurückgezahlt wurde, an keiner Stelle mehr, und ein Erfassungsfehler ließ sich nicht stornieren. Das Storno
   einer zurückgezahlten Zahlung bucht die Rückzahlung mit zurück, und die Rückfrage sagt das jetzt. Die Kundenakte
-  neben der Kundenliste zeigt beide Karten jetzt auch; „Offene Posten“ fehlte dort seit #327 (#1240).
+  neben der Kundenliste zeigt beide Karten jetzt auch; „Offene Posten“ fehlte dort seit #327 (#1240). Damit das
+  Bündelbudget des Büros hält, lädt die Kundenliste die beiden Karten und das Formular eines neuen Auftrags erst, wenn
+  sie gebraucht werden; ihr erstes Bündel sinkt von 449,9 auf 387,5 kB.
 - Rechnungskorrektur über den Rest einer Dauerrechnung nach einer Kündigung (#1040). Geht der Zeitraum einer
   festgeschriebenen Dauerrechnung über das Ende ihres gekündigten Wartungsvertrags hinaus, nennt der Dialog der Kündigung
   sie, und an der Rechnung steht, was anteilig nach Tagen berechnet bleibt. „Rechnungskorrektur über den Rest“ legt den

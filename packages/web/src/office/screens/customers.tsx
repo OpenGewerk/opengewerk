@@ -62,7 +62,7 @@ import type { EditResult } from '@opengewerk/platform-web/sync'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { ArrowRight, Check, Clock, Pencil, Plus, Tag, Users, X } from 'lucide-react'
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, lazy, Suspense, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
 import { addressLine, countryOptions } from '../../app/format.js'
@@ -89,14 +89,23 @@ import { FilesPanel } from './attachments.js'
 import { HistoryPanel } from './history.js'
 import { ContactsSection } from './contacts.js'
 import { ContractsCard } from './contract-card.js'
-import { CustomerPaymentsCard } from './customer-payments.js'
-import { OpenItemsCard } from './open-items.js'
 import { DocumentMarker } from './document-marker.js'
 import { useGrossByDocument } from './document-gross.js'
 import { JobsPanel } from './job-table.js'
-import { JobState, NewJobForm } from './jobs.js'
+import { JobState } from './job-state.js'
 import { TasksSection } from './tasks.js'
 import { CustomerPrivacyPanel } from './customer-privacy.js'
+
+// Loaded when somebody adds a job: the screen of jobs brings the documents with it.
+const NewJobForm = lazy(() =>
+  import('./jobs.js').then((loaded) => ({ default: loaded.NewJobForm })),
+)
+const OpenItemsCard = lazy(() =>
+  import('./open-items.js').then((loaded) => ({ default: loaded.OpenItemsCard })),
+)
+const CustomerPaymentsCard = lazy(() =>
+  import('./customer-payments.js').then((loaded) => ({ default: loaded.CustomerPaymentsCard })),
+)
 
 const kindOptions = customerKinds.map((kind) => ({
   value: kind,
@@ -750,11 +759,13 @@ function CustomerRecord({
 
   // What is open and every payment, at the top of the right column in each
   // layout: also beside the list (#1165), where the open items were missing.
+  // Loaded once the record shows them: the list of customers is the first
+  // page, which the budget of the office measures (#831).
   const money = customerId ? (
-    <>
+    <Suspense fallback={null}>
       <OpenItemsCard key={customerId} customerId={customerId} />
       <CustomerPaymentsCard key={`payments-${customerId}`} customerId={customerId} />
-    </>
+    </Suspense>
   ) : null
 
   if (layout === 'three') {
@@ -1106,12 +1117,14 @@ function CustomerJobs({
       ]}
       lead={
         adding ? (
-          <NewJobForm
-            customerId={customerId}
-            onDone={() => {
-              onAdding(false)
-            }}
-          />
+          <Suspense fallback={null}>
+            <NewJobForm
+              customerId={customerId}
+              onDone={() => {
+                onAdding(false)
+              }}
+            />
+          </Suspense>
         ) : null
       }
       action={
