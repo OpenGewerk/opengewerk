@@ -195,7 +195,9 @@ export function correctionTotals(
       entry.taxCents + maxDriftCents,
     )
     // And never more than is left of the tax there.
-    const taxCents = withoutNegativeZero(Math.max(Math.min(reckoned, 0), -there.taxCents))
+    const taxCents = withoutNegativeZero(
+      Math.max(Math.min(reckoned, 0), -Math.max(there.taxCents, 0)),
+    )
 
     return { ...entry, taxCents, grossCents: withoutNegativeZero(entry.netCents + taxCents) }
   })
