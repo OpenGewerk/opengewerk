@@ -825,11 +825,6 @@ describe('a Rechnungskorrektur (#330)', () => {
       [contractId],
     )
     expect(await checked()).toEqual(named)
-    // One of the day the notice came in or later counts.
-    await admin.query(`update maintenance_contracts set cancelled_on = ${dated} where id = $1`, [
-      contractId,
-    ])
-    expect(await checked()).toBeNull()
 
     const answer = await http()
       .post(`/documents/${recurring.id}/corrections`)
@@ -859,9 +854,23 @@ describe('a Rechnungskorrektur (#330)', () => {
         vat_rate: 'standard',
       },
     ])
+    // While its draft waits, no second one comes over the rest.
+    const again = () =>
+      http()
+        .post(`/documents/${recurring.id}/corrections`)
+        .set('x-test-identity', office())
+        .send({ afterEnd: true })
+
+    expect(String((await again().expect(409)).body.message)).toContain('schon den Entwurf')
+
+    // A correction of the day the notice came in or later counts: issued,
+    // the invoice names nothing more, and none comes over the rest again.
+    await admin.query(`update maintenance_contracts set cancelled_on = ${dated} where id = $1`, [
+      contractId,
+    ])
     await issue(correction.id).expect(201)
-    // Put right, it names nothing more.
     expect(await checked()).toBeNull()
+    expect(String((await again().expect(409)).body.message)).toContain('festgeschriebene')
 
     // A line with a minus gives back its part after the end as well: of a
     // discount of 46,80 € over 01.02. to 31.07.2027, 59 of 181 days stay.
@@ -929,13 +938,34 @@ describe('a Rechnungskorrektur (#330)', () => {
     ])
     await issue(long.id).expect(201)
 
-    const shortened = (
-      await http()
-        .post(`/documents/${long.id}/corrections`)
-        .set('x-test-identity', office())
-        .send({ afterEnd: true })
-        .expect(201)
-    ).body as DocumentRow
+    // It locks the invoice against a second one over the rest at the same
+    // time: held for share elsewhere, which a plain correction passes, it waits.
+    const holder = await admin.connect()
+    let answered = false
+
+    await holder.query('begin')
+    await holder.query('select id from documents where id = $1 for share', [long.id])
+
+    const pending = http()
+      .post(`/documents/${long.id}/corrections`)
+      .set('x-test-identity', office())
+      .send({ afterEnd: true })
+      .then((response) => {
+        answered = true
+
+        return response
+      })
+
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(answered).toBe(false)
+    await holder.query('commit')
+    holder.release()
+
+    const reply = await pending
+
+    expect(reply.status).toBe(201)
+
+    const shortened = reply.body as DocumentRow
     const { rows: longLines } = await admin.query<{ designation: string; net_cents: number }>(
       'select designation, net_cents from document_lines where document_id = $1 and deleted_at is null',
       [shortened.id],

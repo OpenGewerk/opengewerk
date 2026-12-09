@@ -8,7 +8,7 @@ import {
 import { Button } from '@opengewerk/platform-web'
 import { date, euros, percent } from '@opengewerk/platform-web/format'
 import { NoteBox } from '@opengewerk/platform-web/office'
-import { useRecord, useSync, useSyncStatus } from '@opengewerk/platform-web/sync'
+import { useRecord, useRelated, useSync, useSyncStatus } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Check, Plus, RotateCcw, TriangleAlert } from 'lucide-react'
@@ -265,6 +265,11 @@ function AfterEndNotice({
   const navigate = useNavigate()
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
+  // A draft of a correction of this invoice waits: the button opens it, and
+  // the server makes no second one over the rest until it is issued or gone.
+  const waiting = useRelated('documents', 'predecessorDocumentId', documentId).find(
+    (row) => row['kind'] === 'credit_note' && row['status'] === 'draft' && row['deletedAt'] == null,
+  )
 
   async function correct() {
     setWorking(true)
@@ -291,7 +296,14 @@ function AfterEndNotice({
           tone="waiting"
           icon={TriangleAlert}
           action={
-            writes ? (
+            waiting ? (
+              <Button
+                tone="primary"
+                onClick={() => void navigate({ to: `/belege/${String(waiting['id'])}` })}
+              >
+                Entwurf der Rechnungskorrektur öffnen
+              </Button>
+            ) : writes ? (
               <Button tone="primary" icon={Plus} disabled={working} onClick={() => void correct()}>
                 Rechnungskorrektur über den Rest
               </Button>

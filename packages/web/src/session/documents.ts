@@ -361,11 +361,6 @@ export function removeSnippet(id: string): Promise<unknown> {
   return request(`${snippets}/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
-/**
- * What has changed for a recurring invoice since it was made (#1037): for a
- * draft the values of its contract and customer of today, for an issued one
- * a rate the running version knows otherwise for its day of supply.
- */
 /** What an issued recurring invoice bills after its contract ended (#1040). */
 export interface AfterEnd {
   readonly endsOn: IsoDate
@@ -375,6 +370,12 @@ export interface AfterEnd {
   readonly backCents: number
 }
 
+/**
+ * What has changed for a recurring invoice since it was made (#1037): for a
+ * draft the values of its contract and customer of today, for an issued one
+ * a rate the running version knows otherwise for its day of supply, and
+ * what it bills after the end of its contract (#1040).
+ */
 export function recurringCheck(id: string): Promise<{
   readonly changes: readonly RecurringChange[]
   readonly afterEnd?: AfterEnd | null

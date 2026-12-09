@@ -75,7 +75,11 @@ import {
 } from '../database/schema/index.js'
 import { articlePricesOn, type PriceOfDay, pricedFromArticle } from '../documents/article-prices.js'
 import { contentAndGapsOf, issuerOf, withStoredLogo } from '../documents/content.js'
-import { afterEndLinesFor, contractFlatLineFor } from '../contracts/invoice.js'
+import {
+  afterEndLinesFor,
+  contractFlatLineFor,
+  correctionAfterNotice,
+} from '../contracts/invoice.js'
 import { followPeriod } from '../contracts/period-day.js'
 import {
   followCall,
@@ -1051,12 +1055,14 @@ export class DocumentsController {
     return this.database.forTenant(identity, async (tx) => {
       // A key share, as a successor reads its predecessor: the cancellation
       // of the invoice, which locks it for update, waits for this or this for
-      // it, and whichever comes second sees what the first left.
+      // it, and whichever comes second sees what the first left. One over
+      // the rest after the end of a contract locks it against another such
+      // one as well, so that the second sees the draft of the first.
       const [invoice] = await tx
         .select()
         .from(documents)
         .where(and(eq(documents.id, id as DocumentId), isNull(documents.deletedAt)))
-        .for('key share')
+        .for(afterEnd ? 'no key update' : 'key share')
 
       if (!invoice) {
         throw new NotFoundException()
@@ -1078,6 +1084,26 @@ export class DocumentsController {
       }
 
       await refuseTakenOff(tx, invoice)
+
+      const rest = afterEnd ? await afterEndLinesFor(tx, invoice) : null
+
+      if (afterEnd) {
+        if (rest === null || rest.length === 0) {
+          throw new ConflictException(
+            'Der Vertrag dieser Rechnung endet nicht in ihrem Zeitraum. Eine Rechnungskorrektur über den Rest gibt es nur dann.',
+          )
+        }
+
+        const taken = await correctionAfterNotice(tx, invoice)
+
+        if (taken) {
+          throw new ConflictException(
+            taken.status === 'draft'
+              ? 'Zu dieser Rechnung gibt es schon den Entwurf einer Rechnungskorrektur. Ihn festschreiben oder löschen, bevor eine neue entsteht.'
+              : 'Den Rest nach dem Vertragsende nimmt schon eine festgeschriebene Rechnungskorrektur zurück.',
+          )
+        }
+      }
 
       const [created] = await tx
         .insert(documents)
@@ -1108,17 +1134,9 @@ export class DocumentsController {
         throw new Error('The correction was written and is not readable afterwards.')
       }
 
-      if (afterEnd) {
-        const lines = await afterEndLinesFor(tx, invoice)
-
-        if (lines === null || lines.length === 0) {
-          throw new ConflictException(
-            'Der Vertrag dieser Rechnung endet nicht in ihrem Zeitraum. Eine Rechnungskorrektur über den Rest gibt es nur dann.',
-          )
-        }
-
+      if (rest !== null) {
         await tx.insert(documentLines).values(
-          lines.map((line, index) => ({
+          rest.map((line, index) => ({
             tenantId: identity.tenantId,
             documentId: created.id,
             position: index + 1,

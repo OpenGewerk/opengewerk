@@ -3978,6 +3978,58 @@ describe('what has changed for a recurring invoice (#1037)', () => {
     ])
   })
 
+  it('opens the waiting draft of a correction instead of making a second one over the rest (#1040)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: {
+        changes: [],
+        afterEnd: {
+          endsOn: '2027-03-31',
+          keptDays: 90,
+          allDays: 365,
+          keptCents: 11_540,
+          backCents: 35_260,
+        },
+      },
+    }))
+
+    serverSays('GET', '/documents/d-5/instructions', () => ({
+      status: 200,
+      body: { fixed: true, variant: 'none', choices: [], printed: [], gaps: [] },
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [
+        recurring({
+          status: 'issued',
+          number: 'RE-2027-0012',
+          serviceFrom: '2027-01-01',
+          serviceUntil: '2027-12-31',
+          issuedTotals: frozenAt(46_800),
+        }),
+        document({
+          id: 'd-5',
+          kind: 'credit_note',
+          status: 'draft',
+          predecessorDocumentId: 'd-1',
+          documentDate: '2026-12-09',
+        }),
+      ],
+      document_lines: [line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 46_800 })],
+    })
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', { name: 'Entwurf der Rechnungskorrektur öffnen' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Rechnungskorrektur' }),
+    ).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Rechnungskorrektur über den Rest' })).toBeNull()
+    expect(calls.filter((call) => call.path === '/documents/d-1/corrections')).toEqual([])
+  })
+
   it('stays on the invoice and says so when the exchange after laying it out again fails', async () => {
     serverSays('GET', '/documents/d-1/recurring-check', () => ({
       status: 200,

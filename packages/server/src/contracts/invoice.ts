@@ -7,9 +7,9 @@ import {
   visitDescription,
 } from '@opengewerk/domain'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, gte, isNull, or } from 'drizzle-orm'
 
-import { documentLines, jobs, maintenanceContracts } from '../database/schema/index.js'
+import { documentLines, documents, jobs, maintenanceContracts } from '../database/schema/index.js'
 
 /** The one line of an invoice out of the reports of a maintenance at a flat price. */
 export interface ContractFlatLine {
@@ -160,4 +160,49 @@ export async function afterEndLinesFor(
           },
         ]
   })
+}
+
+/**
+ * Which Rechnungskorrektur of a recurring invoice already takes back what it
+ * bills after the end of its contract (#1040): an issued one dated on or
+ * after the day the notice came in, or else a draft, which the office issues
+ * or deletes before it makes another. Null where there is none. An issued one
+ * of before the notice, a discount say, was about something else.
+ */
+export async function correctionAfterNotice(
+  tx: TenantTransaction,
+  invoice: { readonly id: string; readonly maintenanceContractId: string | null },
+): Promise<{ readonly id: string; readonly status: 'issued' | 'draft' } | null> {
+  if (invoice.maintenanceContractId === null) {
+    return null
+  }
+
+  const [contract] = await tx
+    .select({ cancelledOn: maintenanceContracts.cancelledOn })
+    .from(maintenanceContracts)
+    .where(eq(maintenanceContracts.id, invoice.maintenanceContractId as never))
+
+  if (!contract?.cancelledOn) {
+    return null
+  }
+
+  const found = await tx
+    .select({ id: documents.id, status: documents.status })
+    .from(documents)
+    .where(
+      and(
+        eq(documents.predecessorDocumentId, invoice.id as never),
+        eq(documents.kind, 'credit_note'),
+        isNull(documents.deletedAt),
+        or(
+          eq(documents.status, 'draft'),
+          and(eq(documents.status, 'issued'), gte(documents.documentDate, contract.cancelledOn)),
+        ),
+      ),
+    )
+  const issued = found.find((row) => row.status === 'issued')
+  const draft = found.find((row) => row.status === 'draft')
+  const taken = issued ?? draft
+
+  return taken ? { id: taken.id, status: taken.status as 'issued' | 'draft' } : null
 }
