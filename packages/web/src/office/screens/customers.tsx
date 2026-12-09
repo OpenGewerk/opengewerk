@@ -89,6 +89,7 @@ import { FilesPanel } from './attachments.js'
 import { HistoryPanel } from './history.js'
 import { ContactsSection } from './contacts.js'
 import { ContractsCard } from './contract-card.js'
+import { CustomerPaymentsCard } from './customer-payments.js'
 import { OpenItemsCard } from './open-items.js'
 import { DocumentMarker } from './document-marker.js'
 import { useGrossByDocument } from './document-gross.js'
@@ -813,6 +814,9 @@ function CustomerRecord({
         side={
           <>
             {customerId ? <OpenItemsCard key={customerId} customerId={customerId} /> : null}
+            {customerId ? (
+              <CustomerPaymentsCard key={`payments-${customerId}`} customerId={customerId} />
+            ) : null}
             {facts}
             {contacts}
             {customerId ? <ContractsCard filter={{ customerId }} /> : null}

@@ -15,6 +15,7 @@ import { Database, isUuid, pick } from '@opengewerk/platform-server'
 import {
   openAmounts,
   openItems,
+  paymentsOfCustomer,
   PaymentRefused,
   paymentsOf,
   recordPayment,
@@ -118,6 +119,22 @@ export class OpenPaymentsController {
   @RequiresPermission('payment.read')
   open(@CurrentIdentity() identity: RequestIdentity) {
     return this.database.forTenant(identity, (tx) => openAmounts(tx))
+  }
+
+  /** Every payment of one customer, also settled and reversed ones (#1165). */
+  @Get()
+  @RequiresPermission('payment.read')
+  ofCustomer(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Query('customerId') customerId: string | undefined,
+  ) {
+    if (customerId === undefined || !isUuid(customerId)) {
+      throw new NotFoundException()
+    }
+
+    return this.database.forTenant(identity, (tx) =>
+      paymentsOfCustomer(tx, customerId as CustomerId),
+    )
   }
 
   /** The open items, of the business or of one customer. */
