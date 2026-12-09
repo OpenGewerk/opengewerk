@@ -68,6 +68,8 @@ const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
   'instance_settings.subprocessors': null,
   // The part of an invoice a cash discount granted with an allocation stands for (#329).
   'payment_allocations.discount_split': null,
+  // Of a refund or a setting off, the part of releases it gives back (#330), figures and no file.
+  'payment_allocations.returned_split': null,
   // The part of an invoice an allocation of a payment pays (#327), figures and no file.
   'payment_allocations.split': null,
   // The protocols of a handover, by their ids.

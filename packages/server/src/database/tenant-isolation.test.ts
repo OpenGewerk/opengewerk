@@ -737,6 +737,16 @@ const crossings: readonly {
             values (${own.tenant}, ${own.payment}, 'invoice', ${other.document}, 100, '2026-09-01')`,
   },
   {
+    // A release names the Rechnungskorrektur it gives back for (#330), of its
+    // own business.
+    key: 'payment_allocations_correction_in_tenant',
+    write: (own, other) =>
+      sql`insert into payment_allocations
+            (tenant_id, payment_id, kind, document_id, correction_id, amount_cents, allocated_on, split)
+            values (${own.tenant}, ${own.payment}, 'release', ${own.document}, ${other.document}, 100,
+                    '2026-09-01', '{"netCents":84,"taxCents":16,"grossCents":100,"byRate":[]}'::jsonb)`,
+  },
+  {
     key: 'document_files_document_in_tenant',
     write: (own, other) =>
       sql`insert into document_files (tenant_id, document_id, purpose, file_id)
