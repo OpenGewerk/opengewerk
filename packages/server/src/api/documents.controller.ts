@@ -1331,9 +1331,11 @@ async function checkCorrection(
   correction: DocumentRow,
   content: DocumentContent,
 ): Promise<void> {
-  // Locked for update, as the release locks it after: two corrections of the
-  // same invoice wait for each other, and the invoice that takes it off,
-  // which reads it under a share lock, waits for this or this for it.
+  // Locked for no key update: two corrections of the same invoice wait for
+  // each other, and so do a payment, a cancellation and the invoice that
+  // takes it off, which lock it for update or share. A key share, which the
+  // issue holds on its chain and a file of the invoice takes, goes through,
+  // so that neither waits on the other in a circle.
   const [invoice] =
     correction.predecessorDocumentId === null
       ? []
@@ -1343,7 +1345,7 @@ async function checkCorrection(
           .where(
             and(eq(documents.id, correction.predecessorDocumentId), isNull(documents.deletedAt)),
           )
-          .for('update')
+          .for('no key update')
 
   if (!invoice || !isCancellable(invoice.kind)) {
     throw new UnprocessableEntityException(
@@ -1400,12 +1402,29 @@ async function checkCorrection(
         isNull(documents.deletedAt),
       ),
     )
-  const left = frozen.reduce((sum, row) => sum + currentContent(row.content).billed.grossCents, 0)
+  const asked = frozen.reduce((sum, row) => sum + currentContent(row.content).billed.grossCents, 0)
+  // A cash discount granted settled part of the invoice and stays granted
+  // (#329): no release gives it back, so a correction takes back no more than
+  // what is left besides it.
+  const [granted] = await tx
+    .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.discountCents}), 0)` })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(
+      and(
+        eq(paymentAllocations.documentId, invoice.id),
+        eq(paymentAllocations.kind, 'invoice'),
+        isNull(payments.reversedAt),
+      ),
+    )
+  const discount = Number(granted?.cents ?? 0)
+  const left = asked - discount
 
   if (-content.billed.grossCents > left) {
     throw new UnprocessableEntityException(
       `Die Rechnungskorrektur nimmt ${centsFormat.format(-content.billed.grossCents / 100)} zurück, die ${named} ` +
-        `fordert nach ihren Korrekturen aber nur noch ${centsFormat.format(left / 100)}.`,
+        `fordert nach ihren Korrekturen${discount > 0 ? ' und dem gewährten Skonto' : ''} aber nur noch ` +
+        `${centsFormat.format(left / 100)}.`,
     )
   }
 }

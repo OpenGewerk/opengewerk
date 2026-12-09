@@ -88,8 +88,8 @@ async function snapshotOf(documentId: string) {
 const period = { serviceFrom: '2026-09-01', serviceUntil: '2026-09-15' }
 
 /** A final invoice of 1.000,00 € net, 1.190,00 € gross, issued. */
-async function issuedInvoice(kind = 'final_invoice') {
-  const invoice = await draft(kind, period)
+async function issuedInvoice(kind = 'final_invoice', fields: Record<string, unknown> = {}) {
+  const invoice = await draft(kind, { ...period, ...fields })
 
   await add(invoice.id, {
     designation: 'Zählerschrank setzen',
@@ -439,6 +439,35 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect(((await issue(turned.id).expect(422)).body as { message: string }).message).toBe(
       'Aus einem Beleg der Art Rechnung entsteht keine Rechnung.',
     )
+  })
+
+  it('takes back no more than is left besides a cash discount granted', async () => {
+    const invoice = await issuedInvoice('final_invoice', {
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+
+    await http()
+      .post('/payments')
+      .set('x-test-identity', office())
+      .send({
+        customerId,
+        amountCents: 116_620,
+        receivedOn: '2026-09-20',
+        shares: [{ documentId: invoice.id, amountCents: 116_620, discountCents: 2_380 }],
+      })
+      .expect(201)
+
+    // 23,80 € of the 1.190,00 € were granted as a discount and stay granted.
+    const tooMuch = await correctionOf(invoice.id, -99_000)
+
+    expect(((await issue(tooMuch.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur nimmt 1.178,10\u00a0€ zurück, die Rechnung ${invoice.number ?? ''} fordert nach ` +
+        'ihren Korrekturen und dem gewährten Skonto aber nur noch 1.166,20\u00a0€.',
+    )
+    // As much as is left goes through, and all of the money goes back.
+    await issue((await correctionOf(invoice.id, -98_000)).id).expect(201)
+    expect(await openOf(invoice.id)).toBe(0)
   })
 
   it('is no link of the chain, and an invoice may have more than one', async () => {

@@ -793,7 +793,9 @@ async function returnedOf(
         eq(paymentAllocations.kind, 'release'),
       ),
     )
-    .orderBy(asc(paymentAllocations.createdAt), asc(paymentAllocations.id))
+    // `id` is a UUIDv7 drawn when the row is written, under the lock of the
+    // payment: the order of writing, which a time of the transaction is not.
+    .orderBy(asc(paymentAllocations.id))
 
   if (releases.length === 0) {
     return []
@@ -2388,7 +2390,8 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
 /** What came in on one invoice, as a final invoice takes it off. */
 export interface Received {
   readonly cents: number
-  readonly lastOn: IsoDate
+  /** Null where only releases stand (#330), which bring no money in. */
+  readonly lastOn: IsoDate | null
   /** The sum of the parts its allocations pay, null while one from before #327 is not worked out. */
   readonly split: BilledAmount | null
 }
@@ -2442,7 +2445,12 @@ export async function receivedOn(
 
     found.set(key, {
       cents: (before?.cents ?? 0) + (back ? -row.amountCents : row.amountCents),
-      lastOn: before === undefined ? day : !back && day > before.lastOn ? day : before.lastOn,
+      // A release brought no money in (#330).
+      lastOn: back
+        ? (before?.lastOn ?? null)
+        : before?.lastOn == null || day > before.lastOn
+          ? day
+          : before.lastOn,
       split: summed,
     })
   }
@@ -2522,8 +2530,8 @@ export async function bookCorrection(
  * keeps the part of it it stands for, net and tax by rate, which the tax of a
  * business that is taxed on what it received goes by (section 17 (1) UStG).
  *
- * In the transaction that issues the correction: the invoice and its
- * payments are locked, in the order the other ways lock them.
+ * In the transaction that issues the correction: the invoice is locked by
+ * the issue, its payments here, in the order the other ways lock them.
  */
 export async function releaseForCorrection(
   tx: TenantTransaction,
@@ -2536,7 +2544,9 @@ export async function releaseForCorrection(
     readonly billed: BilledAmount
   },
 ): Promise<void> {
-  const invoice = await invoiceFor(tx, correction.invoiceId, { lock: true })
+  // Locked by the issue already, for no key update: a payment, which locks
+  // it for update, waits for this.
+  const invoice = await invoiceFor(tx, correction.invoiceId)
 
   // Refused at the issue already, with a sentence of its own.
   if (typeof invoice === 'string') {

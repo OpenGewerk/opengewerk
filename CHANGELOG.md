@@ -27,7 +27,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   unter Soll-Versteuerung die Steuer von Zahlungen nach dem Tag der Arbeit nicht mehr auf diesen Tag; sie bleibt am
   Tag der Zahlung gebucht, wie bei Zahlungen von vor #327. Die Korrektur einer Dauerrechnung rechnet die Umsatzsteuer
   nach dem Ende ihres Leistungszeitraums, nicht nach dem Tag der Wartung, den die Dauerrechnung nennt; das macht nur
-  einen Unterschied, wenn sich der Steuersatz zwischen beiden Tagen ändert.
+  einen Unterschied, wenn sich der Steuersatz zwischen beiden Tagen ändert. Bei einer Rechnung mit mehreren
+  Steuersätzen, die nur zum Teil bezahlt ist, verteilt eine Korrektur die bezahlten Anteile nicht neu auf die Sätze, die
+  danach noch gefordert sind; die Summe stimmt, die Aufteilung je Satz nicht immer (#1236). Eine Rechnungskorrektur
+  nimmt nicht mehr zurück, als neben einem gewährten Skonto noch steht.
 
 - Zahlungsbedingungen je Kunde und Skonto (#329). Ein Kunde kann ein eigenes Zahlungsziel und ein Skonto haben,
   zwischen der Einstellung des Betriebs und dem eigenen eines Belegs; ein Beleg kann ein eigenes Skonto haben oder mit
