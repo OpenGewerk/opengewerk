@@ -592,6 +592,8 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       split: 'Anteil je Steuersatz',
       discount_cents: 'Skonto',
       discount_split: 'Skonto je Steuersatz',
+      correction_id: 'Rechnungskorrektur',
+      returned_split: 'Aus Freigaben zurückgegeben je Steuersatz',
     },
   },
   payments: {

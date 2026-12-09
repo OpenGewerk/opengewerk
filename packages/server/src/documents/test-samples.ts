@@ -144,6 +144,8 @@ export function content(
     readonly paymentTermDays?: number
     /** The cash discount that applies (#329), none unless a sample says otherwise. */
     readonly cashDiscount?: CashDiscountTerm
+    /** The invoice a Rechnungskorrektur lessens (#330). */
+    readonly corrects?: ContentSources['corrects']
   },
 ): DocumentContent {
   return documentContent(shippedRules, {
@@ -169,6 +171,7 @@ export function content(
     paymentTermDays: parts.paymentTermDays ?? 14,
     cashDiscount: parts.cashDiscount ?? null,
     instructions: [],
+    corrects: parts.corrects ?? null,
   })
 }
 
@@ -312,6 +315,25 @@ export const cancellation = cancellationOf(finalInvoice, {
   issuer,
 })
 
+/** A Rechnungskorrektur of the final invoice (#330): a flat rate taken off afterwards. */
+export const correction = content(
+  {
+    kind: 'credit_note',
+    number: 'RE-2026-0005',
+    documentDate: '2026-10-12',
+    subject: 'Nachlass Kabeltrasse',
+  },
+  {
+    lines: [item('Nachlass Kabeltrasse', 1000, -25_000, { unit: 'flat_rate' })],
+    recipient: { name: 'Bau Hansa GmbH', vatId: 'DE 111 222 333' },
+    corrects: {
+      kind: 'final_invoice',
+      number: 'RE-2026-0003',
+      documentDate: finalInvoice.documentDate,
+    },
+  },
+)
+
 export const singleDay = content(
   { number: 'RE-2026-0011', serviceFrom: '2026-09-18', serviceUntil: null },
   {
@@ -436,6 +458,8 @@ export const samples: readonly {
   { name: 'reverse-charge-xrechnung', profile: 'xrechnung', content: reverseCharge },
   { name: 'cancellation-xrechnung', profile: 'xrechnung', content: cancellation },
   { name: 'cancellation-en16931', profile: 'en16931', content: cancellation },
+  { name: 'correction-xrechnung', profile: 'xrechnung', content: correction },
+  { name: 'correction-en16931', profile: 'en16931', content: correction },
   { name: 'single-day-plain-en16931', profile: 'en16931', content: singleDay },
   { name: 'cash-accounting-xrechnung', profile: 'xrechnung', content: cashAccounting },
   { name: 'photovoltaics-xrechnung', profile: 'xrechnung', content: photovoltaics },

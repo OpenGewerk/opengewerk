@@ -166,6 +166,25 @@ describe('the format of an invoice', () => {
     ).toBe('e_invoice')
   })
 
+  it('is an e-invoice for a Rechnungskorrektur to a business, by what it takes off', () => {
+    const corrects = {
+      kind: 'final_invoice' as const,
+      number: 'RE-2026-0001',
+      documentDate: '2026-09-21' as IsoDate,
+    }
+    const correction = (netCents: number) => ({
+      ...invoice({ kind: 'credit_note' }, { netCents }),
+      corrects,
+    })
+
+    expect(formatFor(rules, correction(-25_000)).format).toBe('e_invoice')
+    expect(formatFor(rules, correction(-21_008)).format).toBe('pdf')
+    // A credit note that names no invoice is no correction of one.
+    expect(formatFor(rules, invoice({ kind: 'credit_note' }, { netCents: -25_000 })).format).toBe(
+      'pdf',
+    )
+  })
+
   it('is a PDF for everything that is not an invoice', () => {
     expect(formatFor(rules, invoice({ kind: 'quote' })).format).toBe('pdf')
     expect(formatFor(rules, invoice({ kind: 'time_and_material_report' })).format).toBe('pdf')

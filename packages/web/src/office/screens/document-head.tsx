@@ -31,12 +31,18 @@ import {
   useSync,
 } from '@opengewerk/platform-web/sync'
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { Check } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { issuedTotalsOf } from '../../app/issued-totals.js'
-import { documentKindOf, taxTreatmentLabel, taxTreatmentOf } from '../../app/labels.js'
+import {
+  documentKindLabel,
+  documentKindOf,
+  taxTreatmentLabel,
+  taxTreatmentOf,
+} from '../../app/labels.js'
 import { useMay } from '../../app/queries.js'
 import { parameterHistory } from '../../session/parameters.js'
 import { daysFrom, paymentTermOn } from './payment-term.js'
@@ -357,9 +363,31 @@ function HeaderFacts({
   const intro = maybeText(document, 'introText')
   const closing = maybeText(document, 'closingText')
 
+  const corrected = useRecord(
+    'documents',
+    kind === 'credit_note'
+      ? (maybeText(document, 'predecessorDocumentId') ?? undefined)
+      : undefined,
+  )
   const facts: Fact[] = [
     { label: 'Betreff', value: text(document, 'subject') },
     { label: 'Belegdatum', value: date(document['documentDate']) },
+    // The invoice a Rechnungskorrektur corrects (#330), as the board has it.
+    ...(corrected
+      ? [
+          {
+            label: 'Korrigiert',
+            value: (
+              <Link
+                to={`/belege/${String(corrected['id'])}`}
+                className="text-copper-text underline underline-offset-2"
+              >
+                {`${documentKindLabel[documentKindOf(corrected)]} ${text(corrected, 'number')} vom ${date(corrected['documentDate'])}`}
+              </Link>
+            ),
+          },
+        ]
+      : []),
     ...(isInvoice(kind) ? [{ label: 'Leistungszeitraum', value: servicePeriod(document) }] : []),
     // The maintenance the period of a recurring invoice pays for (#1037).
     ...(maybeText(document, 'supplyOn')
@@ -712,7 +740,12 @@ function HeaderForm({
               label="Umsatzsteuer"
               value={values.taxTreatment}
               options={treatmentOptions}
-              hint="Beim Anlegen aus dem Kunden und den Angaben des Betriebs vorgeschlagen."
+              disabled={kind === 'credit_note'}
+              hint={
+                kind === 'credit_note'
+                  ? 'Wie in der Rechnung, die sie korrigiert.'
+                  : 'Beim Anlegen aus dem Kunden und den Angaben des Betriebs vorgeschlagen.'
+              }
               onChange={set('taxTreatment')}
             />
           )}
@@ -780,6 +813,8 @@ function HeaderForm({
               <Field
                 label="Leistung von"
                 type="date"
+                // A Rechnungskorrektur has the time of the work of its invoice (#330).
+                disabled={kind === 'credit_note'}
                 hint="Der Tag der Arbeit, bei mehreren Tagen der erste."
                 value={values.serviceFrom}
                 onChange={(event) => {
@@ -789,6 +824,8 @@ function HeaderForm({
               <Field
                 label="Leistung bis"
                 type="date"
+                // A Rechnungskorrektur has the time of the work of its invoice (#330).
+                disabled={kind === 'credit_note'}
                 hint="Leer lassen, wenn es ein einziger Tag war."
                 value={values.serviceUntil}
                 onChange={(event) => {

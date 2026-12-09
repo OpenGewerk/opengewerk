@@ -72,19 +72,18 @@ export function formatFor(
   content: Pick<
     DocumentContent,
     'kind' | 'taxTreatment' | 'documentDate' | 'totals' | 'issuer' | 'recipient'
-  >,
+  > & { readonly corrects?: DocumentContent['corrects'] },
 ): FormatChoice {
   if (!isInvoice(content.kind)) {
     return { format: 'pdf', reason: 'Nur eine Rechnung wird als E-Rechnung ausgestellt.' }
   }
 
-  // No route makes a credit note yet, and whether one is a correction of an
-  // invoice (code 384, with the invoice it corrects) or a credit of its own
-  // (code 381) is decided when there is one. Until then it is not guessed.
-  if (content.kind === 'credit_note') {
+  // A Rechnungskorrektur names the invoice it lessens (#330). A credit note
+  // without one, which no route made, is no correction of an invoice.
+  if (content.kind === 'credit_note' && !content.corrects) {
     return {
       format: 'pdf',
-      reason: 'Eine Gutschrift stellt OpenGewerk noch nicht als E-Rechnung aus.',
+      reason: 'Eine Gutschrift ohne Bezug auf eine Rechnung geht nicht als E-Rechnung.',
     }
   }
 

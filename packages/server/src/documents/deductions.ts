@@ -9,7 +9,7 @@ import type { TenantTransaction } from '@opengewerk/platform-server'
 import { eq } from 'drizzle-orm'
 
 import { documents, documentSnapshots } from '../database/schema/index.js'
-import { receivedOf, receivedOn } from '../payments/payments.js'
+import { askedOf, correctionsOf, receivedOf, receivedOn } from '../payments/payments.js'
 
 type DocumentRow = typeof documents.$inferSelect
 
@@ -125,8 +125,16 @@ export async function deductionsFor(
     next = row.predecessorDocumentId
   }
 
+  // What a progress invoice asks for after its Rechnungskorrekturen (#330):
+  // what it took back it does not take off again.
+  const corrections = await correctionsOf(
+    tx,
+    found.map((entry) => entry.id),
+  )
   // Walked from the newest back, printed from the oldest on.
-  const oldestFirst = found.reverse()
+  const oldestFirst = found
+    .reverse()
+    .map((entry) => ({ ...entry, billed: askedOf(entry.billed, corrections.get(entry.id)) }))
   const came =
     document.kind === 'final_invoice'
       ? await receivedOn(

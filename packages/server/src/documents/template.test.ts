@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest'
 
 import { durabilityLabelSvg } from './durability-label.js'
 import { instructionSheet, legalPagesOf, printJob } from './template.js'
+import { correction } from './test-samples.js'
 
 /**
  * The template, without a renderer. What can be checked on the HTML is what
@@ -730,6 +731,16 @@ describe('an invoice that deducts progress invoices', () => {
     expect(printJob(closing, { logo: null, durabilityLabel: null }).html).toContain(
       '<h1>Stornorechnung RE-2026-0050</h1>',
     )
+  })
+
+  it('names the invoice a Rechnungskorrektur lessens, and is no cancellation (#330)', () => {
+    const html = printJob(correction, { logo: null, durabilityLabel: null }).html
+
+    expect(html).toContain('<h1>Rechnungskorrektur RE-2026-0005</h1>')
+    expect(html).toContain(
+      'Hiermit korrigieren wir die Rechnung RE-2026-0003 vom 21.09.2026. Die Positionen unten mindern, was sie fordert.',
+    )
+    expect(html).not.toContain('stornieren')
   })
 })
 

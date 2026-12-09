@@ -97,7 +97,7 @@ const titles: Readonly<Record<DocumentKind, string>> = {
   progress_invoice: 'Abschlagsrechnung',
   partial_invoice: 'Teilrechnung',
   final_invoice: 'Rechnung',
-  credit_note: 'Gutschrift',
+  credit_note: 'Rechnungskorrektur',
   cancellation_invoice: 'Stornorechnung',
   recurring_invoice: 'Dauerrechnung',
 }
@@ -897,14 +897,23 @@ export function printJob(
   // that it takes all of it back: every figure below is that invoice's, turned
   // round. The deductions are that invoice's too, so they say whether it was
   // a Schlussrechnung.
-  const cancels = content.corrects
-    ? `<div class="text intro">Hiermit stornieren wir die ${headingOf({
-        kind: content.corrects.kind,
-        deductions: content.deductions,
-      })} ` +
-      `${text(content.corrects.number)} vom ${day(content.corrects.documentDate)} in voller Höhe. ` +
-      'Die Beträge sind die dieser Rechnung mit umgekehrtem Vorzeichen.</div>'
-    : ''
+  // A Rechnungskorrektur (#330) names the invoice it lessens; its lines carry
+  // the minus sign.
+  const cancels = !content.corrects
+    ? ''
+    : content.kind === 'credit_note'
+      ? `<div class="text intro">Hiermit korrigieren wir die ${headingOf({
+          kind: content.corrects.kind,
+          deductions: [],
+        })} ` +
+        `${text(content.corrects.number)} vom ${day(content.corrects.documentDate)}. ` +
+        'Die Positionen unten mindern, was sie fordert.</div>'
+      : `<div class="text intro">Hiermit stornieren wir die ${headingOf({
+          kind: content.corrects.kind,
+          deductions: content.deductions,
+        })} ` +
+        `${text(content.corrects.number)} vom ${day(content.corrects.documentDate)} in voller Höhe. ` +
+        'Die Beträge sind die dieser Rechnung mit umgekehrtem Vorzeichen.</div>'
   const closing = present(content.closingText)
     ? `<div class="text closing">${text(content.closingText)}</div>`
     : ''

@@ -232,6 +232,7 @@ async function paidAfterTheWork(
       allocatedOn: paymentAllocations.allocatedOn,
       split: paymentAllocations.split,
       journal: payments.journal,
+      kind: paymentAllocations.kind,
     })
     .from(paymentAllocations)
     .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
@@ -240,6 +241,7 @@ async function paidAfterTheWork(
       and(
         inArray(documents.number, [...numbers]),
         eq(documents.kind, 'progress_invoice'),
+        inArray(paymentAllocations.kind, ['invoice', 'release']),
         isNull(payments.reversedAt),
       ),
     )
@@ -248,8 +250,13 @@ async function paidAfterTheWork(
   // it is: what came in by the day is not known to the cent while its part is
   // not worked out, and the run at the start books its tax once it is, so it
   // is not moved here as well.
+  // So does a progress invoice a Rechnungskorrektur gave money back of
+  // (#330): which payment paid the work after its day is no longer one
+  // allocation, and its tax stays booked on the day the payment came.
   const unknown = new Set(
-    rows.filter((row) => row.split === null || row.journal === 'pending').map((row) => row.number),
+    rows
+      .filter((row) => row.split === null || row.journal === 'pending' || row.kind === 'release')
+      .map((row) => row.number),
   )
   const candidates = rows.filter(
     (row) => (row.allocatedOn as IsoDate) > workDay && !unknown.has(row.number),

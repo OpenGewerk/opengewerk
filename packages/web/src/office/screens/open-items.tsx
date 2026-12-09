@@ -1415,7 +1415,12 @@ export function ReversePaymentDialog({
     setBusy(true)
 
     try {
-      await reversePayment(payment.id, { creditCents: payment.spread.creditCents })
+      await reversePayment(payment.id, {
+        creditCents: payment.spread.creditCents,
+        ...(payment.spread.releasedCents === undefined
+          ? {}
+          : { releasedCents: payment.spread.releasedCents }),
+      })
       paymentsChanged(queries)
       onDone()
     } catch (error) {

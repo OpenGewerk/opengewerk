@@ -9,6 +9,7 @@ import {
   type DurabilityContent,
   type InstructionContent,
   type InstructionGap,
+  type IsoDate,
   type IssuerContent,
   type LogoContent,
   type RuleSet,
@@ -256,8 +257,11 @@ export async function contentAndGapsOf(
     ? await tx.select({ number: jobs.number }).from(jobs).where(eq(jobs.id, document.jobId))
     : []
 
+  // The order confirmation a delivery note delivers (#299), and the invoice
+  // a correction corrects (#330): both are the predecessor.
   const [confirmation] =
-    document.kind === 'delivery_note' && document.predecessorDocumentId
+    (document.kind === 'delivery_note' || document.kind === 'credit_note') &&
+    document.predecessorDocumentId
       ? await tx
           .select({
             kind: documents.kind,
@@ -315,8 +319,18 @@ export async function contentAndGapsOf(
     // report was filled in, as the customer read them before signing.
     reportFields: await reportFieldContent(tx, document),
     delivers:
-      confirmation?.kind === 'order_confirmation' && confirmation.number !== null
+      document.kind === 'delivery_note' &&
+      confirmation?.kind === 'order_confirmation' &&
+      confirmation.number !== null
         ? { number: confirmation.number, documentDate: confirmation.documentDate }
+        : null,
+    corrects:
+      document.kind === 'credit_note' && confirmation && confirmation.number !== null
+        ? {
+            kind: confirmation.kind,
+            number: confirmation.number,
+            documentDate: confirmation.documentDate as IsoDate,
+          }
         : null,
   })
 

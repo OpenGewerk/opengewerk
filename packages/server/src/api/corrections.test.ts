@@ -1,0 +1,1175 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import type { DocumentContent } from '@opengewerk/domain'
+import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { ApiModule } from './api.module.js'
+import { as, testIdentities as identities } from './test-identity.js'
+import { invoiceable, readyToInvoice } from './test-invoice.js'
+
+/**
+ * The Rechnungskorrektur of #330, as far as its document goes: made as a
+ * draft at an issued invoice, issued with the next number of the invoices
+ * once it lessens what the invoice still asks for, named in its content, no
+ * link of the chain, and a corrected invoice is cancelled no more.
+ */
+
+const north = { id: newId<'tenant'>(), name: 'Elektro Nord GmbH' }
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+let storageRoot: string
+let customerId: string
+
+const standIn: Renderer = () => Promise.resolve(new TextEncoder().encode('%PDF-1.7 Probedruck'))
+
+const office = () => as(north.id, 'office')
+
+interface DocumentRow {
+  readonly id: string
+  readonly kind: string
+  readonly status: string
+  readonly number: string | null
+  readonly predecessorDocumentId: string | null
+  readonly customerId: string
+  readonly taxTreatment: string
+  readonly serviceFrom: string | null
+  readonly serviceUntil: string | null
+  readonly documentDate: string
+}
+
+function http() {
+  return request(app.getHttpServer())
+}
+
+async function draft(kind: string, fields: Record<string, unknown> = {}) {
+  const created = await http()
+    .post('/documents')
+    .set('x-test-identity', office())
+    .send({ customerId, kind, documentDate: '2026-09-18', ...fields })
+    .expect(201)
+
+  return created.body as DocumentRow
+}
+
+async function add(documentId: string, body: Record<string, unknown>) {
+  await http()
+    .post(`/documents/${documentId}/lines`)
+    .set('x-test-identity', office())
+    .send(body)
+    .expect(201)
+}
+
+function issue(documentId: string) {
+  return http().post(`/documents/${documentId}/issue`).set('x-test-identity', office())
+}
+
+function correct(documentId: string) {
+  return http().post(`/documents/${documentId}/corrections`).set('x-test-identity', office())
+}
+
+async function snapshotOf(documentId: string) {
+  const { rows } = await admin.query<{ content: DocumentContent }>(
+    'select content from document_snapshots where document_id = $1',
+    [documentId],
+  )
+
+  return rows[0]?.content
+}
+
+const period = { serviceFrom: '2026-09-01', serviceUntil: '2026-09-15' }
+
+/** A final invoice of 1.000,00 € net, 1.190,00 € gross, issued. */
+async function issuedInvoice(kind = 'final_invoice', fields: Record<string, unknown> = {}) {
+  const invoice = await draft(kind, { ...period, ...fields })
+
+  await add(invoice.id, {
+    designation: 'Zählerschrank setzen',
+    quantityMilli: 1000,
+    unit: 'flat_rate',
+    unitPriceCents: 100_000,
+  })
+
+  return (await issue(invoice.id).expect(201)).body as DocumentRow
+}
+
+/** A draft correction of the invoice with one line of this net amount, a minus for a lessening. */
+async function correctionOf(invoiceId: string, netCents: number) {
+  const correction = (await correct(invoiceId).expect(201)).body as DocumentRow
+
+  await add(correction.id, {
+    designation: 'Nachlass',
+    quantityMilli: 1000,
+    unit: 'flat_rate',
+    unitPriceCents: netCents,
+  })
+
+  return correction
+}
+
+/** Pays this much on the invoice from the card at the invoice, today. */
+async function pay(invoiceId: string, amountCents: number) {
+  const answer = await http()
+    .post(`/documents/${invoiceId}/payments`)
+    .set('x-test-identity', office())
+    .send({ amountCents, receivedOn: '2026-09-20' })
+    .expect(201)
+
+  return (answer.body as { payment: { id: string } }).payment.id
+}
+
+interface OpenItems {
+  readonly invoices: { documentId: string; billedCents: number; openCents: number }[]
+  readonly credits: { paymentId: string; creditCents: number }[]
+}
+
+async function openItems() {
+  const answer = await http()
+    .get(`/payments/open-items?customerId=${customerId}`)
+    .set('x-test-identity', office())
+    .expect(200)
+
+  return answer.body as OpenItems
+}
+
+async function openOf(invoiceId: string) {
+  return (
+    (await openItems()).invoices.find((invoice) => invoice.documentId === invoiceId)?.openCents ?? 0
+  )
+}
+
+async function creditOf(paymentId: string) {
+  return (
+    (await openItems()).credits.find((credit) => credit.paymentId === paymentId)?.creditCents ?? 0
+  )
+}
+
+async function releasesOf(invoiceId: string) {
+  const { rows } = await admin.query<{ payment_id: string; amount_cents: number }>(
+    `select payment_id, amount_cents from payment_allocations
+      where kind = 'release' and document_id = $1 order by created_at`,
+    [invoiceId],
+  )
+
+  return rows
+}
+
+/** A business of its own with SKR03 chosen, under cash accounting when asked, and a customer. */
+async function booking(name: string, cash = false) {
+  const id = newId<'tenant'>()
+
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [id, name])
+  await readyToInvoice(admin, id)
+  await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [id, 'skr03'])
+
+  if (cash) {
+    await http()
+      .post('/settings/parameters')
+      .set('x-test-identity', as(id, 'owner'))
+      .send({ key: 'cash_accounting.permitted', from: '2026-01-01', value: 1 })
+      .expect(201)
+  }
+
+  const customer = await http()
+    .post('/customers')
+    .set('x-test-identity', as(id, 'office'))
+    .send({ kind: 'business', name: 'Bäckerei Hoffmann e.K.', ...invoiceable })
+    .expect(201)
+
+  return { id, customerId: (customer.body as { id: string }).id, office: as(id, 'office') }
+}
+
+async function balanceOf(tenantId: string, account: string): Promise<number> {
+  const { rows } = await admin.query<{ balance: string }>(
+    `select coalesce(sum(case l.side when 'debit' then l.amount_cents else -l.amount_cents end), 0) as balance
+       from journal_lines l join journal_entries e on e.id = l.entry_id
+      where e.tenant_id = $1 and l.account = $2`,
+    [tenantId, account],
+  )
+
+  return Number(rows[0]?.balance ?? 0)
+}
+
+/** An issued invoice of 1.190,00 € in a business of its own. */
+async function invoiceIn(of: Awaited<ReturnType<typeof booking>>) {
+  const at = (path: string) => http().post(path).set('x-test-identity', of.office)
+  const invoice = (
+    await at('/documents')
+      .send({
+        customerId: of.customerId,
+        kind: 'final_invoice',
+        documentDate: '2026-09-18',
+        ...period,
+      })
+      .expect(201)
+  ).body as DocumentRow
+
+  await at(`/documents/${invoice.id}/lines`)
+    .send({
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+    })
+    .expect(201)
+  await at(`/documents/${invoice.id}/issue`).expect(201)
+
+  return invoice
+}
+
+/**
+ * A corrected invoice of 1.190,00 €, 238,00 € taken back, in a business of
+ * its own, with this much paid on it before.
+ */
+async function correctedIn(of: Awaited<ReturnType<typeof booking>>, paidCents = 0) {
+  const at = (path: string) => http().post(path).set('x-test-identity', of.office)
+  const invoice = await invoiceIn(of)
+  const paymentId =
+    paidCents === 0
+      ? null
+      : (
+          (
+            await at('/payments')
+              .send({
+                customerId: of.customerId,
+                amountCents: paidCents,
+                receivedOn: '2026-09-20',
+                // What goes beyond the invoice stays a credit (#327).
+                shares: [{ documentId: invoice.id, amountCents: Math.min(paidCents, 119_000) }],
+              })
+              .expect(201)
+          ).body as { payment: { id: string } }
+        ).payment.id
+  const correction = (await at(`/documents/${invoice.id}/corrections`).expect(201))
+    .body as DocumentRow
+
+  await at(`/documents/${correction.id}/lines`)
+    .send({
+      designation: 'Nachlass',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: -20_000,
+    })
+    .expect(201)
+  await at(`/documents/${correction.id}/issue`).expect(201)
+
+  return { invoice, correction, paymentId }
+}
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [north.id, north.name])
+  await readyToInvoice(admin, north.id)
+
+  storageRoot = mkdtempSync(join(tmpdir(), 'opengewerk-korrektur-'))
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [
+      ApiModule.create(database, identities, {
+        files: new FileStore(storageRoot),
+        renderer: standIn,
+      }),
+    ],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+
+  const customer = await http()
+    .post('/customers')
+    .set('x-test-identity', office())
+    .send({ kind: 'business', name: 'Autohaus Brenner OHG', ...invoiceable })
+    .expect(201)
+
+  customerId = (customer.body as { id: string }).id
+})
+
+afterAll(async () => {
+  await app.close()
+  await database.close()
+  await admin.end()
+  rmSync(storageRoot, { recursive: true, force: true })
+})
+
+describe('a Rechnungskorrektur (#330)', () => {
+  it('is made as a draft at an issued invoice, with its customer, its tax and its time of work', async () => {
+    const invoice = await issuedInvoice()
+    const correction = (await correct(invoice.id).expect(201)).body as DocumentRow
+
+    expect(correction).toMatchObject({
+      kind: 'credit_note',
+      status: 'draft',
+      number: null,
+      predecessorDocumentId: invoice.id,
+      customerId,
+      taxTreatment: invoice.taxTreatment,
+      serviceFrom: '2026-09-01',
+      serviceUntil: '2026-09-15',
+    })
+
+    const { rows } = await admin.query<{ n: number }>(
+      'select count(*)::int as n from document_lines where document_id = $1',
+      [correction.id],
+    )
+
+    expect(rows[0]?.n).toBe(0)
+  })
+
+  it('is made of an issued invoice only', async () => {
+    const open = await draft('final_invoice', period)
+    const quote = await draft('quote')
+
+    expect(((await correct(open.id).expect(409)).body as { message: string }).message).toMatch(
+      /Ein Entwurf wird geändert, nicht korrigiert/u,
+    )
+    expect(((await correct(quote.id).expect(400)).body as { message: string }).message).toMatch(
+      /Korrigiert wird eine Rechnung/u,
+    )
+
+    const cancelled = await issuedInvoice()
+
+    await http()
+      .post(`/documents/${cancelled.id}/cancellation`)
+      .set('x-test-identity', office())
+      .expect(201)
+    expect(((await correct(cancelled.id).expect(409)).body as { message: string }).message).toBe(
+      'Eine stornierte Rechnung wird nicht mehr korrigiert.',
+    )
+
+    const { rows } = await admin.query<{ id: string }>(
+      `select id from documents where kind = 'cancellation_invoice' and predecessor_document_id = $1`,
+      [cancelled.id],
+    )
+
+    expect(
+      ((await correct(rows[0]?.id ?? '').expect(400)).body as { message: string }).message,
+    ).toMatch(/Korrigiert wird eine Rechnung/u)
+  })
+
+  it('is issued with the next number of the invoices, naming the invoice and lessening it', async () => {
+    const invoice = await issuedInvoice()
+    const correction = await correctionOf(invoice.id, -20_000)
+    const issued = (await issue(correction.id).expect(201)).body as DocumentRow
+
+    expect(issued.number?.slice(0, 3)).toBe(invoice.number?.slice(0, 3))
+    expect(Number(issued.number?.slice(-4))).toBe(Number(invoice.number?.slice(-4)) + 1)
+
+    const content = await snapshotOf(correction.id)
+
+    expect(content?.corrects).toEqual({
+      kind: 'final_invoice',
+      number: invoice.number,
+      documentDate: expect.any(String),
+    })
+    expect(content?.billed.grossCents).toBe(-23_800)
+  })
+
+  it('is refused when it does not lessen the invoice, or takes back more than it still asks for', async () => {
+    const invoice = await issuedInvoice()
+    const raising = await correctionOf(invoice.id, 20_000)
+
+    expect(((await issue(raising.id).expect(422)).body as { message: string }).message).toMatch(
+      /Ihr Gesamtbetrag ist kleiner als null/u,
+    )
+
+    // 1.190,00 € asked for: 714,00 € taken back first, then 476,00 € more is
+    // all of it, and one cent more is too much.
+    await issue((await correctionOf(invoice.id, -60_000)).id).expect(201)
+
+    const tooMuch = await correctionOf(invoice.id, -40_001)
+
+    expect(((await issue(tooMuch.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur nimmt 476,01\u00a0€ zurück, die Rechnung ${invoice.number ?? ''} fordert nach ihren Korrekturen aber nur noch 476,00\u00a0€.`,
+    )
+    await issue((await correctionOf(invoice.id, -40_000)).id).expect(201)
+  })
+
+  it('takes the treatment of the tax of the invoice', async () => {
+    const invoice = await issuedInvoice()
+    const correction = await correctionOf(invoice.id, -20_000)
+
+    await http()
+      .patch(`/documents/${correction.id}`)
+      .set('x-test-identity', office())
+      .send({ taxTreatment: 'small_business' })
+      .expect(200)
+    expect(((await issue(correction.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur rechnet die Umsatzsteuer wie die Rechnung ${invoice.number ?? ''}, die sie korrigiert.`,
+    )
+  })
+
+  it('goes to the customer of the invoice and stays a Rechnungskorrektur', async () => {
+    const invoice = await issuedInvoice()
+    const other = (
+      await http()
+        .post('/customers')
+        .set('x-test-identity', office())
+        .send({ kind: 'business', name: 'Fremdfirma Probe GmbH', ...invoiceable })
+        .expect(201)
+    ).body as { id: string }
+    const elsewhere = await correctionOf(invoice.id, -20_000)
+
+    await http()
+      .patch(`/documents/${elsewhere.id}`)
+      .set('x-test-identity', office())
+      .send({ customerId: other.id })
+      .expect(200)
+    expect(((await issue(elsewhere.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur geht an den Kunden der Rechnung ${invoice.number ?? ''}, die sie korrigiert.`,
+    )
+
+    // Made into an invoice of its own, it would be a second link behind the invoice.
+    const turned = await correctionOf(invoice.id, 20_000)
+
+    await http()
+      .patch(`/documents/${turned.id}`)
+      .set('x-test-identity', office())
+      .send({ kind: 'final_invoice' })
+      .expect(200)
+    expect(((await issue(turned.id).expect(422)).body as { message: string }).message).toBe(
+      'Aus einem Beleg der Art Rechnung entsteht keine Rechnung.',
+    )
+  })
+
+  it('takes back no more than is left besides a cash discount granted', async () => {
+    const invoice = await issuedInvoice('final_invoice', {
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+
+    await http()
+      .post('/payments')
+      .set('x-test-identity', office())
+      .send({
+        customerId,
+        amountCents: 116_620,
+        receivedOn: '2026-09-20',
+        shares: [{ documentId: invoice.id, amountCents: 116_620, discountCents: 2_380 }],
+      })
+      .expect(201)
+
+    // 23,80 € of the 1.190,00 € were granted as a discount and stay granted.
+    const tooMuch = await correctionOf(invoice.id, -99_000)
+
+    expect(((await issue(tooMuch.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur nimmt 1.178,10\u00a0€ zurück, die Rechnung ${invoice.number ?? ''} fordert nach ` +
+        'ihren Korrekturen und dem gewährten Skonto aber nur noch 1.166,20\u00a0€.',
+    )
+    // As much as is left goes through, and all of the money goes back.
+    await issue((await correctionOf(invoice.id, -98_000)).id).expect(201)
+    expect(await openOf(invoice.id)).toBe(0)
+  })
+
+  it('lessens each rate by no more than the invoice asks for at it', async () => {
+    const invoice = await draft('final_invoice', period)
+
+    await add(invoice.id, {
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+    })
+    await add(invoice.id, {
+      designation: 'Fachbuch',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+      vatRate: 'reduced',
+    })
+    await issue(invoice.id).expect(201)
+
+    // 1.785,00 € at 19 % is less than the 2.260,00 € asked for, and more than the 1.190,00 € at 19 %.
+    const tooMuch = await correctionOf(invoice.id, -150_000)
+
+    expect(((await issue(tooMuch.id).expect(422)).body as { message: string }).message).toMatch(
+      /^Die Rechnungskorrektur mindert zu 19 % 1\.785,00.€, die Rechnung .* fordert zu diesem Satz nach ihren Korrekturen aber nur noch 1\.190,00.€\.$/,
+    )
+    await issue((await correctionOf(invoice.id, -100_000)).id).expect(201)
+  })
+
+  it('keeps the time of the work of the invoice, which decides the rate', async () => {
+    const invoice = await issuedInvoice()
+    const moved = await correctionOf(invoice.id, -20_000)
+
+    await http()
+      .patch(`/documents/${moved.id}`)
+      .set('x-test-identity', office())
+      .send({ serviceFrom: '2026-10-01', serviceUntil: '2026-10-02' })
+      .expect(200)
+    expect(((await issue(moved.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur hat den Leistungszeitraum der Rechnung ${invoice.number ?? ''}, die sie korrigiert.`,
+    )
+  })
+
+  it('lessens a rate by no more than is left at it besides a cash discount granted', async () => {
+    const invoice = await draft('final_invoice', {
+      ...period,
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+
+    await add(invoice.id, {
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+    })
+    await add(invoice.id, {
+      designation: 'Fachbuch',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+      vatRate: 'reduced',
+    })
+    await issue(invoice.id).expect(201)
+    // 2 % of 2.260,00 € granted: 23,80 € at 19 %, 21,40 € at 7 %.
+    await http()
+      .post('/payments')
+      .set('x-test-identity', office())
+      .send({
+        customerId,
+        amountCents: 221_480,
+        receivedOn: '2026-09-20',
+        shares: [{ documentId: invoice.id, amountCents: 221_480, discountCents: 4_520 }],
+      })
+      .expect(201)
+
+    const tooMuch = await correctionOf(invoice.id, -100_000)
+
+    expect(((await issue(tooMuch.id).expect(422)).body as { message: string }).message).toMatch(
+      /^Die Rechnungskorrektur mindert zu 19 % 1\.190,00.€, die Rechnung .* nur noch 1\.166,20.€\.$/,
+    )
+  })
+
+  it('offers the cash discount on what the invoice asks for after its corrections', async () => {
+    const invoice = await issuedInvoice('final_invoice', {
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+
+    await issue((await correctionOf(invoice.id, -50_000)).id).expect(201)
+
+    // 2 % of 595,00 €, not of the 1.190,00 € printed.
+    const card = (
+      await http()
+        .get(`/documents/${invoice.id}/payments`)
+        .set('x-test-identity', office())
+        .expect(200)
+    ).body as { billedCents: number; cashDiscount: { amountCents: number } | null }
+
+    expect(card.billedCents).toBe(59_500)
+    expect(card.cashDiscount?.amountCents).toBe(1_190)
+
+    const listed = (
+      await http()
+        .get(`/payments/open-items?customerId=${customerId}`)
+        .set('x-test-identity', office())
+        .expect(200)
+    ).body as { invoices: { documentId: string; cashDiscount: { amountCents: number } | null }[] }
+
+    expect(
+      listed.invoices.find((each) => each.documentId === invoice.id)?.cashDiscount?.amountCents,
+    ).toBe(1_190)
+
+    const pay = (amountCents: number, discountCents: number) =>
+      http()
+        .post(`/documents/${invoice.id}/payments`)
+        .set('x-test-identity', office())
+        .send({ amountCents, receivedOn: '2026-09-20', discountCents })
+
+    await pay(57_120, 2_380).expect(422)
+    await pay(58_310, 1_190).expect(201)
+    expect(await openOf(invoice.id)).toBe(0)
+  })
+
+  it('takes the day of the supply of an invoice without a period, which decides its rate', async () => {
+    const progress = await draft('progress_invoice')
+
+    await add(progress.id, {
+      designation: 'Leistungsstand Rohinstallation',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+    })
+
+    const issued = (await issue(progress.id).expect(201)).body as DocumentRow
+    const correction = (await correct(progress.id).expect(201)).body as DocumentRow
+
+    expect(correction.serviceFrom).toBe(issued.documentDate)
+    expect(correction.serviceUntil).toBeNull()
+    await add(correction.id, {
+      designation: 'Nachlass',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: -10_000,
+    })
+    await issue(correction.id).expect(201)
+  })
+
+  it('lessens the tax at a rate by no more than the invoice charged, however the corrections round', async () => {
+    const invoice = await draft('final_invoice', period)
+
+    // 0,11 € net, 0,02 € tax, 0,13 € gross.
+    await add(invoice.id, {
+      designation: 'Kleinteil',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 11,
+    })
+    await issue(invoice.id).expect(201)
+    // Each 0,03 € net rounds to 0,01 € tax: after two, no tax is left.
+    await issue((await correctionOf(invoice.id, -3)).id).expect(201)
+    await issue((await correctionOf(invoice.id, -3)).id).expect(201)
+
+    const third = await correctionOf(invoice.id, -3)
+
+    expect(((await issue(third.id).expect(422)).body as { message: string }).message).toMatch(
+      /^Die Rechnungskorrektur mindert zu 19 % 0,03.€ Entgelt und 0,01.€ Umsatzsteuer, die Rechnung .* aber nur noch 0,05.€ Entgelt und 0,00.€ Umsatzsteuer aus\.$/,
+    )
+  })
+
+  it('takes the day of the maintenance a recurring invoice names, even before its period', async () => {
+    const recurring = await draft('recurring_invoice', {
+      serviceFrom: '2026-08-01',
+      serviceUntil: '2026-08-31',
+    })
+
+    await add(recurring.id, {
+      designation: 'Wartungspauschale August',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 10_000,
+    })
+    // The last maintenance before the period, as a contract paid by the
+    // visit names it; set as the deadline engine sets it.
+    await admin.query('update documents set supply_on = $1 where id = $2', [
+      '2026-03-10',
+      recurring.id,
+    ])
+    await issue(recurring.id).expect(201)
+
+    const correction = (await correct(recurring.id).expect(201)).body as DocumentRow
+
+    expect([correction.serviceFrom, correction.serviceUntil]).toEqual(['2026-03-10', null])
+    await add(correction.id, {
+      designation: 'Nachlass',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: -1_000,
+    })
+    await issue(correction.id).expect(201)
+  })
+
+  it('stays with the rates of the invoice, also for a line with a plus', async () => {
+    const invoice = await issuedInvoice()
+    const elsewhere = await correctionOf(invoice.id, -50_000)
+
+    await add(elsewhere.id, {
+      designation: 'Fachbuch',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 20_000,
+      vatRate: 'reduced',
+    })
+    expect(((await issue(elsewhere.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur rechnet Positionen zu 7 %, die Rechnung ${invoice.number ?? ''} hat zu diesem Satz keine. Eine Korrektur bleibt bei den Steuersätzen der Rechnung.`,
+    )
+  })
+
+  it('gives back to the payment that paid last, not to one an earlier correction gave back to', async () => {
+    const invoice = await issuedInvoice()
+    const payOn = async (amountCents: number, receivedOn: string) =>
+      (
+        (
+          await http()
+            .post(`/documents/${invoice.id}/payments`)
+            .set('x-test-identity', office())
+            .send({ amountCents, receivedOn })
+            .expect(201)
+        ).body as { payment: { id: string } }
+      ).payment.id
+    const first = await payOn(60_000, '2026-09-20')
+    const second = await payOn(59_000, '2026-09-21')
+
+    await issue((await correctionOf(invoice.id, -20_000)).id).expect(201)
+    await http()
+      .post(`/payments/${first}/reversal`)
+      .set('x-test-identity', office())
+      .send({})
+      .expect(200)
+
+    const third = await payOn(60_000, '2026-10-01')
+
+    await issue((await correctionOf(invoice.id, -10_000)).id).expect(201)
+    // The second correction gives back from the payment of 01.10., the last.
+    expect((await releasesOf(invoice.id)).map((release) => release.payment_id)).toEqual([
+      second,
+      third,
+    ])
+  })
+
+  it('names at each part of a payment what went back of it', async () => {
+    const invoice = await issuedInvoice()
+    const paid = (
+      (
+        await http()
+          .post('/payments')
+          .set('x-test-identity', office())
+          .send({
+            customerId,
+            amountCents: 129_000,
+            receivedOn: '2026-09-20',
+            shares: [{ documentId: invoice.id, amountCents: 60_000 }],
+          })
+          .expect(201)
+      ).body as { payment: { id: string } }
+    ).payment.id
+
+    await http()
+      .post(`/payments/${paid}/set-offs`)
+      .set('x-test-identity', office())
+      .send({ documentId: invoice.id, amountCents: 59_000, on: '2026-09-25' })
+      .expect(201)
+    await issue((await correctionOf(invoice.id, -80_000)).id).expect(201)
+
+    const card = (
+      await http()
+        .get(`/documents/${invoice.id}/payments`)
+        .set('x-test-identity', office())
+        .expect(200)
+    ).body as { payments: { amountCents: number; releasedCents: number }[] }
+
+    // 952,00 € back: all of the 590,00 € set off last, 362,00 € of the 600,00 €.
+    expect(card.payments.map((part) => [part.amountCents, part.releasedCents])).toEqual([
+      [60_000, 36_200],
+      [59_000, 59_000],
+    ])
+  })
+
+  it('is no link of the chain, and an invoice may have more than one', async () => {
+    const progress = await issuedInvoice('progress_invoice')
+
+    await issue((await correctionOf(progress.id, -10_000)).id).expect(201)
+    await issue((await correctionOf(progress.id, -10_000)).id).expect(201)
+
+    // The chain goes on behind the invoice.
+    await http()
+      .post(`/documents/${progress.id}/successors`)
+      .set('x-test-identity', office())
+      .send({ kind: 'final_invoice', documentDate: '2026-09-18' })
+      .expect(201)
+  })
+
+  it('takes a corrected progress invoice off a final invoice by what it asks for after its corrections', async () => {
+    const accrual = await booking('Soll-Betrieb mit Abschlag')
+    const at = (path: string) => http().post(path).set('x-test-identity', accrual.office)
+    const line = (unitPriceCents: number) => ({
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents,
+    })
+    const progress = (
+      await at('/documents')
+        .send({
+          customerId: accrual.customerId,
+          kind: 'progress_invoice',
+          documentDate: '2026-09-18',
+          ...period,
+        })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${progress.id}/lines`).send(line(100_000)).expect(201)
+
+    const issued = (await at(`/documents/${progress.id}/issue`).expect(201)).body as DocumentRow
+    const correction = (await at(`/documents/${progress.id}/corrections`).expect(201))
+      .body as DocumentRow
+
+    await at(`/documents/${correction.id}/lines`).send(line(-20_000)).expect(201)
+    await at(`/documents/${correction.id}/issue`).expect(201)
+    // A progress invoice owes its tax with the payment: it comes off the tax not due.
+    expect(await balanceOf(accrual.id, '1766')).toBe(-19_000 + 3_800)
+    expect(await balanceOf(accrual.id, '1776')).toBe(0)
+
+    // A second correction, drafted before the final invoice and issued after it.
+    const late = (await at(`/documents/${progress.id}/corrections`).expect(201)).body as DocumentRow
+
+    await at(`/documents/${late.id}/lines`).send(line(-10_000)).expect(201)
+
+    const final = (
+      await at(`/documents/${progress.id}/successors`)
+        .send({ kind: 'final_invoice', documentDate: '2026-09-18' })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${final.id}/issue`)
+      .send({ received: { [issued.number ?? '']: 0 } })
+      .expect(201)
+    // The final invoice, with the lines of the progress invoice, books the
+    // whole work and takes off what the progress invoice booked after its
+    // correction, nothing more.
+    expect(await balanceOf(accrual.id, '8400')).toBe(-100_000)
+    expect(await balanceOf(accrual.id, '1776')).toBe(-19_000)
+    expect(await balanceOf(accrual.id, '1766')).toBe(0)
+
+    // Taken off, the progress invoice is corrected no more.
+    const { rows } = await admin.query<{ number: string }>(
+      'select number from documents where id = $1',
+      [final.id],
+    )
+    const number = rows[0]?.number ?? ''
+    const sentence =
+      `Die Schlussrechnung ${number} zieht die Abschlagsrechnung ${issued.number ?? ''} ` +
+      `schon ab. Was nicht mehr stimmt, korrigiert deshalb eine Rechnungskorrektur der Schlussrechnung ${number}.`
+
+    expect(
+      ((await at(`/documents/${progress.id}/corrections`).expect(409)).body as { message: string })
+        .message,
+    ).toBe(sentence)
+    expect(
+      ((await at(`/documents/${late.id}/issue`).expect(409)).body as { message: string }).message,
+    ).toBe(sentence)
+  })
+
+  it('moves no tax with money going back once a final invoice booked the whole work', async () => {
+    const accrual = await booking('Soll-Betrieb mit bezahltem Abschlag')
+    const at = (path: string) => http().post(path).set('x-test-identity', accrual.office)
+    const line = (unitPriceCents: number) => ({
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents,
+    })
+    const progress = (
+      await at('/documents')
+        .send({
+          customerId: accrual.customerId,
+          kind: 'progress_invoice',
+          documentDate: '2026-09-18',
+          serviceFrom: '2026-09-01',
+          serviceUntil: '2026-09-30',
+        })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${progress.id}/lines`).send(line(100_000)).expect(201)
+
+    const issued = (await at(`/documents/${progress.id}/issue`).expect(201)).body as DocumentRow
+    // Paid in full before the work was done, a payment in advance.
+    const paid = (
+      await at('/payments')
+        .send({
+          customerId: accrual.customerId,
+          amountCents: 119_000,
+          receivedOn: '2026-09-20',
+          shares: [{ documentId: progress.id, amountCents: 119_000 }],
+        })
+        .expect(201)
+    ).body as { payment: { id: string } }
+    const correction = (await at(`/documents/${progress.id}/corrections`).expect(201))
+      .body as DocumentRow
+
+    await at(`/documents/${correction.id}/lines`).send(line(-20_000)).expect(201)
+    await at(`/documents/${correction.id}/issue`).expect(201)
+
+    // Before the final invoice, a payment in advance paid back takes its tax back.
+    const before = await balanceOf(accrual.id, '1776')
+
+    await at(`/payments/${paid.payment.id}/refunds`)
+      .send({ amountCents: 11_900, on: '2026-10-01' })
+      .expect(201)
+    expect(await balanceOf(accrual.id, '1776')).toBe(before + 1_900)
+
+    const final = (
+      await at(`/documents/${progress.id}/successors`)
+        .send({ kind: 'final_invoice', documentDate: '2026-10-05' })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${final.id}/issue`)
+      .send({ received: { [issued.number ?? '']: 95_200 } })
+      .expect(201)
+
+    // What came in by then came on 20.09.: the correction brought no money.
+    const { rows: frozen } = await admin.query<{
+      content: { deductions: { receivedOn: string | null }[] }
+    }>('select content from document_snapshots where document_id = $1', [final.id])
+
+    expect(frozen[0]?.content.deductions[0]?.receivedOn).toBe('2026-09-20')
+
+    // After it, the final invoice has the tax of the whole work.
+    const due = await balanceOf(accrual.id, '1776')
+    const notDue = await balanceOf(accrual.id, '1766')
+
+    await at(`/payments/${paid.payment.id}/refunds`)
+      .send({ amountCents: 11_900, on: '2026-10-06' })
+      .expect(201)
+    expect(await balanceOf(accrual.id, '1776')).toBe(due)
+    expect(await balanceOf(accrual.id, '1766')).toBe(notDue)
+  })
+
+  it('leaves the tax of a late payment where it is once a correction gave money of it back', async () => {
+    const accrual = await booking('Soll-Betrieb mit spätem Abschlag')
+    const at = (path: string) => http().post(path).set('x-test-identity', accrual.office)
+    const line = (unitPriceCents: number) => ({
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents,
+    })
+    const progress = (
+      await at('/documents')
+        .send({
+          customerId: accrual.customerId,
+          kind: 'progress_invoice',
+          documentDate: '2026-09-18',
+          ...period,
+        })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${progress.id}/lines`).send(line(100_000)).expect(201)
+
+    const issued = (await at(`/documents/${progress.id}/issue`).expect(201)).body as DocumentRow
+    // Paid after the day of the work.
+    const paid = (
+      await at('/payments')
+        .send({
+          customerId: accrual.customerId,
+          amountCents: 119_000,
+          receivedOn: '2026-09-20',
+          shares: [{ documentId: progress.id, amountCents: 119_000 }],
+        })
+        .expect(201)
+    ).body as { payment: { id: string } }
+    const correction = (await at(`/documents/${progress.id}/corrections`).expect(201))
+      .body as DocumentRow
+
+    await at(`/documents/${correction.id}/lines`).send(line(-20_000)).expect(201)
+    await at(`/documents/${correction.id}/issue`).expect(201)
+
+    const final = (
+      await at(`/documents/${progress.id}/successors`)
+        .send({ kind: 'final_invoice', documentDate: '2026-10-05' })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${final.id}/issue`)
+      .send({ received: { [issued.number ?? '']: 95_200 } })
+      .expect(201)
+
+    const { rows } = await admin.query<{ reversed: string }>(
+      `select count(*) as reversed from journal_entries r
+         join journal_entries e on e.id = r.reverses_id
+        where e.payment_id = $1`,
+      [paid.payment.id],
+    )
+
+    expect(Number(rows[0]?.reversed)).toBe(0)
+  })
+
+  it('lessens what is open on an invoice nothing or a part came in on', async () => {
+    const unpaid = await issuedInvoice()
+
+    await issue((await correctionOf(unpaid.id, -20_000)).id).expect(201)
+    expect(await openOf(unpaid.id)).toBe(119_000 - 23_800)
+
+    const part = await issuedInvoice()
+
+    await pay(part.id, 50_000)
+    await issue((await correctionOf(part.id, -20_000)).id).expect(201)
+    expect(await openOf(part.id)).toBe(119_000 - 50_000 - 23_800)
+    // Less than was open: nothing goes back.
+    expect(await releasesOf(part.id)).toEqual([])
+  })
+
+  it('gives back what goes beyond what is open as the credit of the payment that came last', async () => {
+    const invoice = await issuedInvoice()
+    const first = await pay(invoice.id, 100_000)
+    const last = await pay(invoice.id, 19_000)
+
+    // 238,00 € taken back of an invoice paid in full: 190,00 € from the last
+    // payment, which paid that much, 48,00 € from the one before.
+    await issue((await correctionOf(invoice.id, -20_000)).id).expect(201)
+    expect(await releasesOf(invoice.id)).toEqual([
+      { payment_id: last, amount_cents: 19_000 },
+      { payment_id: first, amount_cents: 4_800 },
+    ])
+    expect(await openOf(invoice.id)).toBe(0)
+    expect(await creditOf(last)).toBe(19_000)
+    expect(await creditOf(first)).toBe(4_800)
+
+    // A second correction gives back further, from what is still paid.
+    await issue((await correctionOf(invoice.id, -10_000)).id).expect(201)
+    expect(await creditOf(first)).toBe(4_800 + 11_900)
+  })
+
+  it('opens the invoice again for what it asks for after its corrections when a payment is reversed', async () => {
+    const invoice = await issuedInvoice()
+    const paid = await pay(invoice.id, 119_000)
+
+    await issue((await correctionOf(invoice.id, -20_000)).id).expect(201)
+    expect(await creditOf(paid)).toBe(23_800)
+
+    // What the dialog of the reversal names: what the payment still pays on
+    // the invoice, and the credit, together the payment.
+    const card = (
+      await http()
+        .get(`/documents/${invoice.id}/payments`)
+        .set('x-test-identity', office())
+        .expect(200)
+    ).body as {
+      payments: {
+        releasedCents: number
+        spread: { invoices: { amountCents: number }[]; creditCents: number }
+      }[]
+    }
+
+    // The card at the invoice names what went back as credit.
+    expect(card.payments[0]?.releasedCents).toBe(23_800)
+
+    expect(card.payments[0]?.spread.invoices.map((part) => part.amountCents)).toEqual([95_200])
+    expect(card.payments[0]?.spread.creditCents).toBe(23_800)
+
+    // Confirmed against a credit that came another way, the reversal waits:
+    // what was released says it (#330).
+    await http()
+      .post(`/payments/${paid}/reversal`)
+      .set('x-test-identity', office())
+      .send({ creditCents: 23_800, releasedCents: 0 })
+      .expect(422)
+    // What was released alone is checked as well.
+    await http()
+      .post(`/payments/${paid}/reversal`)
+      .set('x-test-identity', office())
+      .send({ releasedCents: 0 })
+      .expect(422)
+    await http()
+      .post(`/payments/${paid}/reversal`)
+      .set('x-test-identity', office())
+      .send({ creditCents: 23_800, releasedCents: 23_800 })
+      .expect(200)
+    expect(await openOf(invoice.id)).toBe(119_000 - 23_800)
+    expect(await creditOf(paid)).toBe(0)
+  })
+
+  it('books the lessening of revenue and tax against receivables, as the invoice was taxed', async () => {
+    const accrual = await booking('Betrieb unter Soll-Versteuerung')
+
+    await correctedIn(accrual)
+    // 1.190,00 € booked, 238,00 € taken back: on receivables, revenue and the tax due.
+    expect(await balanceOf(accrual.id, '1400')).toBe(119_000 - 23_800)
+    expect(await balanceOf(accrual.id, '8400')).toBe(-100_000 + 20_000)
+    expect(await balanceOf(accrual.id, '1776')).toBe(-19_000 + 3_800)
+
+    const cash = await booking('Betrieb unter Ist-Versteuerung', true)
+
+    await correctedIn(cash)
+    // Under cash accounting the tax comes off the tax not due.
+    expect(await balanceOf(cash.id, '1766')).toBe(-19_000 + 3_800)
+    expect(await balanceOf(cash.id, '1776')).toBe(0)
+  })
+
+  it('moves the tax of a part paid back with the money under cash accounting', async () => {
+    const cash = await booking('Ist-Betrieb mit Rückzahlung', true)
+    const at = (path: string) => http().post(path).set('x-test-identity', cash.office)
+    const { paymentId } = await correctedIn(cash, 119_000)
+
+    // Paid in full, the tax was due; the correction took its part off the tax not due.
+    expect(await balanceOf(cash.id, '1776')).toBe(-19_000)
+    expect(await balanceOf(cash.id, '1766')).toBe(3_800)
+
+    // Half of the credit paid back: half of the tax of the correction comes off.
+    await at(`/payments/${paymentId}/refunds`)
+      .send({ amountCents: 11_900, on: '2026-10-01' })
+      .expect(201)
+    expect(await balanceOf(cash.id, '1776')).toBe(-19_000 + 1_900)
+    expect(await balanceOf(cash.id, '1766')).toBe(1_900)
+
+    // The other half set off against a second invoice: its own tax falls due,
+    // the tax of the correction comes off.
+    const second = await invoiceIn(cash)
+
+    await at(`/payments/${paymentId}/set-offs`)
+      .send({ documentId: second.id, amountCents: 11_900, on: '2026-10-01' })
+      .expect(201)
+    // Due: 152,00 € of the first, 19,00 € of the second; not due the rest of the second.
+    expect(await balanceOf(cash.id, '1776')).toBe(-17_100)
+    expect(await balanceOf(cash.id, '1766')).toBe(-17_100)
+  })
+
+  it('gives back the tax of releases before what was paid beyond an invoice', async () => {
+    const cash = await booking('Ist-Betrieb mit Überzahlung', true)
+    const at = (path: string) => http().post(path).set('x-test-identity', cash.office)
+    // 100,00 € paid beyond the invoice, 238,00 € released by the correction.
+    const { paymentId } = await correctedIn(cash, 129_000)
+
+    await at(`/payments/${paymentId}/refunds`)
+      .send({ amountCents: 23_800, on: '2026-10-01' })
+      .expect(201)
+    expect(await balanceOf(cash.id, '1776')).toBe(-19_000 + 3_800)
+
+    // The overpayment paid back carries no tax.
+    await at(`/payments/${paymentId}/refunds`)
+      .send({ amountCents: 10_000, on: '2026-10-01' })
+      .expect(201)
+    expect(await balanceOf(cash.id, '1776')).toBe(-19_000 + 3_800)
+    expect(await balanceOf(cash.id, '1766')).toBe(0)
+  })
+
+  it('moves no tax with the money where the tax went with the work', async () => {
+    const accrual = await booking('Soll-Betrieb mit Rückzahlung')
+    const { paymentId } = await correctedIn(accrual, 119_000)
+
+    expect(await balanceOf(accrual.id, '1776')).toBe(-19_000 + 3_800)
+    await http()
+      .post(`/payments/${paymentId}/refunds`)
+      .set('x-test-identity', accrual.office)
+      .send({ amountCents: 23_800, on: '2026-10-01' })
+      .expect(201)
+    expect(await balanceOf(accrual.id, '1776')).toBe(-19_000 + 3_800)
+    expect(await balanceOf(accrual.id, '1766')).toBe(0)
+  })
+
+  it('keeps the corrected invoice from being cancelled, and a draft correction of a cancelled one from being issued', async () => {
+    const invoice = await issuedInvoice()
+    const correction = await correctionOf(invoice.id, -20_000)
+    const issued = (await issue(correction.id).expect(201)).body as DocumentRow
+
+    expect(
+      (
+        (
+          await http()
+            .post(`/documents/${invoice.id}/cancellation`)
+            .set('x-test-identity', office())
+            .expect(409)
+        ).body as { message: string }
+      ).message,
+    ).toBe(
+      `Zu dieser Rechnung gibt es die Rechnungskorrektur ${issued.number ?? ''}. Eine korrigierte Rechnung wird nicht storniert: Was noch nicht stimmt, korrigiert eine weitere Rechnungskorrektur.`,
+    )
+
+    const other = await issuedInvoice()
+    const waiting = await correctionOf(other.id, -20_000)
+
+    await http()
+      .post(`/documents/${other.id}/cancellation`)
+      .set('x-test-identity', office())
+      .expect(201)
+    expect(((await issue(waiting.id).expect(409)).body as { message: string }).message).toBe(
+      `Die Rechnung ${other.number ?? ''} ist storniert. Eine stornierte Rechnung wird nicht mehr korrigiert.`,
+    )
+  })
+})

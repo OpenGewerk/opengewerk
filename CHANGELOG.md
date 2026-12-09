@@ -9,6 +9,27 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Rechnungskorrektur (#330). An einer festgeschriebenen Rechnung legt „Rechnungskorrektur“ einen Entwurf an, mit Kunde,
+  Auftrag und Umsatzsteuer der Rechnung und eigenen Positionen mit Minus: ein Nachlass oder über „Position aus der
+  Rechnung“ eine Position der Rechnung mit der zurückgenommenen Menge. Festgeschrieben nimmt sie die nächste Nummer der
+  Rechnungen und mindert, was die Rechnung fordert; mehr als die Rechnung nach ihren Korrekturen fordert, nimmt sie
+  nicht zurück, auch nicht zu einem einzelnen Steuersatz, und sie bleibt bei den Steuersätzen der Rechnung. Was schon bezahlt war und darüber hinausgeht, wird Guthaben des Kunden, zuerst der Zahlung, die zuletzt
+  etwas auf die Rechnung brachte, bis zu allem, was sie dort als Geld gezahlt hat (Zuordnungsart `release`, Migration 0181). Gebucht wird sie als Minderung der Erlöse samt Umsatzsteuer, so
+  versteuert wie die Rechnung; unter Ist-Versteuerung und bei einer Abschlagsrechnung sinkt die schon fällige Steuer
+  erst, wenn das Guthaben zurückgezahlt oder verrechnet wird (§ 17 Abs. 1 UStG). Die E-Rechnung ist eine Gutschrift
+  (381) mit positiven Beträgen und dem Verweis auf die Rechnung; das PDF nennt die Rechnung im ersten Satz. Eine
+  Schlussrechnung zieht eine korrigierte Abschlagsrechnung mit dem ab, was diese nach ihren Korrekturen fordert. Eine
+  korrigierte Rechnung wird nicht mehr storniert, und eine Abschlagsrechnung, die eine Schluss- oder Abschlagsrechnung
+  schon abzieht, nicht mehr korrigiert. „Gutschrift“ heißt in der Oberfläche überall „Rechnungskorrektur“. Warum: Eine
+  Rechnung ließ sich nur ganz stornieren, ein Nachlass oder eine Rücknahme nach dem Festschreiben ging nicht, und das
+  Wort Gutschrift meint im Umsatzsteuergesetz die Rechnung, die der Kunde ausstellt.
+  Einschränkung: Hat eine Korrektur einer Abschlagsrechnung Geld als Guthaben freigegeben, verlegt die Schlussrechnung
+  unter Soll-Versteuerung die Steuer von Zahlungen nach dem Tag der Arbeit nicht mehr auf diesen Tag; sie bleibt am
+  Tag der Zahlung gebucht, wie bei Zahlungen von vor #327. Bei einer Rechnung mit mehreren
+  Steuersätzen, die nur zum Teil bezahlt ist, verteilt eine Korrektur die bezahlten Anteile nicht neu auf die Sätze, die
+  danach noch gefordert sind; die Summe stimmt, die Aufteilung je Satz nicht immer (#1236). Eine Rechnungskorrektur
+  nimmt nicht mehr zurück, als neben einem gewährten Skonto noch steht. Nach einer Korrektur rechnet das Skonto mit dem, was die Rechnung noch fordert, zum gedruckten Satz und bis zum gedruckten Tag.
+
 - Zahlungsbedingungen je Kunde und Skonto (#329). Ein Kunde kann ein eigenes Zahlungsziel und ein Skonto haben,
   zwischen der Einstellung des Betriebs und dem eigenen eines Belegs; ein Beleg kann ein eigenes Skonto haben oder mit
   0 und 0 keins. Die Rechnung nennt das Skonto mit dem letzten Tag, dem Betrag und dem, was dann zu zahlen ist, auch in

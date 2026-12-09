@@ -18,6 +18,7 @@ import {
   continuesChain,
   declinedOfferRefusal,
   currentContent,
+  type BilledAmount,
   type CustomerId,
   type DeductionContent,
   defaultPatterns,
@@ -58,7 +59,7 @@ import {
   requireSomething,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 
 import { assignDocumentNumber } from '../database/number-ranges.js'
 import {
@@ -87,7 +88,14 @@ import { BookingRefused } from '../database/journal.js'
 import { choicesOf } from '../documents/instructions.js'
 import { proposedTreatment } from '../documents/treatment.js'
 import { documentTitle } from '../documents/template.js'
-import { keptByFinal, PaymentRefused, reversePayment } from '../payments/payments.js'
+import {
+  bookCorrection,
+  keptByFinal,
+  lockPaymentsOfInvoice,
+  PaymentRefused,
+  releaseForCorrection,
+  reversePayment,
+} from '../payments/payments.js'
 import { RequiresPermission } from './authorization.js'
 import { requireReferences } from './references.js'
 import { eInvoiceRefusals } from './e-invoice.controller.js'
@@ -613,6 +621,12 @@ export class DocumentsController {
         }
       }
 
+      // The payments a Rechnungskorrektur may give something back to, before
+      // anything is written (#330).
+      if (existing.kind === 'credit_note' && existing.predecessorDocumentId !== null) {
+        await lockPaymentsOfInvoice(tx, existing.predecessorDocumentId)
+      }
+
       // One moment for the date and the issuing, so that an invoice issued
       // across midnight in Germany is not dated the day before its issue.
       // Dated before the line of the surcharge is worked out the last time:
@@ -658,6 +672,12 @@ export class DocumentsController {
         throw lacking(missing)
       }
 
+      if (content.kind === 'credit_note') {
+        await checkCorrection(tx, dated, content)
+      } else {
+        await checkSuccessor(tx, dated)
+      }
+
       const unconfirmed = closesProgressInvoices(content)
         ? unconfirmedPayments(content.deductions, body)
         : []
@@ -672,7 +692,28 @@ export class DocumentsController {
         })
       }
 
-      return issueWith(tx, identity, dated, content, issuedAt)
+      const issued = await issueWith(tx, identity, dated, content, issuedAt)
+
+      // What the correction took off an invoice its payments had paid goes
+      // back to them as the customer's credit (#330).
+      if (content.kind === 'credit_note' && dated.predecessorDocumentId !== null) {
+        await releaseForCorrection(tx, identity.tenantId, {
+          id: dated.id,
+          invoiceId: dated.predecessorDocumentId,
+          on: content.documentDate,
+          billed: content.billed,
+        })
+        await bookCorrection(tx, identity.tenantId, {
+          id: dated.id,
+          number: issued.number,
+          invoiceId: dated.predecessorDocumentId,
+          on: content.documentDate,
+          taxTreatment: content.taxTreatment,
+          billed: content.billed,
+        })
+      }
+
+      return issued
     })
   }
 
@@ -982,6 +1023,86 @@ export class DocumentsController {
   }
 
   /**
+   * A Rechnungskorrektur of an issued invoice (#330), as a draft: the
+   * customer, the job, the site, the time of the work and the treatment of
+   * the tax come from the invoice, the lines the office writes, a discount or
+   * lines of the invoice with the quantity taken back, their amounts with the
+   * minus sign. Decided by Moritz on 09.12.2026.
+   *
+   * It names the invoice as its predecessor and is no link of the chain
+   * (`continuesChain`, the index `documents_one_successor`): the chain goes
+   * on behind the invoice, as after a cancellation, and an invoice may have
+   * more than one correction. Its right is the right to write documents, as
+   * for every draft; issuing it takes the right to issue.
+   */
+  @Post(':id/corrections')
+  @RequiresPermission('document.write')
+  async correction(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
+    return this.database.forTenant(identity, async (tx) => {
+      // A key share, as a successor reads its predecessor: the cancellation
+      // of the invoice, which locks it for update, waits for this or this for
+      // it, and whichever comes second sees what the first left.
+      const [invoice] = await tx
+        .select()
+        .from(documents)
+        .where(and(eq(documents.id, id as DocumentId), isNull(documents.deletedAt)))
+        .for('key share')
+
+      if (!invoice) {
+        throw new NotFoundException()
+      }
+
+      if (!isCancellable(invoice.kind)) {
+        throw new BadRequestException(
+          'Korrigiert wird eine Rechnung. Eine Stornorechnung oder eine Rechnungskorrektur wird ' +
+            'nicht korrigiert, und ein anderer Beleg, der nicht mehr stimmt, wird durch einen neuen ersetzt.',
+        )
+      }
+
+      if (invoice.status !== 'issued') {
+        throw new ConflictException(
+          invoice.status === 'draft'
+            ? 'Ein Entwurf wird geändert, nicht korrigiert. Korrigiert wird eine festgeschriebene Rechnung.'
+            : 'Eine stornierte Rechnung wird nicht mehr korrigiert.',
+        )
+      }
+
+      await refuseTakenOff(tx, invoice)
+
+      const [created] = await tx
+        .insert(documents)
+        .values({
+          tenantId: identity.tenantId,
+          createdBy: identity.userId,
+          customerId: invoice.customerId,
+          jobId: invoice.jobId,
+          siteId: invoice.siteId,
+          installationId: invoice.installationId,
+          predecessorDocumentId: invoice.id,
+          kind: 'credit_note',
+          documentDate: todayInGermany(),
+          subject: invoice.subject,
+          taxTreatment: invoice.taxTreatment,
+          // The day of the supply of the invoice, which decides the rate of
+          // the tax (section 17 (1) UStG): the day of the maintenance a
+          // recurring invoice names, as a single day, since it may lie
+          // outside its period; otherwise its period, or its date where it
+          // names no other day.
+          serviceFrom: invoice.supplyOn ?? invoice.serviceFrom ?? suppliedOn(invoice),
+          serviceUntil:
+            invoice.supplyOn === null && invoice.serviceFrom !== null ? invoice.serviceUntil : null,
+        })
+        .returning()
+
+      if (!created) {
+        throw new Error('The correction was written and is not readable afterwards.')
+      }
+
+      return created
+    })
+  }
+
+  /**
    * Cancelling an invoice, section 4.2 and leading decision 4: an issued
    * invoice is never changed and never deleted, it is cancelled by an invoice
    * of its own that turns every figure round, and both stay in the books.
@@ -1149,6 +1270,265 @@ async function datedForIssue(
   return dated ?? document
 }
 
+/**
+ * Refuses to issue a draft whose kind no longer follows its predecessor
+ * (#129): a draft keeps the link its route made, and its kind can change
+ * after, a Rechnungskorrektur into a second final invoice behind the first
+ * (#330), which would take off its progress invoices again. Checked here,
+ * where every way to a document passes, the exchange with a device as well.
+ * A cancellation is issued by its own route and never comes here.
+ */
+async function checkSuccessor(tx: TenantTransaction, draft: DocumentRow): Promise<void> {
+  if (draft.predecessorDocumentId === null) {
+    return
+  }
+
+  const [predecessor] = await tx
+    .select({ kind: documents.kind })
+    .from(documents)
+    .where(eq(documents.id, draft.predecessorDocumentId))
+
+  if (predecessor && !successorsOf(predecessor.kind).includes(draft.kind)) {
+    throw new UnprocessableEntityException(
+      `Aus einem Beleg der Art ${documentTitle(predecessor.kind)} entsteht keine ` +
+        `${documentTitle(draft.kind)}.`,
+    )
+  }
+}
+
+/**
+ * Refuses the correction of a progress invoice that a later invoice of its
+ * chain takes off already (#330): the final invoice took off what it asked
+ * for then, and a cumulative progress invoice what it billed. A correction now
+ * would leave that taking off wrong. What does not add up any more, a
+ * correction of the invoice that took it off puts right.
+ */
+async function refuseTakenOff(
+  tx: TenantTransaction,
+  invoice: Pick<DocumentRow, 'kind' | 'number'>,
+): Promise<void> {
+  if (invoice.kind !== 'progress_invoice' || invoice.number === null) {
+    return
+  }
+
+  const { rows } = await tx.execute<{ kind: DocumentKind; number: string | null }>(sql`
+    select d.kind, d.number
+      from documents d
+      join document_snapshots s on s.document_id = d.id
+     where d.kind in ('final_invoice', 'progress_invoice') and d.status = 'issued'
+       and d.deleted_at is null
+       and s.content -> 'deductions' @> ${JSON.stringify([{ number: invoice.number }])}::jsonb
+     limit 1`)
+  const later = rows[0]
+
+  if (later) {
+    // Taking a progress invoice off, a final invoice is a Schlussrechnung.
+    const named =
+      `${later.kind === 'final_invoice' ? 'Schlussrechnung' : 'Abschlagsrechnung'} ${later.number ?? ''}`.trim()
+
+    throw new ConflictException(
+      `Die ${named} zieht die Abschlagsrechnung ${invoice.number} schon ab. Was nicht mehr ` +
+        `stimmt, korrigiert deshalb eine Rechnungskorrektur der ${named}.`,
+    )
+  }
+}
+
+/**
+ * What a Rechnungskorrektur has to be before it is issued (#330): a
+ * correction of an invoice that is still issued and not taken off by a later
+ * one, for its customer, under its treatment of the tax and with its time of
+ * work, that lessens what the invoice asks for, and takes back no more than it
+ * still asks for after the corrections issued before and a cash discount
+ * granted, as a whole and at each rate. The invoice is locked already: the
+ * route of issuing locks the chain of every draft.
+ */
+async function checkCorrection(
+  tx: TenantTransaction,
+  correction: DocumentRow,
+  content: DocumentContent,
+): Promise<void> {
+  // Locked for no key update: two corrections of the same invoice wait for
+  // each other, and so do a payment, a cancellation and the invoice that
+  // takes it off, which lock it for update or share. A key share, which the
+  // issue holds on its chain and a file of the invoice takes, goes through,
+  // so that neither waits on the other in a circle.
+  const [invoice] =
+    correction.predecessorDocumentId === null
+      ? []
+      : await tx
+          .select()
+          .from(documents)
+          .where(
+            and(eq(documents.id, correction.predecessorDocumentId), isNull(documents.deletedAt)),
+          )
+          .for('no key update')
+
+  if (!invoice || !isCancellable(invoice.kind)) {
+    throw new UnprocessableEntityException(
+      'Eine Rechnungskorrektur gehört zu einer Rechnung, und diese gibt es nicht mehr.',
+    )
+  }
+
+  const named = `${documentTitle(invoice.kind)} ${invoice.number ?? ''}`.trim()
+
+  if (invoice.status !== 'issued') {
+    throw new ConflictException(
+      `Die ${named} ist storniert. Eine stornierte Rechnung wird nicht mehr korrigiert.`,
+    )
+  }
+
+  await refuseTakenOff(tx, invoice)
+
+  // Its credit goes to the payments of the invoice's customer (#330).
+  if (correction.customerId !== invoice.customerId) {
+    throw new UnprocessableEntityException(
+      `Die Rechnungskorrektur geht an den Kunden der ${named}, die sie korrigiert.`,
+    )
+  }
+
+  if (content.taxTreatment !== invoice.taxTreatment) {
+    throw new UnprocessableEntityException(
+      `Die Rechnungskorrektur rechnet die Umsatzsteuer wie die ${named}, die sie korrigiert.`,
+    )
+  }
+
+  // The day of the supply is the invoice's: it decides the rate of the tax,
+  // and the tax is lessened as it was charged (section 17 (1) UStG).
+  if ((correction.serviceUntil ?? correction.serviceFrom) !== suppliedOn(invoice)) {
+    throw new UnprocessableEntityException(
+      `Die Rechnungskorrektur hat den Leistungszeitraum der ${named}, die sie korrigiert.`,
+    )
+  }
+
+  if (content.billed.grossCents >= 0) {
+    throw new UnprocessableEntityException(
+      'Eine Rechnungskorrektur mindert, was die Rechnung fordert: Ihr Gesamtbetrag ist kleiner ' +
+        'als null. Die Beträge der Positionen tragen ein Minus.',
+    )
+  }
+
+  // What the invoice asks for, less the corrections issued before this one,
+  // each as it was frozen.
+  const frozen = await tx
+    .select({ kind: documents.kind, content: documentSnapshots.content })
+    .from(documents)
+    .innerJoin(documentSnapshots, eq(documentSnapshots.documentId, documents.id))
+    .where(
+      and(
+        or(
+          eq(documents.id, invoice.id),
+          and(
+            eq(documents.predecessorDocumentId, invoice.id),
+            eq(documents.kind, 'credit_note'),
+            eq(documents.status, 'issued'),
+          ),
+        ),
+        isNull(documents.deletedAt),
+      ),
+    )
+  const asked = frozen.reduce((sum, row) => sum + currentContent(row.content).billed.grossCents, 0)
+  // A cash discount granted settled part of the invoice and stays granted
+  // (#329): no release gives it back, so a correction takes back no more than
+  // what is left besides it.
+  const grantedRows = await tx
+    .select({
+      cents: paymentAllocations.discountCents,
+      split: paymentAllocations.discountSplit,
+    })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(
+      and(
+        eq(paymentAllocations.documentId, invoice.id),
+        eq(paymentAllocations.kind, 'invoice'),
+        isNull(payments.reversedAt),
+      ),
+    )
+  const discount = grantedRows.reduce((sum, row) => sum + row.cents, 0)
+  const left = asked - discount
+
+  if (-content.billed.grossCents > left) {
+    throw new UnprocessableEntityException(
+      `Die Rechnungskorrektur nimmt ${centsFormat.format(-content.billed.grossCents / 100)} zurück, die ${named} ` +
+        `fordert nach ihren Korrekturen${discount > 0 ? ' und dem gewährten Skonto' : ''} aber nur noch ` +
+        `${centsFormat.format(left / 100)}.`,
+    )
+  }
+
+  // And at each rate no more than the invoice asks for at it: the tax of a
+  // supply is lessened as it was charged (section 17 (1) UStG), and a rate
+  // the invoice does not have is lessened nowhere.
+  // Net, tax and gross each, as each correction rounds its tax by itself.
+  const askedAt = new Map<string, { net: number; tax: number; gross: number }>()
+  const add = (
+    entry: { rate: string; netCents: number; taxCents: number; grossCents: number },
+    sign: number,
+  ) => {
+    const there = askedAt.get(entry.rate) ?? { net: 0, tax: 0, gross: 0 }
+
+    askedAt.set(entry.rate, {
+      net: there.net + sign * entry.netCents,
+      tax: there.tax + sign * entry.taxCents,
+      gross: there.gross + sign * entry.grossCents,
+    })
+  }
+
+  for (const row of frozen) {
+    for (const entry of currentContent(row.content).billed.byRate) {
+      add(entry, 1)
+    }
+  }
+
+  // Less, at each rate, the part of a cash discount granted at it.
+  for (const row of grantedRows) {
+    for (const entry of (row.split as BilledAmount | null)?.byRate ?? []) {
+      add(entry, -1)
+    }
+  }
+
+  for (const entry of content.billed.byRate) {
+    const there = askedAt.get(entry.rate) ?? { net: 0, tax: 0, gross: 0 }
+    const rate = `${(entry.basisPoints / 100).toLocaleString('de-DE')} %`
+
+    // A rate the invoice does not have is no supply it charged: neither
+    // lessened nor added to there, with whatever sign.
+    if (!askedAt.has(entry.rate)) {
+      throw new UnprocessableEntityException(
+        `Die Rechnungskorrektur rechnet Positionen zu ${rate}, die ${named} hat zu diesem Satz keine. ` +
+          'Eine Korrektur bleibt bei den Steuersätzen der Rechnung.',
+      )
+    }
+
+    if (-entry.grossCents > there.gross) {
+      throw new UnprocessableEntityException(
+        `Die Rechnungskorrektur mindert zu ${rate} ${centsFormat.format(-entry.grossCents / 100)}, die ` +
+          `${named} fordert zu diesem Satz nach ihren Korrekturen aber nur noch ` +
+          `${centsFormat.format(there.gross / 100)}.`,
+      )
+    }
+
+    if (-entry.taxCents > there.tax || -entry.netCents > there.net) {
+      throw new UnprocessableEntityException(
+        `Die Rechnungskorrektur mindert zu ${rate} ${centsFormat.format(-entry.netCents / 100)} Entgelt und ` +
+          `${centsFormat.format(-entry.taxCents / 100)} Umsatzsteuer, die ${named} weist zu diesem Satz nach ` +
+          `ihren Korrekturen aber nur noch ${centsFormat.format(there.net / 100)} Entgelt und ` +
+          `${centsFormat.format(there.tax / 100)} Umsatzsteuer aus.`,
+      )
+    }
+  }
+}
+
+/**
+ * The day of the supply of an invoice, which a Rechnungskorrektur keeps as
+ * the end of its time of work (#330): the day of the maintenance a recurring
+ * invoice names, the end of its period, its first day, or its date.
+ */
+function suppliedOn(
+  invoice: Pick<DocumentRow, 'supplyOn' | 'serviceFrom' | 'serviceUntil' | 'documentDate'>,
+): string {
+  return invoice.supplyOn ?? invoice.serviceUntil ?? invoice.serviceFrom ?? invoice.documentDate
+}
+
 /** A report the customer signed and nobody issued yet, which a signature fixed without a number. */
 function isSignedReport(document: Pick<DocumentRow, 'kind' | 'status'>): boolean {
   return document.status === 'signed' && document.kind === 'time_and_material_report'
@@ -1215,6 +1595,9 @@ export async function cancelInvoice(
       and(
         eq(documents.predecessorDocumentId, original.id),
         eq(documents.status, 'issued'),
+        // A correction names the invoice without building on it (#330); it
+        // is refused below with a sentence of its own.
+        ne(documents.kind, 'credit_note'),
         isNull(documents.deletedAt),
       ),
     )
@@ -1228,6 +1611,31 @@ export async function cancelInvoice(
     throw new ConflictException(
       `Auf diese Rechnung baut die ${title} ${later.number ?? ''} auf. ` +
         'Erst jene stornieren, dann diese.',
+    )
+  }
+
+  // A correction issued on it lessened it already (#330). The cancellation
+  // mirrors the whole invoice and would take that part back a second time,
+  // and a correction is never cancelled: what is still wrong, another
+  // correction puts right.
+  const [corrected] = await tx
+    .select({ number: documents.number })
+    .from(documents)
+    .where(
+      and(
+        eq(documents.predecessorDocumentId, original.id),
+        eq(documents.kind, 'credit_note'),
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+      ),
+    )
+    .limit(1)
+
+  if (corrected) {
+    throw new ConflictException(
+      `Zu dieser Rechnung gibt es die Rechnungskorrektur ${corrected.number ?? ''}. Eine ` +
+        'korrigierte Rechnung wird nicht storniert: Was noch nicht stimmt, korrigiert eine ' +
+        'weitere Rechnungskorrektur.',
     )
   }
 
@@ -1558,7 +1966,10 @@ async function withCredits<T extends { readonly id: string; readonly amountCents
 
   for (const row of rows) {
     const [taken] = await tx
-      .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+      // A release gives back what a correction took off (#330).
+      .select({
+        cents: sql<string>`coalesce(sum(case when ${paymentAllocations.kind} = 'release' then -${paymentAllocations.amountCents} else ${paymentAllocations.amountCents} end), 0)`,
+      })
       .from(paymentAllocations)
       .where(eq(paymentAllocations.paymentId, row.id as never))
 

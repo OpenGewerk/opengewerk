@@ -117,7 +117,7 @@ export function refundCredit(
  */
 export function reversePayment(
   paymentId: string,
-  confirmed: { readonly creditCents: number },
+  confirmed: { readonly creditCents: number; readonly releasedCents?: number },
 ): Promise<Payment> {
   return request<Payment>(`/payments/${encodeURIComponent(paymentId)}/reversal`, {
     method: 'POST',

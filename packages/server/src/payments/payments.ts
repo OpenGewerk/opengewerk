@@ -2,9 +2,11 @@ import {
   accountFor,
   allocationBookingOf,
   amountTooLarge,
+  type AllocationBooking,
   allocationPosting,
   type BilledAmount,
   bookedTaxationOf,
+  cashDiscountCents,
   cashDiscountLastDay,
   cashDiscountPosting,
   cashDiscountRefusal,
@@ -33,6 +35,7 @@ import {
   sharesProblem,
   splitOf,
   supplyDateOf,
+  type TaxTreatment,
   type TenantId,
 } from '@opengewerk/domain'
 import { createHash } from 'node:crypto'
@@ -256,13 +259,72 @@ function figuresOf(stored: unknown): DocumentContent | null {
   }
 }
 
-/** An issued invoice as the payments read it: what it billed, by its snapshot. */
+/**
+ * The issued corrections of these invoices (#330), added up by invoice, each
+ * as it was frozen: what each lessened the invoice by, net and tax by rate,
+ * with the minus sign. An invoice without one is missing.
+ */
+export async function correctionsOf(
+  tx: TenantTransaction,
+  invoiceIds?: readonly string[],
+): Promise<Map<string, BilledAmount>> {
+  if (invoiceIds !== undefined && invoiceIds.length === 0) {
+    return new Map()
+  }
+
+  const rows = await tx
+    .select({ invoiceId: documents.predecessorDocumentId, content: documentSnapshots.content })
+    .from(documents)
+    .innerJoin(documentSnapshots, eq(documentSnapshots.documentId, documents.id))
+    .where(
+      and(
+        eq(documents.kind, 'credit_note'),
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+        invoiceIds === undefined
+          ? undefined
+          : inArray(documents.predecessorDocumentId, [...invoiceIds] as DocumentId[]),
+      ),
+    )
+  const sums = new Map<string, BilledAmount>()
+
+  for (const row of rows) {
+    const content = figuresOf(row.content)
+
+    if (row.invoiceId === null || content === null) {
+      continue
+    }
+
+    const before = sums.get(row.invoiceId)
+
+    sums.set(row.invoiceId, before ? addSplits(before, content.billed) : content.billed)
+  }
+
+  return sums
+}
+
+/** What an invoice asks for after its corrections (#330), net and tax by rate. */
+export function askedOf(billed: BilledAmount, corrected: BilledAmount | undefined): BilledAmount {
+  return corrected ? addSplits(billed, corrected) : billed
+}
+
+/**
+ * An issued invoice as the payments read it: what it billed, by its snapshot.
+ * Its `content.billed` is what it asks for after its issued corrections
+ * (#330), which is what is open and what its payments pay parts of; what it
+ * billed on its paper is in its snapshot.
+ */
 interface Invoice {
   readonly id: DocumentId
   readonly kind: DocumentContent['kind']
   readonly number: string | null
   readonly customerId: CustomerId
   readonly content: DocumentContent
+  /**
+   * What the invoice billed as issued, before its Rechnungskorrekturen
+   * (#330): `content.billed` is what it asks for after them.
+   */
+  readonly issuedBilled: BilledAmount
 }
 
 /**
@@ -311,12 +373,64 @@ async function invoiceFor(
     return `Zur Rechnung ${row.number ?? ''} ist nicht festgehalten, was sie fordert.`
   }
 
+  const content = currentContent(snapshot.content)
+  const corrected = (await correctionsOf(tx, [row.id])).get(row.id)
+
   return {
     id: row.id as DocumentId,
     kind: row.kind,
     number: row.number,
     customerId: row.customerId as CustomerId,
-    content: currentContent(snapshot.content),
+    content: afterCorrections(content, corrected),
+    issuedBilled: content.billed,
+  }
+}
+
+/**
+ * An issued invoice as it stands after its Rechnungskorrekturen (#330): what
+ * it asks for, and the cash discount on that.
+ */
+function afterCorrections(
+  content: DocumentContent,
+  corrected: BilledAmount | undefined,
+): DocumentContent {
+  if (!corrected) {
+    return content
+  }
+
+  const asked = askedOf(content.billed, corrected)
+
+  return { ...content, billed: asked, paymentTerm: discountedAfter(content.paymentTerm, asked) }
+}
+
+/**
+ * The cash discount of an invoice after its Rechnungskorrekturen (#330): the
+ * same rate and the same last day, on what it asks for now. Printed on the
+ * whole amount, the discount was a share of it; taken off what is left, it
+ * stays that share, and none where nothing is left to take it off.
+ */
+function discountedAfter(
+  term: DocumentContent['paymentTerm'],
+  asked: BilledAmount,
+): DocumentContent['paymentTerm'] {
+  if (term === null) {
+    return term
+  }
+
+  return {
+    ...term,
+    cashDiscounts: term.cashDiscounts.flatMap((discount) => {
+      if (discount.amountCents === null) {
+        return [discount]
+      }
+
+      const amountCents =
+        asked.grossCents > 0 ? cashDiscountCents(asked.grossCents, discount.hundredths) : 0
+
+      return amountCents === 0
+        ? []
+        : [{ ...discount, amountCents, payableCents: asked.grossCents - amountCents }]
+    }),
   }
 }
 
@@ -471,7 +585,7 @@ async function activeAllocationsOf(
  */
 async function openOf(tx: TenantTransaction, invoice: Invoice): Promise<number> {
   const allocated = (await activeAllocationsOf(tx, invoice.id)).reduce(
-    (sum, row) => sum + row.amountCents + row.discountCents,
+    (sum, row) => sum + settledBy(row),
     0,
   )
 
@@ -494,6 +608,16 @@ async function settledSplits(
   const settled: BilledAmount[] = []
 
   for (const allocation of allocations) {
+    // A release gives back a part a correction took off (#330): it counts
+    // against what was settled, with the part it stands for.
+    if (allocation.kind === 'release') {
+      const back = negated(allocation.split as BilledAmount)
+
+      parts.push(back)
+      settled.push(back)
+      continue
+    }
+
     // What a discount granted with it stands for counts as settled like the
     // part it pays, but is no part of the allocation.
     if (allocation.discountSplit !== null) {
@@ -506,7 +630,9 @@ async function settledSplits(
       continue
     }
 
-    const split = splitOf(invoice.content.billed, settled, allocation.amountCents)
+    // An allocation from before #327 paid the invoice as issued, before any
+    // Rechnungskorrektur (#330), which came only after it.
+    const split = splitOf(invoice.issuedBilled, settled, allocation.amountCents)
 
     await tx
       .update(paymentAllocations)
@@ -602,6 +728,8 @@ async function allocate(
   text: string,
   key: string | null = null,
   discountCents = 0,
+  /** What it gives back of releases out of the credit it is paid from (#330). */
+  returned: readonly ReturnedPart[] = [],
 ): Promise<AllocationRow> {
   const before = (await settledSplits(tx, invoice, await activeAllocationsOf(tx, invoice.id)))
     .settled
@@ -623,6 +751,7 @@ async function allocate(
       split,
       discountCents,
       discountSplit,
+      returnedSplit: returnedSplitOf(returned),
     })
     .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
@@ -636,10 +765,170 @@ async function allocate(
   }
 
   if (chart !== null) {
-    await bookAllocation(tx, tenantId, chart, row, invoice, split, text, discountSplit)
+    await bookAllocation(tx, tenantId, chart, row, invoice, split, text, discountSplit, returned)
   }
 
   return row
+}
+
+/**
+ * How an allocation to an invoice books, by `allocationBookingOf` (#327),
+ * with the facts it goes by. Without a chart the invoice has no booking.
+ */
+async function allocationBookingFor(
+  tx: TenantTransaction,
+  chart: Chart | null,
+  invoice: Invoice,
+): Promise<{
+  readonly booking: AllocationBooking
+  readonly invoiceBooked: boolean
+  readonly cashAccounting: boolean
+}> {
+  const invoiceBooking =
+    chart === null
+      ? { booked: false, cashAccounting: null }
+      : await invoiceBookingOf(tx, chart, invoice.id)
+  const cashAccounting =
+    invoiceBooking.cashAccounting ?? (await cashAccountingOf(tx, invoice.content))
+
+  return {
+    booking: allocationBookingOf({
+      kind: invoice.kind,
+      taxTreatment: invoice.content.taxTreatment,
+      booked: invoiceBooking.booked,
+      cashAccounting,
+    }),
+    invoiceBooked: invoiceBooking.booked,
+    cashAccounting,
+  }
+}
+
+/** A part of a release a refund or a setting off gives back, as its invoice books it. */
+interface ReturnedPart {
+  readonly booking: AllocationBooking
+  readonly taxTreatment: TaxTreatment
+  readonly split: BilledAmount
+}
+
+/**
+ * What a refund or a setting off of `amountCents` out of the credit of a
+ * payment gives back of its releases (#330). Where their invoice owes its tax
+ * with the payment, under cash accounting or as a progress invoice, a payment
+ * made the tax of the part it paid due, and the correction took that part off
+ * the tax not due; the tax comes off only with the money going back (section
+ * 17 (1) UStG), so the part moves it back. Of an invoice booked before the
+ * chart its revenue came with the payment, and goes back the same way. Where
+ * the tax went with the work, the correction took it off already, and the
+ * part books nothing.
+ *
+ * The releases go first, in the order they were written; what earlier
+ * refunds and settings off gave back of them is used up. Each part is the
+ * share of its release, worked out from what was used up before, so the
+ * parts of one release add up to it exactly. Worked out without a chart too,
+ * so that what was used up stays the same once one is chosen.
+ */
+async function returnedOf(
+  tx: TenantTransaction,
+  chart: Chart | null,
+  paymentId: string,
+  amountCents: number,
+): Promise<ReturnedPart[]> {
+  const releases = await tx
+    .select({ documentId: paymentAllocations.documentId, split: paymentAllocations.split })
+    .from(paymentAllocations)
+    .where(
+      and(
+        eq(paymentAllocations.paymentId, paymentId as never),
+        eq(paymentAllocations.kind, 'release'),
+      ),
+    )
+    // `id` is a UUIDv7 drawn when the row is written, under the lock of the
+    // payment: the order of writing, which a time of the transaction is not.
+    .orderBy(asc(paymentAllocations.id))
+
+  if (releases.length === 0) {
+    return []
+  }
+
+  const [given] = await tx
+    .select({
+      cents: sql<string>`coalesce(sum((${paymentAllocations.returnedSplit} ->> 'grossCents')::bigint), 0)`,
+    })
+    .from(paymentAllocations)
+    .where(eq(paymentAllocations.paymentId, paymentId as never))
+  let usedUp = Number(given?.cents ?? 0)
+  let rest = amountCents
+  const parts: ReturnedPart[] = []
+
+  for (const release of releases) {
+    if (rest <= 0 || release.documentId === null || release.split === null) {
+      break
+    }
+
+    const invoice = await invoiceFor(tx, release.documentId)
+
+    if (typeof invoice === 'string') {
+      continue
+    }
+
+    const { booking, cashAccounting } = await allocationBookingFor(tx, chart, invoice)
+    // Taken off by a final invoice under accrual accounting, a progress
+    // invoice has its tax in the tax the final invoice booked with the whole
+    // work: money going back moves none of it.
+    const withWork =
+      invoice.kind === 'progress_invoice' &&
+      !cashAccounting &&
+      (await supersededBy(tx, invoice.number)) !== null
+    const whole = release.split as BilledAmount
+    const before = Math.min(usedUp, whole.grossCents)
+
+    usedUp -= before
+
+    if (before === whole.grossCents) {
+      continue
+    }
+
+    const taken = Math.min(rest, whole.grossCents - before)
+
+    parts.push({
+      booking: withWork ? 'none' : booking,
+      taxTreatment: invoice.content.taxTreatment,
+      split: addSplits(receivedShare(whole, before + taken), negated(receivedShare(whole, before))),
+    })
+    rest -= taken
+  }
+
+  return parts
+}
+
+/** The parts given back as one, to keep at the allocation; null for none. */
+function returnedSplitOf(parts: readonly ReturnedPart[]): BilledAmount | null {
+  return parts.length === 0 ? null : parts.map((part) => part.split).reduce(addSplits)
+}
+
+/**
+ * What giving back the parts of releases books: the allocation to their
+ * invoice turned round, the tax from due back to not due, or the revenue the
+ * payment brought back off.
+ */
+function returnedPosting(
+  chart: Chart,
+  parts: readonly ReturnedPart[],
+  booked: { readonly bookedOn: IsoDate; readonly documentDate: IsoDate; readonly text: string },
+): ReturnType<typeof allocationPosting> {
+  return parts.reduce<ReturnType<typeof allocationPosting>>(
+    (sum, part) =>
+      combinedPosting(
+        sum,
+        allocationPosting(chart, {
+          booking: part.booking,
+          taxTreatment: part.taxTreatment,
+          split: negated(part.split),
+          ...booked,
+        }),
+      ),
+    null,
+  )
 }
 
 async function bookAllocation(
@@ -652,41 +941,38 @@ async function bookAllocation(
   text: string,
   /** The part a cash discount granted with it stands for (#329), or null. */
   discountSplit: BilledAmount | null = null,
+  /** What it gives back of releases out of the credit it is paid from (#330). */
+  returned: readonly ReturnedPart[] = [],
 ): Promise<void> {
-  const invoiceBooking = await invoiceBookingOf(tx, chart, invoice.id)
-  const invoiceBooked = invoiceBooking.booked
-  const cashAccounting =
-    invoiceBooking.cashAccounting ?? (await cashAccountingOf(tx, invoice.content))
-  const booking = allocationBookingOf({
-    kind: invoice.kind,
-    taxTreatment: invoice.content.taxTreatment,
-    booked: invoiceBooked,
-    cashAccounting,
-  })
+  const { booking, invoiceBooked, cashAccounting } = await allocationBookingFor(tx, chart, invoice)
   const bookedOn = await firstOpenDayFrom(tx, chart, allocation.allocatedOn as IsoDate)
   const documentDate = allocation.allocatedOn as IsoDate
   // One booking per allocation, so that reversing the payment reverses each
-  // exactly: a discount granted with it goes into the same one.
+  // exactly: a discount granted with it and the tax a release gives back go
+  // into the same one.
   const draft = combinedPosting(
-    allocationPosting(chart, {
-      booking,
-      taxTreatment: invoice.content.taxTreatment,
-      split,
-      bookedOn,
-      documentDate,
-      text,
-    }),
-    discountSplit === null
-      ? null
-      : cashDiscountPosting(chart, {
-          invoiceBooked,
-          cashAccounting,
-          taxTreatment: invoice.content.taxTreatment,
-          split: discountSplit,
-          bookedOn,
-          documentDate,
-          text: `${text} mit Skonto`,
-        }),
+    returnedPosting(chart, returned, { bookedOn, documentDate, text }),
+    combinedPosting(
+      allocationPosting(chart, {
+        booking,
+        taxTreatment: invoice.content.taxTreatment,
+        split,
+        bookedOn,
+        documentDate,
+        text,
+      }),
+      discountSplit === null
+        ? null
+        : cashDiscountPosting(chart, {
+            invoiceBooked,
+            cashAccounting,
+            taxTreatment: invoice.content.taxTreatment,
+            split: discountSplit,
+            bookedOn,
+            documentDate,
+            text: `${text} mit Skonto`,
+          }),
+    ),
   )
 
   if (draft !== null) {
@@ -997,7 +1283,13 @@ async function earlierOf(
     .select({ receivedOn: payments.receivedOn })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
-    .where(and(eq(paymentAllocations.documentId, invoice.id), isNull(payments.reversedAt)))
+    .where(
+      and(
+        eq(paymentAllocations.documentId, invoice.id),
+        eq(paymentAllocations.kind, 'invoice'),
+        isNull(payments.reversedAt),
+      ),
+    )
   const days = received.map((row) => row.receivedOn as IsoDate)
 
   return {
@@ -1217,7 +1509,8 @@ export async function lockedPayment(
   }
 
   const [taken] = await tx
-    .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+    // A release gives back what a correction took off (#330).
+    .select({ cents: sql<string>`coalesce(sum(${takenSql}), 0)` })
     .from(paymentAllocations)
     .where(eq(paymentAllocations.paymentId, payment.id))
 
@@ -1338,16 +1631,19 @@ export async function setOffCredit(
     )
   }
 
+  const chart = await chosenChartOf(tx)
   const row = await allocate(
     tx,
     tenantId,
-    await chosenChartOf(tx),
+    chart,
     payment,
     invoice,
     amountCents,
     input.on as IsoDate,
     `Verrechnung Guthaben, ${invoice.number ?? ''}`,
     key,
+    0,
+    await returnedOf(tx, chart, payment.id, amountCents),
   )
 
   return asAllocation(row)
@@ -1404,6 +1700,8 @@ export async function refundCredit(
   }
 
   const on = input.on as IsoDate
+  const chart = await chosenChartOf(tx)
+  const returned = await returnedOf(tx, chart, payment.id, amountCents)
   const [row] = await tx
     .insert(paymentAllocations)
     .values({
@@ -1413,6 +1711,7 @@ export async function refundCredit(
       kind: 'refund',
       amountCents,
       allocatedOn: on,
+      returnedSplit: returnedSplitOf(returned),
     })
     .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
@@ -1423,17 +1722,21 @@ export async function refundCredit(
     )
   }
 
-  const chart = await chosenChartOf(tx)
-
   if (chart !== null) {
-    const draft = refundPosting(chart, {
+    const booked = {
       bookedOn: await firstOpenDayFrom(tx, chart, on),
       documentDate: on,
-      amountCents,
       text: 'Rückzahlung Guthaben',
-    })
+    }
+    // One booking: the money going out, and the tax a release gives back.
+    const draft = combinedPosting(
+      returnedPosting(chart, returned, booked),
+      refundPosting(chart, { ...booked, amountCents }),
+    )
 
-    await book(tx, { tenantId, chart, draft, paymentId: payment.id, allocationId: row.id })
+    if (draft !== null) {
+      await book(tx, { tenantId, chart, draft, paymentId: payment.id, allocationId: row.id })
+    }
   }
 
   return asAllocation(row)
@@ -1456,7 +1759,7 @@ export async function reversePayment(
   tenantId: TenantId,
   paymentId: string,
   today: IsoDate,
-  confirmed: { readonly creditCents?: unknown } = {},
+  confirmed: { readonly creditCents?: unknown; readonly releasedCents?: unknown } = {},
 ): Promise<Payment> {
   // Refused before anything is locked when a final invoice keeps it already:
   // a cancellation of that final invoice holds it and would wait for the
@@ -1496,10 +1799,15 @@ export async function reversePayment(
   }
 
   const [taken] = await tx
-    .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+    // A release gives back what a correction took off (#330).
+    .select({ cents: sql<string>`coalesce(sum(${takenSql}), 0)` })
     .from(paymentAllocations)
     .where(eq(paymentAllocations.paymentId, found.id))
   const credit = found.amountCents - Number(taken?.cents ?? 0)
+  const [released] = await tx
+    .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+    .from(paymentAllocations)
+    .where(and(eq(paymentAllocations.paymentId, found.id), eq(paymentAllocations.kind, 'release')))
 
   // A payment of a customer restricted on a request for deletion is reversed
   // like any other (#1169, decided by Moritz on 07.12.2026): an entry made
@@ -1507,8 +1815,14 @@ export async function reversePayment(
   // never came. What it paid on his invoices is open again, out of every
   // list while he is restricted, and its credit goes with it.
 
-  if (confirmed.creditCents !== undefined) {
-    if (confirmed.creditCents !== credit) {
+  // A Rechnungskorrektur that gave something back and a set-off of as much
+  // since leave the credit as it was (#330): what was released says it.
+  if (confirmed.creditCents !== undefined || confirmed.releasedCents !== undefined) {
+    if (
+      (confirmed.creditCents !== undefined && confirmed.creditCents !== credit) ||
+      (confirmed.releasedCents !== undefined &&
+        confirmed.releasedCents !== Number(released?.cents ?? 0))
+    ) {
       throw new PaymentRefused(
         'Aus der Zahlung ist inzwischen etwas verrechnet oder zurückgezahlt worden. Bitte die Seite neu laden und noch einmal stornieren.',
       )
@@ -1592,6 +1906,8 @@ export interface Spread {
   }[]
   readonly refundedCents: number
   readonly creditCents: number
+  /** What Rechnungskorrekturen gave back to it (#330), part of the credit. */
+  readonly releasedCents: number
 }
 
 /** Where each of these payments went, keyed by payment. */
@@ -1611,6 +1927,7 @@ async function spreadsOf(
       kind: paymentAllocations.kind,
       amountCents: paymentAllocations.amountCents,
       discountCents: paymentAllocations.discountCents,
+      documentId: paymentAllocations.documentId,
       number: documents.number,
       paymentCents: payments.amountCents,
     })
@@ -1635,20 +1952,53 @@ async function spreadsOf(
 
   for (const { id, cents } of amounts) {
     const own = byPayment.get(id) ?? []
-    const invoices = own
-      .filter((row) => row.kind === 'invoice')
+    // What a Rechnungskorrektur gave back of what the payment paid on an
+    // invoice (#330) is no longer paid on it: taken off its parts there, the
+    // last first, so that the parts and the credit add up to the payment.
+    const released = new Map<string, number>()
+
+    for (const row of own) {
+      if (row.kind === 'release' && row.documentId !== null) {
+        released.set(row.documentId, (released.get(row.documentId) ?? 0) + row.amountCents)
+      }
+    }
+
+    const paidOn = own.filter((row) => row.kind === 'invoice')
+    const kept = new Map<(typeof paidOn)[number], number>()
+
+    for (const row of [...paidOn].reverse()) {
+      const left = row.documentId === null ? 0 : (released.get(row.documentId) ?? 0)
+      const back = Math.min(left, row.amountCents)
+
+      kept.set(row, row.amountCents - back)
+
+      if (row.documentId !== null && back > 0) {
+        released.set(row.documentId, left - back)
+      }
+    }
+
+    const invoices = paidOn
       .map((row) => ({
         number: row.number,
-        amountCents: row.amountCents,
+        amountCents: kept.get(row) ?? row.amountCents,
         discountCents: row.discountCents,
         takenOffBy: row.number === null ? null : (finals.get(row.number) ?? null),
       }))
+      .filter((part) => part.amountCents > 0 || part.discountCents > 0)
     const refundedCents = own
       .filter((row) => row.kind === 'refund')
       .reduce((sum, row) => sum + row.amountCents, 0)
-    const taken = own.reduce((sum, row) => sum + row.amountCents, 0)
+    // A release gives back what a correction took off an invoice (#330).
+    const taken = own.reduce(
+      (sum, row) => sum + (row.kind === 'release' ? -row.amountCents : row.amountCents),
+      0,
+    )
 
-    spreads.set(id, { invoices, refundedCents, creditCents: cents - taken })
+    const releasedCents = own
+      .filter((row) => row.kind === 'release')
+      .reduce((sum, row) => sum + row.amountCents, 0)
+
+    spreads.set(id, { invoices, refundedCents, creditCents: cents - taken, releasedCents })
   }
 
   return spreads
@@ -1756,39 +2106,84 @@ export async function paymentsOf(
     tx,
     rows.map((row) => row.payment.id),
   )
-  const nowhere: Spread = { invoices: [], refundedCents: 0, creditCents: 0 }
+  const nowhere: Spread = { invoices: [], refundedCents: 0, creditCents: 0, releasedCents: 0 }
+
+  // The invoice after its corrections (#330), read once: what it asks for and
+  // the cash discount on that are of the same corrections.
+  const standing = afterCorrections(
+    currentContent(snapshot.content),
+    (await correctionsOf(tx, [documentId])).get(documentId),
+  )
+  // What Rechnungskorrekturen gave back of each payment (#330), spread over
+  // its parts on this invoice from the last back, each at most what it paid,
+  // as the release came out of them.
+  const releasedOf = new Map<string, number>()
+
+  for (const { allocation } of rows) {
+    if (allocation.kind === 'release') {
+      const id = allocation.paymentId as string
+
+      releasedOf.set(id, (releasedOf.get(id) ?? 0) + allocation.amountCents)
+    }
+  }
+
+  const releasedAt = new Map<string, number>()
+
+  for (const { allocation } of [...rows].reverse()) {
+    const id = allocation.paymentId as string
+    const left = releasedOf.get(id) ?? 0
+
+    if (allocation.kind === 'invoice' && left > 0) {
+      const back = Math.min(left, allocation.amountCents)
+
+      releasedAt.set(allocation.id as string, back)
+      releasedOf.set(id, left - back)
+    }
+  }
 
   return {
-    payments: rows.map(({ allocation, payment, withPayment }) => ({
-      id: payment.id,
-      allocationId: allocation.id,
-      amountCents: allocation.amountCents,
-      discountCents: allocation.discountCents,
-      receivedOn: allocation.allocatedOn as IsoDate,
-      paymentReceivedOn: payment.receivedOn as IsoDate,
-      paymentCents: payment.amountCents,
-      // Written after the payment, not with it: set off from its credit,
-      // on the same day too.
-      fromCredit: !withPayment,
-      spread: spreads.get(payment.id) ?? nowhere,
-    })),
-    billedCents: currentContent(snapshot.content).billed.grossCents,
-    receivedCents: rows.reduce((sum, row) => sum + row.allocation.amountCents, 0),
+    // A release is no payment (#330): it counts against what came in.
+    payments: rows
+      .filter(({ allocation }) => allocation.kind === 'invoice')
+      .map(({ allocation, payment, withPayment }) => ({
+        id: payment.id,
+        allocationId: allocation.id,
+        amountCents: allocation.amountCents,
+        releasedCents: releasedAt.get(allocation.id as string) ?? 0,
+        discountCents: allocation.discountCents,
+        receivedOn: allocation.allocatedOn as IsoDate,
+        paymentReceivedOn: payment.receivedOn as IsoDate,
+        paymentCents: payment.amountCents,
+        // Written after the payment, not with it: set off from its credit,
+        // on the same day too.
+        fromCredit: !withPayment,
+        spread: spreads.get(payment.id) ?? nowhere,
+      })),
+    // What it asks for after its corrections (#330).
+    billedCents: standing.billed.grossCents,
+    receivedCents: rows.reduce(
+      (sum, row) =>
+        sum +
+        (row.allocation.kind === 'release'
+          ? -row.allocation.amountCents
+          : row.allocation.amountCents),
+      0,
+    ),
     discountCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
-    cashDiscount: stillOffered(
-      offeredDiscount(currentContent(snapshot.content), await holidayOf(tx)),
-      {
-        grantedCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
-        // The day the money came in, as `earlierOf` reads it.
-        paidLastOn: rows.reduce<IsoDate | null>(
+    cashDiscount: stillOffered(offeredDiscount(standing, await holidayOf(tx)), {
+      grantedCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
+      // The day the money came in, as `earlierOf` reads it.
+      paidLastOn: rows
+        // A release brought no money in (#330).
+        .filter((row) => row.allocation.kind === 'invoice')
+        .reduce<IsoDate | null>(
           (last, row) =>
             last === null || (row.payment.receivedOn as IsoDate) > last
               ? (row.payment.receivedOn as IsoDate)
               : last,
           null,
         ),
-      },
-    ),
+    }),
     takenOffBy:
       document.kind === 'progress_invoice' ? await supersededBy(tx, document.number) : null,
   }
@@ -1813,16 +2208,21 @@ async function allocatedByInvoice(
       // With the cash discounts granted (#329): they settle as the money
       // does. Added as bigint, since two amounts that each fit a column of
       // whole cents need not fit one together.
-      settled: sql<string>`coalesce(sum(${paymentAllocations.amountCents}::bigint + ${paymentAllocations.discountCents}), 0)`,
+      // A release gives back what a correction took off (#330).
+      settled: sql<string>`coalesce(sum(case when ${paymentAllocations.kind} = 'release' then -${paymentAllocations.amountCents}::bigint else ${paymentAllocations.amountCents}::bigint + ${paymentAllocations.discountCents} end), 0)`,
       // What came in as money, without the discounts.
-      paid: sql<string>`coalesce(sum(${paymentAllocations.amountCents}::bigint), 0)`,
+      paid: sql<string>`coalesce(sum(case when ${paymentAllocations.kind} = 'release' then -${paymentAllocations.amountCents}::bigint else ${paymentAllocations.amountCents}::bigint end), 0)`,
       // The day the money of the last part came in, against the last day of
       // a discount, as `earlierOf` reads it.
-      lastOn: sql<string | null>`max(${payments.receivedOn})::text`,
+      lastOn: sql<
+        string | null
+      >`max(${payments.receivedOn}) filter (where ${paymentAllocations.kind} = 'invoice')::text`,
     })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
-    .where(and(eq(paymentAllocations.kind, 'invoice'), isNull(payments.reversedAt)))
+    .where(
+      and(inArray(paymentAllocations.kind, ['invoice', 'release']), isNull(payments.reversedAt)),
+    )
     .groupBy(paymentAllocations.documentId)
 
   return new Map(
@@ -1860,6 +2260,8 @@ export async function openAmounts(tx: TenantTransaction): Promise<readonly OpenA
       ),
     )
   const cameIn = await allocatedByInvoice(tx)
+  // What each asks for after its corrections (#330).
+  const corrections = await correctionsOf(tx)
   const superseded = await supersededNumbers(tx)
 
   return issued
@@ -1873,7 +2275,7 @@ export async function openAmounts(tx: TenantTransaction): Promise<readonly OpenA
         : [
             {
               documentId: row.id as DocumentId,
-              billedCents: content.billed.grossCents,
+              billedCents: askedOf(content.billed, corrections.get(row.id)).grossCents,
               receivedCents: cameIn.get(row.id)?.settled ?? 0,
             },
           ]
@@ -1965,6 +2367,8 @@ export async function openItems(
       ),
     )
   const cameIn = await allocatedByInvoice(tx)
+  // What each asks for after its corrections (#330).
+  const corrections = await correctionsOf(tx)
   const superseded = await supersededNumbers(tx)
   const invoices: OpenInvoice[] = []
   const holiday = await holidayOf(tx)
@@ -1983,7 +2387,7 @@ export async function openItems(
     const receivedCents = cameIn.get(row.id)?.paid ?? 0
     const item = openItemOf(
       {
-        billedCents: content.billed.grossCents,
+        billedCents: askedOf(content.billed, corrections.get(row.id)).grossCents,
         allocatedCents: cameIn.get(row.id)?.settled ?? 0,
         dueOn: content.paymentTerm?.dueOn ?? null,
         cancelled: false,
@@ -2004,15 +2408,18 @@ export async function openItems(
       customerName: row.customerName,
       documentDate: content.documentDate,
       dueOn: content.paymentTerm?.dueOn ?? null,
-      billedCents: content.billed.grossCents,
+      billedCents: askedOf(content.billed, corrections.get(row.id)).grossCents,
       receivedCents,
       openCents: item.openCents,
       state: item.state,
       overdueDays: item.overdueDays,
-      cashDiscount: stillOffered(offeredDiscount(content, holiday), {
-        grantedCents: (cameIn.get(row.id)?.settled ?? 0) - receivedCents,
-        paidLastOn: cameIn.get(row.id)?.lastOn ?? null,
-      }),
+      cashDiscount: stillOffered(
+        offeredDiscount(afterCorrections(content, corrections.get(row.id)), holiday),
+        {
+          grantedCents: (cameIn.get(row.id)?.settled ?? 0) - receivedCents,
+          paidLastOn: cameIn.get(row.id)?.lastOn ?? null,
+        },
+      ),
     })
   }
 
@@ -2047,8 +2454,8 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
     restricted: boolean
   }>(sql`
     select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents,
-           coalesce((select sum(a.amount_cents) from payment_allocations a
-                      where a.payment_id = p.id), 0) as taken,
+           coalesce((select sum(case when a.kind = 'release' then -a.amount_cents else a.amount_cents end)
+                       from payment_allocations a where a.payment_id = p.id), 0) as taken,
            not ${notRestricted(sql`p.customer_id`)} as restricted
       from payments p
       join customers c on c.id = p.customer_id
@@ -2089,7 +2496,8 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
 /** What came in on one invoice, as a final invoice takes it off. */
 export interface Received {
   readonly cents: number
-  readonly lastOn: IsoDate
+  /** Null where only releases stand (#330), which bring no money in. */
+  readonly lastOn: IsoDate | null
   /** The sum of the parts its allocations pay, null while one from before #327 is not worked out. */
   readonly split: BilledAmount | null
 }
@@ -2111,6 +2519,7 @@ export async function receivedOn(
   const rows = await tx
     .select({
       documentId: paymentAllocations.documentId,
+      kind: paymentAllocations.kind,
       amountCents: paymentAllocations.amountCents,
       allocatedOn: paymentAllocations.allocatedOn,
       split: paymentAllocations.split,
@@ -2124,7 +2533,14 @@ export async function receivedOn(
   for (const row of rows) {
     const key = row.documentId as string
     const before = found.get(key)
-    const split = row.split as BilledAmount | null
+    // A release gives back what a correction took off (#330).
+    const back = row.kind === 'release'
+    const split =
+      row.split === null
+        ? null
+        : back
+          ? negated(row.split as BilledAmount)
+          : (row.split as BilledAmount)
     const summed =
       before === undefined
         ? split
@@ -2134,14 +2550,245 @@ export async function receivedOn(
     const day = row.allocatedOn as IsoDate
 
     found.set(key, {
-      cents: (before?.cents ?? 0) + row.amountCents,
-      lastOn: before === undefined || day > before.lastOn ? day : before.lastOn,
+      cents: (before?.cents ?? 0) + (back ? -row.amountCents : row.amountCents),
+      // A release brought no money in (#330).
+      lastOn: back
+        ? (before?.lastOn ?? null)
+        : before?.lastOn == null || day > before.lastOn
+          ? day
+          : before.lastOn,
       split: summed,
     })
   }
 
   return found
 }
+
+/**
+ * Books an issued Rechnungskorrektur (#330) as what it is, a lessening of the
+ * price, booked as a cash discount is (#329): revenue by rate and the tax on
+ * it against the receivable, on the accounts of the taxation the invoice was
+ * booked under (#1230), in the month of the correction (section 17 (1)
+ * UStG). Nothing before the business chose its chart. Under cash accounting
+ * the tax comes off the tax not due: the part a payment had made due goes
+ * back with the money, when the credit is paid back or set off.
+ */
+export async function bookCorrection(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  correction: {
+    readonly id: string
+    readonly number: string | null
+    readonly invoiceId: string
+    readonly on: IsoDate
+    readonly taxTreatment: DocumentContent['taxTreatment']
+    /** What the correction lessened the invoice by, with the minus sign. */
+    readonly billed: BilledAmount
+  },
+): Promise<void> {
+  const chart = await chosenChartOf(tx)
+
+  if (chart === null) {
+    return
+  }
+
+  const invoice = await invoiceFor(tx, correction.invoiceId)
+
+  if (typeof invoice === 'string') {
+    return
+  }
+
+  const { invoiceBooked, cashAccounting } = await allocationBookingFor(tx, chart, invoice)
+  const bookedOn = await firstOpenDayFrom(tx, chart, correction.on)
+  const draft = cashDiscountPosting(chart, {
+    invoiceBooked,
+    // A progress invoice owes its tax with the payment either way (section 13
+    // (1) no. 1 a sentence 4 UStG): it comes off the tax not due, as under
+    // cash accounting.
+    cashAccounting: cashAccounting || invoice.kind === 'progress_invoice',
+    taxTreatment: correction.taxTreatment,
+    split: negated(correction.billed),
+    bookedOn,
+    documentDate: correction.on,
+    text: `Rechnungskorrektur ${correction.number ?? ''} zu ${invoice.number ?? ''}`.trim(),
+  })
+
+  if (draft !== null) {
+    await book(tx, {
+      tenantId,
+      chart,
+      draft,
+      documentId: correction.id as DocumentId,
+      cashAccounting,
+    })
+  }
+}
+
+/**
+ * Locks the payments of an invoice a Rechnungskorrektur is issued for (#330),
+ * before the issue writes anything: every write takes the chain of the log,
+ * and a set-off locks its payment before it writes, so a release that locked
+ * the payment only after the issue had written would wait for it in a circle.
+ * For no key update, as `lockedPayment` locks one: a set-off, a refund and a
+ * reversal wait for it, while the check of a foreign key that points at the
+ * payment, a booking of a final invoice issued meanwhile, goes through and
+ * does not wait for this in a circle either. The invoice is locked by the
+ * issue already, with its chain.
+ */
+export async function lockPaymentsOfInvoice(
+  tx: TenantTransaction,
+  invoiceId: string,
+): Promise<void> {
+  const rows = await tx
+    .select({ id: paymentAllocations.paymentId })
+    .from(paymentAllocations)
+    .where(eq(paymentAllocations.documentId, invoiceId as DocumentId))
+  const ids = [...new Set(rows.map((row) => row.id as string))].sort()
+
+  if (ids.length > 0) {
+    await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(inArray(payments.id, ids as never[]))
+      .orderBy(asc(payments.id))
+      .for('no key update')
+  }
+}
+
+/**
+ * Gives back to its payments what an issued Rechnungskorrektur took off an
+ * invoice they had paid (#330): once the invoice asks for less than its
+ * allocations settle, the difference becomes the customer's credit again,
+ * as an overpayment does (#327). Decided by Moritz on 09.12.2026.
+ *
+ * From the payment that came last backwards, each giving back at most what it
+ * paid on the invoice as money. A cash discount granted stays granted, and
+ * none of it is given back as money. Each release names the correction and
+ * keeps the part of it it stands for, net and tax by rate, which the tax of a
+ * business that is taxed on what it received goes by (section 17 (1) UStG).
+ *
+ * In the transaction that issues the correction: the invoice is locked by
+ * the issue, its payments here, in the order the other ways lock them.
+ */
+export async function releaseForCorrection(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  correction: {
+    readonly id: string
+    readonly invoiceId: string
+    readonly on: IsoDate
+    /** What the correction lessened the invoice by, with the minus sign. */
+    readonly billed: BilledAmount
+  },
+): Promise<void> {
+  // Locked by the issue already, for no key update: a payment, which locks
+  // it for update, waits for this.
+  const invoice = await invoiceFor(tx, correction.invoiceId)
+
+  // Refused at the issue already, with a sentence of its own.
+  if (typeof invoice === 'string') {
+    return
+  }
+
+  const rows = await activeAllocationsOf(tx, invoice.id)
+  let excess =
+    rows.reduce((sum, row) => sum + settledBy(row), 0) - invoice.content.billed.grossCents
+
+  if (excess <= 0) {
+    return
+  }
+
+  // What each payment still pays on the invoice as money, and the order in
+  // which they came, the last first.
+  const paid = new Map<string, number>()
+  const order: string[] = []
+
+  for (const row of [...rows].reverse()) {
+    const id = row.paymentId as string
+
+    // In the order the payments paid on the invoice: a release is dated by
+    // its correction and says nothing about when a payment came.
+    if (row.kind === 'invoice' && !order.includes(id)) {
+      order.push(id)
+    }
+
+    paid.set(
+      id,
+      (paid.get(id) ?? 0) +
+        (row.kind === 'release' ? -row.amountCents : row.kind === 'invoice' ? row.amountCents : 0),
+    )
+  }
+
+  await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(inArray(payments.id, [...order].sort() as never[]))
+    .orderBy(asc(payments.id))
+    .for('no key update')
+
+  const lessened = negated(correction.billed)
+  // Each release the share of what the correction lessened, worked out from
+  // what the ones before gave back, so that together they add up to it to the
+  // cent and none takes another rounding.
+  let given = 0
+
+  for (const paymentId of order) {
+    const part = Math.min(excess, paid.get(paymentId) ?? 0)
+
+    if (part <= 0) {
+      continue
+    }
+
+    const upTo = Math.min(given + part, lessened.grossCents)
+    const from = Math.min(given, lessened.grossCents)
+
+    await tx.insert(paymentAllocations).values({
+      tenantId,
+      paymentId: paymentId as never,
+      kind: 'release',
+      documentId: invoice.id,
+      correctionId: correction.id as never,
+      amountCents: part,
+      allocatedOn: correction.on,
+      split: addSplits(receivedShare(lessened, upTo), negated(receivedShare(lessened, from))),
+    })
+    given += part
+    excess -= part
+
+    if (excess <= 0) {
+      return
+    }
+  }
+}
+
+/** A part turned round, for a release that gives it back (#330). */
+function negated(part: BilledAmount): BilledAmount {
+  const back = (cents: number) => (cents === 0 ? 0 : -cents)
+
+  return {
+    netCents: back(part.netCents),
+    taxCents: back(part.taxCents),
+    grossCents: back(part.grossCents),
+    byRate: part.byRate.map((entry) => ({
+      ...entry,
+      netCents: back(entry.netCents),
+      taxCents: back(entry.taxCents),
+      grossCents: back(entry.grossCents),
+    })),
+  }
+}
+
+/**
+ * What an allocation settles on its invoice: the amount and the cash
+ * discount granted with it (#329), and a release takes back what it gives
+ * back (#330).
+ */
+function settledBy(row: Pick<AllocationRow, 'kind' | 'amountCents' | 'discountCents'>): number {
+  return row.kind === 'release' ? -row.amountCents : row.amountCents + row.discountCents
+}
+
+/** What an allocation takes of its payment, in SQL: a release gives back (#330). */
+const takenSql = sql`case when ${paymentAllocations.kind} = 'release' then -${paymentAllocations.amountCents} else ${paymentAllocations.amountCents} end`
 
 function addSplits(left: BilledAmount, right: BilledAmount): BilledAmount {
   const rates = [...new Set([...left.byRate, ...right.byRate].map((entry) => entry.rate))]
@@ -2295,7 +2942,11 @@ export async function bookPendingPayments(
 
       for (const [index, allocation] of all.entries()) {
         // Booked already where a credit of it was set off before this run.
-        if (allocation.paymentId === payment.id && !(await allocationBooked(tx, allocation.id))) {
+        if (
+          allocation.kind === 'invoice' &&
+          allocation.paymentId === payment.id &&
+          !(await allocationBooked(tx, allocation.id))
+        ) {
           await bookAllocation(
             tx,
             tenantId,

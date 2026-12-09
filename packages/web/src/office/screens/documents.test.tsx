@@ -1913,6 +1913,104 @@ describe('the cash discount', () => {
 })
 
 /**
+ * The Rechnungskorrektur of #330, from the office: a draft at the issued
+ * invoice, whose lines take back positions of the invoice with the minus sign.
+ */
+describe('correcting an invoice', () => {
+  const invoice = document({
+    kind: 'final_invoice',
+    status: 'issued',
+    number: 'RE-2026-0001',
+    documentDate: '2026-09-18',
+    issuedTotals: frozenAt(120_000),
+  })
+  const draft = document({
+    id: 'd-2',
+    kind: 'credit_note',
+    status: 'draft',
+    predecessorDocumentId: 'd-1',
+    documentDate: '2026-10-09',
+  })
+  const modules = line('l-1', 1, {
+    designation: 'PV-Module 440 Wp',
+    quantityMilli: 3000,
+    unitPriceCents: 21_200,
+  })
+
+  it('is offered to the office on an issued invoice, and not to a technician', async () => {
+    await mount('/belege/d-1', { documents: [invoice], document_lines: [modules] }, ['technician'])
+
+    await screen.findByRole('heading', { level: 1, name: 'Rechnung RE-2026-0001' })
+
+    expect(screen.queryByRole('button', { name: 'Rechnungskorrektur' })).toBeNull()
+  })
+
+  it('makes the draft on the server and moves on to it', async () => {
+    serverSays('POST', '/documents/d-1/corrections', () => {
+      server.put('documents', draft)
+
+      return { status: 201, body: draft }
+    })
+
+    await mount('/belege/d-1', { documents: [invoice], document_lines: [modules] })
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Rechnungskorrektur' }))
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Rechnungskorrektur' }),
+    ).toBeDefined()
+    expect(calls.filter((call) => call.path === '/documents/d-1/corrections')).toHaveLength(1)
+    expect(screen.getByText(/Ihre Beträge tragen ein Minus/)).toBeDefined()
+    expect(
+      within(screen.getByRole('region', { name: 'Korrigiert' })).getByRole('link', {
+        name: 'Rechnung RE-2026-0001',
+      }),
+    ).toBeDefined()
+  })
+
+  it('takes back a position of the invoice with its price and the quantity with the minus sign', async () => {
+    await mount('/belege/d-2', { documents: [invoice, draft], document_lines: [modules] })
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Position aus der Rechnung' }))
+    await person.selectOptions(screen.getByLabelText('Position der Rechnung'), 'l-1')
+    await person.type(screen.getByLabelText('Zurückgenommene Menge'), '2')
+    await person.click(screen.getByRole('button', { name: 'Position hinzufügen' }))
+
+    await waitFor(() => {
+      expect(server.operationsOn('document_lines')).toHaveLength(1)
+    })
+    expect(valuesOf(server.operationsOn('document_lines')[0])).toMatchObject({
+      documentId: 'd-2',
+      designation: 'PV-Module 440 Wp',
+      description: 'Aus Position 1 der Rechnung',
+      quantityMilli: -2000,
+      unit: 'piece',
+      unitPriceCents: 21_200,
+      vatRate: 'standard',
+    })
+  })
+
+  it('takes back no more than the invoice billed', async () => {
+    await mount('/belege/d-2', { documents: [invoice, draft], document_lines: [modules] })
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Position aus der Rechnung' }))
+    await person.selectOptions(screen.getByLabelText('Position der Rechnung'), 'l-1')
+    await person.type(screen.getByLabelText('Zurückgenommene Menge'), '4')
+    await person.click(screen.getByRole('button', { name: 'Position hinzufügen' }))
+
+    expect(
+      await screen.findByText(
+        'Die Rechnung hat von dieser Position 3 Stk., mehr wird nicht zurückgenommen.',
+      ),
+    ).toBeDefined()
+    expect(server.operationsOn('document_lines')).toHaveLength(0)
+  })
+})
+
+/**
  * The cancellation of #74, from the office. An issued invoice is taken back
  * by one of its own with every figure turned round, both stay, and the screen
  * shows each of them for what it is.

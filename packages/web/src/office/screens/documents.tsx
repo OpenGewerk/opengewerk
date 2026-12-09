@@ -43,7 +43,7 @@ import {
 } from '@opengewerk/platform-web/sync'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import clsx from 'clsx'
-import { ChevronRight, Eye, File, Lock, Pencil, X } from 'lucide-react'
+import { ChevronRight, Eye, File, Lock, Pencil, Plus, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -57,6 +57,7 @@ import { useReportFieldLines } from '../../app/report-fields.js'
 import {
   createDocument,
   makeCollectiveInvoice,
+  makeCorrection,
   makeSuccessor,
   pdfAddress,
 } from '../../session/documents.js'
@@ -73,6 +74,7 @@ import {
   WorkDoneCard,
 } from './document-cards.js'
 import { QuoteContractCard } from './contract-card.js'
+import { CorrectionCard } from './correction-card.js'
 import { OfferDeclineCard, useOfferDecline } from './offer-decline.js'
 import { DraftFrame, FixedFrame } from './document-frame.js'
 import { useGrossByDocument } from './document-gross.js'
@@ -531,6 +533,17 @@ function DeliveryNotice({ confirmation }: { readonly confirmation: string | null
   )
 }
 
+/** What a Rechnungskorrektur is (#330), above its draft as the board has it. */
+function CorrectionNotice() {
+  return (
+    <NoteBox>
+      Eine Rechnungskorrektur mindert, was die Rechnung fordert: Ihre Beträge tragen ein Minus. Eine
+      Position aus der Rechnung nimmt deren Preis und die zurückgenommene Menge mit Minus; ein
+      Nachlass ist ein Betrag mit Minus.
+    </NoteBox>
+  )
+}
+
 function EstimateNotice() {
   return (
     <NoteBox>
@@ -602,6 +615,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
   const [issueThen, setIssueThen] = useState<DocumentKind | undefined>(undefined)
   const [cancelling, setCancelling] = useState(false)
   const [renewing, setRenewing] = useState(false)
+  const [correcting, setCorrecting] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   const [following, setFollowing] = useState(false)
   const figures = useDocumentFigures(document)
@@ -645,6 +659,37 @@ function DocumentView({ document }: { readonly document: RecordState }) {
     maybeText(document, 'maintenanceContractId') !== null
   const report = kind === 'time_and_material_report'
   const delivery = kind === 'delivery_note'
+  // A Rechnungskorrektur (#330) starts as a draft, so it takes the right to
+  // write, as the route does; issuing it takes the right to issue.
+  const correctable = status === 'issued' && isCancellable(kind) && mayWrite
+  const correction = kind === 'credit_note'
+  const corrected = correction ? (predecessor ?? null) : null
+  // An issued Rechnungskorrektur names the invoice it belongs to, as the
+  // board "Rechnungskorrektur, festgeschrieben" has it.
+  const fixedNotice =
+    corrected && status === 'issued'
+      ? `Die Rechnungskorrektur ist festgeschrieben und wird nicht mehr geändert. Sie gehört zur ` +
+        `${documentKindLabel[documentKindOf(corrected)]} ${text(corrected, 'number')} und ist ` +
+        'kein Glied der Belegkette: Die Kette geht hinter der Rechnung weiter.'
+      : fixed
+
+  async function correct() {
+    setCorrecting(true)
+    setTrouble(null)
+
+    try {
+      const created = await makeCorrection(documentId)
+
+      await client.synchronise()
+      await navigate({ to: `/belege/${String(created['id'])}` })
+    } catch (error) {
+      setTrouble(
+        reasonOf(error, 'Keine Verbindung. Eine Rechnungskorrektur entsteht mit Verbindung.'),
+      )
+    } finally {
+      setCorrecting(false)
+    }
+  }
 
   async function follow(successor: DocumentKind) {
     setFollowing(true)
@@ -722,6 +767,11 @@ function DocumentView({ document }: { readonly document: RecordState }) {
           {`${documentKindLabel[successor]} erstellen`}
         </Button>
       ))}
+      {correctable ? (
+        <Button icon={Plus} disabled={correcting} onClick={() => void correct()}>
+          Rechnungskorrektur
+        </Button>
+      ) : null}
       {cancellable ? (
         <Button
           tone="danger"
@@ -807,7 +857,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
 
     body = (
       <>
-        {fixed ? <FixedNotice status={status}>{fixed}</FixedNotice> : null}
+        {fixedNotice ? <FixedNotice status={status}>{fixedNotice}</FixedNotice> : null}
         {intro ? <WorkDoneCard>{intro}</WorkDoneCard> : null}
         <LinesPanel document={document} editable={false} figures={figures} />
         {closingText ? (
@@ -837,6 +887,11 @@ function DocumentView({ document }: { readonly document: RecordState }) {
     body = (
       <DraftFrame
         kind={heading}
+        {...(correction
+          ? {
+              sub: 'Noch keine Nummer vergeben. Festschreiben vergibt die nächste Nummer der Rechnungen.',
+            }
+          : {})}
         {...(delivery
           ? {
               sub:
@@ -857,18 +912,37 @@ function DocumentView({ document }: { readonly document: RecordState }) {
         }
       >
         {kind === 'cost_estimate' ? <EstimateNotice /> : null}
+        {correction ? <CorrectionNotice /> : null}
         <HeaderCard document={document} editable={editable} billedCents={figures.billedCents} />
         {delivery ? (
           <DeliveryNotice confirmation={predecessor ? maybeText(predecessor, 'number') : null} />
         ) : null}
         <ReportFieldsCard document={document} />
-        <LinesPanel document={document} editable={editable} figures={figures} />
+        <LinesPanel document={document} editable={editable} figures={figures} source={corrected} />
         <InstructionsCard document={document} />
         {eInvoice}
         {signature ? <SignatureCard signature={signature} /> : null}
-        {chainKnown ? chain : null}
+        {chainKnown && !correction ? chain : null}
       </DraftFrame>
     )
+
+    // A Rechnungskorrektur shows beside it what it does to its invoice, as
+    // the board "Rechnungskorrektur, Entwurf" has it.
+    if (corrected) {
+      body = (
+        <RecordColumns
+          sideWidth={282}
+          main={body}
+          side={
+            <CorrectionCard
+              invoice={corrected}
+              correctionCents={figures.billedCents}
+              issued={false}
+            />
+          }
+        />
+      )
+    }
   } else {
     body = (
       <RecordColumns
@@ -879,16 +953,19 @@ function DocumentView({ document }: { readonly document: RecordState }) {
             sub={issuedLine(document, people)}
             chip={status === 'cancelled' ? 'STORNIERT' : 'FEST'}
           >
-            {fixed ? <FixedNotice status={status}>{fixed}</FixedNotice> : null}
+            {fixedNotice ? <FixedNotice status={status}>{fixedNotice}</FixedNotice> : null}
             {kind === 'cost_estimate' ? <EstimateNotice /> : null}
             <HeaderCard document={document} editable={false} billedCents={figures.billedCents} />
             <LinesPanel document={document} editable={false} figures={figures} />
             <InstructionsCard document={document} />
-            {chain}
+            {correction ? null : chain}
           </FixedFrame>
         }
         side={
           <>
+            {corrected ? (
+              <CorrectionCard invoice={corrected} correctionCents={null} issued />
+            ) : null}
             {eInvoice}
             {status === 'issued' && receivesPayments(kind) ? (
               <PaymentsCard key={documentId} documentId={documentId} kind={kind} />
