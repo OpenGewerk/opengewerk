@@ -180,7 +180,10 @@ export function correctionTotals(
     }
 
     const taxAfter = vatOn(rules, { netCents: after, rate: entry.rate }, suppliedOn).taxCents
-    const taxCents = withoutNegativeZero(taxAfter - there.taxCents)
+    // Never more tax than nought: where earlier corrections, rounded each by
+    // itself, or a cash discount left less tax than the tax on the net left, a
+    // correction gives none back, it takes none.
+    const taxCents = withoutNegativeZero(Math.min(taxAfter - there.taxCents, 0))
 
     return { ...entry, taxCents, grossCents: withoutNegativeZero(entry.netCents + taxCents) }
   })

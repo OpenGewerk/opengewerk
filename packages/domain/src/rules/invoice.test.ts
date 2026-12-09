@@ -643,6 +643,14 @@ describe('correctionTotals (#1250)', () => {
     expect(second.grossCents).toBe(-368)
   })
 
+  it('takes back no tax, rather than give some, where less is left than the net left carries', () => {
+    // 9,00 € net and 1,70 € tax left, as twenty corrections of 0,05 € each
+    // rounded by themselves left it; the tax on 8,99 € is 1,71 €.
+    const totals = back(-1, { netCents: 900, taxCents: 170 })
+
+    expect([totals.taxCents, totals.grossCents]).toEqual([0, -1])
+  })
+
   it('leaves the tax as the lines reckon it where the rate is not left or would go below nought', () => {
     expect(back(-309, { netCents: 200, taxCents: 38 }).taxCents).toBe(-59)
     expect(
