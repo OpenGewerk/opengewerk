@@ -687,6 +687,76 @@ describe('a Rechnungskorrektur (#330)', () => {
     )
   })
 
+  it('gives back to the payment that paid last, not to one an earlier correction gave back to', async () => {
+    const invoice = await issuedInvoice()
+    const payOn = async (amountCents: number, receivedOn: string) =>
+      (
+        (
+          await http()
+            .post(`/documents/${invoice.id}/payments`)
+            .set('x-test-identity', office())
+            .send({ amountCents, receivedOn })
+            .expect(201)
+        ).body as { payment: { id: string } }
+      ).payment.id
+    const first = await payOn(60_000, '2026-09-20')
+    const second = await payOn(59_000, '2026-09-21')
+
+    await issue((await correctionOf(invoice.id, -20_000)).id).expect(201)
+    await http()
+      .post(`/payments/${first}/reversal`)
+      .set('x-test-identity', office())
+      .send({})
+      .expect(200)
+
+    const third = await payOn(60_000, '2026-10-01')
+
+    await issue((await correctionOf(invoice.id, -10_000)).id).expect(201)
+    // The second correction gives back from the payment of 01.10., the last.
+    expect((await releasesOf(invoice.id)).map((release) => release.payment_id)).toEqual([
+      second,
+      third,
+    ])
+  })
+
+  it('names at each part of a payment what went back of it', async () => {
+    const invoice = await issuedInvoice()
+    const paid = (
+      (
+        await http()
+          .post('/payments')
+          .set('x-test-identity', office())
+          .send({
+            customerId,
+            amountCents: 129_000,
+            receivedOn: '2026-09-20',
+            shares: [{ documentId: invoice.id, amountCents: 60_000 }],
+          })
+          .expect(201)
+      ).body as { payment: { id: string } }
+    ).payment.id
+
+    await http()
+      .post(`/payments/${paid}/set-offs`)
+      .set('x-test-identity', office())
+      .send({ documentId: invoice.id, amountCents: 59_000, on: '2026-09-25' })
+      .expect(201)
+    await issue((await correctionOf(invoice.id, -80_000)).id).expect(201)
+
+    const card = (
+      await http()
+        .get(`/documents/${invoice.id}/payments`)
+        .set('x-test-identity', office())
+        .expect(200)
+    ).body as { payments: { amountCents: number; releasedCents: number }[] }
+
+    // 952,00 € back: all of the 590,00 € set off last, 362,00 € of the 600,00 €.
+    expect(card.payments.map((part) => [part.amountCents, part.releasedCents])).toEqual([
+      [60_000, 36_200],
+      [59_000, 59_000],
+    ])
+  })
+
   it('is no link of the chain, and an invoice may have more than one', async () => {
     const progress = await issuedInvoice('progress_invoice')
 

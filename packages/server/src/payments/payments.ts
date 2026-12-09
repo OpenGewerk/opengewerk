@@ -2114,8 +2114,9 @@ export async function paymentsOf(
     currentContent(snapshot.content),
     (await correctionsOf(tx, [documentId])).get(documentId),
   )
-  // What Rechnungskorrekturen gave back of each payment (#330), named at its
-  // last part on this invoice, the one the release came out of first.
+  // What Rechnungskorrekturen gave back of each payment (#330), spread over
+  // its parts on this invoice from the last back, each at most what it paid,
+  // as the release came out of them.
   const releasedOf = new Map<string, number>()
 
   for (const { allocation } of rows) {
@@ -2126,11 +2127,17 @@ export async function paymentsOf(
     }
   }
 
-  const lastOf = new Map<string, string>()
+  const releasedAt = new Map<string, number>()
 
-  for (const { allocation } of rows) {
-    if (allocation.kind === 'invoice') {
-      lastOf.set(allocation.paymentId as string, allocation.id as string)
+  for (const { allocation } of [...rows].reverse()) {
+    const id = allocation.paymentId as string
+    const left = releasedOf.get(id) ?? 0
+
+    if (allocation.kind === 'invoice' && left > 0) {
+      const back = Math.min(left, allocation.amountCents)
+
+      releasedAt.set(allocation.id as string, back)
+      releasedOf.set(id, left - back)
     }
   }
 
@@ -2142,10 +2149,7 @@ export async function paymentsOf(
         id: payment.id,
         allocationId: allocation.id,
         amountCents: allocation.amountCents,
-        releasedCents:
-          lastOf.get(payment.id as string) === (allocation.id as string)
-            ? (releasedOf.get(payment.id as string) ?? 0)
-            : 0,
+        releasedCents: releasedAt.get(allocation.id as string) ?? 0,
         discountCents: allocation.discountCents,
         receivedOn: allocation.allocatedOn as IsoDate,
         paymentReceivedOn: payment.receivedOn as IsoDate,
@@ -2702,7 +2706,9 @@ export async function releaseForCorrection(
   for (const row of [...rows].reverse()) {
     const id = row.paymentId as string
 
-    if (!paid.has(id)) {
+    // In the order the payments paid on the invoice: a release is dated by
+    // its correction and says nothing about when a payment came.
+    if (row.kind === 'invoice' && !order.includes(id)) {
       order.push(id)
     }
 
