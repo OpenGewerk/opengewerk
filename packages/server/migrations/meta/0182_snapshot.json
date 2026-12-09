@@ -18553,7 +18553,7 @@
       "checkConstraints": {
         "payment_allocations_amount_positive": {
           "name": "payment_allocations_amount_positive",
-          "value": "\"payment_allocations\".\"amount_cents\" > 0 or (\"payment_allocations\".\"kind\" = 'reshare' and \"payment_allocations\".\"amount_cents\" = 0)"
+          "value": "(\"payment_allocations\".\"kind\" <> 'reshare' and \"payment_allocations\".\"amount_cents\" > 0) or (\"payment_allocations\".\"kind\" = 'reshare' and \"payment_allocations\".\"amount_cents\" = 0)"
         },
         "payment_allocations_kind_known": {
           "name": "payment_allocations_kind_known",

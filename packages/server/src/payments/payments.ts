@@ -2949,10 +2949,8 @@ export async function reshareAfterCorrection(
       split: difference,
       bookedOn: await firstOpenDayFrom(tx, chart, correction.on),
       documentDate: correction.on,
-      text: `Rechnungskorrektur ${correction.number ?? ''} zu ${invoice.number ?? ''}, Anteile je Steuersatz`.replace(
-        '  ',
-        ' ',
-      ),
+      // Within the 60 characters of a booking text.
+      text: `Umverteilung je Satz, ${correction.number ?? ''} zu ${invoice.number ?? ''}`,
     })
 
     if (draft !== null) {

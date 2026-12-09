@@ -1521,6 +1521,21 @@ describe('the parts of a payment after a correction (#1236)', () => {
     expect(await balanceOf(cash.id, due('standard'))).toBe(-96)
     expect(await balanceOf(cash.id, notDue('standard'))).toBe(96)
 
+    // A reshare brings no money: one with an amount is refused.
+    await expect(
+      admin.query(
+        `insert into payment_allocations (tenant_id, payment_id, kind, document_id, correction_id, amount_cents, allocated_on, split)
+         values ($1, $2, 'reshare', $3, $4, 1, '2026-09-20', $5)`,
+        [
+          cash.id,
+          paid.payment.id,
+          invoice.id,
+          correction.id,
+          JSON.stringify(of('reshare')[0]?.split),
+        ],
+      ),
+    ).rejects.toThrow(/payment_allocations_amount_positive/)
+
     // Reversed, the payment takes the move back with it.
     await at(`/payments/${paid.payment.id}/reversal`).send({}).expect(200)
     expect(await balanceOf(cash.id, due('reduced'))).toBe(0)

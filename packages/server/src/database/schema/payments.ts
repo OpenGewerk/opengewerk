@@ -146,7 +146,7 @@ export const paymentAllocations = pgTable(
     }).onDelete('restrict'),
     check(
       'payment_allocations_amount_positive',
-      sql`${table.amountCents} > 0 or (${table.kind} = 'reshare' and ${table.amountCents} = 0)`,
+      sql`(${table.kind} <> 'reshare' and ${table.amountCents} > 0) or (${table.kind} = 'reshare' and ${table.amountCents} = 0)`,
     ),
     foreignKey({
       columns: [table.tenantId, table.correctionId],
