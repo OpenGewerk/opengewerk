@@ -411,7 +411,14 @@ function movedSentence(moved: EndMoved, documentId: string, periodFrom: unknown)
     ? ' Den Rest bis zum neuen Ende bietet der Hinweis an, sobald sie festgeschrieben ist.'
     : ''
 
-  return `${before}${now}${then}den Betrag kann das Büro vor dem Festschreiben ändern.${after}`
+  // As for the rest (#1040): corrections about something else are named,
+  // not reckoned in, and the office decides at the draft.
+  const earlier =
+    moved.kind === 'correction' && (moved.earlierCents ?? 0) > 0
+      ? ` Frühere Rechnungskorrekturen dieser Rechnung über ${euros(moved.earlierCents ?? 0)} netto sind nicht eingerechnet; ob sie anteilig zählen, entscheidet das Büro am Betrag des Entwurfs.`
+      : ''
+
+  return `${before}${now}${then}den Betrag kann das Büro vor dem Festschreiben ändern.${earlier}${after}`
 }
 
 /** The day before a day. */

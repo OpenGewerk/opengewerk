@@ -1115,6 +1115,7 @@ describe('a Rechnungskorrektur (#330)', () => {
       from: '2027-04-01',
       until: '2027-04-30',
       target: expect.objectContaining({ id: recurring.id }) as unknown,
+      earlierCents: 0,
     })
     expect(String((await corrected().expect(409)).body.message)).toContain(
       'Rechnung über den Unterschied',
@@ -1201,6 +1202,7 @@ describe('a Rechnungskorrektur (#330)', () => {
       from: '2027-04-01',
       until: '2027-04-30',
       target: { id: bill.id, number: billNumber },
+      earlierCents: 0,
     })
     expect(String((await rebilled().expect(409)).body.message)).toContain('nicht nachzuberechnen')
 
@@ -1572,8 +1574,24 @@ describe('a Rechnungskorrektur (#330)', () => {
     )
     await issue(april.id).expect(201)
 
-    // April goes back again: the correction takes back the 30,00 € it billed.
+    // A goodwill credit of 10,00 € on it, about something else.
+    await issue((await correctionOf(april.id, -1_000)).id).expect(201)
+
+    // April goes back again: the correction takes back the 30,00 € it billed,
+    // and the notice names the goodwill credit beside it, as for #1040.
     await endsOn('2027-03-31')
+
+    const checked = await http()
+      .get(`/documents/${recurring.id}/recurring-check`)
+      .set('x-test-identity', office())
+      .expect(200)
+
+    expect((checked.body as { endMoved?: unknown }).endMoved).toMatchObject({
+      kind: 'correction',
+      target: { id: april.id },
+      differenceCents: 3_000,
+      earlierCents: 1_000,
+    })
 
     const back = (
       await at(`/documents/${recurring.id}/corrections`).send({ afterEnd: true }).expect(201)
@@ -1585,6 +1603,12 @@ describe('a Rechnungskorrektur (#330)', () => {
     )
 
     expect(rows.map((row) => row.net_cents)).toEqual([-3_000])
+    // More than April still asks for: the office sets the amount.
+    await issue(back.id).expect(422)
+    await admin.query(
+      'update document_lines set unit_price_cents = -2000, net_cents = -2000 where document_id = $1',
+      [back.id],
+    )
     await issue(back.id).expect(201)
 
     // The draft of a correction of a cancelled invoice over the difference

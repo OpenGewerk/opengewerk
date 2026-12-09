@@ -407,6 +407,8 @@ export interface EndMoved {
   readonly until: IsoDate
   /** The invoice a correction puts right: the recurring invoice or one that billed these days again (#1244). */
   readonly target: { readonly id: string; readonly number: string | null }
+  /** What corrections about something else took back of that invoice, net, not reckoned in. */
+  readonly earlierCents?: number
 }
 
 /** What the server says of a recurring invoice. */

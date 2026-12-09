@@ -287,6 +287,13 @@ export interface EndMoved {
    * first, and the rest is the next step.
    */
   readonly target: { readonly id: string; readonly number: string | null }
+  /**
+   * What issued corrections about something else took back of the invoice a
+   * correction puts right, net, not reckoned into the step (as for #1040):
+   * a price put right would count by the day, goodwill would not, and the
+   * office decides at the amount of the draft.
+   */
+  readonly earlierCents: number
   /** The lines, with the sign the document takes them with: a minus on a correction. */
   readonly lines: readonly AfterEndLine[]
 }
@@ -566,6 +573,23 @@ export async function endMovedFor(
       ),
     )
   const takenCents = taken.reduce((sum, line) => sum - line.netCents, 0) - Number(again?.cents ?? 0)
+  // Corrections of the target about something else, for the notice.
+  const [other] = earlier
+    ? await tx
+        .select({ cents: sql<string>`coalesce(-sum(${documentLines.netCents}), 0)` })
+        .from(documentLines)
+        .innerJoin(documents, eq(documents.id, documentLines.documentId))
+        .where(
+          and(
+            eq(documents.predecessorDocumentId, target.id as never),
+            eq(documents.kind, 'credit_note'),
+            eq(documents.status, 'issued'),
+            isNull(documents.deletedAt),
+            isNull(documentLines.deletedAt),
+            sql`${documentLines.designation} !~ ${markedPattern}`,
+          ),
+        )
+    : []
   const dueCents = items.reduce(
     (sum, line) => sum + line.netCents - keptUntilEnd(line.netCents, period, end),
     0,
@@ -583,6 +607,7 @@ export async function endMovedFor(
     from,
     until,
     target: { id: target.id, number: target.number },
+    earlierCents: Number(other?.cents ?? 0),
     lines: moved,
   }
 }
