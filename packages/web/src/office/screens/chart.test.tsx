@@ -758,6 +758,8 @@ describe('an own account', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Konto anlegen' }))
 
     expect((await screen.findByRole('alert')).textContent).toBe('Das Konto 4986 gibt es schon.')
+    // Refused, nothing says it was created.
+    expect(screen.queryByText(/ist angelegt/)).toBeNull()
     expect(calls.find((call) => call.method === 'POST')).toMatchObject({
       path: '/settings/chart/accounts',
       body: { chart: 'skr03', number: '4986', name: 'Schutzkleidung' },
@@ -886,6 +888,12 @@ describe('an own account', () => {
     expect(calls.find((call) => call.method === 'POST')).toMatchObject({
       body: { chart: 'skr03', number: '4987', name: 'Werkzeug' },
     })
+    // Created, said apart from the list that may be old (#1147), until typed anew.
+    expect(screen.getByText('Konto 4987 ist angelegt.')).toBeTruthy()
+
+    await userEvent.type(screen.getByLabelText('Kontonummer'), '4')
+
+    expect(screen.queryByText('Konto 4987 ist angelegt.')).toBeNull()
   })
 
   it('locks every other change on the screen while one is on its way', async () => {
