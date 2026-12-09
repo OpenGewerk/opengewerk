@@ -1555,6 +1555,22 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect(moved.status).toBeGreaterThanOrEqual(400)
     expect(String((moved.body as { message?: unknown }).message)).toContain('legt OpenGewerk fest')
 
+    // The head saved with the period as it is goes through: only a change is refused.
+    const { rows: period } = await admin.query<{ service_from: string; service_until: string }>(
+      "select to_char(service_from, 'YYYY-MM-DD') as service_from, to_char(service_until, 'YYYY-MM-DD') as service_until from documents where id = $1",
+      [may.id],
+    )
+
+    await http()
+      .patch(`/documents/${may.id}`)
+      .set('x-test-identity', office())
+      .send({
+        subject: 'Wartung Mai',
+        serviceFrom: period[0]?.service_from,
+        serviceUntil: period[0]?.service_until,
+      })
+      .expect(200)
+
     // Neither while the later one waits as a draft nor once it is issued.
     expect(String((await cancel(april.id).expect(409)).body.message)).toContain(
       'Erst jene stornieren',
