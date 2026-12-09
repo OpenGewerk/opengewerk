@@ -115,6 +115,53 @@ async function correctionOf(invoiceId: string, netCents: number) {
   return correction
 }
 
+/** Pays this much on the invoice from the card at the invoice, today. */
+async function pay(invoiceId: string, amountCents: number) {
+  const answer = await http()
+    .post(`/documents/${invoiceId}/payments`)
+    .set('x-test-identity', office())
+    .send({ amountCents, receivedOn: '2026-09-20' })
+    .expect(201)
+
+  return (answer.body as { payment: { id: string } }).payment.id
+}
+
+interface OpenItems {
+  readonly invoices: { documentId: string; billedCents: number; openCents: number }[]
+  readonly credits: { paymentId: string; creditCents: number }[]
+}
+
+async function openItems() {
+  const answer = await http()
+    .get(`/payments/open-items?customerId=${customerId}`)
+    .set('x-test-identity', office())
+    .expect(200)
+
+  return answer.body as OpenItems
+}
+
+async function openOf(invoiceId: string) {
+  return (
+    (await openItems()).invoices.find((invoice) => invoice.documentId === invoiceId)?.openCents ?? 0
+  )
+}
+
+async function creditOf(paymentId: string) {
+  return (
+    (await openItems()).credits.find((credit) => credit.paymentId === paymentId)?.creditCents ?? 0
+  )
+}
+
+async function releasesOf(invoiceId: string) {
+  const { rows } = await admin.query<{ payment_id: string; amount_cents: number }>(
+    `select payment_id, amount_cents from payment_allocations
+      where kind = 'release' and document_id = $1 order by created_at`,
+    [invoiceId],
+  )
+
+  return rows
+}
+
 beforeAll(async () => {
   admin = await connect()
   await resetToMigrated()
@@ -271,6 +318,58 @@ describe('a Rechnungskorrektur (#330)', () => {
       .set('x-test-identity', office())
       .send({ kind: 'final_invoice', documentDate: '2026-09-18' })
       .expect(201)
+  })
+
+  it('lessens what is open on an invoice nothing or a part came in on', async () => {
+    const unpaid = await issuedInvoice()
+
+    await issue((await correctionOf(unpaid.id, -20_000)).id).expect(201)
+    expect(await openOf(unpaid.id)).toBe(119_000 - 23_800)
+
+    const part = await issuedInvoice()
+
+    await pay(part.id, 50_000)
+    await issue((await correctionOf(part.id, -20_000)).id).expect(201)
+    expect(await openOf(part.id)).toBe(119_000 - 50_000 - 23_800)
+    // Less than was open: nothing goes back.
+    expect(await releasesOf(part.id)).toEqual([])
+  })
+
+  it('gives back what goes beyond what is open as the credit of the payment that came last', async () => {
+    const invoice = await issuedInvoice()
+    const first = await pay(invoice.id, 100_000)
+    const last = await pay(invoice.id, 19_000)
+
+    // 238,00 € taken back of an invoice paid in full: 190,00 € from the last
+    // payment, which paid that much, 48,00 € from the one before.
+    await issue((await correctionOf(invoice.id, -20_000)).id).expect(201)
+    expect(await releasesOf(invoice.id)).toEqual([
+      { payment_id: last, amount_cents: 19_000 },
+      { payment_id: first, amount_cents: 4_800 },
+    ])
+    expect(await openOf(invoice.id)).toBe(0)
+    expect(await creditOf(last)).toBe(19_000)
+    expect(await creditOf(first)).toBe(4_800)
+
+    // A second correction gives back further, from what is still paid.
+    await issue((await correctionOf(invoice.id, -10_000)).id).expect(201)
+    expect(await creditOf(first)).toBe(4_800 + 11_900)
+  })
+
+  it('opens the invoice again for what it asks for after its corrections when a payment is reversed', async () => {
+    const invoice = await issuedInvoice()
+    const paid = await pay(invoice.id, 119_000)
+
+    await issue((await correctionOf(invoice.id, -20_000)).id).expect(201)
+    expect(await creditOf(paid)).toBe(23_800)
+
+    await http()
+      .post(`/payments/${paid}/reversal`)
+      .set('x-test-identity', office())
+      .send({})
+      .expect(200)
+    expect(await openOf(invoice.id)).toBe(119_000 - 23_800)
+    expect(await creditOf(paid)).toBe(0)
   })
 
   it('keeps the corrected invoice from being cancelled, and a draft correction of a cancelled one from being issued', async () => {

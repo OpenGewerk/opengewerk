@@ -2256,6 +2256,100 @@ export async function receivedOn(
   return found
 }
 
+/**
+ * Gives back to its payments what an issued Rechnungskorrektur took off an
+ * invoice they had paid (#330): once the invoice asks for less than its
+ * allocations settle, the difference becomes the customer's credit again,
+ * as an overpayment does (#327). Decided by Moritz on 09.12.2026.
+ *
+ * From the payment that came last backwards, each giving back at most what it
+ * paid on the invoice as money. A cash discount granted stays granted, and
+ * none of it is given back as money. Each release names the correction and
+ * keeps the part of it it stands for, net and tax by rate, which the tax of a
+ * business that is taxed on what it received goes by (section 17 (1) UStG).
+ *
+ * In the transaction that issues the correction: the invoice and its
+ * payments are locked, in the order the other ways lock them.
+ */
+export async function releaseForCorrection(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  correction: {
+    readonly id: string
+    readonly invoiceId: string
+    readonly on: IsoDate
+    /** What the correction lessened the invoice by, with the minus sign. */
+    readonly billed: BilledAmount
+  },
+): Promise<void> {
+  const invoice = await invoiceFor(tx, correction.invoiceId, { lock: true })
+
+  // Refused at the issue already, with a sentence of its own.
+  if (typeof invoice === 'string') {
+    return
+  }
+
+  const rows = await activeAllocationsOf(tx, invoice.id)
+  let excess =
+    rows.reduce((sum, row) => sum + settledBy(row), 0) - invoice.content.billed.grossCents
+
+  if (excess <= 0) {
+    return
+  }
+
+  // What each payment still pays on the invoice as money, and the order in
+  // which they came, the last first.
+  const paid = new Map<string, number>()
+  const order: string[] = []
+
+  for (const row of [...rows].reverse()) {
+    const id = row.paymentId as string
+
+    if (!paid.has(id)) {
+      order.push(id)
+    }
+
+    paid.set(
+      id,
+      (paid.get(id) ?? 0) +
+        (row.kind === 'release' ? -row.amountCents : row.kind === 'invoice' ? row.amountCents : 0),
+    )
+  }
+
+  await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(inArray(payments.id, [...order].sort() as never[]))
+    .orderBy(asc(payments.id))
+    .for('update')
+
+  const lessened = negated(correction.billed)
+
+  for (const paymentId of order) {
+    const part = Math.min(excess, paid.get(paymentId) ?? 0)
+
+    if (part <= 0) {
+      continue
+    }
+
+    await tx.insert(paymentAllocations).values({
+      tenantId,
+      paymentId: paymentId as never,
+      kind: 'release',
+      documentId: invoice.id,
+      correctionId: correction.id as never,
+      amountCents: part,
+      allocatedOn: correction.on,
+      split: receivedShare(lessened, Math.min(part, lessened.grossCents)),
+    })
+    excess -= part
+
+    if (excess <= 0) {
+      return
+    }
+  }
+}
+
 /** A part turned round, for a release that gives it back (#330). */
 function negated(part: BilledAmount): BilledAmount {
   const back = (cents: number) => (cents === 0 ? 0 : -cents)

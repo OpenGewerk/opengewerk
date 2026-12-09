@@ -87,7 +87,12 @@ import { BookingRefused } from '../database/journal.js'
 import { choicesOf } from '../documents/instructions.js'
 import { proposedTreatment } from '../documents/treatment.js'
 import { documentTitle } from '../documents/template.js'
-import { keptByFinal, PaymentRefused, reversePayment } from '../payments/payments.js'
+import {
+  keptByFinal,
+  PaymentRefused,
+  releaseForCorrection,
+  reversePayment,
+} from '../payments/payments.js'
 import { RequiresPermission } from './authorization.js'
 import { requireReferences } from './references.js'
 import { eInvoiceRefusals } from './e-invoice.controller.js'
@@ -676,7 +681,20 @@ export class DocumentsController {
         })
       }
 
-      return issueWith(tx, identity, dated, content, issuedAt)
+      const issued = await issueWith(tx, identity, dated, content, issuedAt)
+
+      // What the correction took off an invoice its payments had paid goes
+      // back to them as the customer's credit (#330).
+      if (content.kind === 'credit_note' && dated.predecessorDocumentId !== null) {
+        await releaseForCorrection(tx, identity.tenantId, {
+          id: dated.id,
+          invoiceId: dated.predecessorDocumentId,
+          on: content.documentDate,
+          billed: content.billed,
+        })
+      }
+
+      return issued
     })
   }
 
