@@ -2601,6 +2601,8 @@ export async function receivedOn(
     const before = found.get(key)
     // A release gives back what a correction took off (#330).
     const back = row.kind === 'release'
+    // A reshare moves parts between rates and brings no money in (#1236).
+    const noMoney = back || row.kind === 'reshare'
     const split =
       row.split === null
         ? null
@@ -2617,8 +2619,8 @@ export async function receivedOn(
 
     found.set(key, {
       cents: (before?.cents ?? 0) + (back ? -row.amountCents : row.amountCents),
-      // A release brought no money in (#330).
-      lastOn: back
+      // A release brought no money in (#330), nor a reshare (#1236).
+      lastOn: noMoney
         ? (before?.lastOn ?? null)
         : before?.lastOn == null || day > before.lastOn
           ? day
@@ -2823,6 +2825,143 @@ export async function releaseForCorrection(
 
     if (excess <= 0) {
       return
+    }
+  }
+}
+
+/**
+ * Lays what each payment paid on an invoice over its rates again after an
+ * issued Rechnungskorrektur (#1236), as the invoice asks for after it: in the
+ * order the payments came, each the share of the corrected invoice from what
+ * the ones before settled up to what it paid itself, as a payment is shared
+ * when it comes in. A cash discount granted keeps its parts; the money goes
+ * over what the invoice asks for besides them. What differs from the parts it stands for becomes a
+ * `reshare` of the payment, no money and nought gross, naming the correction;
+ * under cash accounting and for a progress invoice it moves the revenue and
+ * the tax due between the rates, with the payment, so that its reversal takes
+ * it back. Without a difference between the rates' gross, nothing is
+ * written: a cent between net and tax of one rate is no move.
+ *
+ * After `releaseForCorrection`, in the transaction that issues the
+ * correction, with the invoice and its payments locked.
+ */
+export async function reshareAfterCorrection(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  correction: {
+    readonly id: string
+    readonly number: string | null
+    readonly invoiceId: string
+    readonly on: IsoDate
+  },
+): Promise<void> {
+  const invoice = await invoiceFor(tx, correction.invoiceId)
+
+  if (typeof invoice === 'string') {
+    return
+  }
+
+  const rows = await activeAllocationsOf(tx, invoice.id)
+  // The parts each allocation stands for, worked out where one from before
+  // #327 has none yet.
+  const { parts } = await settledSplits(tx, invoice, rows)
+  const order: string[] = []
+  const money = new Map<string, number>()
+  const current = new Map<string, BilledAmount>()
+
+  for (const [index, row] of rows.entries()) {
+    const id = row.paymentId as string
+
+    if (row.kind === 'invoice' && !order.includes(id)) {
+      order.push(id)
+    }
+
+    money.set(
+      id,
+      (money.get(id) ?? 0) +
+        (row.kind === 'release' ? -row.amountCents : row.kind === 'invoice' ? row.amountCents : 0),
+    )
+
+    const part = parts[index]
+
+    if (part !== undefined) {
+      const before = current.get(id)
+
+      current.set(id, before === undefined ? part : addSplits(before, part))
+    }
+  }
+
+  // A cash discount granted keeps its parts at the rates it was granted at,
+  // as the check of the correction holds them: the money goes over what the
+  // invoice asks for besides them.
+  const granted = rows
+    .map((row) => row.discountSplit as BilledAmount | null)
+    .filter((split): split is BilledAmount => split !== null)
+  const whole = granted.reduce(
+    (rest, split) => addSplits(rest, negated(split)),
+    invoice.content.billed,
+  )
+  const chart = await chosenChartOf(tx)
+  let settled = 0
+
+  for (const paymentId of order) {
+    const paid = Math.max(money.get(paymentId) ?? 0, 0)
+    const upTo = Math.min(settled + paid, Math.max(whole.grossCents, 0))
+    const from = Math.min(settled, upTo)
+    const target = addSplits(receivedShare(whole, upTo), negated(receivedShare(whole, from)))
+    const now = current.get(paymentId)
+    const difference = now === undefined ? target : addSplits(target, negated(now))
+
+    settled += paid
+
+    // Moved only where a rate's gross differs; a cent between net and tax of
+    // one rate is the rounding of another whole, not a part that moved.
+    if (difference.byRate.every((entry) => entry.grossCents === 0)) {
+      continue
+    }
+
+    const [row] = await tx
+      .insert(paymentAllocations)
+      .values({
+        tenantId,
+        paymentId: paymentId as never,
+        kind: 'reshare',
+        documentId: invoice.id,
+        correctionId: correction.id as never,
+        amountCents: 0,
+        allocatedOn: correction.on,
+        split: difference,
+      })
+      .returning()
+
+    if (chart === null || row === undefined) {
+      continue
+    }
+
+    // Booked as a change after section 17 (1) UStG in the period of the
+    // correction, also for a payment from before the chart was chosen: its
+    // tax was declared then, and the change is declared now, as giving back
+    // a release of it is (#330, #1236).
+    const { booking, cashAccounting } = await allocationBookingFor(tx, chart, invoice)
+    const draft = allocationPosting(chart, {
+      booking,
+      taxTreatment: invoice.content.taxTreatment,
+      split: difference,
+      bookedOn: await firstOpenDayFrom(tx, chart, correction.on),
+      documentDate: correction.on,
+      // Within the 60 characters of a booking text.
+      text: `Umverteilung je Satz, ${correction.number ?? ''} zu ${invoice.number ?? ''}`,
+    })
+
+    if (draft !== null) {
+      await book(tx, {
+        tenantId,
+        chart,
+        draft,
+        paymentId: paymentId as never,
+        allocationId: row.id,
+        cashAccounting,
+      })
     }
   }
 }

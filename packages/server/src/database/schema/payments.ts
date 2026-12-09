@@ -92,6 +92,12 @@ export const payments = pgTable(
  * tax by rate. What it gives back is the customer's credit again, as an
  * overpayment is (#327). It counts against what the payment paid on the
  * invoice, never for it.
+ *
+ * A `reshare` (#1236) moves what a payment paid on an invoice between its
+ * rates after a Rechnungskorrektur changed what the invoice asks for at each:
+ * no money, an amount of nought, and in `split` the difference by rate, net
+ * and tax, which adds up to nought gross. It names the invoice and the
+ * correction like a release.
  */
 export const paymentAllocations = pgTable(
   'payment_allocations',
@@ -114,7 +120,7 @@ export const paymentAllocations = pgTable(
      */
     discountCents: integer('discount_cents').notNull().default(0),
     discountSplit: jsonb('discount_split'),
-    /** The Rechnungskorrektur a release gives back for (#330). Empty for every other kind. */
+    /** The Rechnungskorrektur a release gives back for (#330) or a reshare follows (#1236). Empty for every other kind. */
     correctionId: reference<'document'>('correction_id'),
     /**
      * Of a refund or a setting off out of a credit: the part of releases it
@@ -138,28 +144,34 @@ export const paymentAllocations = pgTable(
       foreignColumns: [documents.tenantId, documents.id],
       name: 'payment_allocations_document_in_tenant',
     }).onDelete('restrict'),
-    check('payment_allocations_amount_positive', sql`${table.amountCents} > 0`),
+    check(
+      'payment_allocations_amount_positive',
+      sql`(${table.kind} <> 'reshare' and ${table.amountCents} > 0) or (${table.kind} = 'reshare' and ${table.amountCents} = 0)`,
+    ),
     foreignKey({
       columns: [table.tenantId, table.correctionId],
       foreignColumns: [documents.tenantId, documents.id],
       name: 'payment_allocations_correction_in_tenant',
     }).onDelete('restrict'),
-    check('payment_allocations_kind_known', sql`${table.kind} in ('invoice', 'refund', 'release')`),
+    check(
+      'payment_allocations_kind_known',
+      sql`${table.kind} in ('invoice', 'refund', 'release', 'reshare')`,
+    ),
     check(
       'payment_allocations_invoice_names_document',
-      sql`(${table.kind} in ('invoice', 'release')) = (${table.documentId} is not null)`,
+      sql`(${table.kind} in ('invoice', 'release', 'reshare')) = (${table.documentId} is not null)`,
     ),
     check(
       'payment_allocations_release_names_correction',
-      sql`(${table.kind} = 'release') = (${table.correctionId} is not null)`,
+      sql`(${table.kind} in ('release', 'reshare')) = (${table.correctionId} is not null)`,
     ),
     check(
       'payment_allocations_release_with_split',
-      sql`${table.kind} <> 'release' or ${table.split} is not null`,
+      sql`${table.kind} not in ('release', 'reshare') or ${table.split} is not null`,
     ),
     check(
       'payment_allocations_returned_from_credit',
-      sql`${table.kind} <> 'release' or ${table.returnedSplit} is null`,
+      sql`${table.kind} not in ('release', 'reshare') or ${table.returnedSplit} is null`,
     ),
     check(
       'payment_allocations_refund_without_split',

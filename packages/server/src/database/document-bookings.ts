@@ -241,7 +241,7 @@ async function paidAfterTheWork(
       and(
         inArray(documents.number, [...numbers]),
         eq(documents.kind, 'progress_invoice'),
-        inArray(paymentAllocations.kind, ['invoice', 'release']),
+        inArray(paymentAllocations.kind, ['invoice', 'release', 'reshare']),
         isNull(payments.reversedAt),
       ),
     )
@@ -255,7 +255,14 @@ async function paidAfterTheWork(
   // allocation, and its tax stays booked on the day the payment came.
   const unknown = new Set(
     rows
-      .filter((row) => row.split === null || row.journal === 'pending' || row.kind === 'release')
+      .filter(
+        (row) =>
+          row.split === null ||
+          row.journal === 'pending' ||
+          row.kind === 'release' ||
+          // Its parts moved between rates after a correction (#1236).
+          row.kind === 'reshare',
+      )
       .map((row) => row.number),
   )
   const candidates = rows.filter(

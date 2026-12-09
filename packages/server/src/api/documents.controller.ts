@@ -98,6 +98,7 @@ import {
   lockPaymentsOfInvoice,
   PaymentRefused,
   releaseForCorrection,
+  reshareAfterCorrection,
   reversePayment,
 } from '../payments/payments.js'
 import { RequiresPermission } from './authorization.js'
@@ -706,6 +707,14 @@ export class DocumentsController {
           invoiceId: dated.predecessorDocumentId,
           on: content.documentDate,
           billed: content.billed,
+        })
+        // What the payments still pay goes over the rates as the invoice
+        // asks after the correction (#1236).
+        await reshareAfterCorrection(tx, identity.tenantId, {
+          id: dated.id,
+          number: issued.number,
+          invoiceId: dated.predecessorDocumentId,
+          on: content.documentDate,
         })
         await bookCorrection(tx, identity.tenantId, {
           id: dated.id,
