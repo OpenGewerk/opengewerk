@@ -178,6 +178,18 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
     'documentId',
     waitingCorrection ? String(waitingCorrection['id']) : undefined,
   )
+  const rebillCorrectionLines = useRelated(
+    'document_lines',
+    'documentId',
+    waitingAtRebill ? String(waitingAtRebill['id']) : undefined,
+  )
+  // The same at an invoice that billed the days again: goodwill there is not
+  // one over the difference either.
+  const markedAtRebill = rebillCorrectionLines.some(
+    (line) => line['deletedAt'] == null && afterEndMarked.test(String(line['designation'] ?? '')),
+  )
+    ? waitingAtRebill
+    : undefined
   const markedCorrection = correctionLines.some(
     (line) => line['deletedAt'] == null && afterEndMarked.test(String(line['designation'] ?? '')),
   )
@@ -187,7 +199,7 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   // end set back meanwhile: the notice still opens it.
   const waitingOnly =
     status === 'issued' && online && check.data !== undefined && !afterEnd && !endMoved
-      ? (waitingAtRebill ?? markedCorrection ?? waitingRebill)
+      ? (markedAtRebill ?? markedCorrection ?? waitingRebill)
       : undefined
   // Said also without a connection, when the notice itself is gone.
   const madeNote =
@@ -217,7 +229,7 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
           />
         ) : endMoved ? (
           <EndNotice
-            sentence={movedSentence(endMoved, documentId, document['serviceFrom'])}
+            sentence={movedSentence(endMoved, documentId)}
             label={
               endMoved.kind === 'correction'
                 ? 'Rechnungskorrektur über den Unterschied'
@@ -381,7 +393,7 @@ function firstSentence(afterEnd: AfterEnd, serviceUntil: unknown): string {
  * and "später"): what was taken back, what is to be by the end of today, and
  * the draft over the difference.
  */
-function movedSentence(moved: EndMoved, documentId: string, periodFrom: unknown): string {
+function movedSentence(moved: EndMoved, documentId: string): string {
   const by = moved.settledBy ?? ''
   const before =
     moved.settledKind === 'correction'
@@ -395,12 +407,8 @@ function movedSentence(moved: EndMoved, documentId: string, periodFrom: unknown)
   // that invoice, and where the new end reaches back past it, the rest comes
   // after it as the next step.
   const elsewhere = moved.target.id !== documentId
-  // Only where days of the period of the recurring invoice lie before it.
-  const rest =
-    elsewhere &&
-    moved.endsOn !== null &&
-    moved.endsOn < dayBefore(moved.from) &&
-    dayBefore(moved.from) >= String(periodFrom)
+  // Only where the server says a further step has an amount to take back.
+  const rest = elsewhere && moved.restAfter === true
   const then =
     moved.kind === 'correction'
       ? elsewhere
@@ -419,15 +427,6 @@ function movedSentence(moved: EndMoved, documentId: string, periodFrom: unknown)
       : ''
 
   return `${before}${now}${then}den Betrag kann das Büro vor dem Festschreiben ändern.${earlier}${after}`
-}
-
-/** The day before a day. */
-function dayBefore(day: IsoDate): IsoDate {
-  const previous = new Date(`${day}T12:00:00Z`)
-
-  previous.setUTCDate(previous.getUTCDate() - 1)
-
-  return previous.toISOString().slice(0, 10) as IsoDate
 }
 
 /**

@@ -1116,6 +1116,7 @@ describe('a Rechnungskorrektur (#330)', () => {
       until: '2027-04-30',
       target: expect.objectContaining({ id: recurring.id }) as unknown,
       earlierCents: 0,
+      restAfter: false,
     })
     expect(String((await corrected().expect(409)).body.message)).toContain(
       'Rechnung über den Unterschied',
@@ -1203,6 +1204,8 @@ describe('a Rechnungskorrektur (#330)', () => {
       until: '2027-04-30',
       target: { id: bill.id, number: billNumber },
       earlierCents: 0,
+      // Then March at the recurring invoice.
+      restAfter: true,
     })
     expect(String((await rebilled().expect(409)).body.message)).toContain('nicht nachzuberechnen')
 
@@ -1331,6 +1334,7 @@ describe('a Rechnungskorrektur (#330)', () => {
       until: '2027-12-31',
       differenceCents: 23_592,
       target: { id: again },
+      restAfter: false,
     })
 
     const ofAgain = (await corrected().expect(201)).body as DocumentRow & {
@@ -1361,6 +1365,8 @@ describe('a Rechnungskorrektur (#330)', () => {
       until: '2027-06-30',
       differenceCents: 15_643,
       target: { id: again },
+      // Then February at the recurring invoice.
+      restAfter: true,
     })
 
     const stepOne = (await corrected().expect(201)).body as DocumentRow & {
@@ -1392,7 +1398,15 @@ describe('a Rechnungskorrektur (#330)', () => {
     await correctionOf(again, -100)
     expect(String((await rebilled().expect(409)).body.message)).toContain('schon den Entwurf')
 
-    // Only an invoice bills another again.
+    // Only an invoice bills another again, and none is made one afterwards.
+    await expect(
+      admin.query(
+        `insert into documents (tenant_id, customer_id, kind, document_date, rebilled_invoice_id)
+         values ($1, $2, 'quote', '2026-12-09', $3)`,
+        [north.id, customerId, recurring.id],
+      ),
+    ).rejects.toThrow(/documents_rebilled_by_an_invoice/)
+
     const quote = await draft('quote')
 
     await expect(
@@ -1400,7 +1414,7 @@ describe('a Rechnungskorrektur (#330)', () => {
         recurring.id,
         quote.id,
       ]),
-    ).rejects.toThrow(/documents_rebilled_by_an_invoice/)
+    ).rejects.toThrow(/legt OpenGewerk fest/)
   })
 
   /** A recurring invoice for 2027 at 468,00 € whose contract ends on a day, with its correction over the rest issued. */
@@ -1528,8 +1542,18 @@ describe('a Rechnungskorrektur (#330)', () => {
 
     const may = await rebill()
 
-    // Its start moved back into April in the draft, it is still the later one.
-    await admin.query("update documents set service_from = '2027-04-30' where id = $1", [may.id])
+    // Its period is the server's: neither the office nor anybody else moves it (#1249).
+    await expect(
+      admin.query("update documents set service_from = '2027-04-30' where id = $1", [may.id]),
+    ).rejects.toThrow(/legt OpenGewerk fest/)
+
+    const moved = await http()
+      .patch(`/documents/${may.id}`)
+      .set('x-test-identity', office())
+      .send({ serviceFrom: '2027-04-30' })
+
+    expect(moved.status).toBeGreaterThanOrEqual(400)
+    expect(String((moved.body as { message?: unknown }).message)).toContain('legt OpenGewerk fest')
 
     // Neither while the later one waits as a draft nor once it is issued.
     expect(String((await cancel(april.id).expect(409)).body.message)).toContain(
@@ -1664,6 +1688,37 @@ describe('a Rechnungskorrektur (#330)', () => {
       differenceCents: 1,
       target: { id: recurring.id },
     })
+  })
+
+  it('takes the end of a first term that does not renew once the notice is taken back (#1249)', async () => {
+    const { recurring, contractId } = await putRightUntil('2027-03-31', '2027-02-15')
+
+    // The notice taken back, but the contract does not renew: it ended with
+    // its first term on 31.12.2026, before the period. Nothing is billed
+    // again; what the correction left of the period goes back too.
+    await admin.query(
+      `update maintenance_contracts
+          set cancelled_on = null, ends_on = null, renewal = 'none', renewal_months = null
+        where id = $1`,
+      [contractId],
+    )
+
+    const checked = await http()
+      .get(`/documents/${recurring.id}/recurring-check`)
+      .set('x-test-identity', office())
+      .expect(200)
+
+    expect((checked.body as { endMoved?: unknown }).endMoved).toMatchObject({
+      kind: 'correction',
+      endsOn: '2026-12-31',
+      from: '2027-01-01',
+      until: '2027-03-31',
+      differenceCents: 11_540,
+    })
+    await http()
+      .post(`/documents/${recurring.id}/rebill`)
+      .set('x-test-identity', office())
+      .expect(409)
   })
 
   it('is no link of the chain, and an invoice may have more than one', async () => {

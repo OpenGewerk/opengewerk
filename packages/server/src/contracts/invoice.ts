@@ -2,6 +2,8 @@ import {
   afterEndMark,
   daysUntilEnd,
   type IsoDate,
+  lastServiceDay,
+  type RenewalKind,
   type JobId,
   keptUntilEnd,
   type VatRate,
@@ -135,12 +137,8 @@ export async function afterEndLinesFor(
     return null
   }
 
-  const [contract] = await tx
-    .select({ endsOn: maintenanceContracts.endsOn })
-    .from(maintenanceContracts)
-    .where(eq(maintenanceContracts.id, invoice.maintenanceContractId as never))
-
-  const endsOn = (contract?.endsOn ?? null) as IsoDate | null
+  // The end of a notice, or of a first term that does not renew (#1249).
+  const endsOn = await contractEndOf(tx, invoice.maintenanceContractId)
   const period = { from: invoice.serviceFrom as IsoDate, until: invoice.serviceUntil as IsoDate }
 
   if (endsOn === null || endsOn >= period.until) {
@@ -240,6 +238,36 @@ export async function correctionAfterNotice(
   return taken ? { id: taken.id, status: taken.status as 'issued' | 'draft' } : null
 }
 
+/**
+ * The last day of a contract: the day a notice ends it, the end of its first
+ * term where it does not renew, or null while it runs on (#1249). A notice
+ * taken back does not let one that does not renew run on.
+ */
+async function contractEndOf(tx: TenantTransaction, contractId: string): Promise<IsoDate | null> {
+  const [contract] = await tx
+    .select({
+      startsOn: maintenanceContracts.startsOn,
+      termMonths: maintenanceContracts.termMonths,
+      renewal: maintenanceContracts.renewal,
+      renewalMonths: maintenanceContracts.renewalMonths,
+      noticeMonths: maintenanceContracts.noticeMonths,
+      endsOn: maintenanceContracts.endsOn,
+    })
+    .from(maintenanceContracts)
+    .where(eq(maintenanceContracts.id, contractId as never))
+
+  return contract
+    ? lastServiceDay({
+        startsOn: contract.startsOn as IsoDate,
+        termMonths: contract.termMonths,
+        renewal: contract.renewal as RenewalKind,
+        renewalMonths: contract.renewalMonths,
+        noticeMonths: contract.noticeMonths,
+        endsOn: contract.endsOn as IsoDate | null,
+      })
+    : null
+}
+
 /** A day as it is written in German, 31.10.2027. */
 function germanDay(day: IsoDate): string {
   return day.split('-').reverse().join('.')
@@ -294,6 +322,8 @@ export interface EndMoved {
    * office decides at the amount of the draft.
    */
   readonly earlierCents: number
+  /** Whether, once this step is issued, a further one has an amount to take back (#1249). */
+  readonly restAfter: boolean
   /** The lines, with the sign the document takes them with: a minus on a correction. */
   readonly lines: readonly AfterEndLine[]
 }
@@ -447,11 +477,7 @@ export async function endMovedFor(
     return null
   }
 
-  const [contract] = await tx
-    .select({ endsOn: maintenanceContracts.endsOn })
-    .from(maintenanceContracts)
-    .where(eq(maintenanceContracts.id, invoice.maintenanceContractId as never))
-  const ends = (contract?.endsOn ?? null) as IsoDate | null
+  const ends = await contractEndOf(tx, invoice.maintenanceContractId)
   // Past the period the contract no longer ends within it: all of it stays billed.
   const endsOn = ends === null || ends >= period.until ? null : ends
   const end = endsOn ?? period.until
@@ -554,6 +580,19 @@ export async function endMovedFor(
     return null
   }
 
+  // What the next step would take back once this one is issued.
+  let next = step
+
+  while (earlier && next.reach !== end) {
+    next = await stepFrom(next.reach)
+
+    if (next.lines.length > 0) {
+      break
+    }
+  }
+
+  const restAfter = next !== step && next.lines.length > 0
+
   const after = dayAfter(earlier ? reach : upTo)
   const from = after < period.from ? period.from : after
   const until = earlier ? upTo : end
@@ -608,6 +647,7 @@ export async function endMovedFor(
     until,
     target: { id: target.id, number: target.number },
     earlierCents: Number(other?.cents ?? 0),
+    restAfter,
     lines: moved,
   }
 }

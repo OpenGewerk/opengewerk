@@ -35,4 +35,7 @@ export const { answerFor, DatabaseExceptionFilter } = databaseErrors({
   OG020: 'Ein festgeschriebener Monat bleibt festgeschrieben.',
   // The triggers on payments and their allocations (0167, #327).
   OG021: 'Eine Zahlung ändert sich nicht. Eine falsch erfasste wird storniert.',
+  // The trigger on the period of an invoice over the difference (0183, #1249).
+  OG022:
+    'Den Zeitraum einer Rechnung über den Unterschied legt OpenGewerk fest. Für andere Tage den Entwurf löschen und neu anlegen.',
 })

@@ -23,6 +23,8 @@ BEGIN
 		ALTER TABLE documents FORCE ROW LEVEL SECURITY;
 	END IF;
 
+	DROP TRIGGER "documents_rebill_period_fixed" ON "documents";
+	DROP FUNCTION "document_rebill_period_fixed"();
 	ALTER TABLE "documents" DROP CONSTRAINT "documents_rebilled_by_an_invoice";
 	DROP INDEX "documents_rebilled_invoice_idx";
 	ALTER TABLE "documents" DROP CONSTRAINT "documents_rebilled_invoice_in_tenant";

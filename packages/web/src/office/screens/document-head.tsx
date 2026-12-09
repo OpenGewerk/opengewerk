@@ -555,6 +555,8 @@ function HeaderForm({
   )
   const kind = documentKindOf(document)
   const invoice = isInvoice(kind)
+  // An invoice over the difference of a recurring invoice (#1239): its period is the server's.
+  const rebill = maybeText(document, 'rebilledInvoiceId') !== null
   const statesTerm = statesPaymentTerm(kind)
   const delivery = kind === 'delivery_note'
   const storeOptions = useStoreOptions()
@@ -813,8 +815,9 @@ function HeaderForm({
               <Field
                 label="Leistung von"
                 type="date"
-                // A Rechnungskorrektur has the time of the work of its invoice (#330).
-                disabled={kind === 'credit_note'}
+                // A Rechnungskorrektur has the time of the work of its invoice
+                // (#330), an invoice over the difference the days it bills (#1249).
+                disabled={kind === 'credit_note' || rebill}
                 hint="Der Tag der Arbeit, bei mehreren Tagen der erste."
                 value={values.serviceFrom}
                 onChange={(event) => {
@@ -825,7 +828,7 @@ function HeaderForm({
                 label="Leistung bis"
                 type="date"
                 // A Rechnungskorrektur has the time of the work of its invoice (#330).
-                disabled={kind === 'credit_note'}
+                disabled={kind === 'credit_note' || rebill}
                 hint="Leer lassen, wenn es ein einziger Tag war."
                 value={values.serviceUntil}
                 onChange={(event) => {
@@ -833,6 +836,12 @@ function HeaderForm({
                 }}
                 {...(periodProblem === null ? {} : { problem: periodProblem })}
               />
+              {rebill ? (
+                <p className="text-[13px] leading-[1.4] text-ink-muted sm:col-span-2">
+                  Den Zeitraum legt OpenGewerk nach dem geänderten Vertragsende fest. Für andere
+                  Tage den Entwurf löschen und an der Dauerrechnung neu anlegen.
+                </p>
+              ) : null}
               {/* The day its tax is of (#1037), written by the server alone: shown, not entered. */}
               {maybeText(document, 'supplyOn') ? (
                 <p className="text-[13px] leading-[1.4] text-ink-muted sm:col-span-2">

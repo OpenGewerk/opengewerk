@@ -4234,6 +4234,7 @@ describe('what has changed for a recurring invoice (#1037)', () => {
           dueCents: 39_235,
           target: { id: 'd-7', number: 'RE-2027-0020' },
           earlierCents: 1_000,
+          restAfter: true,
         },
       },
     }))
@@ -4416,7 +4417,60 @@ describe('what has changed for a recurring invoice (#1037)', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Dauerrechnung RE-2027-0012' }),
     ).toBeDefined()
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    // Once the answer of the server is in and the screen has taken it.
+    await waitFor(() => {
+      expect(calls.some((call) => call.path === '/documents/d-1/recurring-check')).toBe(true)
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(screen.queryByText(/^Ein Entwurf über den Unterschied/)).toBeNull()
+  })
+
+  it('says nothing of a waiting goodwill correction at an invoice over the difference once nothing differs (#1249)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: { changes: [], afterEnd: null, endMoved: null },
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [
+        issuedRecurring(),
+        document({
+          id: 'd-7',
+          kind: 'final_invoice',
+          status: 'issued',
+          number: 'RE-2027-0020',
+          rebilledInvoiceId: 'd-1',
+        }),
+        document({
+          id: 'd-8',
+          kind: 'credit_note',
+          status: 'draft',
+          predecessorDocumentId: 'd-7',
+          documentDate: '2026-12-09',
+        }),
+      ],
+      document_lines: [
+        line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 46_800 }),
+        line('l-8', 1, {
+          documentId: 'd-8',
+          designation: 'Kulanz',
+          unit: 'flat_rate',
+          unitPriceCents: -1_000,
+        }),
+      ],
+    })
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Dauerrechnung RE-2027-0012' }),
+    ).toBeDefined()
+    await waitFor(() => {
+      expect(calls.some((call) => call.path === '/documents/d-1/recurring-check')).toBe(true)
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
     expect(screen.queryByText(/^Ein Entwurf über den Unterschied/)).toBeNull()
   })
 

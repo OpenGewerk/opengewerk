@@ -409,6 +409,8 @@ export interface EndMoved {
   readonly target: { readonly id: string; readonly number: string | null }
   /** What corrections about something else took back of that invoice, net, not reckoned in. */
   readonly earlierCents?: number
+  /** Whether, once this step is issued, a further one has an amount to take back. */
+  readonly restAfter?: boolean
 }
 
 /** What the server says of a recurring invoice. */
