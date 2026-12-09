@@ -3934,6 +3934,7 @@ describe('what has changed for a recurring invoice (#1037)', () => {
           allDays: 365,
           keptCents: 11_540,
           backCents: 35_260,
+          earlierCents: 10_000,
         },
       },
     }))
@@ -3968,6 +3969,11 @@ describe('what has changed for a recurring invoice (#1037)', () => {
     expect(
       await screen.findByText(
         /^Der Vertrag endet am 31\.03\.2027, diese Rechnung berechnet den Zeitraum bis 31\.12\.2027\. Anteilig nach Tagen bleiben 90 von 365 Tagen berechnet, 115,40\s€ netto\. Die Rechnungskorrektur nimmt den Rest zurück, 352,60\s€ netto;/,
+      ),
+    ).toBeDefined()
+    expect(
+      screen.getByText(
+        /Frühere Rechnungskorrekturen über 100,00\s€ netto sind nicht eingerechnet; ob sie anteilig zählen, entscheidet das Büro/,
       ),
     ).toBeDefined()
 

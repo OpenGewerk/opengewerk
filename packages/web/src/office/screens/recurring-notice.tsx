@@ -364,7 +364,10 @@ function AfterEndNotice({
           {`Der Vertrag endet am ${date(afterEnd.endsOn)}, diese Rechnung berechnet den Zeitraum bis ${date(serviceUntil)}. ` +
             `Anteilig nach Tagen bleiben ${String(afterEnd.keptDays)} von ${String(afterEnd.allDays)} Tagen berechnet, ` +
             `${euros(afterEnd.keptCents)} netto. Die Rechnungskorrektur nimmt den Rest zurück, ${euros(afterEnd.backCents)} netto; ` +
-            'den Betrag kann das Büro vor dem Festschreiben ändern.'}
+            'den Betrag kann das Büro vor dem Festschreiben ändern.' +
+            ((afterEnd.earlierCents ?? 0) > 0
+              ? ` Frühere Rechnungskorrekturen über ${euros(afterEnd.earlierCents ?? 0)} netto sind nicht eingerechnet; ob sie anteilig zählen, entscheidet das Büro am Betrag des Entwurfs.`
+              : '')}
         </NoteBox>
       </div>
       {trouble ? (

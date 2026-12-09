@@ -368,6 +368,8 @@ export interface AfterEnd {
   readonly allDays: number
   readonly keptCents: number
   readonly backCents: number
+  /** What issued corrections of the invoice took back before, net, not reckoned into the rest. */
+  readonly earlierCents?: number
 }
 
 /**

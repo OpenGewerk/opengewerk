@@ -810,6 +810,7 @@ describe('a Rechnungskorrektur (#330)', () => {
       allDays: 365,
       keptCents: 11_540,
       backCents: 35_260,
+      earlierCents: 0,
     }
 
     expect(await checked()).toEqual(named)
@@ -819,7 +820,9 @@ describe('a Rechnungskorrektur (#330)', () => {
     const goodwill = await correctionOf(recurring.id, -1_000)
 
     await issue(goodwill.id).expect(201)
-    expect(await checked()).toEqual(named)
+    // It is named beside the rest, not reckoned into it: whether it counts by
+    // the day the office decides at the amount of the draft.
+    expect(await checked()).toEqual({ ...named, earlierCents: 1_000 })
 
     const answer = await http()
       .post(`/documents/${recurring.id}/corrections`)

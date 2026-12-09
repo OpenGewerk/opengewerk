@@ -14,7 +14,7 @@ import {
   totalsFor,
 } from '@opengewerk/domain'
 import { Database, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 
 import { afterEndLinesFor, correctionAfterNotice } from '../contracts/invoice.js'
 import { type PeriodLine, layOutPeriod, periodValues } from '../contracts/recurring.js'
@@ -243,6 +243,13 @@ interface AfterEnd {
   readonly allDays: number
   readonly keptCents: number
   readonly backCents: number
+  /**
+   * What issued Rechnungskorrekturen of the invoice took back before, net. They
+   * are not reckoned into the rest: one may be a price put right, which would
+   * count by the day, or goodwill for what went wrong before the end, which
+   * would not. The notice names them, and the office sets the amount.
+   */
+  readonly earlierCents: number
 }
 
 async function afterEndOf(
@@ -260,12 +267,27 @@ async function afterEndOf(
     return null
   }
 
+  const [earlier] = await tx
+    .select({ cents: sql<string>`coalesce(-sum(${documentLines.netCents}), 0)` })
+    .from(documentLines)
+    .innerJoin(documents, eq(documents.id, documentLines.documentId))
+    .where(
+      and(
+        eq(documents.predecessorDocumentId, document.id),
+        eq(documents.kind, 'credit_note'),
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+        isNull(documentLines.deletedAt),
+      ),
+    )
+
   return {
     endsOn: rest.endsOn,
     keptDays: rest.keptDays,
     allDays: rest.allDays,
     keptCents: rest.keptCents,
     backCents: rest.backCents,
+    earlierCents: Number(earlier?.cents ?? 0),
   }
 }
 
