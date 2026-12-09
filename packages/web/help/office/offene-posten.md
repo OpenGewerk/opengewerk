@@ -6,7 +6,7 @@ Hier steht, was Kunden dem Betrieb noch schulden: jede festgeschriebene Rechnung
 
 1. Mit „Zahlung erfassen“ den Kunden wählen, Betrag und Tag des Eingangs eintragen. OpenGewerk verteilt den Betrag auf die offenen Rechnungen dieses Kunden, die am längsten fällige zuerst. Jeder Betrag lässt sich ändern.
 2. Bleibt etwas übrig, wird es Guthaben des Kunden. Mit „Verrechnen“ geht es an eine spätere Rechnung, mit „Zurückzahlen“ wird die Überweisung an den Kunden erfasst.
-3. Eine falsch erfasste Zahlung stornieren, an der Rechnung unter „Zahlungseingänge“ oder hier bei ihrem Guthaben, und richtig neu erfassen. Das Storno nimmt die ganze Zahlung zurück, mit jeder Rechnung, an die sie ging. Eine Zahlung, die ganz Guthaben war und ganz zurückgezahlt oder verrechnet ist, steht an keiner der beiden Stellen mehr. Sie steht aber in der Kundenakte unter „Zahlungen“, wie jede Zahlung des Kunden, und lässt sich dort stornieren; eine zurückgezahlte samt ihrer Rückzahlung.
+3. Eine falsch erfasste Zahlung stornieren, an der Rechnung unter „Zahlungseingänge“ oder hier bei ihrem Guthaben, und richtig neu erfassen. Das Storno nimmt die ganze Zahlung zurück, mit jeder Rechnung, an die sie ging. Eine Zahlung, die ganz Guthaben war und ganz zurückgezahlt ist, steht an keiner der beiden Stellen mehr (eine verrechnete steht an der Rechnung, mit der sie verrechnet wurde). Jede Zahlung steht aber in der Kundenakte unter „Zahlungen“ und lässt sich dort stornieren; eine zurückgezahlte samt ihrer Rückzahlung.
 
 ## Gut zu wissen
 
