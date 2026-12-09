@@ -18,7 +18,6 @@ import {
   continuesChain,
   declinedOfferRefusal,
   currentContent,
-  type BilledAmount,
   type CustomerId,
   type DeductionContent,
   defaultPatterns,
@@ -83,6 +82,7 @@ import {
   correctionAfterNotice,
 } from '../contracts/invoice.js'
 import { followPeriod } from '../contracts/period-day.js'
+import { leftOfInvoice } from '../documents/invoice-left.js'
 import {
   followCall,
   refreshSurchargeLine,
@@ -136,6 +136,7 @@ export async function contentForIssuing(
     // successor that builds on it.
     const { content, gaps } = await contentAndGapsOf(tx, document, shippedRules, {
       lockPredecessors: true,
+      issuing: true,
     })
 
     return {
@@ -1567,43 +1568,10 @@ async function checkCorrection(
   }
 
   // What the invoice asks for, less the corrections issued before this one,
-  // each as it was frozen.
-  const frozen = await tx
-    .select({ kind: documents.kind, content: documentSnapshots.content })
-    .from(documents)
-    .innerJoin(documentSnapshots, eq(documentSnapshots.documentId, documents.id))
-    .where(
-      and(
-        or(
-          eq(documents.id, invoice.id),
-          and(
-            eq(documents.predecessorDocumentId, invoice.id),
-            eq(documents.kind, 'credit_note'),
-            eq(documents.status, 'issued'),
-          ),
-        ),
-        isNull(documents.deletedAt),
-      ),
-    )
-  const asked = frozen.reduce((sum, row) => sum + currentContent(row.content).billed.grossCents, 0)
-  // A cash discount granted settled part of the invoice and stays granted
-  // (#329): no release gives it back, so a correction takes back no more than
-  // what is left besides it.
-  const grantedRows = await tx
-    .select({
-      cents: paymentAllocations.discountCents,
-      split: paymentAllocations.discountSplit,
-    })
-    .from(paymentAllocations)
-    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
-    .where(
-      and(
-        eq(paymentAllocations.documentId, invoice.id),
-        eq(paymentAllocations.kind, 'invoice'),
-        isNull(payments.reversedAt),
-      ),
-    )
-  const discount = grantedRows.reduce((sum, row) => sum + row.cents, 0)
+  // each as it was frozen, and less a cash discount granted (#329), which no
+  // release gives back: in all and at each rate. The correction reckoned its
+  // tax against the same (#1250).
+  const { asked, discount, byRate: askedAt } = await leftOfInvoice(tx, invoice.id, correction.id)
   const left = asked - discount
 
   if (-content.billed.grossCents > left) {
@@ -1616,35 +1584,7 @@ async function checkCorrection(
 
   // And at each rate no more than the invoice asks for at it: the tax of a
   // supply is lessened as it was charged (section 17 (1) UStG), and a rate
-  // the invoice does not have is lessened nowhere.
-  // Net, tax and gross each, as each correction rounds its tax by itself.
-  const askedAt = new Map<string, { net: number; tax: number; gross: number }>()
-  const add = (
-    entry: { rate: string; netCents: number; taxCents: number; grossCents: number },
-    sign: number,
-  ) => {
-    const there = askedAt.get(entry.rate) ?? { net: 0, tax: 0, gross: 0 }
-
-    askedAt.set(entry.rate, {
-      net: there.net + sign * entry.netCents,
-      tax: there.tax + sign * entry.taxCents,
-      gross: there.gross + sign * entry.grossCents,
-    })
-  }
-
-  for (const row of frozen) {
-    for (const entry of currentContent(row.content).billed.byRate) {
-      add(entry, 1)
-    }
-  }
-
-  // Less, at each rate, the part of a cash discount granted at it.
-  for (const row of grantedRows) {
-    for (const entry of (row.split as BilledAmount | null)?.byRate ?? []) {
-      add(entry, -1)
-    }
-  }
-
+  // the invoice does not have is lessened nowhere. Net, tax and gross each.
   for (const entry of content.billed.byRate) {
     const there = askedAt.get(entry.rate) ?? { net: 0, tax: 0, gross: 0 }
     const rate = `${(entry.basisPoints / 100).toLocaleString('de-DE')} %`

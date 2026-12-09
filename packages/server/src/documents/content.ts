@@ -16,6 +16,7 @@ import {
   type SiteContent,
   supplyDateOf,
   type TenantId,
+  type VatRate,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
@@ -24,6 +25,7 @@ import { parameterAt } from '../database/parameters.js'
 import { reportFieldContent } from '../forms/report-fields.js'
 import { deductionsFor } from './deductions.js'
 import { instructionsFor } from './instructions.js'
+import { leftOfInvoice } from './invoice-left.js'
 import {
   articles,
   customers,
@@ -197,7 +199,17 @@ export async function contentAndGapsOf(
   tx: TenantTransaction,
   document: DocumentRow,
   rules: RuleSet,
-  { lockPredecessors = false }: { readonly lockPredecessors?: boolean } = {},
+  {
+    lockPredecessors = false,
+    issuing = false,
+  }: {
+    readonly lockPredecessors?: boolean
+    /**
+     * Put together to be issued, by one who may issue. Only then a
+     * correction reckons its tax against the cash discount granted (#1251).
+     */
+    readonly issuing?: boolean
+  } = {},
 ): Promise<{ readonly content: DocumentContent; readonly gaps: readonly InstructionGap[] }> {
   const rows = await tx
     .select()
@@ -324,6 +336,23 @@ export async function contentAndGapsOf(
       confirmation.number !== null
         ? { number: confirmation.number, documentDate: confirmation.documentDate }
         : null,
+    // What the invoice still asks for at each rate, which a correction
+    // reckons its tax against (#1250).
+    ...(document.kind === 'credit_note' && document.predecessorDocumentId
+      ? {
+          taxLeft: [
+            ...(
+              await leftOfInvoice(tx, document.predecessorDocumentId, document.id, {
+                withDiscount: issuing,
+              })
+            ).byRate,
+          ].map(([rate, left]) => ({
+            rate: rate as VatRate,
+            netCents: left.net,
+            taxCents: left.tax,
+          })),
+        }
+      : {}),
     corrects:
       document.kind === 'credit_note' && confirmation && confirmation.number !== null
         ? {

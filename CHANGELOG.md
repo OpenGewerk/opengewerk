@@ -189,6 +189,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Rechnungskorrekturen nehmen die Steuer zurück, die noch übrig ist (#1250). Jede Korrektur rundete ihre Steuer je Satz
+  für sich, und nahmen zwei zusammen alles zurück, wollte die zweite oft einen Cent mehr Steuer zurücknehmen, als noch
+  offen war; das Festschreiben lehnte sie ab. Jetzt rechnet eine Korrektur beim Festschreiben je Satz gegen das, was die
+  Rechnung nach ihren Korrekturen und dem gewährten Skonto noch fordert: Übrig bleibt die Steuer auf das verbleibende
+  Netto, gerundet wie jede Rechnung, und wer den Rest ganz zurücknimmt, nimmt auch die ganze Steuer zurück; Steuer
+  hinzu nimmt eine Korrektur nie. Die Steuer einer Korrektur kann dadurch um wenige Cent, nie um mehr als 50 Cent, vom Netto mal Satz abweichen,
+  was die Regeln der E-Rechnung zulassen. Ein Entwurf rechnet ohne das Skonto, das eine Zahlung ist und das sieht, wer
+  Zahlungen sehen darf (#1251). Einschränkung: Der Bildschirm eines Entwurfs rechnet die Steuer nach seinen Positionen, sein PDF gegen die Rechnung ohne das Skonto; beide können sich um einige Cent unterscheiden und beim Festschreiben noch ändern.
 - Ein eigenes Konto unter „Einstellungen, Kontenrahmen“ bestätigt die Seite jetzt mit „Konto 4987 ist angelegt.“, auch
   wenn das Neulesen danach scheitert (#1147). Bisher leerte sie nur das Formular, und weil die Liste noch den Stand von
   vorher zeigte, war nicht zu sehen, ob das Konto angelegt war oder noch einmal angelegt werden musste.

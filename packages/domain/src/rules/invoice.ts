@@ -144,6 +144,80 @@ export function totalsFor(
   }
 }
 
+/** How far the tax of a correction may lie off its net times its rate, in cents (#1250). */
+const maxDriftCents = 50
+
+/** What the invoice a Rechnungskorrektur corrects still asks for at a rate, net and tax. */
+export interface RateLeft {
+  readonly rate: VatRate
+  readonly netCents: number
+  readonly taxCents: number
+}
+
+/**
+ * The totals of a Rechnungskorrektur reckoned against what its invoice still
+ * asks for (#1250): at each rate it lessens, the tax it takes back is what is
+ * left of the tax there less the tax on the net left after it, rounded as the
+ * invoice rounds. So the tax left is always the tax on the net left, and one
+ * that takes back all of a rate takes back all its tax, however earlier ones
+ * rounded. On its own each correction rounds its tax by itself, and two that
+ * together take back everything could take back a cent more than was charged.
+ * The tax of a rate then differs from its net times the rate by a cent or two,
+ * which the rules of the e-invoice allow (BR-CO-17); never by more than
+ * `maxDriftCents`.
+ *
+ * A rate the invoice no longer has, or one the correction would take below
+ * nought, stays as the lines reckon it: issuing refuses it anyway.
+ */
+export function correctionTotals(
+  rules: RuleSet,
+  totals: DocumentTotals,
+  left: readonly RateLeft[],
+  suppliedOn: IsoDate,
+): DocumentTotals {
+  const byRate = totals.byRate.map((entry) => {
+    const there = left.find((rate) => rate.rate === entry.rate)
+    const after = (there?.netCents ?? 0) + entry.netCents
+
+    if (there === undefined || entry.netCents >= 0 || after < 0) {
+      return entry
+    }
+
+    const taxAfter = vatOn(rules, { netCents: after, rate: entry.rate }, suppliedOn).taxCents
+    // Never more tax than nought: where earlier corrections, rounded each by
+    // itself, or a cash discount left less tax than the tax on the net left, a
+    // correction gives none back, it takes none. And never more than half a
+    // euro off its net times its rate, well within the tolerance of BR-CO-17
+    // (under one unit), however far earlier ones drifted: what is more goes
+    // back with the next.
+    const reckoned = Math.min(
+      Math.max(taxAfter - there.taxCents, entry.taxCents - maxDriftCents),
+      entry.taxCents + maxDriftCents,
+    )
+    // And never more than is left of the tax there. Where that would put it
+    // more than half a euro off, the lines reckon it, and issuing refuses
+    // what takes back more than is left, as before: no e-invoice outside
+    // BR-CO-17 comes out of it.
+    const bounded = Math.max(Math.min(reckoned, 0), -Math.max(there.taxCents, 0))
+
+    if (Math.abs(bounded - entry.taxCents) > maxDriftCents) {
+      return entry
+    }
+
+    const taxCents = withoutNegativeZero(bounded)
+
+    return { ...entry, taxCents, grossCents: withoutNegativeZero(entry.netCents + taxCents) }
+  })
+  const taxCents = withoutNegativeZero(byRate.reduce((sum, entry) => sum + entry.taxCents, 0))
+
+  return {
+    ...totals,
+    taxCents,
+    grossCents: withoutNegativeZero(totals.netCents + taxCents),
+    byRate,
+  }
+}
+
 /**
  * What a document asks to be paid: its totals, less what the progress
  * invoices before it billed. The same figures as the totals for every document
