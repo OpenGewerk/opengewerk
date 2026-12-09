@@ -11,6 +11,7 @@ import { NoteBox } from '@opengewerk/platform-web/office'
 import {
   useBinnedRecords,
   useRecord,
+  useRecords,
   useRelated,
   useSync,
   useSyncStatus,
@@ -151,20 +152,29 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
   const waitingCorrection = useRelated('documents', 'predecessorDocumentId', documentId).find(
     (row) => row['kind'] === 'credit_note' && row['status'] === 'draft' && row['deletedAt'] == null,
   )
-  const waitingRebill = useRelated('documents', 'rebilledInvoiceId', documentId).find(
-    (row) => row['status'] === 'draft' && row['deletedAt'] == null,
+  const rebills = useRelated('documents', 'rebilledInvoiceId', documentId)
+  const waitingRebill = rebills.find((row) => row['status'] === 'draft' && row['deletedAt'] == null)
+  // And one of an issued invoice that billed the days again, which a
+  // correction over the difference puts right (#1244), whichever the step
+  // of today aims at: the server holds back for any of them.
+  const billedAgain = rebills
+    .filter((row) => row['status'] === 'issued' && row['deletedAt'] == null)
+    .map((row) => row['id'])
+  const waitingAtRebill = useRecords('documents').find(
+    (row) =>
+      row['kind'] === 'credit_note' &&
+      row['status'] === 'draft' &&
+      row['deletedAt'] == null &&
+      billedAgain.includes(row['predecessorDocumentId']),
   )
-  // And one of the invoice that billed the days again, which a correction
-  // over the difference puts right (#1244).
-  const waitingAtTarget = useRelated(
-    'documents',
-    'predecessorDocumentId',
-    endMoved && endMoved.target.id !== documentId ? endMoved.target.id : undefined,
-  ).find(
-    (row) => row['kind'] === 'credit_note' && row['status'] === 'draft' && row['deletedAt'] == null,
-  )
-  // The one at the invoice the step puts right first: any of them holds it.
-  const waitingDraft = waitingAtTarget ?? waitingCorrection ?? waitingRebill
+  // The one at an invoice that billed the days again first: any of them holds it.
+  const waitingDraft = waitingAtRebill ?? waitingCorrection ?? waitingRebill
+  // One over the difference that waits while nothing differs any more, the
+  // end set back meanwhile: the notice still opens it.
+  const waitingOnly =
+    status === 'issued' && online && check.data !== undefined && !afterEnd && !endMoved
+      ? (waitingAtRebill ?? waitingRebill)
+      : undefined
   // Said also without a connection, when the notice itself is gone.
   const madeNote =
     madeAfterEnd && !waitingDraft ? (
@@ -179,7 +189,7 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
     setMadeId(id)
   }
   const endNote =
-    afterEnd || endMoved || madeNote ? (
+    afterEnd || endMoved || waitingOnly || madeNote ? (
       <div className="flex flex-col gap-2">
         {afterEnd ? (
           <EndNotice
@@ -208,6 +218,16 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
             made={madeAfterEnd}
             waiting={waitingDraft}
             onMade={made(endMoved.kind)}
+          />
+        ) : waitingOnly ? (
+          <EndNotice
+            sentence="Ein Entwurf über den Unterschied nach dem Vertragsende wartet. Ihn festschreiben oder löschen; danach rechnet der Hinweis neu."
+            label=""
+            make={() => Promise.reject(new Error('A draft waits.'))}
+            writes={writes}
+            made={madeAfterEnd}
+            waiting={waitingOnly}
+            onMade={made('invoice')}
           />
         ) : null}
         {madeNote}
@@ -351,8 +371,8 @@ function movedSentence(moved: EndMoved, documentId: string): string {
   const by = moved.settledBy ?? ''
   const before =
     moved.settledKind === 'correction'
-      ? `Die Rechnungskorrektur ${by} nahm den Zeitraum nach dem ${date(moved.settledEnd)} zurück, ${euros(moved.takenCents)} netto. `
-      : `Die Rechnung ${by} berechnete den Zeitraum bis ${date(moved.settledEnd)} wieder; zurückgenommen bleiben ${euros(moved.takenCents)} netto. `
+      ? `Zuletzt nahm die Rechnungskorrektur ${by} den Zeitraum nach dem ${date(moved.settledEnd)} zurück; zurückgenommen sind insgesamt ${euros(moved.takenCents)} netto. `
+      : `Zuletzt berechnete die Rechnung ${by} den Zeitraum bis ${date(moved.settledEnd)} wieder; zurückgenommen bleiben insgesamt ${euros(moved.takenCents)} netto. `
   const now =
     moved.endsOn === null
       ? 'Der Vertrag endet jetzt nicht mehr im Zeitraum dieser Rechnung; zurückzunehmen ist nichts. '

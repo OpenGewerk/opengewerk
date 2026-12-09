@@ -1774,10 +1774,11 @@ export async function cancelInvoice(
   }
 
   // An invoice that bills a recurring invoice again (#1239) after which a
-  // later one bills the next days again, issued or as a draft: the later one
+  // later one was made, issued after it or waiting as a draft: the later one
   // goes first, or the days of this one would stay unbilled behind the end
-  // the later one sets (#1248). The route that makes the later one reads this
-  // one for share, so the two wait for each other.
+  // the later one sets (#1248). Later by when it was issued, not by its
+  // period, which the office may change in a draft. The route that makes the
+  // later one reads this one for share, so the two wait for each other.
   if (original.rebilledInvoiceId !== null) {
     const [after] = await tx
       .select({ number: documents.number })
@@ -1785,11 +1786,15 @@ export async function cancelInvoice(
       .where(
         and(
           eq(documents.rebilledInvoiceId, original.rebilledInvoiceId),
-          inArray(documents.status, ['draft', 'issued']),
           isNull(documents.deletedAt),
           ne(documents.id, original.id),
-          sql`coalesce(${documents.serviceFrom}, ${documents.documentDate}) >
-            coalesce(${original.serviceUntil ?? original.serviceFrom}::date, ${original.documentDate}::date)`,
+          or(
+            eq(documents.status, 'draft'),
+            and(
+              eq(documents.status, 'issued'),
+              sql`${documents.issuedAt} > ${original.issuedAt ?? new Date(0)}`,
+            ),
+          ),
         ),
       )
       .limit(1)
@@ -2314,8 +2319,9 @@ async function refuseWaitingAfterEnd(tx: TenantTransaction, invoiceId: string): 
             or(
               eq(documents.predecessorDocumentId, invoiceId as DocumentId),
               // A correction of an invoice that billed it again (#1244).
+              // One of a cancelled one holds nothing: it can no longer be issued.
               sql`${documents.predecessorDocumentId} in (select id from documents
-                where rebilled_invoice_id = ${invoiceId} and deleted_at is null)`,
+                where rebilled_invoice_id = ${invoiceId} and status = 'issued' and deleted_at is null)`,
             ),
             eq(documents.kind, 'credit_note'),
           ),

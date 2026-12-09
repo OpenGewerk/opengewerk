@@ -1211,8 +1211,10 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect(april.predecessorDocumentId).toBe(bill.id)
     expect(await linesOf(april.id)).toEqual([
       {
-        designation: 'Wartung Elektroanlage, nach dem Vertragsende am 31.03.2027',
-        description: 'Anteilig nach Tagen: 90 statt 120 von 365 Tagen bleiben berechnet.',
+        designation:
+          'Wartung Elektroanlage, 01.04.2027 bis 30.04.2027, nach dem Vertragsende am 31.03.2027',
+        description:
+          'Anteilig nach Tagen: 0 statt 30 von 30 Tagen dieser Rechnung bleiben berechnet.',
         net_cents: -3_846,
         vat_rate: 'standard',
       },
@@ -1336,8 +1338,10 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect(ofAgain.predecessorDocumentId).toBe(again)
     expect(await linesOf(ofAgain.id)).toEqual([
       {
-        designation: 'Wartung Elektroanlage, nach dem Vertragsende am 30.06.2027',
-        description: 'Anteilig nach Tagen: 181 statt 365 von 365 Tagen bleiben berechnet.',
+        designation:
+          'Wartung Elektroanlage, 01.03.2027 bis 31.12.2027, nach dem Vertragsende am 30.06.2027',
+        description:
+          'Anteilig nach Tagen: 122 statt 306 von 306 Tagen dieser Rechnung bleiben berechnet.',
         net_cents: -23_592,
         vat_rate: 'standard',
       },
@@ -1398,7 +1402,7 @@ describe('a Rechnungskorrektur (#330)', () => {
   })
 
   /** A recurring invoice for 2027 at 468,00 € whose contract ends on a day, with its correction over the rest issued. */
-  async function putRightUntil(endsOn: string, noticeOn: string) {
+  async function putRightUntil(endsOn: string, noticeOn: string, cents = 46_800) {
     const quoteId = newId<'document'>()
 
     await admin.query(
@@ -1425,7 +1429,7 @@ describe('a Rechnungskorrektur (#330)', () => {
       designation: 'Wartung Elektroanlage',
       quantityMilli: 1000,
       unit: 'flat_rate',
-      unitPriceCents: 46_800,
+      unitPriceCents: cents,
     })
     await admin.query('update documents set maintenance_contract_id = $1 where id = $2', [
       made[0]?.id,
@@ -1522,6 +1526,9 @@ describe('a Rechnungskorrektur (#330)', () => {
 
     const may = await rebill()
 
+    // Its start moved back into April in the draft, it is still the later one.
+    await admin.query("update documents set service_from = '2027-04-30' where id = $1", [may.id])
+
     // Neither while the later one waits as a draft nor once it is issued.
     expect(String((await cancel(april.id).expect(409)).body.message)).toContain(
       'Erst jene stornieren',
@@ -1545,6 +1552,93 @@ describe('a Rechnungskorrektur (#330)', () => {
       settledEnd: '2027-03-31',
       from: '2027-04-01',
       until: '2027-05-31',
+    })
+  })
+
+  it('corrects an invoice over the difference by what it billed as issued (#1249)', async () => {
+    const { recurring, contractId } = await putRightUntil('2027-03-31', '2027-02-15')
+    const endsOn = (day: string) =>
+      admin.query('update maintenance_contracts set ends_on = $1 where id = $2', [day, contractId])
+    const at = (path: string) => http().post(path).set('x-test-identity', office())
+
+    await endsOn('2027-04-30')
+
+    // The office bills April at 30,00 € instead of 38,46 €.
+    const april = (await at(`/documents/${recurring.id}/rebill`).expect(201)).body as DocumentRow
+
+    await admin.query(
+      'update document_lines set unit_price_cents = 3000, net_cents = 3000 where document_id = $1',
+      [april.id],
+    )
+    await issue(april.id).expect(201)
+
+    // April goes back again: the correction takes back the 30,00 € it billed.
+    await endsOn('2027-03-31')
+
+    const back = (
+      await at(`/documents/${recurring.id}/corrections`).send({ afterEnd: true }).expect(201)
+    ).body as DocumentRow
+
+    const { rows } = await admin.query<{ net_cents: number }>(
+      'select net_cents from document_lines where document_id = $1 and deleted_at is null',
+      [back.id],
+    )
+
+    expect(rows.map((row) => row.net_cents)).toEqual([-3_000])
+    await issue(back.id).expect(201)
+
+    // The draft of a correction of a cancelled invoice over the difference
+    // holds nothing: it can no longer be issued.
+    await endsOn('2027-05-31')
+
+    const may = (await at(`/documents/${recurring.id}/rebill`).expect(201)).body as DocumentRow
+
+    await issue(may.id).expect(201)
+    await correctionOf(may.id, -100)
+    await at(`/documents/${may.id}/cancellation`).send({}).expect(201)
+    await at(`/documents/${recurring.id}/rebill`).expect(201)
+  })
+
+  it('goes on before an invoice over the difference where its own step comes to nought (#1249)', async () => {
+    // 1,00 € for 2027: up to 03.01. one cent stays, up to 06.01. two.
+    const { recurring, contractId } = await putRightUntil('2027-01-03', '2026-12-01', 100)
+    const endsOn = (day: string) =>
+      admin.query('update maintenance_contracts set ends_on = $1 where id = $2', [day, contractId])
+    const at = (path: string) => http().post(path).set('x-test-identity', office())
+    const moved = async () =>
+      (
+        (
+          await http()
+            .get(`/documents/${recurring.id}/recurring-check`)
+            .set('x-test-identity', office())
+            .expect(200)
+        ).body as { endMoved?: unknown }
+      ).endMoved
+
+    // 04. to 06.01. billed again, one cent; then back to the 04.01., which
+    // takes that cent back at it and leaves the 04.01. inside it.
+    await endsOn('2027-01-06')
+
+    const bill = (await at(`/documents/${recurring.id}/rebill`).expect(201)).body as DocumentRow
+
+    await issue(bill.id).expect(201)
+    await endsOn('2027-01-04')
+    await issue(
+      (
+        (await at(`/documents/${recurring.id}/corrections`).send({ afterEnd: true }).expect(201))
+          .body as DocumentRow
+      ).id,
+    ).expect(201)
+
+    // Now 01.01.: at it nothing is left, but the cent of 02. and 03.01. at
+    // the recurring invoice is.
+    await endsOn('2027-01-01')
+    expect(await moved()).toMatchObject({
+      kind: 'correction',
+      from: '2027-01-02',
+      until: '2027-01-03',
+      differenceCents: 1,
+      target: { id: recurring.id },
     })
   })
 

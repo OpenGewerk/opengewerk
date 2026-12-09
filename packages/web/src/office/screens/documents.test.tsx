@@ -4144,7 +4144,7 @@ describe('what has changed for a recurring invoice (#1037)', () => {
 
     expect(
       await screen.findByText(
-        /^Die Rechnungskorrektur RE-2027-0013 nahm den Zeitraum nach dem 31\.03\.2027 zurück, 352,60\s€ netto\. Der Vertrag endet jetzt am 30\.04\.2027; nach Tagen sind 314,14\s€ netto zurückzunehmen\. Die Rechnung über den Unterschied berechnet den Zeitraum 01\.04\.2027 bis 30\.04\.2027 wieder, 38,46\s€ netto;/,
+        /^Zuletzt nahm die Rechnungskorrektur RE-2027-0013 den Zeitraum nach dem 31\.03\.2027 zurück; zurückgenommen sind insgesamt 352,60\s€ netto\. Der Vertrag endet jetzt am 30\.04\.2027; nach Tagen sind 314,14\s€ netto zurückzunehmen\. Die Rechnung über den Unterschied berechnet den Zeitraum 01\.04\.2027 bis 30\.04\.2027 wieder, 38,46\s€ netto;/,
       ),
     ).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Rechnungskorrektur über den Rest' })).toBeNull()
@@ -4176,6 +4176,10 @@ describe('what has changed for a recurring invoice (#1037)', () => {
         },
       },
     }))
+    serverSays('GET', '/documents/d-5/instructions', () => ({
+      status: 200,
+      body: { fixed: true, variant: 'none', choices: [], printed: [], gaps: [] },
+    }))
     serverSays('POST', '/documents/d-1/corrections', () => {
       const made = document({
         id: 'd-5',
@@ -4197,7 +4201,7 @@ describe('what has changed for a recurring invoice (#1037)', () => {
 
     expect(
       await screen.findByText(
-        /^Die Rechnung RE-2027-0020 berechnete den Zeitraum bis 30\.04\.2027 wieder; zurückgenommen bleiben 314,14\s€ netto\. Der Vertrag endet jetzt am 28\.02\.2027; nach Tagen sind 392,35\s€ netto zurückzunehmen\. Die Rechnungskorrektur über den Unterschied nimmt 78,21\s€ netto mehr zurück/,
+        /^Zuletzt berechnete die Rechnung RE-2027-0020 den Zeitraum bis 30\.04\.2027 wieder; zurückgenommen bleiben insgesamt 314,14\s€ netto\. Der Vertrag endet jetzt am 28\.02\.2027; nach Tagen sind 392,35\s€ netto zurückzunehmen\. Die Rechnungskorrektur über den Unterschied nimmt 78,21\s€ netto mehr zurück/,
       ),
     ).toBeDefined()
 
@@ -4241,6 +4245,13 @@ describe('what has changed for a recurring invoice (#1037)', () => {
       documents: [
         issuedRecurring(),
         document({
+          id: 'd-7',
+          kind: 'final_invoice',
+          status: 'issued',
+          number: 'RE-2027-0020',
+          rebilledInvoiceId: 'd-1',
+        }),
+        document({
           id: 'd-8',
           kind: 'credit_note',
           status: 'draft',
@@ -4266,6 +4277,75 @@ describe('what has changed for a recurring invoice (#1037)', () => {
       await screen.findByRole('heading', { level: 1, name: 'Rechnungskorrektur' }),
     ).toBeDefined()
     expect(calls.filter((call) => call.path === '/documents/d-1/corrections')).toEqual([])
+  })
+
+  it('opens a waiting correction of any invoice that billed the days again, also when the step aims elsewhere (#1249)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: { changes: [], afterEnd: null, endMoved: movedLater },
+    }))
+    serverSays('GET', '/documents/d-8/instructions', () => ({
+      status: 200,
+      body: { fixed: true, variant: 'none', choices: [], printed: [], gaps: [] },
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [
+        issuedRecurring(),
+        document({
+          id: 'd-7',
+          kind: 'final_invoice',
+          status: 'issued',
+          number: 'RE-2027-0020',
+          rebilledInvoiceId: 'd-1',
+        }),
+        document({
+          id: 'd-8',
+          kind: 'credit_note',
+          status: 'draft',
+          predecessorDocumentId: 'd-7',
+          documentDate: '2026-12-09',
+        }),
+      ],
+      document_lines: [line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 46_800 })],
+    })
+
+    // With what the server says of the end, not before it.
+    expect(
+      await screen.findByText(
+        /Die Rechnung über den Unterschied berechnet den Zeitraum 01\.04\.2027 bis 30\.04\.2027 wieder/,
+      ),
+    ).toBeDefined()
+    expect(
+      screen.getByRole('button', { name: 'Entwurf der Rechnungskorrektur öffnen' }),
+    ).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Rechnung über den Unterschied' })).toBeNull()
+  })
+
+  it('still opens a waiting draft over the difference once nothing differs any more (#1249)', async () => {
+    serverSays('GET', '/documents/d-1/recurring-check', () => ({
+      status: 200,
+      body: { changes: [], afterEnd: null, endMoved: null },
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [
+        issuedRecurring(),
+        document({
+          id: 'd-7',
+          kind: 'final_invoice',
+          status: 'draft',
+          rebilledInvoiceId: 'd-1',
+          documentDate: '2026-12-09',
+        }),
+      ],
+      document_lines: [line('l-1', 1, { unit: 'flat_rate', unitPriceCents: 46_800 })],
+    })
+
+    expect(
+      await screen.findByText(/^Ein Entwurf über den Unterschied nach dem Vertragsende wartet\./),
+    ).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Entwurf der Rechnung öffnen' })).toBeDefined()
   })
 
   it('opens the waiting draft of an invoice over the difference instead of making a second one (#1239)', async () => {

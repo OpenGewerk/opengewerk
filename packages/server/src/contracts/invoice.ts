@@ -454,59 +454,102 @@ export async function endMovedFor(
   }
 
   const earlier = end < settledEnd
-  // Moved earlier, the days go back to the invoice that bills them: an
-  // invoice that billed them again where the end put right lies in its
-  // period, and only as far back as its first day; the rest is the next step.
-  const holder = earlier
-    ? rebills.find((rebill) => rebill.from <= settledEnd && settledEnd <= rebill.until)
-    : undefined
-  const reach = holder !== undefined && end < dayBefore(holder.from) ? dayBefore(holder.from) : end
-  const target = holder ?? { id: invoice.id, number: invoice.number }
   const lines = await tx
     .select()
     .from(documentLines)
     .where(and(eq(documentLines.documentId, invoice.id as never), isNull(documentLines.deletedAt)))
     .orderBy(asc(documentLines.position), asc(documentLines.id))
   const items = lines.filter((line) => line.kind === 'item')
-  // Never before the period: an end before it took back all of it, and the
-  // days before it the recurring invoice never billed (#1247).
-  const after = dayAfter(earlier ? reach : settledEnd)
-  const from = after < period.from ? period.from : after
-  const until = earlier ? settledEnd : end
-  const { kept, all } = daysUntilEnd(period, reach)
-  const { kept: keptBefore } = daysUntilEnd(period, settledEnd)
-  const moved = items.flatMap((line) => {
-    // What stays billed by the end put right less what stays by the new
-    // one: more than nought where the end moved earlier.
-    const more =
-      keptUntilEnd(line.netCents, period, settledEnd) - keptUntilEnd(line.netCents, period, reach)
 
-    if (more === 0) {
-      return []
-    }
+  // The step a draft takes: the days from `reach` to `upTo` at `target`.
+  // Moved earlier, the days go back to the invoice that bills them: an
+  // invoice that billed them again where the end put right lies in its
+  // period, and only as far back as its first day, by its own lines and
+  // amounts (#1244); the rest is the next step. A step that comes to nought
+  // at it leaves its days and goes on before it, so that what is open at
+  // the recurring invoice is not hidden behind it.
+  const stepFrom = async (upTo: IsoDate) => {
+    const holder = earlier
+      ? rebills.find((rebill) => rebill.from <= upTo && upTo <= rebill.until)
+      : undefined
 
-    const mark = earlier ? afterEndMark(reach) : `, ${germanDay(from)} bis ${germanDay(until)}`
+    const reach =
+      holder !== undefined && end < dayBefore(holder.from) ? dayBefore(holder.from) : end
+    const target = holder ?? { id: invoice.id, number: invoice.number }
 
-    return [
-      {
-        kind: 'item' as const,
-        designation: `${line.designation.slice(0, 1000 - mark.length)}${mark}`,
-        description: earlier
-          ? `Anteilig nach Tagen: ${String(kept)} statt ${String(keptBefore)} von ${String(all)} Tagen bleiben berechnet.`
-          : `Zur Dauerrechnung ${invoice.number ?? ''}: ${String(kept - keptBefore)} von ${String(all)} Tagen werden anteilig wieder berechnet.`,
-        quantityMilli: 1000,
-        unit: 'flat_rate' as const,
-        // A correction takes back with a minus, an invoice bills with a plus.
-        unitPriceCents: -more,
-        vatRate: line.vatRate as VatRate,
-        netCents: -more,
-      },
-    ]
-  })
+    // The lines and the period the step reckons by: an invoice that billed
+    // the days again by its own, as the office issued it.
+    const own =
+      holder === undefined
+        ? items
+        : (
+            await tx
+              .select()
+              .from(documentLines)
+              .where(
+                and(
+                  eq(documentLines.documentId, holder.id as never),
+                  isNull(documentLines.deletedAt),
+                ),
+              )
+              .orderBy(asc(documentLines.position), asc(documentLines.id))
+          ).filter((line) => line.kind === 'item')
+    const over = holder === undefined ? period : { from: holder.from, until: holder.until }
+    const { kept, all } = daysUntilEnd(over, reach)
+    const { kept: keptBefore } = daysUntilEnd(over, upTo)
+    const after = dayAfter(earlier ? reach : upTo)
+    // Never before the period: an end before it took back all of it, and
+    // the days before it the recurring invoice never billed (#1247).
+    const from = after < period.from ? period.from : after
+    const until = earlier ? upTo : end
+
+    const lines = own.flatMap((line) => {
+      // What stays billed by the end put right less what stays by the new
+      // one: more than nought where the end moved earlier.
+      const more =
+        keptUntilEnd(line.netCents, over, upTo) - keptUntilEnd(line.netCents, over, reach)
+
+      if (more === 0) {
+        return []
+      }
+
+      const mark = earlier ? afterEndMark(reach) : `, ${germanDay(from)} bis ${germanDay(until)}`
+
+      return [
+        {
+          kind: 'item' as const,
+          designation: `${line.designation.slice(0, 1000 - mark.length)}${mark}`,
+          description: earlier
+            ? `Anteilig nach Tagen: ${String(kept)} statt ${String(keptBefore)} von ${String(all)} Tagen ${holder === undefined ? '' : 'dieser Rechnung '}bleiben berechnet.`
+            : `Zur Dauerrechnung ${invoice.number ?? ''}: ${String(kept - keptBefore)} von ${String(all)} Tagen werden anteilig wieder berechnet.`,
+          quantityMilli: 1000,
+          unit: 'flat_rate' as const,
+          // A correction takes back with a minus, an invoice bills with a plus.
+          unitPriceCents: -more,
+          vatRate: line.vatRate as VatRate,
+          netCents: -more,
+        },
+      ]
+    })
+
+    return { upTo, reach, target, lines }
+  }
+
+  let step = await stepFrom(settledEnd)
+
+  while (step.lines.length === 0 && earlier && step.reach !== end) {
+    step = await stepFrom(step.reach)
+  }
+
+  const { upTo, reach, target, lines: moved } = step
 
   if (moved.length === 0) {
     return null
   }
+
+  const after = dayAfter(earlier ? reach : upTo)
+  const from = after < period.from ? period.from : after
+  const until = earlier ? upTo : end
 
   // What the invoices that bill it again billed, net.
   const [again] = await tx
