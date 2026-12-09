@@ -319,6 +319,15 @@ export function whyFixed(document: {
         )
       }
 
+      // A Rechnungskorrektur (#330) belongs to the invoice it corrects.
+      if (document.kind === 'credit_note') {
+        return (
+          'Die Rechnungskorrektur ist festgeschrieben und wird nicht mehr geändert. Sie gehört zur ' +
+          'Rechnung, die sie korrigiert, und ist kein Glied der Belegkette: Die Kette geht hinter ' +
+          'der Rechnung weiter.'
+        )
+      }
+
       return isInvoice(document.kind)
         ? 'Die Rechnung ist festgeschrieben und wird nicht mehr geändert. Korrigiert wird sie ' +
             'durch eine Stornorechnung oder eine Rechnungskorrektur.'

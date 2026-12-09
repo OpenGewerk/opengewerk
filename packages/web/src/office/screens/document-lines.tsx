@@ -745,14 +745,162 @@ function lineName(kind: LineKind, number: string): string {
  *
  * On a phone every row is a box, as tables are there (#218).
  */
+/**
+ * Takes back a position of the invoice a Rechnungskorrektur corrects (#330):
+ * the position as the invoice has it, with its price, its unit and its rate,
+ * and the quantity taken back with the minus sign, as the board
+ * "Rechnungskorrektur, Entwurf" has it. Its description says where it came
+ * from. A position of a title stands under its number in the outline.
+ */
+function TakeBackForm({
+  invoice,
+  onSave,
+  onCancel,
+}: {
+  readonly invoice: RecordState
+  readonly onSave: (values: LineValues) => Promise<EditResult>
+  readonly onCancel: () => void
+}) {
+  const records = useRelated('document_lines', 'documentId', String(invoice['id']))
+  const items = useMemo(
+    () =>
+      outlineRows(inOrder(records)).flatMap((row) =>
+        row.row === 'item' ? [{ number: row.number, line: row.line }] : [],
+      ),
+    [records],
+  )
+  const [chosen, setChosen] = useState<string>('')
+  const [quantity, setQuantity] = useState('')
+  const [problem, setProblem] = useState<string | null>(null)
+  const [trouble, setTrouble] = useState<string | null>(null)
+  const [working, setWorking] = useState(false)
+  const picked = items.find((item) => item.line.id === chosen) ?? null
+  const options = [
+    { value: '', label: 'Position wählen' },
+    ...items.map(({ number, line }) => ({
+      value: line.id,
+      label:
+        `${number} ${line.designation}, ${amount(count(line.record, 'quantityMilli'))} ` +
+        `${lineUnitShort[lineUnitOf(line.record)]} je ${euros(count(line.record, 'unitPriceCents'))}`,
+    })),
+  ]
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+
+    if (!picked) {
+      setProblem('Welche Position der Rechnung zurückgenommen wird, braucht es.')
+
+      return
+    }
+
+    const quantityMilli = parseQuantity(quantity)
+    const billed = count(picked.line.record, 'quantityMilli')
+
+    if (quantityMilli === null || quantityMilli <= 0) {
+      setProblem('Eine Menge über null mit höchstens drei Nachkommastellen, zum Beispiel 2.')
+
+      return
+    }
+
+    if (quantityMilli > Math.abs(billed)) {
+      setProblem(
+        `Die Rechnung hat von dieser Position ${amount(Math.abs(billed))} ` +
+          `${lineUnitShort[lineUnitOf(picked.line.record)]}, mehr wird nicht zurückgenommen.`,
+      )
+
+      return
+    }
+
+    setProblem(null)
+    setWorking(true)
+    setTrouble(null)
+
+    try {
+      const { record } = picked.line
+      const result = await onSave({
+        kind: 'item',
+        designation: picked.line.designation,
+        description: `Aus Position ${picked.number} der Rechnung`,
+        // Taken back: the quantity with the minus sign, against the sign the
+        // invoice billed it with.
+        quantityMilli: billed < 0 ? quantityMilli : -quantityMilli,
+        unit: lineUnitOf(record),
+        unitPriceCents: count(record, 'unitPriceCents'),
+        priceBase: priceBaseOf(record['priceBase']),
+        vatRate: vatRateOf(record),
+        articleId: null,
+      })
+
+      if (result.outcome === 'refused') {
+        setTrouble(refusalFor(result))
+      }
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  return (
+    <form
+      aria-label="Position aus der Rechnung"
+      className="flex flex-col gap-3"
+      onSubmit={(event) => void submit(event)}
+    >
+      <p
+        aria-hidden="true"
+        className="font-condensed text-[12px] font-semibold tracking-[1.1px] text-ink-faint uppercase"
+      >
+        Position aus der Rechnung
+      </p>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
+        <SelectField
+          label="Position der Rechnung"
+          value={chosen}
+          options={options}
+          onChange={(value) => {
+            setChosen(value)
+            setProblem(null)
+          }}
+        />
+        <Field
+          label="Zurückgenommene Menge"
+          inputMode="decimal"
+          numeric
+          value={quantity}
+          problem={problem ?? undefined}
+          onChange={(event) => {
+            setQuantity(event.target.value)
+          }}
+        />
+      </div>
+      {trouble ? (
+        <p role="alert" className="text-body font-semibold text-conflict">
+          {trouble}
+        </p>
+      ) : null}
+      <span className="flex flex-wrap gap-1.5">
+        <Button size="small" onClick={onCancel}>
+          Abbrechen
+        </Button>
+        <Button size="small" type="submit" icon={Check} disabled={working}>
+          Position hinzufügen
+        </Button>
+      </span>
+    </form>
+  )
+}
+
 export function LinesPanel({
   document,
   editable,
   figures,
+  source = null,
 }: {
   readonly document: RecordState
   readonly editable: boolean
   readonly figures: DocumentFigures
+  /** The invoice a Rechnungskorrektur corrects (#330), whose lines it takes back. */
+  readonly source?: RecordState | null
 }) {
   const client = useSync()
   const documentId = String(document['id'])
@@ -783,6 +931,7 @@ export function LinesPanel({
         }
       : { position: 'w-[50px]', quantity: 'w-[110px]', price: '', rate: '', total: '' }
   const [adding, setAdding] = useState<LineKind | null>(null)
+  const [takingBack, setTakingBack] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [removing, setRemoving] = useState<{ id: string; name: string; title: boolean } | null>(
     null,
@@ -957,12 +1106,33 @@ export function LinesPanel({
   })
 
   const lead =
-    trouble !== null || (editable && adding !== null) ? (
+    trouble !== null || (editable && (adding !== null || takingBack)) ? (
       <div className="flex flex-col gap-3">
         {trouble ? (
           <p role="alert" className="text-body font-semibold text-conflict">
             {trouble}
           </p>
+        ) : null}
+        {editable && takingBack && source ? (
+          <TakeBackForm
+            invoice={source}
+            onCancel={() => {
+              setTakingBack(false)
+            }}
+            onSave={async (values) => {
+              const made = await client.create('document_lines', {
+                ...values,
+                documentId,
+                position: nextPosition,
+              })
+
+              if (made.outcome === 'queued') {
+                setTakingBack(false)
+              }
+
+              return made
+            }}
+          />
         ) : null}
         {editable && adding !== null ? (
           <div role="group" aria-label={adding === 'item' ? 'Neue Position' : 'Neuer Titel'}>
@@ -1007,8 +1177,20 @@ export function LinesPanel({
         title="Positionen"
         caption="Positionen des Belegs"
         action={
-          editable && adding === null ? (
+          editable && adding === null && !takingBack ? (
             <span className="flex flex-wrap gap-1.5">
+              {source ? (
+                <Button
+                  size="small"
+                  icon={Plus}
+                  onClick={() => {
+                    setEditing(null)
+                    setTakingBack(true)
+                  }}
+                >
+                  Position aus der Rechnung
+                </Button>
+              ) : null}
               <Button
                 size="small"
                 icon={Plus}

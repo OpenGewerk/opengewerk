@@ -103,6 +103,17 @@ export function makeSuccessor(id: string, kind: DocumentKind): Promise<RecordSta
 }
 
 /**
+ * Makes a Rechnungskorrektur of an issued invoice (#330): a draft with the
+ * invoice it corrects and no lines yet. The next exchange brings it down.
+ */
+export function makeCorrection(id: string): Promise<RecordState> {
+  return request<RecordState>(`/documents/${encodeURIComponent(id)}/corrections`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
+/**
  * Makes one invoice over every open report of a job (#135), a report for each
  * day of work. Which reports are open is the server's question, asked under a
  * lock; the answer is the invoice, a draft, and the next exchange brings it
