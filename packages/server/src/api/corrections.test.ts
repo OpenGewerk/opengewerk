@@ -671,6 +671,22 @@ describe('a Rechnungskorrektur (#330)', () => {
     await issue(correction.id).expect(201)
   })
 
+  it('stays with the rates of the invoice, also for a line with a plus', async () => {
+    const invoice = await issuedInvoice()
+    const elsewhere = await correctionOf(invoice.id, -50_000)
+
+    await add(elsewhere.id, {
+      designation: 'Fachbuch',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 20_000,
+      vatRate: 'reduced',
+    })
+    expect(((await issue(elsewhere.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur rechnet Positionen zu 7 %, die Rechnung ${invoice.number ?? ''} hat zu diesem Satz keine. Eine Korrektur bleibt bei den Steuersätzen der Rechnung.`,
+    )
+  })
+
   it('is no link of the chain, and an invoice may have more than one', async () => {
     const progress = await issuedInvoice('progress_invoice')
 

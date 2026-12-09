@@ -13,8 +13,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Auftrag und Umsatzsteuer der Rechnung und eigenen Positionen mit Minus: ein Nachlass oder über „Position aus der
   Rechnung“ eine Position der Rechnung mit der zurückgenommenen Menge. Festgeschrieben nimmt sie die nächste Nummer der
   Rechnungen und mindert, was die Rechnung fordert; mehr als die Rechnung nach ihren Korrekturen fordert, nimmt sie
-  nicht zurück, auch nicht zu einem einzelnen Steuersatz. Was schon bezahlt war und darüber hinausgeht, wird Guthaben des Kunden, zuerst das, was zuletzt auf die
-  Rechnung ging (Zuordnungsart `release`, Migration 0181). Gebucht wird sie als Minderung der Erlöse samt Umsatzsteuer, so
+  nicht zurück, auch nicht zu einem einzelnen Steuersatz, und sie bleibt bei den Steuersätzen der Rechnung. Was schon bezahlt war und darüber hinausgeht, wird Guthaben des Kunden, zuerst der Zahlung, die zuletzt
+  etwas auf die Rechnung brachte, bis zu allem, was sie dort als Geld gezahlt hat (Zuordnungsart `release`, Migration 0181). Gebucht wird sie als Minderung der Erlöse samt Umsatzsteuer, so
   versteuert wie die Rechnung; unter Ist-Versteuerung und bei einer Abschlagsrechnung sinkt die schon fällige Steuer
   erst, wenn das Guthaben zurückgezahlt oder verrechnet wird (§ 17 Abs. 1 UStG). Die E-Rechnung ist eine Gutschrift
   (381) mit positiven Beträgen und dem Verweis auf die Rechnung; das PDF nennt die Rechnung im ersten Satz. Eine

@@ -621,17 +621,17 @@ export class DocumentsController {
         }
       }
 
-      // One moment for the date and the issuing, so that an invoice issued
-      // across midnight in Germany is not dated the day before its issue.
-      // Dated before the line of the surcharge is worked out the last time:
-      // without a day of work, its tax is the one of that date, as the totals'
-      // is (the review of #1112).
       // The payments a Rechnungskorrektur may give something back to, before
       // anything is written (#330).
       if (existing.kind === 'credit_note' && existing.predecessorDocumentId !== null) {
         await lockPaymentsOfInvoice(tx, existing.predecessorDocumentId)
       }
 
+      // One moment for the date and the issuing, so that an invoice issued
+      // across midnight in Germany is not dated the day before its issue.
+      // Dated before the line of the surcharge is worked out the last time:
+      // without a day of work, its tax is the one of that date, as the totals'
+      // is (the review of #1112).
       const issuedAt = new Date()
       const dated = await datedForIssue(tx, existing, todayInGermany(issuedAt))
 
@@ -1489,6 +1489,15 @@ async function checkCorrection(
   for (const entry of content.billed.byRate) {
     const there = askedAt.get(entry.rate) ?? { net: 0, tax: 0, gross: 0 }
     const rate = `${(entry.basisPoints / 100).toLocaleString('de-DE')} %`
+
+    // A rate the invoice does not have is no supply it charged: neither
+    // lessened nor added to there, with whatever sign.
+    if (!askedAt.has(entry.rate)) {
+      throw new UnprocessableEntityException(
+        `Die Rechnungskorrektur rechnet Positionen zu ${rate}, die ${named} hat zu diesem Satz keine. ` +
+          'Eine Korrektur bleibt bei den Steuersätzen der Rechnung.',
+      )
+    }
 
     if (-entry.grossCents > there.gross) {
       throw new UnprocessableEntityException(
