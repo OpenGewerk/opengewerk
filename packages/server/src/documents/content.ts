@@ -16,6 +16,7 @@ import {
   type SiteContent,
   supplyDateOf,
   type TenantId,
+  type VatRate,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
@@ -24,6 +25,7 @@ import { parameterAt } from '../database/parameters.js'
 import { reportFieldContent } from '../forms/report-fields.js'
 import { deductionsFor } from './deductions.js'
 import { instructionsFor } from './instructions.js'
+import { leftOfInvoice } from './invoice-left.js'
 import {
   articles,
   customers,
@@ -324,6 +326,19 @@ export async function contentAndGapsOf(
       confirmation.number !== null
         ? { number: confirmation.number, documentDate: confirmation.documentDate }
         : null,
+    // What the invoice still asks for at each rate, which a correction
+    // reckons its tax against (#1250).
+    ...(document.kind === 'credit_note' && document.predecessorDocumentId
+      ? {
+          taxLeft: [
+            ...(await leftOfInvoice(tx, document.predecessorDocumentId, document.id)).byRate,
+          ].map(([rate, left]) => ({
+            rate: rate as VatRate,
+            netCents: left.net,
+            taxCents: left.tax,
+          })),
+        }
+      : {}),
     corrects:
       document.kind === 'credit_note' && confirmation && confirmation.number !== null
         ? {

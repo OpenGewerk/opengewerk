@@ -5,6 +5,7 @@ import type { TaxTreatment } from '../model/document.js'
 import type { IsoDate } from '@opengewerk/platform-domain'
 import type { BilledAmount, Deducted } from './invoice.js'
 import {
+  correctionTotals,
   billedAfter,
   billedOf,
   comparableQuantities,
@@ -609,5 +610,84 @@ describe('the totals of a document that names the day of its supply (#1037)', ()
 
   it('take the rate of the end of the period without one', () => {
     expect(totalsFor(shippedRules, lines, { ...document, supplyOn: null }).taxCents).toBe(1_600)
+  })
+})
+
+describe('correctionTotals (#1250)', () => {
+  const document = {
+    documentDate: '2026-09-18' as IsoDate,
+    serviceFrom: '2026-09-01' as IsoDate,
+    serviceUntil: null,
+    taxTreatment: 'standard' as TaxTreatment,
+  }
+  const back = (netCents: number, left: { netCents: number; taxCents: number }) =>
+    correctionTotals(
+      shippedRules,
+      totalsFor(shippedRules, [{ netCents, vatRate: 'standard' }], document),
+      [{ rate: 'standard', ...left }],
+      '2026-09-01' as IsoDate,
+    )
+
+  it('takes back what is left of the tax, never a cent more, over two halves', () => {
+    // 6,18 € at 19 per cent, 1,17 € tax. On its own each half rounds to 0,59 €.
+    expect(
+      totalsFor(shippedRules, [{ netCents: -309, vatRate: 'standard' }], document).taxCents,
+    ).toBe(-59)
+
+    const first = back(-309, { netCents: 618, taxCents: 117 })
+    const second = back(-309, { netCents: 309, taxCents: 117 + (first.byRate[0]?.taxCents ?? 0) })
+
+    // The first leaves the tax on 3,09 €, 0,59 €; the second takes back those.
+    expect([first.taxCents, second.taxCents]).toEqual([-58, -59])
+    expect(first.taxCents + second.taxCents).toBe(-117)
+    expect(second.grossCents).toBe(-368)
+  })
+
+  it('leaves the tax as the lines reckon it where the rate is not left or would go below nought', () => {
+    expect(back(-309, { netCents: 200, taxCents: 38 }).taxCents).toBe(-59)
+    expect(
+      correctionTotals(
+        shippedRules,
+        totalsFor(shippedRules, [{ netCents: -309, vatRate: 'standard' }], document),
+        [{ rate: 'reduced', netCents: 618, taxCents: 43 }],
+        '2026-09-01' as IsoDate,
+      ).taxCents,
+    ).toBe(-59)
+  })
+
+  it('holds the tax left at the tax on the net left, for any steps', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 10_000_000 }),
+        fc.array(fc.integer({ min: 1, max: 100 }), { minLength: 1, maxLength: 6 }),
+        (net, parts) => {
+          const tax = totalsFor(
+            shippedRules,
+            [{ netCents: net, vatRate: 'standard' }],
+            document,
+          ).taxCents
+          let left = { netCents: net, taxCents: tax }
+          const whole = parts.reduce((sum, part) => sum + part, 0)
+          let taken = 0
+
+          parts.forEach((part, index) => {
+            const step = index === parts.length - 1 ? net - taken : Math.floor((net * part) / whole)
+
+            taken += step
+
+            const totals = back(-step, left)
+
+            left = { netCents: left.netCents - step, taxCents: left.taxCents + totals.taxCents }
+
+            expect(left.taxCents).toBe(
+              totalsFor(shippedRules, [{ netCents: left.netCents, vatRate: 'standard' }], document)
+                .taxCents,
+            )
+          })
+
+          expect(left).toEqual({ netCents: 0, taxCents: 0 })
+        },
+      ),
+    )
   })
 })

@@ -628,14 +628,30 @@ describe('a Rechnungskorrektur (#330)', () => {
       unitPriceCents: 11,
     })
     await issue(invoice.id).expect(201)
-    // Each 0,03 € net rounds to 0,01 € tax: after two, no tax is left.
-    await issue((await correctionOf(invoice.id, -3)).id).expect(201)
-    await issue((await correctionOf(invoice.id, -3)).id).expect(201)
 
-    const third = await correctionOf(invoice.id, -3)
+    // On its own each 0,03 € net rounds to 0,01 € tax, and three would take
+    // back more than the 0,02 € charged. Reckoned against what is left
+    // (#1250), each leaves the tax on the net left: 0,02 € on 0,08 €, 0,01 €
+    // on 0,05 €, nothing on 0,02 €.
+    const corrections = [
+      await correctionOf(invoice.id, -3),
+      await correctionOf(invoice.id, -3),
+      await correctionOf(invoice.id, -3),
+    ]
+    const taken: (number | undefined)[] = []
 
-    expect(((await issue(third.id).expect(422)).body as { message: string }).message).toMatch(
-      /^Die Rechnungskorrektur mindert zu 19 % 0,03.€ Entgelt und 0,01.€ Umsatzsteuer, die Rechnung .* aber nur noch 0,05.€ Entgelt und 0,00.€ Umsatzsteuer aus\.$/,
+    for (const correction of corrections) {
+      await issue(correction.id).expect(201)
+      taken.push((await snapshotOf(correction.id))?.totals.byRate[0]?.taxCents)
+    }
+
+    expect(taken).toEqual([0, -1, -1])
+
+    // 0,02 € net is left and no tax: more than that is refused.
+    const fourth = await correctionOf(invoice.id, -3)
+
+    expect(((await issue(fourth.id).expect(422)).body as { message: string }).message).toMatch(
+      /^Die Rechnungskorrektur nimmt .* zurück, die Rechnung .* fordert nach ihren Korrekturen aber nur noch 0,02.€\.$/,
     )
   })
 
@@ -1735,6 +1751,39 @@ describe('a Rechnungskorrektur (#330)', () => {
       .post(`/documents/${recurring.id}/rebill`)
       .set('x-test-identity', office())
       .expect(409)
+  })
+
+  it('takes back what is left of the tax, so that two halves take back all of it (#1250)', async () => {
+    // 6,18 € at 19 per cent: 1,17 € tax. Each half on its own rounds to 0,59 €.
+    const invoice = await draft('final_invoice', period)
+
+    await add(invoice.id, {
+      designation: 'Kleinmaterial',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 618,
+    })
+    await issue(invoice.id).expect(201)
+
+    const first = await correctionOf(invoice.id, -309)
+
+    await issue(first.id).expect(201)
+
+    const second = await correctionOf(invoice.id, -309)
+
+    // Issued, which refused it before: it would have taken back 0,59 € of 0,58 €.
+    await issue(second.id).expect(201)
+
+    const taken = [await snapshotOf(first.id), await snapshotOf(second.id)].map(
+      (content) => content?.totals.byRate[0]?.taxCents,
+    )
+
+    expect(taken).toEqual([-58, -59])
+
+    // Nothing is left to take back, and no more than was charged went back.
+    const third = await correctionOf(invoice.id, -1)
+
+    expect(String((await issue(third.id).expect(422)).body.message)).toContain('nur noch')
   })
 
   it('is no link of the chain, and an invoice may have more than one', async () => {

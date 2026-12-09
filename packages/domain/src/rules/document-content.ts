@@ -40,7 +40,7 @@ import type {
 } from '../model/document-content.js'
 import { documentContentVersion } from '../model/document-content.js'
 import type { DocumentLine } from '../model/document-line.js'
-import { billedAfter, billedOf, totalsFor } from './invoice.js'
+import { billedAfter, billedOf, correctionTotals, type RateLeft, totalsFor } from './invoice.js'
 import type { CashDiscountTerm } from '../model/payment-term.js'
 import { paymentTermOf } from './payment.js'
 import type { IsoDate, RuleSet } from '@opengewerk/platform-domain'
@@ -132,6 +132,13 @@ export interface ContentSources {
    * mirrored out of its invoice instead, see `cancellationOf`.
    */
   readonly corrects?: CorrectionContent | null
+  /**
+   * What the invoice a Rechnungskorrektur corrects still asks for at each
+   * rate, net and tax, before this one (#1250): its tax is then reckoned
+   * against it, see `correctionTotals`. Left out, the lines reckon it, as for
+   * every other kind.
+   */
+  readonly taxLeft?: readonly RateLeft[]
 }
 
 /**
@@ -234,7 +241,20 @@ export function documentContent(rules: RuleSet, sources: ContentSources): Docume
       durability: line.durability ?? null,
     }))
 
-  const totals = totalsFor(rules, lines, document)
+  const lineTotals = totalsFor(rules, lines, document)
+  // A correction takes back the tax that is left, not a cent more (#1250).
+  const totals =
+    document.kind === 'credit_note' && sources.taxLeft !== undefined
+      ? correctionTotals(
+          rules,
+          lineTotals,
+          sources.taxLeft,
+          document.supplyOn ??
+            document.serviceUntil ??
+            document.serviceFrom ??
+            document.documentDate,
+        )
+      : lineTotals
   const billed = billedAfter(totals, sources.deductions, document.taxTreatment)
 
   // From 2028 an invoice says that the business pays its tax on what it

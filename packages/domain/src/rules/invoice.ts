@@ -144,6 +144,56 @@ export function totalsFor(
   }
 }
 
+/** What the invoice a Rechnungskorrektur corrects still asks for at a rate, net and tax. */
+export interface RateLeft {
+  readonly rate: VatRate
+  readonly netCents: number
+  readonly taxCents: number
+}
+
+/**
+ * The totals of a Rechnungskorrektur reckoned against what its invoice still
+ * asks for (#1250): at each rate it lessens, the tax it takes back is what is
+ * left of the tax there less the tax on the net left after it, rounded as the
+ * invoice rounds. So the tax left is always the tax on the net left, and one
+ * that takes back all of a rate takes back all its tax, however earlier ones
+ * rounded. On its own each correction rounds its tax by itself, and two that
+ * together take back everything could take back a cent more than was charged.
+ * The tax of a rate then differs from its net times the rate by at most a cent
+ * or so, which the rules of the e-invoice allow (BR-CO-17).
+ *
+ * A rate the invoice no longer has, or one the correction would take below
+ * nought, stays as the lines reckon it: issuing refuses it anyway.
+ */
+export function correctionTotals(
+  rules: RuleSet,
+  totals: DocumentTotals,
+  left: readonly RateLeft[],
+  suppliedOn: IsoDate,
+): DocumentTotals {
+  const byRate = totals.byRate.map((entry) => {
+    const there = left.find((rate) => rate.rate === entry.rate)
+    const after = (there?.netCents ?? 0) + entry.netCents
+
+    if (there === undefined || entry.netCents >= 0 || after < 0) {
+      return entry
+    }
+
+    const taxAfter = vatOn(rules, { netCents: after, rate: entry.rate }, suppliedOn).taxCents
+    const taxCents = withoutNegativeZero(taxAfter - there.taxCents)
+
+    return { ...entry, taxCents, grossCents: withoutNegativeZero(entry.netCents + taxCents) }
+  })
+  const taxCents = withoutNegativeZero(byRate.reduce((sum, entry) => sum + entry.taxCents, 0))
+
+  return {
+    ...totals,
+    taxCents,
+    grossCents: withoutNegativeZero(totals.netCents + taxCents),
+    byRate,
+  }
+}
+
 /**
  * What a document asks to be paid: its totals, less what the progress
  * invoices before it billed. The same figures as the totals for every document
