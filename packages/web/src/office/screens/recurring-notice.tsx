@@ -217,7 +217,7 @@ export function RecurringNotice({ document }: { readonly document: RecordState }
           />
         ) : endMoved ? (
           <EndNotice
-            sentence={movedSentence(endMoved, documentId)}
+            sentence={movedSentence(endMoved, documentId, document['serviceFrom'])}
             label={
               endMoved.kind === 'correction'
                 ? 'Rechnungskorrektur über den Unterschied'
@@ -381,7 +381,7 @@ function firstSentence(afterEnd: AfterEnd, serviceUntil: unknown): string {
  * and "später"): what was taken back, what is to be by the end of today, and
  * the draft over the difference.
  */
-function movedSentence(moved: EndMoved, documentId: string): string {
+function movedSentence(moved: EndMoved, documentId: string, periodFrom: unknown): string {
   const by = moved.settledBy ?? ''
   const before =
     moved.settledKind === 'correction'
@@ -395,7 +395,12 @@ function movedSentence(moved: EndMoved, documentId: string): string {
   // that invoice, and where the new end reaches back past it, the rest comes
   // after it as the next step.
   const elsewhere = moved.target.id !== documentId
-  const rest = elsewhere && moved.endsOn !== null && moved.endsOn < dayBefore(moved.from)
+  // Only where days of the period of the recurring invoice lie before it.
+  const rest =
+    elsewhere &&
+    moved.endsOn !== null &&
+    moved.endsOn < dayBefore(moved.from) &&
+    dayBefore(moved.from) >= String(periodFrom)
   const then =
     moved.kind === 'correction'
       ? elsewhere
