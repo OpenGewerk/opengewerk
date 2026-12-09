@@ -2475,6 +2475,7 @@ describe('every payment of a customer (#1165)', () => {
     expect(payments[0]).toMatchObject({ creditCents: 0, reversedOn: today })
     expect(payments[1]).toMatchObject({ creditCents: 0, reversedOn: null })
     expect(payments[1]?.spread.invoices).toHaveLength(1)
+    expect(JSON.stringify(payments)).toContain(String(invoice.number))
     expect(payments[2]).toMatchObject({
       creditCents: 0,
       reversedOn: null,
@@ -2500,6 +2501,46 @@ describe('every payment of a customer (#1165)', () => {
         .map((entry) => entry.reverses_id)
         .sort(),
     ).toEqual(regular.map((entry) => entry.id).sort())
+
+    // Restricted on a request for deletion, the customer's payments stay, the
+    // numbers of his invoices do not (#1169).
+    const office = await admin.connect()
+    let broken: Error | undefined
+
+    try {
+      await office.query('begin')
+      await office.query("select set_config('app.user_id', 'lena', true)")
+      await office.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'lena')`,
+        [west.id, west.customerId, today],
+      )
+      await office.query('commit')
+    } catch (error) {
+      await office.query('rollback').catch((failed: unknown) => {
+        broken = failed instanceof Error ? failed : new Error(String(failed))
+      })
+      throw error
+    } finally {
+      office.release(broken)
+    }
+
+    const hidden = await http()
+      .get(`/payments?customerId=${west.customerId}`)
+      .set('x-test-identity', west.office)
+      .expect(200)
+
+    expect((hidden.body as { paymentId: string }[]).map((payment) => payment.paymentId)).toEqual([
+      wrong.id,
+      onInvoice.id,
+      back.id,
+    ])
+    expect((hidden.body as unknown[])[1]).toMatchObject({
+      restricted: true,
+      onInvoice: true,
+      spread: { invoices: [] },
+    })
+    expect(JSON.stringify(hidden.body)).not.toContain(String(invoice.number))
 
     // Nobody else reads them: another business, nor a technician.
     const south = await business('Elektro Süd GmbH')
