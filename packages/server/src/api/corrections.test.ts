@@ -863,6 +863,54 @@ describe('a Rechnungskorrektur (#330)', () => {
     // Put right, it names nothing more.
     expect(await checked()).toBeNull()
 
+    // A line with a minus gives back its part after the end as well: of a
+    // discount of 46,80 € over 01.02. to 31.07.2027, 59 of 181 days stay.
+    const discounted = await draft('recurring_invoice', {
+      serviceFrom: '2027-02-01',
+      serviceUntil: '2027-07-31',
+    })
+
+    await add(discounted.id, {
+      designation: 'Wartung Elektroanlage',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 46_800,
+    })
+    await add(discounted.id, {
+      designation: 'Nachlass',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: -4_680,
+    })
+    await admin.query('update documents set maintenance_contract_id = $1 where id = $2', [
+      contractId,
+      discounted.id,
+    ])
+    await issue(discounted.id).expect(201)
+
+    const rest = (
+      await http()
+        .post(`/documents/${discounted.id}/corrections`)
+        .set('x-test-identity', office())
+        .send({ afterEnd: true })
+        .expect(201)
+    ).body as DocumentRow
+    const { rows: restLines } = await admin.query<{ designation: string; net_cents: number }>(
+      `select designation, net_cents from document_lines
+        where document_id = $1 and deleted_at is null order by position`,
+      [rest.id],
+    )
+
+    // 468,00 € x 59 / 181 = 152,55 € stay; -46,80 € x 59 / 181 = -15,26 € stay.
+    expect(restLines).toEqual([
+      {
+        designation: 'Wartung Elektroanlage, nach dem Vertragsende am 31.03.2027',
+        net_cents: -31_545,
+      },
+      { designation: 'Nachlass, nach dem Vertragsende am 31.03.2027', net_cents: 3_154 },
+    ])
+    await issue(rest.id).expect(201)
+
     // Only for such an invoice: not once its contract runs on, nor for one that is no recurring invoice.
     await admin.query(
       'update maintenance_contracts set cancelled_on = null, ends_on = null where id = $1',

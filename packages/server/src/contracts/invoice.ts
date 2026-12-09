@@ -93,7 +93,9 @@ export interface AfterEndLine {
 /**
  * The lines of a Rechnungskorrektur of an issued recurring invoice whose
  * contract ends within its period (#1040): for each line of the invoice what
- * it bills after the end, with the minus sign. Of each line the part up to
+ * it bills after the end, with the sign turned. A line with a minus, a
+ * discount say, gives back its part after the end too, so that what stays is
+ * the same share of each. Of each line the part up to
  * the end stays billed, by the day and rounded to the cent (`keptUntilEnd`,
  * decided by Moritz on 27.11.2026); the office may change the amount before
  * issuing. Null where the invoice is no such one: not a recurring invoice of
@@ -141,7 +143,7 @@ export async function afterEndLinesFor(
   return lines.flatMap((line) => {
     const back = line.netCents - keptUntilEnd(line.netCents, period, endsOn)
 
-    return line.kind !== 'item' || back <= 0
+    return line.kind !== 'item' || back === 0
       ? []
       : [
           {
