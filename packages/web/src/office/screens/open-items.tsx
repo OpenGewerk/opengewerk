@@ -1476,6 +1476,11 @@ function reversalSentence(payment: {
     ...(refundedCents > 0 ? [`zurückgezahlt ${euros(refundedCents)}`] : []),
     ...(creditCents > 0 ? [`Guthaben ${euros(creditCents)}`] : []),
   ]
+
+  // All of it on invoices of a restricted customer, which are named nowhere (#1169).
+  if (went.length === 0) {
+    went.push(payment.onHiddenInvoices ? 'auf seine Rechnungen' : 'ohne Rechnung')
+  }
   const opened = payment.onHiddenInvoices
     ? creditCents > 0
       ? 'Was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen, und das Guthaben entfällt. '
