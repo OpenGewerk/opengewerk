@@ -120,7 +120,7 @@ export const paymentAllocations = pgTable(
      */
     discountCents: integer('discount_cents').notNull().default(0),
     discountSplit: jsonb('discount_split'),
-    /** The Rechnungskorrektur a release gives back for (#330). Empty for every other kind. */
+    /** The Rechnungskorrektur a release gives back for (#330) or a reshare follows (#1236). Empty for every other kind. */
     correctionId: reference<'document'>('correction_id'),
     /**
      * Of a refund or a setting off out of a credit: the part of releases it
