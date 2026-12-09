@@ -2938,6 +2938,17 @@ export async function reshareAfterCorrection(
       continue
     }
 
+    // A payment kept outside the journal, recorded before the chart was
+    // chosen, booked none of its parts: there is nothing to move (#1236).
+    const [own] = await tx
+      .select({ journal: payments.journal })
+      .from(payments)
+      .where(eq(payments.id, paymentId as never))
+
+    if (own?.journal !== 'booked') {
+      continue
+    }
+
     const { booking, cashAccounting } = await allocationBookingFor(tx, chart, invoice)
     const draft = allocationPosting(chart, {
       booking,
