@@ -696,6 +696,13 @@ describe('a Rechnungskorrektur (#330)', () => {
       .send({ received: { [issued.number ?? '']: 95_200 } })
       .expect(201)
 
+    // What came in by then came on 20.09.: the correction brought no money.
+    const { rows: frozen } = await admin.query<{
+      content: { deductions: { receivedOn: string | null }[] }
+    }>('select content from document_snapshots where document_id = $1', [final.id])
+
+    expect(frozen[0]?.content.deductions[0]?.receivedOn).toBe('2026-09-20')
+
     // After it, the final invoice has the tax of the whole work.
     const due = await balanceOf(accrual.id, '1776')
     const notDue = await balanceOf(accrual.id, '1766')
