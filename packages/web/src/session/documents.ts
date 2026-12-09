@@ -117,6 +117,15 @@ export function makeCorrection(
 }
 
 /**
+ * Makes the draft of an invoice over the days a Rechnungskorrektur over the
+ * rest of a recurring invoice took back and its contract now runs on for
+ * (#1239). The answer is the draft; the next exchange brings its lines.
+ */
+export function makeRebill(id: string): Promise<RecordState> {
+  return request<RecordState>(`/documents/${encodeURIComponent(id)}/rebill`, { method: 'POST' })
+}
+
+/**
  * Makes one invoice over every open report of a job (#135), a report for each
  * day of work. Which reports are open is the server's question, asked under a
  * lock; the answer is the invoice, a draft, and the next exchange brings it
@@ -373,19 +382,53 @@ export interface AfterEnd {
 }
 
 /**
- * What has changed for a recurring invoice since it was made (#1037): for a
- * draft the values of its contract and customer of today, for an issued one
- * a rate the running version knows otherwise for its day of supply, and
- * what it bills after the end of its contract (#1040).
+ * How the end of the contract moved after a Rechnungskorrektur over the rest
+ * of an issued recurring invoice (#1239): earlier, and a correction takes back
+ * the difference; later or no more within the period, and an invoice bills
+ * the days again.
  */
-export function recurringCheck(id: string): Promise<{
+export interface EndMoved {
+  readonly kind: 'correction' | 'invoice'
+  /** The end that was put right. */
+  readonly settledEnd: IsoDate
+  /** The number of the document that put it right last, and whether it was a correction or an invoice. */
+  readonly settledBy: string | null
+  readonly settledKind: 'correction' | 'invoice'
+  /** The end of today, null where the contract no longer ends within the period. */
+  readonly endsOn: IsoDate | null
+  /** What was taken back so far, net. */
+  readonly takenCents: number
+  /** What is to be taken back after the end of today, net. */
+  readonly dueCents: number
+  /** What the draft takes back more or bills again, net. */
+  readonly differenceCents: number
+  /** The days the difference covers. */
+  readonly from: IsoDate
+  readonly until: IsoDate
+  /** The invoice a correction puts right: the recurring invoice or one that billed these days again (#1244). */
+  readonly target: { readonly id: string; readonly number: string | null }
+  /** What corrections about something else took back of that invoice, net, not reckoned in. */
+  readonly earlierCents?: number
+  /** Whether, once this step is issued, a further one has an amount to take back. */
+  readonly restAfter?: boolean
+}
+
+/** What the server says of a recurring invoice. */
+export interface RecurringCheck {
   readonly changes: readonly RecurringChange[]
   readonly afterEnd?: AfterEnd | null
-}> {
-  return request<{
-    readonly changes: readonly RecurringChange[]
-    readonly afterEnd?: AfterEnd | null
-  }>(`/documents/${encodeURIComponent(id)}/recurring-check`)
+  readonly endMoved?: EndMoved | null
+}
+
+/**
+ * What has changed for a recurring invoice since it was made (#1037): for a
+ * draft the values of its contract and customer of today, for an issued one
+ * a rate the running version knows otherwise for its day of supply, what it
+ * bills after the end of its contract (#1040) and how that end moved after it
+ * was put right (#1239).
+ */
+export function recurringCheck(id: string): Promise<RecurringCheck> {
+  return request<RecurringCheck>(`/documents/${encodeURIComponent(id)}/recurring-check`)
 }
 
 /** Takes the values of today over into a draft recurring invoice, nothing else. */

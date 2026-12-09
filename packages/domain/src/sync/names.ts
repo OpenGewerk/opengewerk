@@ -86,6 +86,7 @@ export const syncFieldNames: Readonly<Record<string, string>> = {
   emergencyNamedBasisPoints: 'Genannter Notdienstzuschlag, Prozent',
   emergencyNamedVatBasisPoints: 'Genannter Notdienstzuschlag, Umsatzsteuer',
   maintenanceContractId: 'Wartungsvertrag',
+  rebilledInvoiceId: 'Nachberechnung zu',
   followsCall: 'Notdienstzuschlag folgt dem Anruf',
   issuedTotals: 'Festgeschriebene Summen',
   issuedPaymentTerm: 'Festgeschriebenes Zahlungsziel',

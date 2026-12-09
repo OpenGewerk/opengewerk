@@ -696,6 +696,14 @@ const crossings: readonly {
       repoint('documents', 'predecessor_document_id', own.document, other.document),
   },
   {
+    // An invoice that bills a recurring invoice again (#1239), written fresh,
+    // since only an invoice may name one.
+    key: 'documents_rebilled_invoice_in_tenant',
+    write: (own, other) =>
+      sql`insert into documents (tenant_id, customer_id, kind, document_date, rebilled_invoice_id)
+            values (${own.tenant}, ${own.customer}, 'final_invoice', '2026-10-01', ${other.document})`,
+  },
+  {
     key: 'document_snapshots_document_in_tenant',
     write: (own, other) =>
       sql`insert into document_snapshots (tenant_id, document_id, content)

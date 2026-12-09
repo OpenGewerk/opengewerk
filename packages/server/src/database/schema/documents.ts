@@ -101,6 +101,10 @@ export const documents = pgTable(
     // The maintenance contract a recurring invoice bills a period of (#295), one
     // per contract and start of a period; written by the deadline engine.
     maintenanceContractId: reference<'maintenance-contract'>('maintenance_contract_id'),
+    // The recurring invoice an invoice bills again what a Rechnungskorrektur
+    // took back of after the end of its contract, once that end moved later
+    // (#1239). Written by the server alone, reserved in the sync.
+    rebilledInvoiceId: reference<'document'>('rebilled_invoice_id'),
     // Whether the line of the emergency surcharge follows the call of the job
     // (#1097): set on the invoice out of a report and on a collective
     // invoice, taken away when the office or a device changes or removes the
@@ -202,6 +206,19 @@ export const documents = pgTable(
     check(
       'documents_maintenance_period',
       sql`${table.maintenanceContractId} is null or (${table.kind} = 'recurring_invoice' and ${table.serviceFrom} is not null)`,
+    ),
+    foreignKey({
+      columns: [table.tenantId, table.rebilledInvoiceId],
+      foreignColumns: [table.tenantId, table.id],
+      name: 'documents_rebilled_invoice_in_tenant',
+    }).onDelete('restrict'),
+    index('documents_rebilled_invoice_idx')
+      .on(table.rebilledInvoiceId)
+      .where(sql`${table.rebilledInvoiceId} is not null`),
+    // Only an invoice bills a period again (#1239).
+    check(
+      'documents_rebilled_by_an_invoice',
+      sql`${table.rebilledInvoiceId} is null or ${table.kind} = 'final_invoice'`,
     ),
     foreignKey({
       columns: [table.tenantId, table.storeId],

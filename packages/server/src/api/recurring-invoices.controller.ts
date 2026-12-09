@@ -16,7 +16,12 @@ import {
 import { Database, type TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 
-import { afterEndLinesFor, correctionAfterNotice } from '../contracts/invoice.js'
+import {
+  afterEndLinesFor,
+  correctionAfterNotice,
+  type EndMoved,
+  endMovedFor,
+} from '../contracts/invoice.js'
 import { type PeriodLine, layOutPeriod, periodValues } from '../contracts/recurring.js'
 import { documentLines, documents, maintenanceContracts } from '../database/schema/index.js'
 import { todayInGermany } from '../today.js'
@@ -292,6 +297,27 @@ async function afterEndOf(
 }
 
 /**
+ * How the end of the contract moved after a Rechnungskorrektur over the rest
+ * of an issued recurring invoice (#1239), for the notice at it: what was taken
+ * back, what would be after the end of today and the difference, without the
+ * lines, which the route that makes the draft writes.
+ */
+async function endMovedOf(
+  tx: TenantTransaction,
+  document: typeof documents.$inferSelect,
+): Promise<Omit<EndMoved, 'lines'> | null> {
+  const moved = await endMovedFor(tx, document)
+
+  if (moved === null) {
+    return null
+  }
+
+  const { lines: _lines, ...said } = moved
+
+  return said
+}
+
+/**
  * What has changed for a recurring invoice since it was made, and the two
  * ways to act on it (#1037, Feature-Gliederung 3.5). A draft takes over the
  * values its contract and customer have today; an issued invoice stays as it
@@ -308,7 +334,11 @@ export class RecurringInvoicesController {
   check(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('documentId') documentId: string,
-  ): Promise<{ readonly changes: RecurringChange[]; readonly afterEnd?: AfterEnd | null }> {
+  ): Promise<{
+    readonly changes: RecurringChange[]
+    readonly afterEnd?: AfterEnd | null
+    readonly endMoved?: Omit<EndMoved, 'lines'> | null
+  }> {
     return this.database.forTenant(identity, async (tx) => {
       const document = await recurringDocument(tx, documentId, false)
 
@@ -319,7 +349,11 @@ export class RecurringInvoicesController {
       const lines = await linesOf(tx, document.id)
 
       if (document.status === 'issued') {
-        return { changes: issuedChanges(document, lines), afterEnd: await afterEndOf(tx, document) }
+        return {
+          changes: issuedChanges(document, lines),
+          afterEnd: await afterEndOf(tx, document),
+          endMoved: await endMovedOf(tx, document),
+        }
       }
 
       const contract = await contractOf(tx, document)

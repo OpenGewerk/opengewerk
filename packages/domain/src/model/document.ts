@@ -527,6 +527,13 @@ export interface Document extends Synced {
    */
   readonly maintenanceContractId: MaintenanceContractId | null
   /**
+   * The recurring invoice whose period after the end of its contract an
+   * invoice bills again (#1239), once a Rechnungskorrektur took it back and the
+   * end moved later. Written by the server alone; null for every other
+   * document.
+   */
+  readonly rebilledInvoiceId: DocumentId | null
+  /**
    * Whether the server keeps the line of the emergency surcharge in step with
    * the call of the job (#1097): set on the invoice out of a report and on a
    * collective invoice, taken away once the line or a surcharge on the draft

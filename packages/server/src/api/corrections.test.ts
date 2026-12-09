@@ -867,14 +867,15 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect(await checked()).toBeNull()
     expect(String((await again().expect(409)).body.message)).toContain('festgeschriebene')
 
-    // Ends the contract elsewhere afterwards, the correction names an end that
-    // is no longer it, and still no second one comes over the rest: what
-    // differs the office puts right itself.
+    // Ends the contract later afterwards, no correction comes over the rest:
+    // an invoice bills the difference (#1239).
     await admin.query("update maintenance_contracts set ends_on = '2027-06-30' where id = $1", [
       contractId,
     ])
     expect(await checked()).toBeNull()
-    expect(String((await again().expect(409)).body.message)).toContain('festgeschriebene')
+    expect(String((await again().expect(409)).body.message)).toContain(
+      'Rechnung über den Unterschied',
+    )
     await admin.query("update maintenance_contracts set ends_on = '2027-03-31' where id = $1", [
       contractId,
     ])
@@ -1004,6 +1005,735 @@ describe('a Rechnungskorrektur (#330)', () => {
       .post(`/documents/${plain.id}/corrections`)
       .set('x-test-identity', office())
       .send({ afterEnd: true })
+      .expect(409)
+  })
+
+  it('puts right the difference once the end of the contract moved after the correction over the rest (#1239)', async () => {
+    const quoteId = newId<'document'>()
+
+    await admin.query(
+      `insert into documents (id, tenant_id, customer_id, kind, status, number, document_date, issued_at, issued_by, subject)
+       values ($1, $2, $3, 'quote', 'issued', $4, '2026-12-01', now(), 'britta', 'Wartung')`,
+      [quoteId, north.id, customerId, `AN-${quoteId.slice(-6)}`],
+    )
+
+    const { rows: made } = await admin.query<{ id: string }>(
+      `insert into maintenance_contracts (tenant_id, number, designation, customer_id, quote_id, starts_on,
+         first_visit_on, interval_months, term_months, renewal, notice_months, price_kind, flat_cents,
+         payment_rhythm, cancelled_on, ends_on)
+       values ($1, $2, 'Wartung Elektroanlage', $3, $4, '2026-01-01', '2026-06-01', 12, 12, 'indefinite', 1,
+               'flat', 46800, 'yearly', '2027-02-15', '2027-03-31')
+       returning id`,
+      [north.id, `WV-${quoteId.slice(-6)}`, customerId, quoteId],
+    )
+    const contractId = made[0]?.id
+    const endsOn = (day: string) =>
+      admin.query(
+        "update maintenance_contracts set cancelled_on = '2027-02-15', ends_on = $1 where id = $2",
+        [day, contractId],
+      )
+    const recurring = await draft('recurring_invoice', {
+      serviceFrom: '2027-01-01',
+      serviceUntil: '2027-12-31',
+      paymentTermDays: 21,
+    })
+
+    await add(recurring.id, {
+      designation: 'Wartung Elektroanlage',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 46_800,
+    })
+    await admin.query('update documents set maintenance_contract_id = $1 where id = $2', [
+      contractId,
+      recurring.id,
+    ])
+    const recurringNumber = ((await issue(recurring.id).expect(201)).body as { number: string })
+      .number
+
+    const moved = async () =>
+      (
+        (
+          await http()
+            .get(`/documents/${recurring.id}/recurring-check`)
+            .set('x-test-identity', office())
+            .expect(200)
+        ).body as { endMoved?: unknown }
+      ).endMoved
+    const corrected = () =>
+      http()
+        .post(`/documents/${recurring.id}/corrections`)
+        .set('x-test-identity', office())
+        .send({ afterEnd: true })
+    const rebilled = () =>
+      http().post(`/documents/${recurring.id}/rebill`).set('x-test-identity', office())
+    const linesOf = async (id: string) =>
+      (
+        await admin.query<{
+          designation: string
+          description: string
+          net_cents: number
+          vat_rate: string
+        }>(
+          `select designation, description, net_cents, vat_rate from document_lines
+            where document_id = $1 and deleted_at is null order by position`,
+          [id],
+        )
+      ).rows
+
+    // Before a correction over the rest nothing has moved, and nothing is billed again.
+    expect(await moved()).toBeNull()
+    expect(String((await rebilled().expect(409)).body.message)).toContain('nicht nachzuberechnen')
+
+    // The office takes back 300,00 € instead of the 352,60 € by the day: that stays as it set it.
+    const first = (await corrected().expect(201)).body as DocumentRow
+
+    await admin.query(
+      'update document_lines set unit_price_cents = -30000, net_cents = -30000 where document_id = $1',
+      [first.id],
+    )
+
+    const firstNumber = ((await issue(first.id).expect(201)).body as { number: string }).number
+
+    // The same end: nothing to put right.
+    expect(await moved()).toBeNull()
+    expect(String((await corrected().expect(409)).body.message)).toContain('dasselbe')
+    expect(String((await rebilled().expect(409)).body.message)).toContain('nicht nachzuberechnen')
+
+    // Later, on 30.04.2027: 120 of 365 days stay, 153,86 € instead of 115,40 €,
+    // and an invoice bills the 38,46 € of April again.
+    await endsOn('2027-04-30')
+    expect(await moved()).toEqual({
+      kind: 'invoice',
+      settledEnd: '2027-03-31',
+      settledBy: firstNumber,
+      settledKind: 'correction',
+      endsOn: '2027-04-30',
+      takenCents: 30_000,
+      dueCents: 31_414,
+      differenceCents: 3_846,
+      from: '2027-04-01',
+      until: '2027-04-30',
+      target: expect.objectContaining({ id: recurring.id }) as unknown,
+      earlierCents: 0,
+      restAfter: false,
+    })
+    expect(String((await corrected().expect(409)).body.message)).toContain(
+      'Rechnung über den Unterschied',
+    )
+
+    const bill = (await rebilled().expect(201)).body as DocumentRow & {
+      kind: string
+      rebilledInvoiceId: string
+      serviceFrom: string
+      serviceUntil: string
+      paymentTermDays: number
+    }
+
+    expect([
+      bill.kind,
+      bill.rebilledInvoiceId,
+      bill.serviceFrom,
+      bill.serviceUntil,
+      bill.paymentTermDays,
+    ]).toEqual(['final_invoice', recurring.id, '2027-04-01', '2027-04-30', 21])
+    expect(await linesOf(bill.id)).toEqual([
+      {
+        designation: 'Wartung Elektroanlage, 01.04.2027 bis 30.04.2027',
+        description: `Zur Dauerrechnung ${recurringNumber}: 30 von 365 Tagen werden anteilig wieder berechnet.`,
+        net_cents: 3_846,
+        vat_rate: 'standard',
+      },
+    ])
+    // While its draft waits, neither a second one nor a correction comes.
+    expect(String((await rebilled().expect(409)).body.message)).toContain(
+      'schon den Entwurf einer Rechnung',
+    )
+    expect(String((await corrected().expect(409)).body.message)).toContain(
+      'schon den Entwurf einer Rechnung',
+    )
+
+    const billNumber = ((await issue(bill.id).expect(201)).body as { number: string }).number
+
+    // Issued, its period is the end that stands.
+    expect(await moved()).toBeNull()
+
+    // The invoices that billed it again are read locked (#1246): one held
+    // for update, as a cancellation holds it, makes the route wait.
+    await endsOn('2027-05-31')
+
+    const blocker = await admin.connect()
+    let waitedFor = false
+    let held: Promise<{ status: number; body: unknown }> | undefined
+
+    try {
+      await blocker.query('begin')
+      await blocker.query('select id from documents where id = $1 for update', [bill.id])
+      held = rebilled().then((response) => {
+        waitedFor = true
+
+        return response
+      })
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(waitedFor).toBe(false)
+    } finally {
+      await blocker.query('commit')
+      blocker.release()
+    }
+
+    const may = await (held ?? Promise.reject(new Error('The request was not sent.')))
+
+    expect(may.status).toBe(201)
+    await admin.query('update documents set deleted_at = now() where id = $1', [
+      (may.body as DocumentRow).id,
+    ])
+
+    // Earlier, on 28.02.2027: 59 days stay, 75,65 €. April goes back at the
+    // invoice that billed it again (#1244), then March at the recurring one.
+    await endsOn('2027-02-28')
+    expect(await moved()).toEqual({
+      kind: 'correction',
+      settledEnd: '2027-04-30',
+      settledBy: billNumber,
+      settledKind: 'invoice',
+      endsOn: '2027-02-28',
+      takenCents: 26_154,
+      dueCents: 39_235,
+      differenceCents: 3_846,
+      from: '2027-04-01',
+      until: '2027-04-30',
+      target: { id: bill.id, number: billNumber },
+      earlierCents: 0,
+      // Then March at the recurring invoice.
+      restAfter: true,
+    })
+    expect(String((await rebilled().expect(409)).body.message)).toContain('nicht nachzuberechnen')
+
+    const april = (await corrected().expect(201)).body as DocumentRow & {
+      predecessorDocumentId: string
+    }
+
+    expect(april.predecessorDocumentId).toBe(bill.id)
+    expect(await linesOf(april.id)).toEqual([
+      {
+        designation:
+          'Wartung Elektroanlage, 01.04.2027 bis 30.04.2027, nach dem Vertragsende am 31.03.2027',
+        description:
+          'Anteilig nach Tagen: 0 statt 30 von 30 Tagen dieser Rechnung bleiben berechnet.',
+        net_cents: -3_846,
+        vat_rate: 'standard',
+      },
+    ])
+    await issue(april.id).expect(201)
+    expect(await moved()).toMatchObject({
+      kind: 'correction',
+      settledEnd: '2027-03-31',
+      settledKind: 'correction',
+      takenCents: 30_000,
+      differenceCents: 3_975,
+      from: '2027-03-01',
+      until: '2027-03-31',
+      target: { id: recurring.id },
+    })
+
+    const more = (await corrected().expect(201)).body as DocumentRow
+
+    expect(await linesOf(more.id)).toEqual([
+      {
+        designation: 'Wartung Elektroanlage, nach dem Vertragsende am 28.02.2027',
+        description: 'Anteilig nach Tagen: 59 statt 90 von 365 Tagen bleiben berechnet.',
+        net_cents: -3_975,
+        vat_rate: 'standard',
+      },
+    ])
+    await issue(more.id).expect(201)
+    expect(await moved()).toBeNull()
+
+    // The notice withdrawn, the contract runs on: an invoice bills all that
+    // was taken back by the day again, from 01.03. to the end of the period.
+    await admin.query(
+      'update maintenance_contracts set cancelled_on = null, ends_on = null where id = $1',
+      [contractId],
+    )
+    expect(await moved()).toMatchObject({
+      kind: 'invoice',
+      settledEnd: '2027-02-28',
+      endsOn: null,
+      takenCents: 33_975,
+      dueCents: 0,
+      differenceCents: 39_235,
+      from: '2027-03-01',
+      until: '2027-12-31',
+    })
+
+    const all = (await rebilled().expect(201)).body as DocumentRow
+
+    expect((await linesOf(all.id)).map((line) => [line.designation, line.net_cents])).toEqual([
+      ['Wartung Elektroanlage, 01.03.2027 bis 31.12.2027', 39_235],
+    ])
+
+    // A cancelled invoice over the difference bills nothing: the notice asks again.
+    await issue(all.id).expect(201)
+    expect(await moved()).toBeNull()
+    await http()
+      .post(`/documents/${all.id}/cancellation`)
+      .set('x-test-identity', office())
+      .send({})
+      .expect(201)
+    expect(await moved()).toMatchObject({ kind: 'invoice', settledEnd: '2027-02-28' })
+
+    // Written by those who may write documents, in their own business only.
+    await http()
+      .post(`/documents/${recurring.id}/rebill`)
+      .set('x-test-identity', as(north.id))
+      .expect(403)
+    await http()
+      .post(`/documents/${recurring.id}/rebill`)
+      .set('x-test-identity', as(newId<'tenant'>(), 'office'))
+      .expect(404)
+
+    // It locks the invoice as a correction over the rest does: held for
+    // share elsewhere, it waits.
+    const holder = await admin.connect()
+    let answered = false
+    let pending: Promise<{ status: number; body: unknown }> | undefined
+
+    try {
+      await holder.query('begin')
+      await holder.query('select id from documents where id = $1 for share', [recurring.id])
+      pending = rebilled().then((response) => {
+        answered = true
+
+        return response
+      })
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(answered).toBe(false)
+    } finally {
+      await holder.query('commit')
+      holder.release()
+    }
+
+    const waited = await (pending ?? Promise.reject(new Error('The request was not sent.')))
+
+    expect(waited.status).toBe(201)
+
+    // Issued, it bills March to December again (#1244 from here on).
+    const again = (waited.body as DocumentRow).id
+
+    await issue(again).expect(201)
+    expect(await moved()).toBeNull()
+
+    // Earlier again, on 30.06.2027: the days go back to the invoice that
+    // billed them again, and its correction can be issued.
+    await endsOn('2027-06-30')
+    expect(await moved()).toMatchObject({
+      kind: 'correction',
+      settledEnd: '2027-12-31',
+      settledKind: 'invoice',
+      from: '2027-07-01',
+      until: '2027-12-31',
+      differenceCents: 23_592,
+      target: { id: again },
+      restAfter: false,
+    })
+
+    const ofAgain = (await corrected().expect(201)).body as DocumentRow & {
+      predecessorDocumentId: string
+    }
+
+    expect(ofAgain.predecessorDocumentId).toBe(again)
+    expect(await linesOf(ofAgain.id)).toEqual([
+      {
+        designation:
+          'Wartung Elektroanlage, 01.03.2027 bis 31.12.2027, nach dem Vertragsende am 30.06.2027',
+        description:
+          'Anteilig nach Tagen: 122 statt 306 von 306 Tagen dieser Rechnung bleiben berechnet.',
+        net_cents: -23_592,
+        vat_rate: 'standard',
+      },
+    ])
+    await issue(ofAgain.id).expect(201)
+    expect(await moved()).toBeNull()
+
+    // Earlier than the invoice that billed them again begins, on 31.01.2027:
+    // first its own days go back, then the rest at the recurring invoice.
+    await endsOn('2027-01-31')
+    expect(await moved()).toMatchObject({
+      kind: 'correction',
+      settledEnd: '2027-06-30',
+      from: '2027-03-01',
+      until: '2027-06-30',
+      differenceCents: 15_643,
+      target: { id: again },
+      // Then February at the recurring invoice.
+      restAfter: true,
+    })
+
+    const stepOne = (await corrected().expect(201)).body as DocumentRow & {
+      predecessorDocumentId: string
+    }
+
+    expect(stepOne.predecessorDocumentId).toBe(again)
+    await issue(stepOne.id).expect(201)
+    expect(await moved()).toMatchObject({
+      kind: 'correction',
+      settledEnd: '2027-02-28',
+      from: '2027-02-01',
+      until: '2027-02-28',
+      differenceCents: 3_590,
+      target: { id: recurring.id },
+    })
+
+    const stepTwo = (await corrected().expect(201)).body as DocumentRow & {
+      predecessorDocumentId: string
+    }
+
+    expect(stepTwo.predecessorDocumentId).toBe(recurring.id)
+    expect(String((await corrected().expect(409)).body.message)).toContain('schon den Entwurf')
+    await issue(stepTwo.id).expect(201)
+    expect(await moved()).toBeNull()
+
+    // A draft correction of an invoice that billed it again holds both ways.
+    await endsOn('2027-03-31')
+    await correctionOf(again, -100)
+    expect(String((await rebilled().expect(409)).body.message)).toContain('schon den Entwurf')
+
+    // Only an invoice bills another again, and none is made one afterwards.
+    await expect(
+      admin.query(
+        `insert into documents (tenant_id, customer_id, kind, document_date, rebilled_invoice_id)
+         values ($1, $2, 'quote', '2026-12-09', $3)`,
+        [north.id, customerId, recurring.id],
+      ),
+    ).rejects.toThrow(/documents_rebilled_by_an_invoice/)
+
+    const quote = await draft('quote')
+
+    await expect(
+      admin.query('update documents set rebilled_invoice_id = $1 where id = $2', [
+        recurring.id,
+        quote.id,
+      ]),
+    ).rejects.toThrow(/legt OpenGewerk fest/)
+  })
+
+  /** A recurring invoice for 2027 at 468,00 € whose contract ends on a day, with its correction over the rest issued. */
+  async function putRightUntil(endsOn: string, noticeOn: string, cents = 46_800) {
+    const quoteId = newId<'document'>()
+
+    await admin.query(
+      `insert into documents (id, tenant_id, customer_id, kind, status, number, document_date, issued_at, issued_by, subject)
+       values ($1, $2, $3, 'quote', 'issued', $4, '2026-12-01', now(), 'britta', 'Wartung')`,
+      [quoteId, north.id, customerId, `AN-${quoteId.slice(-6)}`],
+    )
+
+    const { rows: made } = await admin.query<{ id: string }>(
+      `insert into maintenance_contracts (tenant_id, number, designation, customer_id, quote_id, starts_on,
+         first_visit_on, interval_months, term_months, renewal, notice_months, price_kind, flat_cents,
+         payment_rhythm, cancelled_on, ends_on)
+       values ($1, $2, 'Wartung Elektroanlage', $3, $4, '2026-01-01', '2026-06-01', 12, 12, 'indefinite', 1,
+               'flat', 46800, 'yearly', $5, $6)
+       returning id`,
+      [north.id, `WV-${quoteId.slice(-6)}`, customerId, quoteId, noticeOn, endsOn],
+    )
+    const recurring = await draft('recurring_invoice', {
+      serviceFrom: '2027-01-01',
+      serviceUntil: '2027-12-31',
+    })
+
+    await add(recurring.id, {
+      designation: 'Wartung Elektroanlage',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: cents,
+    })
+    await admin.query('update documents set maintenance_contract_id = $1 where id = $2', [
+      made[0]?.id,
+      recurring.id,
+    ])
+    await issue(recurring.id).expect(201)
+
+    const rest = await http()
+      .post(`/documents/${recurring.id}/corrections`)
+      .set('x-test-identity', office())
+      .send({ afterEnd: true })
+      .expect(201)
+
+    await issue((rest.body as DocumentRow).id).expect(201)
+
+    return { recurring, contractId: made[0]?.id }
+  }
+
+  it('bills again from the first day of the period at the earliest (#1247)', async () => {
+    // Ended before the period, the correction took all of it back; the
+    // notice withdrawn, the invoice bills the period, not the days before it.
+    const { recurring, contractId } = await putRightUntil('2026-12-10', '2026-11-01')
+
+    await admin.query(
+      'update maintenance_contracts set cancelled_on = null, ends_on = null where id = $1',
+      [contractId],
+    )
+
+    const bill = (
+      await http()
+        .post(`/documents/${recurring.id}/rebill`)
+        .set('x-test-identity', office())
+        .expect(201)
+    ).body as DocumentRow & { serviceFrom: string; serviceUntil: string | null }
+
+    expect([bill.serviceFrom, bill.serviceUntil]).toEqual(['2027-01-01', '2027-12-31'])
+
+    const { rows } = await admin.query<{ designation: string; net_cents: number }>(
+      'select designation, net_cents from document_lines where document_id = $1 and deleted_at is null',
+      [bill.id],
+    )
+
+    expect(rows).toEqual([
+      { designation: 'Wartung Elektroanlage, 01.01.2027 bis 31.12.2027', net_cents: 46_800 },
+    ])
+  })
+
+  it('reads the end of an invoice over the difference of a single day from its first day (#1245)', async () => {
+    const { recurring, contractId } = await putRightUntil('2027-03-31', '2027-02-15')
+
+    await admin.query("update maintenance_contracts set ends_on = '2027-04-01' where id = $1", [
+      contractId,
+    ])
+
+    const day = (
+      await http()
+        .post(`/documents/${recurring.id}/rebill`)
+        .set('x-test-identity', office())
+        .expect(201)
+    ).body as DocumentRow & { serviceFrom: string; serviceUntil: string | null }
+
+    expect([day.serviceFrom, day.serviceUntil]).toEqual(['2027-04-01', null])
+    await issue(day.id).expect(201)
+
+    // Its one day is the end that stands: nothing more to put right.
+    const checked = await http()
+      .get(`/documents/${recurring.id}/recurring-check`)
+      .set('x-test-identity', office())
+      .expect(200)
+
+    expect((checked.body as { endMoved?: unknown }).endMoved).toBeNull()
+  })
+
+  it('cancels an invoice over the difference only after the later ones (#1248)', async () => {
+    const { recurring, contractId } = await putRightUntil('2027-03-31', '2027-02-15')
+    const endsOn = (day: string) =>
+      admin.query('update maintenance_contracts set ends_on = $1 where id = $2', [day, contractId])
+    const rebill = async () =>
+      (
+        await http()
+          .post(`/documents/${recurring.id}/rebill`)
+          .set('x-test-identity', office())
+          .expect(201)
+      ).body as DocumentRow
+    const cancel = (id: string) =>
+      http().post(`/documents/${id}/cancellation`).set('x-test-identity', office()).send({})
+
+    await endsOn('2027-04-30')
+
+    const april = await rebill()
+
+    await issue(april.id).expect(201)
+    await endsOn('2027-05-31')
+
+    const may = await rebill()
+
+    // Its period is the server's: neither the office nor anybody else moves it (#1249).
+    await expect(
+      admin.query("update documents set service_from = '2027-04-30' where id = $1", [may.id]),
+    ).rejects.toThrow(/legt OpenGewerk fest/)
+
+    const moved = await http()
+      .patch(`/documents/${may.id}`)
+      .set('x-test-identity', office())
+      .send({ serviceFrom: '2027-04-30' })
+
+    expect(moved.status).toBeGreaterThanOrEqual(400)
+    expect(String((moved.body as { message?: unknown }).message)).toContain('legt OpenGewerk fest')
+
+    // The head saved with the period as it is goes through: only a change is refused.
+    const { rows: period } = await admin.query<{ service_from: string; service_until: string }>(
+      "select to_char(service_from, 'YYYY-MM-DD') as service_from, to_char(service_until, 'YYYY-MM-DD') as service_until from documents where id = $1",
+      [may.id],
+    )
+
+    await http()
+      .patch(`/documents/${may.id}`)
+      .set('x-test-identity', office())
+      .send({
+        subject: 'Wartung Mai',
+        serviceFrom: period[0]?.service_from,
+        serviceUntil: period[0]?.service_until,
+      })
+      .expect(200)
+
+    // Neither while the later one waits as a draft nor once it is issued.
+    expect(String((await cancel(april.id).expect(409)).body.message)).toContain(
+      'Erst jene stornieren',
+    )
+    await issue(may.id).expect(201)
+    expect(String((await cancel(april.id).expect(409)).body.message)).toContain(
+      'Erst jene stornieren',
+    )
+
+    // The later one first, then this one: the notice bills April and May again.
+    await cancel(may.id).expect(201)
+    await cancel(april.id).expect(201)
+
+    const checked = await http()
+      .get(`/documents/${recurring.id}/recurring-check`)
+      .set('x-test-identity', office())
+      .expect(200)
+
+    expect((checked.body as { endMoved?: unknown }).endMoved).toMatchObject({
+      kind: 'invoice',
+      settledEnd: '2027-03-31',
+      from: '2027-04-01',
+      until: '2027-05-31',
+    })
+  })
+
+  it('corrects an invoice over the difference by what it billed as issued (#1249)', async () => {
+    const { recurring, contractId } = await putRightUntil('2027-03-31', '2027-02-15')
+    const endsOn = (day: string) =>
+      admin.query('update maintenance_contracts set ends_on = $1 where id = $2', [day, contractId])
+    const at = (path: string) => http().post(path).set('x-test-identity', office())
+
+    await endsOn('2027-04-30')
+
+    // The office bills April at 30,00 € instead of 38,46 €.
+    const april = (await at(`/documents/${recurring.id}/rebill`).expect(201)).body as DocumentRow
+
+    await admin.query(
+      'update document_lines set unit_price_cents = 3000, net_cents = 3000 where document_id = $1',
+      [april.id],
+    )
+    await issue(april.id).expect(201)
+
+    // A goodwill credit of 10,00 € on it, about something else.
+    await issue((await correctionOf(april.id, -1_000)).id).expect(201)
+
+    // April goes back again: the correction takes back the 30,00 € it billed,
+    // and the notice names the goodwill credit beside it, as for #1040.
+    await endsOn('2027-03-31')
+
+    const checked = await http()
+      .get(`/documents/${recurring.id}/recurring-check`)
+      .set('x-test-identity', office())
+      .expect(200)
+
+    expect((checked.body as { endMoved?: unknown }).endMoved).toMatchObject({
+      kind: 'correction',
+      target: { id: april.id },
+      differenceCents: 3_000,
+      earlierCents: 1_000,
+    })
+
+    const back = (
+      await at(`/documents/${recurring.id}/corrections`).send({ afterEnd: true }).expect(201)
+    ).body as DocumentRow
+
+    const { rows } = await admin.query<{ net_cents: number }>(
+      'select net_cents from document_lines where document_id = $1 and deleted_at is null',
+      [back.id],
+    )
+
+    expect(rows.map((row) => row.net_cents)).toEqual([-3_000])
+    // More than April still asks for: the office sets the amount.
+    await issue(back.id).expect(422)
+    await admin.query(
+      'update document_lines set unit_price_cents = -2000, net_cents = -2000 where document_id = $1',
+      [back.id],
+    )
+    await issue(back.id).expect(201)
+
+    // The draft of a correction of a cancelled invoice over the difference
+    // holds nothing: it can no longer be issued.
+    await endsOn('2027-05-31')
+
+    const may = (await at(`/documents/${recurring.id}/rebill`).expect(201)).body as DocumentRow
+
+    await issue(may.id).expect(201)
+    await correctionOf(may.id, -100)
+    await at(`/documents/${may.id}/cancellation`).send({}).expect(201)
+    await at(`/documents/${recurring.id}/rebill`).expect(201)
+  })
+
+  it('goes on before an invoice over the difference where its own step comes to nought (#1249)', async () => {
+    // 1,00 € for 2027: up to 03.01. one cent stays, up to 06.01. two.
+    const { recurring, contractId } = await putRightUntil('2027-01-03', '2026-12-01', 100)
+    const endsOn = (day: string) =>
+      admin.query('update maintenance_contracts set ends_on = $1 where id = $2', [day, contractId])
+    const at = (path: string) => http().post(path).set('x-test-identity', office())
+    const moved = async () =>
+      (
+        (
+          await http()
+            .get(`/documents/${recurring.id}/recurring-check`)
+            .set('x-test-identity', office())
+            .expect(200)
+        ).body as { endMoved?: unknown }
+      ).endMoved
+
+    // 04. to 06.01. billed again, one cent; then back to the 04.01., which
+    // takes that cent back at it and leaves the 04.01. inside it.
+    await endsOn('2027-01-06')
+
+    const bill = (await at(`/documents/${recurring.id}/rebill`).expect(201)).body as DocumentRow
+
+    await issue(bill.id).expect(201)
+    await endsOn('2027-01-04')
+    await issue(
+      (
+        (await at(`/documents/${recurring.id}/corrections`).send({ afterEnd: true }).expect(201))
+          .body as DocumentRow
+      ).id,
+    ).expect(201)
+
+    // Now 01.01.: at it nothing is left, but the cent of 02. and 03.01. at
+    // the recurring invoice is.
+    await endsOn('2027-01-01')
+    expect(await moved()).toMatchObject({
+      kind: 'correction',
+      from: '2027-01-02',
+      until: '2027-01-03',
+      differenceCents: 1,
+      target: { id: recurring.id },
+    })
+  })
+
+  it('takes the end of a first term that does not renew once the notice is taken back (#1249)', async () => {
+    const { recurring, contractId } = await putRightUntil('2027-03-31', '2027-02-15')
+
+    // The notice taken back, but the contract does not renew: it ended with
+    // its first term on 31.12.2026, before the period. Nothing is billed
+    // again; what the correction left of the period goes back too.
+    await admin.query(
+      `update maintenance_contracts
+          set cancelled_on = null, ends_on = null, renewal = 'none', renewal_months = null
+        where id = $1`,
+      [contractId],
+    )
+
+    const checked = await http()
+      .get(`/documents/${recurring.id}/recurring-check`)
+      .set('x-test-identity', office())
+      .expect(200)
+
+    expect((checked.body as { endMoved?: unknown }).endMoved).toMatchObject({
+      kind: 'correction',
+      endsOn: '2026-12-31',
+      from: '2027-01-01',
+      until: '2027-03-31',
+      differenceCents: 11_540,
+    })
+    await http()
+      .post(`/documents/${recurring.id}/rebill`)
+      .set('x-test-identity', office())
       .expect(409)
   })
 
