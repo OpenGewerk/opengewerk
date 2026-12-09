@@ -138,7 +138,9 @@ export async function afterEndLinesFor(
     .where(and(eq(documentLines.documentId, invoice.id as never), isNull(documentLines.deletedAt)))
     .orderBy(asc(documentLines.position), asc(documentLines.id))
   const { kept, all } = daysUntilEnd(period, endsOn)
-  const end = `${endsOn.slice(8, 10)}.${endsOn.slice(5, 7)}.${endsOn.slice(0, 4)}`
+  // The line names the end after its own designation, within the 1000
+  // characters a designation may have.
+  const after = `, nach dem Vertragsende am ${endsOn.slice(8, 10)}.${endsOn.slice(5, 7)}.${endsOn.slice(0, 4)}`
 
   return lines.flatMap((line) => {
     const back = line.netCents - keptUntilEnd(line.netCents, period, endsOn)
@@ -148,7 +150,7 @@ export async function afterEndLinesFor(
       : [
           {
             kind: 'item' as const,
-            designation: `${line.designation}, nach dem Vertragsende am ${end}`,
+            designation: `${line.designation.slice(0, 1000 - after.length)}${after}`,
             description: `Anteilig nach Tagen: ${kept} von ${all} Tagen bleiben berechnet.`,
             quantityMilli: 1000,
             unit: 'flat_rate' as const,

@@ -911,6 +911,42 @@ describe('a Rechnungskorrektur (#330)', () => {
     ])
     await issue(rest.id).expect(201)
 
+    // A long designation keeps the end within the 1000 characters a line may have.
+    const long = await draft('recurring_invoice', {
+      serviceFrom: '2027-08-01',
+      serviceUntil: '2027-12-31',
+    })
+
+    await add(long.id, {
+      designation: 'W'.repeat(990),
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 19_500,
+    })
+    await admin.query('update documents set maintenance_contract_id = $1 where id = $2', [
+      contractId,
+      long.id,
+    ])
+    await issue(long.id).expect(201)
+
+    const shortened = (
+      await http()
+        .post(`/documents/${long.id}/corrections`)
+        .set('x-test-identity', office())
+        .send({ afterEnd: true })
+        .expect(201)
+    ).body as DocumentRow
+    const { rows: longLines } = await admin.query<{ designation: string; net_cents: number }>(
+      'select designation, net_cents from document_lines where document_id = $1 and deleted_at is null',
+      [shortened.id],
+    )
+
+    const end = ', nach dem Vertragsende am 31.03.2027'
+
+    expect(longLines).toEqual([
+      { designation: `${'W'.repeat(1000 - end.length)}${end}`, net_cents: -19_500 },
+    ])
+
     // Only for such an invoice: not once its contract runs on, nor for one that is no recurring invoice.
     await admin.query(
       'update maintenance_contracts set cancelled_on = null, ends_on = null where id = $1',

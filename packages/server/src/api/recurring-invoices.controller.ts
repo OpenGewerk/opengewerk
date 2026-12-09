@@ -233,14 +233,6 @@ async function recurringDocument(
 }
 
 /**
- * What has changed for a recurring invoice since it was made, and the two
- * ways to act on it (#1037, Feature-Gliederung 3.5). A draft takes over the
- * values its contract and customer have today; an issued invoice stays as it
- * is, and laying its period out again cancels it and makes a new draft with
- * all it had and the day of the maintenance of today, which the office
- * issues.
- */
-/**
  * What an issued recurring invoice bills after its contract ended within its
  * period (#1040), for the notice at it: the end, the days kept of the period
  * and the net amounts kept and to take back. Null where there is none, and
@@ -297,6 +289,14 @@ async function afterEndOf(
   return { endsOn, keptDays: kept, allDays: all, keptCents: total - backCents, backCents }
 }
 
+/**
+ * What has changed for a recurring invoice since it was made, and the two
+ * ways to act on it (#1037, Feature-Gliederung 3.5). A draft takes over the
+ * values its contract and customer have today; an issued invoice stays as it
+ * is, and laying its period out again cancels it and makes a new draft with
+ * all it had and the day of the maintenance of today, which the office
+ * issues.
+ */
 @Controller('documents/:documentId')
 export class RecurringInvoicesController {
   constructor(private readonly database: Database) {}
