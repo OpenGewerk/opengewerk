@@ -1525,4 +1525,86 @@ describe('the parts of a payment after a correction (#1236)', () => {
     expect(await balanceOf(cash.id, due('reduced'))).toBe(0)
     expect(await balanceOf(cash.id, due('standard'))).toBe(0)
   })
+
+  it('leaves the booking of a progress invoice whose parts moved where it is when the final invoice comes', async () => {
+    const accrual = await booking('Soll-Betrieb mit zwei Sätzen im Abschlag')
+    const at = (path: string) => http().post(path).set('x-test-identity', accrual.office)
+    const progress = (
+      await at('/documents')
+        .send({
+          customerId: accrual.customerId,
+          kind: 'progress_invoice',
+          documentDate: '2026-09-18',
+          ...period,
+        })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${progress.id}/lines`)
+      .send({
+        designation: 'Leuchten',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+      })
+      .expect(201)
+    await at(`/documents/${progress.id}/lines`)
+      .send({
+        designation: 'Fachbuch',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+        vatRate: 'reduced',
+      })
+      .expect(201)
+
+    const issued = (await at(`/documents/${progress.id}/issue`).expect(201)).body as DocumentRow
+    // Paid after the work: 100,00 € of 226,00 €.
+    const paid = (
+      await at(`/documents/${progress.id}/payments`)
+        .send({ amountCents: 10_000, receivedOn: '2026-09-20' })
+        .expect(201)
+    ).body as { payment: { id: string } }
+    // The correction strikes the 19 %: 107,00 € are left, more than was paid,
+    // so nothing goes back, and the 100,00 € move to 7 %.
+    const correction = (await at(`/documents/${progress.id}/corrections`).send({}).expect(201))
+      .body as DocumentRow
+
+    await at(`/documents/${correction.id}/lines`)
+      .send({
+        designation: 'Leuchten zurück',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: -10_000,
+      })
+      .expect(201)
+    await at(`/documents/${correction.id}/issue`).expect(201)
+
+    const kinds = await admin.query<{ kind: string }>(
+      `select kind from payment_allocations where payment_id = $1 order by created_at`,
+      [paid.payment.id],
+    )
+
+    expect(kinds.rows.map((row) => row.kind)).toEqual(['invoice', 'reshare'])
+
+    const final = (
+      await at(`/documents/${progress.id}/successors`)
+        .send({ kind: 'final_invoice', documentDate: '2026-09-25' })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${final.id}/issue`)
+      .send({ received: { [issued.number ?? '']: 10_000 } })
+      .expect(201)
+
+    // Its parts are no longer one allocation: the booking of the payment
+    // stays on the day it came, as with a release, and is not reversed.
+    const reversed = await admin.query<{ count: string }>(
+      `select count(*) as count from journal_entries
+        where payment_id = $1 and kind = 'reversal'`,
+      [paid.payment.id],
+    )
+
+    expect(Number(reversed.rows[0]?.count)).toBe(0)
+  })
 })

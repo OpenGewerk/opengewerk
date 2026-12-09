@@ -241,7 +241,7 @@ async function paidAfterTheWork(
       and(
         inArray(documents.number, [...numbers]),
         eq(documents.kind, 'progress_invoice'),
-        inArray(paymentAllocations.kind, ['invoice', 'release']),
+        inArray(paymentAllocations.kind, ['invoice', 'release', 'reshare']),
         isNull(payments.reversedAt),
       ),
     )
