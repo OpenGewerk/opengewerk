@@ -240,6 +240,8 @@ async function paidAfterTheWork(
       and(
         inArray(documents.number, [...numbers]),
         eq(documents.kind, 'progress_invoice'),
+        // A release books nothing of its own (#330).
+        eq(paymentAllocations.kind, 'invoice'),
         isNull(payments.reversedAt),
       ),
     )

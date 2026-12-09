@@ -200,7 +200,8 @@ export async function customerStandings(
       from payments p
      where p.customer_id = any(${keyList}) and p.reversed_at is null
        and p.amount_cents > coalesce(
-         (select sum(a.amount_cents) from payment_allocations a where a.payment_id = p.id), 0)`)
+         (select sum(case when a.kind = 'release' then -a.amount_cents else a.amount_cents end)
+            from payment_allocations a where a.payment_id = p.id), 0)`)
   const creditsOf = grouped(
     credits,
     (row) => row.customer_id,

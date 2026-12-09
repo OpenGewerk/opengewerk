@@ -1740,7 +1740,10 @@ async function withCredits<T extends { readonly id: string; readonly amountCents
 
   for (const row of rows) {
     const [taken] = await tx
-      .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+      // A release gives back what a correction took off (#330).
+      .select({
+        cents: sql<string>`coalesce(sum(case when ${paymentAllocations.kind} = 'release' then -${paymentAllocations.amountCents} else ${paymentAllocations.amountCents} end), 0)`,
+      })
       .from(paymentAllocations)
       .where(eq(paymentAllocations.paymentId, row.id as never))
 
