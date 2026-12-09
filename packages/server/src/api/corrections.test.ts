@@ -497,6 +497,60 @@ describe('a Rechnungskorrektur (#330)', () => {
     await issue((await correctionOf(invoice.id, -100_000)).id).expect(201)
   })
 
+  it('keeps the time of the work of the invoice, which decides the rate', async () => {
+    const invoice = await issuedInvoice()
+    const moved = await correctionOf(invoice.id, -20_000)
+
+    await http()
+      .patch(`/documents/${moved.id}`)
+      .set('x-test-identity', office())
+      .send({ serviceFrom: '2026-10-01', serviceUntil: '2026-10-02' })
+      .expect(200)
+    expect(((await issue(moved.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur hat den Leistungszeitraum der Rechnung ${invoice.number ?? ''}, die sie korrigiert.`,
+    )
+  })
+
+  it('lessens a rate by no more than is left at it besides a cash discount granted', async () => {
+    const invoice = await draft('final_invoice', {
+      ...period,
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+
+    await add(invoice.id, {
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+    })
+    await add(invoice.id, {
+      designation: 'Fachbuch',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+      vatRate: 'reduced',
+    })
+    await issue(invoice.id).expect(201)
+    // 2 % of 2.260,00 € granted: 23,80 € at 19 %, 21,40 € at 7 %.
+    await http()
+      .post('/payments')
+      .set('x-test-identity', office())
+      .send({
+        customerId,
+        amountCents: 221_480,
+        receivedOn: '2026-09-20',
+        shares: [{ documentId: invoice.id, amountCents: 221_480, discountCents: 4_520 }],
+      })
+      .expect(201)
+
+    const tooMuch = await correctionOf(invoice.id, -100_000)
+
+    expect(((await issue(tooMuch.id).expect(422)).body as { message: string }).message).toMatch(
+      /^Die Rechnungskorrektur mindert zu 19 % 1\.190,00.€, die Rechnung .* nur noch 1\.166,20.€\.$/,
+    )
+  })
+
   it('is no link of the chain, and an invoice may have more than one', async () => {
     const progress = await issuedInvoice('progress_invoice')
 

@@ -18,6 +18,7 @@ import {
   continuesChain,
   declinedOfferRefusal,
   currentContent,
+  type BilledAmount,
   type CustomerId,
   type DeductionContent,
   defaultPatterns,
@@ -90,6 +91,7 @@ import { documentTitle } from '../documents/template.js'
 import {
   bookCorrection,
   keptByFinal,
+  lockPaymentsOfInvoice,
   PaymentRefused,
   releaseForCorrection,
   reversePayment,
@@ -624,6 +626,12 @@ export class DocumentsController {
       // Dated before the line of the surcharge is worked out the last time:
       // without a day of work, its tax is the one of that date, as the totals'
       // is (the review of #1112).
+      // The payments a Rechnungskorrektur may give something back to, before
+      // anything is written (#330).
+      if (existing.kind === 'credit_note' && existing.predecessorDocumentId !== null) {
+        await lockPaymentsOfInvoice(tx, existing.predecessorDocumentId)
+      }
+
       const issuedAt = new Date()
       const dated = await datedForIssue(tx, existing, todayInGermany(issuedAt))
 
@@ -1376,6 +1384,17 @@ async function checkCorrection(
     )
   }
 
+  // The time of the work is the invoice's: it decides the rate of the tax,
+  // and the tax is lessened as it was charged (section 17 (1) UStG).
+  if (
+    correction.serviceFrom !== invoice.serviceFrom ||
+    correction.serviceUntil !== invoice.serviceUntil
+  ) {
+    throw new UnprocessableEntityException(
+      `Die Rechnungskorrektur hat den Leistungszeitraum der ${named}, die sie korrigiert.`,
+    )
+  }
+
   if (content.billed.grossCents >= 0) {
     throw new UnprocessableEntityException(
       'Eine Rechnungskorrektur mindert, was die Rechnung fordert: Ihr Gesamtbetrag ist kleiner ' +
@@ -1406,8 +1425,11 @@ async function checkCorrection(
   // A cash discount granted settled part of the invoice and stays granted
   // (#329): no release gives it back, so a correction takes back no more than
   // what is left besides it.
-  const [granted] = await tx
-    .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.discountCents}), 0)` })
+  const grantedRows = await tx
+    .select({
+      cents: paymentAllocations.discountCents,
+      split: paymentAllocations.discountSplit,
+    })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
     .where(
@@ -1417,7 +1439,7 @@ async function checkCorrection(
         isNull(payments.reversedAt),
       ),
     )
-  const discount = Number(granted?.cents ?? 0)
+  const discount = grantedRows.reduce((sum, row) => sum + row.cents, 0)
   const left = asked - discount
 
   if (-content.billed.grossCents > left) {
@@ -1436,6 +1458,13 @@ async function checkCorrection(
   for (const row of frozen) {
     for (const entry of currentContent(row.content).billed.byRate) {
       askedAt.set(entry.rate, (askedAt.get(entry.rate) ?? 0) + entry.grossCents)
+    }
+  }
+
+  // Less, at each rate, the part of a cash discount granted at it.
+  for (const row of grantedRows) {
+    for (const entry of (row.split as BilledAmount | null)?.byRate ?? []) {
+      askedAt.set(entry.rate, (askedAt.get(entry.rate) ?? 0) - entry.grossCents)
     }
   }
 

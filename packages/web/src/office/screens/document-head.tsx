@@ -813,6 +813,8 @@ function HeaderForm({
               <Field
                 label="Leistung von"
                 type="date"
+                // A Rechnungskorrektur has the time of the work of its invoice (#330).
+                disabled={kind === 'credit_note'}
                 hint="Der Tag der Arbeit, bei mehreren Tagen der erste."
                 value={values.serviceFrom}
                 onChange={(event) => {
@@ -822,6 +824,8 @@ function HeaderForm({
               <Field
                 label="Leistung bis"
                 type="date"
+                // A Rechnungskorrektur has the time of the work of its invoice (#330).
+                disabled={kind === 'credit_note'}
                 hint="Leer lassen, wenn es ein einziger Tag war."
                 value={values.serviceUntil}
                 onChange={(event) => {

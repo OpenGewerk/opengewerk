@@ -2519,6 +2519,33 @@ export async function bookCorrection(
 }
 
 /**
+ * Locks the payments of an invoice a Rechnungskorrektur is issued for (#330),
+ * before the issue writes anything: every write takes the chain of the log,
+ * and a set-off locks its payment before it writes, so a release that locked
+ * the payment only after the issue had written would wait for it in a circle.
+ * The invoice is locked by the issue already, with its chain.
+ */
+export async function lockPaymentsOfInvoice(
+  tx: TenantTransaction,
+  invoiceId: string,
+): Promise<void> {
+  const rows = await tx
+    .select({ id: paymentAllocations.paymentId })
+    .from(paymentAllocations)
+    .where(eq(paymentAllocations.documentId, invoiceId as DocumentId))
+  const ids = [...new Set(rows.map((row) => row.id as string))].sort()
+
+  if (ids.length > 0) {
+    await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(inArray(payments.id, ids as never[]))
+      .orderBy(asc(payments.id))
+      .for('update')
+  }
+}
+
+/**
  * Gives back to its payments what an issued Rechnungskorrektur took off an
  * invoice they had paid (#330): once the invoice asks for less than its
  * allocations settle, the difference becomes the customer's credit again,
