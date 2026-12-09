@@ -2,6 +2,7 @@ import {
   accountFor,
   allocationBookingOf,
   amountTooLarge,
+  type AllocationBooking,
   allocationPosting,
   type BilledAmount,
   bookedTaxationOf,
@@ -33,6 +34,7 @@ import {
   sharesProblem,
   splitOf,
   supplyDateOf,
+  type TaxTreatment,
   type TenantId,
 } from '@opengewerk/domain'
 import { createHash } from 'node:crypto'
@@ -669,6 +671,8 @@ async function allocate(
   text: string,
   key: string | null = null,
   discountCents = 0,
+  /** What it gives back of releases out of the credit it is paid from (#330). */
+  returned: readonly ReturnedPart[] = [],
 ): Promise<AllocationRow> {
   const before = (await settledSplits(tx, invoice, await activeAllocationsOf(tx, invoice.id)))
     .settled
@@ -690,6 +694,7 @@ async function allocate(
       split,
       discountCents,
       discountSplit,
+      returnedSplit: returnedSplitOf(returned),
     })
     .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
@@ -703,10 +708,161 @@ async function allocate(
   }
 
   if (chart !== null) {
-    await bookAllocation(tx, tenantId, chart, row, invoice, split, text, discountSplit)
+    await bookAllocation(tx, tenantId, chart, row, invoice, split, text, discountSplit, returned)
   }
 
   return row
+}
+
+/**
+ * How an allocation to an invoice books, by `allocationBookingOf` (#327),
+ * with the facts it goes by. Without a chart the invoice has no booking.
+ */
+async function allocationBookingFor(
+  tx: TenantTransaction,
+  chart: Chart | null,
+  invoice: Invoice,
+): Promise<{
+  readonly booking: AllocationBooking
+  readonly invoiceBooked: boolean
+  readonly cashAccounting: boolean
+}> {
+  const invoiceBooking =
+    chart === null
+      ? { booked: false, cashAccounting: null }
+      : await invoiceBookingOf(tx, chart, invoice.id)
+  const cashAccounting =
+    invoiceBooking.cashAccounting ?? (await cashAccountingOf(tx, invoice.content))
+
+  return {
+    booking: allocationBookingOf({
+      kind: invoice.kind,
+      taxTreatment: invoice.content.taxTreatment,
+      booked: invoiceBooking.booked,
+      cashAccounting,
+    }),
+    invoiceBooked: invoiceBooking.booked,
+    cashAccounting,
+  }
+}
+
+/** A part of a release a refund or a setting off gives back, as its invoice books it. */
+interface ReturnedPart {
+  readonly booking: AllocationBooking
+  readonly taxTreatment: TaxTreatment
+  readonly split: BilledAmount
+}
+
+/**
+ * What a refund or a setting off of `amountCents` out of the credit of a
+ * payment gives back of its releases (#330). Where their invoice owes its tax
+ * with the payment, under cash accounting or as a progress invoice, a payment
+ * made the tax of the part it paid due, and the correction took that part off
+ * the tax not due; the tax comes off only with the money going back (section
+ * 17 (1) UStG), so the part moves it back. Of an invoice booked before the
+ * chart its revenue came with the payment, and goes back the same way. Where
+ * the tax went with the work, the correction took it off already, and the
+ * part books nothing.
+ *
+ * The releases go first, in the order they were written; what earlier
+ * refunds and settings off gave back of them is used up. Each part is the
+ * share of its release, worked out from what was used up before, so the
+ * parts of one release add up to it exactly. Worked out without a chart too,
+ * so that what was used up stays the same once one is chosen.
+ */
+async function returnedOf(
+  tx: TenantTransaction,
+  chart: Chart | null,
+  paymentId: string,
+  amountCents: number,
+): Promise<ReturnedPart[]> {
+  const releases = await tx
+    .select({ documentId: paymentAllocations.documentId, split: paymentAllocations.split })
+    .from(paymentAllocations)
+    .where(
+      and(
+        eq(paymentAllocations.paymentId, paymentId as never),
+        eq(paymentAllocations.kind, 'release'),
+      ),
+    )
+    .orderBy(asc(paymentAllocations.createdAt), asc(paymentAllocations.id))
+
+  if (releases.length === 0) {
+    return []
+  }
+
+  const [given] = await tx
+    .select({
+      cents: sql<string>`coalesce(sum((${paymentAllocations.returnedSplit} ->> 'grossCents')::bigint), 0)`,
+    })
+    .from(paymentAllocations)
+    .where(eq(paymentAllocations.paymentId, paymentId as never))
+  let usedUp = Number(given?.cents ?? 0)
+  let rest = amountCents
+  const parts: ReturnedPart[] = []
+
+  for (const release of releases) {
+    if (rest <= 0 || release.documentId === null || release.split === null) {
+      break
+    }
+
+    const invoice = await invoiceFor(tx, release.documentId)
+
+    if (typeof invoice === 'string') {
+      continue
+    }
+
+    const { booking } = await allocationBookingFor(tx, chart, invoice)
+    const whole = release.split as BilledAmount
+    const before = Math.min(usedUp, whole.grossCents)
+
+    usedUp -= before
+
+    if (before === whole.grossCents) {
+      continue
+    }
+
+    const taken = Math.min(rest, whole.grossCents - before)
+
+    parts.push({
+      booking,
+      taxTreatment: invoice.content.taxTreatment,
+      split: addSplits(receivedShare(whole, before + taken), negated(receivedShare(whole, before))),
+    })
+    rest -= taken
+  }
+
+  return parts
+}
+
+/** The parts given back as one, to keep at the allocation; null for none. */
+function returnedSplitOf(parts: readonly ReturnedPart[]): BilledAmount | null {
+  return parts.length === 0 ? null : parts.map((part) => part.split).reduce(addSplits)
+}
+
+/**
+ * What giving back the parts of releases books: the allocation to their
+ * invoice turned round, the tax from due back to not due, or the revenue the
+ * payment brought back off.
+ */
+function returnedPosting(
+  chart: Chart,
+  parts: readonly ReturnedPart[],
+  booked: { readonly bookedOn: IsoDate; readonly documentDate: IsoDate; readonly text: string },
+): ReturnType<typeof allocationPosting> {
+  return parts.reduce<ReturnType<typeof allocationPosting>>(
+    (sum, part) =>
+      combinedPosting(
+        sum,
+        allocationPosting(chart, {
+          booking: part.booking,
+          taxTreatment: part.taxTreatment,
+          split: negated(part.split),
+          ...booked,
+        }),
+      ),
+    null,
+  )
 }
 
 async function bookAllocation(
@@ -719,41 +875,38 @@ async function bookAllocation(
   text: string,
   /** The part a cash discount granted with it stands for (#329), or null. */
   discountSplit: BilledAmount | null = null,
+  /** What it gives back of releases out of the credit it is paid from (#330). */
+  returned: readonly ReturnedPart[] = [],
 ): Promise<void> {
-  const invoiceBooking = await invoiceBookingOf(tx, chart, invoice.id)
-  const invoiceBooked = invoiceBooking.booked
-  const cashAccounting =
-    invoiceBooking.cashAccounting ?? (await cashAccountingOf(tx, invoice.content))
-  const booking = allocationBookingOf({
-    kind: invoice.kind,
-    taxTreatment: invoice.content.taxTreatment,
-    booked: invoiceBooked,
-    cashAccounting,
-  })
+  const { booking, invoiceBooked, cashAccounting } = await allocationBookingFor(tx, chart, invoice)
   const bookedOn = await firstOpenDayFrom(tx, chart, allocation.allocatedOn as IsoDate)
   const documentDate = allocation.allocatedOn as IsoDate
   // One booking per allocation, so that reversing the payment reverses each
-  // exactly: a discount granted with it goes into the same one.
+  // exactly: a discount granted with it and the tax a release gives back go
+  // into the same one.
   const draft = combinedPosting(
-    allocationPosting(chart, {
-      booking,
-      taxTreatment: invoice.content.taxTreatment,
-      split,
-      bookedOn,
-      documentDate,
-      text,
-    }),
-    discountSplit === null
-      ? null
-      : cashDiscountPosting(chart, {
-          invoiceBooked,
-          cashAccounting,
-          taxTreatment: invoice.content.taxTreatment,
-          split: discountSplit,
-          bookedOn,
-          documentDate,
-          text: `${text} mit Skonto`,
-        }),
+    returnedPosting(chart, returned, { bookedOn, documentDate, text }),
+    combinedPosting(
+      allocationPosting(chart, {
+        booking,
+        taxTreatment: invoice.content.taxTreatment,
+        split,
+        bookedOn,
+        documentDate,
+        text,
+      }),
+      discountSplit === null
+        ? null
+        : cashDiscountPosting(chart, {
+            invoiceBooked,
+            cashAccounting,
+            taxTreatment: invoice.content.taxTreatment,
+            split: discountSplit,
+            bookedOn,
+            documentDate,
+            text: `${text} mit Skonto`,
+          }),
+    ),
   )
 
   if (draft !== null) {
@@ -1412,16 +1565,19 @@ export async function setOffCredit(
     )
   }
 
+  const chart = await chosenChartOf(tx)
   const row = await allocate(
     tx,
     tenantId,
-    await chosenChartOf(tx),
+    chart,
     payment,
     invoice,
     amountCents,
     input.on as IsoDate,
     `Verrechnung Guthaben, ${invoice.number ?? ''}`,
     key,
+    0,
+    await returnedOf(tx, chart, payment.id, amountCents),
   )
 
   return asAllocation(row)
@@ -1478,6 +1634,8 @@ export async function refundCredit(
   }
 
   const on = input.on as IsoDate
+  const chart = await chosenChartOf(tx)
+  const returned = await returnedOf(tx, chart, payment.id, amountCents)
   const [row] = await tx
     .insert(paymentAllocations)
     .values({
@@ -1487,6 +1645,7 @@ export async function refundCredit(
       kind: 'refund',
       amountCents,
       allocatedOn: on,
+      returnedSplit: returnedSplitOf(returned),
     })
     .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
@@ -1497,17 +1656,21 @@ export async function refundCredit(
     )
   }
 
-  const chart = await chosenChartOf(tx)
-
   if (chart !== null) {
-    const draft = refundPosting(chart, {
+    const booked = {
       bookedOn: await firstOpenDayFrom(tx, chart, on),
       documentDate: on,
-      amountCents,
       text: 'Rückzahlung Guthaben',
-    })
+    }
+    // One booking: the money going out, and the tax a release gives back.
+    const draft = combinedPosting(
+      returnedPosting(chart, returned, booked),
+      refundPosting(chart, { ...booked, amountCents }),
+    )
 
-    await book(tx, { tenantId, chart, draft, paymentId: payment.id, allocationId: row.id })
+    if (draft !== null) {
+      await book(tx, { tenantId, chart, draft, paymentId: payment.id, allocationId: row.id })
+    }
   }
 
   return asAllocation(row)
@@ -2290,13 +2453,14 @@ export async function bookCorrection(
     return
   }
 
-  const invoiceBooking = await invoiceBookingOf(tx, chart, invoice.id)
-  const cashAccounting =
-    invoiceBooking.cashAccounting ?? (await cashAccountingOf(tx, invoice.content))
+  const { invoiceBooked, cashAccounting } = await allocationBookingFor(tx, chart, invoice)
   const bookedOn = await firstOpenDayFrom(tx, chart, correction.on)
   const draft = cashDiscountPosting(chart, {
-    invoiceBooked: invoiceBooking.booked,
-    cashAccounting,
+    invoiceBooked,
+    // A progress invoice owes its tax with the payment either way (section 13
+    // (1) no. 1 a sentence 4 UStG): it comes off the tax not due, as under
+    // cash accounting.
+    cashAccounting: cashAccounting || invoice.kind === 'progress_invoice',
     taxTreatment: correction.taxTreatment,
     split: negated(correction.billed),
     bookedOn,

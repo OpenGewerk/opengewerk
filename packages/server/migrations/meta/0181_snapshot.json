@@ -1,5 +1,5 @@
 {
-  "id": "a043221f-11e5-4a19-9071-7d0a7397060d",
+  "id": "54fbb919-3179-45bc-bad3-4f75b63ae8cb",
   "prevId": "ae223319-418b-4b8d-b807-2147bf22c409",
   "version": "7",
   "dialect": "postgresql",
@@ -18409,6 +18409,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "returned_split": {
+          "name": "returned_split",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -18564,6 +18570,10 @@
         "payment_allocations_release_with_split": {
           "name": "payment_allocations_release_with_split",
           "value": "\"payment_allocations\".\"kind\" <> 'release' or \"payment_allocations\".\"split\" is not null"
+        },
+        "payment_allocations_returned_from_credit": {
+          "name": "payment_allocations_returned_from_credit",
+          "value": "\"payment_allocations\".\"kind\" <> 'release' or \"payment_allocations\".\"returned_split\" is null"
         },
         "payment_allocations_refund_without_split": {
           "name": "payment_allocations_refund_without_split",

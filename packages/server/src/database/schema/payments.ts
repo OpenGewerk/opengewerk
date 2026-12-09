@@ -116,6 +116,13 @@ export const paymentAllocations = pgTable(
     discountSplit: jsonb('discount_split'),
     /** The Rechnungskorrektur a release gives back for (#330). Empty for every other kind. */
     correctionId: reference<'document'>('correction_id'),
+    /**
+     * Of a refund or a setting off out of a credit: the part of releases it
+     * gives back (#330), net and tax by rate. Under cash accounting the tax of
+     * a part paid comes off only with the money (section 17 (1) UStG), by this
+     * part. Empty where it gives back none.
+     */
+    returnedSplit: jsonb('returned_split'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -149,6 +156,10 @@ export const paymentAllocations = pgTable(
     check(
       'payment_allocations_release_with_split',
       sql`${table.kind} <> 'release' or ${table.split} is not null`,
+    ),
+    check(
+      'payment_allocations_returned_from_credit',
+      sql`${table.kind} <> 'release' or ${table.returnedSplit} is null`,
     ),
     check(
       'payment_allocations_refund_without_split',

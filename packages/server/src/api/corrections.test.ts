@@ -198,8 +198,8 @@ async function balanceOf(tenantId: string, account: string): Promise<number> {
   return Number(rows[0]?.balance ?? 0)
 }
 
-/** A corrected invoice of 1.190,00 €, 238,00 € taken back, in a business of its own. */
-async function correctedIn(of: Awaited<ReturnType<typeof booking>>) {
+/** An issued invoice of 1.190,00 € in a business of its own. */
+async function invoiceIn(of: Awaited<ReturnType<typeof booking>>) {
   const at = (path: string) => http().post(path).set('x-test-identity', of.office)
   const invoice = (
     await at('/documents')
@@ -222,6 +222,32 @@ async function correctedIn(of: Awaited<ReturnType<typeof booking>>) {
     .expect(201)
   await at(`/documents/${invoice.id}/issue`).expect(201)
 
+  return invoice
+}
+
+/**
+ * A corrected invoice of 1.190,00 €, 238,00 € taken back, in a business of
+ * its own, with this much paid on it before.
+ */
+async function correctedIn(of: Awaited<ReturnType<typeof booking>>, paidCents = 0) {
+  const at = (path: string) => http().post(path).set('x-test-identity', of.office)
+  const invoice = await invoiceIn(of)
+  const paymentId =
+    paidCents === 0
+      ? null
+      : (
+          (
+            await at('/payments')
+              .send({
+                customerId: of.customerId,
+                amountCents: paidCents,
+                receivedOn: '2026-09-20',
+                // What goes beyond the invoice stays a credit (#327).
+                shares: [{ documentId: invoice.id, amountCents: Math.min(paidCents, 119_000) }],
+              })
+              .expect(201)
+          ).body as { payment: { id: string } }
+        ).payment.id
   const correction = (await at(`/documents/${invoice.id}/corrections`).expect(201))
     .body as DocumentRow
 
@@ -235,7 +261,7 @@ async function correctedIn(of: Awaited<ReturnType<typeof booking>>) {
     .expect(201)
   await at(`/documents/${correction.id}/issue`).expect(201)
 
-  return { invoice, correction }
+  return { invoice, correction, paymentId }
 }
 
 beforeAll(async () => {
@@ -463,6 +489,67 @@ describe('a Rechnungskorrektur (#330)', () => {
     // Under cash accounting the tax comes off the tax not due.
     expect(await balanceOf(cash.id, '1766')).toBe(-19_000 + 3_800)
     expect(await balanceOf(cash.id, '1776')).toBe(0)
+  })
+
+  it('moves the tax of a part paid back with the money under cash accounting', async () => {
+    const cash = await booking('Ist-Betrieb mit Rückzahlung', true)
+    const at = (path: string) => http().post(path).set('x-test-identity', cash.office)
+    const { paymentId } = await correctedIn(cash, 119_000)
+
+    // Paid in full, the tax was due; the correction took its part off the tax not due.
+    expect(await balanceOf(cash.id, '1776')).toBe(-19_000)
+    expect(await balanceOf(cash.id, '1766')).toBe(3_800)
+
+    // Half of the credit paid back: half of the tax of the correction comes off.
+    await at(`/payments/${paymentId}/refunds`)
+      .send({ amountCents: 11_900, on: '2026-10-01' })
+      .expect(201)
+    expect(await balanceOf(cash.id, '1776')).toBe(-19_000 + 1_900)
+    expect(await balanceOf(cash.id, '1766')).toBe(1_900)
+
+    // The other half set off against a second invoice: its own tax falls due,
+    // the tax of the correction comes off.
+    const second = await invoiceIn(cash)
+
+    await at(`/payments/${paymentId}/set-offs`)
+      .send({ documentId: second.id, amountCents: 11_900, on: '2026-10-01' })
+      .expect(201)
+    // Due: 152,00 € of the first, 19,00 € of the second; not due the rest of the second.
+    expect(await balanceOf(cash.id, '1776')).toBe(-17_100)
+    expect(await balanceOf(cash.id, '1766')).toBe(-17_100)
+  })
+
+  it('gives back the tax of releases before what was paid beyond an invoice', async () => {
+    const cash = await booking('Ist-Betrieb mit Überzahlung', true)
+    const at = (path: string) => http().post(path).set('x-test-identity', cash.office)
+    // 100,00 € paid beyond the invoice, 238,00 € released by the correction.
+    const { paymentId } = await correctedIn(cash, 129_000)
+
+    await at(`/payments/${paymentId}/refunds`)
+      .send({ amountCents: 23_800, on: '2026-10-01' })
+      .expect(201)
+    expect(await balanceOf(cash.id, '1776')).toBe(-19_000 + 3_800)
+
+    // The overpayment paid back carries no tax.
+    await at(`/payments/${paymentId}/refunds`)
+      .send({ amountCents: 10_000, on: '2026-10-01' })
+      .expect(201)
+    expect(await balanceOf(cash.id, '1776')).toBe(-19_000 + 3_800)
+    expect(await balanceOf(cash.id, '1766')).toBe(0)
+  })
+
+  it('moves no tax with the money where the tax went with the work', async () => {
+    const accrual = await booking('Soll-Betrieb mit Rückzahlung')
+    const { paymentId } = await correctedIn(accrual, 119_000)
+
+    expect(await balanceOf(accrual.id, '1776')).toBe(-19_000 + 3_800)
+    await http()
+      .post(`/payments/${paymentId}/refunds`)
+      .set('x-test-identity', accrual.office)
+      .send({ amountCents: 23_800, on: '2026-10-01' })
+      .expect(201)
+    expect(await balanceOf(accrual.id, '1776')).toBe(-19_000 + 3_800)
+    expect(await balanceOf(accrual.id, '1766')).toBe(0)
   })
 
   it('keeps the corrected invoice from being cancelled, and a draft correction of a cancelled one from being issued', async () => {

@@ -30,7 +30,9 @@ BEGIN
 	ALTER TABLE "payment_allocations" DROP CONSTRAINT "payment_allocations_release_names_correction";
 	ALTER TABLE "payment_allocations" DROP CONSTRAINT "payment_allocations_release_with_split";
 	ALTER TABLE "payment_allocations" DROP CONSTRAINT "payment_allocations_correction_in_tenant";
+	ALTER TABLE "payment_allocations" DROP CONSTRAINT "payment_allocations_returned_from_credit";
 	ALTER TABLE "payment_allocations" DROP COLUMN "correction_id";
+	ALTER TABLE "payment_allocations" DROP COLUMN "returned_split";
 	ALTER TABLE "payment_allocations" ADD CONSTRAINT "payment_allocations_kind_known" CHECK ("payment_allocations"."kind" in ('invoice', 'refund'));
 	ALTER TABLE "payment_allocations" ADD CONSTRAINT "payment_allocations_invoice_names_document" CHECK (("payment_allocations"."kind" = 'invoice') = ("payment_allocations"."document_id" is not null));
 	ALTER TABLE "payment_allocations" ADD CONSTRAINT "payment_allocations_refund_without_split" CHECK ("payment_allocations"."kind" = 'invoice' or "payment_allocations"."split" is null);
