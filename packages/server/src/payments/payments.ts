@@ -2938,14 +2938,27 @@ export async function reshareAfterCorrection(
       continue
     }
 
-    // A payment kept outside the journal, recorded before the chart was
-    // chosen, booked none of its parts: there is nothing to move (#1236).
-    const [own] = await tx
-      .select({ journal: payments.journal })
-      .from(payments)
-      .where(eq(payments.id, paymentId as never))
+    // Booked only where every part the payment paid on this invoice is
+    // booked (#1236): one paid before the chart was chosen booked nothing, and
+    // the same payment may have booked a set-off of its credit since. Where
+    // only some are, the move stays unbooked; the CHANGELOG says so.
+    const ownParts = rows
+      .filter((each) => each.kind === 'invoice' && (each.paymentId as string) === paymentId)
+      .map((each) => each.id as string)
+    const booked =
+      ownParts.length === 0
+        ? []
+        : await tx
+            .selectDistinct({ allocationId: journalEntries.allocationId })
+            .from(journalEntries)
+            .where(
+              and(
+                inArray(journalEntries.allocationId, ownParts as never[]),
+                eq(journalEntries.kind, 'regular'),
+              ),
+            )
 
-    if (own?.journal !== 'booked') {
+    if (ownParts.length === 0 || booked.length < ownParts.length) {
       continue
     }
 

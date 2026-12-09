@@ -26,7 +26,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Bei einer Rechnung mit mehreren Steuersätzen verteilt die Korrektur, was die Zahlungen noch bezahlen, auf die Sätze, die
   die Rechnung danach fordert, wie eine Zahlung beim Eingang verteilt wird; unter Ist-Versteuerung und bei einer
   Abschlagsrechnung wandert die fällige Steuer mit, und ein Storno der Zahlung nimmt das zurück (#1236). Bisher blieben
-  die bezahlten Anteile, wie sie waren, und die Steuer konnte beim falschen Satz stehen. Einschränkung: Hat eine
+  die bezahlten Anteile, wie sie waren, und die Steuer konnte beim falschen Satz stehen. Gebucht wird die Umverteilung,
+  wenn die Zahlung alles, was sie auf die Rechnung zahlt, gebucht hat; hat sie einen Teil davor und einen nach der Wahl
+  des Kontenrahmens auf dieselbe Rechnung gezahlt, bleibt die Umverteilung ungebucht. Einschränkung: Hat eine
   Korrektur einer Abschlagsrechnung Geld als Guthaben freigegeben oder die bezahlten Anteile umverteilt, verlegt die
   Schlussrechnung unter Soll-Versteuerung die Steuer von Zahlungen nach dem Tag der Arbeit nicht mehr auf diesen Tag;
   sie bleibt am Tag der Zahlung gebucht, wie bei Zahlungen von vor #327. Eine Rechnungskorrektur

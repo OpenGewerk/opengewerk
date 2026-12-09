@@ -1793,4 +1793,84 @@ describe('the parts of a payment after a correction (#1236)', () => {
     expect(rows).toHaveLength(1)
     expect(Number(rows[0]?.booked)).toBe(0)
   })
+
+  it('books the move of a part set off from a credit after the chart was chosen', async () => {
+    const cash = await booking('Ist-Betrieb, Guthaben vor dem Kontenrahmen', true)
+    const at = (path: string) => http().post(path).set('x-test-identity', cash.office)
+
+    await admin.query('delete from chart_choices where tenant_id = $1', [cash.id])
+
+    // Paid without an invoice before the chart: all of it is credit, outside the journal.
+    const credit = (
+      await at('/payments')
+        .send({
+          customerId: cash.customerId,
+          amountCents: 10_000,
+          receivedOn: '2026-09-17',
+          shares: [],
+        })
+        .expect(201)
+    ).body as { payment: { id: string } }
+
+    await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [
+      cash.id,
+      'skr03',
+    ])
+
+    const invoice = (
+      await at('/documents')
+        .send({
+          customerId: cash.customerId,
+          kind: 'final_invoice',
+          documentDate: '2026-09-18',
+          ...period,
+        })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${invoice.id}/lines`)
+      .send({
+        designation: 'Leuchten',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+      })
+      .expect(201)
+    await at(`/documents/${invoice.id}/lines`)
+      .send({
+        designation: 'Fachbuch',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+        vatRate: 'reduced',
+      })
+      .expect(201)
+    await at(`/documents/${invoice.id}/issue`).expect(201)
+    // Set off after the chart: this part is booked.
+    await at(`/payments/${credit.payment.id}/set-offs`)
+      .send({ documentId: invoice.id, amountCents: 10_000, on: '2026-09-20' })
+      .expect(201)
+
+    const correction = (await at(`/documents/${invoice.id}/corrections`).send({}).expect(201))
+      .body as DocumentRow
+
+    await at(`/documents/${correction.id}/lines`)
+      .send({
+        designation: 'Leuchten zurück',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: -10_000,
+      })
+      .expect(201)
+    await at(`/documents/${correction.id}/issue`).expect(201)
+
+    const { rows } = await admin.query<{ booked: string }>(
+      `select (select count(*) from journal_entries e where e.allocation_id = a.id) as booked
+         from payment_allocations a where a.payment_id = $1 and a.kind = 'reshare'`,
+      [credit.payment.id],
+    )
+
+    // The payment is outside the journal, the part it moves is not: booked.
+    expect(rows.map((row) => Number(row.booked))).toEqual([1])
+  })
 })
