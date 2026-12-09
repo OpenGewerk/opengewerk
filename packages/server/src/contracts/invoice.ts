@@ -1,4 +1,5 @@
 import {
+  afterEndMark,
   daysUntilEnd,
   type IsoDate,
   type JobId,
@@ -7,7 +8,7 @@ import {
   visitDescription,
 } from '@opengewerk/domain'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, gte, isNull, or } from 'drizzle-orm'
+import { and, asc, eq, exists, isNull, or, sql } from 'drizzle-orm'
 
 import { documentLines, documents, jobs, maintenanceContracts } from '../database/schema/index.js'
 
@@ -154,7 +155,7 @@ export async function afterEndLinesFor(
   const { kept, all } = daysUntilEnd(period, endsOn)
   // The line names the end after its own designation, within the 1000
   // characters a designation may have.
-  const after = `, nach dem Vertragsende am ${endsOn.slice(8, 10)}.${endsOn.slice(5, 7)}.${endsOn.slice(0, 4)}`
+  const after = afterEndMark(endsOn)
 
   const items = lines.filter((line) => line.kind === 'item')
   const rest = items.flatMap((line) => {
@@ -189,10 +190,11 @@ export async function afterEndLinesFor(
 
 /**
  * Which Rechnungskorrektur of a recurring invoice already takes back what it
- * bills after the end of its contract (#1040): an issued one dated on or
- * after the day the notice came in, or else a draft, which the office issues
- * or deletes before it makes another. Null where there is none. An issued one
- * of before the notice, a discount say, was about something else.
+ * bills after the end of its contract (#1040): an issued one with a line that
+ * names this end (`afterEndMark`), at whatever amount the office set, or else
+ * a draft, which the office issues or deletes before it makes another. Null
+ * where there is none. An issued one about something else, a goodwill credit
+ * or a discount, does not count, before the notice or after it.
  */
 export async function correctionAfterNotice(
   tx: TenantTransaction,
@@ -203,14 +205,15 @@ export async function correctionAfterNotice(
   }
 
   const [contract] = await tx
-    .select({ cancelledOn: maintenanceContracts.cancelledOn })
+    .select({ endsOn: maintenanceContracts.endsOn })
     .from(maintenanceContracts)
     .where(eq(maintenanceContracts.id, invoice.maintenanceContractId as never))
 
-  if (!contract?.cancelledOn) {
+  if (!contract?.endsOn) {
     return null
   }
 
+  const mark = afterEndMark(contract.endsOn as IsoDate)
   const found = await tx
     .select({ id: documents.id, status: documents.status })
     .from(documents)
@@ -221,7 +224,21 @@ export async function correctionAfterNotice(
         isNull(documents.deletedAt),
         or(
           eq(documents.status, 'draft'),
-          and(eq(documents.status, 'issued'), gte(documents.documentDate, contract.cancelledOn)),
+          and(
+            eq(documents.status, 'issued'),
+            exists(
+              tx
+                .select({ id: documentLines.id })
+                .from(documentLines)
+                .where(
+                  and(
+                    eq(documentLines.documentId, documents.id),
+                    isNull(documentLines.deletedAt),
+                    sql`right(${documentLines.designation}, ${mark.length}) = ${mark}`,
+                  ),
+                ),
+            ),
+          ),
         ),
       ),
     )

@@ -341,7 +341,7 @@ describe('the maintenance contracts of the office (#294)', () => {
     })
 
     server.put('documents', beyond('r-7', 'RE-2027-0007'))
-    // A correction from before the day the notice comes in was about something else.
+    // A correction about something else, a discount say, takes back nothing of the rest.
     server.put('documents', {
       id: 'k-7',
       customerId: 'c-1',
@@ -361,6 +361,15 @@ describe('the maintenance contracts of the office (#294)', () => {
       number: 'RK-2027-0001',
       documentDate: on,
       predecessorDocumentId: 'r-8',
+    })
+    // It is the one over the rest: its line names the end.
+    server.put('document_lines', {
+      id: 'kl-8',
+      documentId: 'k-8',
+      kind: 'item',
+      position: 1,
+      designation: `Wartung Elektroanlage, nach dem Vertragsende am ${date(firstEnd)}`,
+      netCents: -10_000,
     })
     server.put('documents', beyond('r-9', 'RE-2027-0009', { status: 'cancelled' }))
     server.put('documents', beyond('r-10', 'RE-2027-0010', { status: 'draft', number: null }))

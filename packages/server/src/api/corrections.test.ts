@@ -814,16 +814,11 @@ describe('a Rechnungskorrektur (#330)', () => {
 
     expect(await checked()).toEqual(named)
 
-    // A correction dated before the notice came in, a discount say, was about
-    // something else: the invoice still names the end.
-    const discount = await correctionOf(recurring.id, -1_000)
-    const dated = `(select document_date from documents where id = '${discount.id}')`
+    // A correction about something else, a goodwill credit after the notice
+    // came in, takes back nothing of the rest: the invoice still names it.
+    const goodwill = await correctionOf(recurring.id, -1_000)
 
-    await issue(discount.id).expect(201)
-    await admin.query(
-      `update maintenance_contracts set cancelled_on = ${dated} + 1 where id = $1`,
-      [contractId],
-    )
+    await issue(goodwill.id).expect(201)
     expect(await checked()).toEqual(named)
 
     const answer = await http()
@@ -863,14 +858,21 @@ describe('a Rechnungskorrektur (#330)', () => {
 
     expect(String((await again().expect(409)).body.message)).toContain('schon den Entwurf')
 
-    // A correction of the day the notice came in or later counts: issued,
+    // The correction over the rest counts by the end its lines name: issued,
     // the invoice names nothing more, and none comes over the rest again.
-    await admin.query(`update maintenance_contracts set cancelled_on = ${dated} where id = $1`, [
-      contractId,
-    ])
     await issue(correction.id).expect(201)
     expect(await checked()).toBeNull()
     expect(String((await again().expect(409)).body.message)).toContain('festgeschriebene')
+
+    // Ends the contract elsewhere, the correction names an end that is no
+    // longer it: the invoice names the new one again.
+    await admin.query("update maintenance_contracts set ends_on = '2027-06-30' where id = $1", [
+      contractId,
+    ])
+    expect(await checked()).toMatchObject({ endsOn: '2027-06-30', keptDays: 181 })
+    await admin.query("update maintenance_contracts set ends_on = '2027-03-31' where id = $1", [
+      contractId,
+    ])
 
     // A line with a minus gives back its part after the end as well: of a
     // discount of 46,80 € over 01.02. to 31.07.2027, 59 of 181 days stay.

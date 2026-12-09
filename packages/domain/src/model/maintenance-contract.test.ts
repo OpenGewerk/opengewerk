@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { shippedRules } from '../rules/shipped.js'
 import {
+  afterEndMark,
   daysUntilEnd,
   keptUntilEnd,
   consumerTermsNotice,
@@ -356,6 +357,7 @@ describe('the part of a period kept once the contract ends in it (#1040)', () =>
     // 468,00 € x 90 / 365 = 115,397... €.
     expect(keptUntilEnd(46_800, year, '2027-03-31' as IsoDate)).toBe(11_540)
     expect(daysUntilEnd(year, '2027-03-31' as IsoDate)).toEqual({ kept: 90, all: 365 })
+    expect(afterEndMark('2027-03-31' as IsoDate)).toBe(', nach dem Vertragsende am 31.03.2027')
     // The first day alone is one day of the period.
     expect(keptUntilEnd(36_500, year, '2027-01-01' as IsoDate)).toBe(100)
     // A discount keeps its half cent away from zero too: -46,81 € x 15 / 30.

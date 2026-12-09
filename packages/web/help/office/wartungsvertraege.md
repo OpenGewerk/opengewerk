@@ -12,7 +12,7 @@ Ein Wartungsvertrag hängt an einem Kunden und seinen Anlagen. Er nennt Interval
 
 ## Gekündigt, aber schon abgerechnet
 
-Ist eine Dauerrechnung schon festgeschrieben, die über das neue Ende des Vertrags hinaus abrechnet, etwa ein ganzes Jahr, nennt der Dialog der Kündigung sie. An der Rechnung steht dann, wie viele Tage bis zum Ende bleiben und welcher Betrag berechnet bleibt: die Pauschale anteilig nach Tagen, auf den Cent gerundet. „Rechnungskorrektur über den Rest“ legt eine Rechnungskorrektur als Entwurf an, die den Rest mit Minus zurücknimmt. Den Betrag kann das Büro vor dem Festschreiben noch ändern. Solange der Entwurf wartet, öffnet der Hinweis ihn, statt einen zweiten anzulegen. Ist die Korrektur festgeschrieben, verschwindet der Hinweis. Eine Korrektur von vor dem Eingang der Kündigung, etwa ein Nachlass, zählt dafür nicht.
+Ist eine Dauerrechnung schon festgeschrieben, die über das neue Ende des Vertrags hinaus abrechnet, etwa ein ganzes Jahr, nennt der Dialog der Kündigung sie. An der Rechnung steht dann, wie viele Tage bis zum Ende bleiben und welcher Betrag berechnet bleibt: die Pauschale anteilig nach Tagen, auf den Cent gerundet. „Rechnungskorrektur über den Rest“ legt eine Rechnungskorrektur als Entwurf an, die den Rest mit Minus zurücknimmt. Den Betrag kann das Büro vor dem Festschreiben noch ändern. Solange der Entwurf wartet, öffnet der Hinweis ihn, statt einen zweiten anzulegen. Ist die Korrektur festgeschrieben, verschwindet der Hinweis, auch mit geändertem Betrag. Erkannt wird sie an ihren Positionen, die „nach dem Vertragsende am“ und das Ende nennen; eine Gutschrift aus anderem Grund, etwa aus Kulanz, zählt dafür nicht.
 
 ## Wenn sich etwas ändert
 

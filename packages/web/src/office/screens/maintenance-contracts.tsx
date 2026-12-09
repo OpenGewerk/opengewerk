@@ -777,7 +777,9 @@ function NoticeDialog({
   const [receivedOn, setReceivedOn] = useState(today())
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(receivedOn)
   const ends = valid ? endAfterNotice(contract, receivedOn as IsoDate) : null
-  const cut = ends === null ? [] : beyondEnd(billed, documents, ends, receivedOn as IsoDate)
+  // The lines tell a correction over the rest by the end they name.
+  const lines = useRecords('document_lines')
+  const cut = ends === null ? [] : beyondEnd(billed, documents, lines, ends)
 
   return (
     <Dialog title="Wartungsvertrag kündigen" width={520} onClose={onClose}>
