@@ -1618,4 +1618,106 @@ describe('the parts of a payment after a correction (#1236)', () => {
       ).toBe(0)
     }
   })
+
+  it('leaves a cash discount granted on its rates and lays the money over the rest', async () => {
+    const cash = await booking('Ist-Betrieb mit Skonto auf zwei Sätzen', true)
+    const at = (path: string) => http().post(path).set('x-test-identity', cash.office)
+    const invoice = (
+      await at('/documents')
+        .send({
+          customerId: cash.customerId,
+          kind: 'final_invoice',
+          documentDate: '2026-09-18',
+          cashDiscountHundredths: 200,
+          cashDiscountDays: 10,
+          ...period,
+        })
+        .expect(201)
+    ).body as DocumentRow
+
+    // 1.190,00 € at 19 % and 1.070,00 € at 7 %.
+    await at(`/documents/${invoice.id}/lines`)
+      .send({
+        designation: 'Leuchten',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 100_000,
+      })
+      .expect(201)
+    await at(`/documents/${invoice.id}/lines`)
+      .send({
+        designation: 'Fachbuch',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 100_000,
+        vatRate: 'reduced',
+      })
+      .expect(201)
+    await at(`/documents/${invoice.id}/issue`).expect(201)
+
+    // Paid in full less 2 % discount: 2.214,80 € and 45,20 €.
+    const paid = (
+      await at('/payments')
+        .send({
+          customerId: cash.customerId,
+          amountCents: 221_480,
+          receivedOn: '2026-09-20',
+          shares: [{ documentId: invoice.id, amountCents: 221_480, discountCents: 4_520 }],
+        })
+        .expect(201)
+    ).body as { payment: { id: string } }
+    // 500,00 € net taken off at 19 %; 595,00 € go back as credit and are paid back.
+    const correction = (await at(`/documents/${invoice.id}/corrections`).send({}).expect(201))
+      .body as DocumentRow
+
+    await at(`/documents/${correction.id}/lines`)
+      .send({
+        designation: 'Leuchten zurück',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: -50_000,
+      })
+      .expect(201)
+    await at(`/documents/${correction.id}/issue`).expect(201)
+    await at(`/payments/${paid.payment.id}/refunds`)
+      .send({ amountCents: 59_500, on: '2026-09-25' })
+      .expect(201)
+
+    // Money and discount together are at each rate what the invoice asks for:
+    // 595,00 € at 19 % and 1.070,00 € at 7 %.
+    const { rows } = await admin.query<{
+      kind: string
+      split: { byRate: { rate: string; grossCents: number }[] } | null
+      discount_split: { byRate: { rate: string; grossCents: number }[] } | null
+    }>(
+      `select kind, split, discount_split from payment_allocations
+        where payment_id = $1 and document_id = $2`,
+      [paid.payment.id, invoice.id],
+    )
+    const byRate = new Map<string, number>()
+
+    for (const row of rows) {
+      const sign = row.kind === 'release' ? -1 : 1
+
+      for (const entry of row.split?.byRate ?? []) {
+        byRate.set(entry.rate, (byRate.get(entry.rate) ?? 0) + sign * entry.grossCents)
+      }
+
+      for (const entry of row.discount_split?.byRate ?? []) {
+        byRate.set(entry.rate, (byRate.get(entry.rate) ?? 0) + entry.grossCents)
+      }
+    }
+
+    expect(Object.fromEntries(byRate)).toEqual({ standard: 59_500, reduced: 107_000 })
+
+    // Paid in full and the credit paid back, no tax is left as not due.
+    for (const rate of ['standard', 'reduced'] as const) {
+      expect(
+        await balanceOf(
+          cash.id,
+          accountFor('skr03', `output_vat_not_due_${rate}`, '2026-09-25').number,
+        ),
+      ).toBe(0)
+    }
+  })
 })

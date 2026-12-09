@@ -2834,7 +2834,8 @@ export async function releaseForCorrection(
  * issued Rechnungskorrektur (#1236), as the invoice asks for after it: in the
  * order the payments came, each the share of the corrected invoice from what
  * the ones before settled up to what it paid itself, as a payment is shared
- * when it comes in. What differs from the parts it stands for becomes a
+ * when it comes in. A cash discount granted keeps its parts; the money goes
+ * over what the invoice asks for besides them. What differs from the parts it stands for becomes a
  * `reshare` of the payment, no money and nought gross, naming the correction;
  * under cash accounting and for a progress invoice it moves the revenue and
  * the tax due between the rates, with the payment, so that its reversal takes
@@ -2866,7 +2867,6 @@ export async function reshareAfterCorrection(
   const { parts } = await settledSplits(tx, invoice, rows)
   const order: string[] = []
   const money = new Map<string, number>()
-  const discount = new Map<string, number>()
   const current = new Map<string, BilledAmount>()
 
   for (const [index, row] of rows.entries()) {
@@ -2881,7 +2881,6 @@ export async function reshareAfterCorrection(
       (money.get(id) ?? 0) +
         (row.kind === 'release' ? -row.amountCents : row.kind === 'invoice' ? row.amountCents : 0),
     )
-    discount.set(id, (discount.get(id) ?? 0) + row.discountCents)
 
     const part = parts[index]
 
@@ -2892,7 +2891,16 @@ export async function reshareAfterCorrection(
     }
   }
 
-  const whole = invoice.content.billed
+  // A cash discount granted keeps its parts at the rates it was granted at,
+  // as the check of the correction holds them: the money goes over what the
+  // invoice asks for besides them.
+  const granted = rows
+    .map((row) => row.discountSplit as BilledAmount | null)
+    .filter((split): split is BilledAmount => split !== null)
+  const whole = granted.reduce(
+    (rest, split) => addSplits(rest, negated(split)),
+    invoice.content.billed,
+  )
   const chart = await chosenChartOf(tx)
   let settled = 0
 
@@ -2904,7 +2912,7 @@ export async function reshareAfterCorrection(
     const now = current.get(paymentId)
     const difference = now === undefined ? target : addSplits(target, negated(now))
 
-    settled += paid + (discount.get(paymentId) ?? 0)
+    settled += paid
 
     // Moved only where a rate's gross differs; a cent between net and tax of
     // one rate is the rounding of another whole, not a part that moved.
