@@ -564,6 +564,66 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect(await balanceOf(accrual.id, '1766')).toBe(notDue)
   })
 
+  it('leaves the tax of a late payment where it is once a correction gave money of it back', async () => {
+    const accrual = await booking('Soll-Betrieb mit spätem Abschlag')
+    const at = (path: string) => http().post(path).set('x-test-identity', accrual.office)
+    const line = (unitPriceCents: number) => ({
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents,
+    })
+    const progress = (
+      await at('/documents')
+        .send({
+          customerId: accrual.customerId,
+          kind: 'progress_invoice',
+          documentDate: '2026-09-18',
+          ...period,
+        })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${progress.id}/lines`).send(line(100_000)).expect(201)
+
+    const issued = (await at(`/documents/${progress.id}/issue`).expect(201)).body as DocumentRow
+    // Paid after the day of the work.
+    const paid = (
+      await at('/payments')
+        .send({
+          customerId: accrual.customerId,
+          amountCents: 119_000,
+          receivedOn: '2026-09-20',
+          shares: [{ documentId: progress.id, amountCents: 119_000 }],
+        })
+        .expect(201)
+    ).body as { payment: { id: string } }
+    const correction = (await at(`/documents/${progress.id}/corrections`).expect(201))
+      .body as DocumentRow
+
+    await at(`/documents/${correction.id}/lines`).send(line(-20_000)).expect(201)
+    await at(`/documents/${correction.id}/issue`).expect(201)
+
+    const final = (
+      await at(`/documents/${progress.id}/successors`)
+        .send({ kind: 'final_invoice', documentDate: '2026-10-05' })
+        .expect(201)
+    ).body as DocumentRow
+
+    await at(`/documents/${final.id}/issue`)
+      .send({ received: { [issued.number ?? '']: 95_200 } })
+      .expect(201)
+
+    const { rows } = await admin.query<{ reversed: string }>(
+      `select count(*) as reversed from journal_entries r
+         join journal_entries e on e.id = r.reverses_id
+        where e.payment_id = $1`,
+      [paid.payment.id],
+    )
+
+    expect(Number(rows[0]?.reversed)).toBe(0)
+  })
+
   it('lessens what is open on an invoice nothing or a part came in on', async () => {
     const unpaid = await issuedInvoice()
 
