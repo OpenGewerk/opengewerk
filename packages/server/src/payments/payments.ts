@@ -1817,9 +1817,9 @@ export async function reversePayment(
 
   // A Rechnungskorrektur that gave something back and a set-off of as much
   // since leave the credit as it was (#330): what was released says it.
-  if (confirmed.creditCents !== undefined) {
+  if (confirmed.creditCents !== undefined || confirmed.releasedCents !== undefined) {
     if (
-      confirmed.creditCents !== credit ||
+      (confirmed.creditCents !== undefined && confirmed.creditCents !== credit) ||
       (confirmed.releasedCents !== undefined &&
         confirmed.releasedCents !== Number(released?.cents ?? 0))
     ) {
@@ -2108,6 +2108,12 @@ export async function paymentsOf(
   )
   const nowhere: Spread = { invoices: [], refundedCents: 0, creditCents: 0, releasedCents: 0 }
 
+  // The invoice after its corrections (#330), read once: what it asks for and
+  // the cash discount on that are of the same corrections.
+  const standing = afterCorrections(
+    currentContent(snapshot.content),
+    (await correctionsOf(tx, [documentId])).get(documentId),
+  )
   // What Rechnungskorrekturen gave back of each payment (#330), named at its
   // last part on this invoice, the one the release came out of first.
   const releasedOf = new Map<string, number>()
@@ -2150,10 +2156,7 @@ export async function paymentsOf(
         spread: spreads.get(payment.id) ?? nowhere,
       })),
     // What it asks for after its corrections (#330).
-    billedCents: afterCorrections(
-      currentContent(snapshot.content),
-      (await correctionsOf(tx, [documentId])).get(documentId),
-    ).billed.grossCents,
+    billedCents: standing.billed.grossCents,
     receivedCents: rows.reduce(
       (sum, row) =>
         sum +
@@ -2163,29 +2166,20 @@ export async function paymentsOf(
       0,
     ),
     discountCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
-    cashDiscount: stillOffered(
-      offeredDiscount(
-        afterCorrections(
-          currentContent(snapshot.content),
-          (await correctionsOf(tx, [documentId])).get(documentId),
+    cashDiscount: stillOffered(offeredDiscount(standing, await holidayOf(tx)), {
+      grantedCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
+      // The day the money came in, as `earlierOf` reads it.
+      paidLastOn: rows
+        // A release brought no money in (#330).
+        .filter((row) => row.allocation.kind === 'invoice')
+        .reduce<IsoDate | null>(
+          (last, row) =>
+            last === null || (row.payment.receivedOn as IsoDate) > last
+              ? (row.payment.receivedOn as IsoDate)
+              : last,
+          null,
         ),
-        await holidayOf(tx),
-      ),
-      {
-        grantedCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
-        // The day the money came in, as `earlierOf` reads it.
-        paidLastOn: rows
-          // A release brought no money in (#330).
-          .filter((row) => row.allocation.kind === 'invoice')
-          .reduce<IsoDate | null>(
-            (last, row) =>
-              last === null || (row.payment.receivedOn as IsoDate) > last
-                ? (row.payment.receivedOn as IsoDate)
-                : last,
-            null,
-          ),
-      },
-    ),
+    }),
     takenOffBy:
       document.kind === 'progress_invoice' ? await supersededBy(tx, document.number) : null,
   }

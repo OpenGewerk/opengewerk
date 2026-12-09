@@ -81,6 +81,11 @@ export function CorrectionCard({
             <Fact label="Nach der Korrektur">{euros(after)}</Fact>
           ) : null}
         </Facts>
+        {mayRead && answer.isError ? (
+          <p role="status" className="text-[13px] text-ink">
+            Keine Verbindung: Was auf die Rechnung eingegangen und offen ist, weiß der Server.
+          </p>
+        ) : null}
         <p className="text-[12px] leading-[1.45] text-ink-muted">
           Die Rechnungskorrektur mindert den offenen Posten der Rechnung. Was über den offenen
           Betrag hinausgeht, wird Guthaben des Kunden und lässt sich unter „Offene Posten“

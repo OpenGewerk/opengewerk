@@ -25,9 +25,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Wort Gutschrift meint im Umsatzsteuergesetz die Rechnung, die der Kunde ausstellt.
   Einschränkung: Hat eine Korrektur einer Abschlagsrechnung Geld als Guthaben freigegeben, verlegt die Schlussrechnung
   unter Soll-Versteuerung die Steuer von Zahlungen nach dem Tag der Arbeit nicht mehr auf diesen Tag; sie bleibt am
-  Tag der Zahlung gebucht, wie bei Zahlungen von vor #327. Die Korrektur einer Dauerrechnung rechnet die Umsatzsteuer
-  nach dem Ende ihres Leistungszeitraums, nicht nach dem Tag der Wartung, den die Dauerrechnung nennt; das macht nur
-  einen Unterschied, wenn sich der Steuersatz zwischen beiden Tagen ändert. Bei einer Rechnung mit mehreren
+  Tag der Zahlung gebucht, wie bei Zahlungen von vor #327. Bei einer Rechnung mit mehreren
   Steuersätzen, die nur zum Teil bezahlt ist, verteilt eine Korrektur die bezahlten Anteile nicht neu auf die Sätze, die
   danach noch gefordert sind; die Summe stimmt, die Aufteilung je Satz nicht immer (#1236). Eine Rechnungskorrektur
   nimmt nicht mehr zurück, als neben einem gewährten Skonto noch steht. Nach einer Korrektur rechnet das Skonto mit dem, was die Rechnung noch fordert, zum gedruckten Satz und bis zum gedruckten Tag.

@@ -777,12 +777,17 @@ function TakeBackForm({
   const picked = items.find((item) => item.line.id === chosen) ?? null
   const options = [
     { value: '', label: 'Position wählen' },
-    ...items.map(({ number, line }) => ({
-      value: line.id,
-      label:
-        `${number} ${line.designation}, ${amount(count(line.record, 'quantityMilli'))} ` +
-        `${lineUnitShort[lineUnitOf(line.record)]} je ${euros(count(line.record, 'unitPriceCents'))}`,
-    })),
+    ...items.map(({ number, line }) => {
+      const per = priceBaseText(priceBaseOf(line.record['priceBase']), lineUnitOf(line.record))
+      const price = euros(count(line.record, 'unitPriceCents'))
+
+      return {
+        value: line.id,
+        label:
+          `${number} ${line.designation}, ${amount(count(line.record, 'quantityMilli'))} ` +
+          `${lineUnitShort[lineUnitOf(line.record)]} ${per ? `${price} ${per}` : `je ${price}`}`,
+      }
+    }),
   ]
 
   async function submit(event: FormEvent) {
@@ -835,6 +840,11 @@ function TakeBackForm({
       if (result.outcome === 'refused') {
         setTrouble(refusalFor(result))
       }
+    } catch {
+      // The store on the device did not take it: the form stays as it was.
+      setTrouble(
+        'Die Position ließ sich auf diesem Gerät nicht speichern. Bitte noch einmal versuchen.',
+      )
     } finally {
       setWorking(false)
     }

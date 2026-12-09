@@ -1083,8 +1083,13 @@ export class DocumentsController {
           documentDate: todayInGermany(),
           subject: invoice.subject,
           taxTreatment: invoice.taxTreatment,
-          serviceFrom: invoice.serviceFrom,
-          serviceUntil: invoice.serviceUntil,
+          // The day of the supply of the invoice, which decides the rate of
+          // the tax (section 17 (1) UStG): its period, the day of the
+          // maintenance a recurring invoice names, or its date where it
+          // names no other day.
+          serviceFrom: invoice.serviceFrom ?? suppliedOn(invoice),
+          serviceUntil:
+            invoice.supplyOn ?? (invoice.serviceFrom === null ? null : invoice.serviceUntil),
         })
         .returning()
 
@@ -1386,12 +1391,9 @@ async function checkCorrection(
     )
   }
 
-  // The time of the work is the invoice's: it decides the rate of the tax,
+  // The day of the supply is the invoice's: it decides the rate of the tax,
   // and the tax is lessened as it was charged (section 17 (1) UStG).
-  if (
-    correction.serviceFrom !== invoice.serviceFrom ||
-    correction.serviceUntil !== invoice.serviceUntil
-  ) {
+  if ((correction.serviceUntil ?? correction.serviceFrom) !== suppliedOn(invoice)) {
     throw new UnprocessableEntityException(
       `Die Rechnungskorrektur hat den Leistungszeitraum der ${named}, die sie korrigiert.`,
     )
@@ -1455,32 +1457,66 @@ async function checkCorrection(
   // And at each rate no more than the invoice asks for at it: the tax of a
   // supply is lessened as it was charged (section 17 (1) UStG), and a rate
   // the invoice does not have is lessened nowhere.
-  const askedAt = new Map<string, number>()
+  // Net, tax and gross each, as each correction rounds its tax by itself.
+  const askedAt = new Map<string, { net: number; tax: number; gross: number }>()
+  const add = (
+    entry: { rate: string; netCents: number; taxCents: number; grossCents: number },
+    sign: number,
+  ) => {
+    const there = askedAt.get(entry.rate) ?? { net: 0, tax: 0, gross: 0 }
+
+    askedAt.set(entry.rate, {
+      net: there.net + sign * entry.netCents,
+      tax: there.tax + sign * entry.taxCents,
+      gross: there.gross + sign * entry.grossCents,
+    })
+  }
 
   for (const row of frozen) {
     for (const entry of currentContent(row.content).billed.byRate) {
-      askedAt.set(entry.rate, (askedAt.get(entry.rate) ?? 0) + entry.grossCents)
+      add(entry, 1)
     }
   }
 
   // Less, at each rate, the part of a cash discount granted at it.
   for (const row of grantedRows) {
     for (const entry of (row.split as BilledAmount | null)?.byRate ?? []) {
-      askedAt.set(entry.rate, (askedAt.get(entry.rate) ?? 0) - entry.grossCents)
+      add(entry, -1)
     }
   }
 
   for (const entry of content.billed.byRate) {
-    const there = askedAt.get(entry.rate) ?? 0
+    const there = askedAt.get(entry.rate) ?? { net: 0, tax: 0, gross: 0 }
+    const rate = `${(entry.basisPoints / 100).toLocaleString('de-DE')} %`
 
-    if (-entry.grossCents > there) {
+    if (-entry.grossCents > there.gross) {
       throw new UnprocessableEntityException(
-        `Die Rechnungskorrektur mindert zu ${(entry.basisPoints / 100).toLocaleString('de-DE')} % ` +
-          `${centsFormat.format(-entry.grossCents / 100)}, die ${named} fordert zu diesem Satz nach ihren ` +
-          `Korrekturen aber nur noch ${centsFormat.format(there / 100)}.`,
+        `Die Rechnungskorrektur mindert zu ${rate} ${centsFormat.format(-entry.grossCents / 100)}, die ` +
+          `${named} fordert zu diesem Satz nach ihren Korrekturen aber nur noch ` +
+          `${centsFormat.format(there.gross / 100)}.`,
+      )
+    }
+
+    if (-entry.taxCents > there.tax || -entry.netCents > there.net) {
+      throw new UnprocessableEntityException(
+        `Die Rechnungskorrektur mindert zu ${rate} ${centsFormat.format(-entry.netCents / 100)} Entgelt und ` +
+          `${centsFormat.format(-entry.taxCents / 100)} Umsatzsteuer, die ${named} weist zu diesem Satz nach ` +
+          `ihren Korrekturen aber nur noch ${centsFormat.format(there.net / 100)} Entgelt und ` +
+          `${centsFormat.format(there.tax / 100)} Umsatzsteuer aus.`,
       )
     }
   }
+}
+
+/**
+ * The day of the supply of an invoice, which a Rechnungskorrektur keeps as
+ * the end of its time of work (#330): the day of the maintenance a recurring
+ * invoice names, the end of its period, its first day, or its date.
+ */
+function suppliedOn(
+  invoice: Pick<DocumentRow, 'supplyOn' | 'serviceFrom' | 'serviceUntil' | 'documentDate'>,
+): string {
+  return invoice.supplyOn ?? invoice.serviceUntil ?? invoice.serviceFrom ?? invoice.documentDate
 }
 
 /** A report the customer signed and nobody issued yet, which a signature fixed without a number. */

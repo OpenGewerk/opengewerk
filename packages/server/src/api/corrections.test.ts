@@ -44,6 +44,7 @@ interface DocumentRow {
   readonly taxTreatment: string
   readonly serviceFrom: string | null
   readonly serviceUntil: string | null
+  readonly documentDate: string
 }
 
 function http() {
@@ -592,6 +593,52 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect(await openOf(invoice.id)).toBe(0)
   })
 
+  it('takes the day of the supply of an invoice without a period, which decides its rate', async () => {
+    const progress = await draft('progress_invoice')
+
+    await add(progress.id, {
+      designation: 'Leistungsstand Rohinstallation',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+    })
+
+    const issued = (await issue(progress.id).expect(201)).body as DocumentRow
+    const correction = (await correct(progress.id).expect(201)).body as DocumentRow
+
+    expect(correction.serviceFrom).toBe(issued.documentDate)
+    expect(correction.serviceUntil).toBeNull()
+    await add(correction.id, {
+      designation: 'Nachlass',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: -10_000,
+    })
+    await issue(correction.id).expect(201)
+  })
+
+  it('lessens the tax at a rate by no more than the invoice charged, however the corrections round', async () => {
+    const invoice = await draft('final_invoice', period)
+
+    // 0,11 € net, 0,02 € tax, 0,13 € gross.
+    await add(invoice.id, {
+      designation: 'Kleinteil',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 11,
+    })
+    await issue(invoice.id).expect(201)
+    // Each 0,03 € net rounds to 0,01 € tax: after two, no tax is left.
+    await issue((await correctionOf(invoice.id, -3)).id).expect(201)
+    await issue((await correctionOf(invoice.id, -3)).id).expect(201)
+
+    const third = await correctionOf(invoice.id, -3)
+
+    expect(((await issue(third.id).expect(422)).body as { message: string }).message).toMatch(
+      /^Die Rechnungskorrektur mindert zu 19 % 0,03.€ Entgelt und 0,01.€ Umsatzsteuer, die Rechnung .* aber nur noch 0,05.€ Entgelt und 0,00.€ Umsatzsteuer aus\.$/,
+    )
+  })
+
   it('is no link of the chain, and an invoice may have more than one', async () => {
     const progress = await issuedInvoice('progress_invoice')
 
@@ -884,6 +931,12 @@ describe('a Rechnungskorrektur (#330)', () => {
       .post(`/payments/${paid}/reversal`)
       .set('x-test-identity', office())
       .send({ creditCents: 23_800, releasedCents: 0 })
+      .expect(422)
+    // What was released alone is checked as well.
+    await http()
+      .post(`/payments/${paid}/reversal`)
+      .set('x-test-identity', office())
+      .send({ releasedCents: 0 })
       .expect(422)
     await http()
       .post(`/payments/${paid}/reversal`)
