@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { DocumentContent } from '@opengewerk/domain'
+import { accountFor, type DocumentContent } from '@opengewerk/domain'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -1421,5 +1421,108 @@ describe('a Rechnungskorrektur (#330)', () => {
     expect(((await issue(waiting.id).expect(409)).body as { message: string }).message).toBe(
       `Die Rechnung ${other.number ?? ''} ist storniert. Eine stornierte Rechnung wird nicht mehr korrigiert.`,
     )
+  })
+})
+
+describe('the parts of a payment after a correction (#1236)', () => {
+  it('lie over the rates as the invoice asks after it, and the tax due moves between them under cash accounting', async () => {
+    const cash = await booking('Ist-Betrieb mit zwei Sätzen', true)
+    const at = (path: string) => http().post(path).set('x-test-identity', cash.office)
+    const due = (rate: 'standard' | 'reduced') =>
+      accountFor('skr03', `output_vat_${rate}`, '2026-09-20').number
+    const notDue = (rate: 'standard' | 'reduced') =>
+      accountFor('skr03', `output_vat_not_due_${rate}`, '2026-09-20').number
+    const invoice = (
+      await at('/documents')
+        .send({
+          customerId: cash.customerId,
+          kind: 'final_invoice',
+          documentDate: '2026-09-18',
+          ...period,
+        })
+        .expect(201)
+    ).body as DocumentRow
+
+    // 119,00 € at 19 % and 107,00 € at 7 %.
+    await at(`/documents/${invoice.id}/lines`)
+      .send({
+        designation: 'Leuchten',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+      })
+      .expect(201)
+    await at(`/documents/${invoice.id}/lines`)
+      .send({
+        designation: 'Fachbuch',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+        vatRate: 'reduced',
+      })
+      .expect(201)
+    await at(`/documents/${invoice.id}/issue`).expect(201)
+
+    // 113,00 € paid: half the invoice, 59,50 € at 19 % and 53,50 € at 7 %.
+    const paid = (
+      await at(`/documents/${invoice.id}/payments`)
+        .send({ amountCents: 11_300, receivedOn: '2026-09-20' })
+        .expect(201)
+    ).body as { payment: { id: string } }
+
+    // The correction strikes what was billed at 19 %.
+    const correction = (await at(`/documents/${invoice.id}/corrections`).send({}).expect(201))
+      .body as DocumentRow
+
+    await at(`/documents/${correction.id}/lines`)
+      .send({
+        designation: 'Leuchten zurück',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: -10_000,
+      })
+      .expect(201)
+    await at(`/documents/${correction.id}/issue`).expect(201)
+
+    const { rows } = await admin.query<{
+      kind: string
+      amount_cents: number
+      split: { byRate: { rate: string; grossCents: number; netCents: number; taxCents: number }[] }
+    }>(
+      `select kind, amount_cents, split from payment_allocations
+        where payment_id = $1 and kind in ('release', 'reshare') order by created_at`,
+      [paid.payment.id],
+    )
+
+    // 6,00 € go back at 19 %; of what stays paid, 107,00 €, all is at 7 % now.
+    expect(rows.map((row) => [row.kind, row.amount_cents])).toEqual([
+      ['release', 600],
+      ['reshare', 0],
+    ])
+
+    const moved = new Map(rows[1]?.split.byRate.map((entry) => [entry.rate, entry]))
+
+    expect(moved.get('standard')).toMatchObject({
+      grossCents: -5_350,
+      netCents: -4_496,
+      taxCents: -854,
+    })
+    expect(moved.get('reduced')).toMatchObject({
+      grossCents: 5_350,
+      netCents: 5_000,
+      taxCents: 350,
+    })
+
+    // The tax due follows: 7,00 € at 7 % for the 107,00 € paid, and at 19 %
+    // only what the released 6,00 € still carry until they go back.
+    expect(await balanceOf(cash.id, due('reduced'))).toBe(-700)
+    expect(await balanceOf(cash.id, notDue('reduced'))).toBe(0)
+    expect(await balanceOf(cash.id, due('standard'))).toBe(-96)
+    expect(await balanceOf(cash.id, notDue('standard'))).toBe(96)
+
+    // Reversed, the payment takes the move back with it.
+    await at(`/payments/${paid.payment.id}/reversal`).send({}).expect(200)
+    expect(await balanceOf(cash.id, due('reduced'))).toBe(0)
+    expect(await balanceOf(cash.id, due('standard'))).toBe(0)
   })
 })

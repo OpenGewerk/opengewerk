@@ -23,11 +23,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   schon abzieht, nicht mehr korrigiert. „Gutschrift“ heißt in der Oberfläche überall „Rechnungskorrektur“. Warum: Eine
   Rechnung ließ sich nur ganz stornieren, ein Nachlass oder eine Rücknahme nach dem Festschreiben ging nicht, und das
   Wort Gutschrift meint im Umsatzsteuergesetz die Rechnung, die der Kunde ausstellt.
-  Einschränkung: Hat eine Korrektur einer Abschlagsrechnung Geld als Guthaben freigegeben, verlegt die Schlussrechnung
-  unter Soll-Versteuerung die Steuer von Zahlungen nach dem Tag der Arbeit nicht mehr auf diesen Tag; sie bleibt am
-  Tag der Zahlung gebucht, wie bei Zahlungen von vor #327. Bei einer Rechnung mit mehreren
-  Steuersätzen, die nur zum Teil bezahlt ist, verteilt eine Korrektur die bezahlten Anteile nicht neu auf die Sätze, die
-  danach noch gefordert sind; die Summe stimmt, die Aufteilung je Satz nicht immer (#1236). Eine Rechnungskorrektur
+  Bei einer Rechnung mit mehreren Steuersätzen verteilt die Korrektur, was die Zahlungen noch bezahlen, auf die Sätze, die
+  die Rechnung danach fordert, wie eine Zahlung beim Eingang verteilt wird; unter Ist-Versteuerung und bei einer
+  Abschlagsrechnung wandert die fällige Steuer mit, und ein Storno der Zahlung nimmt das zurück (#1236). Bisher blieben
+  die bezahlten Anteile, wie sie waren, und die Steuer konnte beim falschen Satz stehen. Einschränkung: Hat eine
+  Korrektur einer Abschlagsrechnung Geld als Guthaben freigegeben oder die bezahlten Anteile umverteilt, verlegt die
+  Schlussrechnung unter Soll-Versteuerung die Steuer von Zahlungen nach dem Tag der Arbeit nicht mehr auf diesen Tag;
+  sie bleibt am Tag der Zahlung gebucht, wie bei Zahlungen von vor #327. Eine Rechnungskorrektur
   nimmt nicht mehr zurück, als neben einem gewährten Skonto noch steht. Nach einer Korrektur rechnet das Skonto mit dem, was die Rechnung noch fordert, zum gedruckten Satz und bis zum gedruckten Tag.
 
 - Jede Zahlung eines Kunden in seiner Kundenakte (#1165). Unter „Offene Posten“ steht die Karte „Zahlungen“: jede
