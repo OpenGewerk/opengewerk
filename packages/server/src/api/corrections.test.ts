@@ -551,6 +551,47 @@ describe('a Rechnungskorrektur (#330)', () => {
     )
   })
 
+  it('offers the cash discount on what the invoice asks for after its corrections', async () => {
+    const invoice = await issuedInvoice('final_invoice', {
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+
+    await issue((await correctionOf(invoice.id, -50_000)).id).expect(201)
+
+    // 2 % of 595,00 €, not of the 1.190,00 € printed.
+    const card = (
+      await http()
+        .get(`/documents/${invoice.id}/payments`)
+        .set('x-test-identity', office())
+        .expect(200)
+    ).body as { billedCents: number; cashDiscount: { amountCents: number } | null }
+
+    expect(card.billedCents).toBe(59_500)
+    expect(card.cashDiscount?.amountCents).toBe(1_190)
+
+    const listed = (
+      await http()
+        .get(`/payments/open-items?customerId=${customerId}`)
+        .set('x-test-identity', office())
+        .expect(200)
+    ).body as { invoices: { documentId: string; cashDiscount: { amountCents: number } | null }[] }
+
+    expect(
+      listed.invoices.find((each) => each.documentId === invoice.id)?.cashDiscount?.amountCents,
+    ).toBe(1_190)
+
+    const pay = (amountCents: number, discountCents: number) =>
+      http()
+        .post(`/documents/${invoice.id}/payments`)
+        .set('x-test-identity', office())
+        .send({ amountCents, receivedOn: '2026-09-20', discountCents })
+
+    await pay(57_120, 2_380).expect(422)
+    await pay(58_310, 1_190).expect(201)
+    expect(await openOf(invoice.id)).toBe(0)
+  })
+
   it('is no link of the chain, and an invoice may have more than one', async () => {
     const progress = await issuedInvoice('progress_invoice')
 

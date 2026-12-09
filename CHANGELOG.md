@@ -30,7 +30,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   einen Unterschied, wenn sich der Steuersatz zwischen beiden Tagen ändert. Bei einer Rechnung mit mehreren
   Steuersätzen, die nur zum Teil bezahlt ist, verteilt eine Korrektur die bezahlten Anteile nicht neu auf die Sätze, die
   danach noch gefordert sind; die Summe stimmt, die Aufteilung je Satz nicht immer (#1236). Eine Rechnungskorrektur
-  nimmt nicht mehr zurück, als neben einem gewährten Skonto noch steht.
+  nimmt nicht mehr zurück, als neben einem gewährten Skonto noch steht. Nach einer Korrektur rechnet das Skonto mit dem, was die Rechnung noch fordert, zum gedruckten Satz und bis zum gedruckten Tag.
 
 - Zahlungsbedingungen je Kunde und Skonto (#329). Ein Kunde kann ein eigenes Zahlungsziel und ein Skonto haben,
   zwischen der Einstellung des Betriebs und dem eigenen eines Belegs; ein Beleg kann ein eigenes Skonto haben oder mit

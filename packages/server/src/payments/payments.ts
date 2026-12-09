@@ -6,6 +6,7 @@ import {
   allocationPosting,
   type BilledAmount,
   bookedTaxationOf,
+  cashDiscountCents,
   cashDiscountLastDay,
   cashDiscountPosting,
   cashDiscountRefusal,
@@ -380,8 +381,56 @@ async function invoiceFor(
     kind: row.kind,
     number: row.number,
     customerId: row.customerId as CustomerId,
-    content: { ...content, billed: askedOf(content.billed, corrected) },
+    content: afterCorrections(content, corrected),
     issuedBilled: content.billed,
+  }
+}
+
+/**
+ * An issued invoice as it stands after its Rechnungskorrekturen (#330): what
+ * it asks for, and the cash discount on that.
+ */
+function afterCorrections(
+  content: DocumentContent,
+  corrected: BilledAmount | undefined,
+): DocumentContent {
+  if (!corrected) {
+    return content
+  }
+
+  const asked = askedOf(content.billed, corrected)
+
+  return { ...content, billed: asked, paymentTerm: discountedAfter(content.paymentTerm, asked) }
+}
+
+/**
+ * The cash discount of an invoice after its Rechnungskorrekturen (#330): the
+ * same rate and the same last day, on what it asks for now. Printed on the
+ * whole amount, the discount was a share of it; taken off what is left, it
+ * stays that share, and none where nothing is left to take it off.
+ */
+function discountedAfter(
+  term: DocumentContent['paymentTerm'],
+  asked: BilledAmount,
+): DocumentContent['paymentTerm'] {
+  if (term === null) {
+    return term
+  }
+
+  return {
+    ...term,
+    cashDiscounts: term.cashDiscounts.flatMap((discount) => {
+      if (discount.amountCents === null) {
+        return [discount]
+      }
+
+      const amountCents =
+        asked.grossCents > 0 ? cashDiscountCents(asked.grossCents, discount.hundredths) : 0
+
+      return amountCents === 0
+        ? []
+        : [{ ...discount, amountCents, payableCents: asked.grossCents - amountCents }]
+    }),
   }
 }
 
@@ -2051,10 +2100,10 @@ export async function paymentsOf(
         spread: spreads.get(payment.id) ?? nowhere,
       })),
     // What it asks for after its corrections (#330).
-    billedCents: askedOf(
-      currentContent(snapshot.content).billed,
+    billedCents: afterCorrections(
+      currentContent(snapshot.content),
       (await correctionsOf(tx, [documentId])).get(documentId),
-    ).grossCents,
+    ).billed.grossCents,
     receivedCents: rows.reduce(
       (sum, row) =>
         sum +
@@ -2065,7 +2114,13 @@ export async function paymentsOf(
     ),
     discountCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
     cashDiscount: stillOffered(
-      offeredDiscount(currentContent(snapshot.content), await holidayOf(tx)),
+      offeredDiscount(
+        afterCorrections(
+          currentContent(snapshot.content),
+          (await correctionsOf(tx, [documentId])).get(documentId),
+        ),
+        await holidayOf(tx),
+      ),
       {
         grantedCents: rows.reduce((sum, row) => sum + row.allocation.discountCents, 0),
         // The day the money came in, as `earlierOf` reads it.
@@ -2310,10 +2365,13 @@ export async function openItems(
       openCents: item.openCents,
       state: item.state,
       overdueDays: item.overdueDays,
-      cashDiscount: stillOffered(offeredDiscount(content, holiday), {
-        grantedCents: (cameIn.get(row.id)?.settled ?? 0) - receivedCents,
-        paidLastOn: cameIn.get(row.id)?.lastOn ?? null,
-      }),
+      cashDiscount: stillOffered(
+        offeredDiscount(afterCorrections(content, corrections.get(row.id)), holiday),
+        {
+          grantedCents: (cameIn.get(row.id)?.settled ?? 0) - receivedCents,
+          paidLastOn: cameIn.get(row.id)?.lastOn ?? null,
+        },
+      ),
     })
   }
 
