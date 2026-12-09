@@ -337,6 +337,7 @@ describe('a payment', () => {
       ],
       refundedCents: 0,
       creditCents: 300_000 - gross - 50_000,
+      releasedCents: 0,
     })
 
     // Under accrual accounting the invoices booked their tax with the work:

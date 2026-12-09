@@ -666,6 +666,8 @@ export class DocumentsController {
 
       if (content.kind === 'credit_note') {
         await checkCorrection(tx, dated, content)
+      } else {
+        await checkSuccessor(tx, dated)
       }
 
       const unconfirmed = closesProgressInvoices(content)
@@ -1262,6 +1264,32 @@ async function datedForIssue(
  * locked already: the route of issuing locks the predecessor of every draft.
  */
 /**
+ * Refuses to issue a draft whose kind no longer follows its predecessor
+ * (#129): a draft keeps the link its route made, and its kind can change
+ * after, a Rechnungskorrektur into a second final invoice behind the first
+ * (#330), which would take off its progress invoices again. Checked here,
+ * where every way to a document passes, the exchange with a device as well.
+ * A cancellation is issued by its own route and never comes here.
+ */
+async function checkSuccessor(tx: TenantTransaction, draft: DocumentRow): Promise<void> {
+  if (draft.predecessorDocumentId === null) {
+    return
+  }
+
+  const [predecessor] = await tx
+    .select({ kind: documents.kind })
+    .from(documents)
+    .where(eq(documents.id, draft.predecessorDocumentId))
+
+  if (predecessor && !successorsOf(predecessor.kind).includes(draft.kind)) {
+    throw new UnprocessableEntityException(
+      `Aus einem Beleg der Art ${documentTitle(predecessor.kind)} entsteht keine ` +
+        `${documentTitle(draft.kind)}.`,
+    )
+  }
+}
+
+/**
  * Refuses the correction of a progress invoice that a later invoice of its
  * chain takes off already (#330): the final invoice took off what it asked
  * for then, and a cumulative progress invoice what it billed. A correction now
@@ -1332,6 +1360,13 @@ async function checkCorrection(
   }
 
   await refuseTakenOff(tx, invoice)
+
+  // Its credit goes to the payments of the invoice's customer (#330).
+  if (correction.customerId !== invoice.customerId) {
+    throw new UnprocessableEntityException(
+      `Die Rechnungskorrektur geht an den Kunden der ${named}, die sie korrigiert.`,
+    )
+  }
 
   if (content.taxTreatment !== invoice.taxTreatment) {
     throw new UnprocessableEntityException(

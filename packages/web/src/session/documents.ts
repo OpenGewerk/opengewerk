@@ -189,6 +189,8 @@ export interface Spread {
   }[]
   readonly refundedCents: number
   readonly creditCents: number
+  /** What Rechnungskorrekturen gave back to it (#330); missing from an older server. */
+  readonly releasedCents?: number
 }
 
 /** What came in on an invoice, and what the invoice asks for, as the server holds it. */

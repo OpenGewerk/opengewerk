@@ -230,12 +230,15 @@ export class OpenPaymentsController {
 
     // The credit the person saw when they confirmed; without it, no check.
     const values =
-      typeof body === 'object' && body !== null ? pick(body, ['creditCents'] as const) : {}
+      typeof body === 'object' && body !== null
+        ? pick(body, ['creditCents', 'releasedCents'] as const)
+        : {}
 
     return refusedAsAnswer(() =>
       this.database.forTenant(identity, (tx) =>
         reversePayment(tx, identity.tenantId, paymentId, todayInGermany(), {
           creditCents: values['creditCents'],
+          releasedCents: values['releasedCents'],
         }),
       ),
     )

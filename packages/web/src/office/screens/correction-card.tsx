@@ -44,7 +44,8 @@ export function CorrectionCard({
       ? 'Schlussrechnung'
       : documentKindLabel[kind]
   const number = typeof invoice['number'] === 'string' ? invoice['number'] : ''
-  const paid = answer.data
+  // Without the right, nothing of what an earlier person loaded.
+  const paid = mayRead ? answer.data : undefined
   // What the invoice asks for after the corrections issued so far, less what
   // settled it; what goes beyond is the customer's credit, not a minus here.
   const open = paid ? Math.max(paid.billedCents - paid.receivedCents - paid.discountCents, 0) : null

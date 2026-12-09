@@ -740,6 +740,7 @@ function HeaderForm({
               label="Umsatzsteuer"
               value={values.taxTreatment}
               options={treatmentOptions}
+              disabled={kind === 'credit_note'}
               hint={
                 kind === 'credit_note'
                   ? 'Wie in der Rechnung, die sie korrigiert.'

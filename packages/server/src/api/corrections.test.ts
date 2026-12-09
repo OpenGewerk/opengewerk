@@ -408,6 +408,39 @@ describe('a Rechnungskorrektur (#330)', () => {
     )
   })
 
+  it('goes to the customer of the invoice and stays a Rechnungskorrektur', async () => {
+    const invoice = await issuedInvoice()
+    const other = (
+      await http()
+        .post('/customers')
+        .set('x-test-identity', office())
+        .send({ kind: 'business', name: 'Fremdfirma Probe GmbH', ...invoiceable })
+        .expect(201)
+    ).body as { id: string }
+    const elsewhere = await correctionOf(invoice.id, -20_000)
+
+    await http()
+      .patch(`/documents/${elsewhere.id}`)
+      .set('x-test-identity', office())
+      .send({ customerId: other.id })
+      .expect(200)
+    expect(((await issue(elsewhere.id).expect(422)).body as { message: string }).message).toBe(
+      `Die Rechnungskorrektur geht an den Kunden der Rechnung ${invoice.number ?? ''}, die sie korrigiert.`,
+    )
+
+    // Made into an invoice of its own, it would be a second link behind the invoice.
+    const turned = await correctionOf(invoice.id, 20_000)
+
+    await http()
+      .patch(`/documents/${turned.id}`)
+      .set('x-test-identity', office())
+      .send({ kind: 'final_invoice' })
+      .expect(200)
+    expect(((await issue(turned.id).expect(422)).body as { message: string }).message).toBe(
+      'Aus einem Beleg der Art Rechnung entsteht keine Rechnung.',
+    )
+  })
+
   it('is no link of the chain, and an invoice may have more than one', async () => {
     const progress = await issuedInvoice('progress_invoice')
 
@@ -667,10 +700,17 @@ describe('a Rechnungskorrektur (#330)', () => {
     await issue((await correctionOf(invoice.id, -20_000)).id).expect(201)
     expect(await creditOf(paid)).toBe(23_800)
 
+    // Confirmed against a credit that came another way, the reversal waits:
+    // what was released says it (#330).
     await http()
       .post(`/payments/${paid}/reversal`)
       .set('x-test-identity', office())
-      .send({})
+      .send({ creditCents: 23_800, releasedCents: 0 })
+      .expect(422)
+    await http()
+      .post(`/payments/${paid}/reversal`)
+      .set('x-test-identity', office())
+      .send({ creditCents: 23_800, releasedCents: 23_800 })
       .expect(200)
     expect(await openOf(invoice.id)).toBe(119_000 - 23_800)
     expect(await creditOf(paid)).toBe(0)

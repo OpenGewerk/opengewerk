@@ -319,6 +319,11 @@ interface Invoice {
   readonly number: string | null
   readonly customerId: CustomerId
   readonly content: DocumentContent
+  /**
+   * What the invoice billed as issued, before its Rechnungskorrekturen
+   * (#330): `content.billed` is what it asks for after them.
+   */
+  readonly issuedBilled: BilledAmount
 }
 
 /**
@@ -376,6 +381,7 @@ async function invoiceFor(
     number: row.number,
     customerId: row.customerId as CustomerId,
     content: { ...content, billed: askedOf(content.billed, corrected) },
+    issuedBilled: content.billed,
   }
 }
 
@@ -575,7 +581,9 @@ async function settledSplits(
       continue
     }
 
-    const split = splitOf(invoice.content.billed, settled, allocation.amountCents)
+    // An allocation from before #327 paid the invoice as issued, before any
+    // Rechnungskorrektur (#330), which came only after it.
+    const split = splitOf(invoice.issuedBilled, settled, allocation.amountCents)
 
     await tx
       .update(paymentAllocations)
@@ -1700,7 +1708,7 @@ export async function reversePayment(
   tenantId: TenantId,
   paymentId: string,
   today: IsoDate,
-  confirmed: { readonly creditCents?: unknown } = {},
+  confirmed: { readonly creditCents?: unknown; readonly releasedCents?: unknown } = {},
 ): Promise<Payment> {
   // Refused before anything is locked when a final invoice keeps it already:
   // a cancellation of that final invoice holds it and would wait for the
@@ -1745,6 +1753,10 @@ export async function reversePayment(
     .from(paymentAllocations)
     .where(eq(paymentAllocations.paymentId, found.id))
   const credit = found.amountCents - Number(taken?.cents ?? 0)
+  const [released] = await tx
+    .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+    .from(paymentAllocations)
+    .where(and(eq(paymentAllocations.paymentId, found.id), eq(paymentAllocations.kind, 'release')))
 
   // A payment of a customer restricted on a request for deletion is reversed
   // like any other (#1169, decided by Moritz on 07.12.2026): an entry made
@@ -1752,8 +1764,14 @@ export async function reversePayment(
   // never came. What it paid on his invoices is open again, out of every
   // list while he is restricted, and its credit goes with it.
 
+  // A Rechnungskorrektur that gave something back and a set-off of as much
+  // since leave the credit as it was (#330): what was released says it.
   if (confirmed.creditCents !== undefined) {
-    if (confirmed.creditCents !== credit) {
+    if (
+      confirmed.creditCents !== credit ||
+      (confirmed.releasedCents !== undefined &&
+        confirmed.releasedCents !== Number(released?.cents ?? 0))
+    ) {
       throw new PaymentRefused(
         'Aus der Zahlung ist inzwischen etwas verrechnet oder zurückgezahlt worden. Bitte die Seite neu laden und noch einmal stornieren.',
       )
@@ -1837,6 +1855,8 @@ export interface Spread {
   }[]
   readonly refundedCents: number
   readonly creditCents: number
+  /** What Rechnungskorrekturen gave back to it (#330), part of the credit. */
+  readonly releasedCents: number
 }
 
 /** Where each of these payments went, keyed by payment. */
@@ -1897,7 +1917,11 @@ async function spreadsOf(
       0,
     )
 
-    spreads.set(id, { invoices, refundedCents, creditCents: cents - taken })
+    const releasedCents = own
+      .filter((row) => row.kind === 'release')
+      .reduce((sum, row) => sum + row.amountCents, 0)
+
+    spreads.set(id, { invoices, refundedCents, creditCents: cents - taken, releasedCents })
   }
 
   return spreads
@@ -2005,7 +2029,7 @@ export async function paymentsOf(
     tx,
     rows.map((row) => row.payment.id),
   )
-  const nowhere: Spread = { invoices: [], refundedCents: 0, creditCents: 0 }
+  const nowhere: Spread = { invoices: [], refundedCents: 0, creditCents: 0, releasedCents: 0 }
 
   return {
     // A release is no payment (#330): it counts against what came in.
@@ -2554,6 +2578,10 @@ export async function releaseForCorrection(
     .for('update')
 
   const lessened = negated(correction.billed)
+  // Each release the share of what the correction lessened, worked out from
+  // what the ones before gave back, so that together they add up to it to the
+  // cent and none takes another rounding.
+  let given = 0
 
   for (const paymentId of order) {
     const part = Math.min(excess, paid.get(paymentId) ?? 0)
@@ -2561,6 +2589,9 @@ export async function releaseForCorrection(
     if (part <= 0) {
       continue
     }
+
+    const upTo = Math.min(given + part, lessened.grossCents)
+    const from = Math.min(given, lessened.grossCents)
 
     await tx.insert(paymentAllocations).values({
       tenantId,
@@ -2570,8 +2601,9 @@ export async function releaseForCorrection(
       correctionId: correction.id as never,
       amountCents: part,
       allocatedOn: correction.on,
-      split: receivedShare(lessened, Math.min(part, lessened.grossCents)),
+      split: addSplits(receivedShare(lessened, upTo), negated(receivedShare(lessened, from))),
     })
+    given += part
     excess -= part
 
     if (excess <= 0) {

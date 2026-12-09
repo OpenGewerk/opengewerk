@@ -321,7 +321,10 @@ describe('an e-invoice', () => {
     expect(read(xml, `${summation}/ram:DuePayableAmount`)).toEqual(['297.50'])
     expect(read(xml, '//ram:SpecifiedLineTradeAgreement//ram:ChargeAmount')).toEqual(['250.00'])
     expect(read(xml, '//ram:SpecifiedLineTradeDelivery/ram:BilledQuantity')).toEqual(['1'])
-    expect(read(xml, `${settlement}/ram:SpecifiedTradePaymentTerms`)).toEqual([])
+    // BR-CO-25: a positive amount due says how it is settled.
+    expect(read(xml, `${settlement}/ram:SpecifiedTradePaymentTerms/ram:Description`)).toEqual([
+      'Der Betrag wird mit der Rechnung RE-2026-0003 verrechnet; was schon bezahlt ist, wird erstattet.',
+    ])
   })
 
   it('makes a cancellation a correction of the invoice it names, with the quantities turned round', () => {

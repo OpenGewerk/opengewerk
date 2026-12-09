@@ -626,6 +626,20 @@ function paymentMeans(content: DocumentContent): string {
 function paymentTerms(content: DocumentContent): string {
   const term = content.paymentTerm
 
+  // A Rechnungskorrektur credits its amount (#330), and BR-CO-25 asks for
+  // terms whenever the amount due is above zero: it says how it is settled.
+  if (content.kind === 'credit_note' && content.corrects !== null) {
+    return (
+      '<ram:SpecifiedTradePaymentTerms>' +
+      element(
+        'ram:Description',
+        `Der Betrag wird mit der ${documentTitle(content.corrects.kind)} ${content.corrects.number} ` +
+          'verrechnet; was schon bezahlt ist, wird erstattet.',
+      ) +
+      '</ram:SpecifiedTradePaymentTerms>'
+    )
+  }
+
   if (term === null) {
     return ''
   }
