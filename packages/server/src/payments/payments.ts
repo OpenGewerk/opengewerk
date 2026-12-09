@@ -2493,6 +2493,72 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
   })
 }
 
+/** One payment of a customer as the file of the customer lists it (#1165). */
+export interface CustomerPayment extends Credit {
+  /** The day it was reversed, null while it stands. A reversed payment has no credit. */
+  readonly reversedOn: IsoDate | null
+}
+
+/**
+ * Every payment of one customer, newest first (#1165): also one that was set
+ * off or paid back in full and so stands in no open item, and one reversed,
+ * marked so. From here a payment recorded by mistake is reversed like from
+ * the open items, with what it went to in the question.
+ */
+export async function paymentsOfCustomer(
+  tx: TenantTransaction,
+  customerId: CustomerId,
+): Promise<CustomerPayment[]> {
+  const rows = await tx.execute<{
+    id: string
+    customer_id: string
+    name: string
+    received_on: string
+    amount_cents: number
+    reversed_on: string | null
+    restricted: boolean
+  }>(sql`
+    select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents,
+           p.reversed_on::text as reversed_on,
+           not ${notRestricted(sql`p.customer_id`)} as restricted
+      from payments p
+      join customers c on c.id = p.customer_id
+     where p.customer_id = ${customerId}
+     order by p.received_on desc, p.created_at desc`)
+  const spreads = await spreadsOf(
+    tx,
+    rows.rows.map((row) => row.id),
+  )
+
+  return rows.rows.flatMap((row) => {
+    const spread = spreads.get(row.id)
+
+    if (spread === undefined) {
+      return []
+    }
+
+    // Reversed, it holds nothing any more: no credit to set off or pay back.
+    const own = row.reversed_on === null ? spread : { ...spread, creditCents: 0 }
+
+    return [
+      {
+        paymentId: row.id,
+        customerId: row.customer_id as CustomerId,
+        customerName: row.name,
+        receivedOn: row.received_on as IsoDate,
+        paymentCents: row.amount_cents,
+        creditCents: own.creditCents,
+        // A restricted customer's invoices stay out of every list (#1169).
+        spread: row.restricted ? { ...own, invoices: [] } : own,
+        restricted: row.restricted,
+        onInvoice: spread.invoices.length > 0,
+        keptByFinal: spread.invoices.some((invoice) => invoice.takenOffBy !== null),
+        reversedOn: row.reversed_on as IsoDate | null,
+      },
+    ]
+  })
+}
+
 /** What came in on one invoice, as a final invoice takes it off. */
 export interface Received {
   readonly cents: number

@@ -1476,17 +1476,29 @@ function reversalSentence(payment: {
     ...(refundedCents > 0 ? [`zurückgezahlt ${euros(refundedCents)}`] : []),
     ...(creditCents > 0 ? [`Guthaben ${euros(creditCents)}`] : []),
   ]
+
+  // All of it on invoices of a restricted customer, which are named nowhere (#1169).
+  if (went.length === 0) {
+    went.push(payment.onHiddenInvoices ? 'auf seine Rechnungen' : 'ohne Rechnung')
+  }
   const opened = payment.onHiddenInvoices
-    ? 'Was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen, und das Guthaben entfällt.'
+    ? creditCents > 0
+      ? 'Was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen, und das Guthaben entfällt. '
+      : 'Was sie auf seine Rechnungen gezahlt hat, ist danach wieder offen. '
     : invoices.length === 0
-      ? 'Das Guthaben entfällt.'
+      ? // Paid back in full, it has no credit left to lose (#1165).
+        creditCents > 0
+        ? 'Das Guthaben entfällt. '
+        : ''
       : invoices.length === 1
-        ? 'Die Rechnung ist danach wieder um ihren Betrag offen.'
-        : 'Jede dieser Rechnungen ist danach wieder um ihren Betrag offen.'
+        ? 'Die Rechnung ist danach wieder um ihren Betrag offen. '
+        : 'Jede dieser Rechnungen ist danach wieder um ihren Betrag offen. '
+  // A refund made from it goes back with it.
+  const refund = refundedCents > 0 ? ', auch die Rückzahlung' : ''
 
   return (
     `Zahlung vom ${date(payment.receivedOn)} über ${euros(payment.paymentCents)}: ${went.join(', ')}. ` +
-    `Das Storno bucht die Zahlung mit allem zurück, was aus ihr gebucht ist. ${opened} ` +
+    `Das Storno bucht die Zahlung mit allem zurück, was aus ihr gebucht ist${refund}. ${opened}` +
     'Die Buchungen bleiben im Journal stehen.'
   )
 }

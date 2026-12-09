@@ -30,6 +30,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   danach noch gefordert sind; die Summe stimmt, die Aufteilung je Satz nicht immer (#1236). Eine Rechnungskorrektur
   nimmt nicht mehr zurück, als neben einem gewährten Skonto noch steht. Nach einer Korrektur rechnet das Skonto mit dem, was die Rechnung noch fordert, zum gedruckten Satz und bis zum gedruckten Tag.
 
+- Jede Zahlung eines Kunden in seiner Kundenakte (#1165). Unter „Offene Posten“ steht die Karte „Zahlungen“: jede
+  Zahlung, die neueste oben, mit Betrag, wohin das Geld ging und Stand (Guthaben, Erledigt, Storniert), und
+  „Stornieren“ mit derselben Rückfrage wie in den offenen Posten. Bisher stand eine Zahlung, die ganz Guthaben war und
+  danach zurückgezahlt wurde, an keiner Stelle mehr, und ein Erfassungsfehler ließ sich nicht stornieren. Das Storno
+  einer zurückgezahlten Zahlung bucht die Rückzahlung mit zurück, und die Rückfrage sagt das jetzt. Die Kundenakte
+  neben der Kundenliste zeigt beide Karten jetzt auch; „Offene Posten“ fehlte dort seit #327 (#1240). Damit das
+  Bündelbudget des Büros hält, lädt die Kundenliste die beiden Karten und das Formular eines neuen Auftrags erst, wenn
+  sie gebraucht werden; ihr erstes Bündel sinkt von 449,9 auf 387,5 kB.
 - Rechnungskorrektur über den Rest einer Dauerrechnung nach einer Kündigung (#1040). Geht der Zeitraum einer
   festgeschriebenen Dauerrechnung über das Ende ihres gekündigten Wartungsvertrags hinaus, nennt der Dialog der Kündigung
   sie, und an der Rechnung steht, was anteilig nach Tagen berechnet bleibt. „Rechnungskorrektur über den Rest“ legt den

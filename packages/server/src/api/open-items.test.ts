@@ -2426,3 +2426,130 @@ describe('the deadline of an open invoice', () => {
     expect(await kinds(reader)).not.toContain('invoice.overdue')
   })
 })
+
+describe('every payment of a customer (#1165)', () => {
+  it('lists settled and reversed ones too, newest first, and from there a paid-back one is reversed', async () => {
+    const west = await business('Elektro West GmbH', { chart: 'skr03' })
+    const invoice = await issued(west)
+    const list = async (of: Business, customerId: string) =>
+      (
+        await http()
+          .get(`/payments?customerId=${customerId}`)
+          .set('x-test-identity', of.office)
+          .expect(200)
+      ).body as {
+        paymentId: string
+        creditCents: number
+        reversedOn: string | null
+        spread: { invoices: { number: string | null }[]; refundedCents: number }
+      }[]
+
+    // All credit, paid back in full: it stands in no open item any more.
+    const { payment: back } = await paid(west, { amountCents: 8_000, shares: [] })
+
+    await http()
+      .post(`/payments/${back.id}/refunds`)
+      .set('x-test-identity', west.office)
+      .send({ amountCents: 8_000, on: today })
+      .expect(201)
+
+    // Paid on the invoice in full, and one reversed.
+    const { payment: onInvoice } = await paid(west, {
+      amountCents: gross,
+      shares: [{ documentId: invoice.id, amountCents: gross }],
+    })
+    const { payment: wrong } = await paid(west, { amountCents: 500, shares: [] })
+
+    await http()
+      .post(`/payments/${wrong.id}/reversal`)
+      .set('x-test-identity', west.office)
+      .expect(200)
+    // Of the other customer, not in the list.
+    await paid(west, { amountCents: 700, shares: [], customerId: west.otherCustomerId })
+
+    expect((await openItemsOf(west, west.customerId)).credits).toEqual([])
+
+    const payments = await list(west, west.customerId)
+
+    expect(payments.map((payment) => payment.paymentId)).toEqual([wrong.id, onInvoice.id, back.id])
+    expect(payments[0]).toMatchObject({ creditCents: 0, reversedOn: today })
+    expect(payments[1]).toMatchObject({ creditCents: 0, reversedOn: null })
+    expect(payments[1]?.spread.invoices).toHaveLength(1)
+    expect(JSON.stringify(payments)).toContain(String(invoice.number))
+    expect(payments[2]).toMatchObject({
+      creditCents: 0,
+      reversedOn: null,
+      spread: { invoices: [], refundedCents: 8_000 },
+    })
+
+    // The paid-back payment is reversed from here, its refund with it.
+    await http()
+      .post(`/payments/${back.id}/reversal`)
+      .set('x-test-identity', west.office)
+      .send({ creditCents: 0, releasedCents: 0 })
+      .expect(200)
+    expect((await list(west, west.customerId))[2]).toMatchObject({ reversedOn: today })
+
+    // Every booking of it is reversed, the refund's as well.
+    const bookings = await bookingsOfPayment(back.id)
+    const regular = bookings.filter((entry) => entry.kind === 'regular')
+
+    expect(regular.length).toBeGreaterThan(0)
+    expect(
+      bookings
+        .filter((entry) => entry.kind === 'reversal')
+        .map((entry) => entry.reverses_id)
+        .sort(),
+    ).toEqual(regular.map((entry) => entry.id).sort())
+
+    // Restricted on a request for deletion, the customer's payments stay, the
+    // numbers of his invoices do not (#1169).
+    const office = await admin.connect()
+    let broken: Error | undefined
+
+    try {
+      await office.query('begin')
+      await office.query("select set_config('app.user_id', 'lena', true)")
+      await office.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'lena')`,
+        [west.id, west.customerId, today],
+      )
+      await office.query('commit')
+    } catch (error) {
+      await office.query('rollback').catch((failed: unknown) => {
+        broken = failed instanceof Error ? failed : new Error(String(failed))
+      })
+      throw error
+    } finally {
+      office.release(broken)
+    }
+
+    const hidden = await http()
+      .get(`/payments?customerId=${west.customerId}`)
+      .set('x-test-identity', west.office)
+      .expect(200)
+
+    expect((hidden.body as { paymentId: string }[]).map((payment) => payment.paymentId)).toEqual([
+      wrong.id,
+      onInvoice.id,
+      back.id,
+    ])
+    expect((hidden.body as unknown[])[1]).toMatchObject({
+      restricted: true,
+      onInvoice: true,
+      spread: { invoices: [] },
+    })
+    expect(JSON.stringify(hidden.body)).not.toContain(String(invoice.number))
+
+    // Nobody else reads them: another business, nor a technician.
+    const south = await business('Elektro Süd GmbH')
+
+    expect(await list(south, west.customerId)).toEqual([])
+    await http()
+      .get(`/payments?customerId=${west.customerId}`)
+      .set('x-test-identity', as(west.id, 'technician'))
+      .expect(403)
+    await http().get('/payments?customerId=nichts').set('x-test-identity', west.office).expect(404)
+  })
+})

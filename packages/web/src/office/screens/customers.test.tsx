@@ -232,6 +232,21 @@ describe('the list of customers', () => {
     )
   })
 
+  it.each([2560, 3200])(
+    'shows what is open and every payment in the record beside the list too, %i pixels wide (#1165)',
+    async (width) => {
+      windowOf(width)
+      server.put('customers', customer('c-1', 'Familie Berg', 'private', 'Hamburg'))
+      await mount('/')
+
+      const record = await screen.findByRole('region', { name: 'Kundenakte' })
+
+      // Asked of the server, which this test does not answer: each card says so.
+      expect(await within(record).findByText('Offene Posten')).toBeDefined()
+      expect(await within(record).findByText('Zahlungen')).toBeDefined()
+    },
+  )
+
   it('says how the first customer comes about while there is none', async () => {
     await mount('/')
 

@@ -42,6 +42,19 @@ export interface Credit {
   readonly keptByFinal: boolean
 }
 
+/** One payment of a customer as the file of the customer lists it (#1165). */
+export interface CustomerPayment extends Credit {
+  /** The day it was reversed, null while it stands. */
+  readonly reversedOn: IsoDate | null
+}
+
+/** Every payment of one customer, newest first, also settled and reversed ones. */
+export function customerPayments(customerId: string): Promise<readonly CustomerPayment[]> {
+  return request<readonly CustomerPayment[]>(
+    `/payments?customerId=${encodeURIComponent(customerId)}`,
+  )
+}
+
 export interface OpenItems {
   readonly invoices: readonly OpenInvoice[]
   readonly credits: readonly Credit[]

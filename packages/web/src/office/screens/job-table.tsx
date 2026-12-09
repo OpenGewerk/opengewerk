@@ -5,7 +5,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 
 import { jobKindLabel, jobKindOf } from '../../app/labels.js'
-import { JobState } from './jobs.js'
+import { JobState } from './job-state.js'
 
 /**
  * The jobs of a customer, a site or an installation, as the table cards of

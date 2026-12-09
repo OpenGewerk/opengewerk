@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InRouter } from '../../app/in-router.js'
 import type { OpenItems } from '../../session/open-items.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
+import { CustomerPaymentsCard } from './customer-payments.js'
 import { OpenItemsCard, OpenItemsScreen } from './open-items.js'
 
 /**
@@ -52,7 +53,7 @@ function signedInAs(rights?: readonly string[]) {
 
 let client: QueryClient
 
-function mount(cached?: OpenItems, what: 'screen' | 'card' = 'screen') {
+function mount(cached?: OpenItems, what: 'screen' | 'card' | 'payments' = 'screen') {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
   if (cached !== undefined) {
@@ -62,7 +63,13 @@ function mount(cached?: OpenItems, what: 'screen' | 'card' = 'screen') {
   render(
     <QueryClientProvider client={client}>
       <InRouter>
-        {what === 'screen' ? <OpenItemsScreen /> : <OpenItemsCard customerId="c-2" />}
+        {what === 'screen' ? (
+          <OpenItemsScreen />
+        ) : what === 'card' ? (
+          <OpenItemsCard customerId="c-2" />
+        ) : (
+          <CustomerPaymentsCard customerId="c-2" />
+        )}
       </InRouter>
     </QueryClientProvider>,
   )
@@ -1096,5 +1103,95 @@ describe('the open items', () => {
     expect(screen.queryByRole('button', { name: /verrechnen/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /zurückzahlen/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /stornieren/ })).toBeNull()
+  })
+})
+
+describe('the payments in the file of a customer (#1165)', () => {
+  const settled = (over: Record<string, unknown>) => ({
+    ...credit,
+    creditCents: 0,
+    spread: { invoices: [], refundedCents: 0, creditCents: 0 },
+    onInvoice: false,
+    reversedOn: null,
+    ...over,
+  })
+  const payments = [
+    { ...credit, paymentId: 'p-9', reversedOn: null },
+    settled({
+      paymentId: 'p-8',
+      receivedOn: '2026-09-22',
+      paymentCents: 12_000,
+      spread: { invoices: [], refundedCents: 12_000, creditCents: 0 },
+    }),
+    settled({
+      paymentId: 'p-7',
+      receivedOn: '2026-06-02',
+      paymentCents: 38_000,
+      spread: {
+        invoices: [{ number: 'RE-2026-0142', amountCents: 38_000 }],
+        refundedCents: 0,
+        creditCents: 0,
+      },
+      onInvoice: true,
+      reversedOn: '2026-06-03',
+    }),
+  ]
+
+  beforeEach(() => {
+    serverSays('GET', '/payments?customerId=c-2', payments)
+  })
+
+  it('lists each payment with where it went and how it stands, a reversed one without a button', async () => {
+    signedInAs()
+    mount(undefined, 'payments')
+
+    expect(await screen.findByText(/^Ohne Rechnung, zurückgezahlt 120,00\s€$/)).toBeDefined()
+    expect(
+      screen.getByText(/^RE-2026-0142 mit 380,00\s€, storniert am 03\.06\.2026$/),
+    ).toBeDefined()
+    expect(screen.getByText(/^RE-2026-0219 mit 1\.244,70\s€, Guthaben 50,00\s€$/)).toBeDefined()
+    expect(screen.getAllByRole('button', { name: /stornieren$/ })).toHaveLength(2)
+    expect(
+      screen.queryByRole('button', { name: /Zahlung vom 02\.06\.2026 über 380,00\s€ stornieren/ }),
+    ).toBeNull()
+  })
+
+  it('reverses one paid back in full, its refund with it, and asks the server only once confirmed', async () => {
+    signedInAs()
+    serverSays('POST', '/payments/p-8/reversal', { id: 'p-8', reversedOn: '2026-10-09' })
+    mount(undefined, 'payments')
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: /Zahlung vom 22\.09\.2026 über 120,00\s€ stornieren/,
+      }),
+    )
+
+    const asking = await screen.findByRole('alertdialog', { name: 'Zahlung stornieren' })
+
+    expect(asking.textContent).toContain(
+      'zurückgezahlt 120,00 €. Das Storno bucht die Zahlung mit allem zurück, was aus ihr gebucht ist, auch die Rückzahlung. Die Buchungen bleiben im Journal stehen.',
+    )
+    expect(asking.textContent).not.toContain('Guthaben entfällt')
+    expect(calls.some((call) => call.path === '/payments/p-8/reversal')).toBe(false)
+
+    await person.click(within(asking).getByRole('button', { name: 'Stornieren' }))
+
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/payments/p-8/reversal')
+          ?.body,
+      ).toEqual({ creditCents: 0 })
+    })
+  })
+
+  it('offers no reversal to whoever only reads payments', async () => {
+    signedInAs(['payment.read'])
+    mount(undefined, 'payments')
+
+    expect(await screen.findByText(/^Ohne Rechnung, zurückgezahlt 120,00\s€$/)).toBeDefined()
+    expect(screen.queryAllByRole('button', { name: /stornieren$/ })).toHaveLength(0)
   })
 })
