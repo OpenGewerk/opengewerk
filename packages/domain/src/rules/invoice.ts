@@ -163,8 +163,8 @@ export interface RateLeft {
  * rounded. On its own each correction rounds its tax by itself, and two that
  * together take back everything could take back a cent more than was charged.
  * The tax of a rate then differs from its net times the rate by a cent or two,
- * never more than `maxDriftCents`, which the rules of the e-invoice allow
- * (BR-CO-17).
+ * which the rules of the e-invoice allow (BR-CO-17); by `maxDriftCents` at
+ * most, unless that would take back more tax than is left.
  *
  * A rate the invoice no longer has, or one the correction would take below
  * nought, stays as the lines reckon it: issuing refuses it anyway.
