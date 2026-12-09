@@ -1722,7 +1722,7 @@ describe('the parts of a payment after a correction (#1236)', () => {
     }
   })
 
-  it('moves the parts of a payment kept outside the journal without booking them', async () => {
+  it('books the move of a payment from before the chart as a change in the period of the correction', async () => {
     const cash = await booking('Ist-Betrieb, Zahlung vor dem Kontenrahmen', true)
     const at = (path: string) => http().post(path).set('x-test-identity', cash.office)
 
@@ -1789,9 +1789,10 @@ describe('the parts of a payment after a correction (#1236)', () => {
       [paid.payment.id],
     )
 
-    // The parts move, as for any payment; the journal never had them.
+    // Its tax was declared before the chart; the change is declared now, as
+    // giving back a release of it is (section 17 (1) UStG).
     expect(rows).toHaveLength(1)
-    expect(Number(rows[0]?.booked)).toBe(0)
+    expect(Number(rows[0]?.booked)).toBe(1)
   })
 
   it('books the move of a part set off from a credit after the chart was chosen', async () => {
@@ -1874,7 +1875,7 @@ describe('the parts of a payment after a correction (#1236)', () => {
     expect(rows.map((row) => Number(row.booked))).toEqual([1])
   })
 
-  it('books the share of the move that the booked part of a payment stands for', async () => {
+  it('books the whole move of a payment paid on the invoice before and after the chart', async () => {
     const cash = await booking('Ist-Betrieb, eine Zahlung vor und nach dem Kontenrahmen', true)
     const at = (path: string) => http().post(path).set('x-test-identity', cash.office)
 
@@ -1960,7 +1961,7 @@ describe('the parts of a payment after a correction (#1236)', () => {
     )
     const due = accountFor('skr03', 'output_vat_standard', '2026-09-20').number
 
-    // Half of the money is booked: half of the tax at 19 % moves.
+    // Before or after the chart, the change is booked in full.
     expect(standardTax).not.toBe(0)
     expect(
       lines.rows
@@ -1970,6 +1971,6 @@ describe('the parts of a payment after a correction (#1236)', () => {
             sum + (line.side === 'debit' ? Number(line.amount_cents) : -Number(line.amount_cents)),
           0,
         ),
-    ).toBe(-Math.round(standardTax / 2))
+    ).toBe(-standardTax)
   })
 })
