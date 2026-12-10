@@ -10,7 +10,6 @@ export interface DunningLevel {
   readonly afterDays: number
   readonly termDays: number
   readonly feeConsumerCents: number
-  readonly feeBusinessCents: number
 }
 
 /** An overdue invoice proposed for its next level. */
@@ -22,6 +21,8 @@ export interface Proposal {
   readonly lastRemindedOn: IsoDate | null
   /** What a reminder of it would ask for on top: fee, interest, flat sum. */
   readonly claimCents: number
+  /** The draft of a reminder of it the office is at work on: opened, not written again. */
+  readonly draftId: string | null
 }
 
 export interface Held {

@@ -112,6 +112,7 @@ interface Proposals {
   readonly proposed: readonly {
     invoice: { documentId: string }
     level: { position: number; name: string }
+    draftId: string | null
   }[]
   readonly held: readonly { invoice: { documentId: string }; reason: string }[]
 }
@@ -222,21 +223,18 @@ describe('the Mahnwesen (#328)', () => {
             afterDays: 5,
             termDays: 7,
             feeConsumerCents: 0,
-            feeBusinessCents: 0,
           },
           {
             name: '1. Mahnung',
             afterDays: 14,
             termDays: 7,
             feeConsumerCents: 0,
-            feeBusinessCents: 500,
           },
           {
             name: '2. Mahnung',
             afterDays: 14,
             termDays: 7,
             feeConsumerCents: 0,
-            feeBusinessCents: 500,
           },
         ],
       })
@@ -466,9 +464,9 @@ describe('the Mahnwesen (#328)', () => {
 
     for (const levels of [
       [],
-      [{ name: ' ', afterDays: 5, termDays: 7, feeConsumerCents: 0, feeBusinessCents: 0 }],
-      [{ name: 'Mahnung', afterDays: 5, termDays: 0, feeConsumerCents: 0, feeBusinessCents: 0 }],
-      [{ name: 'Mahnung', afterDays: 5, termDays: 7, feeConsumerCents: -1, feeBusinessCents: 0 }],
+      [{ name: ' ', afterDays: 5, termDays: 7, feeConsumerCents: 0 }],
+      [{ name: 'Mahnung', afterDays: 5, termDays: 0, feeConsumerCents: 0 }],
+      [{ name: 'Mahnung', afterDays: 5, termDays: 7, feeConsumerCents: -1 }],
       [null],
     ]) {
       await http().put('/dunning/levels').set('x-test-identity', owner).send({ levels }).expect(422)
@@ -550,7 +548,7 @@ describe('the Mahnwesen (#328)', () => {
     expect((refused.body as { message: string }).message).toMatch(/nicht mehr offen/u)
   })
 
-  it('issues no reminder whose day to pay is not after it', async () => {
+  it('keeps the head of a reminder out of the route of documents', async () => {
     const north = await business('Elektro Nordkap GmbH')
     const someone = await customer(north)
 
@@ -568,23 +566,35 @@ describe('the Mahnwesen (#328)', () => {
         .expect(201)
     ).body as { id: string }
 
-    // Its date moved past the day to pay at the route of documents.
-    await http()
-      .patch(`/documents/${draft.id}`)
-      .set('x-test-identity', north.office)
-      .send({ documentDate: '2026-10-10' })
-      .expect(200)
+    // The date would move the day to pay along at issuing, the texts are
+    // printed and not shown on the screen of a reminder.
+    for (const change of [
+      { documentDate: '2026-01-01' },
+      { closingText: 'Zahlung bitte bar an den Monteur.' },
+      { subject: 'Rechnung' },
+      { paymentTermDays: 60 },
+    ]) {
+      await http()
+        .patch(`/documents/${draft.id}`)
+        .set('x-test-identity', north.office)
+        .send(change)
+        .expect(409)
+    }
 
-    const refused = await http()
-      .post(`/documents/${draft.id}/issue`)
-      .set('x-test-identity', north.office)
-      .send({})
-      .expect(422)
-
-    expect((refused.body as { message: string }).message).toMatch(/Zahlen bis/u)
+    // Issued on a later day, it is dated then all the same.
+    on('2026-09-26')
+    expect(
+      (
+        await http()
+          .post(`/documents/${draft.id}/issue`)
+          .set('x-test-identity', north.office)
+          .send({})
+          .expect(201)
+      ).body,
+    ).toMatchObject({ documentDate: '2026-09-26' })
   })
 
-  it('issues no reminder that a hold or another reminder overtook since its draft', async () => {
+  it('issues no reminder a hold overtook, and writes one draft at a time', async () => {
     const west = await business('Elektro Westküste GmbH')
     const someone = await customer(west)
 
@@ -620,26 +630,31 @@ describe('the Mahnwesen (#328)', () => {
       /Mahnsperre/u,
     )
 
-    // Two drafts of the same level: the second finds the level reached.
+    // One draft at a time: the proposal opens it, a second is refused.
     const one = await draft(twice.id)
-    const other = await draft(twice.id)
 
-    await issue(one).expect(201)
-    expect(((await issue(other).expect(422)).body as { message: string }).message).toMatch(
-      /auf dieser Stufe/u,
-    )
+    expect((await proposals(west)).proposed).toMatchObject([
+      { invoice: { documentId: twice.id }, draftId: one },
+    ])
+
+    const second = await http()
+      .post('/dunning/notices')
+      .set('x-test-identity', west.office)
+      .send({ invoiceIds: [twice.id] })
+      .expect(422)
+
+    expect((second.body as { message: string }).message).toMatch(/schon den Entwurf/u)
   })
 
-  it('credits the fee of a reminder before the default against the flat sum', async () => {
+  it('asks a consumer for the fee only once the default began', async () => {
     const south = await business('Elektro Südpfalz GmbH')
-    const someone = await customer(south)
+    const someone = await customer(south, false)
     const owner = as(south.id, 'owner')
     const level = (name: string, afterDays: number) => ({
       name,
       afterDays,
       termDays: 7,
-      feeConsumerCents: 0,
-      feeBusinessCents: 500,
+      feeConsumerCents: 250,
     })
 
     await http()
@@ -654,18 +669,17 @@ describe('the Mahnwesen (#328)', () => {
 
     on('2026-09-25')
 
-    // Before the default the fee is asked for; the reminder begins the default.
+    // The reminder that brings the default about costs nothing.
     expect((await remind(south, [issued.id])).content?.dunning).toMatchObject({
-      feeCents: 500,
+      feeCents: 0,
       flatSumCents: 0,
     })
 
     on('2026-10-09')
 
-    // In default the flat sum, less the fee asked for before: 40,00 € in all.
     expect((await remind(south, [issued.id])).content?.dunning).toMatchObject({
-      feeCents: 0,
-      flatSumCents: 3_500,
+      feeCents: 250,
+      flatSumCents: 0,
     })
   })
 

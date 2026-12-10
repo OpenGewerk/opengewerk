@@ -1444,6 +1444,8 @@ async function datedForIssue(
 
   if (reminder) {
     await movedTerm(tx, document.id as DocumentId, document.documentDate as IsoDate, today)
+    // The one change of a reminder's head outside the Mahnwesen (0185).
+    await tx.execute(sql`select set_config('app.dating_reminder', 'on', true)`)
   }
 
   const [dated] = await tx
@@ -1451,6 +1453,10 @@ async function datedForIssue(
     .set({ documentDate: today })
     .where(eq(documents.id, document.id))
     .returning()
+
+  if (reminder) {
+    await tx.execute(sql`select set_config('app.dating_reminder', '', true)`)
+  }
 
   return dated ?? document
 }

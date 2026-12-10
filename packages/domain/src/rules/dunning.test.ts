@@ -115,7 +115,7 @@ describe('the flat sum of section 288 (5) BGB (#328)', () => {
 })
 
 describe('what a reminder asks for (#328)', () => {
-  const level = { position: 2, name: '1. Mahnung', feeConsumerCents: 0, feeBusinessCents: 500 }
+  const level = { position: 2, name: '1. Mahnung', feeConsumerCents: 0 }
   const hoffmann = {
     number: 'RE-2026-0219',
     documentDate: day('2026-09-05'),
@@ -126,7 +126,6 @@ describe('what a reminder asks for (#328)', () => {
     openCents: 114_200,
     flatSumAskedBefore: false,
     interestAskedUntil: null,
-    feesAskedBefore: 0,
   }
 
   it('asks for the open amount, the interest since the first reminder and the flat sum, the fee in it', () => {
@@ -163,7 +162,7 @@ describe('what a reminder asks for (#328)', () => {
 
   it('asks for no interest and no flat sum with the reminder that begins the default', () => {
     const first = dunningOf(shippedRules, {
-      level: { ...level, position: 1, name: 'Zahlungserinnerung', feeBusinessCents: 0 },
+      level: { ...level, position: 1, name: 'Zahlungserinnerung' },
       on: day('2026-10-09'),
       payUntil: day('2026-10-16'),
       debtor: 'business',
@@ -176,7 +175,7 @@ describe('what a reminder asks for (#328)', () => {
     // The 30 days after the receipt end on the day of the reminder: the default
     // begins that day, and nothing is owed for it yet.
     const sameDay = dunningOf(shippedRules, {
-      level: { ...level, position: 1, name: 'Zahlungserinnerung', feeBusinessCents: 0 },
+      level: { ...level, position: 1, name: 'Zahlungserinnerung' },
       on: day('2026-10-19'),
       payUntil: day('2026-10-26'),
       debtor: 'business',
@@ -214,38 +213,18 @@ describe('what a reminder asks for (#328)', () => {
     expect(again.feeCents).toBe(0)
   })
 
-  it('asks a business for the fee of the level only while none of the invoices is in default', () => {
-    const before = dunningOf(shippedRules, {
-      level,
-      on: day('2026-09-25'),
-      payUntil: day('2026-10-02'),
-      debtor: 'business',
-      invoices: [{ ...hoffmann, firstReminderOn: null }],
-    })
+  it('asks for no fee with the reminder that brings the default about', () => {
+    for (const debtor of ['business', 'consumer'] as const) {
+      const first = dunningOf(shippedRules, {
+        level: { ...level, feeConsumerCents: 250 },
+        on: day('2026-09-25'),
+        payUntil: day('2026-10-02'),
+        debtor,
+        invoices: [{ ...hoffmann, firstReminderOn: null }],
+      })
 
-    expect(before).toMatchObject({ feeCents: 500, flatSumCents: 0, interestCents: 0 })
-  })
-
-  it('credits the fee an earlier reminder asked for against the flat sum', () => {
-    const later = dunningOf(shippedRules, {
-      level,
-      on: day('2026-10-09'),
-      payUntil: day('2026-10-16'),
-      debtor: 'business',
-      invoices: [{ ...hoffmann, feesAskedBefore: 500 }],
-    })
-
-    // 5,00 € fee before, 35,00 € now: the flat sum of 40,00 € in all.
-    expect(later).toMatchObject({ feeCents: 0, flatSumCents: 3_500 })
-    expect(
-      dunningOf(shippedRules, {
-        level,
-        on: day('2026-10-09'),
-        payUntil: day('2026-10-16'),
-        debtor: 'business',
-        invoices: [{ ...hoffmann, feesAskedBefore: 6_000 }],
-      }).flatSumCents,
-    ).toBe(0)
+      expect(first).toMatchObject({ feeCents: 0, flatSumCents: 0, interestCents: 0 })
+    }
   })
 
   it('asks for the interest only since the last reminder, which asked for it up to its date', () => {

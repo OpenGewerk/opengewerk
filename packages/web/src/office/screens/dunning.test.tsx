@@ -91,7 +91,6 @@ const reminder: DunningLevel = {
   afterDays: 5,
   termDays: 7,
   feeConsumerCents: 0,
-  feeBusinessCents: 0,
 }
 
 const proposals: Proposals = {
@@ -103,6 +102,7 @@ const proposals: Proposals = {
       reachedName: null,
       lastRemindedOn: null,
       claimCents: 0,
+      draftId: null,
     },
   ],
   held: [
@@ -129,7 +129,7 @@ beforeEach(() => {
   serverSays('GET', '/dunning/customers/c-1', { mode: 'proposed' })
   serverSays('GET', '/dunning/levels', [
     reminder,
-    { ...reminder, position: 2, name: '1. Mahnung', afterDays: 14, feeBusinessCents: 500 },
+    { ...reminder, position: 2, name: '1. Mahnung', afterDays: 14, feeConsumerCents: 250 },
   ])
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -176,6 +176,24 @@ describe('the proposals of the Mahnwesen', () => {
     await waitFor(() => {
       expect(synchronised).toBe(1)
     })
+  })
+
+  it('opens the draft the office is at work on instead of writing a second one', async () => {
+    signedInAs(['office'])
+    serverSays('GET', '/dunning/proposals', {
+      ...proposals,
+      proposed: proposals.proposed.map((each) => ({ ...each, draftId: 'notice-0' })),
+    })
+    render(inQueries(<DunningScreen />))
+
+    expect(
+      await screen.findByRole('button', {
+        name: 'Entwurf der Mahnung zur Rechnung RE-2026-0005 öffnen',
+      }),
+    ).toBeTruthy()
+    expect(
+      screen.queryByRole('button', { name: 'Mahnung zur Rechnung RE-2026-0005 anlegen' }),
+    ).toBeNull()
   })
 
   it('offers no hold and no release without the right to change payments', async () => {
@@ -328,14 +346,12 @@ describe('the levels of the Mahnwesen in the settings', () => {
               afterDays: 5,
               termDays: 7,
               feeConsumerCents: 0,
-              feeBusinessCents: 0,
             },
             {
               name: '1. Mahnung',
               afterDays: 14,
               termDays: 7,
               feeConsumerCents: 250,
-              feeBusinessCents: 500,
             },
           ],
         },

@@ -13306,13 +13306,6 @@
           "notNull": true,
           "default": 0
         },
-        "fee_business_cents": {
-          "name": "fee_business_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamp with time zone",
@@ -13379,7 +13372,7 @@
         },
         "dunning_levels_fees": {
           "name": "dunning_levels_fees",
-          "value": "\"dunning_levels\".\"fee_consumer_cents\" between 0 and 100000 and \"dunning_levels\".\"fee_business_cents\" between 0 and 100000"
+          "value": "\"dunning_levels\".\"fee_consumer_cents\" between 0 and 100000"
         }
       },
       "isRLSEnabled": false

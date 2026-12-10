@@ -45,14 +45,13 @@ CREATE TABLE "dunning_levels" (
 	"after_days" integer NOT NULL,
 	"term_days" integer NOT NULL,
 	"fee_consumer_cents" integer DEFAULT 0 NOT NULL,
-	"fee_business_cents" integer DEFAULT 0 NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "dunning_levels_position" UNIQUE("tenant_id","position"),
 	CONSTRAINT "dunning_levels_position_positive" CHECK ("dunning_levels"."position" > 0),
 	CONSTRAINT "dunning_levels_name" CHECK (length(btrim("dunning_levels"."name")) between 1 and 60),
 	CONSTRAINT "dunning_levels_after_days" CHECK ("dunning_levels"."after_days" between 0 and 365),
 	CONSTRAINT "dunning_levels_term_days" CHECK ("dunning_levels"."term_days" between 1 and 365),
-	CONSTRAINT "dunning_levels_fees" CHECK ("dunning_levels"."fee_consumer_cents" between 0 and 100000 and "dunning_levels"."fee_business_cents" between 0 and 100000)
+	CONSTRAINT "dunning_levels_fees" CHECK ("dunning_levels"."fee_consumer_cents" between 0 and 100000)
 );
 --> statement-breakpoint
 ALTER TABLE "dunning_levels" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -169,18 +168,42 @@ CREATE CONSTRAINT TRIGGER "dunning_notice_made_in_dunning" AFTER INSERT OR UPDAT
 	DEFERRABLE INITIALLY DEFERRED
 	FOR EACH ROW WHEN (new.kind::text = 'dunning_notice')
 	EXECUTE FUNCTION "dunning_notice_made_in_dunning"();--> statement-breakpoint
+-- Nor does its head change outside the Mahnwesen: date, texts, period,
+-- taxation, terms and what it hangs on, which the screen of a reminder does
+-- not show and the PDF prints. Its date moves only when it is issued, under
+-- the mark `app.dating_reminder` the issuing sets for that one statement.
 CREATE FUNCTION "dunning_notice_keeps_its_kind"() RETURNS trigger
 	LANGUAGE plpgsql
 	SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
-	RAISE EXCEPTION 'Belegart und Kunde einer Mahnung legt das Mahnwesen fest.'
-		USING ERRCODE = 'OG023';
+	IF new.kind IS DISTINCT FROM old.kind
+	   OR new.customer_id IS DISTINCT FROM old.customer_id
+	   OR new.job_id IS DISTINCT FROM old.job_id
+	   OR new.site_id IS DISTINCT FROM old.site_id
+	   OR new.installation_id IS DISTINCT FROM old.installation_id
+	   OR new.service_from IS DISTINCT FROM old.service_from
+	   OR new.service_until IS DISTINCT FROM old.service_until
+	   OR new.subject IS DISTINCT FROM old.subject
+	   OR new.intro_text IS DISTINCT FROM old.intro_text
+	   OR new.closing_text IS DISTINCT FROM old.closing_text
+	   OR new.tax_treatment IS DISTINCT FROM old.tax_treatment
+	   OR new.payment_term_days IS DISTINCT FROM old.payment_term_days
+	   OR new.cash_discount_hundredths IS DISTINCT FROM old.cash_discount_hundredths
+	   OR new.cash_discount_days IS DISTINCT FROM old.cash_discount_days
+	   OR new.store_id IS DISTINCT FROM old.store_id
+	   OR new.field_values IS DISTINCT FROM old.field_values
+	   OR (new.document_date IS DISTINCT FROM old.document_date
+	       AND coalesce(current_setting('app.dating_reminder', true), '') <> 'on') THEN
+		RAISE EXCEPTION 'Kopf, Kunde und Belegart einer Mahnung legt das Mahnwesen fest.'
+			USING ERRCODE = 'OG023';
+	END IF;
+
+	RETURN new;
 END;
 $$;--> statement-breakpoint
 CREATE TRIGGER "dunning_notice_keeps_its_kind" BEFORE UPDATE ON "documents"
-	FOR EACH ROW WHEN (old.kind::text = 'dunning_notice'
-	                   AND (new.kind IS DISTINCT FROM old.kind OR new.customer_id IS DISTINCT FROM old.customer_id))
+	FOR EACH ROW WHEN (old.kind::text = 'dunning_notice')
 	EXECUTE FUNCTION "dunning_notice_keeps_its_kind"();--> statement-breakpoint
 CREATE FUNCTION "document_lines_not_on_dunning_notice"() RETURNS trigger
 	LANGUAGE plpgsql

@@ -1519,21 +1519,18 @@ async function plantDunning(base: string, today: IsoDate): Promise<void> {
         afterDays: 5,
         termDays: 7,
         feeConsumerCents: 0,
-        feeBusinessCents: 0,
       },
       {
         name: '1. Mahnung',
         afterDays: 14,
         termDays: 7,
-        feeConsumerCents: 0,
-        feeBusinessCents: 500,
+        feeConsumerCents: 250,
       },
       {
         name: '2. Mahnung',
         afterDays: 14,
         termDays: 7,
-        feeConsumerCents: 0,
-        feeBusinessCents: 500,
+        feeConsumerCents: 250,
       },
     ],
   })

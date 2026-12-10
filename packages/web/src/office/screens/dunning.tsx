@@ -60,9 +60,12 @@ function customerLink(invoice: OpenInvoice) {
 
 /** How far an invoice got, in the words of the board "Mahnwesen, Vorschlag". */
 function soFar(proposal: Proposal): string {
-  return proposal.reachedName === null || proposal.lastRemindedOn === null
-    ? 'noch nicht gemahnt'
-    : `${proposal.reachedName} vom ${date(proposal.lastRemindedOn)}`
+  const reached =
+    proposal.reachedName === null || proposal.lastRemindedOn === null
+      ? 'noch nicht gemahnt'
+      : `${proposal.reachedName} vom ${date(proposal.lastRemindedOn)}`
+
+  return proposal.draftId === null ? reached : `${reached}, Entwurf liegt vor`
 }
 
 /**
@@ -137,7 +140,17 @@ export function DunningScreen() {
           Sperren
         </Button>
       ) : null}
-      {mayWriteDocuments ? (
+      {proposal.draftId !== null ? (
+        <Button
+          size="small"
+          aria-label={`Entwurf der Mahnung zur Rechnung ${proposal.invoice.number ?? ''} öffnen`}
+          onClick={() => {
+            void navigate({ to: `/belege/${proposal.draftId ?? ''}` })
+          }}
+        >
+          Entwurf öffnen
+        </Button>
+      ) : mayWriteDocuments ? (
         <Button
           size="small"
           aria-label={`Mahnung zur Rechnung ${proposal.invoice.number ?? ''} anlegen`}

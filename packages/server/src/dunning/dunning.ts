@@ -52,7 +52,6 @@ export interface DunningLevel {
   readonly afterDays: number
   readonly termDays: number
   readonly feeConsumerCents: number
-  readonly feeBusinessCents: number
 }
 
 /**
@@ -68,7 +67,6 @@ export const startingLevels: readonly DunningLevel[] = [
     afterDays: 5,
     termDays: 7,
     feeConsumerCents: 0,
-    feeBusinessCents: 0,
   },
   {
     position: 2,
@@ -76,7 +74,6 @@ export const startingLevels: readonly DunningLevel[] = [
     afterDays: 14,
     termDays: 7,
     feeConsumerCents: 0,
-    feeBusinessCents: 0,
   },
   {
     position: 3,
@@ -84,7 +81,6 @@ export const startingLevels: readonly DunningLevel[] = [
     afterDays: 14,
     termDays: 7,
     feeConsumerCents: 0,
-    feeBusinessCents: 0,
   },
 ]
 
@@ -97,7 +93,6 @@ export async function levelsOf(tx: TenantTransaction): Promise<readonly DunningL
       afterDays: dunningLevels.afterDays,
       termDays: dunningLevels.termDays,
       feeConsumerCents: dunningLevels.feeConsumerCents,
-      feeBusinessCents: dunningLevels.feeBusinessCents,
     })
     .from(dunningLevels)
     .orderBy(asc(dunningLevels.position))
@@ -130,7 +125,6 @@ export function levelsProblem(levels: unknown): string | null {
       ['afterDays', 0, 365, 'Abstand in Tagen'],
       ['termDays', 1, 365, 'neue Frist in Tagen'],
       ['feeConsumerCents', 0, largestFeeCents, 'Gebühr gegenüber Verbrauchern'],
-      ['feeBusinessCents', 0, largestFeeCents, 'Gebühr gegenüber Unternehmen'],
     ] as const) {
       const value = each[key]
 
@@ -158,7 +152,6 @@ export async function saveLevels(
       afterDays: level.afterDays,
       termDays: level.termDays,
       feeConsumerCents: level.feeConsumerCents,
-      feeBusinessCents: level.feeBusinessCents,
     })),
   )
 }
@@ -174,8 +167,6 @@ interface Reminded {
   readonly flatSumAsked: boolean
   /** The date of the last reminder of it, up to which that one asked for interest. */
   readonly lastIssuedOn: IsoDate | null
-  /** The fees the reminders of it asked for, credited against the flat sum. */
-  readonly fees: number
 }
 
 function dayOf(at: Date): IsoDate {
@@ -289,7 +280,6 @@ async function remindersOf(
         before?.lastIssuedOn != null && before.lastIssuedOn > (row.documentDate as IsoDate)
           ? before.lastIssuedOn
           : (row.documentDate as IsoDate),
-      fees: (before?.fees ?? 0) + (dunning?.feeCents ?? 0),
     })
   }
 
@@ -307,6 +297,8 @@ export interface Proposal {
   readonly lastRemindedOn: IsoDate | null
   /** What a reminder of it would ask for on top of the invoice: fee, interest, flat sum. */
   readonly claimCents: number
+  /** The draft of a reminder of it the office is at work on, to open rather than write again. */
+  readonly draftId: string | null
 }
 
 /** An overdue invoice held back from dunning. */
@@ -392,6 +384,7 @@ export async function proposalsOn(
       reachedName: levels.find((each) => each.position === before?.level)?.name ?? null,
       lastRemindedOn: before?.lastOn ?? null,
       claimCents: 0,
+      draftId: null,
     })
   }
 
@@ -448,7 +441,44 @@ export async function proposalsOn(
     }),
   )
 
-  return { proposed: priced, held }
+  const drafts = await draftsOf(
+    tx,
+    priced.map((each) => each.invoice.documentId),
+  )
+
+  return {
+    proposed: priced.map((each) => ({
+      ...each,
+      draftId: drafts.get(each.invoice.documentId) ?? null,
+    })),
+    held,
+  }
+}
+
+/** The open draft of a reminder of each of these invoices, by invoice. */
+export async function draftsOf(
+  tx: TenantTransaction,
+  invoiceIds: readonly string[],
+): Promise<Map<string, string>> {
+  if (invoiceIds.length === 0) {
+    return new Map()
+  }
+
+  return new Map(
+    (
+      await tx
+        .select({ invoiceId: dunningNoticeInvoices.invoiceId, documentId: documents.id })
+        .from(dunningNoticeInvoices)
+        .innerJoin(documents, eq(documents.id, dunningNoticeInvoices.documentId))
+        .where(
+          and(
+            inArray(dunningNoticeInvoices.invoiceId, [...invoiceIds] as never[]),
+            eq(documents.status, 'draft'),
+            isNull(documents.deletedAt),
+          ),
+        )
+    ).map((row) => [row.invoiceId as string, row.documentId as string]),
+  )
 }
 
 /** What is refused about a reminder the office wants to write, or null. */
@@ -496,6 +526,13 @@ export async function draftReminder(
 
   if (customerIds.size !== 1) {
     throw new DunningRefused('Eine Mahnung geht an einen Kunden.')
+  }
+
+  // One draft at a time: a second would ask for the same level again.
+  if ((await draftsOf(tx, invoiceIds)).size > 0) {
+    throw new DunningRefused(
+      'Zu dieser Rechnung gibt es schon den Entwurf einer Mahnung. Diesen festschreiben oder löschen.',
+    )
   }
 
   const held = await tx
@@ -633,7 +670,6 @@ async function factsOf(
       openCents: item?.openCents ?? 0,
       flatSumAskedBefore: reminded.get(invoiceId)?.flatSumAsked ?? false,
       interestAskedUntil: reminded.get(invoiceId)?.lastIssuedOn ?? null,
-      feesAskedBefore: reminded.get(invoiceId)?.fees ?? 0,
     })
   }
 
@@ -701,7 +737,6 @@ export async function dunningContentOf(
     afterDays: 0,
     termDays: 0,
     feeConsumerCents: 0,
-    feeBusinessCents: 0,
   }
 
   const dunning = dunningOf(rules, {
@@ -715,26 +750,22 @@ export async function dunningContentOf(
   return {
     dunning,
     text: notice.text,
-    refusal: issuing ? await issueRefusalOf(tx, document, invoiceIds, dunning) : null,
+    refusal: issuing ? await issueRefusalOf(tx, invoiceIds, dunning) : null,
   }
 }
 
 /**
  * Why a reminder may not be issued as its draft stands, or null: something
  * changed since it was written. An invoice paid, cancelled or gone, one held
- * back since, a level another reminder of one of them reached meanwhile, or a
- * day to pay by that is not after it.
+ * back since. No other reminder of them can be written while this draft
+ * stands (`draftReminder`), and its date and its day to pay by move only
+ * together (`movedTerm`, 0185).
  */
 async function issueRefusalOf(
   tx: TenantTransaction,
-  document: { readonly id: string; readonly documentDate: IsoDate },
   invoiceIds: readonly string[],
   dunning: DunningContent,
 ): Promise<string | null> {
-  if (dunning.payUntil <= document.documentDate) {
-    return 'Der Tag, bis zu dem zu zahlen ist, liegt nicht nach dem Datum der Mahnung. Bitte unter „Zahlen bis“ einen späteren Tag eintragen.'
-  }
-
   if (
     invoiceIds.length === 0 ||
     dunning.invoices.length !== invoiceIds.length ||
@@ -750,12 +781,6 @@ async function issueRefusalOf(
 
   if (held.length > 0) {
     return 'Eine der gemahnten Rechnungen hat inzwischen eine Mahnsperre. Den Entwurf löschen oder die Sperre aufheben.'
-  }
-
-  const reminded = await remindersOf(tx, invoiceIds, document.id)
-
-  if ([...reminded.values()].some((each) => each.level >= dunning.levelPosition)) {
-    return 'Eine der Rechnungen ist auf dieser Stufe inzwischen gemahnt. Den Entwurf löschen und, wenn nötig, eine Mahnung der nächsten Stufe anlegen.'
   }
 
   return null

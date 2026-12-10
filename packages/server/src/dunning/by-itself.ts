@@ -4,7 +4,7 @@ import type { Database, TenantTransaction } from '@opengewerk/platform-server'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { contentForIssuing, issueWith } from '../api/documents.controller.js'
-import { customerDunning, dunningNoticeInvoices, documents } from '../database/schema/index.js'
+import { customerDunning, documents } from '../database/schema/index.js'
 import { todayInGermany } from '../today.js'
 import { DunningRefused, draftReminder, proposalsOn } from './dunning.js'
 
@@ -163,28 +163,11 @@ async function dueGroups(
     return new Map()
   }
 
-  const drafted = new Set(
-    (
-      await tx
-        .select({ invoiceId: dunningNoticeInvoices.invoiceId })
-        .from(dunningNoticeInvoices)
-        .innerJoin(documents, eq(documents.id, dunningNoticeInvoices.documentId))
-        .where(
-          and(
-            inArray(
-              dunningNoticeInvoices.invoiceId,
-              wanted.map((proposal) => proposal.invoice.documentId) as never[],
-            ),
-            eq(documents.status, 'draft'),
-            isNull(documents.deletedAt),
-          ),
-        )
-    ).map((row) => row.invoiceId as string),
-  )
   const byCustomerAndLevel = new Map<string, DocumentId[]>()
 
   for (const proposal of wanted) {
-    if (drafted.has(proposal.invoice.documentId)) {
+    // The office is at work on it.
+    if (proposal.draftId !== null) {
       continue
     }
 

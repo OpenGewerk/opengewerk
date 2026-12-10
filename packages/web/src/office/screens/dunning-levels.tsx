@@ -22,7 +22,6 @@ interface Typed {
   readonly afterDays: string
   readonly termDays: string
   readonly feeConsumer: string
-  readonly feeBusiness: string
 }
 
 function typedOf(level: DunningLevel): Typed {
@@ -32,7 +31,6 @@ function typedOf(level: DunningLevel): Typed {
     afterDays: String(level.afterDays),
     termDays: String(level.termDays),
     feeConsumer: centsAsInput(level.feeConsumerCents),
-    feeBusiness: centsAsInput(level.feeBusinessCents),
   }
 }
 
@@ -49,7 +47,6 @@ function levelsOf(typed: readonly Typed[]): readonly Omit<DunningLevel, 'positio
     const afterDays = wholeDays(each.afterDays)
     const termDays = wholeDays(each.termDays)
     const feeConsumerCents = each.feeConsumer.trim() === '' ? 0 : parseEuros(each.feeConsumer)
-    const feeBusinessCents = each.feeBusiness.trim() === '' ? 0 : parseEuros(each.feeBusiness)
 
     if (each.name.trim() === '') {
       return `Stufe ${position} braucht einen Namen.`
@@ -63,18 +60,11 @@ function levelsOf(typed: readonly Typed[]): readonly Omit<DunningLevel, 'positio
       return `Stufe ${position}: Die neue Frist ist eine Zahl von Tagen zwischen 1 und 365.`
     }
 
-    if (
-      feeConsumerCents === null ||
-      feeBusinessCents === null ||
-      !Number.isInteger(feeConsumerCents) ||
-      !Number.isInteger(feeBusinessCents) ||
-      feeConsumerCents < 0 ||
-      feeBusinessCents < 0
-    ) {
+    if (feeConsumerCents === null || !Number.isInteger(feeConsumerCents) || feeConsumerCents < 0) {
       return `Stufe ${position}: Eine Gebühr ist ein Betrag in Euro und Cent, null oder mehr.`
     }
 
-    levels.push({ name: each.name.trim(), afterDays, termDays, feeConsumerCents, feeBusinessCents })
+    levels.push({ name: each.name.trim(), afterDays, termDays, feeConsumerCents })
   }
 
   return levels.length === 0 ? 'Es braucht mindestens eine Mahnstufe.' : levels
@@ -113,8 +103,10 @@ export function DunningLevelsScreen() {
           Pauschale kommen aus den Regeln und ändern sich mit dem Basiszinssatz.
         </SettingsText>
         <SettingsText muted>
-          Eine Mahngebühr gegenüber Verbrauchern darf nicht höher sein als der Schaden, der
-          gewöhnlich entsteht (§ 309 Nr. 5 BGB), etwa Porto und Papier.
+          Die Gebühr ist Schaden des Verzugs: Die Mahnung, die den Verzug erst herbeiführt, verlangt
+          keine. Gegenüber Unternehmen geht sie in der Pauschale auf (§ 288 Abs. 5 BGB), deshalb
+          gibt es die Gebühr nur gegenüber Verbrauchern, und sie darf nicht höher sein als der
+          Schaden, der gewöhnlich entsteht (§ 309 Nr. 5 BGB), etwa Porto und Papier.
         </SettingsText>
       </Panel>
       <Panel title="Wer gemahnt wird" roomy>
@@ -180,7 +172,6 @@ function LevelsForm({
                   afterDays: '14',
                   termDays: '7',
                   feeConsumer: '',
-                  feeBusiness: '',
                 },
               ])
             }}
@@ -214,7 +205,7 @@ function LevelsForm({
           {typed.map((each, index) => (
             <fieldset
               key={each.key}
-              className="grid gap-3 border-b border-line pb-4 sm:grid-cols-[1fr_120px_110px_130px_130px_auto]"
+              className="grid gap-3 border-b border-line pb-4 sm:grid-cols-[1fr_120px_110px_130px_auto]"
             >
               <legend className="sr-only">{`Stufe ${String(index + 1)}`}</legend>
               <Field
@@ -256,17 +247,6 @@ function LevelsForm({
                 disabled={!mayWrite}
                 onChange={(event) => {
                   change(index, 'feeConsumer', event.target.value)
-                }}
-              />
-              <Field
-                label="Gebühr Unternehmen"
-                name={`business-${String(index)}`}
-                inputMode="decimal"
-                value={each.feeBusiness}
-                placeholder="0,00"
-                disabled={!mayWrite}
-                onChange={(event) => {
-                  change(index, 'feeBusiness', event.target.value)
                 }}
               />
               {mayWrite && typed.length > 1 ? (

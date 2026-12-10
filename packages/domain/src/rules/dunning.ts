@@ -121,22 +121,19 @@ export function interestUntil(
  * The flat sum of section 288 (5) BGB, once per claim towards a business in
  * default, by the rules of the day the default began. Nothing towards a
  * consumer, nothing before default, and nothing where an earlier reminder of
- * the same invoice asked for it already. The fees earlier reminders of the
- * invoice asked for are credited against it (sentence 3): together they come
- * to the flat sum, never to more.
+ * the same invoice asked for it already.
  */
 export function flatSumOf(
   rules: RuleSet,
   debtor: DebtorKind,
   defaultOn: IsoDate | null,
   askedBefore: boolean,
-  feesBefore = 0,
 ): number {
   if (debtor !== 'business' || defaultOn === null || askedBefore) {
     return 0
   }
 
-  return Math.max(0, rules.valueAt('late_payment.flat_fee', 'cents', defaultOn) - feesBefore)
+  return rules.valueAt('late_payment.flat_fee', 'cents', defaultOn)
 }
 
 /** One overdue invoice as a reminder finds it (#328). */
@@ -146,8 +143,6 @@ export interface DunnedInvoiceFacts extends Omit<DefaultFacts, 'debtor'> {
   readonly openCents: number
   /** Whether an earlier reminder of it asked for the flat sum already. */
   readonly flatSumAskedBefore: boolean
-  /** The fees earlier reminders that named it asked for, credited against the flat sum. */
-  readonly feesAskedBefore: number
   /**
    * The date of the last reminder of it issued before, which asked for the
    * interest up to that day, or null before one. A reminder asks only for the
@@ -161,7 +156,6 @@ export interface DunningLevelFacts {
   readonly position: number
   readonly name: string
   readonly feeConsumerCents: number
-  readonly feeBusinessCents: number
 }
 
 /**
@@ -173,13 +167,14 @@ export interface DunningLevelFacts {
  * begins its default. The interest runs from the later of the default and the
  * last reminder of the invoice, which asked for it up to its own date.
  *
- * Towards a business in default the fee of the level goes into the flat sum:
- * the flat sum is credited against the costs of pursuing the claim (section
- * 288 (5) sentence 3 BGB), and a reminder is such a cost. So the reminder
- * asks for no fee once one of its invoices is in default, whether it asks for
- * the flat sum itself or an earlier one did. That asks for less than the law
- * allows where the fees of a claim come to more than the flat sum, never for
- * more.
+ * The fee of the level is damage of the default (sections 280 (2), 286 BGB),
+ * so a reminder asks for it only where one of its invoices was in default
+ * before it: the reminder that brings the default about costs the customer
+ * nothing. Towards a business in default the fee goes into the flat sum,
+ * which is credited against the costs of pursuing the claim (section 288 (5)
+ * sentence 3 BGB), so towards a business no fee is asked for at all. That
+ * asks for less than the law allows where the costs of a claim come to more
+ * than the flat sum, never for more.
  */
 export function dunningOf(
   rules: RuleSet,
@@ -206,13 +201,7 @@ export function dunningOf(
       from,
       reminder.on,
     )
-    const flatSumCents = flatSumOf(
-      rules,
-      reminder.debtor,
-      counted,
-      invoice.flatSumAskedBefore,
-      invoice.feesAskedBefore,
-    )
+    const flatSumCents = flatSumOf(rules, reminder.debtor, counted, invoice.flatSumAskedBefore)
 
     return {
       content: {
@@ -235,11 +224,9 @@ export function dunningOf(
     }
   })
   const feeCents =
-    reminder.debtor === 'business'
-      ? invoices.some((each) => each.content.defaultSince !== null)
-        ? 0
-        : reminder.level.feeBusinessCents
-      : reminder.level.feeConsumerCents
+    reminder.debtor === 'consumer' && invoices.some((each) => each.content.defaultSince !== null)
+      ? reminder.level.feeConsumerCents
+      : 0
   const interestCents = invoices.reduce((sum, each) => sum + each.content.interestCents, 0)
   // Once per claim, and a reminder of one customer asks for each of his.
   const flatSumCents = invoices.reduce((sum, each) => sum + each.content.flatSumCents, 0)

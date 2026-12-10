@@ -37,7 +37,6 @@ export const dunningLevels = pgTable(
     afterDays: integer('after_days').notNull(),
     termDays: integer('term_days').notNull(),
     feeConsumerCents: integer('fee_consumer_cents').notNull().default(0),
-    feeBusinessCents: integer('fee_business_cents').notNull().default(0),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -47,10 +46,7 @@ export const dunningLevels = pgTable(
     check('dunning_levels_name', sql`length(btrim(${table.name})) between 1 and 60`),
     check('dunning_levels_after_days', sql`${table.afterDays} between 0 and 365`),
     check('dunning_levels_term_days', sql`${table.termDays} between 1 and 365`),
-    check(
-      'dunning_levels_fees',
-      sql`${table.feeConsumerCents} between 0 and 100000 and ${table.feeBusinessCents} between 0 and 100000`,
-    ),
+    check('dunning_levels_fees', sql`${table.feeConsumerCents} between 0 and 100000`),
   ],
 )
 
