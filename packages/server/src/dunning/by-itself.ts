@@ -104,13 +104,15 @@ async function issueDraft(
       return false
     }
 
-    // The office may have taken the customer back into its own hands since.
+    // The office may have taken the customer back into its own hands since,
+    // or his address gone: then the reminder stays a draft for the office.
     const [way] = await tx
-      .select({ mode: customerDunning.mode })
+      .select({ mode: customerDunning.mode, email: customers.email })
       .from(customerDunning)
+      .innerJoin(customers, eq(customers.id, customerDunning.customerId))
       .where(eq(customerDunning.customerId, locked.customerId as never))
 
-    if (way?.mode !== 'automatic') {
+    if (way?.mode !== 'automatic' || way.email === null) {
       return false
     }
 

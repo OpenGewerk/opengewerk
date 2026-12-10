@@ -1468,8 +1468,8 @@ export const dunningSampleSubject = 'Mahnwesen der Vorschau'
 /**
  * The Mahnwesen of the boards (#328): three invoices issued today, which
  * `dateDunningSamples` puts back into September so that they are overdue, a
- * fee of 5,00 € towards a business at the first Mahnung, and the invoice of
- * Autohaus Brenner OHG held back over a complaint.
+ * fee of 2,50 € towards consumers from the first Mahnung on, and the invoice
+ * of Autohaus Brenner OHG held back over a complaint.
  */
 async function plantDunning(base: string, today: IsoDate): Promise<void> {
   const post = (path: string, body: unknown) => send(base, 'POST', path, body)

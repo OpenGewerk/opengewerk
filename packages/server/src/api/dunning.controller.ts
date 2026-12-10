@@ -179,23 +179,21 @@ export class DunningController {
       // An issued reminder says what it froze; a draft what it asks for as it
       // stands, worked out as it will be frozen.
       const figures =
-        document === undefined
-          ? null
-          : document.status !== 'draft' && document.content !== null
-            ? { dunning: currentContent(document.content as never).dunning }
-            : await dunningContentOf(tx, shippedRules, {
-                id,
-                customerId: document.customerId,
-                documentDate: document.documentDate as IsoDate,
-              }).catch((error: unknown) => {
-                // The rules lack the rate it needs: its figures are not known
-                // yet, and issuing says why.
-                if (error instanceof RuleError) {
-                  return null
-                }
+        document.status !== 'draft' && document.content !== null
+          ? { dunning: currentContent(document.content as never).dunning }
+          : await dunningContentOf(tx, shippedRules, {
+              id,
+              customerId: document.customerId,
+              documentDate: document.documentDate as IsoDate,
+            }).catch((error: unknown) => {
+              // The rules lack the rate it needs: its figures are not known
+              // yet, and issuing says why.
+              if (error instanceof RuleError) {
+                return null
+              }
 
-                throw error
-              })
+              throw error
+            })
 
       return {
         levelPosition: notice.levelPosition,

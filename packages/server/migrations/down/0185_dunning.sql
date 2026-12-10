@@ -26,6 +26,12 @@ BEGIN
 
 	ALTER TABLE "documents" FORCE ROW LEVEL SECURITY;
 	ALTER TABLE "document_snapshots" FORCE ROW LEVEL SECURITY;
+	-- The number range of the reminders a business set goes as well: the
+	-- version before knows no such range. Under FORCE the owner would touch
+	-- no row, so for this one statement without.
+	ALTER TABLE "number_ranges" NO FORCE ROW LEVEL SECURITY;
+	DELETE FROM "number_ranges" WHERE "key"::text = 'dunning';
+	ALTER TABLE "number_ranges" FORCE ROW LEVEL SECURITY;
 	DROP TRIGGER "document_lines_not_on_dunning_notice" ON "document_lines";
 	DROP FUNCTION "document_lines_not_on_dunning_notice"();
 	DROP TRIGGER "dunning_notice_keeps_its_kind" ON "documents";

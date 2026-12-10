@@ -138,6 +138,7 @@ async function remind(of: Business, invoiceIds: readonly string[]) {
     .post(`/documents/${draft.id}/issue`)
     .set('x-test-identity', of.office)
     .send({})
+    .expect(201)
 
   expect(answer.body, JSON.stringify(answer.body)).toHaveProperty('number')
 
@@ -215,7 +216,7 @@ describe('the Mahnwesen (#328)', () => {
     expect(await bookingsOf(first.id)).toEqual([])
     expect((await proposals(north)).proposed).toEqual([])
 
-    // A fee of 5,00 € towards a business at each Mahnung.
+    // Three levels; towards a business no fee, the flat sum stands for it.
     await http()
       .put('/dunning/levels')
       .set('x-test-identity', as(north.id, 'owner'))
