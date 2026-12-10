@@ -1,7 +1,7 @@
 import type { IsoDate } from '@opengewerk/platform-domain'
 import { describe, expect, it } from 'vitest'
 
-import { defaultFrom, flatSumOf, interestUntil } from './dunning.js'
+import { defaultFrom, dunningClaimOf, dunningOf, flatSumOf, interestUntil } from './dunning.js'
 import { shippedRules } from './shipped.js'
 
 const day = (value: string) => value as IsoDate
@@ -111,5 +111,88 @@ describe('the flat sum of section 288 (5) BGB (#328)', () => {
     expect(flatSumOf(shippedRules, 'business', day('2026-09-25'), true)).toBe(0)
     expect(flatSumOf(shippedRules, 'business', null, false)).toBe(0)
     expect(flatSumOf(shippedRules, 'consumer', day('2026-09-25'), false)).toBe(0)
+  })
+})
+
+describe('what a reminder asks for (#328)', () => {
+  const level = { position: 2, name: '1. Mahnung', feeConsumerCents: 0, feeBusinessCents: 500 }
+  const hoffmann = {
+    number: 'RE-2026-0219',
+    documentDate: day('2026-09-05'),
+    dueOn: day('2026-09-19'),
+    receivedOn: null,
+    notedThirtyDays: false,
+    firstReminderOn: day('2026-09-25'),
+    openCents: 114_200,
+    flatSumAskedBefore: false,
+  }
+
+  it('asks for the open amount, the fee, the interest since the first reminder and the flat sum', () => {
+    // The board "Mahnung, Entwurf": 1.142,00 € + 5,00 € + 4,61 € + 40,00 € = 1.191,61 €.
+    const dunning = dunningOf(shippedRules, {
+      level,
+      on: day('2026-10-09'),
+      payUntil: day('2026-10-16'),
+      debtor: 'business',
+      invoices: [hoffmann],
+    })
+
+    expect(dunning).toMatchObject({
+      levelName: '1. Mahnung',
+      feeCents: 500,
+      interestCents: 461,
+      flatSumCents: 4_000,
+      openCents: 119_161,
+    })
+    expect(dunning.invoices[0]).toMatchObject({
+      defaultSince: '2026-09-25',
+      defaultBy: 'reminder',
+      interestDays: 14,
+      basisPoints: 1_052,
+    })
+    expect(dunningClaimOf(dunning)).toEqual({
+      netCents: 4_961,
+      taxCents: 0,
+      grossCents: 4_961,
+      byRate: [],
+    })
+  })
+
+  it('asks for no interest and no flat sum with the reminder that begins the default', () => {
+    const first = dunningOf(shippedRules, {
+      level: { ...level, position: 1, name: 'Zahlungserinnerung', feeBusinessCents: 0 },
+      on: day('2026-10-09'),
+      payUntil: day('2026-10-16'),
+      debtor: 'business',
+      invoices: [{ ...hoffmann, firstReminderOn: null }],
+    })
+
+    expect(first).toMatchObject({ interestCents: 0, flatSumCents: 0, openCents: 114_200 })
+    expect(first.invoices[0]?.defaultSince).toBeNull()
+  })
+
+  it('asks a consumer for the fee of the level towards consumers and never for the flat sum', () => {
+    const consumer = dunningOf(shippedRules, {
+      level: { ...level, feeConsumerCents: 250 },
+      on: day('2026-10-09'),
+      payUntil: day('2026-10-16'),
+      debtor: 'consumer',
+      invoices: [hoffmann],
+    })
+
+    expect(consumer).toMatchObject({ feeCents: 250, flatSumCents: 0 })
+    expect(consumer.invoices[0]?.basisPoints).toBe(652)
+  })
+
+  it('asks for the flat sum once per claim, not again where a reminder asked for it', () => {
+    const again = dunningOf(shippedRules, {
+      level,
+      on: day('2026-10-23'),
+      payUntil: day('2026-10-30'),
+      debtor: 'business',
+      invoices: [{ ...hoffmann, flatSumAskedBefore: true }],
+    })
+
+    expect(again.flatSumCents).toBe(0)
   })
 })

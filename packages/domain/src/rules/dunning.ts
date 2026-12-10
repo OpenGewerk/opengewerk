@@ -1,5 +1,7 @@
 import { addDays, type IsoDate, type RuleSet } from '@opengewerk/platform-domain'
 
+import type { DunningContent } from '../model/document-content.js'
+import type { BilledAmount } from './invoice.js'
 import { type DebtorKind, lateInterestOn } from './payment.js'
 
 /**
@@ -132,4 +134,98 @@ export function flatSumOf(
   }
 
   return rules.valueAt('late_payment.flat_fee', 'cents', defaultOn)
+}
+
+/** One overdue invoice as a reminder finds it (#328). */
+export interface DunnedInvoiceFacts extends Omit<DefaultFacts, 'debtor'> {
+  readonly number: string
+  readonly documentDate: IsoDate
+  readonly openCents: number
+  /** Whether an earlier reminder of it asked for the flat sum already. */
+  readonly flatSumAskedBefore: boolean
+}
+
+/** The level a reminder is written at, as the business set it. */
+export interface DunningLevelFacts {
+  readonly position: number
+  readonly name: string
+  readonly feeConsumerCents: number
+  readonly feeBusinessCents: number
+}
+
+/**
+ * What a reminder asks for on a day (#328): each invoice with what is open of
+ * it and its default interest up to that day, the fee of the level towards a
+ * consumer or a business, and the flat sum where a business is in default and
+ * no earlier reminder of the invoice asked for it. An invoice that falls into
+ * default only with this very reminder bears no interest yet; the reminder
+ * begins its default.
+ */
+export function dunningOf(
+  rules: RuleSet,
+  reminder: {
+    readonly level: DunningLevelFacts
+    readonly on: IsoDate
+    readonly payUntil: IsoDate
+    readonly debtor: DebtorKind
+    readonly invoices: readonly DunnedInvoiceFacts[]
+  },
+): DunningContent {
+  const invoices = reminder.invoices.map((invoice) => {
+    const since = defaultFrom(rules, { ...invoice, debtor: reminder.debtor })
+    const counted = since !== null && since < reminder.on ? since : null
+    const interest = interestUntil(
+      rules,
+      { principalCents: invoice.openCents, debtor: reminder.debtor },
+      counted,
+      reminder.on,
+    )
+    const flatSumCents = flatSumOf(rules, reminder.debtor, counted, invoice.flatSumAskedBefore)
+
+    return {
+      content: {
+        number: invoice.number,
+        documentDate: invoice.documentDate,
+        dueOn: invoice.dueOn,
+        openCents: invoice.openCents,
+        defaultSince: counted,
+        defaultBy:
+          counted === null
+            ? null
+            : invoice.firstReminderOn !== null && counted === invoice.firstReminderOn
+              ? 'reminder'
+              : 'thirty_days',
+        interestDays: interest.days,
+        basisPoints: interest.basisPoints,
+        interestCents: interest.interestCents,
+      },
+      flatSumCents,
+    }
+  })
+  const feeCents =
+    reminder.debtor === 'business'
+      ? reminder.level.feeBusinessCents
+      : reminder.level.feeConsumerCents
+  const interestCents = invoices.reduce((sum, each) => sum + each.content.interestCents, 0)
+  // Once per claim, and a reminder of one customer asks for each of his.
+  const flatSumCents = invoices.reduce((sum, each) => sum + each.flatSumCents, 0)
+  const owed = invoices.reduce((sum, each) => sum + each.content.openCents, 0)
+
+  return {
+    levelPosition: reminder.level.position,
+    levelName: reminder.level.name,
+    payUntil: reminder.payUntil,
+    invoices: invoices.map((each) => each.content),
+    feeCents,
+    interestCents,
+    flatSumCents,
+    openCents: owed + feeCents + interestCents + flatSumCents,
+  }
+}
+
+/** What a reminder itself asks for, the claim on top of the invoices: no VAT, no rate. */
+export function dunningClaimOf(dunning: DunningContent): BilledAmount {
+  const cents = dunning.feeCents + dunning.interestCents + dunning.flatSumCents
+
+  return { netCents: cents, taxCents: 0, grossCents: cents, byRate: [] }
 }
