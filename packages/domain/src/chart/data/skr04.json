@@ -707,6 +707,7 @@
     {"purpose": "goods_standard", "number": "5400", "name": "Wareneingang 19 % Vorsteuer", "automatic": "input_standard", "validFrom": "2024-01-01", "validUntil": null, "source": "S. 19, AV"},
     {"purpose": "external_services", "number": "5900", "name": "Fremdleistungen", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 20"},
     {"purpose": "bank_charges", "number": "6855", "name": "Nebenkosten des Geldverkehrs", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 24"},
+    {"purpose": "interest_income", "number": "7100", "name": "Sonstige Zinsen und ähnliche Erträge", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 26"},
     {"purpose": "carryforward", "number": "9000", "name": "Saldenvorträge, Sachkonten", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 30"}
   ]
 }
