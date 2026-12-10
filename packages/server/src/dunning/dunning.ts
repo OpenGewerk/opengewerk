@@ -289,6 +289,8 @@ export interface Proposal {
   /** The level an earlier reminder of it reached, 0 for none. */
   readonly reachedLevel: number
   readonly lastRemindedOn: IsoDate | null
+  /** What a reminder of it would ask for on top of the invoice: fee, interest, flat sum. */
+  readonly claimCents: number
 }
 
 /** An overdue invoice held back from dunning. */
@@ -307,6 +309,7 @@ export interface Held {
  */
 export async function proposalsOn(
   tx: TenantTransaction,
+  rules: RuleSet,
   today: IsoDate,
 ): Promise<{ readonly proposed: readonly Proposal[]; readonly held: readonly Held[] }> {
   const overdue = (await openItems(tx, today)).invoices.filter(
@@ -368,10 +371,43 @@ export async function proposalsOn(
       level,
       reachedLevel: before?.level ?? 0,
       lastRemindedOn: before?.lastOn ?? null,
+      claimCents: 0,
     })
   }
 
-  return { proposed, held }
+  // What a reminder of each would ask for on top, worked out as it will be.
+  const business = new Map(
+    (proposed.length === 0
+      ? []
+      : await tx
+          .select({ id: customers.id, isBusiness: customers.isBusiness })
+          .from(customers)
+          .where(
+            inArray(customers.id, [
+              ...new Set(proposed.map((each) => each.invoice.customerId)),
+            ] as never[]),
+          )
+    ).map((row) => [row.id as string, row.isBusiness]),
+  )
+  const priced = await Promise.all(
+    proposed.map(async (each) => {
+      const facts = await factsOf(tx, [each.invoice.documentId], each.invoice.customerId, today)
+      const dunning = dunningOf(rules, {
+        level: each.level,
+        on: today,
+        payUntil: addDays(today, each.level.termDays),
+        debtor: business.get(each.invoice.customerId) === true ? 'business' : 'consumer',
+        invoices: facts,
+      })
+
+      return {
+        ...each,
+        claimCents: dunning.feeCents + dunning.interestCents + dunning.flatSumCents,
+      }
+    }),
+  )
+
+  return { proposed: priced, held }
 }
 
 /** What is refused about a reminder the office wants to write, or null. */
@@ -476,6 +512,62 @@ export function standardText(level: Pick<DunningLevel, 'position'>): string {
 }
 
 /**
+ * What a reminder on a day needs to know of each of these invoices of one
+ * customer: its due day, the receipt of it, whether it pointed out the 30
+ * days, what is open, and what earlier reminders did, those of `except` left
+ * out. An invoice that cannot be read or has no due day is left out.
+ */
+async function factsOf(
+  tx: TenantTransaction,
+  invoiceIds: readonly string[],
+  customerId: CustomerId,
+  on: IsoDate,
+  except?: string,
+): Promise<DunnedInvoiceFacts[]> {
+  const open = new Map(
+    (await openItems(tx, on, customerId)).invoices.map((invoice) => [
+      invoice.documentId as string,
+      invoice,
+    ]),
+  )
+  const snapshots = new Map(
+    (invoiceIds.length === 0
+      ? []
+      : await tx
+          .select({ documentId: documentSnapshots.documentId, content: documentSnapshots.content })
+          .from(documentSnapshots)
+          .where(inArray(documentSnapshots.documentId, [...invoiceIds] as never[]))
+    ).map((row) => [row.documentId as string, currentContent(row.content as never)]),
+  )
+  const mailed = await mailedOn(tx, invoiceIds)
+  const reminded = await remindersOf(tx, invoiceIds, except)
+  const facts: DunnedInvoiceFacts[] = []
+
+  for (const invoiceId of invoiceIds) {
+    const content: DocumentContent | undefined = snapshots.get(invoiceId)
+    const item = open.get(invoiceId)
+    const dueOn = content?.paymentTerm?.dueOn ?? item?.dueOn ?? null
+
+    if (content === undefined || content.number === null || dueOn === null) {
+      continue
+    }
+
+    facts.push({
+      number: content.number,
+      documentDate: content.documentDate,
+      dueOn,
+      receivedOn: mailed.get(invoiceId) ?? null,
+      notedThirtyDays: content.notes.includes(consumerDefaultNote),
+      firstReminderOn: reminded.get(invoiceId)?.firstOn ?? null,
+      openCents: item?.openCents ?? 0,
+      flatSumAskedBefore: reminded.get(invoiceId)?.flatSumAsked ?? false,
+    })
+  }
+
+  return facts
+}
+
+/**
  * What a reminder asks for, as its content says it (#328): put together on
  * every reading of its draft and frozen when it is issued. The invoices it
  * names with what is open of them on its date and what their default costs.
@@ -504,44 +596,13 @@ export async function dunningContentOf(
     .select({ isBusiness: customers.isBusiness })
     .from(customers)
     .where(eq(customers.id, document.customerId as never))
-  const open = new Map(
-    (await openItems(tx, document.documentDate, document.customerId as CustomerId)).invoices.map(
-      (invoice) => [invoice.documentId as string, invoice],
-    ),
+  const facts = await factsOf(
+    tx,
+    invoiceIds,
+    document.customerId as CustomerId,
+    document.documentDate,
+    document.id,
   )
-  const snapshots = new Map(
-    (invoiceIds.length === 0
-      ? []
-      : await tx
-          .select({ documentId: documentSnapshots.documentId, content: documentSnapshots.content })
-          .from(documentSnapshots)
-          .where(inArray(documentSnapshots.documentId, [...invoiceIds] as never[]))
-    ).map((row) => [row.documentId as string, currentContent(row.content as never)]),
-  )
-  const mailed = await mailedOn(tx, invoiceIds)
-  const reminded = await remindersOf(tx, invoiceIds, document.id)
-  const facts: DunnedInvoiceFacts[] = []
-
-  for (const invoiceId of invoiceIds) {
-    const content: DocumentContent | undefined = snapshots.get(invoiceId)
-    const item = open.get(invoiceId)
-    const dueOn = content?.paymentTerm?.dueOn ?? item?.dueOn ?? null
-
-    if (content === undefined || content.number === null || dueOn === null) {
-      continue
-    }
-
-    facts.push({
-      number: content.number,
-      documentDate: content.documentDate,
-      dueOn,
-      receivedOn: mailed.get(invoiceId) ?? null,
-      notedThirtyDays: content.notes.includes(consumerDefaultNote),
-      firstReminderOn: reminded.get(invoiceId)?.firstOn ?? null,
-      openCents: item?.openCents ?? 0,
-      flatSumAskedBefore: reminded.get(invoiceId)?.flatSumAsked ?? false,
-    })
-  }
 
   const levels = await levelsOf(tx)
   const level = levels.find((each) => each.position === notice.levelPosition) ?? {

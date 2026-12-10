@@ -231,8 +231,9 @@ describe('the Mahnwesen (#328)', () => {
       .expect(200)
 
     on('2026-10-09')
+    // The proposal says what the reminder will ask for on top: 5,00 + 4,80 + 40,00 €.
     expect((await proposals(north)).proposed).toMatchObject([
-      { invoice: { documentId: issued.id }, level: { position: 2 } },
+      { invoice: { documentId: issued.id }, level: { position: 2 }, claimCents: 4_980 },
     ])
 
     const second = await remind(north, [issued.id])

@@ -18,6 +18,7 @@ import {
   documentKindLabel,
   isAllowed,
   type IsoDate,
+  shippedRules,
 } from '@opengewerk/domain'
 import { Database, isUuid } from '@opengewerk/platform-server'
 import { and, eq } from 'drizzle-orm'
@@ -25,6 +26,7 @@ import { and, eq } from 'drizzle-orm'
 import { documents, dunningNoticeInvoices, dunningNotices } from '../database/schema/index.js'
 import {
   draftReminder,
+  dunningContentOf,
   DunningRefused,
   holdInvoice,
   levelsOf,
@@ -87,7 +89,9 @@ export class DunningController {
   @Get('proposals')
   @RequiresPermission('payment.read')
   proposals(@CurrentIdentity() identity: RequestIdentity) {
-    return this.database.forTenant(identity, (tx) => proposalsOn(tx, todayInGermany()))
+    return this.database.forTenant(identity, (tx) =>
+      proposalsOn(tx, shippedRules, todayInGermany()),
+    )
   }
 
   @Post('notices')
@@ -141,12 +145,27 @@ export class DunningController {
         .from(dunningNoticeInvoices)
         .where(eq(dunningNoticeInvoices.documentId, id as never))
 
+      const [document] = await tx
+        .select({ customerId: documents.customerId, documentDate: documents.documentDate })
+        .from(documents)
+        .where(eq(documents.id, id as never))
+      // What it asks for as it stands, worked out as it will be frozen.
+      const figures =
+        document === undefined
+          ? null
+          : await dunningContentOf(tx, shippedRules, {
+              id,
+              customerId: document.customerId,
+              documentDate: document.documentDate as IsoDate,
+            })
+
       return {
         levelPosition: notice.levelPosition,
         levelName: notice.levelName,
         payUntil: notice.payUntil,
         text: notice.text,
         invoiceIds: invoices.map((row) => row.invoiceId),
+        figures: figures?.dunning ?? null,
       }
     })
   }
