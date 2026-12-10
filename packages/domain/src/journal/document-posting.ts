@@ -20,6 +20,8 @@ export const bookedDocumentKinds = [
   'progress_invoice',
   'partial_invoice',
   'recurring_invoice',
+  // A reminder's fee, interest and flat sum (#328): a claim without VAT.
+  'dunning_notice',
 ] as const satisfies readonly DocumentKind[]
 
 export type BookedDocumentKind = (typeof bookedDocumentKinds)[number]
@@ -41,6 +43,7 @@ export type PostedContent = Pick<
   | 'recipient'
   | 'totals'
   | 'deductions'
+  | 'dunning'
 >
 
 /**
@@ -52,7 +55,8 @@ export type PostedContent = Pick<
  * it is booked on its date either way.
  */
 export function bookingDayOf(content: PostedContent, cashAccounting: boolean): IsoDate {
-  return cashAccounting || content.kind === 'progress_invoice'
+  // A reminder asks for its claim on its own date (#328); it is no supply.
+  return cashAccounting || content.kind === 'progress_invoice' || content.kind === 'dunning_notice'
     ? content.documentDate
     : supplyDateOf(content)
 }
@@ -146,6 +150,21 @@ export function postingOfDocument(
   const balance = new Map<string, number>()
   const add = (number: string, cents: number) => {
     balance.set(number, (balance.get(number) ?? 0) + cents)
+  }
+
+  // A reminder (#328): its fee, the default interest and the flat sum are a
+  // claim of their own, against the receivable and without VAT, whatever the
+  // taxation of the business. No supply, no revenue by rate.
+  if (content.kind === 'dunning_notice') {
+    const claim =
+      content.dunning === null
+        ? 0
+        : content.dunning.feeCents + content.dunning.interestCents + content.dunning.flatSumCents
+
+    add(account('receivables'), claim)
+    add(account('interest_income'), -claim)
+
+    return entryOf(content, bookedOn, balance)
   }
 
   // What a progress invoice taken off booked already: its whole billed
@@ -245,6 +264,15 @@ export function postingOfDocument(
     }
   }
 
+  return entryOf(content, bookedOn, balance)
+}
+
+/** The booking of a document out of what it moves per account, or null for none. */
+function entryOf(
+  content: PostedContent,
+  bookedOn: IsoDate,
+  balance: ReadonlyMap<string, number>,
+): JournalEntryDraft | null {
   const lines: JournalLine[] = [...balance.entries()]
     .filter(([, cents]) => cents !== 0)
     .map(([number, cents]) => ({
