@@ -29,6 +29,7 @@ import {
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 
 import { contractInvoice } from '../contracts/recurring.js'
+import { remindByThemselves } from '../dunning/by-itself.js'
 import { assignNumber } from '../database/number-ranges.js'
 import type { ApplicationDeadlineColumns } from '../database/schema/deadlines.js'
 import { deadlines, jobs, maintenanceContracts, sites, tasks } from '../database/schema/index.js'
@@ -486,6 +487,7 @@ export async function runDeadlinesOf(
   const report = await runFoundationDeadlinesOf(bound(job), tenantId, now)
 
   await finishErasedAccounts(job.database, tenantId)
+  await remindByThemselves(job.database, tenantId, now)
 
   return report
 }
@@ -508,6 +510,16 @@ export async function runDeadlineCycle(job: DeadlineJob): Promise<DeadlineReport
     } catch (error) {
       console.error(
         `Die Konten gelöschter Akten des Betriebs ${tenantId} sind nicht bereinigt.`,
+        error,
+      )
+    }
+
+    // The customers dunned by themselves (#328), with the moment of the pass.
+    try {
+      await remindByThemselves(job.database, tenantId, job.now ? job.now() : new Date())
+    } catch (error) {
+      console.error(
+        `Die automatischen Mahnungen des Betriebs ${tenantId} sind nicht geschrieben.`,
         error,
       )
     }

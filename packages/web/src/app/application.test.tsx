@@ -350,6 +350,7 @@ describe('what each entry hands to the foundation', () => {
       'kontenrahmen',
       'nummernkreise',
       'zahlungsziel',
+      'mahnwesen',
       'aufschlag',
       'notdienst',
       'tags',

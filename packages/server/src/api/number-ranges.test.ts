@@ -130,6 +130,12 @@ describe('the number ranges of a business', () => {
         nextValue: 1,
         next: `WV-${String(year)}-0001`,
       },
+      {
+        key: 'dunning',
+        pattern: 'MA-{year}-{number:4}',
+        nextValue: 1,
+        next: `MA-${String(year)}-0001`,
+      },
     ])
   })
 

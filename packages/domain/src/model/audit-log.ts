@@ -284,6 +284,11 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   on_call_shifts: ['starts_at'],
   payments: ['received_on'],
   payment_allocations: ['allocated_on'],
+  // The Mahnwesen (#328): a hold by its reason, a reminder by its level.
+  customer_dunning: ['mode'],
+  dunning_holds: ['reason'],
+  dunning_notices: ['level_name'],
+  dunning_notice_invoices: ['invoice_id'],
   document_files: ['purpose'],
   document_instruction_choices: ['variant'],
   // Rows with nothing of their own to be called by are named after what they belong to.

@@ -989,10 +989,41 @@ describe('deleting a customer (#845)', () => {
          objection_notice_address = 'vossberg@example.com' where id = $1`,
       [customer],
     )
+    // The Mahnwesen (#328): an issued reminder that names her, a hold whose
+    // reason does, and the way she is dunned.
+    const reminder = newId<'document'>()
+
+    await admin.query(`
+      insert into documents (id, tenant_id, customer_id, kind, status, document_date)
+        values ('${reminder}', '${north}', '${customer}', 'dunning_notice', 'draft', '2017-08-01');
+      insert into dunning_notices (tenant_id, document_id, level_position, level_name, pay_until, text)
+        values ('${north}', '${reminder}', 1, 'Zahlungserinnerung', '2017-08-08',
+                'Sehr geehrte Frau ${family}, bitte zahlen Sie bis zum genannten Tag.');
+      insert into dunning_notice_invoices (tenant_id, document_id, invoice_id)
+        values ('${north}', '${reminder}', '${invoice}');
+      update documents set status = 'issued', number = 'MA-2017-0001' where id = '${reminder}';
+      insert into dunning_holds (tenant_id, document_id, reason)
+        values ('${north}', '${invoice}', 'Frau ${family} war im Urlaub');
+      delete from dunning_holds where document_id = '${invoice}';
+      insert into dunning_holds (tenant_id, document_id, reason)
+        values ('${north}', '${invoice}', 'Frau ${family} bestreitet die Rechnung');
+      insert into customer_dunning (tenant_id, customer_id, mode) values ('${north}', '${customer}', 'none');
+    `)
     await record(customer).expect(201)
 
     const answer = await erase(customer).expect(201)
 
+    expect(
+      (
+        await admin.query<{ n: number }>(
+          `select (select count(*) from dunning_notices where document_id = $1)
+                + (select count(*) from dunning_notice_invoices where document_id = $1)
+                + (select count(*) from dunning_holds where document_id = $2)
+                + (select count(*) from customer_dunning where customer_id = $3) as n`,
+          [reminder, invoice, customer],
+        )
+      ).rows[0]?.n,
+    ).toBe('0')
     expect(answer.body).toEqual([
       expect.objectContaining({
         kind: 'customer',

@@ -39,9 +39,10 @@ import type { InstructionTemplate, WithdrawalVariant } from './instruction.js'
  * a delivery note delivers, version 15 the guarantee of durability of a line,
  * version 16 the day of the supply apart from the period (#1037), version 17
  * the cash discount of the payment term (#329), version 18 the cash discount
- * granted on a progress invoice that a final invoice takes off (#1226).
+ * granted on a progress invoice that a final invoice takes off (#1226),
+ * version 19 a reminder of the Mahnwesen with what it asks for (#328).
  */
-export const documentContentVersion = 18
+export const documentContentVersion = 19
 
 export interface LogoContent {
   readonly fileId: FileId
@@ -382,6 +383,46 @@ export interface DocumentContent {
    * version 16.
    */
   readonly supplyOn: IsoDate | null
+  /**
+   * What a reminder (#328) asks for: its level and term, the invoices with
+   * their default interest, the fee and the flat sum. Null for every other
+   * kind and for every document issued before version 19.
+   */
+  readonly dunning: DunningContent | null
+}
+
+/** One invoice a reminder asks for, with what its default costs (#328). */
+export interface DunnedInvoiceContent {
+  readonly number: string
+  readonly documentDate: IsoDate
+  readonly dueOn: IsoDate
+  /** What is open of it on the day of the reminder. */
+  readonly openCents: number
+  /** The day its default began, null while it is not in default. */
+  readonly defaultSince: IsoDate | null
+  /** The reminder or the 30 days that began it, as the reminder says it. */
+  readonly defaultBy: string | null
+  readonly interestDays: number
+  /** Base rate plus premium of the last part, in basis points. */
+  readonly basisPoints: number
+  readonly interestCents: number
+  /** The flat sum of section 288 (5) BGB asked for on it, once per claim. */
+  readonly flatSumCents: number
+}
+
+/** A reminder of the Mahnwesen (#328), as it went out. */
+export interface DunningContent {
+  readonly levelPosition: number
+  readonly levelName: string
+  /** The new day by which to pay. */
+  readonly payUntil: IsoDate
+  readonly invoices: readonly DunnedInvoiceContent[]
+  readonly feeCents: number
+  readonly interestCents: number
+  /** The flat sum of section 288 (5) BGB, towards a business once per claim. */
+  readonly flatSumCents: number
+  /** What the invoices still ask for and what the reminder asks for on top. */
+  readonly openCents: number
 }
 
 /** One field of a report as it is printed: "Anfahrt", "25 km". */
@@ -390,8 +431,13 @@ export interface ReportFieldContent {
   readonly text: string
 }
 
+/** The eighteenth shape, from #1226: no reminders of the Mahnwesen yet. */
+export interface DocumentContentV18 extends Omit<DocumentContent, 'version' | 'dunning'> {
+  readonly version: 18
+}
+
 /** The seventeenth shape, from #329: the cash discount of the payment term, none granted on a deduction yet. */
-export interface DocumentContentV17 extends Omit<DocumentContent, 'version' | 'deductions'> {
+export interface DocumentContentV17 extends Omit<DocumentContentV18, 'version' | 'deductions'> {
   readonly version: 17
   readonly deductions: readonly DeductionContentV17[]
 }
@@ -496,6 +542,7 @@ export interface DocumentContentV1 extends Omit<
 /** Any shape a snapshot may have been written in. */
 export type StoredDocumentContent =
   | DocumentContent
+  | DocumentContentV18
   | DocumentContentV17
   | DocumentContentV16
   | DocumentContentV15

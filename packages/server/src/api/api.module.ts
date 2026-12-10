@@ -62,6 +62,7 @@ import { CustomersController } from './customers.controller.js'
 import { DatabaseExceptionFilter } from './database-errors.js'
 import { DocumentFiles } from './document-files.js'
 import { DocumentInstructionsController } from './document-instructions.controller.js'
+import { DunningController } from './dunning.controller.js'
 import { OpenPaymentsController, PaymentsController } from './payments.controller.js'
 import { DocumentLinesController, DocumentTotalsController } from './document-lines.controller.js'
 import { RecurringInvoicesController } from './recurring-invoices.controller.js'
@@ -377,6 +378,7 @@ export class ApiModule {
         DocumentInstructionsController,
         PaymentsController,
         OpenPaymentsController,
+        DunningController,
         ...syncing.controllers,
         SettingsController,
         ReportFieldsController,

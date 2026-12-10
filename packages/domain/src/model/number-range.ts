@@ -28,6 +28,8 @@ export const numberRangeKeys = [
   'report',
   'invoice',
   'contract',
+  /** Mahnungen (#328), a sequence of their own: they are no invoice. */
+  'dunning',
 ] as const
 
 export type NumberRangeKey = (typeof numberRangeKeys)[number]
@@ -44,6 +46,7 @@ const rangeOfKind: Readonly<Record<DocumentKind, NumberRangeKey>> = {
   credit_note: 'invoice',
   cancellation_invoice: 'invoice',
   recurring_invoice: 'invoice',
+  dunning_notice: 'dunning',
 }
 
 export function numberRangeOf(kind: DocumentKind): NumberRangeKey {
@@ -72,4 +75,5 @@ export const defaultPatterns: Readonly<Record<NumberRangeKey, string>> = {
   report: 'RB-{year}-{number:4}',
   invoice: 'RE-{year}-{number:4}',
   contract: 'WV-{year}-{number:4}',
+  dunning: 'MA-{year}-{number:4}',
 }

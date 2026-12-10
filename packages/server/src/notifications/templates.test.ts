@@ -1,5 +1,6 @@
 import {
   type DeductionContent,
+  type DocumentContent,
   documentContent,
   type DocumentKind,
   type IssuerContent,
@@ -53,8 +54,12 @@ const earlier: DeductionContent = {
   discounted: null,
 }
 
-function message(kind: DocumentKind, deductions: readonly DeductionContent[] = []) {
-  const content = documentContent(shippedRules, {
+function message(
+  kind: DocumentKind,
+  deductions: readonly DeductionContent[] = [],
+  over: Partial<DocumentContent> = {},
+) {
+  const built = documentContent(shippedRules, {
     document: {
       kind,
       number: 'RE-2026-0042',
@@ -101,6 +106,8 @@ function message(kind: DocumentKind, deductions: readonly DeductionContent[] = [
     instructions: [],
   })
 
+  const content = { ...built, ...over }
+
   return documentMessage({ content, attachment: 'pdf', issuer, signature: 'Elektro Nord GmbH' })
 }
 
@@ -126,6 +133,28 @@ describe('the message of an invoice', () => {
 
     expect(sent.subject).toBe('Abschlagsrechnung RE-2026-0042 von Elektro Nord GmbH')
     expect(sent.body).toContain('im Anhang erhalten Sie die Abschlagsrechnung RE-2026-0042')
+  })
+})
+
+describe('the message of a reminder (#328)', () => {
+  it('names it a Mahnung and states what to pay in all, the invoices with it', () => {
+    const sent = message('dunning_notice', [], {
+      number: 'MA-2026-0002',
+      dunning: {
+        levelPosition: 2,
+        levelName: '1. Mahnung',
+        payUntil: '2026-10-16',
+        invoices: [],
+        feeCents: 500,
+        interestCents: 461,
+        flatSumCents: 4_000,
+        openCents: 119_161,
+      },
+    })
+
+    expect(sent.subject).toBe('Mahnung MA-2026-0002 von Elektro Nord GmbH')
+    expect(sent.body).toContain('die Mahnung MA-2026-0002')
+    expect(sent.body).toMatch(/über 1\.191,61\s€/)
   })
 })
 

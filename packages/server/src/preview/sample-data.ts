@@ -1410,6 +1410,10 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
     channel: 'email',
   })
 
+  // The Mahnwesen (#328), before the two newest documents below, which the
+  // check of the preview expects last.
+  await plantDunning(base, today)
+
   // A report of today still in draft, with material taken from an article
   // (#296): the walk of the check of widths opens "Material eintragen" on it
   // on site, and its article counts as used lately on every device.
@@ -1456,6 +1460,85 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
       item('Montage und Inbetriebnahme', 4000, 'hour', 6800),
     ],
   )
+}
+
+/** The subject the invoices of the Mahnwesen carry, by which `dateDunningSamples` finds them. */
+export const dunningSampleSubject = 'Mahnwesen der Vorschau'
+
+/**
+ * The Mahnwesen of the boards (#328): three invoices issued today, which
+ * `dateDunningSamples` puts back into September so that they are overdue, a
+ * fee of 2,50 € towards consumers from the first Mahnung on, and the invoice
+ * of Autohaus Brenner OHG held back over a complaint.
+ */
+async function plantDunning(base: string, today: IsoDate): Promise<void> {
+  const post = (path: string, body: unknown) => send(base, 'POST', path, body)
+  const invoiceOf = async (customer: Record<string, unknown>, cents: number) => {
+    const customerId = idOf(
+      await post('/customers', {
+        street: 'Hafenstraße',
+        houseNumber: '20',
+        postalCode: '20457',
+        city: 'Hamburg',
+        ...customer,
+      }),
+    )
+    const id = idOf(
+      await post('/documents', {
+        customerId,
+        kind: 'final_invoice',
+        documentDate: today,
+        subject: dunningSampleSubject,
+        serviceFrom: '2026-09-01',
+        serviceUntil: '2026-09-04',
+        paymentTermDays: 14,
+      }),
+    )
+
+    await post(`/documents/${id}/lines`, {
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: cents,
+    })
+    await post(`/documents/${id}/issue`, {})
+
+    return id
+  }
+
+  await invoiceOf({ kind: 'business', name: 'Bäckerei Hoffmann e.K.', isBusiness: true }, 95_966)
+  await invoiceOf({ kind: 'private', name: 'Familie Weber' }, 57_353)
+
+  const disputed = await invoiceOf(
+    { kind: 'business', name: 'Autohaus Brenner OHG', isBusiness: true },
+    80_000,
+  )
+
+  await send(base, 'PUT', '/dunning/levels', {
+    levels: [
+      {
+        name: 'Zahlungserinnerung',
+        afterDays: 5,
+        termDays: 7,
+        feeConsumerCents: 0,
+      },
+      {
+        name: '1. Mahnung',
+        afterDays: 14,
+        termDays: 7,
+        feeConsumerCents: 250,
+      },
+      {
+        name: '2. Mahnung',
+        afterDays: 14,
+        termDays: 7,
+        feeConsumerCents: 250,
+      },
+    ],
+  })
+  await send(base, 'PUT', `/dunning/holds/${disputed}`, {
+    reason: 'Reklamation an der Wallbox, Rückruf vereinbart',
+  })
 }
 
 /**

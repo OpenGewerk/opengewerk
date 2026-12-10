@@ -15,7 +15,7 @@ import {
   taskDue,
 } from './notify.js'
 import { callInstructionsMail, signedEarlyStartMail, signedEarlyStarts } from './call-mail.js'
-import { contractInvoicesToSend } from './contract-invoices.js'
+import { contractInvoicesToSend, remindersToSend } from './contract-invoices.js'
 import {
   appointmentConfirmationMail,
   changedAppointments,
@@ -59,8 +59,14 @@ export const occasions = occasionsOf<Notification, NotificationExtra>({
   },
   document: {
     causeOf,
-    // The recurring invoices of contracts issued by themselves (#295).
-    raise: { mail: (database, tenantId, now) => contractInvoicesToSend(database, tenantId, now) },
+    // The recurring invoices of contracts (#295) and the reminders (#328)
+    // issued by themselves.
+    raise: {
+      mail: async (database, tenantId, now) => [
+        ...(await contractInvoicesToSend(database, tenantId, now)),
+        ...(await remindersToSend(database, tenantId, now)),
+      ],
+    },
     mail: (database, tenantId, notification) =>
       documentToCustomer(database, tenantId, notification),
   },

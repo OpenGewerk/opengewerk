@@ -39,6 +39,11 @@ const about: Readonly<
     covers: 'Jeder Wartungsvertrag bekommt beim Anlegen die nächste Nummer.',
     next: 'Vertrag',
   },
+  dunning: {
+    title: 'Mahnungen',
+    covers: 'Jede Mahnung bekommt beim Festschreiben die nächste Nummer.',
+    next: 'Mahnung',
+  },
 }
 
 const words: NumberRangeWords<NumberRangeKey> = {
@@ -53,7 +58,8 @@ const words: NumberRangeWords<NumberRangeKey> = {
   ),
   ranges: about,
   nextHeading: 'Der nächste heißt',
-  saved: (key, next) => `Gespeichert. Der nächste ${about[key].next} heißt ${next}.`,
+  saved: (key, next) =>
+    `Gespeichert. ${key === 'dunning' ? 'Die nächste' : 'Der nächste'} ${about[key].next} heißt ${next}.`,
   note: 'Die nächste Nummer geht nur nach oben, etwa um die Zählung eines bisherigen Programms fortzusetzen.',
 }
 

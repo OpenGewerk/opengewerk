@@ -55,6 +55,8 @@ const screens = {
   chart: () => import('./screens/chart.js'),
   journal: () => import('./screens/journal.js'),
   openItems: () => import('./screens/open-items.js'),
+  dunning: () => import('./screens/dunning.js'),
+  dunningLevels: () => import('./screens/dunning-levels.js'),
   letterhead: () => import('./screens/letterhead.js'),
   numberRanges: () => import('./screens/number-ranges.js'),
   markupSetting: () => import('./screens/markup-setting.js'),
@@ -124,6 +126,7 @@ const LetterheadScreen = lazyRouteComponent(screens.letterhead, 'LetterheadScree
 const NumberRangesScreen = lazyRouteComponent(screens.numberRanges, 'NumberRangesScreen')
 const MarkupSettingScreen = lazyRouteComponent(screens.markupSetting, 'MarkupSettingScreen')
 const PaymentTermScreen = lazyRouteComponent(screens.paymentTerm, 'PaymentTermScreen')
+const DunningLevelsScreen = lazyRouteComponent(screens.dunningLevels, 'DunningLevelsScreen')
 const PlanningScreen = lazyRouteComponent(screens.planning, 'PlanningScreen')
 const TagsScreen = lazyRouteComponent(screens.tags, 'TagsScreen')
 const ProtocolScreen = lazyRouteComponent(screens.protocols, 'ProtocolScreen')
@@ -161,6 +164,7 @@ const TaxScreen = lazyRouteComponent(screens.taxes, 'TaxScreen')
 const ChartScreen = lazyRouteComponent(screens.chart, 'ChartScreen')
 const JournalScreen = lazyRouteComponent(screens.journal, 'JournalScreen')
 const OpenItemsScreen = lazyRouteComponent(screens.openItems, 'OpenItemsScreen')
+const DunningScreen = lazyRouteComponent(screens.dunning, 'DunningScreen')
 const TextSnippetScreen = lazyRouteComponent(screens.textSnippets, 'TextSnippetScreen')
 const GridOperatorList = lazyRouteComponent(screens.gridOperators, 'GridOperatorList')
 const GridOperatorScreen = lazyRouteComponent(screens.gridOperators, 'GridOperatorScreen')
@@ -391,6 +395,7 @@ const routes = [
   createRoute({ getParentRoute: () => office, path: '/buchungen', component: JournalScreen }),
   // The open items (#327), for whoever reads payments; the server's path is /payments.
   createRoute({ getParentRoute: () => office, path: '/offene-posten', component: OpenItemsScreen }),
+  createRoute({ getParentRoute: () => office, path: '/mahnwesen', component: DunningScreen }),
   createRoute({
     getParentRoute: () => office,
     path: '/abwesenheiten/$personId',
@@ -533,6 +538,11 @@ const routes = [
     getParentRoute: () => office,
     path: '/einstellungen/zahlungsziel',
     component: PaymentTermScreen,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/einstellungen/mahnwesen',
+    component: DunningLevelsScreen,
   }),
   createRoute({
     getParentRoute: () => office,
