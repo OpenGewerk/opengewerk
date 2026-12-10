@@ -54,11 +54,16 @@ export function createDocument(values: NewDocument): Promise<RecordState> {
  */
 export function issueDocument(
   id: string,
-  received?: Readonly<Record<string, number>>,
+  confirmed?: {
+    /** What the screen showed as received on each progress invoice, by number. */
+    readonly received: Readonly<Record<string, number>>
+    /** The cash discount it showed as granted on each, by number (#1226). */
+    readonly discounted: Readonly<Record<string, number>>
+  },
 ): Promise<RecordState> {
   return request<RecordState>(`/documents/${encodeURIComponent(id)}/issue`, {
     method: 'POST',
-    ...(received === undefined ? {} : { body: JSON.stringify({ received }) }),
+    ...(confirmed === undefined ? {} : { body: JSON.stringify(confirmed) }),
   })
 }
 

@@ -3472,7 +3472,10 @@ describe('what came in on an invoice (#189)', () => {
     ).toBeDefined()
     expect(
       calls.find((call) => call.method === 'POST' && call.path === '/documents/d-1/issue')?.body,
-    ).toEqual({ received: { 'RE-2026-0001': 57_120, 'RE-2026-0002': 0 } })
+    ).toEqual({
+      received: { 'RE-2026-0001': 57_120, 'RE-2026-0002': 0 },
+      discounted: { 'RE-2026-0001': 0, 'RE-2026-0002': 0 },
+    })
   })
 
   it('asks again for a progress invoice whose payments changed in the meantime', async () => {

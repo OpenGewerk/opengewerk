@@ -590,7 +590,7 @@ describe('a cash discount on a progress invoice (#1226)', () => {
     await http()
       .post(`/documents/${final}/issue`)
       .set('x-test-identity', north.office)
-      .send({ received: { [number]: 116_620 } })
+      .send({ received: { [number]: 116_620 }, discounted: { [number]: 2_380 } })
       .expect(201)
 
     const { rows } = await admin.query<{ content: DocumentContent }>(
@@ -611,6 +611,39 @@ describe('a cash discount on a progress invoice (#1226)', () => {
 
     return { content, balanceOf }
   }
+
+  it('is confirmed before the final invoice is issued, beside what came in (#1254)', async () => {
+    const plain = await customer(north)
+    const progress = await draft(north, plain, {
+      kind: 'progress_invoice',
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+    const { number } = await issue(north, progress)
+
+    await pay(north, plain, {
+      amountCents: 116_620,
+      shares: [{ documentId: progress, amountCents: 116_620, discountCents: 2_380 }],
+    }).expect(201)
+
+    const final = (
+      (
+        await http()
+          .post(`/documents/${progress}/successors`)
+          .set('x-test-identity', north.office)
+          .send({ kind: 'final_invoice', documentDate: today })
+          .expect(201)
+      ).body as { id: string }
+    ).id
+    const issuing = (body: object) =>
+      http().post(`/documents/${final}/issue`).set('x-test-identity', north.office).send(body)
+
+    // The same amount received, and no discount confirmed or another one:
+    // what goes out would not be what the office checked.
+    await issuing({ received: { [number]: 116_620 } }).expect(409)
+    await issuing({ received: { [number]: 116_620 }, discounted: { [number]: 2_000 } }).expect(409)
+    await issuing({ received: { [number]: 116_620 }, discounted: { [number]: 2_380 } }).expect(201)
+  })
 
   it('is offered where agreed on it, and a final invoice takes it off beside what came in', async () => {
     const { content } = await finalAfterDiscount('after')

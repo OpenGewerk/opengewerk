@@ -328,7 +328,9 @@ export function PaymentsCard({
  * after the box was ticked changes the key, and the box is empty again.
  */
 export function confirmationKey(deduction: DeductionContent): string {
-  return `${deduction.number}:${String(deduction.received?.grossCents ?? 0)}`
+  // The discount granted on it too (#1254): one changed with the same amount
+  // received empties the box as well.
+  return `${deduction.number}:${String(deduction.received?.grossCents ?? 0)}:${String(deduction.discounted?.grossCents ?? 0)}`
 }
 
 /** What came in on a progress invoice, in the words of the PDF. */
