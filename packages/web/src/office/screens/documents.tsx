@@ -917,7 +917,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
         {correction ? <CorrectionNotice /> : null}
         {reminder ? (
           // A reminder of the Mahnwesen (#328) asks for invoices, not for lines.
-          <ReminderCard documentId={documentId} editable={editable} />
+          <ReminderCard documentId={documentId} editable={editable} issued={false} />
         ) : (
           <>
             <HeaderCard document={document} editable={editable} billedCents={figures.billedCents} />
@@ -972,7 +972,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
             {fixedNotice ? <FixedNotice status={status}>{fixedNotice}</FixedNotice> : null}
             {kind === 'cost_estimate' ? <EstimateNotice /> : null}
             {reminder ? (
-              <ReminderCard documentId={documentId} editable={false} />
+              <ReminderCard documentId={documentId} editable={false} issued />
             ) : (
               <>
                 <HeaderCard

@@ -143,6 +143,12 @@ export interface DunnedInvoiceFacts extends Omit<DefaultFacts, 'debtor'> {
   readonly openCents: number
   /** Whether an earlier reminder of it asked for the flat sum already. */
   readonly flatSumAskedBefore: boolean
+  /**
+   * The date of the last reminder of it issued before, which asked for the
+   * interest up to that day, or null before one. A reminder asks only for the
+   * interest since: the earlier ones are claims of their own and stay open.
+   */
+  readonly interestAskedUntil: IsoDate | null
 }
 
 /** The level a reminder is written at, as the business set it. */
@@ -159,7 +165,16 @@ export interface DunningLevelFacts {
  * consumer or a business, and the flat sum where a business is in default and
  * no earlier reminder of the invoice asked for it. An invoice that falls into
  * default only with this very reminder bears no interest yet; the reminder
- * begins its default.
+ * begins its default. The interest runs from the later of the default and the
+ * last reminder of the invoice, which asked for it up to its own date.
+ *
+ * Towards a business in default the fee of the level goes into the flat sum:
+ * the flat sum is credited against the costs of pursuing the claim (section
+ * 288 (5) sentence 3 BGB), and a reminder is such a cost. So the reminder
+ * asks for no fee once one of its invoices is in default, whether it asks for
+ * the flat sum itself or an earlier one did. That asks for less than the law
+ * allows where the fees of a claim come to more than the flat sum, never for
+ * more.
  */
 export function dunningOf(
   rules: RuleSet,
@@ -174,10 +189,16 @@ export function dunningOf(
   const invoices = reminder.invoices.map((invoice) => {
     const since = defaultFrom(rules, { ...invoice, debtor: reminder.debtor })
     const counted = since !== null && since < reminder.on ? since : null
+    const from =
+      counted !== null &&
+      invoice.interestAskedUntil !== null &&
+      invoice.interestAskedUntil > counted
+        ? invoice.interestAskedUntil
+        : counted
     const interest = interestUntil(
       rules,
       { principalCents: invoice.openCents, debtor: reminder.debtor },
-      counted,
+      from,
       reminder.on,
     )
     const flatSumCents = flatSumOf(rules, reminder.debtor, counted, invoice.flatSumAskedBefore)
@@ -204,7 +225,9 @@ export function dunningOf(
   })
   const feeCents =
     reminder.debtor === 'business'
-      ? reminder.level.feeBusinessCents
+      ? invoices.some((each) => each.content.defaultSince !== null)
+        ? 0
+        : reminder.level.feeBusinessCents
       : reminder.level.feeConsumerCents
   const interestCents = invoices.reduce((sum, each) => sum + each.content.interestCents, 0)
   // Once per claim, and a reminder of one customer asks for each of his.

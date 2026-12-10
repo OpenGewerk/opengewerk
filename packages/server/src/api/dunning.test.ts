@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import type { DocumentContent, TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
+import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -24,8 +25,9 @@ import { invoiceable, readyToInvoice } from './test-invoice.js'
  * The story of the boards: an invoice of 1.190,00 € to a business, issued on
  * 05.09.2026 and due on 19.09.2026, never sent by mail. On 25.09.2026 the
  * reminder is due and puts it in default; on 09.10.2026 the first Mahnung asks
- * for 14 days of interest at 1,52 % plus 9 points, 4,80 €, the fee of 5,00 €
- * and the flat sum of 40,00 €.
+ * for 14 days of interest at 1,52 % plus 9 points, 4,80 €, and the flat sum of
+ * 40,00 €, into which its fee of 5,00 € goes; on 23.10.2026 the second Mahnung
+ * asks only for the interest of the 14 days since.
  */
 
 let admin: Pool
@@ -209,7 +211,7 @@ describe('the Mahnwesen (#328)', () => {
     expect(await bookingsOf(first.id)).toEqual([])
     expect((await proposals(north)).proposed).toEqual([])
 
-    // A fee of 5,00 € towards a business at the first Mahnung.
+    // A fee of 5,00 € towards a business at each Mahnung.
     await http()
       .put('/dunning/levels')
       .set('x-test-identity', as(north.id, 'owner'))
@@ -229,14 +231,22 @@ describe('the Mahnwesen (#328)', () => {
             feeConsumerCents: 0,
             feeBusinessCents: 500,
           },
+          {
+            name: '2. Mahnung',
+            afterDays: 14,
+            termDays: 7,
+            feeConsumerCents: 0,
+            feeBusinessCents: 500,
+          },
         ],
       })
       .expect(200)
 
     on('2026-10-09')
-    // The proposal says what the reminder will ask for on top: 5,00 + 4,80 + 40,00 €.
+    // The proposal says what the reminder will ask for on top: 4,80 + 40,00 €; the
+    // fee of the business is in the flat sum (section 288 (5) sentence 3 BGB).
     expect((await proposals(north)).proposed).toMatchObject([
-      { invoice: { documentId: issued.id }, level: { position: 2 }, claimCents: 4_980 },
+      { invoice: { documentId: issued.id }, level: { position: 2 }, claimCents: 4_480 },
     ])
 
     const second = await remind(north, [issued.id])
@@ -247,10 +257,10 @@ describe('the Mahnwesen (#328)', () => {
       levelPosition: 2,
       levelName: '1. Mahnung',
       payUntil: '2026-10-16',
-      feeCents: 500,
+      feeCents: 0,
       interestCents: 480,
       flatSumCents: 4_000,
-      openCents: 119_000 + 500 + 480 + 4_000,
+      openCents: 119_000 + 480 + 4_000,
     })
     expect(second.content?.dunning?.invoices[0]).toMatchObject({
       number: issued.number,
@@ -258,26 +268,57 @@ describe('the Mahnwesen (#328)', () => {
       interestDays: 14,
     })
     expect(second.content?.billed).toEqual({
-      netCents: 4_980,
+      netCents: 4_480,
       taxCents: 0,
-      grossCents: 4_980,
+      grossCents: 4_480,
       byRate: [],
     })
     // Without VAT, against the receivable.
     expect(await bookingsOf(second.id)).toEqual([
-      { account: '1400', side: 'debit', amount_cents: 4_980 },
-      { account: '2650', side: 'credit', amount_cents: 4_980 },
+      { account: '1400', side: 'debit', amount_cents: 4_480 },
+      { account: '2650', side: 'credit', amount_cents: 4_480 },
     ])
 
     // Its claim is an open item and takes a payment like an invoice.
     await http()
       .post(`/documents/${second.id}/payments`)
       .set('x-test-identity', north.office)
-      .send({ amountCents: 4_980, receivedOn: '2026-10-09' })
+      .send({ amountCents: 4_480, receivedOn: '2026-10-09' })
       .expect(201)
 
+    // The payment books no VAT: the bank against the receivable, nothing else.
+    const { rows: paid } = await admin.query<{ account: string; side: string }>(
+      `select l.account, l.side from journal_lines l join journal_entries e on e.id = l.entry_id
+        where e.tenant_id = $1 and l.amount_cents = 4480 and e.document_id is distinct from $2
+        order by l.position`,
+      [north.id, second.id],
+    )
+
+    expect(paid).toEqual([
+      { account: '1200', side: 'debit' },
+      { account: '1400', side: 'credit' },
+    ])
+
+    // The second Mahnung asks for the interest since the first one only: the
+    // first asked for it up to its date, and that claim is paid.
+    on('2026-10-23')
+
+    const third = await remind(north, [issued.id])
+
+    expect(third.content?.dunning).toMatchObject({
+      levelPosition: 3,
+      feeCents: 0,
+      interestCents: 480,
+      flatSumCents: 0,
+      openCents: 119_000 + 480,
+    })
+    expect(third.content?.dunning?.invoices[0]).toMatchObject({
+      defaultSince: '2026-09-25',
+      interestDays: 14,
+    })
+
     // Past the last level, nothing more is proposed.
-    on('2026-10-30')
+    on('2026-11-30')
     expect((await proposals(north)).proposed).toEqual([])
   })
 
@@ -390,6 +431,15 @@ describe('the Mahnwesen (#328)', () => {
       .set('x-test-identity', writing)
       .send({ text: 'Bitte zahlen.' })
       .expect(403)
+    // Nor is the draft printed for whoever may not read payments: it says what
+    // is open of the invoices.
+    const printed = await http()
+      .get(`/documents/${draft.id}/pdf`)
+      .set('x-test-identity', identity(['document.read']))
+      .expect(403)
+
+    expect((printed.body as { message: string }).message).toMatch(/Entwurf einer Mahnung/u)
+
     // The levels are the owner's.
     await http()
       .put('/dunning/levels')
@@ -419,6 +469,7 @@ describe('the Mahnwesen (#328)', () => {
       [{ name: ' ', afterDays: 5, termDays: 7, feeConsumerCents: 0, feeBusinessCents: 0 }],
       [{ name: 'Mahnung', afterDays: 5, termDays: 0, feeConsumerCents: 0, feeBusinessCents: 0 }],
       [{ name: 'Mahnung', afterDays: 5, termDays: 7, feeConsumerCents: -1, feeBusinessCents: 0 }],
+      [null],
     ]) {
       await http().put('/dunning/levels').set('x-test-identity', owner).send({ levels }).expect(422)
     }
@@ -464,6 +515,73 @@ describe('the Mahnwesen (#328)', () => {
     await change({ text: 'Bitte zahlen Sie bis zum genannten Tag.' })
     await change({ levelPosition: 1, text: 'Bitte zahlen Sie bis zum genannten Tag.' })
     expect(await textOf()).toBe('Bitte zahlen Sie bis zum genannten Tag.')
+  })
+
+  it('issues no reminder of an invoice paid since its draft', async () => {
+    const east = await business('Elektro Ostsee GmbH')
+    const someone = await customer(east)
+
+    on('2026-09-05')
+
+    const issued = await invoice(east, someone)
+
+    on('2026-09-25')
+
+    const draft = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', east.office)
+        .send({ invoiceIds: [issued.id] })
+        .expect(201)
+    ).body as { id: string }
+
+    await http()
+      .post(`/documents/${issued.id}/payments`)
+      .set('x-test-identity', east.office)
+      .send({ amountCents: 119_000, receivedOn: '2026-09-25' })
+      .expect(201)
+
+    const refused = await http()
+      .post(`/documents/${draft.id}/issue`)
+      .set('x-test-identity', east.office)
+      .send({})
+      .expect(422)
+
+    expect((refused.body as { message: string }).message).toMatch(/nicht mehr offen/u)
+  })
+
+  it('issues no reminder whose day to pay is not after it', async () => {
+    const north = await business('Elektro Nordkap GmbH')
+    const someone = await customer(north)
+
+    on('2026-09-05')
+
+    const issued = await invoice(north, someone)
+
+    on('2026-09-25')
+
+    const draft = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', north.office)
+        .send({ invoiceIds: [issued.id] })
+        .expect(201)
+    ).body as { id: string }
+
+    // Its date moved past the day to pay at the route of documents.
+    await http()
+      .patch(`/documents/${draft.id}`)
+      .set('x-test-identity', north.office)
+      .send({ documentDate: '2026-10-10' })
+      .expect(200)
+
+    const refused = await http()
+      .post(`/documents/${draft.id}/issue`)
+      .set('x-test-identity', north.office)
+      .send({})
+      .expect(422)
+
+    expect((refused.body as { message: string }).message).toMatch(/Zahlen bis/u)
   })
 
   it('writes one reminder to one customer', async () => {
@@ -550,6 +668,21 @@ describe('the Mahnwesen (#328)', () => {
 
     expect(rows.map((row) => row.kind)).toEqual(['final_invoice', 'quote', 'dunning_notice'])
     expect(rows[2]).toMatchObject({ customer_id: someone, lines: 0 })
+
+    // Nor do its level, term and invoices move to another document.
+    const moved = await database
+      .forTenant({ tenantId: west.id }, (tx) =>
+        tx.execute(
+          sql`update dunning_notices set document_id = ${quote.id} where document_id = ${draft.id}`,
+        ),
+      )
+      .then(
+        () => null,
+        (error: unknown) =>
+          (error as { cause?: { code?: string } }).cause?.code ?? (error as { code?: string }).code,
+      )
+
+    expect(moved).toBe('42501')
   })
 
   it('writes and issues the reminders of a customer dunned by itself, once, and sends them', async () => {

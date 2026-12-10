@@ -13154,7 +13154,7 @@
       "checkConstraints": {
         "customer_dunning_mode": {
           "name": "customer_dunning_mode",
-          "value": "\"customer_dunning\".\"mode\" in ('proposed', 'none')"
+          "value": "\"customer_dunning\".\"mode\" in ('proposed', 'automatic', 'none')"
         }
       },
       "isRLSEnabled": false

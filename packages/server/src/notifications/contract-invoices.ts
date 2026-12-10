@@ -124,14 +124,18 @@ export async function remindersToSend(
         continue
       }
 
-      wanted.push({
-        kind: 'document',
-        documentId: row.id,
-        request: 'dunning',
-        to: { address: row.email, name: row.name },
-        attachment: await attachmentFor(tx, content),
-        requestedBy: null,
-      })
+      try {
+        wanted.push({
+          kind: 'document',
+          documentId: row.id,
+          request: 'dunning',
+          to: { address: row.email, name: row.name },
+          attachment: await attachmentFor(tx, content),
+          requestedBy: null,
+        })
+      } catch {
+        // Its attachment cannot be made: the office sends it once it can.
+      }
     }
 
     return wanted

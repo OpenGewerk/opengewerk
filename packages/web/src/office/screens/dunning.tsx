@@ -406,6 +406,8 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
     enabled: mayRead,
   })
   const [problem, setProblem] = useState<string | null>(null)
+  // Held while a choice is saved, so that two choices never cross on the way.
+  const [saving, setSaving] = useState(false)
 
   if (mode.data === undefined) {
     return null
@@ -416,7 +418,7 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
       <SelectField
         label="Mahnen"
         value={mode.data.mode}
-        disabled={!mayWrite}
+        disabled={!mayWrite || saving}
         options={[
           { value: 'proposed', label: 'Vorschlagen' },
           { value: 'automatic', label: 'Automatisch' },
@@ -424,6 +426,7 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
         ]}
         onChange={(value) => {
           setProblem(null)
+          setSaving(true)
           setCustomerDunning(
             customerId,
             value === 'none' || value === 'automatic' ? value : 'proposed',
@@ -431,6 +434,9 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
             .then(() => queries.invalidateQueries({ queryKey: key }))
             .catch((error: unknown) => {
               setProblem(problemOf(error))
+            })
+            .finally(() => {
+              setSaving(false)
             })
         }}
         {...(problem ? { problem } : {})}

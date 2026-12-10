@@ -12,8 +12,10 @@
 -- `dunning_notices` and `dunning_notice_invoices`, what a reminder asks for
 -- while it is a draft. Each with FORCE, the grants it needs and the audit
 -- trigger. What a reminder asks for changes only while it is a draft.
-ALTER TYPE "public"."document_kind" ADD VALUE 'dunning_notice';--> statement-breakpoint
-ALTER TYPE "public"."number_range_key" ADD VALUE 'dunning';--> statement-breakpoint
+-- IF NOT EXISTS: the rollback leaves both values, which PostgreSQL cannot
+-- take back, and the migration runs again after it.
+ALTER TYPE "public"."document_kind" ADD VALUE IF NOT EXISTS 'dunning_notice';--> statement-breakpoint
+ALTER TYPE "public"."number_range_key" ADD VALUE IF NOT EXISTS 'dunning';--> statement-breakpoint
 CREATE TABLE "customer_dunning" (
 	"id" uuid PRIMARY KEY DEFAULT uuidv7() NOT NULL,
 	"tenant_id" uuid NOT NULL,
@@ -103,7 +105,9 @@ GRANT SELECT, INSERT, DELETE ON "dunning_holds" TO "opengewerk_app";--> statemen
 GRANT UPDATE ("reason") ON "dunning_holds" TO "opengewerk_app";--> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON "dunning_levels" TO "opengewerk_app";--> statement-breakpoint
 GRANT SELECT, INSERT, DELETE ON "dunning_notice_invoices" TO "opengewerk_app";--> statement-breakpoint
-GRANT SELECT, INSERT, UPDATE, DELETE ON "dunning_notices" TO "opengewerk_app";--> statement-breakpoint
+GRANT SELECT, INSERT, DELETE ON "dunning_notices" TO "opengewerk_app";--> statement-breakpoint
+-- What the office changes of a draft; which document it belongs to never.
+GRANT UPDATE ("level_position", "level_name", "pay_until", "text") ON "dunning_notices" TO "opengewerk_app";--> statement-breakpoint
 CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "customer_dunning"
 	FOR EACH ROW EXECUTE FUNCTION "record_change"();--> statement-breakpoint
 CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "dunning_holds"

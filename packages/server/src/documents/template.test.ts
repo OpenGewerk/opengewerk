@@ -955,7 +955,7 @@ describe('a reminder (#328)', () => {
 
     expect(html).toContain('RE-2026-0219')
     expect(html).toContain('25.09.2026')
-    expect(html).toMatch(/14 Tage zu 10,52\s?%/)
+    expect(html).toMatch(/14 Tage zu 10,52\s?%<\/div>/u)
     expect(html).toMatch(/Mahngebühr<\/td><td class="figure">5,00\s€/)
     expect(html).toMatch(/Verzugszinsen nach § 288 BGB<\/td><td class="figure">4,61\s€/)
     expect(html).toMatch(/Pauschale nach § 288 Abs. 5 BGB<\/td><td class="figure">40,00\s€/)

@@ -114,8 +114,13 @@ export function levelsProblem(levels: unknown): string | null {
   }
 
   for (const [index, level] of (levels as unknown[]).entries()) {
-    const each = level as Partial<Record<keyof DunningLevel, unknown>>
     const position = index + 1
+
+    if (typeof level !== 'object' || level === null) {
+      return `Stufe ${String(position)} fehlt.`
+    }
+
+    const each = level as Partial<Record<keyof DunningLevel, unknown>>
 
     if (typeof each.name !== 'string' || each.name.trim() === '' || each.name.trim().length > 60) {
       return `Stufe ${String(position)} braucht einen Namen mit höchstens 60 Zeichen.`
@@ -167,6 +172,8 @@ interface Reminded {
   /** The day the first one did. */
   readonly firstOn: IsoDate | null
   readonly flatSumAsked: boolean
+  /** The date of the last reminder of it, up to which that one asked for interest. */
+  readonly lastIssuedOn: IsoDate | null
 }
 
 function dayOf(at: Date): IsoDate {
@@ -276,6 +283,10 @@ async function remindersOf(
       lastOn: before?.lastOn != null && before.lastOn > reached ? before.lastOn : reached,
       firstOn: before?.firstOn != null && before.firstOn < reached ? before.firstOn : reached,
       flatSumAsked: (before?.flatSumAsked ?? false) || askedHere,
+      lastIssuedOn:
+        before?.lastIssuedOn != null && before.lastIssuedOn > (row.documentDate as IsoDate)
+          ? before.lastIssuedOn
+          : (row.documentDate as IsoDate),
     })
   }
 
@@ -313,9 +324,12 @@ export async function proposalsOn(
   tx: TenantTransaction,
   rules: RuleSet,
   today: IsoDate,
+  /** Only the invoices of these customers, for the reminders written by themselves. */
+  customerIds?: ReadonlySet<string>,
 ): Promise<{ readonly proposed: readonly Proposal[]; readonly held: readonly Held[] }> {
   const overdue = (await openItems(tx, today)).invoices.filter(
     (invoice) =>
+      (customerIds === undefined || customerIds.has(invoice.customerId)) &&
       (claimingInvoiceKinds as readonly string[]).includes(invoice.kind) &&
       invoice.overdueDays !== null &&
       invoice.dueOn !== null,
@@ -430,6 +444,14 @@ export async function draftReminder(
   if (invoiceIds.length === 0 || invoiceIds.length > 50) {
     throw new DunningRefused('Eine Mahnung nennt eine bis fünfzig Rechnungen.')
   }
+
+  // Locked, so that a reminder written by itself and one the office writes
+  // for the same invoice wait for each other (`remindByThemselves`).
+  await tx
+    .select({ id: documents.id })
+    .from(documents)
+    .where(inArray(documents.id, [...invoiceIds] as never[]))
+    .for('update')
 
   const open = (await openItems(tx, today)).invoices.filter((invoice) =>
     invoiceIds.includes(invoice.documentId),
@@ -586,6 +608,7 @@ async function factsOf(
       firstReminderOn: reminded.get(invoiceId)?.firstOn ?? null,
       openCents: item?.openCents ?? 0,
       flatSumAskedBefore: reminded.get(invoiceId)?.flatSumAsked ?? false,
+      interestAskedUntil: reminded.get(invoiceId)?.lastIssuedOn ?? null,
     })
   }
 

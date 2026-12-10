@@ -88,7 +88,7 @@ import {
   refreshSurchargeLine,
   surchargeTermsOfDocument,
 } from '../service-calls/on-call.js'
-import { deductionsFor, paymentsOfADraft, showsReceivedPayments } from '../documents/deductions.js'
+import { deductionsFor, paymentsRefusalOf, showsReceivedPayments } from '../documents/deductions.js'
 import { bookDocument, reverseDocumentBooking } from '../database/document-bookings.js'
 import { BookingRefused } from '../database/journal.js'
 import { choicesOf } from '../documents/instructions.js'
@@ -1028,7 +1028,7 @@ export class DocumentsController {
       }
 
       if (showsReceivedPayments(document) && !isAllowed(identity, 'payment.read')) {
-        throw new ForbiddenException(paymentsOfADraft)
+        throw new ForbiddenException(paymentsRefusalOf(document))
       }
 
       if (document.status === 'issued' || document.status === 'cancelled') {

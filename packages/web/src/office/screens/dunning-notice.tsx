@@ -42,9 +42,13 @@ function noticeKey(documentId: string) {
 export function ReminderCard({
   documentId,
   editable,
+  issued,
 }: {
   readonly documentId: string
+  /** Whether the draft may be changed here: a draft and the right to write. */
   readonly editable: boolean
+  /** Whether it is issued, and so booked; a draft somebody may not change is not. */
+  readonly issued: boolean
 }) {
   const mayRead = useMay('payment.read')
   const notice = useQuery({
@@ -82,7 +86,7 @@ export function ReminderCard({
       {editable ? (
         // Drawn anew from what the server answers after a save.
         <ReminderForm
-          key={`${String(notice.data.levelPosition)}|${notice.data.payUntil}|${notice.data.text}`}
+          key={`${documentId}|${String(notice.data.levelPosition)}|${notice.data.payUntil}|${notice.data.text}`}
           documentId={documentId}
           notice={notice.data}
         />
@@ -99,7 +103,7 @@ export function ReminderCard({
         </Panel>
       )}
       {notice.data.figures ? <ReminderFigures dunning={notice.data.figures} /> : null}
-      {notice.data.figures ? <ClaimNote dunning={notice.data.figures} issued={!editable} /> : null}
+      {notice.data.figures ? <ClaimNote dunning={notice.data.figures} issued={issued} /> : null}
     </>
   )
 }
@@ -154,48 +158,52 @@ function ReminderForm({
 
   return (
     <Panel title="Kopf und Text">
-      <form onSubmit={(event) => void save(event)} className="flex flex-col gap-3">
-        <div className="grid gap-3 sm:grid-cols-[220px_180px]">
-          <SelectField
-            label="Stufe"
-            value={level}
-            options={choices.map((choice) => ({
-              value: String(choice.position),
-              label: choice.name,
-            }))}
-            onChange={setLevel}
-          />
-          <Field
-            label="Zahlen bis"
-            name="payUntil"
-            type="date"
-            value={payUntil}
+      <form onSubmit={(event) => void save(event)}>
+        {/* Held while a save runs: the answer draws the form anew, and what was
+            typed meanwhile would be gone. */}
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <div className="grid gap-3 sm:grid-cols-[220px_180px]">
+            <SelectField
+              label="Stufe"
+              value={level}
+              options={choices.map((choice) => ({
+                value: String(choice.position),
+                label: choice.name,
+              }))}
+              onChange={setLevel}
+            />
+            <Field
+              label="Zahlen bis"
+              name="payUntil"
+              type="date"
+              value={payUntil}
+              onChange={(event) => {
+                setPayUntil(event.target.value)
+              }}
+            />
+          </div>
+          <TextArea
+            label="Text"
+            name="text"
+            value={text}
+            maxLength={2000}
             onChange={(event) => {
-              setPayUntil(event.target.value)
+              setText(event.target.value)
             }}
+            hint="Steht über den gemahnten Rechnungen."
           />
-        </div>
-        <TextArea
-          label="Text"
-          name="text"
-          value={text}
-          maxLength={2000}
-          onChange={(event) => {
-            setText(event.target.value)
-          }}
-          hint="Steht über den gemahnten Rechnungen."
-        />
-        {problem ? (
-          <p role="alert" className="text-[13px] font-semibold text-conflict">
-            {problem}
-          </p>
-        ) : null}
-        <div className="flex items-center gap-2">
-          <Button tone="primary" type="submit" disabled={busy}>
-            Speichern
-          </Button>
-          {saved ? <span className="text-[13px] text-done">Gespeichert.</span> : null}
-        </div>
+          {problem ? (
+            <p role="alert" className="text-[13px] font-semibold text-conflict">
+              {problem}
+            </p>
+          ) : null}
+          <div className="flex items-center gap-2">
+            <Button tone="primary" type="submit" disabled={busy}>
+              Speichern
+            </Button>
+            {saved ? <span className="text-[13px] text-done">Gespeichert.</span> : null}
+          </div>
+        </fieldset>
       </form>
     </Panel>
   )
@@ -296,10 +304,10 @@ function ClaimNote({
 
   return (
     <NoteBox tone="neutral">
-      {`Gebühr, Zinsen und Pauschale, zusammen ${euros(claim)}, sind eine eigene Forderung dieser Mahnung ohne Umsatzsteuer: ` +
+      {`Was diese Mahnung über die Rechnungen hinaus verlangt, zusammen ${euros(claim)}, ist eine eigene Forderung ohne Umsatzsteuer: ` +
         (issued
-          ? 'Sie stehen in den offenen Posten und sind mit dem Festschreiben gebucht.'
-          : 'Sie stehen in den offenen Posten und werden mit dem Festschreiben gebucht.')}
+          ? 'Sie steht in den offenen Posten und ist mit dem Festschreiben gebucht.'
+          : 'Sie steht in den offenen Posten und wird mit dem Festschreiben gebucht.')}
     </NoteBox>
   )
 }

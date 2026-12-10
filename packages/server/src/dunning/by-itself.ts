@@ -1,6 +1,6 @@
 import { UnprocessableEntityException } from '@nestjs/common'
-import { type DocumentId, shippedRules, type TenantId } from '@opengewerk/domain'
-import type { Database } from '@opengewerk/platform-server'
+import { type DocumentId, type IsoDate, shippedRules, type TenantId } from '@opengewerk/domain'
+import type { Database, TenantTransaction } from '@opengewerk/platform-server'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { contentForIssuing, issueWith } from '../api/documents.controller.js'
@@ -30,70 +30,28 @@ export async function remindByThemselves(
 ): Promise<number> {
   const today = todayInGermany(now)
   const actor = { tenantId, reason: 'dunning.automatic' }
-  const groups = await database.forTenant(actor, async (tx) => {
-    const automatic = new Set(
-      (
-        await tx
-          .select({ customerId: customerDunning.customerId })
-          .from(customerDunning)
-          .where(eq(customerDunning.mode, 'automatic'))
-      ).map((row) => row.customerId as string),
-    )
-
-    if (automatic.size === 0) {
-      return []
-    }
-
-    const wanted = (await proposalsOn(tx, shippedRules, today)).proposed.filter((proposal) =>
-      automatic.has(proposal.invoice.customerId),
-    )
-
-    if (wanted.length === 0) {
-      return []
-    }
-
-    const drafted = new Set(
-      (
-        await tx
-          .select({ invoiceId: dunningNoticeInvoices.invoiceId })
-          .from(dunningNoticeInvoices)
-          .innerJoin(documents, eq(documents.id, dunningNoticeInvoices.documentId))
-          .where(
-            and(
-              inArray(
-                dunningNoticeInvoices.invoiceId,
-                wanted.map((proposal) => proposal.invoice.documentId) as never[],
-              ),
-              eq(documents.status, 'draft'),
-              isNull(documents.deletedAt),
-            ),
-          )
-      ).map((row) => row.invoiceId as string),
-    )
-    const byCustomerAndLevel = new Map<string, DocumentId[]>()
-
-    for (const proposal of wanted) {
-      if (drafted.has(proposal.invoice.documentId)) {
-        continue
-      }
-
-      const key = `${proposal.invoice.customerId}:${String(proposal.level.position)}`
-
-      byCustomerAndLevel.set(key, [
-        ...(byCustomerAndLevel.get(key) ?? []),
-        proposal.invoice.documentId as DocumentId,
-      ])
-    }
-
-    return [...byCustomerAndLevel.values()]
-  })
+  const groups = [...(await database.forTenant(actor, (tx) => dueGroups(tx, today))).entries()]
 
   let issued = 0
 
-  for (const invoiceIds of groups) {
+  for (const [key, invoiceIds] of groups) {
     // Written first and on its own: a reminder that cannot be issued stays a
     // draft, and the next pass leaves its invoices to the office.
     const id = await database.forTenant(actor, async (tx) => {
+      // Under the lock the office's reminder takes as well, asked again: a
+      // reminder issued or drafted since, or a payment, takes the invoice out.
+      await tx
+        .select({ id: documents.id })
+        .from(documents)
+        .where(inArray(documents.id, invoiceIds as never[]))
+        .for('update')
+
+      const still = (await dueGroups(tx, today)).get(key) ?? []
+
+      if (invoiceIds.some((invoiceId) => !still.includes(invoiceId))) {
+        return null
+      }
+
       try {
         return await draftReminder(tx, { tenantId, userId: null }, invoiceIds, today)
       } catch (error) {
@@ -162,4 +120,79 @@ async function issueDraft(
 
     return true
   })
+}
+
+/**
+ * The reminders due by themselves on a day, by customer and level: the
+ * proposals of the customers dunned by themselves, without the invoices that
+ * have a draft reminder the office is at work on.
+ */
+async function dueGroups(
+  tx: TenantTransaction,
+  today: IsoDate,
+): Promise<Map<string, DocumentId[]>> {
+  const automatic = new Set(
+    (
+      await tx
+        .select({ customerId: customerDunning.customerId })
+        .from(customerDunning)
+        .where(eq(customerDunning.mode, 'automatic'))
+    ).map((row) => row.customerId as string),
+  )
+
+  if (automatic.size === 0) {
+    return new Map()
+  }
+
+  const wanted = (await proposalsOn(tx, shippedRules, today, automatic)).proposed.filter(
+    (proposal) => automatic.has(proposal.invoice.customerId),
+  )
+
+  if (wanted.length === 0) {
+    return new Map()
+  }
+
+  const drafted = new Set(
+    (
+      await tx
+        .select({ invoiceId: dunningNoticeInvoices.invoiceId })
+        .from(dunningNoticeInvoices)
+        .innerJoin(documents, eq(documents.id, dunningNoticeInvoices.documentId))
+        .where(
+          and(
+            inArray(
+              dunningNoticeInvoices.invoiceId,
+              wanted.map((proposal) => proposal.invoice.documentId) as never[],
+            ),
+            eq(documents.status, 'draft'),
+            isNull(documents.deletedAt),
+          ),
+        )
+    ).map((row) => row.invoiceId as string),
+  )
+  const byCustomerAndLevel = new Map<string, DocumentId[]>()
+
+  for (const proposal of wanted) {
+    if (drafted.has(proposal.invoice.documentId)) {
+      continue
+    }
+
+    // A reminder names fifty invoices at most (`draftReminder`): more of one
+    // customer at one level go into the next one.
+    const level = `${proposal.invoice.customerId}:${String(proposal.level.position)}`
+    let part = 0
+
+    while ((byCustomerAndLevel.get(`${level}:${String(part)}`)?.length ?? 0) >= 50) {
+      part += 1
+    }
+
+    const key = `${level}:${String(part)}`
+
+    byCustomerAndLevel.set(key, [
+      ...(byCustomerAndLevel.get(key) ?? []),
+      proposal.invoice.documentId as DocumentId,
+    ])
+  }
+
+  return byCustomerAndLevel
 }

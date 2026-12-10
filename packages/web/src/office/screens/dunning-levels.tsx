@@ -169,6 +169,7 @@ function LevelsForm({
           <Button
             size="small"
             icon={Plus}
+            disabled={save.isPending}
             onClick={() => {
               setSaved(false)
               setTyped((before) => [
@@ -190,7 +191,6 @@ function LevelsForm({
       }
     >
       <form
-        className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault()
 
@@ -205,93 +205,100 @@ function LevelsForm({
           save.mutate(read)
         }}
       >
-        {typed.map((each, index) => (
-          <fieldset
-            key={each.key}
-            className="grid gap-3 border-b border-line pb-4 sm:grid-cols-[1fr_120px_110px_130px_130px_auto]"
-          >
-            <legend className="sr-only">{`Stufe ${String(index + 1)}`}</legend>
-            <Field
-              label={index === 0 ? 'Stufe' : `Stufe ${String(index + 1)}`}
-              name={`name-${String(index)}`}
-              value={each.name}
-              maxLength={60}
-              disabled={!mayWrite}
-              onChange={(event) => {
-                change(index, 'name', event.target.value)
-              }}
-            />
-            <Field
-              label={index === 0 ? 'Tage nach Fälligkeit' : 'Tage nach der vorigen'}
-              name={`after-${String(index)}`}
-              inputMode="numeric"
-              value={each.afterDays}
-              disabled={!mayWrite}
-              onChange={(event) => {
-                change(index, 'afterDays', event.target.value)
-              }}
-            />
-            <Field
-              label="Neue Frist in Tagen"
-              name={`term-${String(index)}`}
-              inputMode="numeric"
-              value={each.termDays}
-              disabled={!mayWrite}
-              onChange={(event) => {
-                change(index, 'termDays', event.target.value)
-              }}
-            />
-            <Field
-              label="Gebühr Verbraucher"
-              name={`consumer-${String(index)}`}
-              inputMode="decimal"
-              value={each.feeConsumer}
-              placeholder="0,00"
-              disabled={!mayWrite}
-              onChange={(event) => {
-                change(index, 'feeConsumer', event.target.value)
-              }}
-            />
-            <Field
-              label="Gebühr Unternehmen"
-              name={`business-${String(index)}`}
-              inputMode="decimal"
-              value={each.feeBusiness}
-              placeholder="0,00"
-              disabled={!mayWrite}
-              onChange={(event) => {
-                change(index, 'feeBusiness', event.target.value)
-              }}
-            />
-            {mayWrite && typed.length > 1 ? (
-              <div className="flex items-end">
-                <Button
-                  size="small"
-                  aria-label={`Stufe ${String(index + 1)} entfernen`}
-                  onClick={() => {
-                    setSaved(false)
-                    setTyped((before) => before.filter((_, at) => at !== index))
-                  }}
-                >
-                  Entfernen
-                </Button>
-              </div>
-            ) : null}
-          </fieldset>
-        ))}
-        {trouble ? (
-          <p role="alert" className="text-[13px] font-semibold text-conflict">
-            {trouble}
-          </p>
-        ) : null}
-        {mayWrite ? (
-          <div className="flex items-center gap-2">
-            <Button tone="primary" icon={Check} type="submit" disabled={save.isPending}>
-              Speichern
-            </Button>
-            {saved ? <span className="text-[13px] text-done">Gespeichert.</span> : null}
-          </div>
-        ) : null}
+        {/* Held while a save runs: the answer draws the levels anew, and what
+            was typed meanwhile would be gone. */}
+        <fieldset
+          disabled={save.isPending}
+          className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0"
+        >
+          {typed.map((each, index) => (
+            <fieldset
+              key={each.key}
+              className="grid gap-3 border-b border-line pb-4 sm:grid-cols-[1fr_120px_110px_130px_130px_auto]"
+            >
+              <legend className="sr-only">{`Stufe ${String(index + 1)}`}</legend>
+              <Field
+                label={index === 0 ? 'Stufe' : `Stufe ${String(index + 1)}`}
+                name={`name-${String(index)}`}
+                value={each.name}
+                maxLength={60}
+                disabled={!mayWrite}
+                onChange={(event) => {
+                  change(index, 'name', event.target.value)
+                }}
+              />
+              <Field
+                label={index === 0 ? 'Tage nach Fälligkeit' : 'Tage nach der vorigen'}
+                name={`after-${String(index)}`}
+                inputMode="numeric"
+                value={each.afterDays}
+                disabled={!mayWrite}
+                onChange={(event) => {
+                  change(index, 'afterDays', event.target.value)
+                }}
+              />
+              <Field
+                label="Neue Frist in Tagen"
+                name={`term-${String(index)}`}
+                inputMode="numeric"
+                value={each.termDays}
+                disabled={!mayWrite}
+                onChange={(event) => {
+                  change(index, 'termDays', event.target.value)
+                }}
+              />
+              <Field
+                label="Gebühr Verbraucher"
+                name={`consumer-${String(index)}`}
+                inputMode="decimal"
+                value={each.feeConsumer}
+                placeholder="0,00"
+                disabled={!mayWrite}
+                onChange={(event) => {
+                  change(index, 'feeConsumer', event.target.value)
+                }}
+              />
+              <Field
+                label="Gebühr Unternehmen"
+                name={`business-${String(index)}`}
+                inputMode="decimal"
+                value={each.feeBusiness}
+                placeholder="0,00"
+                disabled={!mayWrite}
+                onChange={(event) => {
+                  change(index, 'feeBusiness', event.target.value)
+                }}
+              />
+              {mayWrite && typed.length > 1 ? (
+                <div className="flex items-end">
+                  <Button
+                    size="small"
+                    aria-label={`Stufe ${String(index + 1)} entfernen`}
+                    onClick={() => {
+                      setSaved(false)
+                      setTyped((before) => before.filter((_, at) => at !== index))
+                    }}
+                  >
+                    Entfernen
+                  </Button>
+                </div>
+              ) : null}
+            </fieldset>
+          ))}
+          {trouble ? (
+            <p role="alert" className="text-[13px] font-semibold text-conflict">
+              {trouble}
+            </p>
+          ) : null}
+          {mayWrite ? (
+            <div className="flex items-center gap-2">
+              <Button tone="primary" icon={Check} type="submit" disabled={save.isPending}>
+                Speichern
+              </Button>
+              {saved ? <span className="text-[13px] text-done">Gespeichert.</span> : null}
+            </div>
+          ) : null}
+        </fieldset>
       </form>
     </Panel>
   )

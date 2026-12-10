@@ -211,6 +211,8 @@ export class DunningController {
           .select({ status: documents.status, documentDate: documents.documentDate })
           .from(documents)
           .where(and(eq(documents.id, id as never), eq(documents.kind, 'dunning_notice')))
+          // The lock the issuing takes: a change waits for it and then finds the reminder fixed.
+          .for('update')
 
         if (document === undefined) {
           throw new NotFoundException()

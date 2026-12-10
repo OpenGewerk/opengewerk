@@ -1,3 +1,4 @@
+import { UnprocessableEntityException } from '@nestjs/common'
 import {
   daysBetween,
   dunningClaimOf,
@@ -370,7 +371,9 @@ export async function contentAndGapsOf(
   // A reminder (#328) asks for its own figures: the invoices it names, its
   // fee, the default interest and the flat sum, by the new day to pay.
   const content =
-    document.kind === 'dunning_notice' ? await asReminder(tx, rules, document, built) : built
+    document.kind === 'dunning_notice'
+      ? await asReminder(tx, rules, document, built, issuing)
+      : built
 
   return { content, gaps: instructions.gaps }
 }
@@ -380,6 +383,7 @@ async function asReminder(
   rules: RuleSet,
   document: DocumentRow,
   built: DocumentContent,
+  issuing: boolean,
 ): Promise<DocumentContent> {
   const found = await dunningContentOf(tx, rules, {
     id: document.id,
@@ -392,6 +396,21 @@ async function asReminder(
   }
 
   const { dunning, text } = found
+
+  // A day to pay by that is not after the reminder, set around the Mahnwesen.
+  if (issuing && dunning.payUntil <= (document.documentDate as IsoDate)) {
+    throw new UnprocessableEntityException(
+      'Der Tag, bis zu dem zu zahlen ist, liegt nicht nach dem Datum der Mahnung. Bitte unter „Zahlen bis“ einen späteren Tag eintragen.',
+    )
+  }
+
+  // Paid or cancelled since the draft was written: nothing to remind of.
+  if (issuing && dunning.invoices.some((invoice) => invoice.openCents <= 0)) {
+    throw new UnprocessableEntityException(
+      'Eine der gemahnten Rechnungen ist nicht mehr offen. Den Entwurf löschen und, wo noch etwas offen ist, eine neue Mahnung anlegen.',
+    )
+  }
+
   const claim = dunningClaimOf(dunning)
 
   return {
