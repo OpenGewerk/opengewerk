@@ -79,6 +79,7 @@ import { OfferDeclineCard, useOfferDecline } from './offer-decline.js'
 import { DraftFrame, FixedFrame } from './document-frame.js'
 import { useGrossByDocument } from './document-gross.js'
 import { HeaderCard } from './document-head.js'
+import { ReminderCard } from './dunning-notice.js'
 import { InstructionsCard } from './document-instructions.js'
 import { LinesPanel, useDocumentFigures } from './document-lines.js'
 import { DocumentMarker } from './document-marker.js'
@@ -631,6 +632,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
   const heading = closing ? 'Schlussrechnung' : documentKindLabel[kind]
   const fixed = whyFixed({ kind, status })
   const editable = fixed === null && mayWrite
+  const reminder = kind === 'dunning_notice'
   // A signed report is fixed and still waits for its number. Issuing it is
   // the office's step, and the only one left: nothing on it changes on the way.
   const issuable = status === 'draft' || status === 'signed'
@@ -913,13 +915,27 @@ function DocumentView({ document }: { readonly document: RecordState }) {
       >
         {kind === 'cost_estimate' ? <EstimateNotice /> : null}
         {correction ? <CorrectionNotice /> : null}
-        <HeaderCard document={document} editable={editable} billedCents={figures.billedCents} />
-        {delivery ? (
-          <DeliveryNotice confirmation={predecessor ? maybeText(predecessor, 'number') : null} />
-        ) : null}
-        <ReportFieldsCard document={document} />
-        <LinesPanel document={document} editable={editable} figures={figures} source={corrected} />
-        <InstructionsCard document={document} />
+        {reminder ? (
+          // A reminder of the Mahnwesen (#328) asks for invoices, not for lines.
+          <ReminderCard documentId={documentId} editable={editable} />
+        ) : (
+          <>
+            <HeaderCard document={document} editable={editable} billedCents={figures.billedCents} />
+            {delivery ? (
+              <DeliveryNotice
+                confirmation={predecessor ? maybeText(predecessor, 'number') : null}
+              />
+            ) : null}
+            <ReportFieldsCard document={document} />
+            <LinesPanel
+              document={document}
+              editable={editable}
+              figures={figures}
+              source={corrected}
+            />
+            <InstructionsCard document={document} />
+          </>
+        )}
         {eInvoice}
         {signature ? <SignatureCard signature={signature} /> : null}
         {chainKnown && !correction ? chain : null}
@@ -955,9 +971,19 @@ function DocumentView({ document }: { readonly document: RecordState }) {
           >
             {fixedNotice ? <FixedNotice status={status}>{fixedNotice}</FixedNotice> : null}
             {kind === 'cost_estimate' ? <EstimateNotice /> : null}
-            <HeaderCard document={document} editable={false} billedCents={figures.billedCents} />
-            <LinesPanel document={document} editable={false} figures={figures} />
-            <InstructionsCard document={document} />
+            {reminder ? (
+              <ReminderCard documentId={documentId} editable={false} />
+            ) : (
+              <>
+                <HeaderCard
+                  document={document}
+                  editable={false}
+                  billedCents={figures.billedCents}
+                />
+                <LinesPanel document={document} editable={false} figures={figures} />
+                <InstructionsCard document={document} />
+              </>
+            )}
             {correction ? null : chain}
           </FixedFrame>
         }

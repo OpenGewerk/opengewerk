@@ -56,6 +56,7 @@ const screens = {
   journal: () => import('./screens/journal.js'),
   openItems: () => import('./screens/open-items.js'),
   dunning: () => import('./screens/dunning.js'),
+  dunningLevels: () => import('./screens/dunning-levels.js'),
   letterhead: () => import('./screens/letterhead.js'),
   numberRanges: () => import('./screens/number-ranges.js'),
   markupSetting: () => import('./screens/markup-setting.js'),
@@ -125,6 +126,7 @@ const LetterheadScreen = lazyRouteComponent(screens.letterhead, 'LetterheadScree
 const NumberRangesScreen = lazyRouteComponent(screens.numberRanges, 'NumberRangesScreen')
 const MarkupSettingScreen = lazyRouteComponent(screens.markupSetting, 'MarkupSettingScreen')
 const PaymentTermScreen = lazyRouteComponent(screens.paymentTerm, 'PaymentTermScreen')
+const DunningLevelsScreen = lazyRouteComponent(screens.dunningLevels, 'DunningLevelsScreen')
 const PlanningScreen = lazyRouteComponent(screens.planning, 'PlanningScreen')
 const TagsScreen = lazyRouteComponent(screens.tags, 'TagsScreen')
 const ProtocolScreen = lazyRouteComponent(screens.protocols, 'ProtocolScreen')
@@ -536,6 +538,11 @@ const routes = [
     getParentRoute: () => office,
     path: '/einstellungen/zahlungsziel',
     component: PaymentTermScreen,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/einstellungen/mahnwesen',
+    component: DunningLevelsScreen,
   }),
   createRoute({
     getParentRoute: () => office,

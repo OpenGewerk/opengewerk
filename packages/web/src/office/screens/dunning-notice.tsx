@@ -1,0 +1,279 @@
+import type { DunningContent } from '@opengewerk/domain'
+import {
+  Button,
+  Cell,
+  Column,
+  Field,
+  Panel,
+  SelectField,
+  TablePanel,
+  TextArea,
+} from '@opengewerk/platform-web'
+import { date, euros } from '@opengewerk/platform-web/format'
+import { RequestRefused } from '@opengewerk/platform-web/sync'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { type FormEvent, useState } from 'react'
+
+import { useMay } from '../../app/queries.js'
+import {
+  changeReminder,
+  dunningLevels,
+  type Notice,
+  reminderNotice,
+} from '../../session/dunning.js'
+
+const percentages = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 })
+
+function percent(basisPoints: number): string {
+  return `${percentages.format(basisPoints / 100)} %`
+}
+
+function noticeKey(documentId: string) {
+  return ['dunning', 'notice', documentId] as const
+}
+
+/**
+ * A reminder of the Mahnwesen (#328) in its document, as the board "Mahnung,
+ * Entwurf" has it: its level, the day to pay by and its words, editable while
+ * it is a draft, and under them the invoices it asks for with their default
+ * interest, the fee, the flat sum and what to pay in all.
+ */
+export function ReminderCard({
+  documentId,
+  editable,
+}: {
+  readonly documentId: string
+  readonly editable: boolean
+}) {
+  const mayRead = useMay('payment.read')
+  const notice = useQuery({
+    queryKey: noticeKey(documentId),
+    queryFn: () => reminderNotice(documentId),
+    enabled: mayRead,
+  })
+
+  if (!mayRead) {
+    return (
+      <Panel title="Mahnung">
+        <p className="text-[13px] text-ink-muted">
+          Was eine Mahnung fordert, sieht, wer Zahlungen sehen darf.
+        </p>
+      </Panel>
+    )
+  }
+
+  if (notice.isPending) {
+    return <p className="text-[13px] text-ink-muted">Wird geladen.</p>
+  }
+
+  if (notice.isError) {
+    return (
+      <Panel title="Mahnung">
+        <p className="text-[13px] text-ink-muted">
+          Die Mahnung steht auf dem Server und lässt sich ohne Verbindung nicht anzeigen.
+        </p>
+      </Panel>
+    )
+  }
+
+  return (
+    <>
+      {editable ? (
+        // Drawn anew from what the server answers after a save.
+        <ReminderForm
+          key={`${String(notice.data.levelPosition)}|${notice.data.payUntil}|${notice.data.text}`}
+          documentId={documentId}
+          notice={notice.data}
+        />
+      ) : (
+        <Panel title="Kopf und Text">
+          <dl className="grid grid-cols-[130px_1fr] gap-x-3 gap-y-1.5 text-[14px]">
+            <dt className="text-ink-muted">Stufe</dt>
+            <dd>{notice.data.levelName}</dd>
+            <dt className="text-ink-muted">Zahlen bis</dt>
+            <dd>{date(notice.data.payUntil)}</dd>
+            <dt className="text-ink-muted">Text</dt>
+            <dd className="whitespace-pre-line">{notice.data.text}</dd>
+          </dl>
+        </Panel>
+      )}
+      {notice.data.figures ? <ReminderFigures dunning={notice.data.figures} /> : null}
+    </>
+  )
+}
+
+function ReminderForm({
+  documentId,
+  notice,
+}: {
+  readonly documentId: string
+  readonly notice: Notice
+}) {
+  const queries = useQueryClient()
+  const mayReadSettings = useMay('settings.read')
+  const levels = useQuery({
+    queryKey: ['dunning', 'levels'],
+    queryFn: () => dunningLevels(),
+    enabled: mayReadSettings,
+  })
+  const [level, setLevel] = useState(String(notice.levelPosition))
+  const [payUntil, setPayUntil] = useState<string>(notice.payUntil)
+  const [text, setText] = useState(notice.text)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+
+  const choices = levels.data ?? [{ position: notice.levelPosition, name: notice.levelName }]
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setProblem(null)
+    setSaved(false)
+
+    try {
+      await changeReminder(documentId, {
+        levelPosition: Number(level),
+        payUntil: payUntil as Notice['payUntil'],
+        text,
+      })
+      await queries.invalidateQueries({ queryKey: noticeKey(documentId) })
+      setSaved(true)
+    } catch (error) {
+      setProblem(
+        error instanceof RequestRefused && error.message
+          ? error.message
+          : 'Das ging gerade nicht. Bitte noch einmal versuchen.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Panel title="Kopf und Text">
+      <form onSubmit={(event) => void save(event)} className="flex flex-col gap-3">
+        <div className="grid gap-3 sm:grid-cols-[220px_180px]">
+          <SelectField
+            label="Stufe"
+            value={level}
+            options={choices.map((choice) => ({
+              value: String(choice.position),
+              label: choice.name,
+            }))}
+            onChange={setLevel}
+          />
+          <Field
+            label="Zahlen bis"
+            name="payUntil"
+            type="date"
+            value={payUntil}
+            onChange={(event) => {
+              setPayUntil(event.target.value)
+            }}
+          />
+        </div>
+        <TextArea
+          label="Text"
+          name="text"
+          value={text}
+          maxLength={2000}
+          onChange={(event) => {
+            setText(event.target.value)
+          }}
+          hint="Steht über den gemahnten Rechnungen."
+        />
+        {problem ? (
+          <p role="alert" className="text-[13px] font-semibold text-conflict">
+            {problem}
+          </p>
+        ) : null}
+        <div className="flex items-center gap-2">
+          <Button tone="primary" type="submit" disabled={busy}>
+            Speichern
+          </Button>
+          {saved ? <span className="text-[13px] text-done">Gespeichert.</span> : null}
+        </div>
+      </form>
+    </Panel>
+  )
+}
+
+/** The invoices a reminder asks for and what it asks for on top, as the PDF prints them. */
+function ReminderFigures({ dunning }: { readonly dunning: DunningContent }) {
+  const owed = dunning.invoices.reduce((sum, invoice) => sum + invoice.openCents, 0)
+  const row = (label: string, cents: number, strong = false, sub?: string) => (
+    <div
+      className={`flex justify-between gap-4 ${strong ? 'border-t border-line pt-1.5 text-[16px] font-bold' : 'text-ink-muted'}`}
+    >
+      <span>
+        {label}
+        {sub ? <span className="block text-[12px]">{sub}</span> : null}
+      </span>
+      <span className="numeric shrink-0">{euros(cents)}</span>
+    </div>
+  )
+
+  return (
+    <TablePanel
+      title={dunning.invoices.length === 1 ? 'Gemahnte Rechnung' : 'Gemahnte Rechnungen'}
+      caption="Gemahnte Rechnungen"
+      note={
+        <div className="ml-auto flex w-full max-w-[420px] flex-col gap-1.5 text-[13px]">
+          {row(
+            dunning.invoices.length === 1 ? 'Offen aus der Rechnung' : 'Offen aus den Rechnungen',
+            owed,
+          )}
+          {dunning.feeCents > 0 ? row('Mahngebühr', dunning.feeCents) : null}
+          {dunning.interestCents > 0 ? row('Verzugszinsen', dunning.interestCents) : null}
+          {dunning.flatSumCents > 0
+            ? row('Pauschale nach § 288 Abs. 5 BGB', dunning.flatSumCents)
+            : null}
+          {row('Zu zahlen', dunning.openCents, true)}
+        </div>
+      }
+      cards={dunning.invoices.map((invoice) => ({
+        key: invoice.number,
+        title: invoice.number,
+        sub: `fällig ${date(invoice.dueOn)}, ${invoice.defaultSince === null ? 'im Verzug mit dieser Mahnung' : `im Verzug seit ${date(invoice.defaultSince)}`}`,
+        right: <span className="numeric font-semibold">{euros(invoice.openCents)}</span>,
+      }))}
+    >
+      <thead>
+        <tr>
+          <Column className="w-[124px]">Rechnung</Column>
+          <Column className="w-[92px]">Fällig</Column>
+          <Column>Im Verzug seit</Column>
+          <Column numeric className="w-[96px]">
+            Offen
+          </Column>
+          <Column numeric className="w-[150px]">
+            Zinsen
+          </Column>
+        </tr>
+      </thead>
+      <tbody>
+        {dunning.invoices.map((invoice) => (
+          <tr key={invoice.number}>
+            <Cell className="font-semibold">{invoice.number}</Cell>
+            <Cell>{date(invoice.dueOn)}</Cell>
+            <Cell>
+              {invoice.defaultSince === null ? 'mit dieser Mahnung' : date(invoice.defaultSince)}
+            </Cell>
+            <Cell numeric className="font-semibold">
+              {euros(invoice.openCents)}
+            </Cell>
+            <Cell numeric>
+              {invoice.interestCents === 0 ? '' : euros(invoice.interestCents)}
+              {invoice.interestDays > 0 ? (
+                <span className="block text-[12px] text-ink-faint">
+                  {`${String(invoice.interestDays)} Tage zu ${percent(invoice.basisPoints)}`}
+                </span>
+              ) : null}
+            </Cell>
+          </tr>
+        ))}
+      </tbody>
+    </TablePanel>
+  )
+}
