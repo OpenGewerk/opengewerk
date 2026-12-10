@@ -428,6 +428,44 @@ describe('the Mahnwesen (#328)', () => {
     ).toEqual(before)
   })
 
+  it('lets the standard words follow the level, and keeps words the office wrote', async () => {
+    const west = await business('Elektro Westfalen GmbH')
+    const someone = await customer(west)
+
+    on('2026-09-05')
+
+    const issued = await invoice(west, someone)
+
+    on('2026-09-25')
+
+    const draft = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', west.office)
+        .send({ invoiceIds: [issued.id] })
+        .expect(201)
+    ).body as { id: string }
+    const textOf = async () =>
+      (
+        (await http().get(`/dunning/notices/${draft.id}`).set('x-test-identity', west.office))
+          .body as { text: string }
+      ).text
+    const change = (values: object) =>
+      http()
+        .patch(`/dunning/notices/${draft.id}`)
+        .set('x-test-identity', west.office)
+        .send(values)
+        .expect(200)
+
+    // The form sends the words it shows along with the level.
+    await change({ levelPosition: 2, text: await textOf() })
+    expect(await textOf()).toMatch(/^Leider konnten wir/u)
+
+    await change({ text: 'Bitte zahlen Sie bis zum genannten Tag.' })
+    await change({ levelPosition: 1, text: 'Bitte zahlen Sie bis zum genannten Tag.' })
+    expect(await textOf()).toBe('Bitte zahlen Sie bis zum genannten Tag.')
+  })
+
   it('writes one reminder to one customer', async () => {
     const north = await business('Elektro Nordost GmbH')
     const first = await customer(north)

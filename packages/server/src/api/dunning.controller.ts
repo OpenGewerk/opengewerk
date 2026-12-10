@@ -41,6 +41,7 @@ import {
   proposalsOn,
   saveLevels,
   setCustomerDunning,
+  standardText,
   type DunningLevel,
 } from '../dunning/dunning.js'
 import { todayInGermany } from '../today.js'
@@ -252,6 +253,23 @@ export class DunningController {
           }
 
           change.text = values.text
+        }
+
+        // Words still the standard ones of the level before follow the new
+        // level; words the office wrote stay.
+        if (change.levelPosition !== undefined) {
+          const [current] = await tx
+            .select({ levelPosition: dunningNotices.levelPosition, text: dunningNotices.text })
+            .from(dunningNotices)
+            .where(eq(dunningNotices.documentId, id as never))
+
+          if (
+            current !== undefined &&
+            current.levelPosition !== change.levelPosition &&
+            (change.text ?? current.text) === standardText({ position: current.levelPosition })
+          ) {
+            change.text = standardText({ position: change.levelPosition })
+          }
         }
 
         if (Object.keys(change).length > 0) {
