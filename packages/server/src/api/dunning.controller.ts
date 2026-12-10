@@ -340,8 +340,10 @@ export class DunningController {
       throw new NotFoundException()
     }
 
-    if (mode !== 'proposed' && mode !== 'none') {
-      throw new UnprocessableEntityException('Ein Kunde wird gemahnt oder nicht.')
+    if (mode !== 'proposed' && mode !== 'automatic' && mode !== 'none') {
+      throw new UnprocessableEntityException(
+        'Ein Kunde wird vorgeschlagen, automatisch oder gar nicht gemahnt.',
+      )
     }
 
     return this.database.forTenant(identity, async (tx) => {

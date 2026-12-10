@@ -81,11 +81,12 @@ export const dunningHolds = pgTable(
 )
 
 /** How a customer is dunned (#328); missing is `proposed`. */
-export const customerDunningModes = ['proposed', 'none'] as const
+export const customerDunningModes = ['proposed', 'automatic', 'none'] as const
 
 /**
- * Whether the invoices of a customer are proposed for dunning or not at all
- * (#328). A row only where the office chose `none`, or chose again.
+ * How the invoices of a customer are dunned (#328): proposed to the office,
+ * written and issued by themselves (`automatic`), or not at all. A row only
+ * where the office chose, the way without one is `proposed`.
  */
 export const customerDunning = pgTable(
   'customer_dunning',
@@ -103,7 +104,7 @@ export const customerDunning = pgTable(
       foreignColumns: [customers.tenantId, customers.id],
       name: 'customer_dunning_customer_in_tenant',
     }).onDelete('cascade'),
-    check('customer_dunning_mode', sql`${table.mode} in ('proposed', 'none')`),
+    check('customer_dunning_mode', sql`${table.mode} in ('proposed', 'automatic', 'none')`),
   ],
 )
 

@@ -422,7 +422,8 @@ export class DunningRefused extends Error {}
  */
 export async function draftReminder(
   tx: TenantTransaction,
-  identity: { readonly tenantId: TenantId; readonly userId: string },
+  // Nobody for a reminder written by itself (`remindByThemselves`).
+  identity: { readonly tenantId: TenantId; readonly userId: string | null },
   invoiceIds: readonly DocumentId[],
   today: IsoDate,
 ): Promise<DocumentId> {
@@ -655,7 +656,7 @@ export async function setCustomerDunning(
   tx: TenantTransaction,
   tenantId: TenantId,
   customerId: CustomerId,
-  mode: 'proposed' | 'none',
+  mode: 'proposed' | 'automatic' | 'none',
 ): Promise<void> {
   await tx
     .insert(customerDunning)

@@ -95,7 +95,7 @@ export function holdFromDunning(invoiceId: string, reason: string | null): Promi
 
 export function setCustomerDunning(
   customerId: string,
-  mode: 'proposed' | 'none',
+  mode: 'proposed' | 'automatic' | 'none',
 ): Promise<unknown> {
   return request<unknown>(`/dunning/customers/${encodeURIComponent(customerId)}`, {
     method: 'PUT',
@@ -105,8 +105,8 @@ export function setCustomerDunning(
 
 export function customerDunningMode(
   customerId: string,
-): Promise<{ readonly mode: 'proposed' | 'none' }> {
-  return request<{ readonly mode: 'proposed' | 'none' }>(
+): Promise<{ readonly mode: 'proposed' | 'automatic' | 'none' }> {
+  return request<{ readonly mode: 'proposed' | 'automatic' | 'none' }>(
     `/dunning/customers/${encodeURIComponent(customerId)}`,
   )
 }

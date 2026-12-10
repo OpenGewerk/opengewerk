@@ -79,3 +79,61 @@ export async function contractInvoicesToSend(
     return wanted
   })
 }
+
+/**
+ * The reminders the Mahnwesen wrote and issued by themselves (#328) and that
+ * have no message yet: each goes to the customer's address as the recurring
+ * invoice of a contract does, with its PDF. One whose customer has no address,
+ * or was deleted since, waits among the documents for the office.
+ */
+export async function remindersToSend(
+  database: Database,
+  tenantId: TenantId,
+  now: Date,
+): Promise<readonly Extract<Notification, { readonly kind: 'document' }>[]> {
+  const since = new Date(now.getTime() - issuedWithinDays * 86_400_000)
+
+  return database.forTenant({ tenantId, reason: 'notification' }, async (tx) => {
+    const rows = await tx
+      .select({ id: documents.id, email: customers.email, name: customers.name })
+      .from(documents)
+      .innerJoin(customers, eq(customers.id, documents.customerId))
+      .where(
+        and(
+          eq(documents.kind, 'dunning_notice'),
+          eq(documents.status, 'issued'),
+          isNull(documents.issuedBy),
+          isNull(documents.deletedAt),
+          isNotNull(customers.email),
+          isNull(customers.deletedAt),
+          gte(documents.issuedAt, since),
+          sql`not exists (
+            select 1 from ${mailOutbox}
+             where ${mailOutbox.tenantId} = ${documents.tenantId}
+               and ${mailOutbox.cause} = 'document:' || ${documents.id}::text || ':dunning'
+          )`,
+        ),
+      )
+
+    const wanted: Extract<Notification, { readonly kind: 'document' }>[] = []
+
+    for (const row of rows) {
+      const content = await frozenContent(tx, row.id)
+
+      if (content === null || row.email === null) {
+        continue
+      }
+
+      wanted.push({
+        kind: 'document',
+        documentId: row.id,
+        request: 'dunning',
+        to: { address: row.email, name: row.name },
+        attachment: await attachmentFor(tx, content),
+        requestedBy: null,
+      })
+    }
+
+    return wanted
+  })
+}

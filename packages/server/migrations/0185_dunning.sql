@@ -20,7 +20,7 @@ CREATE TABLE "customer_dunning" (
 	"customer_id" uuid NOT NULL,
 	"mode" text NOT NULL,
 	CONSTRAINT "customer_dunning_customer" UNIQUE("tenant_id","customer_id"),
-	CONSTRAINT "customer_dunning_mode" CHECK ("customer_dunning"."mode" in ('proposed', 'none'))
+	CONSTRAINT "customer_dunning_mode" CHECK ("customer_dunning"."mode" in ('proposed', 'automatic', 'none'))
 );
 --> statement-breakpoint
 ALTER TABLE "customer_dunning" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint

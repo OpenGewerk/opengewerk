@@ -7,6 +7,9 @@ import request from 'supertest'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { runDeadlinesOf } from '../deadlines/engine.js'
+import { remindByThemselves } from '../dunning/by-itself.js'
+import { remindersToSend } from '../notifications/contract-invoices.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
@@ -509,6 +512,95 @@ describe('the Mahnwesen (#328)', () => {
 
     expect(rows.map((row) => row.kind)).toEqual(['final_invoice', 'quote', 'dunning_notice'])
     expect(rows[2]).toMatchObject({ customer_id: someone, lines: 0 })
+  })
+
+  it('writes and issues the reminders of a customer dunned by itself, once, and sends them', async () => {
+    const south = await business('Elektro Südost GmbH')
+    const automatic = await customer(south)
+    const proposedOnly = await customer(south)
+
+    on('2026-09-05')
+
+    const first = await invoice(south, automatic)
+    const second = await invoice(south, automatic)
+    const held = await invoice(south, automatic)
+    const drafted = await invoice(south, automatic)
+    const other = await invoice(south, proposedOnly)
+
+    await http()
+      .put(`/dunning/customers/${automatic}`)
+      .set('x-test-identity', south.office)
+      .send({ mode: 'automatic' })
+      .expect(200)
+    await http()
+      .put(`/dunning/holds/${held.id}`)
+      .set('x-test-identity', south.office)
+      .send({ reason: 'Reklamation' })
+      .expect(200)
+
+    on('2026-09-25')
+
+    // The office is at work on one of them already.
+    await http()
+      .post('/dunning/notices')
+      .set('x-test-identity', south.office)
+      .send({ invoiceIds: [drafted.id] })
+      .expect(201)
+
+    const now = new Date('2026-09-25T06:00:00+02:00')
+
+    // The pass of the deadline engine writes it.
+    await runDeadlinesOf({ database }, south.id, now)
+    // The next pass finds nothing more to do.
+    expect(await remindByThemselves(database, south.id, now)).toBe(0)
+
+    const { rows } = await admin.query<{
+      number: string | null
+      status: string
+      issued_by: string | null
+      invoices: string[]
+    }>(
+      `select d.number, d.status, d.issued_by,
+              array(select i.invoice_id::text from dunning_notice_invoices i
+                     where i.document_id = d.id order by i.invoice_id) as invoices
+         from documents d where d.tenant_id = $1 and d.kind = 'dunning_notice'
+        order by d.number nulls last`,
+      [south.id],
+    )
+
+    // One reminder for both invoices at the same level, issued by nobody;
+    // beside it the office's draft, untouched.
+    expect(rows).toEqual([
+      {
+        number: 'MA-2026-0001',
+        status: 'issued',
+        issued_by: null,
+        invoices: [first.id, second.id].sort(),
+      },
+      { number: null, status: 'draft', issued_by: null, invoices: [drafted.id] },
+    ])
+    // The customer only proposed is still the office's to remind, and so is the
+    // invoice whose draft the office has: a draft reaches no level yet.
+    expect((await proposals(south)).proposed.map((each) => each.invoice.documentId).sort()).toEqual(
+      [drafted.id, other.id].sort(),
+    )
+
+    // Without an address it waits for the office; with one it goes out.
+    expect(await remindersToSend(database, south.id, now)).toEqual([])
+    await admin.query('update customers set email = $1 where id = $2', [
+      'buchhaltung@hoffmann.example.de',
+      automatic,
+    ])
+
+    const mails = await remindersToSend(database, south.id, now)
+
+    expect(mails).toHaveLength(1)
+    expect(mails[0]).toMatchObject({
+      kind: 'document',
+      request: 'dunning',
+      requestedBy: null,
+      to: { address: 'buchhaltung@hoffmann.example.de' },
+    })
   })
 
   it('dates a reminder on the day it is issued and moves its term along, and keeps it then', async () => {

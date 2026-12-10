@@ -1,0 +1,165 @@
+import { UnprocessableEntityException } from '@nestjs/common'
+import { type DocumentId, shippedRules, type TenantId } from '@opengewerk/domain'
+import type { Database } from '@opengewerk/platform-server'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
+
+import { contentForIssuing, issueWith } from '../api/documents.controller.js'
+import { customerDunning, dunningNoticeInvoices, documents } from '../database/schema/index.js'
+import { todayInGermany } from '../today.js'
+import { DunningRefused, draftReminder, proposalsOn } from './dunning.js'
+
+/**
+ * The reminders of the customers dunned by themselves (#328, "automatisch je
+ * Kunde"): every proposal of such a customer is written and issued, one
+ * reminder per customer and level, by nobody, as the deadline engine issues
+ * the recurring invoice of a contract (#295). The mail goes out with the
+ * next round of notifications (`remindersToSend`).
+ *
+ * An invoice that has a draft reminder already is left to the office, which
+ * is working on it; so is one whose reminder lacks something to be issued: it
+ * stays a draft, which the office sees among the documents, and is not
+ * written again the next minute. Each reminder is written in a transaction of
+ * its own, so that one the rules refuse does not hold back the others.
+ *
+ * What it issued, the number of reminders.
+ */
+export async function remindByThemselves(
+  database: Database,
+  tenantId: TenantId,
+  now: Date,
+): Promise<number> {
+  const today = todayInGermany(now)
+  const actor = { tenantId, reason: 'dunning.automatic' }
+  const groups = await database.forTenant(actor, async (tx) => {
+    const automatic = new Set(
+      (
+        await tx
+          .select({ customerId: customerDunning.customerId })
+          .from(customerDunning)
+          .where(eq(customerDunning.mode, 'automatic'))
+      ).map((row) => row.customerId as string),
+    )
+
+    if (automatic.size === 0) {
+      return []
+    }
+
+    const wanted = (await proposalsOn(tx, shippedRules, today)).proposed.filter((proposal) =>
+      automatic.has(proposal.invoice.customerId),
+    )
+
+    if (wanted.length === 0) {
+      return []
+    }
+
+    const drafted = new Set(
+      (
+        await tx
+          .select({ invoiceId: dunningNoticeInvoices.invoiceId })
+          .from(dunningNoticeInvoices)
+          .innerJoin(documents, eq(documents.id, dunningNoticeInvoices.documentId))
+          .where(
+            and(
+              inArray(
+                dunningNoticeInvoices.invoiceId,
+                wanted.map((proposal) => proposal.invoice.documentId) as never[],
+              ),
+              eq(documents.status, 'draft'),
+              isNull(documents.deletedAt),
+            ),
+          )
+      ).map((row) => row.invoiceId as string),
+    )
+    const byCustomerAndLevel = new Map<string, DocumentId[]>()
+
+    for (const proposal of wanted) {
+      if (drafted.has(proposal.invoice.documentId)) {
+        continue
+      }
+
+      const key = `${proposal.invoice.customerId}:${String(proposal.level.position)}`
+
+      byCustomerAndLevel.set(key, [
+        ...(byCustomerAndLevel.get(key) ?? []),
+        proposal.invoice.documentId as DocumentId,
+      ])
+    }
+
+    return [...byCustomerAndLevel.values()]
+  })
+
+  let issued = 0
+
+  for (const invoiceIds of groups) {
+    // Written first and on its own: a reminder that cannot be issued stays a
+    // draft, and the next pass leaves its invoices to the office.
+    const id = await database.forTenant(actor, async (tx) => {
+      try {
+        return await draftReminder(tx, { tenantId, userId: null }, invoiceIds, today)
+      } catch (error) {
+        // Changed since the proposal was read: paid, held back, reminded.
+        if (error instanceof DunningRefused) {
+          return null
+        }
+
+        throw error
+      }
+    })
+
+    if (id === null) {
+      continue
+    }
+
+    try {
+      issued += (await issueDraft(database, actor, id, now)) ? 1 : 0
+    } catch (error) {
+      console.error(
+        `Die Mahnung ${id} des Betriebs ${tenantId} ließ sich nicht festschreiben.`,
+        error,
+      )
+    }
+  }
+
+  return issued
+}
+
+/** Issues the draft of a reminder written by itself; whether it did. */
+async function issueDraft(
+  database: Database,
+  actor: { readonly tenantId: TenantId; readonly reason: string },
+  id: DocumentId,
+  now: Date,
+): Promise<boolean> {
+  return database.forTenant(actor, async (tx) => {
+    const [locked] = await tx
+      .select()
+      .from(documents)
+      .where(and(eq(documents.id, id), isNull(documents.deletedAt)))
+      .for('update')
+
+    if (!locked || locked.status !== 'draft') {
+      return false
+    }
+
+    let ready: Awaited<ReturnType<typeof contentForIssuing>>
+
+    try {
+      ready = await contentForIssuing(tx, locked)
+    } catch (error) {
+      // A rule with nothing for the day: the reminder waits as a draft.
+      if (error instanceof UnprocessableEntityException) {
+        return false
+      }
+
+      throw error
+    }
+
+    if (ready.missing.length > 0) {
+      return false
+    }
+
+    await issueWith(tx, { tenantId: actor.tenantId, userId: null }, locked, ready.content, now)
+
+    return true
+  })
+}

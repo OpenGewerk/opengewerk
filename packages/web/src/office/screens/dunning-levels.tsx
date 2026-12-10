@@ -120,8 +120,9 @@ export function DunningLevelsScreen() {
       <Panel title="Wer gemahnt wird" roomy>
         <SettingsText>
           Jeder Kunde wird so gemahnt, wie es in seiner Akte steht: vorgeschlagen und von Hand
-          angelegt, oder ohne Mahnung. Eine Rechnung, über die gestritten wird, bekommt eine
-          Mahnsperre und erscheint in keinem Vorschlag.
+          angelegt, automatisch oder gar nicht. Automatisch schreibt OpenGewerk jede fällige Mahnung
+          selbst fest und schickt sie per E-Mail, sofern der Kunde eine Adresse hat. Eine Rechnung,
+          über die gestritten wird, bekommt eine Mahnsperre und erscheint in keinem Vorschlag.
         </SettingsText>
       </Panel>
     </SettingsPage>

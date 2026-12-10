@@ -270,6 +270,18 @@ describe('the Mahnwesen in the file of a customer', () => {
     })
   })
 
+  it('saves that his reminders are written and sent by themselves', async () => {
+    signedInAs(['office'])
+    render(inQueries(<CustomerDunningCard customerId="c-1" />))
+
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByLabelText('Mahnen'), 'automatic')
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({ mode: 'automatic' })
+    })
+  })
+
   it('is only shown without the right to change payments', async () => {
     signedInAs(['office'], ['payment.write'])
     render(inQueries(<CustomerDunningCard customerId="c-1" />))

@@ -383,6 +383,14 @@ function HoldDialog({
   )
 }
 
+/** What each way of dunning a customer means, under the choice. */
+const hintOf = {
+  proposed: 'Seine überfälligen Rechnungen erscheinen im Mahnwesen, das Büro legt die Mahnung an.',
+  automatic:
+    'OpenGewerk schreibt jede fällige Mahnung selbst fest und schickt sie per E-Mail an seine Adresse.',
+  none: 'Seine Rechnungen erscheinen in keinem Vorschlag des Mahnwesens.',
+} as const
+
 /**
  * Whether the invoices of a customer are proposed for dunning (#328), in his
  * file under his payments. Saved as soon as it is chosen.
@@ -411,18 +419,22 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
         disabled={!mayWrite}
         options={[
           { value: 'proposed', label: 'Vorschlagen' },
+          { value: 'automatic', label: 'Automatisch' },
           { value: 'none', label: 'Nicht mahnen' },
         ]}
         onChange={(value) => {
           setProblem(null)
-          setCustomerDunning(customerId, value === 'none' ? 'none' : 'proposed')
+          setCustomerDunning(
+            customerId,
+            value === 'none' || value === 'automatic' ? value : 'proposed',
+          )
             .then(() => queries.invalidateQueries({ queryKey: key }))
             .catch((error: unknown) => {
               setProblem(problemOf(error))
             })
         }}
         {...(problem ? { problem } : {})}
-        hint="Ohne Mahnung erscheinen seine Rechnungen in keinem Vorschlag des Mahnwesens."
+        hint={hintOf[mode.data.mode]}
       />
     </Panel>
   )
