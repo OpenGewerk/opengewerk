@@ -1,0 +1,134 @@
+-- The Mahnwesen (#328, decided by Moritz on 07.12. and 10.12.2026).
+--
+-- **A reminder is a document** of the kind `dunning_notice`, with a number
+-- range of its own (`MA-...`): its fee, the default interest and the flat sum
+-- of section 288 (5) BGB are a claim without VAT, an open item, booked in the
+-- journal, and paid like an invoice. Both enums gain a value; PostgreSQL
+-- cannot take one back, so the rollback leaves them.
+--
+-- **New tables, on the server only and without the columns of the sync**:
+-- `dunning_levels`, the levels of a business; `dunning_holds`, an invoice held
+-- back from dunning; `customer_dunning`, whether a customer is dunned at all;
+-- `dunning_notices` and `dunning_notice_invoices`, what a reminder asks for
+-- while it is a draft. Each with FORCE, the grants it needs and the audit
+-- trigger. What a reminder asks for changes only while it is a draft.
+ALTER TYPE "public"."document_kind" ADD VALUE 'dunning_notice';--> statement-breakpoint
+ALTER TYPE "public"."number_range_key" ADD VALUE 'dunning';--> statement-breakpoint
+CREATE TABLE "customer_dunning" (
+	"tenant_id" uuid NOT NULL,
+	"customer_id" uuid NOT NULL,
+	"mode" text NOT NULL,
+	CONSTRAINT "customer_dunning_tenant_id_customer_id_pk" PRIMARY KEY("tenant_id","customer_id"),
+	CONSTRAINT "customer_dunning_mode" CHECK ("customer_dunning"."mode" in ('proposed', 'none'))
+);
+--> statement-breakpoint
+ALTER TABLE "customer_dunning" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "dunning_holds" (
+	"tenant_id" uuid NOT NULL,
+	"document_id" uuid NOT NULL,
+	"reason" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "dunning_holds_tenant_id_document_id_pk" PRIMARY KEY("tenant_id","document_id"),
+	CONSTRAINT "dunning_holds_reason" CHECK (length(btrim("dunning_holds"."reason")) between 1 and 300)
+);
+--> statement-breakpoint
+ALTER TABLE "dunning_holds" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "dunning_levels" (
+	"id" uuid PRIMARY KEY DEFAULT uuidv7() NOT NULL,
+	"tenant_id" uuid NOT NULL,
+	"position" integer NOT NULL,
+	"name" text NOT NULL,
+	"after_days" integer NOT NULL,
+	"term_days" integer NOT NULL,
+	"fee_consumer_cents" integer DEFAULT 0 NOT NULL,
+	"fee_business_cents" integer DEFAULT 0 NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "dunning_levels_position" UNIQUE("tenant_id","position"),
+	CONSTRAINT "dunning_levels_position_positive" CHECK ("dunning_levels"."position" > 0),
+	CONSTRAINT "dunning_levels_name" CHECK (length(btrim("dunning_levels"."name")) between 1 and 60),
+	CONSTRAINT "dunning_levels_after_days" CHECK ("dunning_levels"."after_days" between 0 and 365),
+	CONSTRAINT "dunning_levels_term_days" CHECK ("dunning_levels"."term_days" between 1 and 365),
+	CONSTRAINT "dunning_levels_fees" CHECK ("dunning_levels"."fee_consumer_cents" between 0 and 100000 and "dunning_levels"."fee_business_cents" between 0 and 100000)
+);
+--> statement-breakpoint
+ALTER TABLE "dunning_levels" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "dunning_notice_invoices" (
+	"tenant_id" uuid NOT NULL,
+	"document_id" uuid NOT NULL,
+	"invoice_id" uuid NOT NULL,
+	CONSTRAINT "dunning_notice_invoices_tenant_id_document_id_invoice_id_pk" PRIMARY KEY("tenant_id","document_id","invoice_id")
+);
+--> statement-breakpoint
+ALTER TABLE "dunning_notice_invoices" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "dunning_notices" (
+	"tenant_id" uuid NOT NULL,
+	"document_id" uuid NOT NULL,
+	"level_position" integer NOT NULL,
+	"level_name" text NOT NULL,
+	"pay_until" date NOT NULL,
+	"text" text DEFAULT '' NOT NULL,
+	CONSTRAINT "dunning_notices_tenant_id_document_id_pk" PRIMARY KEY("tenant_id","document_id"),
+	CONSTRAINT "dunning_notices_level" CHECK ("dunning_notices"."level_position" > 0),
+	CONSTRAINT "dunning_notices_text" CHECK (length("dunning_notices"."text") <= 2000)
+);
+--> statement-breakpoint
+ALTER TABLE "dunning_notices" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "customer_dunning" ADD CONSTRAINT "customer_dunning_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "customer_dunning" ADD CONSTRAINT "customer_dunning_customer_in_tenant" FOREIGN KEY ("tenant_id","customer_id") REFERENCES "public"."customers"("tenant_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dunning_holds" ADD CONSTRAINT "dunning_holds_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dunning_holds" ADD CONSTRAINT "dunning_holds_document_in_tenant" FOREIGN KEY ("tenant_id","document_id") REFERENCES "public"."documents"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dunning_levels" ADD CONSTRAINT "dunning_levels_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dunning_notice_invoices" ADD CONSTRAINT "dunning_notice_invoices_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dunning_notice_invoices" ADD CONSTRAINT "dunning_notice_invoices_notice_in_tenant" FOREIGN KEY ("tenant_id","document_id") REFERENCES "public"."documents"("tenant_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dunning_notice_invoices" ADD CONSTRAINT "dunning_notice_invoices_invoice_in_tenant" FOREIGN KEY ("tenant_id","invoice_id") REFERENCES "public"."documents"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dunning_notices" ADD CONSTRAINT "dunning_notices_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dunning_notices" ADD CONSTRAINT "dunning_notices_document_in_tenant" FOREIGN KEY ("tenant_id","document_id") REFERENCES "public"."documents"("tenant_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "customer_dunning" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("customer_dunning"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("customer_dunning"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "dunning_holds" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("dunning_holds"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("dunning_holds"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "dunning_levels" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("dunning_levels"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("dunning_levels"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "dunning_notice_invoices" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("dunning_notice_invoices"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("dunning_notice_invoices"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "dunning_notices" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("dunning_notices"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("dunning_notices"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
+ALTER TABLE "customer_dunning" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "dunning_holds" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "dunning_levels" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "dunning_notice_invoices" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "dunning_notices" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE, DELETE ON "customer_dunning" TO "opengewerk_app";--> statement-breakpoint
+GRANT SELECT, INSERT, DELETE ON "dunning_holds" TO "opengewerk_app";--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE, DELETE ON "dunning_levels" TO "opengewerk_app";--> statement-breakpoint
+GRANT SELECT, INSERT, DELETE ON "dunning_notice_invoices" TO "opengewerk_app";--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE, DELETE ON "dunning_notices" TO "opengewerk_app";--> statement-breakpoint
+CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "customer_dunning"
+	FOR EACH ROW EXECUTE FUNCTION "record_change"();--> statement-breakpoint
+CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "dunning_holds"
+	FOR EACH ROW EXECUTE FUNCTION "record_change"();--> statement-breakpoint
+CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "dunning_levels"
+	FOR EACH ROW EXECUTE FUNCTION "record_change"();--> statement-breakpoint
+CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "dunning_notice_invoices"
+	FOR EACH ROW EXECUTE FUNCTION "record_change"();--> statement-breakpoint
+CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "dunning_notices"
+	FOR EACH ROW EXECUTE FUNCTION "record_change"();--> statement-breakpoint
+-- What a reminder asks for changes only while it is a draft: once issued, its
+-- snapshot says what went out, and these rows say the same and stay. A
+-- deletion of the draft takes them along (cascade).
+CREATE FUNCTION "dunning_notice_stays_fixed"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+	v_document uuid := CASE WHEN tg_op = 'DELETE' THEN old.document_id ELSE new.document_id END;
+	v_tenant uuid := CASE WHEN tg_op = 'DELETE' THEN old.tenant_id ELSE new.tenant_id END;
+BEGIN
+	IF EXISTS (SELECT 1 FROM public.documents d
+	            WHERE d.tenant_id = v_tenant AND d.id = v_document AND d.status <> 'draft') THEN
+		RAISE EXCEPTION 'Eine festgeschriebene Mahnung wird nicht geändert.'
+			USING ERRCODE = 'OG001';
+	END IF;
+
+	RETURN CASE WHEN tg_op = 'DELETE' THEN old ELSE new END;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "dunning_notice_stays_fixed" BEFORE INSERT OR UPDATE OR DELETE ON "dunning_notices"
+	FOR EACH ROW EXECUTE FUNCTION "dunning_notice_stays_fixed"();--> statement-breakpoint
+CREATE TRIGGER "dunning_notice_stays_fixed" BEFORE INSERT OR UPDATE OR DELETE ON "dunning_notice_invoices"
+	FOR EACH ROW EXECUTE FUNCTION "dunning_notice_stays_fixed"();

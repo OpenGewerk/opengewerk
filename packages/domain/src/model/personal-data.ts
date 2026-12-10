@@ -126,6 +126,8 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
       'mobile',
     ],
   },
+  // Whether a customer is dunned at all (#328).
+  customer_dunning: { about: ['customer'], columns: ['customer_id', 'mode'] },
   customer_tags: { about: ['customer'], columns: ['customer_id'] },
   customers: {
     about: ['customer'],
@@ -194,6 +196,17 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
       'issued_by',
       'created_by',
     ],
+  },
+  // An invoice held back from dunning, with why (#328): the reason may name him.
+  dunning_holds: { about: ['customer'], columns: ['document_id', 'reason'] },
+  // The levels of the Mahnwesen of the business, its own words (#328).
+  dunning_levels: business('name'),
+  // What a reminder asks for while it is a draft (#328).
+  dunning_notice_invoices: { about: ['customer'], columns: ['document_id', 'invoice_id'] },
+  dunning_notices: {
+    about: ['customer'],
+    columns: ['document_id', 'pay_until', 'text'],
+    notPersonal: ['level_name'],
   },
   early_start_requests: {
     about: ['customer', 'person'],
