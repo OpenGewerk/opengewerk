@@ -120,6 +120,51 @@ export function DunningScreen() {
     }
   }
 
+  /** What can be done with a proposal, in its row and on its card. */
+  const proposalActions = (proposal: Proposal) => (
+    <span className="inline-flex gap-1.5">
+      {mayWrite ? (
+        <Button
+          size="small"
+          aria-label={`Rechnung ${proposal.invoice.number ?? ''} sperren`}
+          disabled={busy !== null}
+          onClick={() => {
+            setHolding(proposal.invoice)
+          }}
+        >
+          Sperren
+        </Button>
+      ) : null}
+      {mayWriteDocuments ? (
+        <Button
+          size="small"
+          aria-label={`Mahnung zur Rechnung ${proposal.invoice.number ?? ''} anlegen`}
+          disabled={busy !== null}
+          onClick={() => {
+            void remind(proposal.invoice)
+          }}
+        >
+          Mahnung anlegen
+        </Button>
+      ) : null}
+    </span>
+  )
+
+  /** What can be done with a held invoice, in its row and on its card. */
+  const heldActions = (held: Held) =>
+    mayWrite ? (
+      <Button
+        size="small"
+        aria-label={`Mahnsperre der Rechnung ${held.invoice.number ?? ''} aufheben`}
+        disabled={busy !== null}
+        onClick={() => {
+          void release(held)
+        }}
+      >
+        Sperre aufheben
+      </Button>
+    ) : null
+
   return (
     <Screen>
       <PageHead
@@ -173,6 +218,7 @@ export function DunningScreen() {
                     {euros(proposal.invoice.openCents)}
                   </span>
                 ),
+                actions: proposalActions(proposal),
               }))}
             >
               <thead>
@@ -207,34 +253,7 @@ export function DunningScreen() {
                     <Cell className="text-[13px] text-ink-muted">{soFar(proposal)}</Cell>
                     <Cell className="font-semibold">{proposal.level.name}</Cell>
                     <Cell numeric>{euros(proposal.claimCents)}</Cell>
-                    <Cell className="text-right">
-                      <span className="inline-flex gap-1.5">
-                        {mayWrite ? (
-                          <Button
-                            size="small"
-                            aria-label={`Rechnung ${proposal.invoice.number ?? ''} sperren`}
-                            disabled={busy !== null}
-                            onClick={() => {
-                              setHolding(proposal.invoice)
-                            }}
-                          >
-                            Sperren
-                          </Button>
-                        ) : null}
-                        {mayWriteDocuments ? (
-                          <Button
-                            size="small"
-                            aria-label={`Mahnung zur Rechnung ${proposal.invoice.number ?? ''} anlegen`}
-                            disabled={busy !== null}
-                            onClick={() => {
-                              void remind(proposal.invoice)
-                            }}
-                          >
-                            Mahnung anlegen
-                          </Button>
-                        ) : null}
-                      </span>
-                    </Cell>
+                    <Cell className="text-right">{proposalActions(proposal)}</Cell>
                   </tr>
                 ))}
               </tbody>
@@ -254,6 +273,7 @@ export function DunningScreen() {
                   </>
                 ),
                 right: <span className="numeric">{euros(held.invoice.openCents)}</span>,
+                actions: heldActions(held),
               }))}
             >
               <thead>
@@ -280,20 +300,7 @@ export function DunningScreen() {
                     <Cell numeric>{euros(held.invoice.openCents)}</Cell>
                     <Cell>Mahnsperre</Cell>
                     <Cell className="text-[13px] text-ink-muted">{held.reason}</Cell>
-                    <Cell className="text-right">
-                      {mayWrite ? (
-                        <Button
-                          size="small"
-                          aria-label={`Mahnsperre der Rechnung ${held.invoice.number ?? ''} aufheben`}
-                          disabled={busy !== null}
-                          onClick={() => {
-                            void release(held)
-                          }}
-                        >
-                          Sperre aufheben
-                        </Button>
-                      ) : null}
-                    </Cell>
+                    <Cell className="text-right">{heldActions(held)}</Cell>
                   </tr>
                 ))}
               </tbody>
@@ -403,7 +410,7 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
         value={mode.data.mode}
         disabled={!mayWrite}
         options={[
-          { value: 'proposed', label: 'Überfällige Rechnungen vorschlagen' },
+          { value: 'proposed', label: 'Vorschlagen' },
           { value: 'none', label: 'Nicht mahnen' },
         ]}
         onChange={(value) => {
