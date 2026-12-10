@@ -190,6 +190,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Nach einer Rechnungskorrektur an einer bezahlten Abschlagsrechnung bleibt keine Umsatzsteuer mehr auf dem Konto der nicht fälligen Steuer stehen (#1255). Die Korrektur nahm ihre Steuer dort weg, die Zahlung hatte sie aber schon fällig gestellt, und zurück kam sie erst mit dem Geld. Stand das Geld bei der Schlussrechnung noch als Guthaben, blieb der Rest unter Sollversteuerung für immer auf beiden Konten stehen; jetzt schiebt die Schlussrechnung die Steuer dieses Guthabens selbst zurück.
+- Lehnt der Server das Festschreiben einer Schlussrechnung ab, weil Eingang oder Skonto eines Abschlags nicht bestätigt sind, nennt die Meldung jetzt beides (#1257).
 - Rechnungskorrekturen nehmen die Steuer zurück, die noch übrig ist (#1250). Jede Korrektur rundete ihre Steuer je Satz
   für sich, und nahmen zwei zusammen alles zurück, wollte die zweite oft einen Cent mehr Steuer zurücknehmen, als noch
   offen war; das Festschreiben lehnte sie ab. Jetzt rechnet eine Korrektur beim Festschreiben je Satz gegen das, was die

@@ -707,8 +707,9 @@ export class DocumentsController {
       if (unconfirmed.length > 0) {
         throw new ConflictException({
           message:
-            'Die Schlussrechnung zieht ab, was auf die Abschlagsrechnungen eingegangen ist. Noch ' +
-            `nicht bestätigt ist der Eingang auf ${listed(unconfirmed)}.`,
+            // Since #1254 the cash discount granted is confirmed as well (#1257).
+            'Die Schlussrechnung zieht ab, was auf die Abschlagsrechnungen eingegangen ist und an ' +
+            `Skonto gewährt wurde. Noch nicht bestätigt ist das für ${listed(unconfirmed)}.`,
           confirm: 'payments',
           unconfirmed,
         })

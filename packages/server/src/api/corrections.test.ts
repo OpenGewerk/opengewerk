@@ -2028,9 +2028,13 @@ describe('a Rechnungskorrektur (#330)', () => {
 
     expect(frozen[0]?.content.deductions[0]?.receivedOn).toBe('2026-09-20')
 
-    // After it, the final invoice has the tax of the whole work.
+    // After it, the final invoice has the tax of the whole work, and nothing
+    // stays on the account of tax not due (#1255): the tax of the 119,00 € the
+    // customer still has as credit, which the payment made due, goes back there.
     const due = await balanceOf(accrual.id, '1776')
     const notDue = await balanceOf(accrual.id, '1766')
+
+    expect(notDue).toBe(0)
 
     await at(`/payments/${paid.payment.id}/refunds`)
       .send({ amountCents: 11_900, on: '2026-10-06' })

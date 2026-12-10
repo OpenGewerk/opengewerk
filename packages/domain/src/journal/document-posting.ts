@@ -132,6 +132,13 @@ export function postingOfDocument(
      * document books it again, against the tax due with the work.
      */
     readonly discountedByWork?: Readonly<Record<string, BilledAmount | null>>
+    /**
+     * By number, what Rechnungskorrekturen gave back of each progress invoice
+     * as credit and did not pay back yet (#1255). The payment made its tax
+     * due and the correction took it off the tax not due; this document
+     * moves it back, since money going back after it moves none.
+     */
+    readonly unreturned?: Readonly<Record<string, BilledAmount>>
   },
 ): JournalEntryDraft | null {
   const {
@@ -140,6 +147,7 @@ export function postingOfDocument(
     outsideJournal = [],
     receivedByWork = {},
     discountedByWork = {},
+    unreturned = {},
   } = options
   const account = (purpose: AccountPurpose) => accountFor(chart, purpose, bookedOn).number
   // Debit less credit, per account, in the order the accounts first come up.
@@ -220,7 +228,9 @@ export function postingOfDocument(
           discountedBefore === null || discountedBefore === undefined
             ? { net: 0, tax: 0 }
             : rateOf(discountedBefore, rate)
-        const due = billed - received - before.tax
+        const credit = unreturned[deduction.number]
+        const due =
+          billed - received - before.tax - (credit === undefined ? 0 : rateOf(credit, rate).tax)
         const notDue = notDueVatOf[rate]
         const nowDue = dueVatOf[rate]
 

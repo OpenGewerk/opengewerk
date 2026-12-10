@@ -3518,8 +3518,8 @@ describe('what came in on an invoice (#189)', () => {
         status: 409,
         body: {
           message:
-            'Die Schlussrechnung zieht ab, was auf die Abschlagsrechnungen eingegangen ist. Noch ' +
-            'nicht bestätigt ist der Eingang auf RE-2026-0002.',
+            'Die Schlussrechnung zieht ab, was auf die Abschlagsrechnungen eingegangen ist und an ' +
+            'Skonto gewährt wurde. Noch nicht bestätigt ist das für RE-2026-0002.',
           confirm: 'payments',
           unconfirmed: ['RE-2026-0002'],
         },
@@ -3543,7 +3543,7 @@ describe('what came in on an invoice (#189)', () => {
     await person.click(issuing.getByRole('button', { name: 'Jetzt festschreiben' }))
 
     expect(
-      await issuing.findByText(/Noch nicht bestätigt ist der Eingang auf RE-2026-0002\./),
+      await issuing.findByText(/Noch nicht bestätigt ist das für RE-2026-0002\./),
     ).toBeDefined()
 
     const changed = await issuing.findByRole('checkbox', {
