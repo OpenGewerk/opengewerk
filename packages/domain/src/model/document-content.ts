@@ -406,6 +406,8 @@ export interface DunnedInvoiceContent {
   /** Base rate plus premium of the last part, in basis points. */
   readonly basisPoints: number
   readonly interestCents: number
+  /** The flat sum of section 288 (5) BGB asked for on it, once per claim. */
+  readonly flatSumCents: number
 }
 
 /** A reminder of the Mahnwesen (#328), as it went out. */

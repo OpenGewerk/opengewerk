@@ -1,4 +1,6 @@
 import {
+  daysBetween,
+  dunningClaimOf,
   type ArticleId,
   cashDiscountOf,
   currentContent,
@@ -23,6 +25,7 @@ import type { TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 
 import { parameterAt } from '../database/parameters.js'
+import { dunningContentOf } from '../dunning/dunning.js'
 import { reportFieldContent } from '../forms/report-fields.js'
 import { deductionsFor } from './deductions.js'
 import { instructionsFor } from './instructions.js'
@@ -285,7 +288,7 @@ export async function contentAndGapsOf(
           .where(eq(documents.id, document.predecessorDocumentId))
       : []
 
-  const content = documentContent(rules, {
+  const built = documentContent(rules, {
     document,
     lines: rows.map((row) => ({
       ...row,
@@ -364,8 +367,43 @@ export async function contentAndGapsOf(
           }
         : null,
   })
+  // A reminder (#328) asks for its own figures: the invoices it names, its
+  // fee, the default interest and the flat sum, by the new day to pay.
+  const content =
+    document.kind === 'dunning_notice' ? await asReminder(tx, rules, document, built) : built
 
   return { content, gaps: instructions.gaps }
+}
+
+async function asReminder(
+  tx: TenantTransaction,
+  rules: RuleSet,
+  document: DocumentRow,
+  built: DocumentContent,
+): Promise<DocumentContent> {
+  const dunning = await dunningContentOf(tx, rules, {
+    id: document.id,
+    customerId: document.customerId,
+    documentDate: document.documentDate as IsoDate,
+  })
+
+  if (dunning === null) {
+    return built
+  }
+
+  const claim = dunningClaimOf(dunning)
+
+  return {
+    ...built,
+    dunning,
+    totals: { ...built.totals, ...claim },
+    billed: claim,
+    paymentTerm: {
+      days: daysBetween(document.documentDate as IsoDate, dunning.payUntil),
+      dueOn: dunning.payUntil,
+      cashDiscounts: [],
+    },
+  }
 }
 
 /** Everything a document says, as `contentAndGapsOf` puts it together. */

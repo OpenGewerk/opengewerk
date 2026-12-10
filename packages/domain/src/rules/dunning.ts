@@ -198,8 +198,8 @@ export function dunningOf(
         interestDays: interest.days,
         basisPoints: interest.basisPoints,
         interestCents: interest.interestCents,
+        flatSumCents,
       },
-      flatSumCents,
     }
   })
   const feeCents =
@@ -208,7 +208,7 @@ export function dunningOf(
       : reminder.level.feeConsumerCents
   const interestCents = invoices.reduce((sum, each) => sum + each.content.interestCents, 0)
   // Once per claim, and a reminder of one customer asks for each of his.
-  const flatSumCents = invoices.reduce((sum, each) => sum + each.flatSumCents, 0)
+  const flatSumCents = invoices.reduce((sum, each) => sum + each.content.flatSumCents, 0)
   const owed = invoices.reduce((sum, each) => sum + each.content.openCents, 0)
 
   return {
