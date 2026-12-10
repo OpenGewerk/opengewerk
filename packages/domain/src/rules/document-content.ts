@@ -28,6 +28,7 @@ import type {
   DocumentContentV15,
   DocumentContentV16,
   DocumentContentV17,
+  DocumentContentV18,
   DurabilityContent,
   InstructionContent,
   IssuerContent,
@@ -280,6 +281,8 @@ export function documentContent(rules: RuleSet, sources: ContentSources): Docume
     serviceFrom: document.serviceFrom,
     serviceUntil: document.serviceUntil,
     supplyOn: document.supplyOn ?? null,
+    // A reminder's figures come from its own builder (#328), never from lines.
+    dunning: null,
     subject: document.subject,
     introText: document.introText,
     closingText: document.closingText,
@@ -348,12 +351,17 @@ export function currentContent(stored: StoredDocumentContent): DocumentContent {
   switch (stored.version) {
     case documentContentVersion:
       return stored
-    case 17:
-      return {
+    case 18:
+      return { ...stored, version: documentContentVersion, dunning: null }
+    case 17: {
+      const eighteenth: DocumentContentV18 = {
         ...stored,
-        version: documentContentVersion,
+        version: 18,
         deductions: stored.deductions.map((deduction) => ({ ...deduction, discounted: null })),
       }
+
+      return currentContent(eighteenth)
+    }
     case 16: {
       const seventeenth: DocumentContentV17 = {
         ...stored,
