@@ -156,7 +156,13 @@ async function dueGroups(
         // Only with an address: a reminder of one without would go nowhere,
         // and the next level would follow all the same.
         .innerJoin(customers, eq(customers.id, customerDunning.customerId))
-        .where(and(eq(customerDunning.mode, 'automatic'), isNotNull(customers.email)))
+        .where(
+          and(
+            eq(customerDunning.mode, 'automatic'),
+            isNotNull(customers.email),
+            isNull(customers.deletedAt),
+          ),
+        )
     )
       .map((row) => row.customerId as string)
       .filter((customerId) => only === undefined || customerId === only),
@@ -177,8 +183,10 @@ async function dueGroups(
   const byCustomerAndLevel = new Map<string, DocumentId[]>()
 
   for (const proposal of wanted) {
-    // The office is at work on it, or the rules lack the rate it needs.
-    if (proposal.draftId !== null || proposal.claimCents === null) {
+    // The office is at work on it, the rules lack the rate it needs, or the
+    // last reminder written by itself never went out: then it did not reach
+    // the customer, and the next level is the office's to decide.
+    if (proposal.draftId !== null || proposal.claimCents === null || proposal.lastUnsent) {
       continue
     }
 

@@ -103,6 +103,7 @@ const proposals: Proposals = {
       lastRemindedOn: null,
       claimCents: 0,
       draftId: null,
+      lastUnsent: false,
     },
   ],
   held: [

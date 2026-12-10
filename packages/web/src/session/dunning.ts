@@ -24,6 +24,8 @@ export interface Proposal {
   readonly claimCents: number | null
   /** The draft of a reminder of it the office is at work on: opened, not written again. */
   readonly draftId: string | null
+  /** Whether its last reminder was written by itself and never went out by mail. */
+  readonly lastUnsent: boolean
 }
 
 export interface Held {

@@ -170,6 +170,10 @@ interface Reminded {
   readonly flatSumAsked: boolean
   /** The date of the last reminder of it, up to which that one asked for interest. */
   readonly lastIssuedOn: IsoDate | null
+  /** The day the last reminder of it asked payment by: the next level waits past it. */
+  readonly lastPayUntil: IsoDate | null
+  /** Whether the last reminder of it was written by itself and has not gone out by mail. */
+  readonly lastUnsent: boolean
 }
 
 function dayOf(at: Date): IsoDate {
@@ -234,6 +238,7 @@ async function remindersOf(
       noticeId: documents.id,
       invoiceId: dunningNoticeInvoices.invoiceId,
       documentDate: documents.documentDate,
+      issuedBy: documents.issuedBy,
       content: documentSnapshots.content,
     })
     .from(dunningNoticeInvoices)
@@ -283,10 +288,17 @@ async function remindersOf(
       lastOn: before?.lastOn != null && before.lastOn > reached ? before.lastOn : reached,
       firstOn: before?.firstOn != null && before.firstOn < reached ? before.firstOn : reached,
       flatSumAsked: (before?.flatSumAsked ?? false) || askedHere,
-      lastIssuedOn:
-        before?.lastIssuedOn != null && before.lastIssuedOn > (row.documentDate as IsoDate)
-          ? before.lastIssuedOn
-          : (row.documentDate as IsoDate),
+      ...(before?.lastIssuedOn != null && before.lastIssuedOn > (row.documentDate as IsoDate)
+        ? {
+            lastIssuedOn: before.lastIssuedOn,
+            lastPayUntil: before.lastPayUntil,
+            lastUnsent: before.lastUnsent,
+          }
+        : {
+            lastIssuedOn: row.documentDate as IsoDate,
+            lastPayUntil: dunning?.payUntil ?? null,
+            lastUnsent: row.issuedBy === null && !mailed.has(row.noticeId as string),
+          }),
     })
   }
 
@@ -310,6 +322,11 @@ export interface Proposal {
   readonly claimCents: number | null
   /** The draft of a reminder of it the office is at work on, to open rather than write again. */
   readonly draftId: string | null
+  /**
+   * Whether its last reminder was written by itself and never went out by
+   * mail: the office looks at it, nothing follows it by itself.
+   */
+  readonly lastUnsent: boolean
 }
 
 /** An overdue invoice held back from dunning. */
@@ -384,7 +401,12 @@ export async function proposalsOn(
 
     const from = before?.lastOn ?? invoice.dueOn
 
-    if (addDays(from, level.afterDays) > today) {
+    // Due so many days after the last reminder reached the customer, and not
+    // before the day it gave him to pay has passed.
+    if (
+      addDays(from, level.afterDays) > today ||
+      (before?.lastPayUntil != null && before.lastPayUntil >= today)
+    ) {
       continue
     }
 
@@ -397,6 +419,7 @@ export async function proposalsOn(
       lastRemindedOn: before?.lastOn ?? null,
       claimCents: 0,
       draftId: null,
+      lastUnsent: before?.lastUnsent ?? false,
     })
   }
 

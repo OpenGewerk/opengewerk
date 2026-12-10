@@ -115,6 +115,7 @@ interface Proposals {
     claimCents: number | null
     reachedName: string | null
     draftId: string | null
+    lastUnsent: boolean
   }[]
   readonly held: readonly { invoice: { documentId: string }; reason: string }[]
 }
@@ -827,6 +828,38 @@ describe('the Mahnwesen (#328)', () => {
       .expect(422)
   })
 
+  it('proposes the next level only once the day to pay by of the last one has passed', async () => {
+    const north = await business('Elektro Nordheide GmbH')
+    const someone = await customer(north)
+
+    await http()
+      .put('/dunning/levels')
+      .set('x-test-identity', as(north.id, 'owner'))
+      .send({
+        levels: [
+          { name: 'Zahlungserinnerung', afterDays: 5, termDays: 7, feeConsumerCents: 0 },
+          { name: '1. Mahnung', afterDays: 0, termDays: 7, feeConsumerCents: 0 },
+        ],
+      })
+      .expect(200)
+
+    on('2026-09-05')
+
+    const issued = await invoice(north, someone)
+
+    on('2026-09-25')
+    await remind(north, [issued.id])
+
+    // Asked to pay by 02.10.2026: not before that day has passed.
+    on('2026-10-02')
+    expect((await proposals(north)).proposed).toEqual([])
+
+    on('2026-10-03')
+    expect((await proposals(north)).proposed).toMatchObject([
+      { invoice: { documentId: issued.id }, level: { position: 2 } },
+    ])
+  })
+
   it('writes one reminder to one customer', async () => {
     const north = await business('Elektro Nordost GmbH')
     const first = await customer(north)
@@ -1015,6 +1048,35 @@ describe('the Mahnwesen (#328)', () => {
       requestedBy: null,
       to: { address: 'buchhaltung@hoffmann.example.de' },
     })
+
+    // Fourteen days on, nothing follows a reminder that never went out: it did
+    // not reach the customer, and the office sees it among the proposals.
+    on('2026-10-09')
+
+    const later = new Date('2026-10-09T06:00:00+02:00')
+
+    expect(await remindByThemselves(database, south.id, later)).toBe(0)
+    expect(
+      (await proposals(south)).proposed
+        .filter((each) => each.lastUnsent)
+        .map((each) => each.invoice.documentId)
+        .sort(),
+    ).toEqual([first.id, second.id].sort())
+
+    // Once it went out on its day, the next level is written by itself.
+    const { rows: written } = await admin.query<{ id: string }>(
+      `select id from documents where tenant_id = $1 and number = 'MA-2026-0001'`,
+      [south.id],
+    )
+
+    await admin.query(
+      `insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name,
+                                subject, body, document_id, status, sent_at)
+         values ($1, 'document', $2, 'Elektro Südost', 'buchhaltung@hoffmann.example.de', 'Hoffmann',
+                 'Ihre Mahnung', 'Guten Tag', $3, 'sent', '2026-09-25T08:00:00+02:00')`,
+      [south.id, `document:${written[0]?.id ?? ''}:dunning`, written[0]?.id],
+    )
+    expect(await remindByThemselves(database, south.id, later)).toBe(1)
   })
 
   it('dates a reminder on the day it is issued and moves its term along, and keeps it then', async () => {
