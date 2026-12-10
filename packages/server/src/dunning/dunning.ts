@@ -288,6 +288,8 @@ export interface Proposal {
   readonly level: DunningLevel
   /** The level an earlier reminder of it reached, 0 for none. */
   readonly reachedLevel: number
+  /** The name of that level, null for none. */
+  readonly reachedName: string | null
   readonly lastRemindedOn: IsoDate | null
   /** What a reminder of it would ask for on top of the invoice: fee, interest, flat sum. */
   readonly claimCents: number
@@ -370,6 +372,7 @@ export async function proposalsOn(
       invoice,
       level,
       reachedLevel: before?.level ?? 0,
+      reachedName: levels.find((each) => each.position === before?.level)?.name ?? null,
       lastRemindedOn: before?.lastOn ?? null,
       claimCents: 0,
     })

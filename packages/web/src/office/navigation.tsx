@@ -10,6 +10,7 @@ import {
   CalendarRange,
   Clock,
   Euro,
+  Mail,
   File,
   FileClock,
   Funnel,
@@ -189,6 +190,8 @@ export function useNavigation(): readonly NavigationGroup[] {
       entries: [
         ...(readsJournal ? [{ to: '/buchungen', label: 'Journal', icon: BookOpen }] : []),
         ...(readsPayments ? [{ to: '/offene-posten', label: 'Offene Posten', icon: Euro }] : []),
+        // The Mahnwesen of #328, for whoever reads payments.
+        ...(readsPayments ? [{ to: '/mahnwesen', label: 'Mahnwesen', icon: Mail }] : []),
       ],
     },
   ]

@@ -13,6 +13,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common'
 import {
+  currentContent,
   type CustomerId,
   type DocumentId,
   documentKindLabel,
@@ -23,7 +24,12 @@ import {
 import { Database, isUuid } from '@opengewerk/platform-server'
 import { and, eq } from 'drizzle-orm'
 
-import { documents, dunningNoticeInvoices, dunningNotices } from '../database/schema/index.js'
+import {
+  documents,
+  documentSnapshots,
+  dunningNoticeInvoices,
+  dunningNotices,
+} from '../database/schema/index.js'
 import {
   draftReminder,
   dunningContentOf,
@@ -146,18 +152,27 @@ export class DunningController {
         .where(eq(dunningNoticeInvoices.documentId, id as never))
 
       const [document] = await tx
-        .select({ customerId: documents.customerId, documentDate: documents.documentDate })
+        .select({
+          customerId: documents.customerId,
+          documentDate: documents.documentDate,
+          status: documents.status,
+          content: documentSnapshots.content,
+        })
         .from(documents)
+        .leftJoin(documentSnapshots, eq(documentSnapshots.documentId, documents.id))
         .where(eq(documents.id, id as never))
-      // What it asks for as it stands, worked out as it will be frozen.
+      // An issued reminder says what it froze; a draft what it asks for as it
+      // stands, worked out as it will be frozen.
       const figures =
         document === undefined
           ? null
-          : await dunningContentOf(tx, shippedRules, {
-              id,
-              customerId: document.customerId,
-              documentDate: document.documentDate as IsoDate,
-            })
+          : document.status !== 'draft' && document.content !== null
+            ? { dunning: currentContent(document.content as never).dunning }
+            : await dunningContentOf(tx, shippedRules, {
+                id,
+                customerId: document.customerId,
+                documentDate: document.documentDate as IsoDate,
+              })
 
       return {
         levelPosition: notice.levelPosition,
