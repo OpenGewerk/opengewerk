@@ -415,6 +415,26 @@ export const retentionNote =
   'zwei Jahre lang aufzubewahren (§ 14b Abs. 1 Satz 5 UStG).'
 
 /**
+ * The sentence an invoice to a consumer carries so that the customer falls
+ * into default 30 days after the due day and the receipt of the invoice even
+ * without a reminder: towards a consumer only where the invoice points it out
+ * in particular (section 286 (3) sentence 1 BGB). Decided by Moritz on
+ * 07.12.2026 (#328). Kept as it is: a reminder reads whether an invoice
+ * carried it by this very sentence.
+ */
+export const consumerDefaultNote =
+  'Zahlen Sie als Verbraucher nicht, kommen Sie spätestens 30 Tage nach Fälligkeit und Zugang ' +
+  'dieser Rechnung in Verzug, auch ohne Mahnung (§ 286 Abs. 3 BGB).'
+
+/** The kinds of invoice that ask a customer for money, and so may make him late (#328). */
+export const claimingInvoiceKinds = [
+  'progress_invoice',
+  'partial_invoice',
+  'final_invoice',
+  'recurring_invoice',
+] as const satisfies readonly DocumentKind[]
+
+/**
  * The statement an invoice carries from 2028 when the business calculates its
  * VAT on the amounts it received, section 14 (4) sentence 1 number 6a UStG.
  * The words are the ones the law puts in quotation marks. The customer needs

@@ -1,5 +1,7 @@
-import type { Document } from '../model/document.js'
+import type { Document, DocumentKind } from '../model/document.js'
 import {
+  claimingInvoiceKinds,
+  consumerDefaultNote,
   cashAccountingNote,
   isInvoice,
   retentionNote,
@@ -205,6 +207,13 @@ export function printedNotes(document: {
     !document.recipientIsBusiness
   ) {
     notes.push(retentionNote)
+  }
+
+  if (
+    (claimingInvoiceKinds as readonly DocumentKind[]).includes(document.kind) &&
+    !document.recipientIsBusiness
+  ) {
+    notes.push(consumerDefaultNote)
   }
 
   return notes
