@@ -332,7 +332,12 @@ describe('the levels of the Mahnwesen in the settings', () => {
     }
 
     await user.clear(fee)
-    await user.type(fee, '2,50')
+    await user.type(fee, '3,00')
+    // The levels read anew after the save are the new ones.
+    serverSays('GET', '/dunning/levels', [
+      reminder,
+      { ...reminder, position: 2, name: '1. Mahnung', afterDays: 14, feeConsumerCents: 300 },
+    ])
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {
@@ -351,12 +356,17 @@ describe('the levels of the Mahnwesen in the settings', () => {
               name: '1. Mahnung',
               afterDays: 14,
               termDays: 7,
-              feeConsumerCents: 250,
+              feeConsumerCents: 300,
             },
           ],
         },
       })
     })
+    // Drawn anew from them, the form still says it was saved.
+    expect(await screen.findByText('Gespeichert.')).toBeTruthy()
+    expect(
+      ((await screen.findAllByLabelText('Gebühr Verbraucher'))[1] as HTMLInputElement).value,
+    ).toBe('3,00')
   })
 
   it('refuses a level without a name before anything is sent', async () => {

@@ -51,6 +51,7 @@ export function ReminderCard({
   readonly issued: boolean
 }) {
   const mayRead = useMay('payment.read')
+  const [saved, setSaved] = useState(false)
   const notice = useQuery({
     queryKey: noticeKey(documentId),
     queryFn: () => reminderNotice(documentId),
@@ -89,6 +90,8 @@ export function ReminderCard({
           key={`${documentId}|${String(notice.data.levelPosition)}|${notice.data.payUntil}|${notice.data.text}`}
           documentId={documentId}
           notice={notice.data}
+          saved={saved}
+          setSaved={setSaved}
         />
       ) : (
         <Panel title="Kopf und Text">
@@ -111,9 +114,14 @@ export function ReminderCard({
 function ReminderForm({
   documentId,
   notice,
+  saved,
+  setSaved,
 }: {
   readonly documentId: string
   readonly notice: Notice
+  /** Kept by the card: the answer to a save draws this form anew. */
+  readonly saved: boolean
+  readonly setSaved: (saved: boolean) => void
 }) {
   const queries = useQueryClient()
   const mayReadSettings = useMay('settings.read')
@@ -127,7 +135,6 @@ function ReminderForm({
   const [text, setText] = useState(notice.text)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [saved, setSaved] = useState(false)
 
   const choices = levels.data ?? [{ position: notice.levelPosition, name: notice.levelName }]
 

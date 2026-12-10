@@ -78,6 +78,9 @@ function levelsOf(typed: readonly Typed[]): readonly Omit<DunningLevel, 'positio
 export function DunningLevelsScreen() {
   const levels = useQuery({ queryKey: levelsKey, queryFn: () => dunningLevels() })
   const mayWrite = useMay('settings.write')
+  // Kept here: the answer to a save draws the form anew, and with it the word
+  // that it was saved would go.
+  const [saved, setSaved] = useState(false)
 
   return (
     <SettingsPage active="mahnwesen" title="Mahnwesen" sub="Mahnstufen, Fristen und Gebühren.">
@@ -91,6 +94,8 @@ export function DunningLevelsScreen() {
           key={JSON.stringify(levels.data)}
           levels={levels.data}
           mayWrite={mayWrite}
+          saved={saved}
+          setSaved={setSaved}
         />
       )}
       <Panel title="Was das Gesetz vorgibt" roomy>
@@ -124,14 +129,17 @@ export function DunningLevelsScreen() {
 function LevelsForm({
   levels,
   mayWrite,
+  saved,
+  setSaved,
 }: {
   readonly levels: readonly DunningLevel[]
   readonly mayWrite: boolean
+  readonly saved: boolean
+  readonly setSaved: (saved: boolean) => void
 }) {
   const queries = useQueryClient()
   const [typed, setTyped] = useState<readonly Typed[]>(() => levels.map(typedOf))
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
   const save = useMutation({
     mutationFn: (toSave: readonly Omit<DunningLevel, 'position'>[]) => saveDunningLevels(toSave),
     // The form stays held until the levels are read anew, which draws it again.
