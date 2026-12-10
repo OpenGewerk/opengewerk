@@ -231,7 +231,13 @@ describe('a reminder of the Mahnwesen (#328)', () => {
         bookedOn: '2026-10-09',
       })?.lines,
     ).toEqual([debit('1200', 4_961), credit('7100', 4_961)])
-    expect(bookingDayOf(reminder(0, 0, 0), false)).toBe('2026-10-09')
+    // Not on the supply of the invoices it names, which lies before it.
+    expect(
+      bookingDayOf(
+        { ...reminder(0, 0, 0), serviceFrom: '2026-09-01', serviceUntil: '2026-09-30' } as never,
+        false,
+      ),
+    ).toBe('2026-10-09')
   })
 
   it('books nothing where it asks for nothing on top of the invoices', () => {

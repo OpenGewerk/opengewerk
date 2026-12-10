@@ -169,6 +169,19 @@ describe('what a reminder asks for (#328)', () => {
 
     expect(first).toMatchObject({ interestCents: 0, flatSumCents: 0, openCents: 114_200 })
     expect(first.invoices[0]?.defaultSince).toBeNull()
+
+    // The 30 days after the receipt end on the day of the reminder: the default
+    // begins that day, and nothing is owed for it yet.
+    const sameDay = dunningOf(shippedRules, {
+      level: { ...level, position: 1, name: 'Zahlungserinnerung', feeBusinessCents: 0 },
+      on: day('2026-10-19'),
+      payUntil: day('2026-10-26'),
+      debtor: 'business',
+      invoices: [{ ...hoffmann, receivedOn: day('2026-09-05'), firstReminderOn: null }],
+    })
+
+    expect(sameDay).toMatchObject({ interestCents: 0, flatSumCents: 0, openCents: 114_200 })
+    expect(sameDay.invoices[0]?.defaultSince).toBeNull()
   })
 
   it('asks a consumer for the fee of the level towards consumers and never for the flat sum', () => {
