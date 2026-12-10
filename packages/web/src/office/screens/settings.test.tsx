@@ -83,6 +83,7 @@ describe('the settings', () => {
       '/einstellungen/kontenrahmen',
       '/einstellungen/nummernkreise',
       '/einstellungen/zahlungsziel',
+      '/einstellungen/mahnwesen',
       '/einstellungen/aufschlag',
       '/einstellungen/notdienst',
       '/einstellungen/tags',
@@ -113,7 +114,7 @@ describe('the settings', () => {
     expect(screen.queryByRole('link', { name: /Zugänge/ })).toBeNull()
     expect(screen.queryByRole('link', { name: /Änderungsprotokoll/ })).toBeNull()
     // "Datenschutz" it reads; deleting there is for whoever leads (#317).
-    expect(screen.getAllByRole('link')).toHaveLength(15)
+    expect(screen.getAllByRole('link')).toHaveLength(16)
   })
 
   it('offer a technician none of them', async () => {

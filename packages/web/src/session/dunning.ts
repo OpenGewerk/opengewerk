@@ -102,3 +102,11 @@ export function setCustomerDunning(
     body: JSON.stringify({ mode }),
   })
 }
+
+export function customerDunningMode(
+  customerId: string,
+): Promise<{ readonly mode: 'proposed' | 'none' }> {
+  return request<{ readonly mode: 'proposed' | 'none' }>(
+    `/dunning/customers/${encodeURIComponent(customerId)}`,
+  )
+}

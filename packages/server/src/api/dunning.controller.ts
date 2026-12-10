@@ -25,6 +25,7 @@ import { Database, isUuid } from '@opengewerk/platform-server'
 import { and, eq } from 'drizzle-orm'
 
 import {
+  customerDunning,
   documents,
   documentSnapshots,
   dunningNoticeInvoices,
@@ -302,6 +303,23 @@ export class DunningController {
     await this.database.forTenant(identity, (tx) =>
       holdInvoice(tx, identity.tenantId, invoiceId as DocumentId, null),
     )
+  }
+
+  @Get('customers/:customerId')
+  @RequiresPermission('payment.read')
+  modeOf(@CurrentIdentity() identity: RequestIdentity, @Param('customerId') customerId: string) {
+    if (!isUuid(customerId)) {
+      throw new NotFoundException()
+    }
+
+    return this.database.forTenant(identity, async (tx) => {
+      const [row] = await tx
+        .select({ mode: customerDunning.mode })
+        .from(customerDunning)
+        .where(eq(customerDunning.customerId, customerId as never))
+
+      return { customerId, mode: row?.mode ?? 'proposed' }
+    })
   }
 
   @Put('customers/:customerId')

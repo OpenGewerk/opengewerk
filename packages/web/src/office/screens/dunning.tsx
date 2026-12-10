@@ -5,6 +5,8 @@ import {
   Dialog,
   DialogActions,
   Field,
+  Panel,
+  SelectField,
   TablePanel,
   useButtonLook,
 } from '@opengewerk/platform-web'
@@ -17,10 +19,12 @@ import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import {
+  customerDunningMode,
   dunningProposals,
   type Held,
   holdFromDunning,
   type Proposal,
+  setCustomerDunning,
   writeReminder,
 } from '../../session/dunning.js'
 import type { OpenInvoice } from '../../session/open-items.js'
@@ -366,5 +370,50 @@ function HoldDialog({
         </DialogActions>
       </form>
     </Dialog>
+  )
+}
+
+/**
+ * Whether the invoices of a customer are proposed for dunning (#328), in his
+ * file under his payments. Saved as soon as it is chosen.
+ */
+export function CustomerDunningCard({ customerId }: { readonly customerId: string }) {
+  const mayRead = useMay('payment.read')
+  const mayWrite = useMay('payment.write')
+  const queries = useQueryClient()
+  const key = ['dunning', 'customer', customerId] as const
+  const mode = useQuery({
+    queryKey: key,
+    queryFn: () => customerDunningMode(customerId),
+    enabled: mayRead,
+  })
+  const [problem, setProblem] = useState<string | null>(null)
+
+  if (!mayRead || mode.data === undefined) {
+    return null
+  }
+
+  return (
+    <Panel title="Mahnwesen">
+      <SelectField
+        label="Mahnen"
+        value={mode.data.mode}
+        disabled={!mayWrite}
+        options={[
+          { value: 'proposed', label: 'Überfällige Rechnungen vorschlagen' },
+          { value: 'none', label: 'Nicht mahnen' },
+        ]}
+        onChange={(value) => {
+          setProblem(null)
+          setCustomerDunning(customerId, value === 'none' ? 'none' : 'proposed')
+            .then(() => queries.invalidateQueries({ queryKey: key }))
+            .catch((error: unknown) => {
+              setProblem(problemOf(error))
+            })
+        }}
+        {...(problem ? { problem } : {})}
+        hint="Ohne Mahnung erscheinen seine Rechnungen in keinem Vorschlag des Mahnwesens."
+      />
+    </Panel>
   )
 }
