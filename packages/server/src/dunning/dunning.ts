@@ -10,6 +10,7 @@ import {
   type DunningContent,
   dunningOf,
   type IsoDate,
+  RuleError,
   type RuleSet,
   type TenantId,
 } from '@opengewerk/domain'
@@ -160,6 +161,8 @@ export async function saveLevels(
 interface Reminded {
   /** The highest level a reminder of it was issued at, 0 for none. */
   readonly level: number
+  /** The name that level had on that reminder, null for none. */
+  readonly name: string | null
   /** The day the last reminder of it reached the customer. */
   readonly lastOn: IsoDate | null
   /** The day the first one did. */
@@ -273,6 +276,10 @@ async function remindersOf(
 
     found.set(row.invoiceId as string, {
       level: Math.max(before?.level ?? 0, dunning?.levelPosition ?? 0),
+      name:
+        (dunning?.levelPosition ?? 0) > (before?.level ?? 0)
+          ? (dunning?.levelName ?? null)
+          : (before?.name ?? null),
       lastOn: before?.lastOn != null && before.lastOn > reached ? before.lastOn : reached,
       firstOn: before?.firstOn != null && before.firstOn < reached ? before.firstOn : reached,
       flatSumAsked: (before?.flatSumAsked ?? false) || askedHere,
@@ -295,8 +302,12 @@ export interface Proposal {
   /** The name of that level, null for none. */
   readonly reachedName: string | null
   readonly lastRemindedOn: IsoDate | null
-  /** What a reminder of it would ask for on top of the invoice: fee, interest, flat sum. */
-  readonly claimCents: number
+  /**
+   * What a reminder of it would ask for on top of the invoice: fee, interest,
+   * flat sum. Null while the rules lack something for it, the base rate of a
+   * new half year above all: then it is not known yet, and issuing refuses.
+   */
+  readonly claimCents: number | null
   /** The draft of a reminder of it the office is at work on, to open rather than write again. */
   readonly draftId: string | null
 }
@@ -381,7 +392,8 @@ export async function proposalsOn(
       invoice,
       level,
       reachedLevel: before?.level ?? 0,
-      reachedName: levels.find((each) => each.position === before?.level)?.name ?? null,
+      // As the reminder named it, whatever the level is called today.
+      reachedName: before?.name ?? null,
       lastRemindedOn: before?.lastOn ?? null,
       claimCents: 0,
       draftId: null,
@@ -426,17 +438,26 @@ export async function proposalsOn(
     proposed.map(async (each) => {
       const fact = factsByInvoice.get(each.invoice.documentId)
       const facts = fact === undefined ? [] : [fact]
-      const dunning = dunningOf(rules, {
-        level: each.level,
-        on: today,
-        payUntil: addDays(today, each.level.termDays),
-        debtor: business.get(each.invoice.customerId) === true ? 'business' : 'consumer',
-        invoices: facts,
-      })
 
-      return {
-        ...each,
-        claimCents: dunning.feeCents + dunning.interestCents + dunning.flatSumCents,
+      try {
+        const dunning = dunningOf(rules, {
+          level: each.level,
+          on: today,
+          payUntil: addDays(today, each.level.termDays),
+          debtor: business.get(each.invoice.customerId) === true ? 'business' : 'consumer',
+          invoices: facts,
+        })
+
+        return {
+          ...each,
+          claimCents: dunning.feeCents + dunning.interestCents + dunning.flatSumCents,
+        }
+      } catch (error) {
+        if (error instanceof RuleError) {
+          return { ...each, claimCents: null }
+        }
+
+        throw error
       }
     }),
   )

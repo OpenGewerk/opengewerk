@@ -19,6 +19,7 @@ import {
   documentKindLabel,
   isAllowed,
   type IsoDate,
+  RuleError,
   shippedRules,
 } from '@opengewerk/domain'
 import { Database, isUuid } from '@opengewerk/platform-server'
@@ -174,6 +175,14 @@ export class DunningController {
                 id,
                 customerId: document.customerId,
                 documentDate: document.documentDate as IsoDate,
+              }).catch((error: unknown) => {
+                // The rules lack the rate it needs: its figures are not known
+                // yet, and issuing says why.
+                if (error instanceof RuleError) {
+                  return null
+                }
+
+                throw error
               })
 
       return {
@@ -241,6 +250,9 @@ export class DunningController {
           if (
             typeof values.payUntil !== 'string' ||
             !isoDay.test(values.payUntil) ||
+            // A day of the calendar: 2026-11-31 matches the pattern and is none.
+            new Date(`${values.payUntil}T00:00:00Z`).toISOString().slice(0, 10) !==
+              values.payUntil ||
             values.payUntil <= (document.documentDate as IsoDate)
           ) {
             throw new DunningRefused('Der Tag, bis zu dem zu zahlen ist, liegt nach der Mahnung.')

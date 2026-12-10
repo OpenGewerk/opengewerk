@@ -226,6 +226,34 @@ describe('the bookings of a payment', () => {
     ])
   })
 
+  it('book the claim of a reminder from before the chart out of receivables, without VAT (#328)', () => {
+    const claim = { netCents: 4_480, taxCents: 0, grossCents: 4_480, byRate: [] }
+
+    expect(
+      allocationPosting('skr03', {
+        ...booked,
+        booking: 'revenue',
+        taxTreatment: 'standard',
+        split: claim,
+      })?.lines,
+    ).toEqual([
+      { account: '1400', side: 'debit', amountCents: 4_480, taxKey: null },
+      { account: '2650', side: 'credit', amountCents: 4_480, taxKey: null },
+    ])
+    // A refund takes it back the other way round.
+    expect(
+      allocationPosting('skr04', {
+        ...booked,
+        booking: 'revenue',
+        taxTreatment: 'standard',
+        split: { netCents: -4_480, taxCents: 0, grossCents: -4_480, byRate: [] },
+      })?.lines,
+    ).toEqual([
+      { account: '1200', side: 'credit', amountCents: 4_480, taxKey: null },
+      { account: '7100', side: 'debit', amountCents: 4_480, taxKey: null },
+    ])
+  })
+
   it('book nothing where an allocation books nothing, or the tax is nothing', () => {
     const split = amount([rate('standard', 10_000)])
 

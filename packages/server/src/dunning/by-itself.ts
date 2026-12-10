@@ -1,10 +1,10 @@
 import { UnprocessableEntityException } from '@nestjs/common'
 import { type DocumentId, type IsoDate, shippedRules, type TenantId } from '@opengewerk/domain'
 import type { Database, TenantTransaction } from '@opengewerk/platform-server'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 
 import { contentForIssuing, issueWith } from '../api/documents.controller.js'
-import { customerDunning, documents } from '../database/schema/index.js'
+import { customerDunning, customers, documents } from '../database/schema/index.js'
 import { todayInGermany } from '../today.js'
 import { DunningRefused, draftReminder, proposalsOn } from './dunning.js'
 
@@ -47,7 +47,11 @@ export async function remindByThemselves(
           .where(inArray(documents.id, invoiceIds as never[]))
           .for('update')
 
-        const still = (await dueGroups(tx, today)).get(key) ?? []
+        // Due still, for this customer at this level, in whichever part.
+        const level = key.slice(0, key.lastIndexOf(':') + 1)
+        const still = [...(await dueGroups(tx, today)).entries()]
+          .filter(([other]) => other.startsWith(level))
+          .flatMap(([, ids]) => ids)
 
         if (invoiceIds.some((invoiceId) => !still.includes(invoiceId))) {
           return null
@@ -147,7 +151,10 @@ async function dueGroups(
       await tx
         .select({ customerId: customerDunning.customerId })
         .from(customerDunning)
-        .where(eq(customerDunning.mode, 'automatic'))
+        // Only with an address: a reminder of one without would go nowhere,
+        // and the next level would follow all the same.
+        .innerJoin(customers, eq(customers.id, customerDunning.customerId))
+        .where(and(eq(customerDunning.mode, 'automatic'), isNotNull(customers.email)))
     ).map((row) => row.customerId as string),
   )
 
@@ -166,8 +173,8 @@ async function dueGroups(
   const byCustomerAndLevel = new Map<string, DocumentId[]>()
 
   for (const proposal of wanted) {
-    // The office is at work on it.
-    if (proposal.draftId !== null) {
+    // The office is at work on it, or the rules lack the rate it needs.
+    if (proposal.draftId !== null || proposal.claimCents === null) {
       continue
     }
 

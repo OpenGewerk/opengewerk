@@ -267,7 +267,11 @@ export function DunningScreen() {
                     </Cell>
                     <Cell className="text-[13px] text-ink-muted">{soFar(proposal)}</Cell>
                     <Cell className="font-semibold">{proposal.level.name}</Cell>
-                    <Cell numeric>{euros(proposal.claimCents)}</Cell>
+                    <Cell numeric>
+                      {proposal.claimCents === null
+                        ? 'noch nicht bekannt'
+                        : euros(proposal.claimCents)}
+                    </Cell>
                     <Cell className="text-right">{proposalActions(proposal)}</Cell>
                   </tr>
                 ))}
@@ -374,7 +378,17 @@ function HoldDialog({
   }
 
   return (
-    <Dialog title="Mahnsperre" sub={invoice.number ?? undefined} onClose={onClose} width={520}>
+    <Dialog
+      title="Mahnsperre"
+      sub={invoice.number ?? undefined}
+      // Not closed while the hold is saved: its answer closes it.
+      onClose={() => {
+        if (!busy) {
+          onClose()
+        }
+      }}
+      width={520}
+    >
       <form onSubmit={(event) => void save(event)} className="flex flex-col gap-3">
         <Field
           label="Grund"
@@ -391,7 +405,9 @@ function HoldDialog({
           <Button tone="primary" type="submit" disabled={busy}>
             Sperren
           </Button>
-          <Button onClick={onClose}>Abbrechen</Button>
+          <Button onClick={onClose} disabled={busy}>
+            Abbrechen
+          </Button>
         </DialogActions>
       </form>
     </Dialog>

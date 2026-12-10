@@ -134,10 +134,12 @@ function LevelsForm({
   const [saved, setSaved] = useState(false)
   const save = useMutation({
     mutationFn: (toSave: readonly Omit<DunningLevel, 'position'>[]) => saveDunningLevels(toSave),
+    // The form stays held until the levels are read anew, which draws it again.
     onSuccess: () => {
       setTrouble(null)
       setSaved(true)
-      void queries.invalidateQueries({ queryKey: levelsKey })
+
+      return queries.invalidateQueries({ queryKey: levelsKey })
     },
     onError: (error) => {
       setSaved(false)

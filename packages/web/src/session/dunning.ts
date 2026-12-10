@@ -20,7 +20,8 @@ export interface Proposal {
   readonly reachedName: string | null
   readonly lastRemindedOn: IsoDate | null
   /** What a reminder of it would ask for on top: fee, interest, flat sum. */
-  readonly claimCents: number
+  /** Null while the rules lack the rate it needs: not known yet. */
+  readonly claimCents: number | null
   /** The draft of a reminder of it the office is at work on: opened, not written again. */
   readonly draftId: string | null
 }

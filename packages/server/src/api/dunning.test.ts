@@ -112,6 +112,8 @@ interface Proposals {
   readonly proposed: readonly {
     invoice: { documentId: string }
     level: { position: number; name: string }
+    claimCents: number | null
+    reachedName: string | null
     draftId: string | null
   }[]
   readonly held: readonly { invoice: { documentId: string }; reason: string }[]
@@ -683,6 +685,120 @@ describe('the Mahnwesen (#328)', () => {
     })
   })
 
+  it('names the level a reminder reached as the reminder did, and takes calendar days only', async () => {
+    const east = await business('Elektro Ostfriesland GmbH')
+    const someone = await customer(east)
+    const owner = as(east.id, 'owner')
+
+    on('2026-09-05')
+
+    const issued = await invoice(east, someone)
+
+    on('2026-09-25')
+
+    const first = await remind(east, [issued.id])
+
+    // Renamed since: the proposal still says what the customer got.
+    await http()
+      .put('/dunning/levels')
+      .set('x-test-identity', owner)
+      .send({
+        levels: [
+          { name: 'Erinnerung', afterDays: 5, termDays: 7, feeConsumerCents: 0 },
+          { name: '1. Mahnung', afterDays: 14, termDays: 7, feeConsumerCents: 0 },
+        ],
+      })
+      .expect(200)
+
+    on('2026-10-09')
+    expect((await proposals(east)).proposed).toMatchObject([
+      { invoice: { documentId: issued.id }, reachedName: 'Zahlungserinnerung' },
+    ])
+    expect(first.number).toBe('MA-2026-0001')
+
+    const draft = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', east.office)
+        .send({ invoiceIds: [issued.id] })
+        .expect(201)
+    ).body as { id: string }
+
+    await http()
+      .patch(`/dunning/notices/${draft.id}`)
+      .set('x-test-identity', east.office)
+      .send({ payUntil: '2026-11-31' })
+      .expect(422)
+  })
+
+  it('proposes all the same while the base rate of a half year is not known yet', async () => {
+    const west = await business('Elektro Westerwald GmbH')
+    const someone = await customer(west)
+
+    on('2026-11-05')
+
+    const created = await http()
+      .post('/documents')
+      .set('x-test-identity', west.office)
+      .send({
+        customerId: someone,
+        kind: 'final_invoice',
+        documentDate: '2026-11-05',
+        serviceFrom: '2026-11-01',
+        serviceUntil: '2026-11-04',
+        paymentTermDays: 14,
+      })
+      .expect(201)
+    const id = (created.body as { id: string }).id
+
+    await http()
+      .post(`/documents/${id}/lines`)
+      .set('x-test-identity', west.office)
+      .send({
+        designation: 'Zählerschrank',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 100_000,
+      })
+      .expect(201)
+    await http()
+      .post(`/documents/${id}/issue`)
+      .set('x-test-identity', west.office)
+      .send({})
+      .expect(201)
+
+    on('2026-11-25')
+    await remind(west, [id])
+
+    // The interest of January needs the base rate of 2027.
+    on('2027-01-08')
+    expect((await proposals(west)).proposed).toMatchObject([
+      { invoice: { documentId: id }, level: { position: 2 }, claimCents: null },
+    ])
+
+    const draft = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', west.office)
+        .send({ invoiceIds: [id] })
+        .expect(201)
+    ).body as { id: string }
+
+    expect(
+      (
+        await http()
+          .get(`/dunning/notices/${draft.id}`)
+          .set('x-test-identity', west.office)
+          .expect(200)
+      ).body,
+    ).toMatchObject({ figures: null })
+    await http()
+      .post(`/documents/${draft.id}/issue`)
+      .set('x-test-identity', west.office)
+      .send({})
+      .expect(422)
+  })
+
   it('writes one reminder to one customer', async () => {
     const north = await business('Elektro Nordost GmbH')
     const first = await customer(north)
@@ -819,6 +935,13 @@ describe('the Mahnwesen (#328)', () => {
 
     const now = new Date('2026-09-25T06:00:00+02:00')
 
+    // Without an address nothing is written by itself: it would go nowhere.
+    expect(await remindByThemselves(database, south.id, now)).toBe(0)
+    await admin.query('update customers set email = $1 where id = $2', [
+      'buchhaltung@hoffmann.example.de',
+      automatic,
+    ])
+
     // The pass of the deadline engine writes it.
     await runDeadlinesOf({ database }, south.id, now)
     // The next pass finds nothing more to do.
@@ -854,13 +977,6 @@ describe('the Mahnwesen (#328)', () => {
     expect((await proposals(south)).proposed.map((each) => each.invoice.documentId).sort()).toEqual(
       [drafted.id, other.id].sort(),
     )
-
-    // Without an address it waits for the office; with one it goes out.
-    expect(await remindersToSend(database, south.id, now)).toEqual([])
-    await admin.query('update customers set email = $1 where id = $2', [
-      'buchhaltung@hoffmann.example.de',
-      automatic,
-    ])
 
     const mails = await remindersToSend(database, south.id, now)
 

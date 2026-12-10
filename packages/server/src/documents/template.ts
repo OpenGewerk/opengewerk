@@ -403,24 +403,6 @@ function lines(content: DocumentContent): string {
 }
 
 /**
- * The totals, by rate. Section 14 (4) numbers 7 and 8 UStG want the amount
- * broken down by rate, with the rate and the tax on it, so every rate gets its
- * own line with the base it applies to, even when there is only one.
- *
- * Without tax there is one figure and no zero line. What explains it is the
- * note underneath, and "0,00 € Umsatzsteuer" would say something else.
- *
- * An invoice that takes off earlier progress invoices prints three parts, in
- * the order the arithmetic runs: the whole of the work, each progress invoice
- * it deducts with its number and date and what it billed, and what this
- * invoice asks for. The last part states net and tax once more, per rate,
- * because those are the figures of this invoice in the sense of numbers 7 and
- * 8; the first part is what they are worked out from. The tax of the last part
- * carries no percentage. After a change of rate it is the tax on the whole less
- * the tax stated before, which is right and is not the rate times the net
- * beside it; the rate stands in the first part, where it applies.
- */
-/**
  * What a reminder asks for (#328), in place of lines and totals: each invoice
  * with its date, due day, what is open, since when it is in default and the
  * interest on it, and under them the fee, the interest, the flat sum and what
@@ -462,6 +444,24 @@ function reminder(dunning: DunningContent): string {
   )
 }
 
+/**
+ * The totals, by rate. Section 14 (4) numbers 7 and 8 UStG want the amount
+ * broken down by rate, with the rate and the tax on it, so every rate gets its
+ * own line with the base it applies to, even when there is only one.
+ *
+ * Without tax there is one figure and no zero line. What explains it is the
+ * note underneath, and "0,00 € Umsatzsteuer" would say something else.
+ *
+ * An invoice that takes off earlier progress invoices prints three parts, in
+ * the order the arithmetic runs: the whole of the work, each progress invoice
+ * it deducts with its number and date and what it billed, and what this
+ * invoice asks for. The last part states net and tax once more, per rate,
+ * because those are the figures of this invoice in the sense of numbers 7 and
+ * 8; the first part is what they are worked out from. The tax of the last part
+ * carries no percentage. After a change of rate it is the tax on the whole less
+ * the tax stated before, which is right and is not the rate times the net
+ * beside it; the rate stands in the first part, where it applies.
+ */
 function totals(content: DocumentContent): string {
   const { totals: sums, billed } = content
 
