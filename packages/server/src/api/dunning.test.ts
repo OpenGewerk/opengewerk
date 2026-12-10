@@ -422,6 +422,29 @@ describe('the Mahnwesen (#328)', () => {
       .set('x-test-identity', reading)
       .send({ mode: 'none' })
       .expect(403)
+    // Automatically the server issues: only for whoever may issue.
+    const notIssuing = identity([
+      'payment.read',
+      'payment.write',
+      'document.read',
+      'document.write',
+    ])
+
+    await http()
+      .put(`/dunning/customers/${someone}`)
+      .set('x-test-identity', notIssuing)
+      .send({ mode: 'automatic' })
+      .expect(403)
+    await http()
+      .put(`/dunning/customers/${someone}`)
+      .set('x-test-identity', notIssuing)
+      .send({ mode: 'none' })
+      .expect(200)
+    await http()
+      .put(`/dunning/customers/${someone}`)
+      .set('x-test-identity', notIssuing)
+      .send({ mode: 'proposed' })
+      .expect(200)
     // A reminder is a document, which states what is open.
     await http()
       .post('/dunning/notices')

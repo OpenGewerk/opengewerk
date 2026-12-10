@@ -301,6 +301,15 @@ describe('the Mahnwesen in the file of a customer', () => {
     })
   })
 
+  it('offers dunning by itself only to whoever may issue', async () => {
+    signedInAs(['office'], ['document.issue'])
+    render(inQueries(<CustomerDunningCard customerId="c-1" />))
+
+    const choice = (await screen.findByLabelText('Mahnen')) as HTMLSelectElement
+
+    expect([...choice.options].map((option) => option.value)).toEqual(['proposed', 'none'])
+  })
+
   it('is only shown without the right to change payments', async () => {
     signedInAs(['office'], ['payment.write'])
     render(inQueries(<CustomerDunningCard customerId="c-1" />))

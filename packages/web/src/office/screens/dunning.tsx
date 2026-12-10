@@ -434,6 +434,8 @@ const hintOf = {
 export function CustomerDunningCard({ customerId }: { readonly customerId: string }) {
   const mayRead = useMay('payment.read')
   const mayWrite = useMay('payment.write')
+  // Automatically the server issues his reminders, as whoever may issue.
+  const mayIssue = useMay('document.issue')
   const queries = useQueryClient()
   const key = ['dunning', 'customer', customerId] as const
   const mode = useQuery({
@@ -457,7 +459,9 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
         disabled={!mayWrite || saving}
         options={[
           { value: 'proposed', label: 'Vorschlagen' },
-          { value: 'automatic', label: 'Automatisch' },
+          ...(mayIssue || mode.data.mode === 'automatic'
+            ? [{ value: 'automatic', label: 'Automatisch' }]
+            : []),
           { value: 'none', label: 'Nicht mahnen' },
         ]}
         onChange={(value) => {

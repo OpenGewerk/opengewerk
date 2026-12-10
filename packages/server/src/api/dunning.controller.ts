@@ -392,6 +392,12 @@ export class DunningController {
       )
     }
 
+    // Automatically the server issues his reminders: only for whoever may
+    // issue a document, as for a contract that issues its invoices (#295).
+    if (mode === 'automatic' && !isAllowed(identity, 'document.issue')) {
+      throw new ForbiddenException()
+    }
+
     return this.database.forTenant(identity, async (tx) => {
       await setCustomerDunning(tx, identity.tenantId, customerId as CustomerId, mode)
 
