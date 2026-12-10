@@ -871,14 +871,13 @@ async function returnedOf(
       continue
     }
 
-    const { booking, cashAccounting } = await allocationBookingFor(tx, chart, invoice)
-    // Taken off by a final invoice under accrual accounting, a progress
-    // invoice has its tax in the tax the final invoice booked with the whole
-    // work: money going back moves none of it.
-    const withWork =
-      invoice.kind === 'progress_invoice' &&
-      !cashAccounting &&
-      (await supersededBy(tx, invoice.number)) !== null
+    // Also once a final invoice took the progress invoice off (#1255): the
+    // final invoice takes off what the corrected progress invoice asks for and
+    // moves none of the tax the payment made due on the part given back; that
+    // tax goes back with the money, as before. A progress invoice with a
+    // release has the bookings of its payments left standing by the final
+    // invoice (`paidAfterTheWork`), so nothing else moves it.
+    const { booking } = await allocationBookingFor(tx, chart, invoice)
     const whole = release.split as BilledAmount
     const before = Math.min(usedUp, whole.grossCents)
 
@@ -891,7 +890,7 @@ async function returnedOf(
     const taken = Math.min(rest, whole.grossCents - before)
 
     parts.push({
-      booking: withWork ? 'none' : booking,
+      booking,
       taxTreatment: invoice.content.taxTreatment,
       split: addSplits(receivedShare(whole, before + taken), negated(receivedShare(whole, before))),
     })

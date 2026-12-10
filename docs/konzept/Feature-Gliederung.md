@@ -613,7 +613,7 @@ Die ersten beiden Zeilen und die letzte sind keine Einzelentscheidungen, sondern
 
 ## Änderungsprotokoll v2.106 → v2.107
 
-- Präzisiert: Skonto auf Abschlagsrechnungen (4.2, #1226). Eine Abschlagsrechnung nennt Skonto nur, wenn es für sie am Beleg eingetragen ist; das Skonto des Kunden gilt für sie nicht. Die Schlussrechnung zieht das gewährte Skonto neben dem Eingang ab, als Minderung des Entgelts mit ihrer Umsatzsteuer. Festgelegt von Moritz am 10.12.2026. Bisher bot eine Abschlagsrechnung kein Skonto, und ein Skonto, das das Büro trotzdem beim Zahlungseingang eintrug, hätte die Schlussrechnung dem Kunden noch einmal berechnet.
+- Präzisiert: Skonto auf Abschlagsrechnungen (4.2, #1226). Eine Abschlagsrechnung nennt Skonto nur, wenn es für sie am Beleg eingetragen ist; das Skonto des Kunden gilt für sie nicht. Die Schlussrechnung zieht das gewährte Skonto neben dem Eingang ab, als Minderung des Entgelts mit ihrer Umsatzsteuer. Festgelegt von Moritz am 10.12.2026. Bisher bot eine Abschlagsrechnung kein Skonto.
 
 ## Änderungsprotokoll v2.105 → v2.106
 
