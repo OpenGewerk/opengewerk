@@ -3,7 +3,13 @@ import type { Database } from '@opengewerk/platform-server'
 import { and, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import { attachmentFor } from '../api/document-mail.controller.js'
-import { customers, documents, mailOutbox, maintenanceContracts } from '../database/schema/index.js'
+import {
+  customerDunning,
+  customers,
+  documents,
+  mailOutbox,
+  maintenanceContracts,
+} from '../database/schema/index.js'
 import { frozenContent } from '../documents/content.js'
 import type { Notification } from './notify.js'
 
@@ -98,6 +104,15 @@ export async function remindersToSend(
       .select({ id: documents.id, email: customers.email, name: customers.name })
       .from(documents)
       .innerJoin(customers, eq(customers.id, documents.customerId))
+      // Only while the customer is still dunned by itself: one taken back
+      // into the office's hands since gets his reminders from the office.
+      .innerJoin(
+        customerDunning,
+        and(
+          eq(customerDunning.customerId, documents.customerId),
+          eq(customerDunning.mode, 'automatic'),
+        ),
+      )
       .where(
         and(
           eq(documents.kind, 'dunning_notice'),
@@ -107,10 +122,13 @@ export async function remindersToSend(
           isNotNull(customers.email),
           isNull(customers.deletedAt),
           gte(documents.issuedAt, since),
+          // Nor one the office sent by hand meanwhile, or that waits to go;
+          // one whose mail failed may go again.
           sql`not exists (
             select 1 from ${mailOutbox}
              where ${mailOutbox.tenantId} = ${documents.tenantId}
-               and ${mailOutbox.cause} = 'document:' || ${documents.id}::text || ':dunning'
+               and (${mailOutbox.cause} = 'document:' || ${documents.id}::text || ':dunning'
+                    or (${mailOutbox.documentId} = ${documents.id} and ${mailOutbox.status} <> 'failed'))
           )`,
         ),
       )

@@ -58,7 +58,8 @@ const words: NumberRangeWords<NumberRangeKey> = {
   ),
   ranges: about,
   nextHeading: 'Der nächste heißt',
-  saved: (key, next) => `Gespeichert. Der nächste ${about[key].next} heißt ${next}.`,
+  saved: (key, next) =>
+    `Gespeichert. ${key === 'dunning' ? 'Die nächste' : 'Der nächste'} ${about[key].next} heißt ${next}.`,
   note: 'Die nächste Nummer geht nur nach oben, etwa um die Zählung eines bisherigen Programms fortzusetzen.',
 }
 

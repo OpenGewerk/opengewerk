@@ -26,10 +26,9 @@ import {
   dunningLevels,
   dunningNoticeInvoices,
   dunningNotices,
-  mailOutbox,
 } from '../database/schema/index.js'
+import { firstSentOn } from '../notifications/sent-mails.js'
 import { type OpenInvoice, openItems } from '../payments/payments.js'
-import { todayInGermany } from '../today.js'
 
 /**
  * The Mahnwesen of #328 on the server: the levels of a business, the invoices
@@ -176,51 +175,6 @@ interface Reminded {
   readonly lastUnsent: boolean
 }
 
-function dayOf(at: Date): IsoDate {
-  return todayInGermany(at)
-}
-
-/**
- * The day each document reached its customer, as far as OpenGewerk knows:
- * the first mail with it that went out.
- */
-async function mailedOn(
-  tx: TenantTransaction,
-  documentIds: readonly string[],
-): Promise<Map<string, IsoDate>> {
-  const found = new Map<string, IsoDate>()
-
-  if (documentIds.length === 0) {
-    return found
-  }
-
-  const rows = await tx
-    .select({ documentId: mailOutbox.documentId, sentAt: mailOutbox.sentAt })
-    .from(mailOutbox)
-    .where(
-      and(
-        inArray(mailOutbox.documentId, [...documentIds] as never[]),
-        eq(mailOutbox.kind, 'document'),
-        eq(mailOutbox.status, 'sent'),
-      ),
-    )
-
-  for (const row of rows) {
-    if (row.documentId === null || row.sentAt === null) {
-      continue
-    }
-
-    const day = dayOf(row.sentAt)
-    const before = found.get(row.documentId)
-
-    if (before === undefined || day < before) {
-      found.set(row.documentId, day)
-    }
-  }
-
-  return found
-}
-
 /** The issued reminders of each of these invoices, by invoice. */
 async function remindersOf(
   tx: TenantTransaction,
@@ -251,7 +205,7 @@ async function remindersOf(
         eq(documents.status, 'issued'),
       ),
     )
-  const mailed = await mailedOn(
+  const mailed = await firstSentOn(
     tx,
     rows.map((row) => row.noticeId as string),
   )
@@ -272,7 +226,12 @@ async function remindersOf(
 
     const content = currentContent(row.content as never)
     const dunning = content.dunning
-    const reached = mailed.get(row.noticeId as string) ?? (row.documentDate as IsoDate)
+    // Written by itself and never sent, it reached nobody: it counts as a
+    // level written, and for nothing that runs from its receipt.
+    const unsent = row.issuedBy === null && !mailed.has(row.noticeId as string)
+    const reached = unsent
+      ? null
+      : (mailed.get(row.noticeId as string) ?? (row.documentDate as IsoDate))
     const before = found.get(row.invoiceId as string)
     const invoiceNumber = numbers.get(row.invoiceId as string) ?? null
     const askedHere =
@@ -285,8 +244,14 @@ async function remindersOf(
         (dunning?.levelPosition ?? 0) > (before?.level ?? 0)
           ? (dunning?.levelName ?? null)
           : (before?.name ?? null),
-      lastOn: before?.lastOn != null && before.lastOn > reached ? before.lastOn : reached,
-      firstOn: before?.firstOn != null && before.firstOn < reached ? before.firstOn : reached,
+      lastOn:
+        reached === null || (before?.lastOn != null && before.lastOn > reached)
+          ? (before?.lastOn ?? null)
+          : reached,
+      firstOn:
+        reached === null || (before?.firstOn != null && before.firstOn < reached)
+          ? (before?.firstOn ?? null)
+          : reached,
       flatSumAsked: (before?.flatSumAsked ?? false) || askedHere,
       ...(before?.lastIssuedOn != null && before.lastIssuedOn > (row.documentDate as IsoDate)
         ? {
@@ -297,7 +262,7 @@ async function remindersOf(
         : {
             lastIssuedOn: row.documentDate as IsoDate,
             lastPayUntil: dunning?.payUntil ?? null,
-            lastUnsent: row.issuedBy === null && !mailed.has(row.noticeId as string),
+            lastUnsent: unsent,
           }),
     })
   }
@@ -691,7 +656,7 @@ async function factsOf(
           .where(inArray(documentSnapshots.documentId, [...invoiceIds] as never[]))
     ).map((row) => [row.documentId as string, currentContent(row.content as never)]),
   )
-  const mailed = await mailedOn(tx, invoiceIds)
+  const mailed = await firstSentOn(tx, invoiceIds)
   const reminded = await remindersOf(tx, invoiceIds, except)
   const facts: DunnedInvoiceFacts[] = []
 
@@ -798,7 +763,7 @@ export async function dunningContentOf(
   return {
     dunning,
     text: notice.text,
-    refusal: issuing ? await issueRefusalOf(tx, invoiceIds, dunning) : null,
+    refusal: issuing ? await issueRefusalOf(tx, document, invoiceIds, dunning) : null,
   }
 }
 
@@ -811,6 +776,7 @@ export async function dunningContentOf(
  */
 async function issueRefusalOf(
   tx: TenantTransaction,
+  document: { readonly id: string; readonly documentDate: IsoDate },
   invoiceIds: readonly string[],
   dunning: DunningContent,
 ): Promise<string | null> {
@@ -829,6 +795,18 @@ async function issueRefusalOf(
 
   if (held.length > 0) {
     return 'Eine der gemahnten Rechnungen hat inzwischen eine Mahnsperre. Den Entwurf löschen oder die Sperre aufheben.'
+  }
+
+  // The day an earlier reminder asked payment by has to have passed, as the
+  // proposal has it, also for one written by hand.
+  const reminded = await remindersOf(tx, invoiceIds, document.id)
+
+  if (
+    [...reminded.values()].some(
+      (each) => each.lastPayUntil !== null && each.lastPayUntil >= document.documentDate,
+    )
+  ) {
+    return 'Eine frühere Mahnung einer dieser Rechnungen gab Zeit zum Zahlen, die noch nicht verstrichen ist. Festschreiben lässt sich die Mahnung am Tag danach.'
   }
 
   return null

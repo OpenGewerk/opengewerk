@@ -1003,6 +1003,9 @@ describe('deleting a customer (#845)', () => {
         values ('${north}', '${reminder}', '${invoice}');
       update documents set status = 'issued', number = 'MA-2017-0001' where id = '${reminder}';
       insert into dunning_holds (tenant_id, document_id, reason)
+        values ('${north}', '${invoice}', 'Frau ${family} war im Urlaub');
+      delete from dunning_holds where document_id = '${invoice}';
+      insert into dunning_holds (tenant_id, document_id, reason)
         values ('${north}', '${invoice}', 'Frau ${family} bestreitet die Rechnung');
       insert into customer_dunning (tenant_id, customer_id, mode) values ('${north}', '${customer}', 'none');
     `)

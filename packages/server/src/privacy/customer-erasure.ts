@@ -344,9 +344,14 @@ export async function emptyCustomer(
     'dunning_notices',
     sql`delete from dunning_notices where document_id in ${documentsOf} returning id`,
   )
+  // A hold lifted before is gone as a row, its reason not from the change
+  // log: the log names every hold ever on an invoice of the customer.
+  await tx.execute(sql`delete from dunning_holds where document_id in ${documentsOf}`)
   await take(
     'dunning_holds',
-    sql`delete from dunning_holds where document_id in ${documentsOf} returning id`,
+    sql`select distinct record_id as id from audit_entries
+     where table_name = 'dunning_holds' and field = 'document_id'
+       and coalesce(new_value, old_value)::uuid in ${documentsOf}`,
   )
   await take(
     'customer_dunning',

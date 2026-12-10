@@ -110,7 +110,9 @@ export function interestUntil(
     )
 
     interestCents += part.interestCents
-    basisPoints = part.basisPoints
+    // One rate for the whole time only where every half year had it; a time
+    // over a change of the base rate names none (0), the sum holds them all.
+    basisPoints = day === fromDay || basisPoints === part.basisPoints ? part.basisPoints : 0
     day = stop
   }
 

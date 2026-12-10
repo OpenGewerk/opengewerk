@@ -83,6 +83,8 @@ describe('the default interest a reminder asks for (#328)', () => {
 
     expect(interest.days).toBe(20)
     expect(interest.interestCents).toBe(281 + 288)
+    // Two rates: none of them is the rate of the whole time.
+    expect(interest.basisPoints).toBe(0)
   })
 
   it('is 5 points over the base rate towards a consumer, and nothing before default', () => {

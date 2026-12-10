@@ -53,7 +53,8 @@ export function ReminderCard({
   const mayRead = useMay('payment.read')
   const [saved, setSaved] = useState(false)
   const notice = useQuery({
-    queryKey: noticeKey(documentId),
+    // Issued, it is read anew: the issuing moved its date and day to pay by.
+    queryKey: [...noticeKey(documentId), issued ? 'issued' : 'draft'],
     queryFn: () => reminderNotice(documentId),
     enabled: mayRead,
   })
@@ -145,8 +146,10 @@ function ReminderForm({
     setSaved(false)
 
     try {
+      // The level only where it changed: one the levels no longer have since
+      // would refuse the change of the day or the words as well.
       await changeReminder(documentId, {
-        levelPosition: Number(level),
+        ...(Number(level) === notice.levelPosition ? {} : { levelPosition: Number(level) }),
         payUntil: payUntil as Notice['payUntil'],
         text,
       })
@@ -177,7 +180,10 @@ function ReminderForm({
                 value: String(choice.position),
                 label: choice.name,
               }))}
-              onChange={setLevel}
+              onChange={(value) => {
+                setSaved(false)
+                setLevel(value)
+              }}
             />
             <Field
               label="Zahlen bis"
@@ -185,6 +191,7 @@ function ReminderForm({
               type="date"
               value={payUntil}
               onChange={(event) => {
+                setSaved(false)
                 setPayUntil(event.target.value)
               }}
             />
@@ -195,6 +202,7 @@ function ReminderForm({
             value={text}
             maxLength={2000}
             onChange={(event) => {
+              setSaved(false)
               setText(event.target.value)
             }}
             hint="Steht über den gemahnten Rechnungen."
@@ -284,7 +292,8 @@ function ReminderFigures({ dunning }: { readonly dunning: DunningContent }) {
               {invoice.interestCents === 0 ? '' : euros(invoice.interestCents)}
               {invoice.interestDays > 0 ? (
                 <span className="block text-[12px] text-ink-faint">
-                  {`${String(invoice.interestDays)} Tage zu ${percent(invoice.basisPoints)}`}
+                  {`${String(invoice.interestDays)} Tage` +
+                    (invoice.basisPoints === 0 ? '' : ` zu ${percent(invoice.basisPoints)}`)}
                 </span>
               ) : null}
             </Cell>
@@ -314,7 +323,7 @@ function ClaimNote({
       {`Was diese Mahnung über die Rechnungen hinaus verlangt, zusammen ${euros(claim)}, ist eine eigene Forderung ohne Umsatzsteuer: ` +
         (issued
           ? 'Sie steht in den offenen Posten und ist mit dem Festschreiben gebucht.'
-          : 'Sie steht in den offenen Posten und wird mit dem Festschreiben gebucht.')}
+          : 'Sie kommt mit dem Festschreiben in die offenen Posten und wird dabei gebucht.')}
     </NoteBox>
   )
 }

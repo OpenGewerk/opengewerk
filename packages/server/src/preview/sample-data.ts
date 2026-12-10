@@ -1410,6 +1410,10 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
     channel: 'email',
   })
 
+  // The Mahnwesen (#328), before the two newest documents below, which the
+  // check of the preview expects last.
+  await plantDunning(base, today)
+
   // A report of today still in draft, with material taken from an article
   // (#296): the walk of the check of widths opens "Material eintragen" on it
   // on site, and its article counts as used lately on every device.
@@ -1456,8 +1460,6 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
       item('Montage und Inbetriebnahme', 4000, 'hour', 6800),
     ],
   )
-
-  await plantDunning(base, today)
 }
 
 /** The subject the invoices of the Mahnwesen carry, by which `dateDunningSamples` finds them. */

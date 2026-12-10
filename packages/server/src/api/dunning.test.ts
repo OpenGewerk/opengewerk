@@ -516,6 +516,15 @@ describe('the Mahnwesen (#328)', () => {
     await change({ text: 'Bitte zahlen Sie bis zum genannten Tag.' })
     await change({ levelPosition: 1, text: 'Bitte zahlen Sie bis zum genannten Tag.' })
     expect(await textOf()).toBe('Bitte zahlen Sie bis zum genannten Tag.')
+
+    // Deleted, the draft is gone for the Mahnwesen too.
+    await http().delete(`/documents/${draft.id}`).set('x-test-identity', west.office).expect(200)
+    await http().get(`/dunning/notices/${draft.id}`).set('x-test-identity', west.office).expect(404)
+    await http()
+      .patch(`/dunning/notices/${draft.id}`)
+      .set('x-test-identity', west.office)
+      .send({ text: 'Bitte zahlen.' })
+      .expect(404)
   })
 
   it('issues no reminder of an invoice paid since its draft', async () => {
@@ -854,6 +863,22 @@ describe('the Mahnwesen (#328)', () => {
     on('2026-10-02')
     expect((await proposals(north)).proposed).toEqual([])
 
+    // Nor is one written by hand issued before then.
+    const early = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', north.office)
+        .send({ invoiceIds: [issued.id] })
+        .expect(201)
+    ).body as { id: string }
+
+    await http()
+      .post(`/documents/${early.id}/issue`)
+      .set('x-test-identity', north.office)
+      .send({})
+      .expect(422)
+    await http().delete(`/documents/${early.id}`).set('x-test-identity', north.office).expect(200)
+
     on('2026-10-03')
     expect((await proposals(north)).proposed).toMatchObject([
       { invoice: { documentId: issued.id }, level: { position: 2 } },
@@ -1049,6 +1074,36 @@ describe('the Mahnwesen (#328)', () => {
       to: { address: 'buchhaltung@hoffmann.example.de' },
     })
 
+    // Taken back into the office's hands, it does not go out by itself; nor
+    // where the office sent it or it waits to go.
+    const { rows: sent } = await admin.query<{ id: string }>(
+      `select id from documents where tenant_id = $1 and number = 'MA-2026-0001'`,
+      [south.id],
+    )
+
+    await http()
+      .put(`/dunning/customers/${automatic}`)
+      .set('x-test-identity', south.office)
+      .send({ mode: 'proposed' })
+      .expect(200)
+    expect(await remindersToSend(database, south.id, now)).toEqual([])
+    await http()
+      .put(`/dunning/customers/${automatic}`)
+      .set('x-test-identity', south.office)
+      .send({ mode: 'automatic' })
+      .expect(200)
+    await admin.query(
+      `insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, recipient_name,
+                                subject, body, document_id)
+         values ($1, 'document', $2, 'Elektro Südost', 'buchhaltung@hoffmann.example.de', 'Hoffmann',
+                 'Ihre Mahnung', 'Guten Tag', $3)`,
+      [south.id, `document:${sent[0]?.id ?? ''}:by-hand`, sent[0]?.id],
+    )
+    expect(await remindersToSend(database, south.id, now)).toEqual([])
+    await admin.query(`delete from mail_outbox where cause = $1`, [
+      `document:${sent[0]?.id ?? ''}:by-hand`,
+    ])
+
     // Fourteen days on, nothing follows a reminder that never went out: it did
     // not reach the customer, and the office sees it among the proposals.
     on('2026-10-09')
@@ -1062,6 +1117,30 @@ describe('the Mahnwesen (#328)', () => {
         .map((each) => each.invoice.documentId)
         .sort(),
     ).toEqual([first.id, second.id].sort())
+
+    // Nor does the office's next reminder take it as received: no default, no
+    // interest and no flat sum run from it.
+    const byHand = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', south.office)
+        .send({ invoiceIds: [first.id] })
+        .expect(201)
+    ).body as { id: string }
+    const figures = (
+      (await http().get(`/dunning/notices/${byHand.id}`).set('x-test-identity', south.office))
+        .body as {
+        figures: {
+          interestCents: number
+          flatSumCents: number
+          invoices: { defaultSince: string | null }[]
+        }
+      }
+    ).figures
+
+    expect(figures).toMatchObject({ interestCents: 0, flatSumCents: 0 })
+    expect(figures.invoices[0]?.defaultSince).toBeNull()
+    await http().delete(`/documents/${byHand.id}`).set('x-test-identity', south.office).expect(200)
 
     // Once it went out on its day, the next level is written by itself.
     const { rows: written } = await admin.query<{ id: string }>(

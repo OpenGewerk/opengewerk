@@ -231,6 +231,11 @@ export function DunningScreen() {
                 right: (
                   <span className="numeric font-semibold text-conflict">
                     {euros(proposal.invoice.openCents)}
+                    <span className="block text-[12px] font-normal text-ink-muted">
+                      {proposal.claimCents === null
+                        ? 'dazu noch nicht bekannt'
+                        : `dazu ${euros(proposal.claimCents)}`}
+                    </span>
                   </span>
                 ),
                 actions: proposalActions(proposal),

@@ -128,6 +128,10 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
     },
   },
   chart_choices: { label: 'Kontenrahmen', fields: { chart: 'Kontenrahmen' } },
+  customer_dunning: {
+    label: 'Mahnart eines Kunden',
+    fields: { customer_id: 'Kunde', mode: 'Mahnen' },
+  },
   customer_tags: { label: 'Tag an einem Kunden', fields: { tag_id: 'Tag' } },
   customers: {
     label: 'Kunde',
@@ -217,6 +221,34 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       cash_discount_days: 'Skontofrist',
       fields_version: 'Fassung der Felder',
       field_values: 'Felder',
+    },
+  },
+  dunning_holds: {
+    label: 'Mahnsperre',
+    fields: { document_id: 'Rechnung', reason: 'Grund' },
+  },
+  dunning_levels: {
+    label: 'Mahnstufe',
+    fields: {
+      position: 'Stufe',
+      name: 'Name',
+      after_days: 'Tage nach Fälligkeit oder der vorigen',
+      term_days: 'Neue Frist in Tagen',
+      fee_consumer_cents: 'Gebühr Verbraucher',
+    },
+  },
+  dunning_notice_invoices: {
+    label: 'Gemahnte Rechnung',
+    fields: { document_id: 'Mahnung', invoice_id: 'Rechnung' },
+  },
+  dunning_notices: {
+    label: 'Mahnung',
+    fields: {
+      document_id: 'Beleg',
+      level_position: 'Stufe',
+      level_name: 'Name der Stufe',
+      pay_until: 'Zahlen bis',
+      text: 'Text',
     },
   },
   form_definitions: {

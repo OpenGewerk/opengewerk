@@ -420,7 +420,7 @@ function reminder(dunning: DunningContent): string {
         `<td class="figure">${invoice.interestCents === 0 ? '' : euros(invoice.interestCents)}` +
         (invoice.interestDays === 0
           ? ''
-          : `<div class="detail">${String(invoice.interestDays)} Tage zu ${percent(invoice.basisPoints)}</div>`) +
+          : `<div class="detail">${String(invoice.interestDays)} Tage${invoice.basisPoints === 0 ? '' : ` zu ${percent(invoice.basisPoints)}`}</div>`) +
         `</td></tr>`,
     )
     .join('')

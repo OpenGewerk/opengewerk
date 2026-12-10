@@ -23,7 +23,7 @@ import {
   shippedRules,
 } from '@opengewerk/domain'
 import { Database, isUuid } from '@opengewerk/platform-server'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 
 import {
   customerDunning,
@@ -170,7 +170,12 @@ export class DunningController {
         })
         .from(documents)
         .leftJoin(documentSnapshots, eq(documentSnapshots.documentId, documents.id))
-        .where(eq(documents.id, id as never))
+        .where(and(eq(documents.id, id as never), isNull(documents.deletedAt)))
+
+      // A draft deleted since is gone with its notice.
+      if (document === undefined) {
+        throw new NotFoundException()
+      }
       // An issued reminder says what it froze; a draft what it asks for as it
       // stands, worked out as it will be frozen.
       const figures =
@@ -226,7 +231,13 @@ export class DunningController {
         const [document] = await tx
           .select({ status: documents.status, documentDate: documents.documentDate })
           .from(documents)
-          .where(and(eq(documents.id, id as never), eq(documents.kind, 'dunning_notice')))
+          .where(
+            and(
+              eq(documents.id, id as never),
+              eq(documents.kind, 'dunning_notice'),
+              isNull(documents.deletedAt),
+            ),
+          )
           // The lock the issuing takes: a change waits for it and then finds the reminder fixed.
           .for('update')
 
