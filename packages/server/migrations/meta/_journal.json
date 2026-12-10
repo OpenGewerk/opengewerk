@@ -1289,6 +1289,13 @@
       "when": 1796819396988,
       "tag": "0183_rebilled_invoice",
       "breakpoints": true
+    },
+    {
+      "idx": 184,
+      "version": "7",
+      "when": 1796867373137,
+      "tag": "0184_progress_cash_discount",
+      "breakpoints": true
     }
   ]
 }

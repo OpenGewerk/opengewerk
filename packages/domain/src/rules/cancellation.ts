@@ -85,6 +85,8 @@ export function cancellationOf(
       ...deduction,
       billed: turnedRound(deduction.billed),
       received: deduction.received === null ? null : turnedRound(deduction.received),
+      // The cash discount granted on it comes back with it (#1226).
+      discounted: deduction.discounted ? turnedRound(deduction.discounted) : null,
     })),
     billed: turnedRound(original.billed),
     signature: null,

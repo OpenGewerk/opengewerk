@@ -49,6 +49,7 @@ function deduction(
     billed,
     received,
     receivedOn: received === null ? null : '2026-09-30',
+    discounted: null,
   }
 }
 

@@ -10,6 +10,7 @@ import {
   largestCashDiscountHundredths,
   longPaymentTermNotice,
   offersCashDiscount,
+  takesCustomerCashDiscount,
   paymentTermLabel,
   percentText,
   servicePeriodProblem,
@@ -341,17 +342,19 @@ function HeaderFacts({
   // One that went out without a term states none now either.
   const days = wentOutWithout ? null : (frozen?.days ?? own ?? customerTerm(customer) ?? setting)
   const notice = statesTerm ? termNotice(document, customer, days) : null
+  // A progress invoice offers only its own discount, not its customer's (#1226).
+  const discountCustomer = takesCustomerCashDiscount(kind) ? customer : null
   const discount =
     frozen !== null
       ? frozenDiscountFact(frozen.cashDiscounts, discountOf(document) !== null)
       : // Only a draft takes the discount it would have today: an issued
         // document without a frozen term never shows its customer's.
         document['status'] === 'draft' && offersCashDiscount(kind) && !wentOutWithout
-        ? discountFact(document, customer)
+        ? discountFact(document, discountCustomer)
         : null
   const discountNotice =
     frozen === null && discount !== null && days !== null
-      ? cashDiscountNotice(appliedDiscount(document, customer), days)
+      ? cashDiscountNotice(appliedDiscount(document, discountCustomer), days)
       : null
   // An invoice that asks for nothing states no day, as `paymentTermOf` has it.
   const dueOn =
@@ -607,7 +610,8 @@ function HeaderForm({
       ? cashDiscountNotice(
           cashDiscountOf(
             { hundredths: discountHundredths, days: discountDays },
-            discountOf(customer),
+            // A progress invoice offers only its own (#1226).
+            takesCustomerCashDiscount(kind) ? discountOf(customer) : null,
           ),
           termAsTyped,
         )
@@ -782,7 +786,11 @@ function HeaderForm({
                 {...(discountProblem === null || !discountRateWrong
                   ? {}
                   : { problem: discountProblem })}
-                hint="Leer lassen für das Skonto des Kunden. 0 in beiden Feldern heißt kein Skonto."
+                hint={
+                  takesCustomerCashDiscount(kind)
+                    ? 'Leer lassen für das Skonto des Kunden. 0 in beiden Feldern heißt kein Skonto.'
+                    : 'Eine Abschlagsrechnung nennt Skonto nur, wenn es hier steht; das Skonto des Kunden gilt für sie nicht.'
+                }
               />
               <Field
                 label="Skontofrist in Tagen"

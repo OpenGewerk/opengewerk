@@ -15,6 +15,7 @@ import {
   type RuleSet,
   type SiteContent,
   supplyDateOf,
+  takesCustomerCashDiscount,
   type TenantId,
   type VatRate,
 } from '@opengewerk/domain'
@@ -321,7 +322,8 @@ export async function contentAndGapsOf(
     paymentTermDays: await paymentTermDaysOf(tx, document, customer ?? null),
     cashDiscount: cashDiscountOf(
       { hundredths: document.cashDiscountHundredths, days: document.cashDiscountDays },
-      customer
+      // A progress invoice offers only its own (#1226).
+      customer && takesCustomerCashDiscount(document.kind)
         ? { hundredths: customer.cashDiscountHundredths, days: customer.cashDiscountDays }
         : null,
     ),

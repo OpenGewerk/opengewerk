@@ -5,6 +5,8 @@ import type { TaxTreatment } from '../model/document.js'
 import type { IsoDate } from '@opengewerk/platform-domain'
 import type { BilledAmount, Deducted } from './invoice.js'
 import {
+  addedAmounts,
+  deductedPart,
   correctionTotals,
   billedAfter,
   billedOf,
@@ -717,5 +719,62 @@ describe('correctionTotals (#1250)', () => {
         },
       ),
     )
+  })
+})
+
+describe('deductedPart with a cash discount granted (#1226)', () => {
+  const amount = (netCents: number, taxCents: number) => ({
+    netCents,
+    taxCents,
+    grossCents: netCents + taxCents,
+    byRate: [
+      {
+        rate: 'standard' as const,
+        basisPoints: 1_900,
+        netCents,
+        taxCents,
+        grossCents: netCents + taxCents,
+      },
+    ],
+  })
+
+  it('takes off what came in and the discount beside it, rate by rate', () => {
+    const billed = amount(100_000, 19_000)
+    const deduction = {
+      number: 'AR-2026-0001',
+      taxTreatment: 'standard' as TaxTreatment,
+      billed,
+      received: amount(98_000, 18_620),
+      discounted: amount(2_000, 380),
+    }
+
+    expect(deductedPart(deduction)).toEqual(billed)
+    // Without a discount, what came in; without anything recorded, what was billed.
+    expect(deductedPart({ ...deduction, discounted: null })).toEqual(amount(98_000, 18_620))
+    expect(deductedPart({ ...deduction, received: null })).toEqual(billed)
+  })
+
+  it('adds two amounts by rate, a rate only one has kept as it is', () => {
+    const reduced = {
+      netCents: 1_000,
+      taxCents: 70,
+      grossCents: 1_070,
+      byRate: [
+        {
+          rate: 'reduced' as const,
+          basisPoints: 700,
+          netCents: 1_000,
+          taxCents: 70,
+          grossCents: 1_070,
+        },
+      ],
+    }
+
+    expect(addedAmounts(amount(100, 19), reduced)).toEqual({
+      netCents: 1_100,
+      taxCents: 89,
+      grossCents: 1_189,
+      byRate: [reduced.byRate[0], amount(100, 19).byRate[0]],
+    })
   })
 })

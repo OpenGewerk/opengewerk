@@ -15,7 +15,12 @@ import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/te
 import { type HeldOpen, heldOpen, untilWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { openReceivables } from '../deadlines/sources.js'
-import { bookPendingPayments, lockedPayment, receivedOf } from '../payments/payments.js'
+import {
+  bookPendingPayments,
+  discountedOf,
+  lockedPayment,
+  receivedOf,
+} from '../payments/payments.js'
 import { bookPendingPaymentsEverywhere } from '../payments/pending.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
@@ -810,6 +815,46 @@ describe('an invoice named twice in a spread', () => {
   })
 })
 
+describe('the cash discount a final invoice takes off (#1226)', () => {
+  const amount = (netCents: number, taxCents: number) => ({
+    netCents,
+    taxCents,
+    grossCents: netCents + taxCents,
+    byRate: [
+      {
+        rate: 'standard' as const,
+        basisPoints: 1_900,
+        netCents,
+        taxCents,
+        grossCents: netCents + taxCents,
+      },
+    ],
+  })
+  const granted = {
+    cents: 116_620,
+    split: amount(98_000, 18_620),
+    lastOn: today,
+    discount: amount(2_000, 380),
+  }
+
+  it('is the discount granted while the progress invoice still asks for it', () => {
+    expect(discountedOf(amount(100_000, 19_000), amount(98_000, 18_620), granted)).toEqual(
+      amount(2_000, 380),
+    )
+    expect(discountedOf(amount(100_000, 19_000), amount(98_000, 18_620), undefined)).toBeNull()
+  })
+
+  it('is never more than a Rechnungskorrektur left the progress invoice asking for', () => {
+    // Taken back whole: the money went back as credit, the discount stays
+    // granted and takes nothing off.
+    expect(discountedOf(amount(0, 0), amount(0, 0), granted)).toBeNull()
+    // Lessened to 1.180,00 € after 1.166,20 € came in: 13,80 € of it is left.
+    expect(discountedOf(amount(99_160, 18_840), amount(98_000, 18_620), granted)?.grossCents).toBe(
+      1_380,
+    )
+  })
+})
+
 describe('what came in on an invoice', () => {
   it('is never more than the invoice asks for, whatever its parts add up to', () => {
     const billed = {
@@ -823,8 +868,12 @@ describe('what came in on an invoice', () => {
       grossCents: 23_800,
     } as Parameters<typeof receivedOf>[0]
 
-    expect(receivedOf(billed, { cents: 23_800, split: twice, lastOn: today })).toEqual(billed)
-    expect(receivedOf(billed, { cents: 11_900, split: billed, lastOn: today })).toEqual(billed)
+    expect(
+      receivedOf(billed, { cents: 23_800, split: twice, lastOn: today, discount: null }),
+    ).toEqual(billed)
+    expect(
+      receivedOf(billed, { cents: 11_900, split: billed, lastOn: today, discount: null }),
+    ).toEqual(billed)
   })
 })
 

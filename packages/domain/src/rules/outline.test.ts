@@ -7,6 +7,7 @@ import {
   type DocumentContentV13,
   type DocumentContentV14,
   type DocumentContentV16,
+  type DocumentContentV17,
   documentContentVersion,
   type LineContent,
 } from '../model/document-content.js'
@@ -345,6 +346,27 @@ describe('a snapshot written in the first shape', () => {
       cashDiscounts: [],
     })
     expect(currentContent({ ...sixteenth, paymentTerm: null }).paymentTerm).toBeNull()
+
+    // Before version 18 no cash discount was granted on a progress invoice a
+    // final invoice took off (#1226): such a deduction reads as without one.
+    const seventeenth = {
+      ...read,
+      version: 17 as const,
+      deductions: [
+        {
+          number: 'AR-2026-0001',
+          documentDate: '2026-09-01',
+          taxTreatment: 'standard' as const,
+          billed: read.billed,
+          received: read.billed,
+          receivedOn: '2026-09-10',
+        },
+      ],
+    } satisfies DocumentContentV17
+
+    expect(currentContent(seventeenth).deductions).toEqual([
+      { ...seventeenth.deductions[0], discounted: null },
+    ])
   })
 })
 

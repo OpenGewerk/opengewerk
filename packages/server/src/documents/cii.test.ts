@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { UnprocessableEntityException } from '@nestjs/common'
-import { eInvoiceGaps, RuleError } from '@opengewerk/domain'
+import { type DeductionContent, eInvoiceGaps, RuleError } from '@opengewerk/domain'
 import { XmlDocument } from 'libxml2-wasm'
 import { describe, expect, it } from 'vitest'
 
@@ -154,6 +154,71 @@ describe('an e-invoice', () => {
     expect(
       read(ciiInvoice(secondProgress, 'xrechnung'), '//rsm:ExchangedDocument/ram:TypeCode'),
     ).toEqual(['875'])
+  })
+
+  it('takes a cash discount granted on a progress invoice off as a line of its own and names it (#1226)', () => {
+    const [first, ...rest] = finalInvoice.deductions
+    const discounted = {
+      netCents: 100,
+      taxCents: 19,
+      grossCents: 119,
+      byRate: [
+        {
+          rate: 'standard' as const,
+          basisPoints: 1_900,
+          netCents: 100,
+          taxCents: 19,
+          grossCents: 119,
+        },
+      ],
+    }
+    const less = (
+      from: DeductionContent['billed'],
+      off: DeductionContent['billed'],
+    ): DeductionContent['billed'] => ({
+      netCents: from.netCents - off.netCents,
+      taxCents: from.taxCents - off.taxCents,
+      grossCents: from.grossCents - off.grossCents,
+      byRate: from.byRate.map((entry) => {
+        const taken = off.byRate.find((each) => each.rate === entry.rate)
+
+        return taken
+          ? {
+              ...entry,
+              netCents: entry.netCents - taken.netCents,
+              taxCents: entry.taxCents - taken.taxCents,
+              grossCents: entry.grossCents - taken.grossCents,
+            }
+          : entry
+      }),
+    })
+    const xml = ciiInvoice(
+      {
+        ...finalInvoice,
+        deductions: [
+          {
+            ...(first as DeductionContent),
+            // What came in is the billed amount less the discount, so the
+            // two together take off what the progress invoice billed.
+            received: less((first as DeductionContent).billed, discounted),
+            discounted,
+          },
+          ...rest,
+        ],
+      },
+      'xrechnung',
+    )
+    const line =
+      "//ram:IncludedSupplyChainTradeLineItem[ram:SpecifiedTradeProduct/ram:Name='Skonto auf die Abschlagsrechnung RE-2026-0001 vom 01.07.2026']"
+
+    expect(read(xml, `${line}//ram:LineTotalAmount`)).toEqual(['-1.00'])
+    expect(
+      read(xml, '//rsm:ExchangedDocument/ram:IncludedNote/ram:Content').filter((note) =>
+        note.startsWith('Entgeltminderung durch Skonto'),
+      ),
+    ).toEqual([
+      'Entgeltminderung durch Skonto auf die Abschlagsrechnung RE-2026-0001: 1,00 Euro Entgelt und 0,19 Euro Umsatzsteuer.',
+    ])
   })
 
   it('names what it takes off and the tax on it, one note per progress invoice (#1018)', () => {

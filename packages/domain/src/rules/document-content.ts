@@ -27,6 +27,7 @@ import type {
   DocumentContentV14,
   DocumentContentV15,
   DocumentContentV16,
+  DocumentContentV17,
   DurabilityContent,
   InstructionContent,
   IssuerContent,
@@ -347,13 +348,22 @@ export function currentContent(stored: StoredDocumentContent): DocumentContent {
   switch (stored.version) {
     case documentContentVersion:
       return stored
-    case 16:
+    case 17:
       return {
         ...stored,
         version: documentContentVersion,
+        deductions: stored.deductions.map((deduction) => ({ ...deduction, discounted: null })),
+      }
+    case 16: {
+      const seventeenth: DocumentContentV17 = {
+        ...stored,
+        version: 17,
         paymentTerm:
           stored.paymentTerm === null ? null : { ...stored.paymentTerm, cashDiscounts: [] },
       }
+
+      return currentContent(seventeenth)
+    }
     case 15: {
       const sixteenth: DocumentContentV16 = { ...stored, version: 16, supplyOn: null }
 

@@ -116,12 +116,21 @@ export function IssuePanel({
         documentId,
         deductions.length === 0
           ? undefined
-          : Object.fromEntries(
-              deductions.map((deduction) => [
-                deduction.number,
-                deduction.received?.grossCents ?? 0,
-              ]),
-            ),
+          : {
+              received: Object.fromEntries(
+                deductions.map((deduction) => [
+                  deduction.number,
+                  deduction.received?.grossCents ?? 0,
+                ]),
+              ),
+              // The discount shown beside it, checked as well (#1254).
+              discounted: Object.fromEntries(
+                deductions.map((deduction) => [
+                  deduction.number,
+                  deduction.discounted?.grossCents ?? 0,
+                ]),
+              ),
+            },
       )
       issued = true
 

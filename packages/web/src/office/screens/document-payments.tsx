@@ -328,7 +328,9 @@ export function PaymentsCard({
  * after the box was ticked changes the key, and the box is empty again.
  */
 export function confirmationKey(deduction: DeductionContent): string {
-  return `${deduction.number}:${String(deduction.received?.grossCents ?? 0)}`
+  // The discount granted on it too (#1254): one changed with the same amount
+  // received empties the box as well.
+  return `${deduction.number}:${String(deduction.received?.grossCents ?? 0)}:${String(deduction.discounted?.grossCents ?? 0)}`
 }
 
 /** What came in on a progress invoice, in the words of the PDF. */
@@ -337,13 +339,18 @@ function cameIn(deduction: DeductionContent): string {
   const received = deduction.received?.grossCents ?? 0
   const until = deduction.receivedOn === null ? '' : ` bis ${date(deduction.receivedOn)}`
 
+  // The cash discount granted on it, which the final invoice takes off too
+  // (#1226), named also where nothing came in any more: it is confirmed with it.
+  const discount = deduction.discounted?.grossCents ?? 0
+  const granted = discount === 0 ? '' : `, Skonto ${euros(discount)}`
+
   if (received === 0) {
-    return `${billed}, nichts eingegangen`
+    return `${billed}, nichts eingegangen${granted}`
   }
 
-  return received === deduction.billed.grossCents
+  return discount === 0 && received === deduction.billed.grossCents
     ? `${billed}, voll eingegangen${until}`
-    : `${billed}, eingegangen ${euros(received)}${until}`
+    : `${billed}, eingegangen ${euros(received)}${until}${granted}`
 }
 
 /**

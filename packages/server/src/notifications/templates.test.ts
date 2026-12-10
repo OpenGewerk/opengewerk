@@ -50,6 +50,7 @@ const earlier: DeductionContent = {
   },
   received: null,
   receivedOn: null,
+  discounted: null,
 }
 
 function message(kind: DocumentKind, deductions: readonly DeductionContent[] = []) {

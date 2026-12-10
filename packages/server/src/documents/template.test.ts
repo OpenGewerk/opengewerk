@@ -585,6 +585,7 @@ describe('an invoice that deducts progress invoices', () => {
     },
     received: null,
     receivedOn: null,
+    discounted: null,
   }
 
   it('prints the whole work, each invoice it takes off, and what it asks for', () => {
@@ -596,6 +597,43 @@ describe('an invoice that deducts progress invoices', () => {
     expect(html).toMatch(/<td class="figure">[-−]476,00\s€<\/td>/)
     expect(html).toMatch(/Rechnungsbetrag netto<\/td><td class="figure">600,00\s€/)
     expect(html).toMatch(/Umsatzsteuer<\/td><td class="figure">114,00\s€/)
+    expect(html).toMatch(/Rechnungsbetrag<\/td><td class="figure">714,00\s€/)
+  })
+
+  it('prints the cash discount granted on a progress invoice as a row of its own (#1226)', () => {
+    const paid: DeductionContent = {
+      ...earlier,
+      received: {
+        netCents: 39200,
+        taxCents: 7448,
+        grossCents: 46648,
+        byRate: [
+          {
+            rate: 'standard',
+            basisPoints: 1900,
+            netCents: 39200,
+            taxCents: 7448,
+            grossCents: 46648,
+          },
+        ],
+      },
+      receivedOn: '2026-09-08',
+      discounted: {
+        netCents: 800,
+        taxCents: 152,
+        grossCents: 952,
+        byRate: [
+          { rate: 'standard', basisPoints: 1900, netCents: 800, taxCents: 152, grossCents: 952 },
+        ],
+      },
+    }
+    const { html } = page({}, { lines: [line(1, 100000)], deductions: [paid] })
+
+    expect(html).toMatch(/<td class="figure">[-−]466,48\s€<\/td>/)
+    expect(html).toContain('Skonto auf die Abschlagsrechnung RE-2026-0040')
+    expect(html).toMatch(/netto 8,00\s€, Umsatzsteuer 1,52\s€/)
+    expect(html).toMatch(/<td class="figure">[-−]9,52\s€<\/td>/)
+    // Together they take off what the progress invoice billed.
     expect(html).toMatch(/Rechnungsbetrag<\/td><td class="figure">714,00\s€/)
   })
 

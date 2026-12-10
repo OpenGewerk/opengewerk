@@ -165,6 +165,8 @@ export async function contentForIssuing(
  * missing there is not confirmed, and neither is one whose amount differs from
  * what the payments add up to now: somebody recorded or reversed a payment
  * after the screen was drawn, and what goes out would not be what was checked.
+ * The same holds for the cash discount granted on it (#1226, #1254), under
+ * `discounted`; one missing there stands for none.
  */
 function unconfirmedPayments(
   deductions: readonly DeductionContent[],
@@ -174,13 +176,25 @@ function unconfirmedPayments(
     typeof body === 'object' && body !== null
       ? (body as Record<string, unknown>)['received']
       : undefined
-  const confirmed =
-    typeof received === 'object' && received !== null && !Array.isArray(received)
-      ? (received as Record<string, unknown>)
+  const discounted =
+    typeof body === 'object' && body !== null
+      ? (body as Record<string, unknown>)['discounted']
+      : undefined
+  const keyed = (value: unknown): Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
       : {}
+  const confirmed = keyed(received)
+  const confirmedDiscount = keyed(discounted)
 
   return deductions
-    .filter((deduction) => confirmed[deduction.number] !== (deduction.received?.grossCents ?? 0))
+    .filter(
+      (deduction) =>
+        confirmed[deduction.number] !== (deduction.received?.grossCents ?? 0) ||
+        (Object.hasOwn(confirmedDiscount, deduction.number)
+          ? confirmedDiscount[deduction.number]
+          : 0) !== (deduction.discounted?.grossCents ?? 0),
+    )
     .map((deduction) => deduction.number)
 }
 

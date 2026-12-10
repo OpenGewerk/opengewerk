@@ -188,6 +188,7 @@ function deducted(invoice: DocumentContent): DeductionContent {
     billed: invoice.billed,
     received: null,
     receivedOn: null,
+    discounted: null,
   }
 }
 

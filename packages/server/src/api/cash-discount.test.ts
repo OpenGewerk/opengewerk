@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addDays, type IsoDate, type TenantId } from '@opengewerk/domain'
+import { addDays, type DocumentContent, type IsoDate, type TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -337,7 +337,7 @@ describe('the cash discount on a document (#329)', () => {
     expect((await frozenTerm(none))?.cashDiscounts).toEqual([])
   })
 
-  it('is left off when it ends after the due day, and not offered on a progress invoice', async () => {
+  it('is left off when it ends after the due day, and not taken from the customer on a progress invoice', async () => {
     const long = await customer(north, {
       paymentTermDays: 7,
       cashDiscountHundredths: 200,
@@ -507,6 +507,174 @@ describe('a cash discount somebody enters (#329)', () => {
         }
       ).message,
     ).toBe('Die Skontofrist liegt zwischen einem Tag und 365 Tagen.')
+  })
+})
+
+describe('a cash discount on a progress invoice (#1226)', () => {
+  /**
+   * A progress invoice of 1.190,00 € with 2 % agreed on it, paid with the
+   * discount today, and a final invoice over it and 1.000,00 € net more. The
+   * work was done before the payment, or on its day.
+   */
+  async function finalAfterDiscount(paid: 'after' | 'byWork' | 'split') {
+    const plain = await customer(north)
+    const progress = await draft(north, plain, {
+      kind: 'progress_invoice',
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+    const { number } = await issue(north, progress)
+
+    // Agreed on the progress invoice itself: offered, 2 % of 1.190,00 €.
+    expect((await frozenTerm(progress))?.cashDiscounts).toMatchObject([
+      { hundredths: 200, days: 10, amountCents: 2_380 },
+    ])
+
+    const payments: string[] = []
+
+    if (paid === 'split') {
+      // Half of it yesterday, the day of the work, without a discount.
+      const first = await pay(north, plain, {
+        amountCents: 59_500,
+        receivedOn: addDays(today, -1),
+        shares: [{ documentId: progress, amountCents: 59_500 }],
+      }).expect(201)
+      const firstId = (first.body as { payment: { id: string } }).payment.id
+
+      payments.push(firstId)
+    }
+
+    const rest = await pay(north, plain, {
+      amountCents: paid === 'split' ? 57_120 : 116_620,
+      shares: [
+        {
+          documentId: progress,
+          amountCents: paid === 'split' ? 57_120 : 116_620,
+          discountCents: 2_380,
+        },
+      ],
+    }).expect(201)
+
+    payments.push((rest.body as { payment: { id: string } }).payment.id)
+
+    expect(await openOf(north, progress)).toBe(0)
+
+    const final = (
+      (
+        await http()
+          .post(`/documents/${progress}/successors`)
+          .set('x-test-identity', north.office)
+          .send({ kind: 'final_invoice', documentDate: today })
+          .expect(201)
+      ).body as { id: string }
+    ).id
+
+    await http()
+      .post(`/documents/${final}/lines`)
+      .set('x-test-identity', north.office)
+      .send({
+        designation: 'Zählerschrank anschließen',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 100_000,
+      })
+      .expect(201)
+
+    if (paid !== 'after') {
+      await admin.query(
+        'update documents set service_from = $2, service_until = $2 where id = $1',
+        [final, paid === 'byWork' ? today : addDays(today, -1)],
+      )
+    }
+
+    await http()
+      .post(`/documents/${final}/issue`)
+      .set('x-test-identity', north.office)
+      .send({ received: { [number]: 116_620 }, discounted: { [number]: 2_380 } })
+      .expect(201)
+
+    const { rows } = await admin.query<{ content: DocumentContent }>(
+      'select content from document_snapshots where document_id = $1',
+      [final],
+    )
+    const content = rows[0]?.content
+
+    const { rows: sums } = await admin.query<{ account: string; cents: string }>(
+      `select l.account, sum(case when l.side = 'credit' then l.amount_cents else -l.amount_cents end)::text as cents
+         from journal_lines l join journal_entries e on e.id = l.entry_id
+        where e.document_id = any($1) or e.payment_id = any($2)
+        group by l.account`,
+      [[progress, final], payments],
+    )
+    const balanceOf = (account: string) =>
+      Number(sums.find((row) => row.account === account)?.cents ?? 0)
+
+    return { content, balanceOf }
+  }
+
+  it('is confirmed before the final invoice is issued, beside what came in (#1254)', async () => {
+    const plain = await customer(north)
+    const progress = await draft(north, plain, {
+      kind: 'progress_invoice',
+      cashDiscountHundredths: 200,
+      cashDiscountDays: 10,
+    })
+    const { number } = await issue(north, progress)
+
+    await pay(north, plain, {
+      amountCents: 116_620,
+      shares: [{ documentId: progress, amountCents: 116_620, discountCents: 2_380 }],
+    }).expect(201)
+
+    const final = (
+      (
+        await http()
+          .post(`/documents/${progress}/successors`)
+          .set('x-test-identity', north.office)
+          .send({ kind: 'final_invoice', documentDate: today })
+          .expect(201)
+      ).body as { id: string }
+    ).id
+    const issuing = (body: object) =>
+      http().post(`/documents/${final}/issue`).set('x-test-identity', north.office).send(body)
+
+    // The same amount received, and no discount confirmed or another one:
+    // what goes out would not be what the office checked.
+    await issuing({ received: { [number]: 116_620 } }).expect(409)
+    await issuing({ received: { [number]: 116_620 }, discounted: { [number]: 2_000 } }).expect(409)
+    await issuing({ received: { [number]: 116_620 }, discounted: { [number]: 2_380 } }).expect(201)
+  })
+
+  it('is offered where agreed on it, and a final invoice takes it off beside what came in', async () => {
+    const { content } = await finalAfterDiscount('after')
+    const deduction = content?.deductions[0]
+
+    // What came in and the discount granted beside it: together the 1.190,00 €
+    // the progress invoice billed, so the customer does not pay the discount after all.
+    expect(deduction?.received?.grossCents).toBe(116_620)
+    expect(deduction?.discounted).toMatchObject({
+      netCents: 2_000,
+      taxCents: 380,
+      grossCents: 2_380,
+    })
+    expect((content?.totals.grossCents ?? 0) - (content?.billed.grossCents ?? 0)).toBe(119_000)
+  })
+
+  // A progress invoice keeps its tax as not due until paid, so the discount
+  // takes it off there. Nothing stays on the account of tax not due, the tax
+  // due is the tax of the whole work less the tax of the discount, the revenue
+  // the work less the discount, and the receivable what the final invoice asks for.
+  it.each([
+    ['after the work, whose booking the final invoice reverses', 'after'],
+    ['by the day of the work, whose booking stays', 'byWork'],
+    ['half by the day of the work and the rest after it with the discount', 'split'],
+  ] as const)('is booked once, paid %s', async (_, paid) => {
+    const { content, balanceOf } = await finalAfterDiscount(paid)
+
+    expect(balanceOf('1766')).toBe(0)
+    expect(balanceOf('1776')).toBe((content?.totals.taxCents ?? 0) - 380)
+    expect(balanceOf('8400')).toBe((content?.totals.netCents ?? 0) - 2_000)
+    expect(-balanceOf('1400')).toBe(content?.billed.grossCents)
   })
 })
 
