@@ -339,13 +339,14 @@ function cameIn(deduction: DeductionContent): string {
   const received = deduction.received?.grossCents ?? 0
   const until = deduction.receivedOn === null ? '' : ` bis ${date(deduction.receivedOn)}`
 
-  if (received === 0) {
-    return `${billed}, nichts eingegangen`
-  }
-
-  // The cash discount granted on it, which the final invoice takes off too (#1226).
+  // The cash discount granted on it, which the final invoice takes off too
+  // (#1226), named also where nothing came in any more: it is confirmed with it.
   const discount = deduction.discounted?.grossCents ?? 0
   const granted = discount === 0 ? '' : `, Skonto ${euros(discount)}`
+
+  if (received === 0) {
+    return `${billed}, nichts eingegangen${granted}`
+  }
 
   return discount === 0 && received === deduction.billed.grossCents
     ? `${billed}, voll eingegangen${until}`

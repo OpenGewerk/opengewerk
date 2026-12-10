@@ -3422,6 +3422,25 @@ describe('what came in on an invoice (#189)', () => {
     ).toBeDefined()
   })
 
+  it('names the discount in the confirmation also where nothing came in any more (#1226)', async () => {
+    serverSays('GET', '/documents/d-1/deductions', () => ({
+      status: 200,
+      body: [{ ...deduction('RE-2026-0001', 48_000, 0, null), discounted: amountOf(960) }],
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [document({ kind: 'final_invoice', predecessorDocumentId: 'd-0' })],
+      document_lines: [line('l-1', 1, { quantityMilli: 1000, unitPriceCents: 360_000 })],
+    })
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Festschreiben' }))
+
+    expect(
+      within(screen.getByRole('region', { name: 'Festschreiben' })).getByRole('checkbox', {
+        name: /nichts eingegangen, Skonto 11,42\s€/,
+      }),
+    ).toBeDefined()
+  })
+
   it('is confirmed for each progress invoice before a final invoice is issued', async () => {
     serverSays('GET', '/documents/d-1/deductions', () => ({
       status: 200,
