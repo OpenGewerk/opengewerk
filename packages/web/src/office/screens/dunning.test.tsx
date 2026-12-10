@@ -197,6 +197,24 @@ describe('the proposals of the Mahnwesen', () => {
     ).toBeNull()
   })
 
+  it('names a reminder written by itself that never went out', async () => {
+    signedInAs(['office'])
+    serverSays('GET', '/dunning/proposals', {
+      ...proposals,
+      proposed: proposals.proposed.map((each) => ({
+        ...each,
+        reachedLevel: 1,
+        reachedName: 'Zahlungserinnerung',
+        lastRemindedOn: null,
+        lastUnsent: true,
+      })),
+    })
+    render(inQueries(<DunningScreen />))
+
+    expect(await screen.findAllByText('Zahlungserinnerung, nicht verschickt')).not.toHaveLength(0)
+    expect(screen.queryByText('noch nicht gemahnt')).toBeNull()
+  })
+
   it('offers no hold and no release without the right to change payments', async () => {
     signedInAs(['office'], ['payment.write'])
     render(inQueries(<DunningScreen />))

@@ -60,10 +60,14 @@ function customerLink(invoice: OpenInvoice) {
 
 /** How far an invoice got, in the words of the board "Mahnwesen, Vorschlag". */
 function soFar(proposal: Proposal): string {
+  // A reminder written by itself that never went out: issued and booked, but
+  // the customer has not seen it. The office sends it under the documents.
   const reached =
-    proposal.reachedName === null || proposal.lastRemindedOn === null
+    proposal.reachedName === null
       ? 'noch nicht gemahnt'
-      : `${proposal.reachedName} vom ${date(proposal.lastRemindedOn)}`
+      : proposal.lastUnsent || proposal.lastRemindedOn === null
+        ? `${proposal.reachedName}, nicht verschickt`
+        : `${proposal.reachedName} vom ${date(proposal.lastRemindedOn)}`
 
   return proposal.draftId === null ? reached : `${reached}, Entwurf liegt vor`
 }
