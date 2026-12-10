@@ -399,7 +399,7 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
   })
   const [problem, setProblem] = useState<string | null>(null)
 
-  if (!mayRead || mode.data === undefined) {
+  if (mode.data === undefined) {
     return null
   }
 
