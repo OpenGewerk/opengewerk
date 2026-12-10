@@ -7,7 +7,6 @@ import {
   foreignKey,
   integer,
   pgTable,
-  primaryKey,
   text,
   timestamp,
   unique,
@@ -63,13 +62,14 @@ export const dunningLevels = pgTable(
 export const dunningHolds = pgTable(
   'dunning_holds',
   {
+    id: primaryId<'dunning_hold'>(),
     ...tenantColumn,
     documentId: reference<'document'>('document_id').notNull(),
     reason: text('reason').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    primaryKey({ columns: [table.tenantId, table.documentId] }),
+    unique('dunning_holds_document').on(table.tenantId, table.documentId),
     tenantIsolation(table.tenantId),
     foreignKey({
       columns: [table.tenantId, table.documentId],
@@ -90,12 +90,13 @@ export const customerDunningModes = ['proposed', 'none'] as const
 export const customerDunning = pgTable(
   'customer_dunning',
   {
+    id: primaryId<'customer_dunning'>(),
     ...tenantColumn,
     customerId: reference<'customer'>('customer_id').notNull(),
     mode: text('mode', { enum: customerDunningModes }).notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.tenantId, table.customerId] }),
+    unique('customer_dunning_customer').on(table.tenantId, table.customerId),
     tenantIsolation(table.tenantId),
     foreignKey({
       columns: [table.tenantId, table.customerId],
@@ -115,6 +116,7 @@ export const customerDunning = pgTable(
 export const dunningNotices = pgTable(
   'dunning_notices',
   {
+    id: primaryId<'dunning_notice'>(),
     ...tenantColumn,
     documentId: reference<'document'>('document_id').notNull(),
     levelPosition: integer('level_position').notNull(),
@@ -123,7 +125,7 @@ export const dunningNotices = pgTable(
     text: text('text').notNull().default(''),
   },
   (table) => [
-    primaryKey({ columns: [table.tenantId, table.documentId] }),
+    unique('dunning_notices_document').on(table.tenantId, table.documentId),
     tenantIsolation(table.tenantId),
     foreignKey({
       columns: [table.tenantId, table.documentId],
@@ -139,12 +141,13 @@ export const dunningNotices = pgTable(
 export const dunningNoticeInvoices = pgTable(
   'dunning_notice_invoices',
   {
+    id: primaryId<'dunning_notice_invoice'>(),
     ...tenantColumn,
     documentId: reference<'document'>('document_id').notNull(),
     invoiceId: reference<'document'>('invoice_id').notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.tenantId, table.documentId, table.invoiceId] }),
+    unique('dunning_notice_invoices_invoice').on(table.tenantId, table.documentId, table.invoiceId),
     tenantIsolation(table.tenantId),
     foreignKey({
       columns: [table.tenantId, table.documentId],

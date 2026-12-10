@@ -1,5 +1,5 @@
 {
-  "id": "d957d0a2-f171-47ab-bdd1-b9cf92c6e1ac",
+  "id": "3f97f598-848a-42f4-af77-618e22388d74",
   "prevId": "db8c37c3-b2c7-445d-8d40-8df951d30477",
   "version": "7",
   "dialect": "postgresql",
@@ -13071,6 +13071,13 @@
       "name": "customer_dunning",
       "schema": "",
       "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
         "tenant_id": {
           "name": "tenant_id",
           "type": "uuid",
@@ -13121,16 +13128,17 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {
-        "customer_dunning_tenant_id_customer_id_pk": {
-          "name": "customer_dunning_tenant_id_customer_id_pk",
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "customer_dunning_customer": {
+          "name": "customer_dunning_customer",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "customer_id"
           ]
         }
       },
-      "uniqueConstraints": {},
       "policies": {
         "tenant_isolation": {
           "name": "tenant_isolation",
@@ -13155,6 +13163,13 @@
       "name": "dunning_holds",
       "schema": "",
       "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
         "tenant_id": {
           "name": "tenant_id",
           "type": "uuid",
@@ -13212,16 +13227,17 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {
-        "dunning_holds_tenant_id_document_id_pk": {
-          "name": "dunning_holds_tenant_id_document_id_pk",
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "dunning_holds_document": {
+          "name": "dunning_holds_document",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "document_id"
           ]
         }
       },
-      "uniqueConstraints": {},
       "policies": {
         "tenant_isolation": {
           "name": "tenant_isolation",
@@ -13372,6 +13388,13 @@
       "name": "dunning_notice_invoices",
       "schema": "",
       "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
         "tenant_id": {
           "name": "tenant_id",
           "type": "uuid",
@@ -13437,9 +13460,11 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {
-        "dunning_notice_invoices_tenant_id_document_id_invoice_id_pk": {
-          "name": "dunning_notice_invoices_tenant_id_document_id_invoice_id_pk",
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "dunning_notice_invoices_invoice": {
+          "name": "dunning_notice_invoices_invoice",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "document_id",
@@ -13447,7 +13472,6 @@
           ]
         }
       },
-      "uniqueConstraints": {},
       "policies": {
         "tenant_isolation": {
           "name": "tenant_isolation",
@@ -13467,6 +13491,13 @@
       "name": "dunning_notices",
       "schema": "",
       "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
         "tenant_id": {
           "name": "tenant_id",
           "type": "uuid",
@@ -13536,16 +13567,17 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {
-        "dunning_notices_tenant_id_document_id_pk": {
-          "name": "dunning_notices_tenant_id_document_id_pk",
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "dunning_notices_document": {
+          "name": "dunning_notices_document",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "document_id"
           ]
         }
       },
-      "uniqueConstraints": {},
       "policies": {
         "tenant_isolation": {
           "name": "tenant_isolation",

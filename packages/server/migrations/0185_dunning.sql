@@ -15,20 +15,22 @@
 ALTER TYPE "public"."document_kind" ADD VALUE 'dunning_notice';--> statement-breakpoint
 ALTER TYPE "public"."number_range_key" ADD VALUE 'dunning';--> statement-breakpoint
 CREATE TABLE "customer_dunning" (
+	"id" uuid PRIMARY KEY DEFAULT uuidv7() NOT NULL,
 	"tenant_id" uuid NOT NULL,
 	"customer_id" uuid NOT NULL,
 	"mode" text NOT NULL,
-	CONSTRAINT "customer_dunning_tenant_id_customer_id_pk" PRIMARY KEY("tenant_id","customer_id"),
+	CONSTRAINT "customer_dunning_customer" UNIQUE("tenant_id","customer_id"),
 	CONSTRAINT "customer_dunning_mode" CHECK ("customer_dunning"."mode" in ('proposed', 'none'))
 );
 --> statement-breakpoint
 ALTER TABLE "customer_dunning" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "dunning_holds" (
+	"id" uuid PRIMARY KEY DEFAULT uuidv7() NOT NULL,
 	"tenant_id" uuid NOT NULL,
 	"document_id" uuid NOT NULL,
 	"reason" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "dunning_holds_tenant_id_document_id_pk" PRIMARY KEY("tenant_id","document_id"),
+	CONSTRAINT "dunning_holds_document" UNIQUE("tenant_id","document_id"),
 	CONSTRAINT "dunning_holds_reason" CHECK (length(btrim("dunning_holds"."reason")) between 1 and 300)
 );
 --> statement-breakpoint
@@ -53,21 +55,23 @@ CREATE TABLE "dunning_levels" (
 --> statement-breakpoint
 ALTER TABLE "dunning_levels" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "dunning_notice_invoices" (
+	"id" uuid PRIMARY KEY DEFAULT uuidv7() NOT NULL,
 	"tenant_id" uuid NOT NULL,
 	"document_id" uuid NOT NULL,
 	"invoice_id" uuid NOT NULL,
-	CONSTRAINT "dunning_notice_invoices_tenant_id_document_id_invoice_id_pk" PRIMARY KEY("tenant_id","document_id","invoice_id")
+	CONSTRAINT "dunning_notice_invoices_invoice" UNIQUE("tenant_id","document_id","invoice_id")
 );
 --> statement-breakpoint
 ALTER TABLE "dunning_notice_invoices" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "dunning_notices" (
+	"id" uuid PRIMARY KEY DEFAULT uuidv7() NOT NULL,
 	"tenant_id" uuid NOT NULL,
 	"document_id" uuid NOT NULL,
 	"level_position" integer NOT NULL,
 	"level_name" text NOT NULL,
 	"pay_until" date NOT NULL,
 	"text" text DEFAULT '' NOT NULL,
-	CONSTRAINT "dunning_notices_tenant_id_document_id_pk" PRIMARY KEY("tenant_id","document_id"),
+	CONSTRAINT "dunning_notices_document" UNIQUE("tenant_id","document_id"),
 	CONSTRAINT "dunning_notices_level" CHECK ("dunning_notices"."level_position" > 0),
 	CONSTRAINT "dunning_notices_text" CHECK (length("dunning_notices"."text") <= 2000)
 );
@@ -93,8 +97,10 @@ ALTER TABLE "dunning_holds" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "dunning_levels" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "dunning_notice_invoices" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "dunning_notices" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
-GRANT SELECT, INSERT, UPDATE, DELETE ON "customer_dunning" TO "opengewerk_app";--> statement-breakpoint
+GRANT SELECT, INSERT, DELETE ON "customer_dunning" TO "opengewerk_app";--> statement-breakpoint
+GRANT UPDATE ("mode") ON "customer_dunning" TO "opengewerk_app";--> statement-breakpoint
 GRANT SELECT, INSERT, DELETE ON "dunning_holds" TO "opengewerk_app";--> statement-breakpoint
+GRANT UPDATE ("reason") ON "dunning_holds" TO "opengewerk_app";--> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON "dunning_levels" TO "opengewerk_app";--> statement-breakpoint
 GRANT SELECT, INSERT, DELETE ON "dunning_notice_invoices" TO "opengewerk_app";--> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON "dunning_notices" TO "opengewerk_app";--> statement-breakpoint
