@@ -277,7 +277,12 @@ export function documentMessage(facts: {
   const amount =
     showsPrices(content.kind) && content.kind !== 'cancellation_invoice'
       ? ` über ${euros.format(
-          (isInvoice(content.kind) ? content.billed.grossCents : content.totals.grossCents) / 100,
+          // A reminder states what is to pay in all, the invoices with it (#328).
+          (content.dunning
+            ? content.dunning.openCents
+            : isInvoice(content.kind)
+              ? content.billed.grossCents
+              : content.totals.grossCents) / 100,
         )}`
       : ''
 

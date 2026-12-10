@@ -484,7 +484,7 @@ export async function dunningContentOf(
   tx: TenantTransaction,
   rules: RuleSet,
   document: { readonly id: string; readonly customerId: string; readonly documentDate: IsoDate },
-): Promise<DunningContent | null> {
+): Promise<{ readonly dunning: DunningContent; readonly text: string } | null> {
   const [notice] = await tx
     .select()
     .from(dunningNotices)
@@ -553,13 +553,16 @@ export async function dunningContentOf(
     feeBusinessCents: 0,
   }
 
-  return dunningOf(rules, {
-    level: { ...level, name: notice.levelName },
-    on: document.documentDate,
-    payUntil: notice.payUntil as IsoDate,
-    debtor: customer?.isBusiness === true ? 'business' : 'consumer',
-    invoices: facts,
-  })
+  return {
+    dunning: dunningOf(rules, {
+      level: { ...level, name: notice.levelName },
+      on: document.documentDate,
+      payUntil: notice.payUntil as IsoDate,
+      debtor: customer?.isBusiness === true ? 'business' : 'consumer',
+      invoices: facts,
+    }),
+    text: notice.text,
+  }
 }
 
 /** Whether a customer is dunned (#328). */

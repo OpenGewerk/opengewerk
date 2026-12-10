@@ -1,6 +1,7 @@
 import {
   closesProgressInvoices,
   type DocumentContent,
+  type DunningContent,
   type DocumentKind,
   type DurabilityContent,
   durabilityYears,
@@ -419,6 +420,48 @@ function lines(content: DocumentContent): string {
  * the tax stated before, which is right and is not the rate times the net
  * beside it; the rate stands in the first part, where it applies.
  */
+/**
+ * What a reminder asks for (#328), in place of lines and totals: each invoice
+ * with its date, due day, what is open, since when it is in default and the
+ * interest on it, and under them the fee, the interest, the flat sum and what
+ * to pay in all. No VAT anywhere: a fee and default interest are no supply.
+ */
+function reminder(dunning: DunningContent): string {
+  const figure = (cents: number) => `<td class="figure">${euros(cents)}</td>`
+  const rows = dunning.invoices
+    .map(
+      (invoice) =>
+        `<tr><td>${text(invoice.number)}</td><td>${day(invoice.documentDate)}</td>` +
+        `<td>${day(invoice.dueOn)}</td>` +
+        `<td>${invoice.defaultSince === null ? 'mit dieser Mahnung' : day(invoice.defaultSince)}</td>` +
+        `${figure(invoice.openCents)}` +
+        `<td class="figure">${invoice.interestCents === 0 ? '' : euros(invoice.interestCents)}` +
+        (invoice.interestDays === 0
+          ? ''
+          : `<div class="detail">${String(invoice.interestDays)} Tage zu ${percent(invoice.basisPoints)} %</div>`) +
+        `</td></tr>`,
+    )
+    .join('')
+  const owed = dunning.invoices.reduce((sum, invoice) => sum + invoice.openCents, 0)
+  const sums = [
+    `<tr><td>Offen aus ${dunning.invoices.length === 1 ? 'der Rechnung' : 'den Rechnungen'}</td>${figure(owed)}</tr>`,
+    dunning.feeCents === 0 ? '' : `<tr><td>Mahngebühr</td>${figure(dunning.feeCents)}</tr>`,
+    dunning.interestCents === 0
+      ? ''
+      : `<tr><td>Verzugszinsen nach § 288 BGB</td>${figure(dunning.interestCents)}</tr>`,
+    dunning.flatSumCents === 0
+      ? ''
+      : `<tr><td>Pauschale nach § 288 Abs. 5 BGB</td>${figure(dunning.flatSumCents)}</tr>`,
+    `<tr class="grand"><td>Zu zahlen</td>${figure(dunning.openCents)}</tr>`,
+  ].join('')
+
+  return (
+    `<table class="lines"><thead><tr><th>Rechnung</th><th>vom</th><th>fällig</th>` +
+    `<th>im Verzug seit</th><th class="figure">offen</th><th class="figure">Zinsen</th></tr></thead>` +
+    `<tbody>${rows}</tbody></table><table class="totals">${sums}</table>`
+  )
+}
+
 function totals(content: DocumentContent): string {
   const { totals: sums, billed } = content
 
@@ -958,8 +1001,7 @@ ${draft ? '<div class="draft">ENTWURF</div>' : ''}
   ${cancels}
   ${intro}
   ${fields}
-  ${lines(content)}
-  ${totals(content)}
+  ${content.dunning ? reminder(content.dunning) : `${lines(content)}${totals(content)}`}
   ${notes}
   ${closing}
   ${signatureOf(content)}

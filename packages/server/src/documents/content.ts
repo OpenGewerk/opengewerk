@@ -381,21 +381,24 @@ async function asReminder(
   document: DocumentRow,
   built: DocumentContent,
 ): Promise<DocumentContent> {
-  const dunning = await dunningContentOf(tx, rules, {
+  const found = await dunningContentOf(tx, rules, {
     id: document.id,
     customerId: document.customerId,
     documentDate: document.documentDate as IsoDate,
   })
 
-  if (dunning === null) {
+  if (found === null) {
     return built
   }
 
+  const { dunning, text } = found
   const claim = dunningClaimOf(dunning)
 
   return {
     ...built,
     dunning,
+    // The words of the reminder, above what it asks for.
+    introText: text.trim() === '' ? null : text,
     totals: { ...built.totals, ...claim },
     billed: claim,
     paymentTerm: {
