@@ -39,6 +39,11 @@ const about: Readonly<
     covers: 'Jeder Wartungsvertrag bekommt beim Anlegen die nächste Nummer.',
     next: 'Vertrag',
   },
+  dunning: {
+    title: 'Mahnungen',
+    covers: 'Jede Mahnung bekommt beim Festschreiben die nächste Nummer.',
+    next: 'Mahnung',
+  },
 }
 
 const words: NumberRangeWords<NumberRangeKey> = {

@@ -100,6 +100,7 @@ const titles: Readonly<Record<DocumentKind, string>> = {
   credit_note: 'Rechnungskorrektur',
   cancellation_invoice: 'Stornorechnung',
   recurring_invoice: 'Dauerrechnung',
+  dunning_notice: 'Mahnung',
 }
 
 /**

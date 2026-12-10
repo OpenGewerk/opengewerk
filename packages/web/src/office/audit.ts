@@ -26,6 +26,7 @@ const numberRangeWords: Readonly<Record<NumberRangeKey, string>> = {
   report: 'Regieberichte',
   invoice: 'Rechnungen',
   contract: 'Wartungsverträge',
+  dunning: 'Mahnungen',
 }
 
 /** The forms of the core and the trade packages by their key, "Prüfprotokoll Erstprüfung nach DIN VDE 0100-600". */
