@@ -1908,11 +1908,17 @@ describe('the cash discount', () => {
   it('states the customer’s on a final invoice', async () => {
     const discounting = { ...customer, cashDiscountHundredths: 300, cashDiscountDays: 7 }
 
-    await mount('/belege/d-1', {
-      customers: [discounting],
-      documents: [document({ kind: 'final_invoice' })],
-      document_lines: [line('l-1', 1)],
-    })
+    await mount(
+      '/belege/d-1',
+      {
+        customers: [discounting],
+        documents: [document({ kind: 'final_invoice' })],
+        document_lines: [line('l-1', 1)],
+      },
+      ['office'],
+      // Reading without writing, so that the head shows its facts.
+      { rights: aTenantChoice(['office']).rights.filter((right) => right !== 'document.write') },
+    )
 
     expect(await screen.findByText(/3\s%.*vom Kunden/)).toBeDefined()
   })
