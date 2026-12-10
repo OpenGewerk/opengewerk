@@ -49,7 +49,7 @@ export async function remindByThemselves(
 
         // Due still, for this customer at this level, in whichever part.
         const level = key.slice(0, key.lastIndexOf(':') + 1)
-        const still = [...(await dueGroups(tx, today)).entries()]
+        const still = [...(await dueGroups(tx, today, key.slice(0, key.indexOf(':')))).entries()]
           .filter(([other]) => other.startsWith(level))
           .flatMap(([, ids]) => ids)
 
@@ -145,6 +145,8 @@ async function issueDraft(
 async function dueGroups(
   tx: TenantTransaction,
   today: IsoDate,
+  /** Only this customer, for the check under the lock. */
+  only?: string,
 ): Promise<Map<string, DocumentId[]>> {
   const automatic = new Set(
     (
@@ -155,7 +157,9 @@ async function dueGroups(
         // and the next level would follow all the same.
         .innerJoin(customers, eq(customers.id, customerDunning.customerId))
         .where(and(eq(customerDunning.mode, 'automatic'), isNotNull(customers.email)))
-    ).map((row) => row.customerId as string),
+    )
+      .map((row) => row.customerId as string)
+      .filter((customerId) => only === undefined || customerId === only),
   )
 
   if (automatic.size === 0) {

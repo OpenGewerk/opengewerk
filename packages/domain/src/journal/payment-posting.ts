@@ -271,7 +271,7 @@ export function allocationPosting(
 
   add(account('receivables'), booked.split.grossCents)
 
-  if (booked.split.byRate.length === 0) {
+  if (booked.taxTreatment === 'standard' && booked.split.byRate.length === 0) {
     // A claim with no rate at all: the fee, interest and flat sum of a reminder
     // (#328), no supply and no VAT, booked as when it is issued with a chart.
     add(account('interest_income'), -booked.split.grossCents)

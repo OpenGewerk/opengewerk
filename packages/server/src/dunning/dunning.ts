@@ -752,7 +752,11 @@ export async function dunningContentOf(
   )
 
   const levels = await levelsOf(tx)
-  const level = levels.find((each) => each.position === notice.levelPosition) ?? {
+  // The level the draft was written at, as long as it is still that one: a
+  // level renumbered since lends it neither its fee nor its name.
+  const level = levels.find(
+    (each) => each.position === notice.levelPosition && each.name === notice.levelName,
+  ) ?? {
     position: notice.levelPosition,
     name: notice.levelName,
     afterDays: 0,

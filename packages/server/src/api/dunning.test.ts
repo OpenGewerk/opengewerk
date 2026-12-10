@@ -679,10 +679,33 @@ describe('the Mahnwesen (#328)', () => {
 
     on('2026-10-09')
 
-    expect((await remind(south, [issued.id])).content?.dunning).toMatchObject({
-      feeCents: 250,
-      flatSumCents: 0,
-    })
+    const draft = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', south.office)
+        .send({ invoiceIds: [issued.id] })
+        .expect(201)
+    ).body as { id: string }
+    const feeOfDraft = async () =>
+      (
+        (await http().get(`/dunning/notices/${draft.id}`).set('x-test-identity', south.office))
+          .body as { figures: { feeCents: number } }
+      ).figures.feeCents
+
+    expect(await feeOfDraft()).toBe(250)
+
+    // The levels renumbered: another level at its position lends it no fee.
+    await http()
+      .put('/dunning/levels')
+      .set('x-test-identity', owner)
+      .send({
+        levels: [
+          level('Zahlungserinnerung', 5),
+          { ...level('Letzte Mahnung', 14), feeConsumerCents: 500 },
+        ],
+      })
+      .expect(200)
+    expect(await feeOfDraft()).toBe(0)
   })
 
   it('names the level a reminder reached as the reminder did, and takes calendar days only', async () => {
