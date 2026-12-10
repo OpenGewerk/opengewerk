@@ -174,6 +174,8 @@ interface Reminded {
   readonly flatSumAsked: boolean
   /** The date of the last reminder of it, up to which that one asked for interest. */
   readonly lastIssuedOn: IsoDate | null
+  /** The fees the reminders of it asked for, credited against the flat sum. */
+  readonly fees: number
 }
 
 function dayOf(at: Date): IsoDate {
@@ -287,6 +289,7 @@ async function remindersOf(
         before?.lastIssuedOn != null && before.lastIssuedOn > (row.documentDate as IsoDate)
           ? before.lastIssuedOn
           : (row.documentDate as IsoDate),
+      fees: (before?.fees ?? 0) + (dunning?.feeCents ?? 0),
     })
   }
 
@@ -406,9 +409,30 @@ export async function proposalsOn(
           )
     ).map((row) => [row.id as string, row.isBusiness]),
   )
+  // The facts of all proposed invoices of a customer in one reading.
+  const factsByInvoice = new Map<string, DunnedInvoiceFacts>()
+
+  for (const customerId of new Set(proposed.map((each) => each.invoice.customerId))) {
+    const ids = proposed
+      .filter((each) => each.invoice.customerId === customerId)
+      .map((each) => each.invoice.documentId)
+    const facts = await factsOf(tx, ids, customerId as CustomerId, today)
+
+    for (const fact of facts) {
+      const invoice = proposed.find(
+        (each) => each.invoice.customerId === customerId && each.invoice.number === fact.number,
+      )
+
+      if (invoice !== undefined) {
+        factsByInvoice.set(invoice.invoice.documentId, fact)
+      }
+    }
+  }
+
   const priced = await Promise.all(
     proposed.map(async (each) => {
-      const facts = await factsOf(tx, [each.invoice.documentId], each.invoice.customerId, today)
+      const fact = factsByInvoice.get(each.invoice.documentId)
+      const facts = fact === undefined ? [] : [fact]
       const dunning = dunningOf(rules, {
         level: each.level,
         on: today,
@@ -609,6 +633,7 @@ async function factsOf(
       openCents: item?.openCents ?? 0,
       flatSumAskedBefore: reminded.get(invoiceId)?.flatSumAsked ?? false,
       interestAskedUntil: reminded.get(invoiceId)?.lastIssuedOn ?? null,
+      feesAskedBefore: reminded.get(invoiceId)?.fees ?? 0,
     })
   }
 
@@ -624,7 +649,13 @@ export async function dunningContentOf(
   tx: TenantTransaction,
   rules: RuleSet,
   document: { readonly id: string; readonly customerId: string; readonly documentDate: IsoDate },
-): Promise<{ readonly dunning: DunningContent; readonly text: string } | null> {
+  /** For issuing: the invoices locked, and why the reminder may not go out, if it may not. */
+  issuing = false,
+): Promise<{
+  readonly dunning: DunningContent
+  readonly text: string
+  readonly refusal: string | null
+} | null> {
   const [notice] = await tx
     .select()
     .from(dunningNotices)
@@ -640,6 +671,17 @@ export async function dunningContentOf(
       .from(dunningNoticeInvoices)
       .where(eq(dunningNoticeInvoices.documentId, document.id as never))
   ).map((row) => row.invoiceId as string)
+
+  // A payment, a hold or another reminder of them waits for the issuing, and
+  // the issuing for them: what it freezes is what holds.
+  if (issuing && invoiceIds.length > 0) {
+    await tx
+      .select({ id: documents.id })
+      .from(documents)
+      .where(inArray(documents.id, invoiceIds as never[]))
+      .for('update')
+  }
+
   const [customer] = await tx
     .select({ isBusiness: customers.isBusiness })
     .from(customers)
@@ -662,16 +704,61 @@ export async function dunningContentOf(
     feeBusinessCents: 0,
   }
 
+  const dunning = dunningOf(rules, {
+    level: { ...level, name: notice.levelName },
+    on: document.documentDate,
+    payUntil: notice.payUntil as IsoDate,
+    debtor: customer?.isBusiness === true ? 'business' : 'consumer',
+    invoices: facts,
+  })
+
   return {
-    dunning: dunningOf(rules, {
-      level: { ...level, name: notice.levelName },
-      on: document.documentDate,
-      payUntil: notice.payUntil as IsoDate,
-      debtor: customer?.isBusiness === true ? 'business' : 'consumer',
-      invoices: facts,
-    }),
+    dunning,
     text: notice.text,
+    refusal: issuing ? await issueRefusalOf(tx, document, invoiceIds, dunning) : null,
   }
+}
+
+/**
+ * Why a reminder may not be issued as its draft stands, or null: something
+ * changed since it was written. An invoice paid, cancelled or gone, one held
+ * back since, a level another reminder of one of them reached meanwhile, or a
+ * day to pay by that is not after it.
+ */
+async function issueRefusalOf(
+  tx: TenantTransaction,
+  document: { readonly id: string; readonly documentDate: IsoDate },
+  invoiceIds: readonly string[],
+  dunning: DunningContent,
+): Promise<string | null> {
+  if (dunning.payUntil <= document.documentDate) {
+    return 'Der Tag, bis zu dem zu zahlen ist, liegt nicht nach dem Datum der Mahnung. Bitte unter „Zahlen bis“ einen späteren Tag eintragen.'
+  }
+
+  if (
+    invoiceIds.length === 0 ||
+    dunning.invoices.length !== invoiceIds.length ||
+    dunning.invoices.some((invoice) => invoice.openCents <= 0)
+  ) {
+    return 'Eine der gemahnten Rechnungen ist nicht mehr offen. Den Entwurf löschen und, wo noch etwas offen ist, eine neue Mahnung anlegen.'
+  }
+
+  const held = await tx
+    .select({ documentId: dunningHolds.documentId })
+    .from(dunningHolds)
+    .where(inArray(dunningHolds.documentId, [...invoiceIds] as never[]))
+
+  if (held.length > 0) {
+    return 'Eine der gemahnten Rechnungen hat inzwischen eine Mahnsperre. Den Entwurf löschen oder die Sperre aufheben.'
+  }
+
+  const reminded = await remindersOf(tx, invoiceIds, document.id)
+
+  if ([...reminded.values()].some((each) => each.level >= dunning.levelPosition)) {
+    return 'Eine der Rechnungen ist auf dieser Stufe inzwischen gemahnt. Den Entwurf löschen und, wenn nötig, eine Mahnung der nächsten Stufe anlegen.'
+  }
+
+  return null
 }
 
 /** Whether a customer is dunned (#328). */

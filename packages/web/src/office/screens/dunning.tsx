@@ -95,8 +95,10 @@ export function DunningScreen() {
     try {
       const { id } = await writeReminder([invoice.documentId])
 
-      // Written on the server: the device gets it with the next pull.
-      await client.synchronise()
+      // Written on the server: the device gets it with the next pull. A pull
+      // that fails does not undo the draft, so the draft is opened all the
+      // same rather than offered to be written a second time.
+      await client.synchronise().catch(() => undefined)
       void queries.invalidateQueries({ queryKey: proposalsKey })
       void navigate({ to: `/belege/${id}` })
     } catch (error) {

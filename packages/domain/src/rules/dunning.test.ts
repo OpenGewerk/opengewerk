@@ -126,6 +126,7 @@ describe('what a reminder asks for (#328)', () => {
     openCents: 114_200,
     flatSumAskedBefore: false,
     interestAskedUntil: null,
+    feesAskedBefore: 0,
   }
 
   it('asks for the open amount, the interest since the first reminder and the flat sum, the fee in it', () => {
@@ -223,6 +224,28 @@ describe('what a reminder asks for (#328)', () => {
     })
 
     expect(before).toMatchObject({ feeCents: 500, flatSumCents: 0, interestCents: 0 })
+  })
+
+  it('credits the fee an earlier reminder asked for against the flat sum', () => {
+    const later = dunningOf(shippedRules, {
+      level,
+      on: day('2026-10-09'),
+      payUntil: day('2026-10-16'),
+      debtor: 'business',
+      invoices: [{ ...hoffmann, feesAskedBefore: 500 }],
+    })
+
+    // 5,00 € fee before, 35,00 € now: the flat sum of 40,00 € in all.
+    expect(later).toMatchObject({ feeCents: 0, flatSumCents: 3_500 })
+    expect(
+      dunningOf(shippedRules, {
+        level,
+        on: day('2026-10-09'),
+        payUntil: day('2026-10-16'),
+        debtor: 'business',
+        invoices: [{ ...hoffmann, feesAskedBefore: 6_000 }],
+      }).flatSumCents,
+    ).toBe(0)
   })
 
   it('asks for the interest only since the last reminder, which asked for it up to its date', () => {

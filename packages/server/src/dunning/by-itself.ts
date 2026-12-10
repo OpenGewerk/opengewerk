@@ -37,32 +37,33 @@ export async function remindByThemselves(
   for (const [key, invoiceIds] of groups) {
     // Written first and on its own: a reminder that cannot be issued stays a
     // draft, and the next pass leaves its invoices to the office.
-    const id = await database.forTenant(actor, async (tx) => {
-      // Under the lock the office's reminder takes as well, asked again: a
-      // reminder issued or drafted since, or a payment, takes the invoice out.
-      await tx
-        .select({ id: documents.id })
-        .from(documents)
-        .where(inArray(documents.id, invoiceIds as never[]))
-        .for('update')
+    const id = await database
+      .forTenant(actor, async (tx) => {
+        // Under the lock the office's reminder takes as well, asked again: a
+        // reminder issued or drafted since, or a payment, takes the invoice out.
+        await tx
+          .select({ id: documents.id })
+          .from(documents)
+          .where(inArray(documents.id, invoiceIds as never[]))
+          .for('update')
 
-      const still = (await dueGroups(tx, today)).get(key) ?? []
+        const still = (await dueGroups(tx, today)).get(key) ?? []
 
-      if (invoiceIds.some((invoiceId) => !still.includes(invoiceId))) {
-        return null
-      }
+        if (invoiceIds.some((invoiceId) => !still.includes(invoiceId))) {
+          return null
+        }
 
-      try {
-        return await draftReminder(tx, { tenantId, userId: null }, invoiceIds, today)
-      } catch (error) {
-        // Changed since the proposal was read: paid, held back, reminded.
+        return draftReminder(tx, { tenantId, userId: null }, invoiceIds, today)
+      })
+      // Refused, the transaction is rolled back whole: changed since the
+      // proposal was read, paid, held back, reminded.
+      .catch((error: unknown) => {
         if (error instanceof DunningRefused) {
           return null
         }
 
         throw error
-      }
-    })
+      })
 
     if (id === null) {
       continue
@@ -96,6 +97,16 @@ async function issueDraft(
       .for('update')
 
     if (!locked || locked.status !== 'draft') {
+      return false
+    }
+
+    // The office may have taken the customer back into its own hands since.
+    const [way] = await tx
+      .select({ mode: customerDunning.mode })
+      .from(customerDunning)
+      .where(eq(customerDunning.customerId, locked.customerId as never))
+
+    if (way?.mode !== 'automatic') {
       return false
     }
 

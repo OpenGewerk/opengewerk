@@ -385,30 +385,25 @@ async function asReminder(
   built: DocumentContent,
   issuing: boolean,
 ): Promise<DocumentContent> {
-  const found = await dunningContentOf(tx, rules, {
-    id: document.id,
-    customerId: document.customerId,
-    documentDate: document.documentDate as IsoDate,
-  })
+  const found = await dunningContentOf(
+    tx,
+    rules,
+    {
+      id: document.id,
+      customerId: document.customerId,
+      documentDate: document.documentDate as IsoDate,
+    },
+    issuing,
+  )
 
   if (found === null) {
     return built
   }
 
-  const { dunning, text } = found
+  const { dunning, text, refusal } = found
 
-  // A day to pay by that is not after the reminder, set around the Mahnwesen.
-  if (issuing && dunning.payUntil <= (document.documentDate as IsoDate)) {
-    throw new UnprocessableEntityException(
-      'Der Tag, bis zu dem zu zahlen ist, liegt nicht nach dem Datum der Mahnung. Bitte unter „Zahlen bis“ einen späteren Tag eintragen.',
-    )
-  }
-
-  // Paid or cancelled since the draft was written: nothing to remind of.
-  if (issuing && dunning.invoices.some((invoice) => invoice.openCents <= 0)) {
-    throw new UnprocessableEntityException(
-      'Eine der gemahnten Rechnungen ist nicht mehr offen. Den Entwurf löschen und, wo noch etwas offen ist, eine neue Mahnung anlegen.',
-    )
+  if (refusal !== null) {
+    throw new UnprocessableEntityException(refusal)
   }
 
   const claim = dunningClaimOf(dunning)

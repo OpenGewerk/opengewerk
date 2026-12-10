@@ -121,19 +121,22 @@ export function interestUntil(
  * The flat sum of section 288 (5) BGB, once per claim towards a business in
  * default, by the rules of the day the default began. Nothing towards a
  * consumer, nothing before default, and nothing where an earlier reminder of
- * the same invoice asked for it already.
+ * the same invoice asked for it already. The fees earlier reminders of the
+ * invoice asked for are credited against it (sentence 3): together they come
+ * to the flat sum, never to more.
  */
 export function flatSumOf(
   rules: RuleSet,
   debtor: DebtorKind,
   defaultOn: IsoDate | null,
   askedBefore: boolean,
+  feesBefore = 0,
 ): number {
   if (debtor !== 'business' || defaultOn === null || askedBefore) {
     return 0
   }
 
-  return rules.valueAt('late_payment.flat_fee', 'cents', defaultOn)
+  return Math.max(0, rules.valueAt('late_payment.flat_fee', 'cents', defaultOn) - feesBefore)
 }
 
 /** One overdue invoice as a reminder finds it (#328). */
@@ -143,6 +146,8 @@ export interface DunnedInvoiceFacts extends Omit<DefaultFacts, 'debtor'> {
   readonly openCents: number
   /** Whether an earlier reminder of it asked for the flat sum already. */
   readonly flatSumAskedBefore: boolean
+  /** The fees earlier reminders that named it asked for, credited against the flat sum. */
+  readonly feesAskedBefore: number
   /**
    * The date of the last reminder of it issued before, which asked for the
    * interest up to that day, or null before one. A reminder asks only for the
@@ -201,7 +206,13 @@ export function dunningOf(
       from,
       reminder.on,
     )
-    const flatSumCents = flatSumOf(rules, reminder.debtor, counted, invoice.flatSumAskedBefore)
+    const flatSumCents = flatSumOf(
+      rules,
+      reminder.debtor,
+      counted,
+      invoice.flatSumAskedBefore,
+      invoice.feesAskedBefore,
+    )
 
     return {
       content: {
