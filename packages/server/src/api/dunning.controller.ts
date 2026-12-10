@@ -63,6 +63,13 @@ async function refusedAsAnswer<T>(work: () => Promise<T>): Promise<T> {
 
 const isoDay = /^\d{4}-\d{2}-\d{2}$/
 
+/** A day of the calendar: 2026-11-31 and 2026-13-01 match the pattern and are none. */
+function isCalendarDay(day: string): boolean {
+  const at = Date.parse(`${day}T00:00:00Z`)
+
+  return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === day
+}
+
 /**
  * The Mahnwesen of the office (#328): its levels, the proposals of the day,
  * reminders written from them, invoices held back and customers not dunned.
@@ -250,9 +257,7 @@ export class DunningController {
           if (
             typeof values.payUntil !== 'string' ||
             !isoDay.test(values.payUntil) ||
-            // A day of the calendar: 2026-11-31 matches the pattern and is none.
-            new Date(`${values.payUntil}T00:00:00Z`).toISOString().slice(0, 10) !==
-              values.payUntil ||
+            !isCalendarDay(values.payUntil) ||
             values.payUntil <= (document.documentDate as IsoDate)
           ) {
             throw new DunningRefused('Der Tag, bis zu dem zu zahlen ist, liegt nach der Mahnung.')

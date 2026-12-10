@@ -752,6 +752,11 @@ describe('the Mahnwesen (#328)', () => {
       .set('x-test-identity', east.office)
       .send({ payUntil: '2026-11-31' })
       .expect(422)
+    await http()
+      .patch(`/dunning/notices/${draft.id}`)
+      .set('x-test-identity', east.office)
+      .send({ payUntil: '2026-13-01' })
+      .expect(422)
   })
 
   it('proposes all the same while the base rate of a half year is not known yet', async () => {

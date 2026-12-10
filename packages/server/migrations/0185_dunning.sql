@@ -128,6 +128,12 @@ DECLARE
 	v_document uuid := CASE WHEN tg_op = 'DELETE' THEN old.document_id ELSE new.document_id END;
 	v_tenant uuid := CASE WHEN tg_op = 'DELETE' THEN old.tenant_id ELSE new.tenant_id END;
 BEGIN
+	-- The deletion of its customer (0130) takes it along, fixed or not.
+	IF tg_op = 'DELETE'
+	   AND public.customer_erasing(public.customer_of_row(jsonb_build_object('document_id', v_document))) THEN
+		RETURN old;
+	END IF;
+
 	IF EXISTS (SELECT 1 FROM public.documents d
 	            WHERE d.tenant_id = v_tenant AND d.id = v_document AND d.status <> 'draft') THEN
 		RAISE EXCEPTION 'Eine festgeschriebene Mahnung wird nicht geändert.'
@@ -177,6 +183,11 @@ CREATE FUNCTION "dunning_notice_keeps_its_kind"() RETURNS trigger
 	SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
+	-- The deletion of its customer (0130) empties its texts like any document's.
+	IF public.customer_erasing(old.customer_id) THEN
+		RETURN new;
+	END IF;
+
 	IF new.kind IS DISTINCT FROM old.kind
 	   OR new.customer_id IS DISTINCT FROM old.customer_id
 	   OR new.job_id IS DISTINCT FROM old.job_id
