@@ -1962,7 +1962,7 @@ describe('a Rechnungskorrektur (#330)', () => {
     ).toBe(sentence)
   })
 
-  it('moves no tax with money going back once a final invoice booked the whole work', async () => {
+  it('moves the tax back with money going back, also once a final invoice booked the whole work (#1255)', async () => {
     const accrual = await booking('Soll-Betrieb mit bezahltem Abschlag')
     const at = (path: string) => http().post(path).set('x-test-identity', accrual.office)
     const line = (unitPriceCents: number) => ({
@@ -2028,19 +2028,17 @@ describe('a Rechnungskorrektur (#330)', () => {
 
     expect(frozen[0]?.content.deductions[0]?.receivedOn).toBe('2026-09-20')
 
-    // After it, the final invoice has the tax of the whole work, and nothing
-    // stays on the account of tax not due (#1255): the tax of the 119,00 € the
-    // customer still has as credit, which the payment made due, goes back there.
+    // After it, the tax of the 119,00 € the customer still has as credit is
+    // still due, as the payment made it, and goes back with the money (#1255).
+    // Before, money going back after a final invoice moved none of it, and the
+    // 19,00 € stayed due and missing from the tax not due for good.
     const due = await balanceOf(accrual.id, '1776')
-    const notDue = await balanceOf(accrual.id, '1766')
-
-    expect(notDue).toBe(0)
 
     await at(`/payments/${paid.payment.id}/refunds`)
       .send({ amountCents: 11_900, on: '2026-10-06' })
       .expect(201)
-    expect(await balanceOf(accrual.id, '1776')).toBe(due)
-    expect(await balanceOf(accrual.id, '1766')).toBe(notDue)
+    expect(await balanceOf(accrual.id, '1776')).toBe(due + 1_900)
+    expect(await balanceOf(accrual.id, '1766')).toBe(0)
   })
 
   it('leaves the tax of a late payment where it is once a correction gave money of it back', async () => {

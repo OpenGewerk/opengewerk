@@ -11,7 +11,6 @@ import {
   type JournalEntryId,
   type JournalLine,
   postingOfDocument,
-  receivedShare,
   supplyDateOf,
   type TenantId,
 } from '@opengewerk/domain'
@@ -156,15 +155,6 @@ export async function bookDocument(
       outsideJournal,
       receivedByWork: late?.receivedByWork ?? {},
       discountedByWork: late?.discountedByWork ?? {},
-      unreturned:
-        cashAccounting || content.kind === 'progress_invoice' || content.taxTreatment !== 'standard'
-          ? {}
-          : await unreturnedReleases(
-              tx,
-              content.deductions
-                .map((deduction) => deduction.number)
-                .filter((number) => !outsideJournal.includes(number)),
-            ),
     },
   )
 
@@ -354,104 +344,6 @@ async function paidAfterTheWork(
         allocationId: entry.allocationId as string,
       })),
   }
-}
-
-/**
- * By number, what the Rechnungskorrekturen of these progress invoices gave
- * back as credit and the customer has not had back as money yet (#330,
- * #1255). A payment made the tax of what it paid due; a correction took that
- * part off the tax not due, and the tax goes back there only with the money
- * (`returnedOf` in the payments). A final invoice books the whole work, and
- * money going back after it moves no tax: it moves the tax of these parts
- * back itself, or it would stay due and missing from the tax not due.
- *
- * Worked out as `returnedOf` uses releases up: per payment the releases in the
- * order they were written, what its refunds and settings off gave back used
- * up from the first on.
- */
-async function unreturnedReleases(
-  tx: TenantTransaction,
-  numbers: readonly string[],
-): Promise<Record<string, BilledAmount>> {
-  const found: Record<string, BilledAmount> = {}
-
-  if (numbers.length === 0) {
-    return found
-  }
-
-  const ours = await tx
-    .select({ paymentId: paymentAllocations.paymentId })
-    .from(paymentAllocations)
-    .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
-    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
-    .where(
-      and(
-        inArray(documents.number, [...numbers]),
-        eq(documents.kind, 'progress_invoice'),
-        eq(paymentAllocations.kind, 'release'),
-        isNull(payments.reversedAt),
-      ),
-    )
-
-  for (const paymentId of new Set(ours.map((row) => row.paymentId as string))) {
-    const releases = await tx
-      .select({ number: documents.number, split: paymentAllocations.split })
-      .from(paymentAllocations)
-      .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
-      .where(
-        and(
-          eq(paymentAllocations.paymentId, paymentId as never),
-          eq(paymentAllocations.kind, 'release'),
-        ),
-      )
-      // The order of writing, as `returnedOf` takes them.
-      .orderBy(asc(paymentAllocations.id))
-    const [given] = await tx
-      .select({
-        cents: sql<string>`coalesce(sum((${paymentAllocations.returnedSplit} ->> 'grossCents')::bigint), 0)`,
-      })
-      .from(paymentAllocations)
-      .where(eq(paymentAllocations.paymentId, paymentId as never))
-    let usedUp = Number(given?.cents ?? 0)
-
-    for (const release of releases) {
-      if (release.split === null) {
-        continue
-      }
-
-      const whole = release.split as BilledAmount
-      const back = Math.min(usedUp, whole.grossCents)
-
-      usedUp -= back
-
-      const number = release.number ?? ''
-
-      if (back === whole.grossCents || !numbers.includes(number)) {
-        continue
-      }
-
-      const returned = receivedShare(whole, back)
-      const left: BilledAmount = {
-        netCents: whole.netCents - returned.netCents,
-        taxCents: whole.taxCents - returned.taxCents,
-        grossCents: whole.grossCents - returned.grossCents,
-        byRate: whole.byRate.map((entry) => {
-          const part = returned.byRate.find((each) => each.rate === entry.rate)
-
-          return {
-            ...entry,
-            netCents: entry.netCents - (part?.netCents ?? 0),
-            taxCents: entry.taxCents - (part?.taxCents ?? 0),
-            grossCents: entry.grossCents - (part?.grossCents ?? 0),
-          }
-        }),
-      }
-
-      found[number] = found[number] ? addAmounts(found[number], left) : left
-    }
-  }
-
-  return found
 }
 
 function addAmounts(left: BilledAmount, right: BilledAmount): BilledAmount {
