@@ -341,4 +341,224 @@ describe('the Mahnwesen (#328)', () => {
       .send({ invoiceIds: [] })
       .expect(403)
   })
+
+  it('changes nothing for whoever lacks the right to', async () => {
+    const east = await business('Elektro Ost GmbH')
+    const someone = await customer(east)
+
+    on('2026-09-05')
+
+    const issued = await invoice(east, someone)
+
+    on('2026-09-25')
+
+    const draft = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', east.office)
+        .send({ invoiceIds: [issued.id] })
+        .expect(201)
+    ).body as { id: string }
+    const identity = (rights: readonly string[]) =>
+      JSON.stringify({ userId: 'ida', tenantId: east.id, roles: ['office'], rights })
+    const reading = identity(['payment.read', 'document.read', 'document.write'])
+    const writing = identity(['document.read', 'document.write'])
+    const paying = identity(['payment.read', 'payment.write'])
+
+    // A hold and the way of a customer are payments.
+    await http()
+      .put(`/dunning/holds/${issued.id}`)
+      .set('x-test-identity', reading)
+      .send({ reason: 'Reklamation' })
+      .expect(403)
+    await http()
+      .put(`/dunning/customers/${someone}`)
+      .set('x-test-identity', reading)
+      .send({ mode: 'none' })
+      .expect(403)
+    // A reminder is a document, which states what is open.
+    await http()
+      .post('/dunning/notices')
+      .set('x-test-identity', paying)
+      .send({ invoiceIds: [issued.id] })
+      .expect(403)
+    await http()
+      .patch(`/dunning/notices/${draft.id}`)
+      .set('x-test-identity', writing)
+      .send({ text: 'Bitte zahlen.' })
+      .expect(403)
+    // The levels are the owner's.
+    await http()
+      .put('/dunning/levels')
+      .set('x-test-identity', east.office)
+      .send({ levels: [] })
+      .expect(403)
+
+    expect((await proposals(east)).held).toEqual([])
+    expect(
+      (
+        await http()
+          .get(`/dunning/notices/${draft.id}`)
+          .set('x-test-identity', east.office)
+          .expect(200)
+      ).body,
+    ).toMatchObject({ text: expect.stringContaining('Sicher ist es Ihnen entgangen') })
+  })
+
+  it('keeps the levels before where the new ones cannot be used', async () => {
+    const south = await business('Elektro Südwest GmbH')
+    const owner = as(south.id, 'owner')
+    const before = (await http().get('/dunning/levels').set('x-test-identity', owner).expect(200))
+      .body as unknown
+
+    for (const levels of [
+      [],
+      [{ name: ' ', afterDays: 5, termDays: 7, feeConsumerCents: 0, feeBusinessCents: 0 }],
+      [{ name: 'Mahnung', afterDays: 5, termDays: 0, feeConsumerCents: 0, feeBusinessCents: 0 }],
+      [{ name: 'Mahnung', afterDays: 5, termDays: 7, feeConsumerCents: -1, feeBusinessCents: 0 }],
+    ]) {
+      await http().put('/dunning/levels').set('x-test-identity', owner).send({ levels }).expect(422)
+    }
+
+    expect(
+      (await http().get('/dunning/levels').set('x-test-identity', owner).expect(200)).body,
+    ).toEqual(before)
+  })
+
+  it('writes one reminder to one customer', async () => {
+    const north = await business('Elektro Nordost GmbH')
+    const first = await customer(north)
+    const second = await customer(north, false)
+
+    on('2026-09-05')
+
+    const one = await invoice(north, first)
+    const other = await invoice(north, second)
+
+    on('2026-09-25')
+    await http()
+      .post('/dunning/notices')
+      .set('x-test-identity', north.office)
+      .send({ invoiceIds: [one.id, other.id] })
+      .expect(422)
+  })
+
+  it('makes a reminder only in the Mahnwesen and keeps its kind, customer and lines (#1259)', async () => {
+    const west = await business('Elektro Nordwest GmbH')
+    const someone = await customer(west)
+    const another = await customer(west)
+
+    on('2026-09-05')
+
+    const issued = await invoice(west, someone)
+
+    on('2026-09-25')
+
+    // Not at the route of documents, which knows no level, term or invoice.
+    await http()
+      .post('/documents')
+      .set('x-test-identity', west.office)
+      .send({ customerId: someone, kind: 'dunning_notice', documentDate: '2026-09-25' })
+      .expect(409)
+
+    // Nor out of another draft.
+    const quote = (
+      await http()
+        .post('/documents')
+        .set('x-test-identity', west.office)
+        .send({ customerId: someone, kind: 'quote', documentDate: '2026-09-25' })
+        .expect(201)
+    ).body as { id: string }
+
+    await http()
+      .patch(`/documents/${quote.id}`)
+      .set('x-test-identity', west.office)
+      .send({ kind: 'dunning_notice' })
+      .expect(409)
+
+    const draft = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', west.office)
+        .send({ invoiceIds: [issued.id] })
+        .expect(201)
+    ).body as { id: string }
+
+    await http()
+      .patch(`/documents/${draft.id}`)
+      .set('x-test-identity', west.office)
+      .send({ kind: 'final_invoice' })
+      .expect(409)
+    await http()
+      .patch(`/documents/${draft.id}`)
+      .set('x-test-identity', west.office)
+      .send({ customerId: another })
+      .expect(409)
+    await http()
+      .post(`/documents/${draft.id}/lines`)
+      .set('x-test-identity', west.office)
+      .send({ designation: 'Porto', quantityMilli: 1000, unit: 'flat_rate', unitPriceCents: 500 })
+      .expect(409)
+
+    const { rows } = await admin.query<{ kind: string; customer_id: string; lines: number }>(
+      `select d.kind, d.customer_id,
+              (select count(*)::int from document_lines l where l.document_id = d.id) as lines
+         from documents d where d.tenant_id = $1 order by d.created_at`,
+      [west.id],
+    )
+
+    expect(rows.map((row) => row.kind)).toEqual(['final_invoice', 'quote', 'dunning_notice'])
+    expect(rows[2]).toMatchObject({ customer_id: someone, lines: 0 })
+  })
+
+  it('dates a reminder on the day it is issued and moves its term along, and keeps it then', async () => {
+    const north = await business('Elektro Nordsee GmbH')
+    const someone = await customer(north)
+
+    on('2026-09-05')
+
+    const issued = await invoice(north, someone)
+
+    on('2026-09-25')
+
+    const draft = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', north.office)
+        .send({ invoiceIds: [issued.id] })
+        .expect(201)
+    ).body as { id: string }
+
+    // Three days later it goes out: dated that day, with its seven days to pay.
+    on('2026-09-28')
+
+    const answer = await http()
+      .post(`/documents/${draft.id}/issue`)
+      .set('x-test-identity', north.office)
+      .send({})
+      .expect(201)
+
+    expect(answer.body).toMatchObject({ number: 'MA-2026-0001', documentDate: '2026-09-28' })
+
+    const { rows } = await admin.query<{ content: DocumentContent }>(
+      'select content from document_snapshots where document_id = $1',
+      [draft.id],
+    )
+
+    expect(rows[0]?.content.documentDate).toBe('2026-09-28')
+    expect(rows[0]?.content.dunning?.payUntil).toBe('2026-10-05')
+
+    // Issued, it stays as it went out.
+    await http()
+      .patch(`/dunning/notices/${draft.id}`)
+      .set('x-test-identity', north.office)
+      .send({ text: 'Bitte zahlen.' })
+      .expect(422)
+    await expect(
+      admin.query('update dunning_notices set text = $1 where document_id = $2', [
+        'Bitte zahlen.',
+        draft.id,
+      ]),
+    ).rejects.toMatchObject({ code: 'OG001' })
+  })
 })

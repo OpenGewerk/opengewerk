@@ -14,7 +14,7 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 
 import {
   customerDunning,
@@ -505,6 +505,27 @@ export async function draftReminder(
   )
 
   return created.id as DocumentId
+}
+
+/**
+ * Moves the day a reminder asks payment by along with its date, when the
+ * draft is issued on a later day than it was written on (#328): its term
+ * stays as many days as the office gave it.
+ */
+export async function movedTerm(
+  tx: TenantTransaction,
+  documentId: DocumentId,
+  from: IsoDate,
+  to: IsoDate,
+): Promise<void> {
+  const days = Math.round(
+    (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000,
+  )
+
+  await tx
+    .update(dunningNotices)
+    .set({ payUntil: sql`${dunningNotices.payUntil} + ${days}::integer` })
+    .where(eq(dunningNotices.documentId, documentId))
 }
 
 /** The words a reminder starts with at a level, which the office may change. */

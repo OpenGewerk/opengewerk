@@ -137,4 +137,60 @@ $$;--> statement-breakpoint
 CREATE TRIGGER "dunning_notice_stays_fixed" BEFORE INSERT OR UPDATE OR DELETE ON "dunning_notices"
 	FOR EACH ROW EXECUTE FUNCTION "dunning_notice_stays_fixed"();--> statement-breakpoint
 CREATE TRIGGER "dunning_notice_stays_fixed" BEFORE INSERT OR UPDATE OR DELETE ON "dunning_notice_invoices"
-	FOR EACH ROW EXECUTE FUNCTION "dunning_notice_stays_fixed"();
+	FOR EACH ROW EXECUTE FUNCTION "dunning_notice_stays_fixed"();--> statement-breakpoint
+-- A reminder is made in the Mahnwesen and nowhere else: with the level, the
+-- term and the invoices it names, written in the same transaction. A document
+-- of the kind without them, made at the route of documents or through the
+-- sync, or another draft turned into one, is refused when the transaction
+-- ends; so is a reminder turned into another kind or moved to another
+-- customer, whose invoices it would then ask of the wrong one, and a line on
+-- one, which states nothing it asks for. The kind is compared as text: the
+-- value is new in this transaction, and PostgreSQL takes it as a value of the
+-- type only once that is committed.
+CREATE FUNCTION "dunning_notice_made_in_dunning"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	IF NOT EXISTS (SELECT 1 FROM public.dunning_notices n
+	                WHERE n.tenant_id = new.tenant_id AND n.document_id = new.id) THEN
+		RAISE EXCEPTION 'Eine Mahnung entsteht im Mahnwesen.'
+			USING ERRCODE = 'OG023';
+	END IF;
+
+	RETURN NULL;
+END;
+$$;--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER "dunning_notice_made_in_dunning" AFTER INSERT OR UPDATE OF "kind" ON "documents"
+	DEFERRABLE INITIALLY DEFERRED
+	FOR EACH ROW WHEN (new.kind::text = 'dunning_notice')
+	EXECUTE FUNCTION "dunning_notice_made_in_dunning"();--> statement-breakpoint
+CREATE FUNCTION "dunning_notice_keeps_its_kind"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	RAISE EXCEPTION 'Belegart und Kunde einer Mahnung legt das Mahnwesen fest.'
+		USING ERRCODE = 'OG023';
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "dunning_notice_keeps_its_kind" BEFORE UPDATE ON "documents"
+	FOR EACH ROW WHEN (old.kind::text = 'dunning_notice'
+	                   AND (new.kind IS DISTINCT FROM old.kind OR new.customer_id IS DISTINCT FROM old.customer_id))
+	EXECUTE FUNCTION "dunning_notice_keeps_its_kind"();--> statement-breakpoint
+CREATE FUNCTION "document_lines_not_on_dunning_notice"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	IF EXISTS (SELECT 1 FROM public.documents d
+	            WHERE d.tenant_id = new.tenant_id AND d.id = new.document_id AND d.kind::text = 'dunning_notice') THEN
+		RAISE EXCEPTION 'Eine Mahnung hat keine Positionen; was sie verlangt, sagt das Mahnwesen.'
+			USING ERRCODE = 'OG023';
+	END IF;
+
+	RETURN new;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "document_lines_not_on_dunning_notice" BEFORE INSERT OR UPDATE OF "document_id" ON "document_lines"
+	FOR EACH ROW EXECUTE FUNCTION "document_lines_not_on_dunning_notice"();

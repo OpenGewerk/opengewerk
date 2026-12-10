@@ -26,6 +26,12 @@ BEGIN
 
 	ALTER TABLE "documents" FORCE ROW LEVEL SECURITY;
 	ALTER TABLE "document_snapshots" FORCE ROW LEVEL SECURITY;
+	DROP TRIGGER "document_lines_not_on_dunning_notice" ON "document_lines";
+	DROP FUNCTION "document_lines_not_on_dunning_notice"();
+	DROP TRIGGER "dunning_notice_keeps_its_kind" ON "documents";
+	DROP FUNCTION "dunning_notice_keeps_its_kind"();
+	DROP TRIGGER "dunning_notice_made_in_dunning" ON "documents";
+	DROP FUNCTION "dunning_notice_made_in_dunning"();
 	DROP TABLE "dunning_notice_invoices";
 	DROP TABLE "dunning_notices";
 	DROP FUNCTION "dunning_notice_stays_fixed"();

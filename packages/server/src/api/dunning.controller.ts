@@ -193,6 +193,11 @@ export class DunningController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
+    // As at writing one: a reminder states what is open of the invoices.
+    if (!isAllowed(identity, 'payment.read')) {
+      throw new ForbiddenException()
+    }
+
     if (!isUuid(id)) {
       throw new NotFoundException()
     }
