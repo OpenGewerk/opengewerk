@@ -492,7 +492,7 @@ function totals(content: DocumentContent): string {
       const discounted = deduction.received !== null ? deduction.discounted : null
       const discount =
         discounted && discounted.grossCents !== 0
-          ? `<tr class="deduction"><td>Skonto auf die Abschlagsrechnung ${text(deduction.number)}` +
+          ? `<tr class="deduction"><td>${content.kind === 'cancellation_invoice' ? 'zurückgenommenes Skonto auf die Abschlagsrechnung' : 'Skonto auf die Abschlagsrechnung'} ${text(deduction.number)}` +
             (taxed
               ? `<div class="detail">netto ${euros(discounted.netCents)}, Umsatzsteuer ${euros(discounted.taxCents)}</div>`
               : '') +

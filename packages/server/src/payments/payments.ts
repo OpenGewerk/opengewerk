@@ -3059,6 +3059,29 @@ export function receivedOf(billed: BilledAmount, paid: Received | undefined): Bi
   return receivedShare(billed, Math.min(paid?.cents ?? 0, Math.max(billed.grossCents, 0)))
 }
 
+/**
+ * What a final invoice takes off as the cash discount granted on a progress
+ * invoice (#1226), beside `received`: the discount, but never more than the
+ * progress invoice still asks for besides what came in. A Rechnungskorrektur
+ * gives back what was paid as money and leaves a discount granted (#330); once
+ * it took the progress invoice back that far, the discount takes nothing off
+ * that the invoice still asks for.
+ */
+export function discountedOf(
+  billed: BilledAmount,
+  received: BilledAmount,
+  paid: Received | undefined,
+): BilledAmount | null {
+  const discount = paid?.discount ?? null
+  const room = Math.max(Math.max(billed.grossCents, 0) - received.grossCents, 0)
+
+  if (discount === null || discount.grossCents <= 0 || room === 0) {
+    return null
+  }
+
+  return discount.grossCents <= room ? discount : receivedShare(discount, room)
+}
+
 // --- Payments from before #327 -----------------------------------------------
 
 /** Whether an allocation has its own booking in the journal. */

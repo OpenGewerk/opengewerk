@@ -405,7 +405,7 @@ function deductionLines(content: DocumentContent): Line[] {
         ...(deduction.received !== null && deduction.discounted
           ? linesOf(
               deduction.discounted,
-              `Skonto auf die Abschlagsrechnung ${deduction.number} vom ${day(deduction.documentDate)}`,
+              `${returning ? 'Zurückgenommenes Skonto auf die Abschlagsrechnung' : 'Skonto auf die Abschlagsrechnung'} ${deduction.number} vom ${day(deduction.documentDate)}`,
             )
           : []),
       ]

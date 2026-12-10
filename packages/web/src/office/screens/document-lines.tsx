@@ -1524,7 +1524,7 @@ function Totals({
               </Sum>
               {discounted && discounted.grossCents !== 0 ? (
                 <Sum
-                  label={`Skonto auf die Abschlagsrechnung ${deduction.number}`}
+                  label={`${kind === 'cancellation_invoice' ? 'zurückgenommenes Skonto auf die Abschlagsrechnung' : 'Skonto auf die Abschlagsrechnung'} ${deduction.number}`}
                   {...(taxed
                     ? {
                         detail: `netto ${euros(discounted.netCents)}, Umsatzsteuer ${euros(discounted.taxCents)}`,

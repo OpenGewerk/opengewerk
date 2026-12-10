@@ -379,7 +379,8 @@ export function billedOf(totals: DocumentTotals): BilledAmount {
  * Section 14 (5) UStG asks for something narrower of a final invoice: the
  * partial amounts received before the work was done, and the tax on them.
  * Since #189 a final invoice takes off what came in on each progress invoice,
- * `received`, as the office recorded it; a progress invoice still open is then
+ * `received`, as the office recorded it, and since #1226 the cash discount
+ * granted on it beside that (`deductedPart`); a progress invoice still open is then
  * part of what the final invoice asks for, which is where it belongs, because
  * after the final invoice it cannot be claimed on its own. A progress invoice
  * takes off what the ones before it billed, as section 4.2 of the concept

@@ -516,7 +516,7 @@ describe('a cash discount on a progress invoice (#1226)', () => {
    * discount today, and a final invoice over it and 1.000,00 € net more. The
    * work was done before the payment, or on its day.
    */
-  async function finalAfterDiscount(workOnPaymentDay: boolean) {
+  async function finalAfterDiscount(paid: 'after' | 'byWork' | 'split') {
     const plain = await customer(north)
     const progress = await draft(north, plain, {
       kind: 'progress_invoice',
@@ -530,11 +530,32 @@ describe('a cash discount on a progress invoice (#1226)', () => {
       { hundredths: 200, days: 10, amountCents: 2_380 },
     ])
 
-    const paid = await pay(north, plain, {
-      amountCents: 116_620,
-      shares: [{ documentId: progress, amountCents: 116_620, discountCents: 2_380 }],
+    const payments: string[] = []
+
+    if (paid === 'split') {
+      // Half of it yesterday, the day of the work, without a discount.
+      const first = await pay(north, plain, {
+        amountCents: 59_500,
+        receivedOn: addDays(today, -1),
+        shares: [{ documentId: progress, amountCents: 59_500 }],
+      }).expect(201)
+      const firstId = (first.body as { payment: { id: string } }).payment.id
+
+      payments.push(firstId)
+    }
+
+    const rest = await pay(north, plain, {
+      amountCents: paid === 'split' ? 57_120 : 116_620,
+      shares: [
+        {
+          documentId: progress,
+          amountCents: paid === 'split' ? 57_120 : 116_620,
+          discountCents: 2_380,
+        },
+      ],
     }).expect(201)
-    const paymentId = (paid.body as { payment: { id: string } }).payment.id
+
+    payments.push((rest.body as { payment: { id: string } }).payment.id)
 
     expect(await openOf(north, progress)).toBe(0)
 
@@ -559,10 +580,10 @@ describe('a cash discount on a progress invoice (#1226)', () => {
       })
       .expect(201)
 
-    if (workOnPaymentDay) {
+    if (paid !== 'after') {
       await admin.query(
         'update documents set service_from = $2, service_until = $2 where id = $1',
-        [final, today],
+        [final, paid === 'byWork' ? today : addDays(today, -1)],
       )
     }
 
@@ -581,9 +602,9 @@ describe('a cash discount on a progress invoice (#1226)', () => {
     const { rows: sums } = await admin.query<{ account: string; cents: string }>(
       `select l.account, sum(case when l.side = 'credit' then l.amount_cents else -l.amount_cents end)::text as cents
          from journal_lines l join journal_entries e on e.id = l.entry_id
-        where e.document_id = any($1) or e.payment_id = $2
+        where e.document_id = any($1) or e.payment_id = any($2)
         group by l.account`,
-      [[progress, final], paymentId],
+      [[progress, final], payments],
     )
     const balanceOf = (account: string) =>
       Number(sums.find((row) => row.account === account)?.cents ?? 0)
@@ -592,7 +613,7 @@ describe('a cash discount on a progress invoice (#1226)', () => {
   }
 
   it('is offered where agreed on it, and a final invoice takes it off beside what came in', async () => {
-    const { content } = await finalAfterDiscount(false)
+    const { content } = await finalAfterDiscount('after')
     const deduction = content?.deductions[0]
 
     // What came in and the discount granted beside it: together the 1.190,00 €
@@ -611,10 +632,11 @@ describe('a cash discount on a progress invoice (#1226)', () => {
   // due is the tax of the whole work less the tax of the discount, the revenue
   // the work less the discount, and the receivable what the final invoice asks for.
   it.each([
-    ['after the work, whose booking the final invoice reverses', false],
-    ['by the day of the work, whose booking stays', true],
-  ])('is booked once, paid %s', async (_, workOnPaymentDay) => {
-    const { content, balanceOf } = await finalAfterDiscount(workOnPaymentDay)
+    ['after the work, whose booking the final invoice reverses', 'after'],
+    ['by the day of the work, whose booking stays', 'byWork'],
+    ['half by the day of the work and the rest after it with the discount', 'split'],
+  ] as const)('is booked once, paid %s', async (_, paid) => {
+    const { content, balanceOf } = await finalAfterDiscount(paid)
 
     expect(balanceOf('1766')).toBe(0)
     expect(balanceOf('1776')).toBe((content?.totals.taxCents ?? 0) - 380)

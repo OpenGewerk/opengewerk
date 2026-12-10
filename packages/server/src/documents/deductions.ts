@@ -9,7 +9,13 @@ import type { TenantTransaction } from '@opengewerk/platform-server'
 import { eq } from 'drizzle-orm'
 
 import { documents, documentSnapshots } from '../database/schema/index.js'
-import { askedOf, correctionsOf, receivedOf, receivedOn } from '../payments/payments.js'
+import {
+  askedOf,
+  correctionsOf,
+  discountedOf,
+  receivedOf,
+  receivedOn,
+} from '../payments/payments.js'
 
 type DocumentRow = typeof documents.$inferSelect
 
@@ -150,15 +156,16 @@ export async function deductionsFor(
     }
 
     const paid = came.get(id)
+    // The parts its payments paid (#327), never more than it billed: what
+    // goes beyond an invoice is the customer's credit and no allocation.
+    const received = receivedOf(deduction.billed, paid)
 
     return {
       ...deduction,
-      // The parts its payments paid (#327), never more than it billed: what
-      // goes beyond an invoice is the customer's credit and no allocation.
-      received: receivedOf(deduction.billed, paid),
+      received,
       receivedOn: paid?.lastOn ?? null,
       // The discount granted on it, taken off beside what came in (#1226).
-      discounted: paid?.discount ?? null,
+      discounted: discountedOf(deduction.billed, received, paid),
     }
   })
 }
