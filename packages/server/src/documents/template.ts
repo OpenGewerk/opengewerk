@@ -488,12 +488,24 @@ function totals(content: DocumentContent): string {
               ]
       const detail = [...came, ...(part.grossCents === 0 ? [] : figures)]
 
+      // The cash discount granted on it, taken off beside what came in (#1226).
+      const discounted = deduction.received !== null ? deduction.discounted : null
+      const discount =
+        discounted && discounted.grossCents !== 0
+          ? `<tr class="deduction"><td>Skonto auf die Abschlagsrechnung ${text(deduction.number)}` +
+            (taxed
+              ? `<div class="detail">netto ${euros(discounted.netCents)}, Umsatzsteuer ${euros(discounted.taxCents)}</div>`
+              : '') +
+            `</td>${figure(-discounted.grossCents)}</tr>`
+          : ''
+
       return (
         `<tr class="deduction"><td>${deducted} ${text(deduction.number)} ` +
         `vom ${day(deduction.documentDate)}` +
         (detail.length > 0 ? `<div class="detail">${detail.join(', ')}</div>` : '') +
         // Nothing taken off is 0,00 and not -0,00.
-        `</td>${figure(part.grossCents === 0 ? 0 : -part.grossCents)}</tr>`
+        `</td>${figure(part.grossCents === 0 ? 0 : -part.grossCents)}</tr>` +
+        discount
       )
     })
     .join('')

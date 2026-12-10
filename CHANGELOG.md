@@ -9,6 +9,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Skonto auf Abschlagsrechnungen (#1226). Eine Abschlagsrechnung nennt Skonto, wenn es am Beleg eingetragen ist; das Skonto des Kunden gilt für sie nicht, weil ein Skonto auf Abschläge eigens vereinbart sein muss. Die Schlussrechnung zieht das gewährte Skonto neben dem Eingang ab, im PDF, in der E-Rechnung und in der Ansicht im Büro als eigene Zeile, damit der Kunde das Skonto nicht mit der Schlussrechnung nachzahlt. Belege, die vor dieser Fassung festgeschrieben wurden, lesen sich ohne Skonto auf ihre Abschläge.
 - Rechnungskorrektur (#330). An einer festgeschriebenen Rechnung legt „Rechnungskorrektur“ einen Entwurf an, mit Kunde,
   Auftrag und Umsatzsteuer der Rechnung und eigenen Positionen mit Minus: ein Nachlass oder über „Position aus der
   Rechnung“ eine Position der Rechnung mit der zurückgenommenen Menge. Festgeschrieben nimmt sie die nächste Nummer der

@@ -243,11 +243,53 @@ export interface Deducted {
    * before it, and every final invoice issued before payments were recorded.
    */
   readonly received?: BilledAmount | null
+  /**
+   * The cash discount granted on it (#1226), which a final invoice takes off
+   * beside what came in. Null or left out where none was granted.
+   */
+  readonly discounted?: BilledAmount | null
 }
 
-/** What a deduction takes off: the amount received where it is known, else the one billed. */
+/**
+ * What a deduction takes off: the amount received where it is known, and the
+ * cash discount granted on it (#1226), else the one billed.
+ */
 export function deductedPart(deduction: Deducted): BilledAmount {
-  return deduction.received ?? deduction.billed
+  if (deduction.received === undefined || deduction.received === null) {
+    return deduction.billed
+  }
+
+  return deduction.discounted
+    ? addedAmounts(deduction.received, deduction.discounted)
+    : deduction.received
+}
+
+/** Two amounts split by rate, added rate by rate. */
+export function addedAmounts(first: BilledAmount, second: BilledAmount): BilledAmount {
+  const byRate = new Map(first.byRate.map((entry) => [entry.rate, entry]))
+
+  for (const entry of second.byRate) {
+    const there = byRate.get(entry.rate)
+
+    byRate.set(
+      entry.rate,
+      there === undefined
+        ? entry
+        : {
+            ...there,
+            netCents: there.netCents + entry.netCents,
+            taxCents: there.taxCents + entry.taxCents,
+            grossCents: there.grossCents + entry.grossCents,
+          },
+    )
+  }
+
+  return {
+    netCents: first.netCents + second.netCents,
+    taxCents: first.taxCents + second.taxCents,
+    grossCents: first.grossCents + second.grossCents,
+    byRate: [...byRate.values()].sort((a, b) => a.rate.localeCompare(b.rate)),
+  }
 }
 
 /**

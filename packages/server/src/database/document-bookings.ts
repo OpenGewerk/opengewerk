@@ -154,6 +154,7 @@ export async function bookDocument(
       bookedOn,
       outsideJournal,
       receivedByWork: late?.receivedByWork ?? {},
+      discountedByWork: late?.discountedByWork ?? {},
     },
   )
 
@@ -213,6 +214,8 @@ async function paidAfterTheWork(
   workDay: IsoDate,
 ): Promise<{
   readonly receivedByWork: Record<string, BilledAmount | null>
+  /** By number, the cash discount granted with what came in by the day of the work (#1226). */
+  readonly discountedByWork: Record<string, BilledAmount | null>
   readonly bookings: readonly {
     readonly entryId: JournalEntryId
     readonly paymentId: string
@@ -231,6 +234,7 @@ async function paidAfterTheWork(
       amountCents: paymentAllocations.amountCents,
       allocatedOn: paymentAllocations.allocatedOn,
       split: paymentAllocations.split,
+      discountSplit: paymentAllocations.discountSplit,
       journal: payments.journal,
       kind: paymentAllocations.kind,
     })
@@ -310,19 +314,28 @@ async function paidAfterTheWork(
   }
 
   const receivedByWork: Record<string, BilledAmount | null> = {}
+  const discountedByWork: Record<string, BilledAmount | null> = {}
 
   for (const number of lateNumbers) {
-    receivedByWork[number] = rows
-      .filter((row) => row.number === number && !lateIds.has(row.allocationId))
-      .reduce<BilledAmount | null>((sum, row) => {
-        const split = row.split as BilledAmount | null
+    const byWork = rows.filter((row) => row.number === number && !lateIds.has(row.allocationId))
 
-        return split === null ? sum : sum === null ? split : addAmounts(sum, split)
-      }, null)
+    receivedByWork[number] = byWork.reduce<BilledAmount | null>((sum, row) => {
+      const split = row.split as BilledAmount | null
+
+      return split === null ? sum : sum === null ? split : addAmounts(sum, split)
+    }, null)
+    // The discount granted with a payment that came in after the work is
+    // reversed with its booking; the final invoice books it again (#1226).
+    discountedByWork[number] = byWork.reduce<BilledAmount | null>((sum, row) => {
+      const split = row.kind === 'invoice' ? (row.discountSplit as BilledAmount | null) : null
+
+      return split === null ? sum : sum === null ? split : addAmounts(sum, split)
+    }, null)
   }
 
   return {
     receivedByWork,
+    discountedByWork,
     bookings: entries
       .filter((entry) => !entry.reversed && lateIds.has(entry.allocationId as string))
       .map((entry) => ({

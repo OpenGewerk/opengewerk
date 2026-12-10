@@ -1,4 +1,5 @@
 import {
+  deductedPart,
   cashDiscountLinesForEInvoice,
   closesProgressInvoices,
   compactVatId,
@@ -365,34 +366,49 @@ function deductionLines(content: DocumentContent): Line[] {
     ? 'Zurückgenommener Abzug der Abschlagsrechnung'
     : 'Abzüglich Abschlagsrechnung'
 
+  // One amount taken off as lines, one per rate.
+  const linesOf = (part: DeductionContent['billed'], name: string) => {
+    const parts =
+      content.taxTreatment === 'standard'
+        ? part.byRate.map((entry) => ({
+            netCents: entry.netCents,
+            basisPoints: entry.basisPoints,
+          }))
+        : [{ netCents: part.netCents, basisPoints: 0 }]
+
+    return parts
+      .filter((each) => each.netCents !== 0)
+      .map((each) => ({
+        name: parts.length > 1 ? `${name}, Anteil zu ${percent(each.basisPoints)} %` : name,
+        description: null,
+        quantityMilli: (each.netCents > 0 ? -1 : 1) * quantityFactor,
+        unitCode: unitOne,
+        priceCents: Math.abs(each.netCents),
+        priceBase: 1,
+        totalCents: -each.netCents,
+        category: categoryOf(content.taxTreatment, each.basisPoints),
+      }))
+  }
+
   return content.deductions
     .flatMap((deduction: DeductionContent) => {
-      const part = deduction.received ?? deduction.billed
       const name =
         `${label} ${deduction.number} vom ${day(deduction.documentDate)}` +
         (deduction.received !== null && deduction.receivedOn !== null
           ? `, eingegangen bis ${day(deduction.receivedOn)}`
           : '')
-      const parts =
-        content.taxTreatment === 'standard'
-          ? part.byRate.map((entry) => ({
-              netCents: entry.netCents,
-              basisPoints: entry.basisPoints,
-            }))
-          : [{ netCents: part.netCents, basisPoints: 0 }]
 
-      return parts
-        .filter((part) => part.netCents !== 0)
-        .map((part) => ({
-          name: parts.length > 1 ? `${name}, Anteil zu ${percent(part.basisPoints)} %` : name,
-          description: null,
-          quantityMilli: (part.netCents > 0 ? -1 : 1) * quantityFactor,
-          unitCode: unitOne,
-          priceCents: Math.abs(part.netCents),
-          priceBase: 1,
-          totalCents: -part.netCents,
-          category: categoryOf(content.taxTreatment, part.basisPoints),
-        }))
+      return [
+        ...linesOf(deduction.received ?? deduction.billed, name),
+        // The cash discount granted on it, taken off beside what came in
+        // (#1226): a lessening of the price, at the rate it was granted at.
+        ...(deduction.received !== null && deduction.discounted
+          ? linesOf(
+              deduction.discounted,
+              `Skonto auf die Abschlagsrechnung ${deduction.number} vom ${day(deduction.documentDate)}`,
+            )
+          : []),
+      ]
     })
     .map((line, index) => ({ ...line, id: `A${String(index + 1)}` }))
 }
@@ -431,7 +447,7 @@ function breakdown(content: DocumentContent): Breakdown[] {
     // What a deduction takes off, which since #189 on a final invoice is
     // what came in, and the lines above take off the same.
     for (const deduction of content.deductions) {
-      for (const entry of (deduction.received ?? deduction.billed).byRate) {
+      for (const entry of deductedPart(deduction).byRate) {
         add(categoryOf('standard', entry.basisPoints), -entry.netCents, -entry.taxCents)
       }
     }
@@ -441,7 +457,7 @@ function breakdown(content: DocumentContent): Breakdown[] {
     add(category, content.totals.netCents, 0)
 
     for (const deduction of content.deductions) {
-      add(category, -(deduction.received ?? deduction.billed).netCents, 0)
+      add(category, -deductedPart(deduction).netCents, 0)
     }
   }
 
@@ -703,15 +719,27 @@ function deductionSentences(content: DocumentContent): readonly string[] {
     return []
   }
 
-  return content.deductions
-    .map((deduction) => ({ deduction, part: deduction.received ?? deduction.billed }))
-    .filter(({ part }) => part.netCents !== 0 || part.taxCents !== 0)
-    .map(
-      ({ deduction, part }) =>
-        `Abgesetzt nach § 14 Abs. 5 Satz 2 UStG: Abschlagsrechnung ${deduction.number} vom ` +
-        `${day(deduction.documentDate)}, ${deduction.received === null ? 'gestellt' : 'vereinnahmt'} ` +
-        `${euros(part.netCents)} Euro Entgelt und ${euros(part.taxCents)} Euro Umsatzsteuer.`,
-    )
+  return content.deductions.flatMap((deduction) => {
+    const part = deduction.received ?? deduction.billed
+    const discounted = deduction.received !== null ? deduction.discounted : null
+
+    return [
+      ...(part.netCents !== 0 || part.taxCents !== 0
+        ? [
+            `Abgesetzt nach § 14 Abs. 5 Satz 2 UStG: Abschlagsrechnung ${deduction.number} vom ` +
+              `${day(deduction.documentDate)}, ${deduction.received === null ? 'gestellt' : 'vereinnahmt'} ` +
+              `${euros(part.netCents)} Euro Entgelt und ${euros(part.taxCents)} Euro Umsatzsteuer.`,
+          ]
+        : []),
+      // The cash discount granted on it lessens the price (#1226).
+      ...(discounted && (discounted.netCents !== 0 || discounted.taxCents !== 0)
+        ? [
+            `Entgeltminderung durch Skonto auf die Abschlagsrechnung ${deduction.number}: ` +
+              `${euros(discounted.netCents)} Euro Entgelt und ${euros(discounted.taxCents)} Euro Umsatzsteuer.`,
+          ]
+        : []),
+    ]
+  })
 }
 
 /**

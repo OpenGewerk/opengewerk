@@ -823,8 +823,12 @@ describe('what came in on an invoice', () => {
       grossCents: 23_800,
     } as Parameters<typeof receivedOf>[0]
 
-    expect(receivedOf(billed, { cents: 23_800, split: twice, lastOn: today })).toEqual(billed)
-    expect(receivedOf(billed, { cents: 11_900, split: billed, lastOn: today })).toEqual(billed)
+    expect(
+      receivedOf(billed, { cents: 23_800, split: twice, lastOn: today, discount: null }),
+    ).toEqual(billed)
+    expect(
+      receivedOf(billed, { cents: 11_900, split: billed, lastOn: today, discount: null }),
+    ).toEqual(billed)
   })
 })
 

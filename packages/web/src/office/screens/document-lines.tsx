@@ -14,7 +14,6 @@ import type {
 import {
   basisPointsFrom,
   billedAfter,
-  deductedPart,
   deducts,
   lineNetCents,
   kilogramsLabel,
@@ -1378,9 +1377,10 @@ export function LinesPanel({
  * more; then net and tax of what is taken off, unless that is nothing.
  */
 function deductionDetail(deduction: DeductionContent, taxed: boolean): string {
-  const part = deductedPart(deduction)
   // A deduction from before #189 has no `received` at all.
   const received = deduction.received ?? null
+  // What came in, without the discount granted on it, which has a row of its own (#1226).
+  const part = received ?? deduction.billed
   const came =
     received === null
       ? []
@@ -1509,17 +1509,32 @@ function Totals({
           {euros(totals.grossCents)}
         </Sum>
         {deductions.map((deduction) => {
-          const part = deductedPart(deduction)
+          const part = deduction.received ?? deduction.billed
           const detail = deductionDetail(deduction, taxed)
+          // The cash discount granted on it, taken off beside what came in (#1226).
+          const discounted = deduction.received ? (deduction.discounted ?? null) : null
 
           return (
-            <Sum
-              key={deduction.number}
-              label={`${deducted} ${deduction.number} vom ${date(deduction.documentDate)}`}
-              {...(detail === '' ? {} : { detail })}
-            >
-              {euros(part.grossCents === 0 ? 0 : -part.grossCents)}
-            </Sum>
+            <Fragment key={deduction.number}>
+              <Sum
+                label={`${deducted} ${deduction.number} vom ${date(deduction.documentDate)}`}
+                {...(detail === '' ? {} : { detail })}
+              >
+                {euros(part.grossCents === 0 ? 0 : -part.grossCents)}
+              </Sum>
+              {discounted && discounted.grossCents !== 0 ? (
+                <Sum
+                  label={`Skonto auf die Abschlagsrechnung ${deduction.number}`}
+                  {...(taxed
+                    ? {
+                        detail: `netto ${euros(discounted.netCents)}, Umsatzsteuer ${euros(discounted.taxCents)}`,
+                      }
+                    : {})}
+                >
+                  {euros(-discounted.grossCents)}
+                </Sum>
+              ) : null}
+            </Fragment>
           )
         })}
         {billed !== null && typeof billed !== 'string' ? (

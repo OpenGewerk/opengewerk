@@ -965,7 +965,11 @@ async function bookAllocation(
         ? null
         : cashDiscountPosting(chart, {
             invoiceBooked,
-            cashAccounting,
+            // A progress invoice keeps its tax as not due until it is paid
+            // (section 13 (1) no. 1 a sentence 4 UStG): the tax of a discount
+            // on it never fell due and comes off there, as under cash
+            // accounting (#1226).
+            cashAccounting: cashAccounting || invoice.kind === 'progress_invoice',
             taxTreatment: invoice.content.taxTreatment,
             split: discountSplit,
             bookedOn,
@@ -2566,6 +2570,11 @@ export interface Received {
   readonly lastOn: IsoDate | null
   /** The sum of the parts its allocations pay, null while one from before #327 is not worked out. */
   readonly split: BilledAmount | null
+  /**
+   * The cash discount granted on it (#329), split like the invoice, null
+   * where none was. A final invoice takes it off beside what came in (#1226).
+   */
+  readonly discount: BilledAmount | null
 }
 
 /**
@@ -2589,6 +2598,7 @@ export async function receivedOn(
       amountCents: paymentAllocations.amountCents,
       allocatedOn: paymentAllocations.allocatedOn,
       split: paymentAllocations.split,
+      discountSplit: paymentAllocations.discountSplit,
     })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
@@ -2616,6 +2626,17 @@ export async function receivedOn(
           ? null
           : addSplits(before.split, split)
     const day = row.allocatedOn as IsoDate
+    // A discount granted with a payment of it (#329, #1226).
+    const granted =
+      row.kind === 'invoice' && row.discountSplit !== null
+        ? (row.discountSplit as BilledAmount)
+        : null
+    const discount =
+      granted === null
+        ? (before?.discount ?? null)
+        : before?.discount
+          ? addSplits(before.discount, granted)
+          : granted
 
     found.set(key, {
       cents: (before?.cents ?? 0) + (back ? -row.amountCents : row.amountCents),
@@ -2626,6 +2647,7 @@ export async function receivedOn(
           ? day
           : before.lastOn,
       split: summed,
+      discount,
     })
   }
 

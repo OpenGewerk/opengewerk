@@ -175,13 +175,22 @@ export function cashDiscountOf(
 
 /**
  * Whether a kind offers a cash discount (#329): every kind that states a
- * payment term, but not the progress invoice. A final invoice takes off what
- * came in on its progress invoices (section 14 (5) UStG), and how a discount
- * taken on one of them counts there is a question of its own; until it is
- * answered, a progress invoice offers none.
+ * payment term, the progress invoice too since #1226. A final invoice takes
+ * off a discount granted on one of them beside what came in.
  */
 export function offersCashDiscount(kind: DocumentKind): boolean {
-  return statesPaymentTerm(kind) && kind !== 'progress_invoice'
+  return statesPaymentTerm(kind)
+}
+
+/**
+ * Whether a kind takes the cash discount of its customer when it has none of
+ * its own: every kind that offers one but the progress invoice, which offers
+ * a discount only where it is agreed for it on the document (decided by
+ * Moritz on 10.12.2026, #1226), as the VOB/B wants it agreed for payments on
+ * account.
+ */
+export function takesCustomerCashDiscount(kind: DocumentKind): boolean {
+  return offersCashDiscount(kind) && kind !== 'progress_invoice'
 }
 
 /**

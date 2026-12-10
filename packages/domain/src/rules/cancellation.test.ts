@@ -10,6 +10,7 @@ import type {
 } from '../model/document-content.js'
 import { cancellationOf } from './cancellation.js'
 import { documentContent } from './document-content.js'
+import { deductedPart } from './invoice.js'
 import { missingDetails } from './mandatory-details.js'
 import { RuleError } from '@opengewerk/platform-domain'
 import { shippedRules } from './shipped.js'
@@ -114,6 +115,7 @@ function billedBy(progress: DocumentContent, number: string): DeductionContent {
     billed: progress.billed,
     received: null,
     receivedOn: null,
+    discounted: null,
   }
 }
 
@@ -159,6 +161,28 @@ describe('a cancellation', () => {
     // and it does not carry the invoice's due date along as if it did.
     expect(original.paymentTerm).toEqual({ days: 14, dueOn: '2026-10-02', cashDiscounts: [] })
     expect(storno.paymentTerm).toBeNull()
+  })
+
+  it('gives back the cash discount granted on a progress invoice with it (#1226)', () => {
+    const progress = invoice([line(1, 40_000)], [], 'progress_invoice')
+    const discount = progress.billed.byRate[0]
+    const discounted = {
+      netCents: 800,
+      taxCents: 152,
+      grossCents: 952,
+      byRate: discount ? [{ ...discount, netCents: 800, taxCents: 152, grossCents: 952 }] : [],
+    }
+    const deduction = {
+      ...billedBy(progress, 'RE-2026-0041'),
+      received: progress.billed,
+      discounted,
+    }
+    const storno = cancellationOf(invoice([line(1, 100_000)], [deduction]), today)
+    const back = storno.deductions[0]
+
+    expect(back?.discounted?.grossCents).toBe(-952)
+    expect(back?.discounted?.byRate[0]?.taxCents).toBe(-152)
+    expect(back ? deductedPart(back).grossCents : null).toBe(-deductedPart(deduction).grossCents)
   })
 
   it('takes back exactly what was billed, whatever the invoice and its deductions', () => {

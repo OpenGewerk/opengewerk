@@ -38,9 +38,10 @@ import type { InstructionTemplate, WithdrawalVariant } from './instruction.js'
  * how many units the price of a line is for, version 14 the order confirmation
  * a delivery note delivers, version 15 the guarantee of durability of a line,
  * version 16 the day of the supply apart from the period (#1037), version 17
- * the cash discount of the payment term (#329).
+ * the cash discount of the payment term (#329), version 18 the cash discount
+ * granted on a progress invoice that a final invoice takes off (#1226).
  */
-export const documentContentVersion = 17
+export const documentContentVersion = 18
 
 export interface LogoContent {
   readonly fileId: FileId
@@ -161,10 +162,20 @@ export interface DeductionContent {
   readonly received: BilledAmount | null
   /** The day the last payment came in; null when nothing did, or `received` is null. */
   readonly receivedOn: IsoDate | null
+  /**
+   * The cash discount granted on the progress invoice (#1226), split like it,
+   * which the final invoice takes off beside what came in: the customer
+   * does not pay it after all (decided by Moritz on 10.12.2026). Null where
+   * none was granted, and on every document issued before version 18.
+   */
+  readonly discounted: BilledAmount | null
 }
 
+/** A deduction as versions 10 to 17 froze it: no cash discount granted yet. */
+export type DeductionContentV17 = Omit<DeductionContent, 'discounted'>
+
 /** A deduction as versions 4 to 9 froze it: what was billed, and nothing of what came in. */
-export type DeductionContentV9 = Omit<DeductionContent, 'received' | 'receivedOn'>
+export type DeductionContentV9 = Omit<DeductionContentV17, 'received' | 'receivedOn'>
 
 /**
  * The invoice a cancellation cancels, as far as the cancellation names it:
@@ -379,8 +390,14 @@ export interface ReportFieldContent {
   readonly text: string
 }
 
+/** The seventeenth shape, from #329: the cash discount of the payment term, none granted on a deduction yet. */
+export interface DocumentContentV17 extends Omit<DocumentContent, 'version' | 'deductions'> {
+  readonly version: 17
+  readonly deductions: readonly DeductionContentV17[]
+}
+
 /** The sixteenth shape, from #1037: the day of the supply, and no cash discount yet. */
-export interface DocumentContentV16 extends Omit<DocumentContent, 'version' | 'paymentTerm'> {
+export interface DocumentContentV16 extends Omit<DocumentContentV17, 'version' | 'paymentTerm'> {
   readonly version: 16
   readonly paymentTerm: PaymentTermContentV16 | null
 }
@@ -479,6 +496,7 @@ export interface DocumentContentV1 extends Omit<
 /** Any shape a snapshot may have been written in. */
 export type StoredDocumentContent =
   | DocumentContent
+  | DocumentContentV17
   | DocumentContentV16
   | DocumentContentV15
   | DocumentContentV14

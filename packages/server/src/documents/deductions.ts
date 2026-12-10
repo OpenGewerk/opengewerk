@@ -119,6 +119,7 @@ export async function deductionsFor(
         billed: content.billed,
         received: null,
         receivedOn: null,
+        discounted: null,
       })
     }
 
@@ -156,6 +157,8 @@ export async function deductionsFor(
       // goes beyond an invoice is the customer's credit and no allocation.
       received: receivedOf(deduction.billed, paid),
       receivedOn: paid?.lastOn ?? null,
+      // The discount granted on it, taken off beside what came in (#1226).
+      discounted: paid?.discount ?? null,
     }
   })
 }

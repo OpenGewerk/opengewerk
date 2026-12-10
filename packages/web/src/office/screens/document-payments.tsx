@@ -341,9 +341,13 @@ function cameIn(deduction: DeductionContent): string {
     return `${billed}, nichts eingegangen`
   }
 
-  return received === deduction.billed.grossCents
+  // The cash discount granted on it, which the final invoice takes off too (#1226).
+  const discount = deduction.discounted?.grossCents ?? 0
+  const granted = discount === 0 ? '' : `, Skonto ${euros(discount)}`
+
+  return discount === 0 && received === deduction.billed.grossCents
     ? `${billed}, voll eingegangen${until}`
-    : `${billed}, eingegangen ${euros(received)}${until}`
+    : `${billed}, eingegangen ${euros(received)}${until}${granted}`
 }
 
 /**

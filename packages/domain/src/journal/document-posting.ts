@@ -125,9 +125,22 @@ export function postingOfDocument(
      * while the bookings of those payments are reversed.
      */
     readonly receivedByWork?: Readonly<Record<string, BilledAmount | null>>
+    /**
+     * By number, the cash discount granted with what came in by the day of
+     * the work (#1226), beside `receivedByWork`. A discount granted with a
+     * later payment is reversed with the booking of that payment, and this
+     * document books it again, against the tax due with the work.
+     */
+    readonly discountedByWork?: Readonly<Record<string, BilledAmount | null>>
   },
 ): JournalEntryDraft | null {
-  const { cashAccounting, bookedOn, outsideJournal = [], receivedByWork = {} } = options
+  const {
+    cashAccounting,
+    bookedOn,
+    outsideJournal = [],
+    receivedByWork = {},
+    discountedByWork = {},
+  } = options
   const account = (purpose: AccountPurpose) => accountFor(chart, purpose, bookedOn).number
   // Debit less credit, per account, in the order the accounts first come up.
   const balance = new Map<string, number>()
@@ -195,17 +208,38 @@ export function postingOfDocument(
 
       const byWork =
         deduction.number in receivedByWork ? receivedByWork[deduction.number] : deduction.received
+      // A discount granted on it took its tax off the tax not due (#1226).
+      const discounted = deduction.discounted ?? null
+      const discountedBefore =
+        deduction.number in discountedByWork ? discountedByWork[deduction.number] : discounted
 
-      for (const rate of ['standard', 'reduced'] as const) {
+      for (const rate of ['standard', 'reduced', 'zero'] as const) {
         const billed = rateOf(deduction.billed, rate).tax
         const received = byWork === null || byWork === undefined ? 0 : rateOf(byWork, rate).tax
-        const due = billed - received
+        const before =
+          discountedBefore === null || discountedBefore === undefined
+            ? { net: 0, tax: 0 }
+            : rateOf(discountedBefore, rate)
+        const due = billed - received - before.tax
         const notDue = notDueVatOf[rate]
         const nowDue = dueVatOf[rate]
 
         if (notDue !== null && nowDue !== null) {
           add(account(notDue), due)
           add(account(nowDue), -due)
+        }
+
+        // A discount granted with a payment after the work: its booking is
+        // reversed with that payment's, and it lessens the price here, with
+        // the tax due of the work.
+        const all = discounted === null ? { net: 0, tax: 0 } : rateOf(discounted, rate)
+        const net = all.net - before.net
+        const tax = all.tax - before.tax
+
+        if (net !== 0 || tax !== 0) {
+          add(account('receivables'), -(net + tax))
+          add(account(revenueOf[rate]), net)
+          add(account(nowDue ?? revenueOf[rate]), tax)
         }
       }
     }

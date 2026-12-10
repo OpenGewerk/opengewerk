@@ -156,7 +156,8 @@ function serverSays(method: string, path: string, answer: (body: unknown) => Ans
   answers.set(`${method} ${path}`, answer)
 }
 
-function signedInAs(...roles: RoleKey[]) {
+/** Signed in with these roles, and with other rights than they hold where `over` says. */
+function signedInWith(roles: RoleKey[], over: Parameters<typeof aTenantChoice>[1] = {}) {
   serverSays('GET', '/api/auth/get-session', () => ({
     status: 200,
     body: {
@@ -166,7 +167,7 @@ function signedInAs(...roles: RoleKey[]) {
   }))
   serverSays('GET', '/auth/tenants', () => ({
     status: 200,
-    body: [aTenantChoice(roles)],
+    body: [aTenantChoice(roles, over)],
   }))
 }
 
@@ -293,8 +294,9 @@ async function mount(
     stores?: Row[]
   } = {},
   roles: RoleKey[] = ['office'],
+  over: Parameters<typeof aTenantChoice>[1] = {},
 ) {
-  signedInAs(...roles)
+  signedInWith(roles, over)
   server.put('customers', customer)
   server.put('jobs', job)
 
@@ -1903,15 +1905,61 @@ describe('the cash discount', () => {
     expect(screen.queryByText(/ist länger als das Zahlungsziel/)).toBeNull()
   })
 
-  it('is not asked on a progress invoice, which offers none', async () => {
+  it('states the customer’s on a final invoice', async () => {
+    const discounting = { ...customer, cashDiscountHundredths: 300, cashDiscountDays: 7 }
+
     await mount('/belege/d-1', {
+      customers: [discounting],
+      documents: [document({ kind: 'final_invoice' })],
+      document_lines: [line('l-1', 1)],
+    })
+
+    expect(await screen.findByText(/3\s%.*vom Kunden/)).toBeDefined()
+  })
+
+  it('is asked on a progress invoice for its own, and never takes the customer’s (#1226)', async () => {
+    const discounting = { ...customer, cashDiscountHundredths: 300, cashDiscountDays: 7 }
+
+    await mount('/belege/d-1', {
+      customers: [discounting],
       documents: [document({ kind: 'progress_invoice' })],
       document_lines: [line('l-1', 1)],
     })
 
-    await screen.findByLabelText('Zahlungsziel in Tagen')
+    expect(await screen.findByLabelText('Skonto in %')).toBeDefined()
+    expect(
+      screen.getByText(
+        'Eine Abschlagsrechnung nennt Skonto nur, wenn es hier steht; das Skonto des Kunden gilt für sie nicht.',
+      ),
+    ).toBeDefined()
 
+    // Nor does it warn of the customer's discount running past the term.
+    const person = userEvent.setup()
+
+    await person.type(screen.getByLabelText('Zahlungsziel in Tagen'), '5')
+
+    expect(screen.queryByText(/ist länger als das Zahlungsziel/)).toBeNull()
+  })
+
+  it('is not stated from the customer on a progress invoice to whoever only reads it (#1226)', async () => {
+    await mount(
+      '/belege/d-1',
+      {
+        customers: [{ ...customer, cashDiscountHundredths: 300, cashDiscountDays: 7 }],
+        documents: [document({ kind: 'progress_invoice' })],
+        document_lines: [line('l-1', 1)],
+      },
+      ['office'],
+      // Reading documents without writing them: the head shows its facts.
+      { rights: aTenantChoice(['office']).rights.filter((right) => right !== 'document.write') },
+    )
+
+    await screen.findByRole('heading', { level: 1, name: /Abschlagsrechnung/ })
+    await screen.findByText('Kopf und Texte')
+    // The facts, not the form.
     expect(screen.queryByLabelText('Skonto in %')).toBeNull()
+
+    expect(screen.queryByText(/vom Kunden/)).toBeNull()
   })
 })
 
@@ -3336,6 +3384,36 @@ describe('what came in on an invoice (#189)', () => {
     expect(screen.getByText('Rechnungsbetrag').nextElementSibling?.textContent).toMatch(
       /3\.984,00\s€/,
     )
+  })
+
+  it('shows the cash discount granted on a progress invoice beside what came in (#1226)', async () => {
+    const paid = deduction('RE-2026-0001', 48_000, 55_978, '2026-09-08')
+
+    serverSays('GET', '/documents/d-1/deductions', () => ({
+      status: 200,
+      body: [{ ...paid, discounted: amountOf(960) }],
+    }))
+
+    await mount('/belege/d-1', {
+      documents: [document({ kind: 'final_invoice', predecessorDocumentId: 'd-0' })],
+      document_lines: [line('l-1', 1, { quantityMilli: 1000, unitPriceCents: 360_000 })],
+    })
+
+    expect(await screen.findByText('Skonto auf die Abschlagsrechnung RE-2026-0001')).toBeDefined()
+    expect(screen.getByText(/netto 9,60\s€, Umsatzsteuer 1,82\s€/)).toBeDefined()
+    // 4.284,00 € for the work, less the 571,20 € the progress invoice billed.
+    expect(screen.getByText('Rechnungsbetrag').nextElementSibling?.textContent).toMatch(
+      /3\.712,80\s€/,
+    )
+
+    // Confirmed before issuing with the discount beside what came in.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Festschreiben' }))
+
+    expect(
+      within(screen.getByRole('region', { name: 'Festschreiben' })).getByRole('checkbox', {
+        name: /eingegangen 559,78\s€ bis 08\.09\.2026, Skonto 11,42\s€/,
+      }),
+    ).toBeDefined()
   })
 
   it('is confirmed for each progress invoice before a final invoice is issued', async () => {
