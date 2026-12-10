@@ -40,6 +40,13 @@ export const documentKinds = [
   'cancellation_invoice',
   /** Dauerrechnung for maintenance contracts. */
   'recurring_invoice',
+  /**
+   * Mahnung (#328): asks for the open amount of overdue invoices again, and
+   * for the fee, the default interest and the flat sum of section 288 (5) BGB
+   * on top, which are a claim of its own without VAT (decided by Moritz on
+   * 10.12.2026). Payments go to it as to an invoice.
+   */
+  'dunning_notice',
 ] as const
 
 export type DocumentKind = (typeof documentKinds)[number]
