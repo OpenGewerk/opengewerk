@@ -111,6 +111,8 @@ async function issueDraft(
       .from(customerDunning)
       .innerJoin(customers, eq(customers.id, customerDunning.customerId))
       .where(eq(customerDunning.customerId, locked.customerId as never))
+      // Held until it is issued: a change of the address or of the way waits.
+      .for('update')
 
     if (way?.mode !== 'automatic' || way.email === null) {
       return false

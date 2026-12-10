@@ -146,10 +146,16 @@ function ReminderForm({
     setSaved(false)
 
     try {
-      // The level only where it changed: one the levels no longer have since
-      // would refuse the change of the day or the words as well.
+      // The level where it changed, or was renamed at its place; not where it
+      // is gone from the levels since, which would refuse the change of the
+      // day or the words as well.
+      const current = choices.find((choice) => choice.position === Number(level))
+      const changed =
+        Number(level) !== notice.levelPosition ||
+        (current !== undefined && current.name !== notice.levelName)
+
       await changeReminder(documentId, {
-        ...(Number(level) === notice.levelPosition ? {} : { levelPosition: Number(level) }),
+        ...(changed ? { levelPosition: Number(level) } : {}),
         payUntil: payUntil as Notice['payUntil'],
         text,
       })
