@@ -15,9 +15,11 @@ auf die offenen Rechnungen eines Kunden, was übrig bleibt, wird sein Guthaben, 
 storniert. Ist der Kontenrahmen gewählt, bucht jede Zahlung ins Journal. Am Tag nach dem Zahlungsziel entsteht eine
 Aufgabe, der Zahlung nachzugehen (#327).
 
-Das neue Mahnwesen schlägt jede überfällige Rechnung für ihre nächste Mahnstufe vor. Die Mahnung ist ein eigener Beleg
-mit Nummernkreis und verlangt Verzugszinsen nach § 288 BGB, gegenüber Unternehmen die Pauschale von 40 € und gegenüber
-Verbrauchern die Gebühr der Stufe. Der Verzug beginnt nach § 286 BGB; Rechnungen an Verbraucher weisen deshalb jetzt
+Das neue Mahnwesen schlägt eine überfällige Rechnung vor, sobald ihre nächste Mahnstufe fällig ist; Rechnungen mit
+Mahnsperre und Kunden, die nicht gemahnt werden, bleiben außen vor. Die Mahnung ist ein eigener Beleg mit
+Nummernkreis. Ist der Kunde schon im Verzug, verlangt sie Verzugszinsen nach § 288 BGB, gegenüber Unternehmen einmal
+je Rechnung die Pauschale von 40 € und gegenüber Verbrauchern die Gebühr der Stufe; die Mahnung, die den Verzug erst
+herbeiführt, verlangt nichts davon. Der Verzug beginnt nach § 286 BGB; Rechnungen an Verbraucher weisen deshalb jetzt
 auf die 30 Tage hin. Je Kunde lässt sich wählen, ob er vorgeschlagen, automatisch oder gar nicht gemahnt wird (#328).
 Dazu kommen Zahlungsziel und Skonto je Kunde (#329), Skonto auf Abschlagsrechnungen (#1226) und die Rechnungskorrektur
 einer festgeschriebenen Rechnung (#330).
@@ -209,8 +211,8 @@ Drucken, die mehr zeigten, als die Rechte erlauben. Welche Fassungen betroffen w
   beim Storno mit, wenn das Büro das bestätigt: Diese Zahlung lässt sich erst nach der Schlussrechnung stornieren, und
   ohne das Mitnehmen ginge keine der beiden mehr zurück. Deshalb geht das Guthaben einer solchen Zahlung mit keiner
   anderen Schlussrechnung als der, die sie bindet, und bei zwei bindenden mit keiner; mit jeder anderen Rechnung und
-  als Rückzahlung geht es weiter. Was das Storno einer bezahlten Rechnung bis zur Rückzahlung an der Umsatzsteuer ändert (§ 17 UStG), regelt
-  in dieser Fassung die Rechnungskorrektur (#330).
+  als Rückzahlung geht es weiter. Eine bezahlte Rechnung lässt sich in dieser Fassung auch mit einer Rechnungskorrektur (#330) mindern, statt
+  sie zu stornieren; was das an der Umsatzsteuer ändert (§ 17 UStG), steht dort.
 - Das Review der Organisation steht auf `5d6e762` von OpenGewerk/.github (OpenGewerk/.github#66, OpenGewerk/.github#70, OpenGewerk/.github#71, OpenGewerk/.github#58, OpenGewerk/.github#61, OpenGewerk/.github#65). Seine Befunde stehen jetzt als Threads an den Zeilen des Pull Requests, und der nächste Lauf schließt sie selbst, sobald sie behoben sind. Es misst den Pull Request an seiner Beschreibung und den Issues, die er schließt (nicht an Issues, die jemand von außerhalb der Organisation geschrieben hat oder die in einem fremden Repository liegen; die nennt der Bericht nur), lässt vorher semgrep und gitleaks über die geänderten Dateien laufen und arbeitet nach der Methodik von Strix: Beweis vor Befund, ein Abschluss für jeden Kandidaten, Severity erst danach. Das Ergebnis ist die Prüfung `PR-Security-Review`; ohne API-Guthaben endet sie neutral statt rot. Der Aufruf gibt dafür `checks: write`, `issues: read` und `contents: write` frei; schreiben darf nur der Job, der veröffentlicht, um die Threads früherer Läufe zu schließen. Warum: Seit dem 17.11.2026 startete die Shell des Reviews nicht mehr, weil `ubuntu-latest` auf Ubuntu 26.04 wechselte, und jedes Review lief nur lesend; Befunde ließen sich bisher nur im Bericht verfolgen.
 
 ### Behoben
