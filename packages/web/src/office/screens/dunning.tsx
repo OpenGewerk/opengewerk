@@ -12,7 +12,7 @@ import {
 } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
 import { Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
-import { RequestRefused } from '@opengewerk/platform-web/sync'
+import { RequestRefused, useSync } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { type FormEvent, useState } from 'react'
@@ -76,6 +76,7 @@ export function DunningScreen() {
   const mayWriteDocuments = useMay('document.write')
   const queries = useQueryClient()
   const navigate = useNavigate()
+  const client = useSync()
   const proposals = useQuery({
     queryKey: proposalsKey,
     queryFn: () => dunningProposals(),
@@ -94,6 +95,8 @@ export function DunningScreen() {
     try {
       const { id } = await writeReminder([invoice.documentId])
 
+      // Written on the server: the device gets it with the next pull.
+      await client.synchronise()
       void queries.invalidateQueries({ queryKey: proposalsKey })
       void navigate({ to: `/belege/${id}` })
     } catch (error) {
@@ -180,7 +183,7 @@ export function DunningScreen() {
                   <Column numeric className="w-[86px]">
                     Offen
                   </Column>
-                  <Column>Bisher</Column>
+                  <Column className="min-w-[200px]">Bisher</Column>
                   <Column className="w-[132px]">Vorschlag</Column>
                   <Column numeric className="w-[112px]">
                     Gebühr und Zinsen

@@ -10,6 +10,7 @@ import {
   TextArea,
 } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
+import { NoteBox } from '@opengewerk/platform-web/office'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
@@ -98,6 +99,7 @@ export function ReminderCard({
         </Panel>
       )}
       {notice.data.figures ? <ReminderFigures dunning={notice.data.figures} /> : null}
+      {notice.data.figures ? <ClaimNote dunning={notice.data.figures} issued={!editable} /> : null}
     </>
   )
 }
@@ -275,5 +277,29 @@ function ReminderFigures({ dunning }: { readonly dunning: DunningContent }) {
         ))}
       </tbody>
     </TablePanel>
+  )
+}
+
+/** What the reminder asks for on top is a claim of its own, as the board says under it. */
+function ClaimNote({
+  dunning,
+  issued,
+}: {
+  readonly dunning: DunningContent
+  readonly issued: boolean
+}) {
+  const claim = dunning.feeCents + dunning.interestCents + dunning.flatSumCents
+
+  if (claim === 0) {
+    return null
+  }
+
+  return (
+    <NoteBox tone="neutral">
+      {`Gebühr, Zinsen und Pauschale, zusammen ${euros(claim)}, sind eine eigene Forderung dieser Mahnung ohne Umsatzsteuer: ` +
+        (issued
+          ? 'Sie stehen in den offenen Posten und sind mit dem Festschreiben gebucht.'
+          : 'Sie stehen in den offenen Posten und werden mit dem Festschreiben gebucht.')}
+    </NoteBox>
   )
 }
