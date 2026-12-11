@@ -222,7 +222,7 @@ until_app_answers() {
     sleep 3
   done
 
-  fail 'Die Anwendung wird nach dem Neustart nicht gesund.'
+  fail 'Die Anwendung wird nach dem Start nicht gesund.'
 }
 
 # Starts the application again and waits until it answers.
@@ -266,6 +266,11 @@ older_migrations=''
 update_adds='nichts'
 
 records_for_backup() { :; }
+# Waits until the application has done what its own jobs do on the records,
+# before the snapshot stops it (opengewerk-haustechnik#678). A job that would
+# still write once it runs again writes after the restore, and the comparison
+# finds rows the backup never held.
+before_snapshot() { :; }
 records_for_update() { :; }
 after_record() { :; }
 after_restore() { :; }
@@ -744,11 +749,14 @@ seed)
 snapshot)
   # The application writes on its own while it runs: a job such as the one
   # for deadlines once a minute, the first time ten seconds after a start,
-  # which seed has just done. What it wrote between the count and the backup stood in the backup
-  # and not in the count, and the comparison failed without anything missing
-  # (opengewerk-haustechnik#678). So it stands from the count until the
-  # backup is written; pg_dump does not need it, and a backup in operation is
-  # no different, only this comparison is.
+  # which seed has just done. What it wrote between the count and the backup
+  # stood in the backup and not in the count, and the comparison failed
+  # without anything missing (opengewerk-haustechnik#678). So the snapshot
+  # waits until those jobs have done their work on the records, then the
+  # application stands from the count until the backup is written; pg_dump
+  # does not need it, and a backup in operation is no different, only this
+  # comparison is.
+  before_snapshot
   snapshot before quiet
   ;;
 
@@ -890,7 +898,7 @@ compare)
   # the log took after the snapshot name what wrote them, by table, operation
   # and field (opengewerk-haustechnik#678).
   if ! diff "$temp/before.txt" "$temp/after.txt"; then
-    while IFS=: read -r tenant next head <&3; do
+    while IFS=: read -r tenant next _head <&3; do
       added=$(value "select coalesce(string_agg(entry, ', ' order by entry), 'nichts') from (select table_name || ' ' || operation || coalesce(' ' || field, '') || ' (' || count(*) || ')' as entry from audit_entries where tenant_id = '${tenant}' and sequence >= ${next} group by table_name, operation, field) added")
       echo "Seit der Momentaufnahme im Protokoll von ${tenant}: ${added}"
     done 3< "$temp/before-chains.txt"

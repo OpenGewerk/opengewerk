@@ -7,9 +7,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ## [Unreleased]
 
+### Geändert
+
+- `docker/test-release-update.sh` nimmt die Namen der Anwendung aus `application.env` und `compose.yaml` in dem Ordner, den
+  `APPLICATION_DIRECTORY` nennt: Repository, Projekt und Paket, Port und die Fassung, mit der der Dienst für
+  Aktualisierungen kam (opengewerk/opengewerk-haustechnik#680). Warum: So prüft auch OpenGewerk Haustechnik nach jedem
+  Release, ob ein Update von der vorigen Fassung über den Updater durchgeht, mit demselben Skript.
+
 ### Behoben
 
-- Der Stapeltest „Sicherung und Rückspielen“ hält die Anwendung von der Momentaufnahme bis zum Ende der Sicherung an, und
+- Der Stapeltest „Sicherung und Rückspielen“ wartet vor der Momentaufnahme, bis die eigenen Läufe der Anwendung ihre
+  Arbeit getan haben (der Haken `before_snapshot` in `test-material.sh`), hält sie dann bis zum Ende der Sicherung an, und
   weicht der Bestand nach dem Rückspielen ab, nennt er die Einträge, die das Protokoll seit der Momentaufnahme bekam
   (opengewerk/opengewerk-haustechnik#678). Warum: Die laufende Anwendung schrieb gelegentlich zwischen der Zählung und
   der Sicherung, etwa im ersten Lauf der Fristen nach dem Neustart; die Sicherung hielt das, die Zählung nicht, und der
