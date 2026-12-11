@@ -7,6 +7,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ## [Unreleased]
 
+### Behoben
+
+- Der Stapeltest „Sicherung und Rückspielen“ hält die Anwendung von der Momentaufnahme bis zum Ende der Sicherung an, und
+  weicht der Bestand nach dem Rückspielen ab, nennt er die Einträge, die das Protokoll seit der Momentaufnahme bekam
+  (opengewerk/opengewerk-haustechnik#678). Warum: Die laufende Anwendung schrieb gelegentlich zwischen der Zählung und
+  der Sicherung, etwa im ersten Lauf der Fristen nach dem Neustart; die Sicherung hielt das, die Zählung nicht, und der
+  Test wurde rot, ohne dass etwas fehlte.
+
 ## [0.11.0] - 2026-12-10
 
 Mit der elften Fassung kommt Geld in die Buchhaltung: offene Posten, Zahlungen und Mahnungen. Unter „Buchhaltung,

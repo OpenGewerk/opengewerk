@@ -182,6 +182,16 @@ chains() {
 # application names, the heads of the chains, and every file in the store
 # with its hash.
 snapshot() {
+  # The files first: they are read through the application, which a snapshot
+  # before a backup stops next (see "snapshot)").
+  files=$(compose exec -T app sh -c 'cd "$STORAGE_PATH" && find . -type f -exec sha256sum {} \; | sort -k 2') ||
+    fail 'Der Dateispeicher ließ sich nicht lesen.'
+  printf '%s\n' "$files" | tr -d '\r' > "$temp/$1-files.txt"
+
+  if [ "${2:-}" = quiet ]; then
+    compose stop app
+  fi
+
   # Counted into a variable first: a failure inside the argument of printf
   # would not stop the step.
   for table in tenants $counted_tables audit_entries; do
@@ -190,9 +200,6 @@ snapshot() {
   done > "$temp/$1.txt"
 
   chains > "$temp/$1-chains.txt"
-  files=$(compose exec -T app sh -c 'cd "$STORAGE_PATH" && find . -type f -exec sha256sum {} \; | sort -k 2') ||
-    fail 'Der Dateispeicher ließ sich nicht lesen.'
-  printf '%s\n' "$files" | tr -d '\r' > "$temp/$1-files.txt"
 
   cat "$temp/$1.txt" "$temp/$1-chains.txt"
   echo "Dateien im Speicher: $(wc -l < "$temp/$1-files.txt" | tr -d ' ')"
@@ -206,10 +213,8 @@ healthy() {
   test "${health}" = '{"status":"bereit","database":true,"version":null}'
 }
 
-# Starts the application again and waits until it answers.
-restart_app() {
-  compose restart app
-
+# Waits until the application answers after it was started.
+until_app_answers() {
   for attempt in $(seq 1 20); do
     if curl --silent --fail "$base/health" | grep -q bereit; then
       return 0
@@ -218,6 +223,12 @@ restart_app() {
   done
 
   fail 'Die Anwendung wird nach dem Neustart nicht gesund.'
+}
+
+# Starts the application again and waits until it answers.
+restart_app() {
+  compose restart app
+  until_app_answers
 }
 
 # A restore that has to be turned away before anything is decrypted and
@@ -731,7 +742,14 @@ seed)
   ;;
 
 snapshot)
-  snapshot before
+  # The application writes on its own while it runs: a job such as the one
+  # for deadlines once a minute, the first time ten seconds after a start,
+  # which seed has just done. What it wrote between the count and the backup stood in the backup
+  # and not in the count, and the comparison failed without anything missing
+  # (opengewerk-haustechnik#678). So it stands from the count until the
+  # backup is written; pg_dump does not need it, and a backup in operation is
+  # no different, only this comparison is.
+  snapshot before quiet
   ;;
 
 backup)
@@ -757,6 +775,10 @@ backup)
   echo 'Die gescheiterte Sicherung hat nichts hinterlassen.'
 
   compose --profile backup run --rm backup backup.sh
+
+  # The application, stopped for the snapshot, runs again for what follows.
+  compose start app
+  until_app_answers
   ;;
 
 record)
@@ -864,8 +886,16 @@ compare)
 
   # The heads matter most. They were written outside the database, so a log
   # rewritten to fit itself still fails this comparison. The files are
-  # compared by their hashes, all of them.
-  diff "$temp/before.txt" "$temp/after.txt"
+  # compared by their hashes, all of them. Where the rows differ, the entries
+  # the log took after the snapshot name what wrote them, by table, operation
+  # and field (opengewerk-haustechnik#678).
+  if ! diff "$temp/before.txt" "$temp/after.txt"; then
+    while IFS=: read -r tenant next head <&3; do
+      added=$(value "select coalesce(string_agg(entry, ', ' order by entry), 'nichts') from (select table_name || ' ' || operation || coalesce(' ' || field, '') || ' (' || count(*) || ')' as entry from audit_entries where tenant_id = '${tenant}' and sequence >= ${next} group by table_name, operation, field) added")
+      echo "Seit der Momentaufnahme im Protokoll von ${tenant}: ${added}"
+    done 3< "$temp/before-chains.txt"
+    fail 'Der Bestand nach dem Rückspielen weicht von der Momentaufnahme ab.'
+  fi
   diff "$temp/before-chains.txt" "$temp/after-chains.txt"
   diff "$temp/before-files.txt" "$temp/after-files.txt"
   echo 'Datenbestand, Audit-Ketten und Dateien stimmen mit der Sicherung überein.'
