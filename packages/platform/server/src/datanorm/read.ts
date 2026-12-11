@@ -1,6 +1,6 @@
 import { type Catalogue, readCatalogue } from './catalogue.js'
 import { charsetOf, type DatanormCharset, decodeDatanorm } from './charset.js'
-import { deliveryTooLarge, isZip, largestUnpackedBytes, unzip, ZipRefused } from './zip.js'
+import { deliveryTooLarge, isZip, largestUnpackedBytes, unzipDelivery, ZipRefused } from './zip.js'
 
 /**
  * A delivery of a supplier as the office uploads it (#297): single files or a
@@ -115,13 +115,13 @@ export function readDelivery(
 ): ReadDelivery {
   // One budget for the whole delivery, not one for each archive: a delivery
   // of twenty archives of 400 MB each would otherwise be held in memory as
-  // eight gigabytes at once. `unzip` refuses before it inflates what would
+  // eight gigabytes at once. `unzipDelivery` refuses before it inflates what would
   // pass what is left of it, and a file that came unpacked counts as well.
   let left = budget
   const plain: DeliveredFile[] = []
 
   for (const file of delivered) {
-    for (const entry of isZip(file.bytes) ? unzip(file.bytes, left) : [file]) {
+    for (const entry of isZip(file.bytes) ? unzipDelivery(file.bytes, left) : [file]) {
       left -= entry.bytes.length
 
       if (left < 0) {
