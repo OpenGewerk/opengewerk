@@ -42,6 +42,10 @@ trap 'exit 129' HUP
 # both into a project that the check before the start never looked at.
 scripts=$(cd "$(dirname "$0")" && pwd)
 here=${APPLICATION_DIRECTORY:-$scripts}
+if [ ! -f "$here/application.env" ]; then
+  printf 'In %s fehlt application.env mit den Namen der Anwendung; das Update ist nicht geprüft.\n' "$here" >&2
+  exit 1
+fi
 # shellcheck source=application.env
 . "$here/application.env"
 unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES \
@@ -258,7 +262,7 @@ cleanup() {
 trap cleanup EXIT
 
 say "Update von $previous auf $new über den Dienst für Aktualisierungen."
-(cd "$install" && env "${APPLICATION_PREFIX}_ADDRESS=$base" sh docker/start.sh) ||
+(cd "$install" && env -u APPLICATION_DIRECTORY "${APPLICATION_PREFIX}_ADDRESS=$base" sh docker/start.sh) ||
   fail "Die Fassung $previous ließ sich hier nicht starten; das Update ist nicht geprüft."
 
 # start.sh waits for the health of every service (compose up --wait); the
