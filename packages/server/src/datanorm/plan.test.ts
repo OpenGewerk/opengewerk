@@ -11,8 +11,8 @@ import {
   planImport,
   type PlanOptions,
 } from './plan.js'
-import { readDelivery } from './read.js'
-import { cp850, header } from './test-files.js'
+import { readDelivery } from '@opengewerk/platform-server'
+import { cp850, header } from '@opengewerk/platform-server/testing'
 
 /**
  * What an import would do (#297), worked out from made-up files and made-up

@@ -166,6 +166,8 @@ export * from './signing/signing.js'
 // The files a tenant keeps: the content addressed store, the row that makes a
 // file a tenant's, what its first bytes show, and the route its bytes are
 // stored through. Who may store one, the application says.
+// The reader of DATANORM, for the import of articles (opengewerk-haustechnik#652).
+export * from './datanorm/index.js'
 export * from './files/controller.js'
 export * from './files/media-type.js'
 export * from './files/naming.js'

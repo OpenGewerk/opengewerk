@@ -1,4 +1,4 @@
-import type { LineUnit } from '@opengewerk/domain'
+import type { DatanormUnit } from '@opengewerk/platform-domain'
 
 /**
  * The unit of an article from the four characters DATANORM 4 gives it (#297),
@@ -8,7 +8,7 @@ import type { LineUnit } from '@opengewerk/domain'
  * spelled out that way is the same unit (`folded`). A package, a roll, a set
  * or a carton is a package: sold as one, whatever it holds.
  */
-const units: readonly (readonly [LineUnit, readonly string[]])[] = [
+const units: readonly (readonly [DatanormUnit, readonly string[]])[] = [
   ['piece', ['st', 'stk', 'stck', 'stück', 'pce', 'pcs', 'pc', 'ea']],
   ['metre', ['m', 'mtr', 'meter', 'lfm', 'lfdm', 'lm']],
   ['square_metre', ['m2', 'm²', 'qm']],
@@ -74,7 +74,7 @@ const byText = new Map(
  * and the preview says for how many articles, so that nobody finds out at the
  * first invoice.
  */
-export function unitOf(text: string): { readonly unit: LineUnit; readonly known: boolean } {
+export function unitOf(text: string): { readonly unit: DatanormUnit; readonly known: boolean } {
   const found = byText.get(folded(text))
 
   return found ? { unit: found, known: true } : { unit: 'piece', known: false }

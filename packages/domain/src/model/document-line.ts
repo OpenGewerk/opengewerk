@@ -1,3 +1,4 @@
+import { type PriceBase, priceBases } from '@opengewerk/platform-domain'
 import type { VatRate } from '../rules/tax.js'
 import type { ArticleId } from './article.js'
 import type { Synced } from '@opengewerk/platform-domain'
@@ -40,20 +41,9 @@ export type LineUnit = (typeof lineUnits)[number]
  */
 export const quantityFactor = 1000
 
-/**
- * How many units a unit price is for (#456): one, ten, a hundred or a
- * thousand, as a wholesaler prices cable per 100 metres and cable ties per
- * 100 pieces. Kept with the price instead of dividing it down to one unit,
- * because the cent a price of 3,50 euros per 100 pieces would round to is 14
- * per cent off, and a document of a hundred of them would say 4,00 euros.
- *
- * The four steps of DATANORM's price unit and nothing in between, so that
- * "je 100 Stk." is a figure a person reads without doing sums. In the
- * e-invoice it is the base quantity of the price (BT-149).
- */
-export const priceBases = [1, 10, 100, 1000] as const
-
-export type PriceBase = (typeof priceBases)[number]
+// The steps of the price unit are the foundation's, as DATANORM names them
+// (opengewerk-haustechnik#652).
+export { type PriceBase, priceBases } from '@opengewerk/platform-domain'
 
 /** What is wrong with a price unit, or null when nothing is. */
 export function priceBaseProblem(value: unknown): string | null {

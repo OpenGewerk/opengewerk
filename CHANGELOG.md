@@ -9,6 +9,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Der Leser von DATANORM liegt im Fundament (`@opengewerk/platform-server`, Ordner `datanorm/`): Zeichen, Archive,
+  Sätze und der Katalog einer Lieferung, dazu in `@opengewerk/platform-domain` Preiseinheit, Metalle, Kupferangaben und
+  die Einheiten, die er erkennt (opengewerk/opengewerk-haustechnik#652). Die Handwerkersoftware nimmt ihn von dort; ihr
+  Abgleich mit dem Bestand, die Preise und die Übernahme bleiben bei ihr, und am Import ändert sich nichts. Warum: Auch
+  OpenGewerk Haustechnik übernimmt Artikel aus DATANORM, und nach ADR 0010 zieht, was beide brauchen, ins Fundament,
+  statt abgeschrieben zu werden.
 - `docker/test-release-update.sh` nimmt die Namen der Anwendung aus `application.env` und `compose.yaml` in dem Ordner, den
   `APPLICATION_DIRECTORY` nennt: Repository, Projekt und Paket, Port und die Fassung, mit der der Dienst für
   Aktualisierungen kam (opengewerk/opengewerk-haustechnik#680). Warum: So prüft auch OpenGewerk Haustechnik nach jedem

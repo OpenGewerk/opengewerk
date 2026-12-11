@@ -2,10 +2,9 @@ import { parentPort } from 'node:worker_threads'
 
 import { newId } from '@opengewerk/platform-server'
 
-import type { DatanormCharset } from './charset.js'
+import type { DatanormCharset } from '@opengewerk/platform-server'
 import { type Holdings, ImportRefused, type ImportPlan, planImport } from './plan.js'
-import { type ReadDelivery, readDelivery } from './read.js'
-import { ZipRefused } from './zip.js'
+import { type ReadDelivery, readDelivery, ZipRefused } from '@opengewerk/platform-server'
 
 /**
  * Reading and planning an import from DATANORM (#297) in a thread of its

@@ -15,9 +15,9 @@ import {
   sellingCentsOf,
 } from '@opengewerk/domain'
 
-import type { CatalogueArticle } from './catalogue.js'
-import type { ReadDelivery } from './read.js'
-import type { PriceKind } from './records.js'
+import type { CatalogueArticle } from '@opengewerk/platform-server'
+import type { ReadDelivery } from '@opengewerk/platform-server'
+import type { PriceKind } from '@opengewerk/platform-server'
 
 /**
  * What an import of one supplier would do (#297), worked out from the files

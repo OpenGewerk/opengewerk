@@ -5,7 +5,7 @@ import { centsOf, headerOf, recordOf } from './records.js'
 import { filledLines, readDelivery } from './read.js'
 import { cp850, header, windows1252, zipOf } from './test-files.js'
 import { unitOf } from './units.js'
-import { deliveryTooLarge, unzip, ZipRefused } from './zip.js'
+import { deliveryTooLarge, unzipDelivery, ZipRefused } from './zip.js'
 
 /**
  * Reading DATANORM 4 (#297): the characters, the records, the articles put
@@ -460,9 +460,11 @@ describe('an archive', () => {
     // A byte of the packed data changed: the checksum no longer fits.
     damaged[44] = (damaged[44] ?? 0) ^ 0xff
 
-    expect(() => unzip(damaged)).toThrow(ZipRefused)
-    expect(() => unzip(archive, 10)).toThrow('Die Lieferung entpackt sich zu mehr als 400 MB.')
-    expect(() => unzip(archive.subarray(0, 30))).toThrow(
+    expect(() => unzipDelivery(damaged)).toThrow(ZipRefused)
+    expect(() => unzipDelivery(archive, 10)).toThrow(
+      'Die Lieferung entpackt sich zu mehr als 400 MB.',
+    )
+    expect(() => unzipDelivery(archive.subarray(0, 30))).toThrow(
       'Die Datei ist kein vollständiges ZIP-Archiv.',
     )
   })
