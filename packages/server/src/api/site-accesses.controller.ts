@@ -83,13 +83,6 @@ async function openAccess(
 }
 
 /**
- * The ways into a site (#286), kept by the office. Under `sites`, so that no
- * new prefix of the API has to be added in three places.
- *
- * None of these answers carries a value but `reveal`, which asks for it
- * explicitly and leaves a row that says who saw it and when.
- */
-/**
  * The moment a value is set, by the clock of the database in milliseconds and
  * at least a millisecond after the moment before (#1271). The delivery to a
  * device knows by it which value a row stands for, so every new value has to
@@ -103,6 +96,13 @@ function valueSetNow(again: boolean): SQL<Date> {
     : sql<Date>`${now}`
 }
 
+/**
+ * The ways into a site (#286), kept by the office. Under `sites`, so that no
+ * new prefix of the API has to be added in three places.
+ *
+ * None of these answers carries a value but `reveal`, which asks for it
+ * explicitly and leaves a row that says who saw it and when.
+ */
 @Controller('sites/:siteId/accesses')
 export class SiteAccessesController {
   constructor(

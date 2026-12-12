@@ -241,7 +241,17 @@ export function accessDelivery(config: {
               [field.valueSetAt]: each.valueSetAt,
             })) as never,
           )
-          .onConflictDoNothing()
+          // Only the row of this value for this device and person: the
+          // unique index over these five columns is what the table promises.
+          .onConflictDoNothing({
+            target: [
+              deliveries.tenantId,
+              deliveries.accessId,
+              deliveries.userId,
+              deliveries.deviceId,
+              deliveries.valueSetAt,
+            ],
+          })
       }
 
       return answered
