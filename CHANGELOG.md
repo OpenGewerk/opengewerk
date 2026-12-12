@@ -9,6 +9,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Die Zugänge sind ein Baustein des Fundaments: in `@opengewerk/platform-domain` die Regeln eines Zugangs und seines Werts
+  (`accessProblem`, die Längen, `AccessValueState`), in `@opengewerk/platform-server` der versiegelte Wert je Zugang
+  (`accessValues`), die Auslieferung des Werts an ein Gerät beim Abgleich und die Prüfung, ob ein Gerät einen Wert
+  aufgedeckt haben kann (`accessDelivery`), (opengewerk/opengewerk-haustechnik#654). Die Zugänge einer Baustelle nehmen
+  das von dort; ihre Tabellen, Rechte und Routen bleiben, und am Verhalten ändert sich nichts. Warum: Auch OpenGewerk
+  Haustechnik hängt Zugänge mit versiegeltem Code an Liegenschaften und Räume, und nach ADR 0010 zieht, was beide
+  brauchen, ins Fundament, statt abgeschrieben zu werden.
 - Der Leser von DATANORM liegt im Fundament (`@opengewerk/platform-server`, Ordner `datanorm/`): Zeichen, Archive,
   Sätze und der Katalog einer Lieferung, dazu in `@opengewerk/platform-domain` Preiseinheit, Metalle, Kupferangaben und
   die Einheiten, die er erkennt (opengewerk/opengewerk-haustechnik#652). Die Handwerkersoftware nimmt ihn von dort; ihr
@@ -22,6 +29,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Der Zeitpunkt, zu dem der Wert eines Zugangs an einer Baustelle gesetzt wird, kommt jetzt von der Datenbank und liegt immer mindestens eine Millisekunde nach dem vorigen (#1271). Er kam aus der Uhr des Servers, und zwei Werte in derselben Millisekunde oder ein Server mit nachgehender Uhr hätten einem Gerät den neuen Wert unter dem Zeitpunkt des alten ausliefern können.
 - Der Stapeltest „Sicherung und Rückspielen“ wartet vor der Momentaufnahme, bis die eigenen Läufe der Anwendung ihre
   Arbeit getan haben (der Haken `before_snapshot` in `test-material.sh`), hält sie dann bis zum Ende der Sicherung an, und
   weicht der Bestand nach dem Rückspielen ab, nennt er die Einträge, die das Protokoll seit der Momentaufnahme bekam

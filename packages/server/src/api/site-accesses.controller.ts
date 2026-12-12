@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common'
 import { accessProblem, type SiteAccessId, type SiteId } from '@opengewerk/domain'
 import { Database, pick, type SecretKey, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, type SQL, sql } from 'drizzle-orm'
 
 import { siteAccesses, siteAccessReveals, sites } from '../database/schema/index.js'
 import { forgetAccessValue, keepAccessValue, readAccessValue } from '../secrets/site-access.js'
@@ -83,6 +83,20 @@ async function openAccess(
 }
 
 /**
+ * The moment a value is set, by the clock of the database in milliseconds and
+ * at least a millisecond after the moment before (#1271). The delivery to a
+ * device knows by it which value a row stands for, so every new value has to
+ * move it, also within one millisecond or from a server whose clock is behind.
+ */
+function valueSetNow(again: boolean): SQL<Date> {
+  const now = sql`date_trunc('milliseconds', clock_timestamp())`
+
+  return again
+    ? sql<Date>`greatest(${now}, ${siteAccesses.valueSetAt} + interval '1 millisecond')`
+    : sql<Date>`${now}`
+}
+
+/**
  * The ways into a site (#286), kept by the office. Under `sites`, so that no
  * new prefix of the API has to be added in three places.
  *
@@ -144,7 +158,7 @@ export class SiteAccessesController {
           siteId: site.id,
           designation: access.designation ?? '',
           hint: access.hint ?? null,
-          valueSetAt: access.value === undefined ? null : new Date(),
+          valueSetAt: access.value === undefined ? null : valueSetNow(false),
         })
         .returning()
 
@@ -193,7 +207,7 @@ export class SiteAccessesController {
         .set({
           ...(access.designation === undefined ? {} : { designation: access.designation }),
           ...(access.hint === undefined ? {} : { hint: access.hint }),
-          ...(access.value === undefined ? {} : { valueSetAt: new Date() }),
+          ...(access.value === undefined ? {} : { valueSetAt: valueSetNow(true) }),
         })
         .where(eq(siteAccesses.id, existing.id))
         .returning()

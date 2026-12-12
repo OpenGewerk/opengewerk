@@ -6,7 +6,6 @@ import {
   type Operation,
   type OperationKind,
   type Permission,
-  type SiteAccessId,
   type TenantId,
 } from '@opengewerk/domain'
 import {
@@ -15,7 +14,7 @@ import {
   type SyncRoutes,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { and, eq, inArray, type SQL, sql } from 'drizzle-orm'
+import { and, eq, type SQL, sql } from 'drizzle-orm'
 
 import {
   accessesOfOpenJobs,
@@ -34,16 +33,10 @@ import {
   sitesWithOpenJobs,
 } from '../database/device-scope.js'
 import { formRecordsNarrowedBy, readableFormRecords } from '../database/form-record-rights.js'
-import {
-  siteAccessDeliveries,
-  contacts,
-  siteAccesses,
-  siteAccessReveals,
-  timeEntries,
-} from '../database/schema/index.js'
+import { contacts, siteAccessReveals, timeEntries } from '../database/schema/index.js'
 import { readRights } from '../database/read-rights.js'
 import { sync } from '../database/sync.js'
-import { readAccessValues } from '../secrets/site-access.js'
+import { siteAccessDelivery } from '../secrets/site-access.js'
 import { answerFor } from './database-errors.js'
 
 // The routes a device syncs through are the foundation's (ADR 0010): reading
@@ -235,7 +228,7 @@ export function permissionFor(
  * with the person, the device and when the value was set: what a showing from
  * that device is measured against.
  */
-export async function withAccessStates(
+export function withAccessStates(
   tx: TenantTransaction,
   key: SecretKey,
   tenantId: TenantId,
@@ -243,88 +236,7 @@ export async function withAccessStates(
   valued: ReadonlySet<string> | null,
   recipient: { readonly userId: string; readonly deviceId: string } | null,
 ): Promise<readonly ChangedRows[]> {
-  const rows = changes.find((change) => change.entity === 'site_accesses')?.rows ?? []
-  const live = rows.filter((row) => row['deletedAt'] === null)
-
-  if (live.length === 0) {
-    return changes
-  }
-
-  const ids = live.map((row) => row['id'] as SiteAccessId)
-  const values = await readAccessValues(tx, key, tenantId, ids)
-  // When each value was set, read again after the values. The row and the
-  // sealed value are two statements: a value set between them came out with
-  // the moment of the one before, on the device and in the record of who got
-  // which value. Every new value moves the moment, so a moment that is still
-  // the one of the row says the value read is the one of the row. Where it
-  // moved, the value waits for the next pull, which brings the row anew.
-  const setNow = new Map(
-    (
-      await tx
-        .select({ id: siteAccesses.id, valueSetAt: siteAccesses.valueSetAt })
-        .from(siteAccesses)
-        .where(inArray(siteAccesses.id, ids))
-    ).map((row) => [row.id as string, row.valueSetAt?.getTime() ?? null]),
-  )
-
-  const delivered: { readonly siteAccessId: SiteAccessId; readonly valueSetAt: Date }[] = []
-  const answered = changes.map((change) =>
-    change.entity !== 'site_accesses'
-      ? change
-      : {
-          entity: change.entity,
-          rows: change.rows.map((row) => {
-            if (row['deletedAt'] !== null) {
-              return row
-            }
-
-            const stored = values.get(row['id'] as SiteAccessId) ?? { state: 'none' as const }
-
-            if (
-              recipient &&
-              valued?.has(String(row['siteId'])) &&
-              stored.state === 'readable' &&
-              row['valueSetAt'] !== null &&
-              setNow.get(String(row['id'])) ===
-                new Date(row['valueSetAt'] as string | Date).getTime()
-            ) {
-              delivered.push({
-                siteAccessId: row['id'] as SiteAccessId,
-                valueSetAt: new Date(row['valueSetAt'] as string | Date),
-              })
-
-              return { ...row, valueState: stored.state, value: stored.value }
-            }
-
-            return { ...row, valueState: stored.state }
-          }),
-        },
-  )
-
-  if (recipient && delivered.length > 0) {
-    await tx
-      .insert(siteAccessDeliveries)
-      .values(
-        delivered.map(({ siteAccessId, valueSetAt }) => ({
-          tenantId,
-          siteAccessId,
-          userId: recipient.userId,
-          deviceId: recipient.deviceId,
-          valueSetAt,
-        })),
-      )
-      .onConflictDoNothing({
-        target: [
-          siteAccessDeliveries.tenantId,
-          siteAccessDeliveries.siteAccessId,
-          siteAccessDeliveries.userId,
-          siteAccessDeliveries.deviceId,
-          siteAccessDeliveries.valueSetAt,
-        ],
-      })
-  }
-
-  return answered
+  return siteAccessDelivery.answer(tx, key, tenantId, changes, valued, recipient)
 }
 
 /**

@@ -330,6 +330,29 @@ describe('an access to a site', () => {
     expect((await reveal()).value).toBe('neu-2')
   })
 
+  it('moves the moment of its value with every new value, also past a clock behind (#1271)', async () => {
+    const { site } = await siteWithJob('Uhr')
+    const access = await addAccess(site, { designation: 'Tor', value: 'alt-1' })
+    const id = String(access['id'])
+    const ahead = new Date(Date.now() + 3_600_000)
+
+    // As a server whose clock went an hour ahead set the value before.
+    const { rowCount } = await admin.query(
+      'update site_accesses set value_set_at = $2 where id = $1',
+      [id, ahead],
+    )
+
+    expect(rowCount).toBe(1)
+
+    const changed = await http()
+      .patch(`/sites/${site}/accesses/${id}`)
+      .set('x-test-identity', office())
+      .send({ value: 'neu-2' })
+      .expect(200)
+
+    expect(new Date(String(changed.body.valueSetAt)).getTime()).toBe(ahead.getTime() + 1)
+  })
+
   it('forgets its value at once when it is deleted', async () => {
     const { site } = await siteWithJob('Weg')
     const access = await addAccess(site, { designation: 'Briefkasten', value: 'Code 0000' })

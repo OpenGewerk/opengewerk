@@ -222,6 +222,7 @@ export type { CommandSurroundings } from './command-line.js'
 // application's.
 export * from './secrets/key.js'
 export * from './secrets/store.js'
+export * from './accesses/index.js'
 
 // Mail: addresses and host names as a mail server takes them, the one
 // transport, where a mail server may be and how it is asked, the mail server
