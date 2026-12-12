@@ -29,6 +29,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Der Zeitpunkt, zu dem der Wert eines Zugangs an einer Baustelle gesetzt wird, kommt jetzt von der Datenbank und liegt immer mindestens eine Millisekunde nach dem vorigen (#1271). Er kam aus der Uhr des Servers, und zwei Werte in derselben Millisekunde oder ein Server mit nachgehender Uhr hätten einem Gerät den neuen Wert unter dem Zeitpunkt des alten ausliefern können.
 - Der Stapeltest „Sicherung und Rückspielen“ wartet vor der Momentaufnahme, bis die eigenen Läufe der Anwendung ihre
   Arbeit getan haben (der Haken `before_snapshot` in `test-material.sh`), hält sie dann bis zum Ende der Sicherung an, und
   weicht der Bestand nach dem Rückspielen ab, nennt er die Einträge, die das Protokoll seit der Momentaufnahme bekam

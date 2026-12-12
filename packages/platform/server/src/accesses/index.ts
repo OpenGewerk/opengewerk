@@ -72,6 +72,8 @@ export interface AccessTable {
    * When the value was last set, as a column that reads as a `Date`: the
    * delivery compares the moment of the row with the one it reads again, and a
    * column in the mode `string` would never match and hand out no value.
+   * Every new value has to move it by at least a millisecond, the precision
+   * of a `Date`, or a row of the value before would be taken for the new one.
    */
   readonly valueSetAt: PgColumn & { readonly _: { readonly dataType: 'date' } }
 }
