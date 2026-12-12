@@ -68,7 +68,12 @@ export function accessValues<const Purpose extends string>(
 export interface AccessTable {
   readonly table: PgTable
   readonly id: PgColumn
-  readonly valueSetAt: PgColumn
+  /**
+   * When the value was last set, as a column that reads as a `Date`: the
+   * delivery compares the moment of the row with the one it reads again, and a
+   * column in the mode `string` would never match and hand out no value.
+   */
+  readonly valueSetAt: PgColumn & { readonly _: { readonly dataType: 'date' } }
 }
 
 /**
