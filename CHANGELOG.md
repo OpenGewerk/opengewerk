@@ -9,6 +9,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Die Zugänge sind ein Baustein des Fundaments: in `@opengewerk/platform-domain` die Regeln eines Zugangs und seines Werts
+  (`accessProblem`, die Längen, `AccessValueState`), in `@opengewerk/platform-server` der versiegelte Wert je Zugang
+  (`accessValues`), die Auslieferung des Werts an ein Gerät beim Abgleich und die Prüfung, ob ein Gerät einen Wert
+  aufgedeckt haben kann (`accessDelivery`), (opengewerk/opengewerk-haustechnik#654). Die Zugänge einer Baustelle nehmen
+  das von dort; ihre Tabellen, Rechte und Routen bleiben, und am Verhalten ändert sich nichts. Warum: Auch OpenGewerk
+  Haustechnik hängt Zugänge mit versiegeltem Code an Liegenschaften und Räume, und nach ADR 0010 zieht, was beide
+  brauchen, ins Fundament, statt abgeschrieben zu werden.
 - Der Leser von DATANORM liegt im Fundament (`@opengewerk/platform-server`, Ordner `datanorm/`): Zeichen, Archive,
   Sätze und der Katalog einer Lieferung, dazu in `@opengewerk/platform-domain` Preiseinheit, Metalle, Kupferangaben und
   die Einheiten, die er erkennt (opengewerk/opengewerk-haustechnik#652). Die Handwerkersoftware nimmt ihn von dort; ihr
