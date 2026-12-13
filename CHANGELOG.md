@@ -9,6 +9,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Der eigene Kalender ist ein Baustein des Fundaments: in `@opengewerk/platform-domain` die Datei im Format iCalendar
+  (`calendarFileOf`, `calendarEventLines`, `calendarText`, `folded`), jetzt auch mit ganzen Tagen ohne Uhrzeit, und mit
+  dem Namen der Anwendung und der Domäne der UID als Argument; in `@opengewerk/platform-server` die Tabelle der Adressen
+  als Fabrik (`calendarFeedsSchema`) und das Erzeugen, Beenden und Finden einer Adresse. Die Handwerkersoftware nimmt
+  beides, ohne Migration und mit derselben Datei wie bisher, denn OpenGewerk Haustechnik bekommt dasselbe Abo für die
+  Termine ihrer Leute (opengewerk/opengewerk-haustechnik#659).
 - Die Zugänge sind ein Baustein des Fundaments: in `@opengewerk/platform-domain` die Regeln eines Zugangs und seines Werts
   (`accessProblem`, die Längen, `AccessValueState`), in `@opengewerk/platform-server` der versiegelte Wert je Zugang
   (`accessValues`), die Auslieferung des Werts an ein Gerät beim Abgleich und die Prüfung, ob ein Gerät einen Wert

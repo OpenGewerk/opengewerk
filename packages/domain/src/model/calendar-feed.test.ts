@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  type CalendarEntry,
-  calendarOf,
-  calendarText,
-  folded,
-  inCalendarFeed,
-} from './calendar-feed.js'
+import { type CalendarEntry, calendarText, folded } from '@opengewerk/platform-domain'
+
+import { calendarOf, inCalendarFeed } from './calendar-feed.js'
 
 /** The octets of a text in UTF-8, counted the way a URL spells them out. */
 function octets(text: string): number {
