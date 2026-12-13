@@ -143,7 +143,9 @@ export function calendarEventLines(
     )
 
     if (entry.rrule !== null) {
-      lines.push(`RRULE:${entry.rrule}`)
+      // A rule the application checked when it was stored; a line break still
+      // goes, so that no rule opens a line of its own.
+      lines.push(`RRULE:${entry.rrule.replace(/[\r\n]/g, '')}`)
 
       if (entry.exdates.length > 0) {
         // The day taken out, at the clock time the series begins: that is the

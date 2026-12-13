@@ -79,6 +79,20 @@ describe('a calendar file', () => {
     )
   })
 
+  it('opens no line of its own from a rule with a line break', () => {
+    const series: CalendarEntry = {
+      ...event,
+      startsAt: new Date('2031-01-14T06:00:00Z'),
+      endsAt: new Date('2031-01-14T07:30:00Z'),
+      rrule: 'FREQ=WEEKLY\r\nATTENDEE:mailto:x@example.org',
+      exdates: [],
+    }
+    const file = linesOf(calendarFileOf('Termine', [series], product))
+
+    expect(file).toContain('RRULE:FREQ=WEEKLYATTENDEE:mailto:x@example.org')
+    expect(file.filter((line) => line.startsWith('ATTENDEE'))).toEqual([])
+  })
+
   it('is a calendar without events for an empty list, which empties a subscribed one', () => {
     const file = linesOf(calendarFileOf('Termine', [], product))
 
