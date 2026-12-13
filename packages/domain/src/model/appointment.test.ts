@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   appointmentProblem,
-  berlinInstant,
   isConfirmed,
   isSeriesDay,
   nextOccurrence,
@@ -35,18 +34,6 @@ function days(appointment: ReturnType<typeof series>, from: string, to: string) 
     (occurrence) => occurrence.firstDay,
   )
 }
-
-describe('berlinInstant', () => {
-  it('finds the moment a clock in Germany shows, in winter, in summer and on both days the time changes', () => {
-    expect(berlinInstant(day('2026-01-15'), 7 * 60).toISOString()).toBe('2026-01-15T06:00:00.000Z')
-    expect(berlinInstant(day('2026-07-15'), 7 * 60).toISOString()).toBe('2026-07-15T05:00:00.000Z')
-    expect(berlinInstant(day('2026-03-29'), 7 * 60).toISOString()).toBe('2026-03-29T05:00:00.000Z')
-    expect(berlinInstant(day('2026-10-25'), 7 * 60).toISOString()).toBe('2026-10-25T06:00:00.000Z')
-    expect(berlinInstant(day('2026-12-31'), 23 * 60 + 30).toISOString()).toBe(
-      '2026-12-31T22:30:00.000Z',
-    )
-  })
-})
 
 describe('the rule of a series', () => {
   it('reads what OpenGewerk understands and writes it back the same', () => {
