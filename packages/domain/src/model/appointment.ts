@@ -1,4 +1,10 @@
-import { addDays, berlinClock, type IsoDate, type Synced } from '@opengewerk/platform-domain'
+import {
+  addDays,
+  berlinClock,
+  berlinInstant,
+  type IsoDate,
+  type Synced,
+} from '@opengewerk/platform-domain'
 
 import type { AppointmentId, AppointmentPersonId, JobId } from './identifier.js'
 
@@ -61,27 +67,6 @@ function dayParts(on: IsoDate): [number, number, number] {
   const [year, month, day] = on.split('-').map(Number)
 
   return [year ?? 0, month ?? 1, day ?? 1]
-}
-
-/** Minutes the clock in Germany is ahead of UTC at a moment: 60 in winter, 120 in summer. */
-function berlinOffset(at: number): number {
-  const { day, minute } = berlinClock(new Date(at))
-  const [year, month, date] = dayParts(day)
-  const wall = Date.UTC(year, month - 1, date) + minute * 60_000
-
-  return Math.round((wall - Math.floor(at / 60_000) * 60_000) / 60_000)
-}
-
-/**
- * The moment a clock in Germany shows a minute of a day. Asked twice, because
- * the offset of the guess can be the one on the other side of a change of time.
- */
-export function berlinInstant(on: IsoDate, minute: number): Date {
-  const [year, month, date] = dayParts(on)
-  const wall = Date.UTC(year, month - 1, date) + minute * 60_000
-  const first = wall - berlinOffset(wall) * 60_000
-
-  return new Date(wall - berlinOffset(first) * 60_000)
 }
 
 /** The day and minute of a moment in Germany. */
