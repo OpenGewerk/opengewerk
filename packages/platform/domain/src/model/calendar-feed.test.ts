@@ -65,6 +65,20 @@ describe('a calendar file', () => {
     ])
   })
 
+  it('takes the day in Germany, also shortly after midnight there', () => {
+    const late: CalendarEntry = {
+      ...event,
+      startsAt: new Date('2031-07-13T22:30:00Z'),
+      endsAt: new Date('2031-07-13T23:00:00Z'),
+      rrule: null,
+      exdates: [],
+    }
+
+    expect(linesOf(calendarFileOf('Termine', [late], product))).toContain(
+      'DTSTART;TZID=Europe/Berlin:20310714T003000',
+    )
+  })
+
   it('is a calendar without events for an empty list, which empties a subscribed one', () => {
     const file = linesOf(calendarFileOf('Termine', [], product))
 
