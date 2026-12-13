@@ -49,7 +49,14 @@ export interface FoundCalendar {
 
 /** The address of a calendar, under the address of the instance. */
 export function calendarAddress(origin: string, token: string): string {
-  return `${origin.replace(/\/+$/, '')}/calendar/${token}.ics`
+  // The slashes at the end go one by one, without a pattern that backtracks.
+  let end = origin.length
+
+  while (end > 0 && origin[end - 1] === '/') {
+    end -= 1
+  }
+
+  return `${origin.slice(0, end)}/calendar/${token}.ics`
 }
 
 export async function ownCalendar(
