@@ -167,7 +167,8 @@ export interface SyncApplication<Sender> {
    * answered as any taken id, a refusal as a check gives one where what the
    * row needs is not there, and nothing where the sync writes the row as
    * always. It decides for this one operation: every other operation of the
-   * transmission stays within what the sender sees.
+   * transmission stays within what the sender sees, save the record this
+   * transmission made itself, as with every record the sync writes.
    */
   readonly insert?: (
     context: SyncCheckContext<Sender>,
@@ -977,6 +978,19 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
 
         if (ownWrite === 'taken') {
           throw new IdTaken()
+        }
+
+        // Anything else than these four is a mistake of the application, and
+        // no row the receipt could stand for.
+        const said: unknown = ownWrite
+
+        if (
+          said !== undefined &&
+          said !== 'written' &&
+          said !== 'taken' &&
+          (typeof said !== 'object' || said === null)
+        ) {
+          throw new Error(`The application answered a create with ${String(said)}`)
         }
 
         // Refused as a check refuses: the one operation, in words or as a conflict.
