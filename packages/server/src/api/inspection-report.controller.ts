@@ -33,6 +33,7 @@ import {
   reportedInstallations,
   siteHead,
 } from './site-reports.js'
+import { encodedFileName } from './content-disposition.js'
 
 /**
  * The test of the electrical installation of a site (#302), as one PDF: the
@@ -139,7 +140,7 @@ export class InspectionReportController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `inline; filename="Pruefung.pdf"; filename*=UTF-8''${encodeURIComponent(`${name}.pdf`)}`,
+      disposition: `inline; filename="Pruefung.pdf"; filename*=UTF-8''${encodedFileName(`${name}.pdf`)}`,
       length: bytes.byteLength,
     })
   }

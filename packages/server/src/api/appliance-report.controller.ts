@@ -24,6 +24,7 @@ import { type ApplianceReport, applianceReportJob } from '../forms/appliance-rep
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import { readableHead, reportedAppliances, siteHead } from './site-reports.js'
+import { encodedFileName } from './content-disposition.js'
 
 /**
  * The report of a site after DGUV Vorschrift 3 (#303), as a PDF: every
@@ -86,7 +87,7 @@ export class ApplianceReportController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `inline; filename="Pruefbericht.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `inline; filename="Pruefbericht.pdf"; filename*=UTF-8''${encodedFileName(name)}`,
       length: bytes.byteLength,
     })
   }

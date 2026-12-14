@@ -43,6 +43,7 @@ import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles } from './document-files.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
+import { encodedFileName } from './content-disposition.js'
 
 /** A message with the instructions of a call, as the office lists it. */
 export interface CallMail {
@@ -194,7 +195,7 @@ export class CallInstructionsController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `inline; filename="Belehrungen.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `inline; filename="Belehrungen.pdf"; filename*=UTF-8''${encodedFileName(name)}`,
       length: bytes.byteLength,
     })
   }

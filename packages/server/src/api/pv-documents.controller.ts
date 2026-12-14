@@ -61,6 +61,7 @@ import {
   withPhotosOf,
 } from './protocol-photos.js'
 import { readableHead, siteHead } from './site-reports.js'
+import { encodedFileName } from './content-disposition.js'
 
 /** A handover as the office lists it. */
 export interface PvHandoverEntry {
@@ -499,7 +500,7 @@ export function pdf(response: Response, bytes: Uint8Array, name: string): Stream
 
   return new StreamableFile(Buffer.from(bytes), {
     type: 'application/pdf',
-    disposition: `inline; filename="Unterlagen.pdf"; filename*=UTF-8''${encodeURIComponent(`${name}.pdf`)}`,
+    disposition: `inline; filename="Unterlagen.pdf"; filename*=UTF-8''${encodedFileName(`${name}.pdf`)}`,
     length: bytes.byteLength,
   })
 }

@@ -51,6 +51,7 @@ import {
 import { personLeads } from '../privacy/erasure.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
+import { encodedFileName } from './content-disposition.js'
 
 /** The reason the change log gives what whoever leads wrote for the record. */
 const recordReason = 'privacy.record'
@@ -309,7 +310,7 @@ export class PrivacyDocumentsController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `attachment; filename="Datenschutz.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `attachment; filename="Datenschutz.pdf"; filename*=UTF-8''${encodedFileName(name)}`,
       length: bytes.byteLength,
     })
   }

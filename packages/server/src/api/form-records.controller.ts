@@ -51,6 +51,7 @@ import { DocumentFiles } from './document-files.js'
 import { readableValues } from './protocol-values.js'
 import { type ProtocolPhotoSource, protocolPhotoSource, withPhotos } from './protocol-photos.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
+import { encodedFileName } from './content-disposition.js'
 
 /** "Gewährleistung bis 05.11.2031: fünf Jahre ab der Abnahme (§ 634a Abs. 1 Nr. 2 BGB)." and the parts, where they end sooner (#310). */
 export function warrantyNotes(
@@ -215,7 +216,7 @@ export class FormRecordsController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `inline; filename="Protokoll.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `inline; filename="Protokoll.pdf"; filename*=UTF-8''${encodedFileName(name)}`,
       length: bytes.byteLength,
     })
   }

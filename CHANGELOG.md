@@ -61,6 +61,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Jeder Download kodiert den Dateinamen in `filename*` jetzt nach RFC 5987, auch `'`, `(`, `)` und `*` (#1277). Warum:
+  `encodeURIComponent` ließ diese Zeichen stehen, und ein Titel wie „Widerruf (Muster)“ ergab einen Kopf, den ein
+  strenger Leser ablehnt. Bisher kodierte nur das PDF eines Belegs nach; jetzt nehmen alle elf Downloads denselben Weg.
+
 - Mahnungen und ihre Stornos zählen bei der Löschung eines Kunden als Buchungsbelege, nicht mehr als Geschäftsbriefe
   (#1275). Warum: Sie buchen ins Journal, und ein Kunde, dessen jüngster Beleg eine Mahnung war, hätte vor dem Ende
   der Frist für Buchungsbelege gelöscht werden können.

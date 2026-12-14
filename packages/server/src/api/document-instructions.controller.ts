@@ -44,6 +44,7 @@ import { headingOf } from '../documents/template.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles } from './document-files.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
+import { encodedFileName } from './content-disposition.js'
 
 type DocumentRow = typeof documents.$inferSelect
 
@@ -407,7 +408,7 @@ export class DocumentInstructionsController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `inline; filename="Belehrung.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `inline; filename="Belehrung.pdf"; filename*=UTF-8''${encodedFileName(name)}`,
       length: bytes.byteLength,
     })
   }

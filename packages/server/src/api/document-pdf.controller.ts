@@ -29,6 +29,7 @@ import { headingOf } from '../documents/template.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles, issuedHeading } from './document-files.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
+import { encodedFileName } from './content-disposition.js'
 
 /** What the first transaction found out about the document. */
 type Found =
@@ -73,13 +74,7 @@ function disposition(printed: Printed): string {
         ? 'Unterschrieben.pdf'
         : 'Entwurf.pdf'
 
-  // RFC 5987 knows no ' ( ) * as characters of a value, which encodeURIComponent leaves.
-  const encoded = encodeURIComponent(name).replaceAll(
-    /['()*]/g,
-    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
-
-  return `inline; filename="${plain}"; filename*=UTF-8''${encoded}`
+  return `inline; filename="${plain}"; filename*=UTF-8''${encodedFileName(name)}`
 }
 
 /**

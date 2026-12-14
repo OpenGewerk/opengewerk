@@ -61,6 +61,7 @@ import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles } from './document-files.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
+import { encodedFileName } from './content-disposition.js'
 
 /** The reasons the change log gives the three steps of a request. */
 const recordReason = 'privacy.access_request'
@@ -338,7 +339,7 @@ export class AccessRequestsController {
 
     return new StreamableFile(Readable.from(zipPieces(entries, moment)), {
       type: 'application/zip',
-      disposition: `attachment; filename="Auskunft.zip"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `attachment; filename="Auskunft.zip"; filename*=UTF-8''${encodedFileName(name)}`,
     })
   }
 
