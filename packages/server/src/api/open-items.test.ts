@@ -524,6 +524,38 @@ describe('a payment', () => {
     }
   })
 
+  /**
+   * Bookkeeping enters what came in with nothing but `payment.write`, and
+   * neither writes a document nor the device's records (#325).
+   */
+  it('is recorded, read and reversed by bookkeeping, which writes no document', async () => {
+    const bookkeeping = as(north.id, 'bookkeeping')
+    const invoice = await issued(north)
+    const answer = await http()
+      .post('/payments')
+      .set('x-test-identity', bookkeeping)
+      .send({
+        customerId: north.customerId,
+        receivedOn: today,
+        amountCents: 10_000,
+        shares: [{ documentId: invoice.id, amountCents: 10_000 }],
+      })
+      .expect(201)
+    const { payment } = answer.body as { payment: { id: string } }
+
+    await http().get('/payments/open-items').set('x-test-identity', bookkeeping).expect(200)
+    await http()
+      .post(`/payments/${payment.id}/reversal`)
+      .set('x-test-identity', bookkeeping)
+      .send({})
+      .expect(200)
+    await http()
+      .post('/documents')
+      .set('x-test-identity', bookkeeping)
+      .send({ customerId: north.customerId, kind: 'quote' })
+      .expect(403)
+  })
+
   it('of another business is not there', async () => {
     const invoice = await issued(north)
     const { payment } = await paid(north, {
