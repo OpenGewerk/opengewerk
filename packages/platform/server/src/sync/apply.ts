@@ -162,7 +162,9 @@ export interface SyncApplication<Sender> {
    * sender no longer sees, written through a function of the database that
    * checks for itself what the trace needs. Asked after every check and
    * `complete`, with the values as they would be written, inside the
-   * savepoint of the create. It answers `written` once it wrote the row under
+   * savepoint of the create. It writes the values it is handed, adding at most
+   * what the row derives where it is written, as its place; `afterWrite` is
+   * shown the values as handed. It answers `written` once it wrote the row under
    * the id of the operation, `taken` where that id is taken, which is
    * answered as any taken id, a refusal as a check gives one where what the
    * row needs is not there, and nothing where the sync writes the row as

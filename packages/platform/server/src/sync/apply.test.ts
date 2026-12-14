@@ -1758,9 +1758,10 @@ describe('applying what a device queued up', () => {
 
         taken.push(recordId)
 
+        // The values it is handed, as the sync would write them.
         const written = await tx
           .insert(notes)
-          .values({ id: recordId as never, tenantId, text: 'von der Anwendung' })
+          .values({ id: recordId as never, tenantId, text: values['text'] as string })
           .onConflictDoNothing({ target: notes.id })
           .returning({ id: notes.id })
 
@@ -1798,7 +1799,7 @@ describe('applying what a device queued up', () => {
     )
 
     expect(Object.fromEntries(rows.map((row) => [row.id, row.text]))).toEqual({
-      [own]: 'von der Anwendung',
+      [own]: 'selbst',
       [plain]: 'wie immer',
     })
   })
