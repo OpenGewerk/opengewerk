@@ -471,8 +471,11 @@ cp -R "$work/pack/opengewerk/." "$work/install/"
 jq -n '{id: "15151515-2222-4333-8444-555555555555", version: "1.1.0", from: "1.0.0", by: "Moritz Beispiel",
   state: "failed", reason: null, step: 3, started_at: "2026-11-24T10:00:00Z", finished_at: "2026-11-24T10:01:00Z", log: []}' > "$run"
 request 16161616-2222-4333-8444-555555555555 1.1.0
+[ -e "$refusal" ] || fail 'vor dem neuen Versuch liegt keine Ablehnung, der Test prüft so nichts'
 round
 started || fail 'ein neuer Versuch nach einem Abbruch startete nicht'
+# A run takes the request turned away before with it, and the name in it (#1266).
+[ ! -e "$refusal" ] || fail 'nach dem Start eines Laufs liegt noch die Ablehnung davor, mit dem Namen dessen, der sie gab'
 [ "$(field .from "$run")" = 1.0.0 ] || fail 'der neue Versuch nennt nicht die Fassung, von der er ausging'
 jq '.state = "succeeded"' "$run" > "$run.new" && mv "$run.new" "$run"
 refused 17171717-2222-4333-8444-555555555555 1.1.0 current

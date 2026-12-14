@@ -11,7 +11,8 @@
 #                   installation and whether it can be updated from the
 #                   office at all, and why not
 #   run.json        the last update that ran, its step and how it ended
-#   refusal.json    the last request turned away, and why
+#   refusal.json    the last request turned away, and why, until the next
+#                   update starts
 #   taken           the ID of the last request taken, so that none is taken
 #                   twice
 #   alive           when this service last went round, so that the office
@@ -270,6 +271,10 @@ take_request() {
     id: $id, version: $version, from: $from, by: $by, state: "running", reason: null,
     step: 0, started_at: $at, finished_at: null, log: []
   }' | write_json "$status_path/run.json"
+  # The request turned away before goes with the run that follows it: it
+  # names who asked, and run.json names the request now, so nothing needs it
+  # any more (#1266). Otherwise it stayed until the next request turned away.
+  rm -f "$status_path/refusal.json"
   say "Aktualisierung $id von $from auf $version, angestoßen von $by."
 
   # Beside Compose and not under it: the update replaces this service, and

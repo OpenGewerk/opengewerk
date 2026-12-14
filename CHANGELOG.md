@@ -61,6 +61,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Der Dienst für Aktualisierungen entfernt die letzte Ablehnung, sobald ein Update beginnt (#1266). Warum: Sie nennt,
+  wer den abgelehnten Auftrag gab, und blieb bisher liegen, bis der nächste Auftrag abgelehnt wurde, nach lauter
+  gelungenen Läufen also ohne Ende. Jetzt liegt der Name dort höchstens bis zum nächsten Auftrag, wie im Auftrag selbst.
+
 - Die Downloads der Handwerkersoftware kodieren den Dateinamen in `filename*` jetzt nach RFC 5987, auch `'`, `(`, `)`
   und `*` (#1277). Warum: `encodeURIComponent` ließ diese Zeichen stehen, und ein Titel wie „Widerruf (Muster)“ ergab
   einen Kopf, den ein strenger Leser ablehnt. Bisher kodierte so nur `dispositionFor` im Fundament (Anhänge, Tabellen)
