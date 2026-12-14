@@ -61,6 +61,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Kommt die Antwort auf das Ändern oder Entfernen eines Datensatzes, der nur mit Verbindung gespeichert wird, erst an,
+  nachdem sich jemand anderes angemeldet hat, sagt das Formular jetzt genau das, statt „Das geht nur mit Verbindung“
+  (#1267). Dasselbe gilt für den Abgleich, der dann nicht mehr „Keine Verbindung“ meldet. Warum: Eine Verbindung war
+  da, die Antwort gehörte nur zur Anmeldung davor. Der Sync-Client des Fundaments nahm sie als fehlende Verbindung,
+  das traf beide Anwendungen.
+
 - Die Downloads der Handwerkersoftware kodieren den Dateinamen in `filename*` jetzt nach RFC 5987, auch `'`, `(`, `)`
   und `*` (#1277). Warum: `encodeURIComponent` ließ diese Zeichen stehen, und ein Titel wie „Widerruf (Muster)“ ergab
   einen Kopf, den ein strenger Leser ablehnt. Bisher kodierte so nur `dispositionFor` im Fundament (Anhänge, Tabellen)

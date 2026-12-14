@@ -35,6 +35,7 @@ import {
   type UnownedChanges,
 } from './store.js'
 import {
+  AnsweredForAnotherAccount,
   isForbidden,
   isOtherAccount,
   isRefusedForGood,
@@ -984,8 +985,10 @@ export class SyncClient {
       // it is the same answer the merge would have given, and it says the
       // change has to wait for a network rather than that it was lost. A
       // refusal is an answer and brings its own sentence, which the screen
-      // shows instead (#254).
-      if (error instanceof RequestRefused) {
+      // shows instead (#254). So does an answer that came after another
+      // account took the page over: there was a connection, the answer only
+      // belonged to the sign-in before (opengewerk#1267).
+      if (error instanceof RequestRefused || error instanceof AnsweredForAnotherAccount) {
         this.publish(troubled('change_refused', error.message))
 
         return { outcome: 'refused', reason: 'online_only', fields: [], message: error.message }
@@ -1286,9 +1289,11 @@ export class SyncClient {
       // server's sentence, a missing right or an address the instance does not
       // trust, and the device stays open (#254). That is an answer and not a
       // missing connection, and the state says which of the two it was (#545).
+      // An answer that came after another account took the page over is an
+      // answer as well, with a sentence of its own (opengewerk#1267).
       this.publish({
         exchanging: false,
-        ...(error instanceof RequestRefused
+        ...(error instanceof RequestRefused || error instanceof AnsweredForAnotherAccount
           ? troubled('exchange_refused', error.message)
           : troubled('unreachable', 'Keine Verbindung. Die Änderungen bleiben auf dem Gerät.')),
       })
