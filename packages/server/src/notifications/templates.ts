@@ -245,6 +245,7 @@ const asObject: Readonly<Record<DocumentKind, string>> = {
   cancellation_invoice: 'die Stornorechnung',
   recurring_invoice: 'die Dauerrechnung',
   dunning_notice: 'die Mahnung',
+  dunning_cancellation: 'das Storno einer Mahnung',
 }
 
 function objectOf(content: Pick<DocumentContent, 'kind' | 'deductions'>): string {

@@ -147,22 +147,10 @@ export class DunningController {
     }
 
     return this.database.forTenant(identity, async (tx) => {
-      const [notice] = await tx
-        .select()
-        .from(dunningNotices)
-        .where(eq(dunningNotices.documentId, id as never))
-
-      if (notice === undefined) {
-        throw new NotFoundException()
-      }
-
-      const invoices = await tx
-        .select({ invoiceId: dunningNoticeInvoices.invoiceId })
-        .from(dunningNoticeInvoices)
-        .where(eq(dunningNoticeInvoices.documentId, id as never))
-
       const [document] = await tx
         .select({
+          kind: documents.kind,
+          predecessorDocumentId: documents.predecessorDocumentId,
           customerId: documents.customerId,
           documentDate: documents.documentDate,
           status: documents.status,
@@ -173,14 +161,40 @@ export class DunningController {
         .where(and(eq(documents.id, id as never), isNull(documents.deletedAt)))
 
       // A draft deleted since is gone with its notice.
-      if (document === undefined) {
+      if (
+        document === undefined ||
+        (document.kind !== 'dunning_notice' && document.kind !== 'dunning_cancellation')
+      ) {
         throw new NotFoundException()
       }
+
+      // The cancellation of a reminder (#1261) shows the head of the reminder
+      // it takes back and its own figures, which turn round the claim.
+      const noticeOf =
+        document.kind === 'dunning_cancellation' ? document.predecessorDocumentId : id
+
+      const [notice] =
+        noticeOf === null
+          ? []
+          : await tx
+              .select()
+              .from(dunningNotices)
+              .where(eq(dunningNotices.documentId, noticeOf as never))
+
+      if (notice === undefined) {
+        throw new NotFoundException()
+      }
+
+      const invoices = await tx
+        .select({ invoiceId: dunningNoticeInvoices.invoiceId })
+        .from(dunningNoticeInvoices)
+        .where(eq(dunningNoticeInvoices.documentId, noticeOf as never))
+      const frozen = document.content === null ? null : currentContent(document.content as never)
       // An issued reminder says what it froze; a draft what it asks for as it
       // stands, worked out as it will be frozen.
       const figures =
-        document.status !== 'draft' && document.content !== null
-          ? { dunning: currentContent(document.content as never).dunning }
+        document.status !== 'draft' && frozen !== null
+          ? { dunning: frozen.dunning }
           : await dunningContentOf(tx, shippedRules, {
               id,
               customerId: document.customerId,
@@ -202,6 +216,11 @@ export class DunningController {
         text: notice.text,
         invoiceIds: invoices.map((row) => row.invoiceId),
         figures: figures?.dunning ?? null,
+        // The reminder a cancellation takes back, as it names it.
+        cancels:
+          document.kind === 'dunning_cancellation' && frozen?.corrects
+            ? { number: frozen.corrects.number, documentDate: frozen.corrects.documentDate }
+            : null,
       }
     })
   }

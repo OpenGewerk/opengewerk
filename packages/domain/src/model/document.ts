@@ -47,6 +47,12 @@ export const documentKinds = [
    * 10.12.2026). Payments go to it as to an invoice.
    */
   'dunning_notice',
+  /**
+   * Storno einer Mahnung (#1261): takes back what a reminder asked for on top
+   * of its invoices, with its booking, the way a cancellation invoice takes
+   * back an invoice. Made in one step out of the reminder and nothing else.
+   */
+  'dunning_cancellation',
 ] as const
 
 export type DocumentKind = (typeof documentKinds)[number]
@@ -153,7 +159,8 @@ export function successorsOf(kind: DocumentKind): readonly DocumentKind[] {
  *
  * What has left the chain does not count. A cancelled invoice frees its
  * predecessor for the invoice that replaces it, and a cancellation or a
- * credit note names the invoice it corrects without being a link after it. A
+ * credit note names the invoice it corrects without being a link after it, as
+ * the cancellation of a reminder names its reminder (#1261). A
  * deleted draft does not count either; that is left to whoever reads the
  * rows, because a deleted record is not in front of the office at all.
  */
@@ -164,6 +171,7 @@ export function continuesChain(successor: {
   return (
     successor.kind !== 'cancellation_invoice' &&
     successor.kind !== 'credit_note' &&
+    successor.kind !== 'dunning_cancellation' &&
     successor.status !== 'cancelled'
   )
 }
@@ -216,6 +224,23 @@ export const cancellableKinds: readonly DocumentKind[] = [
 
 export function isCancellable(kind: DocumentKind): boolean {
   return cancellableKinds.includes(kind)
+}
+
+/**
+ * The kind of the document that cancels an issued one of this kind, or null
+ * where none does. An invoice is cancelled by a cancellation invoice; a
+ * reminder of the Mahnwesen by a cancellation of its own (#1261), which is no
+ * invoice, names no supply and asks for no tax, and takes its number from the
+ * reminders.
+ */
+export function cancelledBy(
+  kind: DocumentKind,
+): 'cancellation_invoice' | 'dunning_cancellation' | null {
+  if (isCancellable(kind)) {
+    return 'cancellation_invoice'
+  }
+
+  return kind === 'dunning_notice' ? 'dunning_cancellation' : null
 }
 
 /**
@@ -314,11 +339,34 @@ export function whyFixed(document: {
         'dieser Stand. Soll sich etwas ändern, entsteht dafür ein neuer Beleg.'
       )
     case 'cancelled':
+      // A reminder is taken back by a cancellation of its own (#1261).
+      if (document.kind === 'dunning_notice') {
+        return (
+          'Die Mahnung ist storniert und wird nicht mehr geändert. Das Storno hebt sie auf, beide ' +
+          'bleiben in den Büchern. Im Mahnwesen zählt sie nicht mehr, weder als Stufe noch für den ' +
+          'Verzug.'
+        )
+      }
+
       return (
         'Der Beleg ist storniert und wird nicht mehr geändert. Die Stornorechnung hebt ihn auf, ' +
         'beide bleiben in den Büchern.'
       )
     case 'issued':
+      if (document.kind === 'dunning_notice') {
+        return (
+          'Die Mahnung ist festgeschrieben und wird nicht mehr geändert. Zurückgenommen wird sie ' +
+          'durch ein Storno.'
+        )
+      }
+
+      if (document.kind === 'dunning_cancellation') {
+        return (
+          'Das Storno ist festgeschrieben und wird nicht mehr geändert. Es nimmt die Mahnung ' +
+          'zurück, die es nennt; ist wieder eine Mahnung nötig, entsteht dafür eine neue.'
+        )
+      }
+
       if (document.kind === 'cancellation_invoice') {
         return (
           'Die Stornorechnung ist festgeschrieben und wird nicht mehr geändert. Soll die Leistung ' +

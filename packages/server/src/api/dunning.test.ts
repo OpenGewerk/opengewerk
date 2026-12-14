@@ -1233,3 +1233,270 @@ describe('the Mahnwesen (#328)', () => {
     ).rejects.toMatchObject({ code: 'OG001' })
   })
 })
+
+describe('the cancellation of a reminder (#1261)', () => {
+  async function levels(of: Business) {
+    await http()
+      .put('/dunning/levels')
+      .set('x-test-identity', as(of.id, 'owner'))
+      .send({
+        levels: [
+          { name: 'Zahlungserinnerung', afterDays: 5, termDays: 7, feeConsumerCents: 0 },
+          { name: '1. Mahnung', afterDays: 14, termDays: 7, feeConsumerCents: 0 },
+          { name: '2. Mahnung', afterDays: 14, termDays: 7, feeConsumerCents: 0 },
+        ],
+      })
+      .expect(200)
+  }
+
+  function cancel(of: Business, id: string) {
+    return http().post(`/documents/${id}/cancellation`).set('x-test-identity', of.office).send({})
+  }
+
+  async function statusOf(id: string) {
+    const { rows } = await admin.query<{ status: string }>(
+      'select status from documents where id = $1',
+      [id],
+    )
+
+    return rows[0]?.status
+  }
+
+  it('takes back its claim and its booking, and leaves it out of the Mahnwesen', async () => {
+    const north = await business('Elektro Nord GmbH')
+    const hoffmann = await customer(north)
+
+    await levels(north)
+    on('2026-09-05')
+
+    const issued = await invoice(north, hoffmann)
+
+    on('2026-09-25')
+    await remind(north, [issued.id])
+    on('2026-10-09')
+
+    const first = await remind(north, [issued.id])
+
+    expect(first.number).toBe('MA-2026-0002')
+
+    on('2026-10-12')
+
+    const answer = await cancel(north, first.id).expect(201)
+    const cancellation = answer.body as { id: string; kind: string; number: string }
+
+    // A document of its own, with the next number of the reminders.
+    expect(cancellation).toMatchObject({ kind: 'dunning_cancellation', number: 'MA-2026-0003' })
+    expect(await statusOf(first.id)).toBe('cancelled')
+
+    const { rows } = await admin.query<{ content: DocumentContent }>(
+      'select content from document_snapshots where document_id = $1',
+      [cancellation.id],
+    )
+
+    expect(rows[0]?.content.corrects).toEqual({
+      kind: 'dunning_notice',
+      number: 'MA-2026-0002',
+      documentDate: '2026-10-09',
+    })
+    expect(rows[0]?.content.dunning).toMatchObject({
+      interestCents: -480,
+      flatSumCents: -4_000,
+      openCents: -4_480,
+    })
+
+    // Its booking reversed: the receivable and the interest income go back.
+    expect(await bookingsOf(cancellation.id)).toEqual([
+      { account: '1400', side: 'credit', amount_cents: 4_480 },
+      { account: '2650', side: 'debit', amount_cents: 4_480 },
+    ])
+
+    // Its claim is no open item any more and takes no payment.
+    await http()
+      .post(`/documents/${first.id}/payments`)
+      .set('x-test-identity', north.office)
+      .send({ amountCents: 4_480, receivedOn: '2026-10-12' })
+      .expect((response) => {
+        expect(response.status).toBeGreaterThanOrEqual(400)
+      })
+
+    // In the Mahnwesen it counts no more: the reminder before is the last
+    // level reached, and the 1. Mahnung is proposed again.
+    expect((await proposals(north)).proposed).toMatchObject([
+      {
+        invoice: { documentId: issued.id },
+        level: { position: 2, name: '1. Mahnung' },
+        reachedName: 'Zahlungserinnerung',
+      },
+    ])
+
+    // The screen of the cancellation names the reminder and its figures.
+    const shown = await http()
+      .get(`/dunning/notices/${cancellation.id}`)
+      .set('x-test-identity', north.office)
+      .expect(200)
+
+    expect(shown.body).toMatchObject({
+      levelName: '1. Mahnung',
+      cancels: { number: 'MA-2026-0002', documentDate: '2026-10-09' },
+      figures: { openCents: -4_480 },
+    })
+
+    // Cancelled once, and not again; nor is the cancellation cancelled.
+    await cancel(north, first.id).expect(409)
+    await cancel(north, cancellation.id).expect(400)
+  })
+
+  it('takes back what began the default, so that the next reminder begins it anew', async () => {
+    const north = await business('Elektro Nord GmbH')
+    const hoffmann = await customer(north)
+
+    await levels(north)
+    on('2026-09-05')
+
+    const issued = await invoice(north, hoffmann)
+
+    on('2026-09-25')
+
+    const reminder = await remind(north, [issued.id])
+
+    on('2026-09-26')
+    await cancel(north, reminder.id).expect(201)
+
+    // The Zahlungserinnerung is proposed again, and the one written now
+    // begins the default: no interest, no flat sum.
+    on('2026-10-09')
+    expect((await proposals(north)).proposed).toMatchObject([
+      { invoice: { documentId: issued.id }, level: { position: 1 }, reachedName: null },
+    ])
+
+    const again = await remind(north, [issued.id])
+
+    expect(again.content?.dunning).toMatchObject({
+      levelPosition: 1,
+      interestCents: 0,
+      flatSumCents: 0,
+    })
+    expect(again.content?.dunning?.invoices[0]).toMatchObject({ defaultSince: null })
+  })
+
+  it('waits for a later reminder of its invoices, for its payments, and does not take a draft', async () => {
+    const north = await business('Elektro Nord GmbH')
+    const hoffmann = await customer(north)
+
+    await levels(north)
+    on('2026-09-05')
+
+    const issued = await invoice(north, hoffmann)
+
+    on('2026-09-25')
+
+    const first = await remind(north, [issued.id])
+
+    // A later reminder written as a draft holds the earlier one.
+    on('2026-10-09')
+
+    const draft = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', north.office)
+        .send({ invoiceIds: [issued.id] })
+        .expect(201)
+    ).body as { id: string }
+
+    expect((await cancel(north, first.id).expect(409)).body).toMatchObject({
+      message: expect.stringContaining('Entwurf einer weiteren Mahnung') as unknown,
+    })
+    // A draft is deleted, not cancelled.
+    expect((await cancel(north, draft.id).expect(409)).body).toMatchObject({
+      message: expect.stringContaining('gelöscht') as unknown,
+    })
+
+    // Issued, it holds the earlier one as well.
+    const second = await http()
+      .post(`/documents/${draft.id}/issue`)
+      .set('x-test-identity', north.office)
+      .send({})
+      .expect(201)
+    const number = (second.body as { number: string }).number
+
+    expect((await cancel(north, first.id).expect(409)).body).toMatchObject({
+      message: expect.stringContaining(`Mahnung ${number}`) as unknown,
+    })
+    expect(await statusOf(first.id)).toBe('issued')
+
+    // A payment on the later one holds it until the payment goes back.
+    await http()
+      .post(`/documents/${draft.id}/payments`)
+      .set('x-test-identity', north.office)
+      .send({ amountCents: 4_480, receivedOn: '2026-10-09' })
+      .expect(201)
+    expect((await cancel(north, draft.id).expect(409)).body).toMatchObject({
+      message: expect.stringContaining('Zahlungen erfasst') as unknown,
+    })
+    expect(await statusOf(draft.id)).toBe('issued')
+  })
+
+  it('is made by the route alone, never by hand', async () => {
+    const north = await business('Elektro Nord GmbH')
+    const hoffmann = await customer(north)
+
+    await expect(
+      admin.query(
+        `insert into documents (tenant_id, customer_id, kind, document_date)
+         values ($1, $2, 'dunning_cancellation', '2026-10-12')`,
+        [north.id, hoffmann],
+      ),
+    ).rejects.toThrow('Ein Storno einer Mahnung entsteht nur aus der Mahnung')
+
+    // Nor at the route of documents, as a new one or out of a draft.
+    const sent = await http()
+      .post('/documents')
+      .set('x-test-identity', north.office)
+      .send({ customerId: hoffmann, kind: 'dunning_cancellation', documentDate: '2026-10-12' })
+      .expect(409)
+
+    expect((sent.body as { message: string }).message).toContain('nie von Hand')
+
+    const quote = (
+      await http()
+        .post('/documents')
+        .set('x-test-identity', north.office)
+        .send({ customerId: hoffmann, kind: 'quote', documentDate: '2026-10-12' })
+        .expect(201)
+    ).body as { id: string }
+
+    await http()
+      .patch(`/documents/${quote.id}`)
+      .set('x-test-identity', north.office)
+      .send({ kind: 'dunning_cancellation' })
+      .expect(409)
+
+    // Nor through the sync of a device: a conflict about that one operation.
+    const pushed = await http()
+      .post('/sync')
+      .set('x-test-identity', north.office)
+      .send({
+        deviceId: 'office-desk',
+        operations: [
+          {
+            id: newId<'operation'>(),
+            entity: 'documents',
+            recordId: newId<'document'>(),
+            kind: 'create',
+            baseVersion: null,
+            patches: Object.entries({
+              customerId: hoffmann,
+              kind: 'dunning_cancellation',
+              documentDate: '2026-10-12',
+            }).map(([field, to]) => ({ field, from: null, to })),
+            recordedAt: new Date().toISOString(),
+          },
+        ],
+      })
+      .expect(201)
+
+    expect((pushed.body as { receipts: { outcome: string; reason: string }[] }).receipts).toEqual([
+      expect.objectContaining({ outcome: 'conflict', reason: 'set_by_server' }),
+    ])
+  })
+})

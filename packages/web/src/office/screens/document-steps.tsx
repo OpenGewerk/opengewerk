@@ -298,9 +298,12 @@ export function IssuePanel({
 export function CancelPanel({
   documentId,
   onDone,
+  reminder = false,
 }: {
   readonly documentId: string
   readonly onDone: () => void
+  /** A reminder of the Mahnwesen (#1261), taken back by a cancellation of its own. */
+  readonly reminder?: boolean
 }) {
   const client = useSync()
   const navigate = useNavigate()
@@ -330,8 +333,11 @@ export function CancelPanel({
       setTrouble(
         reasonOf(
           error,
-          'Keine Verbindung. Storniert wird mit Verbindung, weil der Server dabei die nächste ' +
-            'Rechnungsnummer vergibt.',
+          reminder
+            ? 'Keine Verbindung. Storniert wird mit Verbindung, weil der Server dabei die nächste ' +
+                'Mahnungsnummer vergibt.'
+            : 'Keine Verbindung. Storniert wird mit Verbindung, weil der Server dabei die nächste ' +
+                'Rechnungsnummer vergibt.',
         ),
       )
     } finally {
@@ -362,12 +368,22 @@ export function CancelPanel({
         ) : null
       }
     >
-      <StepText>
-        Stornieren schreibt eine Stornorechnung mit der nächsten Rechnungsnummer. Sie nennt diese
-        Rechnung und wiederholt jeden ihrer Beträge mit umgekehrtem Vorzeichen. Die Rechnung bleibt
-        in den Büchern und gilt danach als storniert. Zurücknehmen lässt sich das nicht; soll die
-        Leistung wieder berechnet werden, entsteht dafür eine neue Rechnung.
-      </StepText>
+      {reminder ? (
+        <StepText>
+          Stornieren schreibt ein Storno dieser Mahnung mit der nächsten Mahnungsnummer. Es nennt
+          die Mahnung und nimmt zurück, was sie über die Rechnungen hinaus verlangt hat, mit
+          umgekehrtem Vorzeichen; ihre Buchung wird storniert. Danach zählt die Mahnung im Mahnwesen
+          nicht mehr, weder als Stufe noch für den Verzug. Zurücknehmen lässt sich das nicht; ist
+          wieder eine Mahnung nötig, entsteht dafür eine neue.
+        </StepText>
+      ) : (
+        <StepText>
+          Stornieren schreibt eine Stornorechnung mit der nächsten Rechnungsnummer. Sie nennt diese
+          Rechnung und wiederholt jeden ihrer Beträge mit umgekehrtem Vorzeichen. Die Rechnung
+          bleibt in den Büchern und gilt danach als storniert. Zurücknehmen lässt sich das nicht;
+          soll die Leistung wieder berechnet werden, entsteht dafür eine neue Rechnung.
+        </StepText>
+      )}
     </StepPanel>
   )
 }

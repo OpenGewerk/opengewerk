@@ -3,6 +3,7 @@ import {
   closesProgressInvoices,
   continuesChain,
   declinableKinds,
+  cancelledBy,
   isCancellable,
   isInvoice,
   receivesPayments,
@@ -632,7 +633,8 @@ function DocumentView({ document }: { readonly document: RecordState }) {
   const heading = closing ? 'Schlussrechnung' : documentKindLabel[kind]
   const fixed = whyFixed({ kind, status })
   const editable = fixed === null && mayWrite
-  const reminder = kind === 'dunning_notice'
+  // A reminder of the Mahnwesen (#328) and its cancellation (#1261).
+  const reminder = kind === 'dunning_notice' || kind === 'dunning_cancellation'
   // A signed report is fixed and still waits for its number. Issuing it is
   // the office's step, and the only one left: nothing on it changes on the way.
   const issuable = status === 'draft' || status === 'signed'
@@ -651,7 +653,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
     status === 'signed' && mayWrite && mayIssue && !continuing ? successorsOf(kind) : []
   // Cancelling is issuing the other way round, so it takes the same right: a
   // cancellation goes into the books like the invoice did.
-  const cancellable = status === 'issued' && isCancellable(kind) && mayIssue
+  const cancellable = status === 'issued' && cancelledBy(kind) !== null && mayIssue
   // Every issued recurring invoice of a contract is laid out again on the
   // way (#1130), not only one whose rate changed; one made by hand is only
   // cancelled.
@@ -972,7 +974,17 @@ function DocumentView({ document }: { readonly document: RecordState }) {
             {fixedNotice ? <FixedNotice status={status}>{fixedNotice}</FixedNotice> : null}
             {kind === 'cost_estimate' ? <EstimateNotice /> : null}
             {reminder ? (
-              <ReminderCard documentId={documentId} editable={false} issued />
+              <ReminderCard
+                documentId={documentId}
+                editable={false}
+                issued
+                cancelled={status === 'cancelled'}
+                cancelsId={
+                  kind === 'dunning_cancellation'
+                    ? maybeText(document, 'predecessorDocumentId')
+                    : null
+                }
+              />
             ) : (
               <>
                 <HeaderCard
@@ -1090,6 +1102,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
       {cancelling && cancellable ? (
         <CancelPanel
           documentId={documentId}
+          reminder={kind === 'dunning_notice'}
           onDone={() => {
             setCancelling(false)
           }}

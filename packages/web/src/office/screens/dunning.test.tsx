@@ -13,6 +13,7 @@ import type { DunningLevel, Proposals } from '../../session/dunning.js'
 import type { OpenInvoice } from '../../session/open-items.js'
 import { CustomerDunningCard, DunningScreen } from './dunning.js'
 import { DunningLevelsScreen } from './dunning-levels.js'
+import { ReminderCard } from './dunning-notice.js'
 
 /**
  * The Mahnwesen of the office (#328): the proposals with what may be done with
@@ -335,6 +336,15 @@ describe('the Mahnwesen in the file of a customer', () => {
     expect(((await screen.findByLabelText('Mahnen')) as HTMLSelectElement).disabled).toBe(true)
   })
 
+  it('says so when the choice cannot be read, instead of leaving the card out (#1262)', async () => {
+    signedInAs(['office'])
+    serverSays('GET', '/dunning/customers/c-1', { message: 'Gerade nicht erreichbar.' }, 500)
+    render(inQueries(<CustomerDunningCard customerId="c-1" />))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Gerade nicht erreichbar.')
+    expect(screen.getByText('Mahnwesen')).toBeTruthy()
+  })
+
   it('is not there without the right to read payments', async () => {
     signedInAs(['technician'])
     render(inQueries(<CustomerDunningCard customerId="c-1" />))
@@ -409,6 +419,33 @@ describe('the levels of the Mahnwesen in the settings', () => {
     expect(calls.some((call) => call.method === 'PUT')).toBe(false)
   })
 
+  it('refuses a fee above 1.000 € before anything is sent, as the server would (#1262)', async () => {
+    signedInAs(['owner'])
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const fees = await screen.findAllByLabelText('Gebühr Verbraucher')
+    const second = fees[1] as HTMLElement
+
+    await user.clear(second)
+    await user.type(second, '1000,01')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Stufe 2: Eine Gebühr ist ein Betrag in Euro und Cent, von null bis 1.000 €.',
+    )
+    expect(calls.some((call) => call.method === 'PUT')).toBe(false)
+
+    // 1.000 € itself is allowed.
+    await user.clear(second)
+    await user.type(second, '1000,00')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => {
+      expect(calls.some((call) => call.method === 'PUT')).toBe(true)
+    })
+  })
+
   it('is only shown to the office, which may not change it', async () => {
     signedInAs(['office'])
     render(inQueries(<DunningLevelsScreen />))
@@ -416,5 +453,86 @@ describe('the levels of the Mahnwesen in the settings', () => {
     expect(((await screen.findByLabelText('Stufe 2')) as HTMLInputElement).disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Stufe hinzufügen' })).toBeNull()
+  })
+})
+
+describe('a reminder in its document', () => {
+  const cancellation = {
+    levelPosition: 2,
+    levelName: '1. Mahnung',
+    payUntil: '2026-10-16',
+    text: '',
+    invoiceIds: ['i-1'],
+    cancels: { number: 'MA-2026-0007', documentDate: '2026-10-09' },
+    figures: {
+      levelPosition: 2,
+      levelName: '1. Mahnung',
+      payUntil: '2026-10-16',
+      invoices: [
+        {
+          number: 'RE-2026-0219',
+          documentDate: '2026-09-05',
+          dueOn: '2026-09-19',
+          openCents: 114_200,
+          defaultSince: '2026-09-25',
+          defaultBy: 'MA-2026-0004',
+          interestDays: 14,
+          basisPoints: 1_052,
+          interestCents: -461,
+          flatSumCents: -4_000,
+        },
+      ],
+      feeCents: 0,
+      interestCents: -461,
+      flatSumCents: -4_000,
+      openCents: -4_461,
+    },
+  }
+
+  it('shows the cancellation of a reminder with the reminder it takes back (#1261)', async () => {
+    signedInAs(['office'])
+    serverSays('GET', '/dunning/notices/d-9', cancellation)
+    render(inQueries(<ReminderCard documentId="d-9" editable={false} issued cancelsId="d-7" />))
+
+    const link = await screen.findByRole('link', { name: 'Mahnung MA-2026-0007' })
+
+    expect(link.getAttribute('href')).toBe('/belege/d-7')
+    expect(screen.getAllByText('Zurückgenommen').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Zu zahlen')).toBeNull()
+    expect(screen.queryByText('Offen aus der Rechnung')).toBeNull()
+  })
+
+  it('says of a cancelled reminder that its claim is taken back (#1261)', async () => {
+    signedInAs(['office'])
+    serverSays('GET', '/dunning/notices/d-7', {
+      ...cancellation,
+      cancels: null,
+      figures: {
+        ...cancellation.figures,
+        interestCents: 461,
+        flatSumCents: 4_000,
+        openCents: 118_661,
+      },
+    })
+    render(inQueries(<ReminderCard documentId="d-7" editable={false} issued cancelled />))
+
+    expect(
+      await screen.findByText(
+        /hat ihr Storno zurückgenommen: Es steht nicht mehr in den offenen Posten/,
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByText(/Sie steht in den offenen Posten/)).toBeNull()
+  })
+
+  it('says a reminder is gone rather than out of reach (#1262)', async () => {
+    signedInAs(['office'])
+    serverSays('GET', '/dunning/notices/d-8', { message: 'Not Found' }, 404)
+    render(inQueries(<ReminderCard documentId="d-8" editable={false} issued />))
+
+    expect(
+      await screen.findByText(
+        'Die Mahnung gibt es auf dem Server nicht mehr, etwa weil ihr Kunde gelöscht wurde.',
+      ),
+    ).toBeTruthy()
   })
 })

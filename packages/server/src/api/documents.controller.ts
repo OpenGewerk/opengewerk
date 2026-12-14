@@ -43,6 +43,7 @@ import {
   paymentTermProblem,
   RuleError,
   shippedRules,
+  reminderCancellationOf,
   repricedFrom,
   successorsOf,
   type TaxTreatment,
@@ -68,6 +69,7 @@ import {
   offerDeclines,
   documentSnapshots,
   documentSources,
+  dunningNoticeInvoices,
   numberRanges,
   paymentAllocations,
   payments,
@@ -1694,6 +1696,12 @@ export async function cancelInvoice(
     throw new NotFoundException()
   }
 
+  // A reminder of the Mahnwesen is cancelled by a cancellation of its own
+  // (#1261), on the same route and with the same right.
+  if (original.kind === 'dunning_notice') {
+    return cancelReminder(tx, identity, original)
+  }
+
   if (original.kind === 'cancellation_invoice') {
     throw new BadRequestException(
       'Eine Stornorechnung wird nicht storniert. Soll die Leistung wieder berechnet werden, ' +
@@ -2043,6 +2051,187 @@ export async function cancelInvoice(
       throw error
     }
   }
+
+  return withIssuedTotals(tx, issued)
+}
+
+/**
+ * Cancels an issued reminder of the Mahnwesen (#1261): a cancellation of its
+ * own with the next number of the reminders, that turns round what the
+ * reminder asked for on top of its invoices, reverses its booking and takes
+ * its claim out of the open items. The reminder is `cancelled` from then on,
+ * and the Mahnwesen reads only issued ones: it no longer counts as a level
+ * reached, for the default it began, or for the interest and the flat sum it
+ * asked for.
+ *
+ * Not while a later reminder of one of its invoices stands, issued after it
+ * or waiting as a draft. That one was written on what this one did, its level
+ * and the interest from this one's date, and would stand on something that no
+ * longer counts; it goes first, as a final invoice goes before the progress
+ * invoice it takes off. Nor while payments are recorded on it: they go back
+ * first, as on an invoice.
+ *
+ * `original` is the reminder, locked for update by the route.
+ */
+async function cancelReminder(
+  tx: TenantTransaction,
+  identity: RequestIdentity,
+  original: DocumentRow,
+): Promise<DocumentRow> {
+  if (original.status === 'draft') {
+    throw new ConflictException(
+      'Ein Entwurf wird nicht storniert, sondern gelöscht: er steht noch in keinen Büchern.',
+    )
+  }
+
+  if (original.status !== 'issued') {
+    throw new ConflictException('Die Mahnung ist schon storniert.')
+  }
+
+  const invoiceIds = (
+    await tx
+      .select({ invoiceId: dunningNoticeInvoices.invoiceId })
+      .from(dunningNoticeInvoices)
+      .where(eq(dunningNoticeInvoices.documentId, original.id))
+  ).map((row) => row.invoiceId)
+
+  if (invoiceIds.length > 0) {
+    // Its invoices locked as the issuing of a reminder locks them: a reminder
+    // of them issued at this moment waits for the cancellation, or the
+    // cancellation for it, and the second sees what the first left.
+    await tx
+      .select({ id: documents.id })
+      .from(documents)
+      .where(inArray(documents.id, invoiceIds))
+      .orderBy(asc(documents.id))
+      .for('update')
+
+    const [after] = await tx
+      .select({ number: documents.number, status: documents.status })
+      .from(dunningNoticeInvoices)
+      .innerJoin(documents, eq(documents.id, dunningNoticeInvoices.documentId))
+      .where(
+        and(
+          inArray(dunningNoticeInvoices.invoiceId, invoiceIds),
+          ne(documents.id, original.id),
+          eq(documents.kind, 'dunning_notice'),
+          isNull(documents.deletedAt),
+          or(
+            eq(documents.status, 'draft'),
+            and(
+              eq(documents.status, 'issued'),
+              // Compared in the database, to the microsecond it keeps.
+              sql`${documents.issuedAt} > (select d.issued_at from documents d where d.id = ${original.id})`,
+            ),
+          ),
+        ),
+      )
+      .limit(1)
+
+    if (after) {
+      throw new ConflictException(
+        after.status === 'draft'
+          ? 'Zu einer der gemahnten Rechnungen liegt der Entwurf einer weiteren Mahnung. Erst den ' +
+              'Entwurf löschen, dann diese Mahnung stornieren.'
+          : `Nach dieser Mahnung ist zu einer ihrer Rechnungen die Mahnung ${after.number ?? ''} ` +
+              'festgeschrieben worden, und sie baut auf dieser auf. Erst jene stornieren, dann diese.',
+      )
+    }
+  }
+
+  const [paid] = await tx
+    .select({ id: payments.id })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(and(eq(paymentAllocations.documentId, original.id), isNull(payments.reversedAt)))
+    .limit(1)
+
+  if (paid) {
+    throw new ConflictException(
+      'Auf diese Mahnung sind Zahlungen erfasst. Eine stornierte Mahnung zählt nirgends mehr ' +
+        'mit, deshalb die Zahlungen vor dem Stornieren stornieren und dort erfassen, wohin sie ' +
+        'gehören.',
+    )
+  }
+
+  const [snapshot] = await tx
+    .select({ content: documentSnapshots.content })
+    .from(documentSnapshots)
+    .where(eq(documentSnapshots.documentId, original.id))
+
+  if (!snapshot) {
+    throw new UnprocessableEntityException(
+      'Für diese Mahnung ist nicht festgehalten, was sie verlangt hat, deshalb lässt sich ihr ' +
+        'Storno nicht schreiben.',
+    )
+  }
+
+  // One moment for the date, the number and the issue (#1039).
+  const issuedAt = new Date()
+  const documentDate = todayInGermany(issuedAt)
+  const content = reminderCancellationOf(currentContent(snapshot.content), {
+    number: null,
+    documentDate,
+    issuer: await issuerOf(tx, identity.tenantId),
+  })
+
+  await tx.execute(sql`select set_config('app.cancelling', 'on', true)`)
+
+  const [created] = await tx
+    .insert(documents)
+    .values({
+      tenantId: identity.tenantId,
+      createdBy: identity.userId,
+      customerId: original.customerId,
+      predecessorDocumentId: original.id,
+      kind: 'dunning_cancellation',
+      documentDate,
+      subject: original.subject,
+      taxTreatment: original.taxTreatment,
+    })
+    .returning()
+
+  if (!created) {
+    throw new Error('The cancellation was written and is not readable afterwards.')
+  }
+
+  const number = await assignDocumentNumber(tx, identity.tenantId, 'dunning_cancellation', issuedAt)
+
+  const [issued] = await tx
+    .update(documents)
+    .set({ status: 'issued', number, issuedAt, issuedBy: identity.userId, updatedAt: issuedAt })
+    .where(and(eq(documents.id, created.id), eq(documents.status, 'draft')))
+    .returning()
+
+  await tx.insert(documentSnapshots).values({
+    tenantId: identity.tenantId,
+    documentId: created.id,
+    content: await withStoredLogo(tx, identity.tenantId, { ...content, number }),
+  })
+
+  // The status and nothing else; checked on `issued` again, as for an invoice.
+  const [cancelled] = await tx
+    .update(documents)
+    .set({ status: 'cancelled', updatedAt: issuedAt })
+    .where(
+      and(
+        eq(documents.id, original.id),
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+      ),
+    )
+    .returning({ id: documents.id })
+
+  if (!issued || !cancelled) {
+    throw new ConflictException('Die Mahnung ist inzwischen storniert worden.')
+  }
+
+  await booked('Die Mahnung lässt sich nicht stornieren und bleibt deshalb, wie sie ist', () =>
+    reverseDocumentBooking(tx, identity.tenantId, original.id, {
+      id: issued.id,
+      documentDate: issued.documentDate,
+    }),
+  )
 
   return withIssuedTotals(tx, issued)
 }

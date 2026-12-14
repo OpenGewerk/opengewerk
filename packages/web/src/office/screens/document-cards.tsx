@@ -476,7 +476,10 @@ export function ChainCard({
     ...(predecessors.length > 0
       ? [
           {
-            label: kind === 'cancellation_invoice' ? 'Storno zu' : 'Entstanden aus',
+            label:
+              kind === 'cancellation_invoice' || kind === 'dunning_cancellation'
+                ? 'Storno zu'
+                : 'Entstanden aus',
             value: <DocumentLinks documents={predecessors} />,
           },
         ]

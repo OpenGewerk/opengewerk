@@ -38,6 +38,9 @@ function wholeDays(text: string): number | null {
   return /^\d+$/u.test(text.trim()) ? Number(text.trim()) : null
 }
 
+/** The largest fee of a level, as the server allows it (#1262): 1.000 €. */
+const largestFeeCents = 100_000
+
 /** The levels to save, or the sentence why they cannot be. */
 function levelsOf(typed: readonly Typed[]): readonly Omit<DunningLevel, 'position'>[] | string {
   const levels: Omit<DunningLevel, 'position'>[] = []
@@ -60,8 +63,13 @@ function levelsOf(typed: readonly Typed[]): readonly Omit<DunningLevel, 'positio
       return `Stufe ${position}: Die neue Frist ist eine Zahl von Tagen zwischen 1 und 365.`
     }
 
-    if (feeConsumerCents === null || !Number.isInteger(feeConsumerCents) || feeConsumerCents < 0) {
-      return `Stufe ${position}: Eine Gebühr ist ein Betrag in Euro und Cent, null oder mehr.`
+    if (
+      feeConsumerCents === null ||
+      !Number.isInteger(feeConsumerCents) ||
+      feeConsumerCents < 0 ||
+      feeConsumerCents > largestFeeCents
+    ) {
+      return `Stufe ${position}: Eine Gebühr ist ein Betrag in Euro und Cent, von null bis 1.000 €.`
     }
 
     levels.push({ name: each.name.trim(), afterDays, termDays, feeConsumerCents })

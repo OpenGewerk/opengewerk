@@ -39,6 +39,14 @@ describe('the retention of a document', () => {
     }
   })
 
+  it('keeps a reminder and its cancellation as booking vouchers, since both book into the journal (#1261)', () => {
+    for (const kind of ['dunning_notice', 'dunning_cancellation'] as const) {
+      expect(documentRetentionKind(kind, 'issued')).toBe('booking_vouchers')
+      expect(documentRetentionKind(kind, 'cancelled')).toBe('booking_vouchers')
+      expect(documentRetentionKind(kind, 'draft')).toBeNull()
+    }
+  })
+
   it('keeps a signed time and material report as part of the voucher of the invoice it feeds (#1019)', () => {
     expect(documentRetentionKind('time_and_material_report', 'signed')).toBe('booking_vouchers')
     expect(documentRetentionKind('time_and_material_report', 'cancelled')).toBe('booking_vouchers')

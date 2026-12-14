@@ -46,6 +46,8 @@ export interface Notice {
   readonly text: string
   readonly invoiceIds: readonly string[]
   readonly figures: DunningContent | null
+  /** The reminder a cancellation of a reminder takes back (#1261), null on a reminder. */
+  readonly cancels: { readonly number: string; readonly documentDate: IsoDate } | null
 }
 
 export function dunningLevels(): Promise<readonly DunningLevel[]> {
