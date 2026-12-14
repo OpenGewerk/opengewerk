@@ -41,9 +41,9 @@ import { todayInGermany } from '../today.js'
 import { holdingsOf } from './holdings.js'
 import { ImportRefused } from './plan.js'
 import { type PlanningSession, startPlanning } from './planner.js'
-import type { DeliveredFile } from './read.js'
+import type { DeliveredFile } from '@opengewerk/platform-server'
 import { rowsOf, takeOver } from './take-over.js'
-import { deliveryTooLarge, largestUnpackedBytes, ZipRefused } from './zip.js'
+import { deliveryTooLarge, largestUnpackedBytes, ZipRefused } from '@opengewerk/platform-server'
 
 /**
  * Imports from DATANORM (#297), from the files to the takeover.

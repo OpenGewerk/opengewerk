@@ -73,6 +73,7 @@ export const documentKindLabel: Readonly<Record<DocumentKind, string>> = {
   credit_note: 'Rechnungskorrektur',
   cancellation_invoice: 'Stornorechnung',
   recurring_invoice: 'Dauerrechnung',
+  dunning_notice: 'Mahnung',
 }
 
 /** Where a document stands, as its badge says it. */

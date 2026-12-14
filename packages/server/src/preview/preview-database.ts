@@ -265,3 +265,48 @@ export async function admitPreviewUser(
     client.release()
   }
 }
+
+/**
+ * Puts the invoices of the Mahnwesen of the sample data (#328) back by 34 days,
+ * dated and due as if issued a month ago, so that the proposals of the
+ * Mahnwesen show them as the boards do. Issued documents never change, so
+ * this goes past their triggers, as `dateSampleYears` does; nothing but the
+ * preview ever does it.
+ */
+export async function dateDunningSamples(
+  admin: Pool,
+  tenantId: TenantId,
+  subject: string,
+): Promise<void> {
+  const client = await admin.connect()
+  let broken = false
+
+  try {
+    await client.query('begin')
+    await client.query('set local session_replication_role = replica')
+    await client.query(
+      `update documents set document_date = document_date - 34
+        where tenant_id = $1 and subject = $2 and status = 'issued'`,
+      [tenantId, subject],
+    )
+    await client.query(
+      `update document_snapshots s
+          set content = jsonb_set(
+                jsonb_set(s.content, '{documentDate}', to_jsonb(d.document_date::text)),
+                '{paymentTerm,dueOn}', to_jsonb((d.document_date + 14)::text))
+         from documents d
+        where d.tenant_id = $1 and d.subject = $2 and d.status = 'issued'
+          and s.tenant_id = d.tenant_id and s.document_id = d.id`,
+      [tenantId, subject],
+    )
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback').catch(() => {
+      broken = true
+    })
+
+    throw error
+  } finally {
+    client.release(broken)
+  }
+}

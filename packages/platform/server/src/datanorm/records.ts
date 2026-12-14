@@ -4,7 +4,7 @@ import {
   type IsoDate,
   type Metal,
   type PriceBase,
-} from '@opengewerk/domain'
+} from '@opengewerk/platform-domain'
 
 /**
  * The records of a DATANORM 4 file (#297), one per line, as the descriptions

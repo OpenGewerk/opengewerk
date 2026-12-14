@@ -1,7 +1,7 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
-import { addDays, addMonths, easterSunday } from './calendar.js'
+import { addDays, addMonths, berlinInstant, easterSunday } from './calendar.js'
 import type { IsoDate } from './identifier.js'
 
 /** A day between 1900 and 2199, as an ISO date. */
@@ -153,5 +153,15 @@ describe('Easter Sunday', () => {
     expect(() => easterSunday(1582)).toThrow(RangeError)
     expect(() => easterSunday(10000)).toThrow(RangeError)
     expect(() => easterSunday(2026.5)).toThrow(RangeError)
+  })
+})
+
+describe('berlinInstant', () => {
+  it('finds the moment a clock in Germany shows, in winter, in summer and on both days the time changes', () => {
+    expect(berlinInstant('2026-01-15', 7 * 60).toISOString()).toBe('2026-01-15T06:00:00.000Z')
+    expect(berlinInstant('2026-07-15', 7 * 60).toISOString()).toBe('2026-07-15T05:00:00.000Z')
+    expect(berlinInstant('2026-03-29', 7 * 60).toISOString()).toBe('2026-03-29T05:00:00.000Z')
+    expect(berlinInstant('2026-10-25', 7 * 60).toISOString()).toBe('2026-10-25T06:00:00.000Z')
+    expect(berlinInstant('2026-12-31', 23 * 60 + 30).toISOString()).toBe('2026-12-31T22:30:00.000Z')
   })
 })

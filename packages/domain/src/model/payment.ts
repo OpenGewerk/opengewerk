@@ -62,14 +62,16 @@ export const paymentAllocationKinds = ['invoice', 'refund'] as const
 export type PaymentAllocationKind = (typeof paymentAllocationKinds)[number]
 
 /**
- * The kinds a payment is recorded on: every invoice that asks for money. Not
- * the two correcting kinds, which give back, and nothing that is no invoice.
+ * The kinds a payment is recorded on: every invoice that asks for money, and
+ * the reminder of the Mahnwesen, whose fee and interest are a claim of their
+ * own (#328). Not the two correcting kinds, which give back.
  */
 export const payableKinds: readonly DocumentKind[] = [
   'progress_invoice',
   'partial_invoice',
   'final_invoice',
   'recurring_invoice',
+  'dunning_notice',
 ]
 
 export function receivesPayments(kind: DocumentKind): boolean {

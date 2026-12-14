@@ -43,40 +43,11 @@ export interface SiteAccessReveal extends Synced {
   readonly valueSetAt: Date | null
 }
 
-/**
- * What a device knows of the value of an access, beside the row itself.
- * `readable` with the value only on the device of a technician on an open job
- * there; the office learns the value by asking for it.
- */
-export type AccessValueState = 'none' | 'readable' | 'unreadable'
-
-export const accessDesignationMaxLength = 60
-export const accessHintMaxLength = 300
-export const accessValueMaxLength = 120
-
-/** Why an access cannot be kept like this, as a sentence, or null when it can. */
-export function accessProblem(access: {
-  readonly designation: string
-  readonly hint?: string | null
-  readonly value?: string | null
-}): string | null {
-  const designation = access.designation.trim()
-
-  if (designation === '') {
-    return 'Ein Zugang braucht eine Bezeichnung, etwa „Schlüsseltresor Hof“.'
-  }
-
-  if ([...designation].length > accessDesignationMaxLength) {
-    return `Die Bezeichnung eines Zugangs hat höchstens ${String(accessDesignationMaxLength)} Zeichen.`
-  }
-
-  if (access.hint && [...access.hint.trim()].length > accessHintMaxLength) {
-    return `Der Hinweis zu einem Zugang hat höchstens ${String(accessHintMaxLength)} Zeichen.`
-  }
-
-  if (access.value && [...access.value].length > accessValueMaxLength) {
-    return `Der Wert eines Zugangs hat höchstens ${String(accessValueMaxLength)} Zeichen.`
-  }
-
-  return null
-}
+// The rules of a value are those of the foundation's accesses (opengewerk#286).
+export {
+  accessDesignationMaxLength,
+  accessHintMaxLength,
+  accessProblem,
+  type AccessValueState,
+  accessValueMaxLength,
+} from '@opengewerk/platform-domain'

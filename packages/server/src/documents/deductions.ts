@@ -25,10 +25,13 @@ type DocumentRow = typeof documents.$inferSelect
  * They go out only to whoever may read payments (N16 of the security audit,
  * decided on 29.10.2026). An issued one says what it froze, and that is the
  * invoice the customer has.
+ *
+ * The same for the draft of a reminder (#328): it says what is open of the
+ * invoices it names, worked out from their payments.
  */
 export function showsReceivedPayments(document: Pick<DocumentRow, 'kind' | 'status'>): boolean {
   return (
-    document.kind === 'final_invoice' &&
+    (document.kind === 'final_invoice' || document.kind === 'dunning_notice') &&
     document.status !== 'issued' &&
     document.status !== 'cancelled'
   )
@@ -38,6 +41,16 @@ export function showsReceivedPayments(document: Pick<DocumentRow, 'kind' | 'stat
 export const paymentsOfADraft =
   'Der Entwurf einer Schlussrechnung zeigt, was auf die Abschlagsrechnungen eingegangen ist. ' +
   'Das sieht nur, wer Zahlungen einsehen darf.'
+
+/** The answer for the draft of a reminder. */
+export const openOfADraftReminder =
+  'Der Entwurf einer Mahnung zeigt, was von den gemahnten Rechnungen offen ist. ' +
+  'Das sieht nur, wer Zahlungen einsehen darf.'
+
+/** The answer to whoever may not read payments, for this kind of draft. */
+export function paymentsRefusalOf(document: Pick<DocumentRow, 'kind'>): string {
+  return document.kind === 'dunning_notice' ? openOfADraftReminder : paymentsOfADraft
+}
 
 /**
  * The progress invoices a document takes off: every issued progress invoice

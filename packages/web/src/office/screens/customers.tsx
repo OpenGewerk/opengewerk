@@ -106,6 +106,9 @@ const OpenItemsCard = lazy(() =>
 const CustomerPaymentsCard = lazy(() =>
   import('./customer-payments.js').then((loaded) => ({ default: loaded.CustomerPaymentsCard })),
 )
+const CustomerDunningCard = lazy(() =>
+  import('./dunning.js').then((loaded) => ({ default: loaded.CustomerDunningCard })),
+)
 
 const kindOptions = customerKinds.map((kind) => ({
   value: kind,
@@ -765,6 +768,7 @@ function CustomerRecord({
     <Suspense fallback={null}>
       <OpenItemsCard key={customerId} customerId={customerId} />
       <CustomerPaymentsCard key={`payments-${customerId}`} customerId={customerId} />
+      <CustomerDunningCard key={`dunning-${customerId}`} customerId={customerId} />
     </Suspense>
   ) : null
 

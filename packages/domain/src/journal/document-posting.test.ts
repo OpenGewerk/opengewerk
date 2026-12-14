@@ -188,6 +188,68 @@ describe('an invoice', () => {
   })
 })
 
+describe('a reminder of the Mahnwesen (#328)', () => {
+  const reminder = (feeCents: number, interestCents: number, flatSumCents: number) =>
+    ({
+      ...invoice({ byRate: [] }),
+      kind: 'dunning_notice',
+      number: 'MA-2026-0007',
+      documentDate: '2026-10-09',
+      serviceFrom: null,
+      serviceUntil: null,
+      dunning: {
+        levelPosition: 2,
+        levelName: '1. Mahnung',
+        payUntil: '2026-10-16',
+        invoices: [],
+        feeCents,
+        interestCents,
+        flatSumCents,
+        openCents: 114_200 + feeCents + interestCents + flatSumCents,
+      },
+    }) as unknown as PostedContent & { readonly kind: 'dunning_notice' }
+
+  it('books its fee, interest and flat sum against the receivable, without VAT, on its date', () => {
+    for (const cashAccounting of [false, true]) {
+      expect(
+        postingOfDocument('skr03', reminder(500, 461, 4_000), {
+          cashAccounting,
+          bookedOn: '2026-10-09',
+        }),
+      ).toEqual({
+        kind: 'regular',
+        bookedOn: '2026-10-09',
+        documentDate: '2026-10-09',
+        text: 'Mahnung MA-2026-0007',
+        lines: [debit('1400', 4_961), credit('2650', 4_961)],
+      })
+    }
+
+    expect(
+      postingOfDocument('skr04', reminder(500, 461, 4_000), {
+        cashAccounting: false,
+        bookedOn: '2026-10-09',
+      })?.lines,
+    ).toEqual([debit('1200', 4_961), credit('7100', 4_961)])
+    // Not on the supply of the invoices it names, which lies before it.
+    expect(
+      bookingDayOf(
+        { ...reminder(0, 0, 0), serviceFrom: '2026-09-01', serviceUntil: '2026-09-30' } as never,
+        false,
+      ),
+    ).toBe('2026-10-09')
+  })
+
+  it('books nothing where it asks for nothing on top of the invoices', () => {
+    expect(
+      postingOfDocument('skr03', reminder(0, 0, 0), {
+        cashAccounting: false,
+        bookedOn: '2026-10-09',
+      }),
+    ).toBeNull()
+  })
+})
+
 describe('a progress invoice and the final invoice', () => {
   it('books the progress invoice with its tax not due, which its payment moves', () => {
     const first = invoice({ kind: 'progress_invoice', byRate: [rate('standard', 30_000)] })

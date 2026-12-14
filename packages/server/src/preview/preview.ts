@@ -7,6 +7,7 @@ import { runDeadlineCycle, startDeadlineWorker } from '../deadlines/engine.js'
 import { applicationDatabaseUrl } from '../database/test-database.js'
 import {
   admitPreviewUser,
+  dateDunningSamples,
   dateSampleYears,
   preparePreviewDatabase,
   previewDatabaseUrl,
@@ -16,7 +17,7 @@ import {
   refuseProduction,
 } from './preview-database.js'
 import { openPreview } from './preview-server.js'
-import { plantSampleData } from './sample-data.js'
+import { dunningSampleSubject, plantSampleData } from './sample-data.js'
 
 /**
  * Starts the preview: `pnpm run preview` in the root of the repository, which
@@ -68,6 +69,7 @@ async function start(): Promise<void> {
   try {
     await plantSampleData(address, today())
     await dateSampleYears(admin, tenant.id)
+    await dateDunningSamples(admin, tenant.id, dunningSampleSubject)
   } finally {
     await admin.end()
   }

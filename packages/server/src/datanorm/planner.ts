@@ -4,10 +4,10 @@ import { Worker } from 'node:worker_threads'
 
 import type { ImportSummary, IsoDate } from '@opengewerk/domain'
 
-import type { DatanormCharset } from './charset.js'
+import type { DatanormCharset } from '@opengewerk/platform-server'
 import type { PlanPart, WorkerAnswer, WorkerRequest } from './import-worker.js'
 import { type Holdings, ImportRefused, type ImportPlan } from './plan.js'
-import type { DeliveredFile } from './read.js'
+import type { DeliveredFile } from '@opengewerk/platform-server'
 
 /**
  * One delivery read in a thread of its own (`import-worker.ts`), and planned

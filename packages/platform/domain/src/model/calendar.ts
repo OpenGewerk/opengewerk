@@ -96,6 +96,27 @@ export function berlinClock(now: Date): { readonly day: IsoDate; readonly minute
   }
 }
 
+/** Minutes the clock in Germany is ahead of UTC at a moment: 60 in winter, 120 in summer. */
+function berlinOffset(at: number): number {
+  const { day, minute } = berlinClock(new Date(at))
+  const [year, month, date] = day.split('-').map(Number)
+  const wall = Date.UTC(year ?? 0, (month ?? 1) - 1, date ?? 1) + minute * 60_000
+
+  return Math.round((wall - Math.floor(at / 60_000) * 60_000) / 60_000)
+}
+
+/**
+ * The moment a clock in Germany shows a minute of a day. Asked twice, because
+ * the offset of the guess can be the one on the other side of a change of time.
+ */
+export function berlinInstant(on: IsoDate, minute: number): Date {
+  const [year, month, date] = on.split('-').map(Number)
+  const wall = Date.UTC(year ?? 0, (month ?? 1) - 1, date ?? 1) + minute * 60_000
+  const first = wall - berlinOffset(wall) * 60_000
+
+  return new Date(wall - berlinOffset(first) * 60_000)
+}
+
 /**
  * From when in the morning what is due today is told to its person: six
  * o'clock. Not at midnight, because a message that arrives at six is at the

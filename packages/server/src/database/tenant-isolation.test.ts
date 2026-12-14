@@ -755,6 +755,38 @@ const crossings: readonly {
                     '2026-09-01', '{"netCents":84,"taxCents":16,"grossCents":100,"byRate":[]}'::jsonb)`,
   },
   {
+    // The Mahnwesen (#328): a customer's way of dunning, an invoice held back
+    // and what a reminder asks for, each of its own business.
+    key: 'customer_dunning_customer_in_tenant',
+    write: (own, other) =>
+      sql`insert into customer_dunning (tenant_id, customer_id, mode)
+            values (${own.tenant}, ${other.customer}, 'none')`,
+  },
+  {
+    key: 'dunning_holds_document_in_tenant',
+    write: (own, other) =>
+      sql`insert into dunning_holds (tenant_id, document_id, reason)
+            values (${own.tenant}, ${other.document}, 'Reklamation')`,
+  },
+  {
+    key: 'dunning_notices_document_in_tenant',
+    write: (own, other) =>
+      sql`insert into dunning_notices (tenant_id, document_id, level_position, level_name, pay_until)
+            values (${own.tenant}, ${other.document}, 1, 'Zahlungserinnerung', '2026-10-16')`,
+  },
+  {
+    key: 'dunning_notice_invoices_notice_in_tenant',
+    write: (own, other) =>
+      sql`insert into dunning_notice_invoices (tenant_id, document_id, invoice_id)
+            values (${own.tenant}, ${other.document}, ${own.document})`,
+  },
+  {
+    key: 'dunning_notice_invoices_invoice_in_tenant',
+    write: (own, other) =>
+      sql`insert into dunning_notice_invoices (tenant_id, document_id, invoice_id)
+            values (${own.tenant}, ${own.document}, ${other.document})`,
+  },
+  {
     key: 'document_files_document_in_tenant',
     write: (own, other) =>
       sql`insert into document_files (tenant_id, document_id, purpose, file_id)

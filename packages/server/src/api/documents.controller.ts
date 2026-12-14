@@ -88,7 +88,7 @@ import {
   refreshSurchargeLine,
   surchargeTermsOfDocument,
 } from '../service-calls/on-call.js'
-import { deductionsFor, paymentsOfADraft, showsReceivedPayments } from '../documents/deductions.js'
+import { deductionsFor, paymentsRefusalOf, showsReceivedPayments } from '../documents/deductions.js'
 import { bookDocument, reverseDocumentBooking } from '../database/document-bookings.js'
 import { BookingRefused } from '../database/journal.js'
 import { choicesOf } from '../documents/instructions.js'
@@ -108,6 +108,7 @@ import { requireReferences } from './references.js'
 import { eInvoiceRefusals } from './e-invoice.controller.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import { todayInGermany, yearInGermany } from '../today.js'
+import { movedTerm } from '../dunning/dunning.js'
 
 /** What stands between a draft and its number, whatever the list it comes from. */
 type Missing = MissingDetail | EInvoiceGap | InstructionGap
@@ -1027,7 +1028,7 @@ export class DocumentsController {
       }
 
       if (showsReceivedPayments(document) && !isAllowed(identity, 'payment.read')) {
-        throw new ForbiddenException(paymentsOfADraft)
+        throw new ForbiddenException(paymentsRefusalOf(document))
       }
 
       if (document.status === 'issued' || document.status === 'cancelled') {
@@ -1418,8 +1419,11 @@ type DocumentRow = typeof documents.$inferSelect
  * that goes by it: the payment term, the statement of cash accounting, and
  * the rate of an invoice without a day of work. A recurring invoice a lead
  * made ahead of its period is dated on that day as well: the period of
- * service on it says what it is for. Any other document keeps its date; the
- * duty is the invoice's, and a quote or a report is dated as written.
+ * service on it says what it is for. A reminder (#328) is dated on the day
+ * it goes out as well: its interest runs up to its date, and the day it asks
+ * payment by moves with it, by as many days as its draft lay. Any other
+ * document keeps its date; the duty is the invoice's, and a quote or a report
+ * is dated as written.
  */
 async function datedForIssue(
   tx: TenantTransaction,
@@ -1428,7 +1432,9 @@ async function datedForIssue(
 ): Promise<DocumentRow> {
   // Only a draft: an invoice a customer signed in a version before 0.6.3 is
   // fixed, and issuing it is all that is left (#1039, the review).
-  if (!isInvoice(document.kind) || document.status !== 'draft') {
+  const reminder = document.kind === 'dunning_notice'
+
+  if (!(isInvoice(document.kind) || reminder) || document.status !== 'draft') {
     return document
   }
 
@@ -1436,11 +1442,21 @@ async function datedForIssue(
     return document
   }
 
+  if (reminder) {
+    await movedTerm(tx, document.id as DocumentId, document.documentDate as IsoDate, today)
+    // The one change of a reminder's head outside the Mahnwesen (0185).
+    await tx.execute(sql`select set_config('app.dating_reminder', 'on', true)`)
+  }
+
   const [dated] = await tx
     .update(documents)
     .set({ documentDate: today })
     .where(eq(documents.id, document.id))
     .returning()
+
+  if (reminder) {
+    await tx.execute(sql`select set_config('app.dating_reminder', '', true)`)
+  }
 
   return dated ?? document
 }

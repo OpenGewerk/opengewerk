@@ -7,8 +7,79 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ## [Unreleased]
 
+### Geändert
+
+- Der Abgleich auf dem Server lässt eine Anwendung einen neuen Datensatz selbst schreiben (`SyncApplication.insert`):
+  gefragt nach allen Prüfungen, mit den Werten, wie sie geschrieben würden, für genau diese eine Operation. So kommt eine
+  Spur auch dann an, wenn der Ort inzwischen außerhalb dessen liegt, was die sendende Person sieht, ohne dass die übrigen
+  Operationen derselben Übertragung mehr sehen dürfen; nur den Datensatz, den die Übertragung selbst angelegt hat, sehen
+  sie wie jeden anderen, den sie anlegt (opengewerk/opengewerk-haustechnik#702). Lehnt der Haken ab, geht auch zurück,
+  was `complete` für die Operation geschrieben hat. Ohne den Haken schreibt der Abgleich wie bisher; die
+  Handwerkersoftware braucht dafür nichts.
+- Der eigene Kalender ist ein Baustein des Fundaments: in `@opengewerk/platform-domain` die Datei im Format iCalendar
+  (`calendarFileOf`, `calendarEventLines`, `calendarText`, `folded`), jetzt auch mit ganzen Tagen ohne Uhrzeit, und mit
+  dem Namen der Anwendung und der Domäne der UID als Argument, dazu `berlinInstant`, der Zeitpunkt zu einer Uhrzeit in
+  Deutschland; in `@opengewerk/platform-server` die Tabelle der Adressen
+  als Fabrik (`calendarFeedsSchema`) und das Erzeugen, Beenden und Finden einer Adresse. Die Handwerkersoftware nimmt
+  beides, ohne Migration und mit derselben Datei wie bisher, denn OpenGewerk Haustechnik bekommt dasselbe Abo für die
+  Termine ihrer Leute (opengewerk/opengewerk-haustechnik#659).
+- Die Zugänge sind ein Baustein des Fundaments: in `@opengewerk/platform-domain` die Regeln eines Zugangs und seines Werts
+  (`accessProblem`, die Längen, `AccessValueState`), in `@opengewerk/platform-server` der versiegelte Wert je Zugang
+  (`accessValues`), die Auslieferung des Werts an ein Gerät beim Abgleich und die Prüfung, ob ein Gerät einen Wert
+  aufgedeckt haben kann (`accessDelivery`), (opengewerk/opengewerk-haustechnik#654). Die Zugänge einer Baustelle nehmen
+  das von dort; ihre Tabellen, Rechte und Routen bleiben, und am Verhalten ändert sich nichts. Warum: Auch OpenGewerk
+  Haustechnik hängt Zugänge mit versiegeltem Code an Liegenschaften und Räume, und nach ADR 0010 zieht, was beide
+  brauchen, ins Fundament, statt abgeschrieben zu werden.
+- Der Leser von DATANORM liegt im Fundament (`@opengewerk/platform-server`, Ordner `datanorm/`): Zeichen, Archive,
+  Sätze und der Katalog einer Lieferung, dazu in `@opengewerk/platform-domain` Preiseinheit, Metalle, Kupferangaben und
+  die Einheiten, die er erkennt (opengewerk/opengewerk-haustechnik#652). Die Handwerkersoftware nimmt ihn von dort; ihr
+  Abgleich mit dem Bestand, die Preise und die Übernahme bleiben bei ihr, und am Import ändert sich nichts. Warum: Auch
+  OpenGewerk Haustechnik übernimmt Artikel aus DATANORM, und nach ADR 0010 zieht, was beide brauchen, ins Fundament,
+  statt abgeschrieben zu werden.
+- `docker/test-release-update.sh` nimmt die Namen der Anwendung aus `application.env` und `compose.yaml` in dem Ordner, den
+  `APPLICATION_DIRECTORY` nennt: Repository, Projekt und Paket, Port und die Fassung, mit der der Dienst für
+  Aktualisierungen kam (opengewerk/opengewerk-haustechnik#680). Warum: So prüft auch OpenGewerk Haustechnik nach jedem
+  Release, ob ein Update von der vorigen Fassung über den Updater durchgeht, mit demselben Skript.
+
+### Behoben
+
+- Der Zeitpunkt, zu dem der Wert eines Zugangs an einer Baustelle gesetzt wird, kommt jetzt von der Datenbank und liegt immer mindestens eine Millisekunde nach dem vorigen (#1271). Er kam aus der Uhr des Servers, und zwei Werte in derselben Millisekunde oder ein Server mit nachgehender Uhr hätten einem Gerät den neuen Wert unter dem Zeitpunkt des alten ausliefern können.
+- Der Stapeltest „Sicherung und Rückspielen“ wartet vor der Momentaufnahme, bis die eigenen Läufe der Anwendung ihre
+  Arbeit getan haben (der Haken `before_snapshot` in `test-material.sh`), hält sie dann bis zum Ende der Sicherung an, und
+  weicht der Bestand nach dem Rückspielen ab, nennt er die Einträge, die das Protokoll seit der Momentaufnahme bekam
+  (opengewerk/opengewerk-haustechnik#678). Warum: Die laufende Anwendung schrieb gelegentlich zwischen der Zählung und
+  der Sicherung, etwa im ersten Lauf der Fristen nach dem Neustart; die Sicherung hielt das, die Zählung nicht, und der
+  Test wurde rot, ohne dass etwas fehlte.
+
+## [0.11.0] - 2026-12-10
+
+Mit der elften Fassung kommt Geld in die Buchhaltung: offene Posten, Zahlungen und Mahnungen. Unter „Buchhaltung,
+Offene Posten“ steht jede festgeschriebene Rechnung, bis sie bezahlt oder storniert ist. Eine Zahlung verteilt sich
+auf die offenen Rechnungen eines Kunden, was übrig bleibt, wird sein Guthaben, und eine falsch erfasste Zahlung wird
+storniert. Ist der Kontenrahmen gewählt, bucht jede Zahlung ins Journal. Am Tag nach dem Zahlungsziel entsteht eine
+Aufgabe, der Zahlung nachzugehen (#327).
+
+Das neue Mahnwesen schlägt eine überfällige Rechnung vor, sobald ihre nächste Mahnstufe fällig ist; Rechnungen mit
+Mahnsperre und Kunden, die nicht gemahnt werden, bleiben außen vor. Die Mahnung ist ein eigener Beleg mit
+Nummernkreis. Ist der Kunde schon im Verzug, verlangt sie Verzugszinsen nach § 288 BGB, gegenüber Unternehmen einmal
+je Rechnung die Pauschale von 40 € und gegenüber Verbrauchern die Gebühr der Stufe; die Mahnung, die den Verzug erst
+herbeiführt, verlangt nichts davon. Der Verzug beginnt nach § 286 BGB; Rechnungen an Verbraucher weisen deshalb jetzt
+auf die 30 Tage hin. Je Kunde lässt sich wählen, ob er vorgeschlagen, automatisch oder gar nicht gemahnt wird (#328).
+Dazu kommen Zahlungsziel und Skonto je Kunde (#329), Skonto auf Abschlagsrechnungen (#1226) und die Rechnungskorrektur
+einer festgeschriebenen Rechnung (#330).
+
+Für das Update: Die Datenbank läuft jetzt auf PostgreSQL 19 (#1197). `sh docker/start.sh` zieht den Cluster vor dem
+Start selbst um und lässt den alten als Weg zurück liegen; bis er von Hand entfernt ist, liegt die Datenbank zweimal
+auf der Platte, wie das geht, steht in `docs/betrieb.md`. Die Migrationen 0167 bis 0185 laufen beim Start. Eine
+festgeschriebene Mahnung lässt sich noch nicht stornieren, das kommt mit #1261, und der Basiszinssatz ab Januar 2027
+mit #1219.
+
+Der Abschnitt „Sicherheit“ schließt Lücken beim Löschen von Kunden und Objekten, im Abgleich der Geräte und bei
+Drucken, die mehr zeigten, als die Rechte erlauben. Welche Fassungen betroffen waren, steht in den Advisories.
+
 ### Hinzugefügt
 
+- Mahnwesen (#328). Unter „Mahnwesen“ steht jede überfällige Rechnung, deren nächste Mahnstufe fällig ist, und daneben, was eine Mahnung zusätzlich verlangen würde. Das Büro legt die Mahnung an, ändert Stufe, Frist und Text und schreibt sie fest. Sie ist ein eigener Beleg mit Nummernkreis (`MA-2026-0001`), geht als PDF und per E-Mail hinaus und verlangt den offenen Betrag, Verzugszinsen nach § 288 BGB, gegenüber Verbrauchern die Gebühr der Stufe und gegenüber Unternehmen einmal je Forderung die Pauschale von 40 €. Der Verzug beginnt nach § 286 BGB mit der ersten Mahnung, sonst 30 Tage nach Fälligkeit und Zugang der Rechnung, gegenüber Verbrauchern nur mit Hinweis; den tragen Rechnungen an Verbraucher jetzt unter den Summen. Die Mahnung, die den Verzug erst herbeiführt, verlangt keine Gebühr, weil die Gebühr Schaden des Verzugs ist; gegenüber Unternehmen geht sie in der Pauschale auf (§ 288 Abs. 5 Satz 3 BGB), deshalb gibt es sie nur gegenüber Verbrauchern. Zinsen verlangt jede Mahnung erst ab der vorigen (#1260). Gebühr, Zinsen und Pauschale sind eine eigene Forderung ohne Umsatzsteuer: Sie stehen in den offenen Posten, nehmen Zahlungen an und werden auf Forderungen gegen Zinserträge gebucht (SKR03 2650, SKR04 7100). Die Stufen stellt der Inhaber unter Einstellungen ein. Eine Rechnung, über die gestritten wird, bekommt eine Mahnsperre. Je Kunde wird gewählt, ob er vorgeschlagen, automatisch oder gar nicht gemahnt wird, automatisch nur von jemandem, der Belege festschreiben darf; automatisch schreibt die Fristen-Engine die fällige Mahnung selbst fest und schickt sie per E-Mail; ein Kunde ohne Adresse wird nicht automatisch gemahnt, weil seine Mahnung nicht hinausginge, und einer Mahnung, deren Mail nicht hinausging, folgt keine weitere von selbst. Die nächste Stufe ist frühestens fällig, wenn der Tag verstrichen ist, bis zu dem die vorige zu zahlen bat. Zu einer Rechnung gibt es höchstens einen Entwurf einer Mahnung, der Vorschlag öffnet ihn. Beim Festschreiben bekommt die Mahnung das Datum des Tages, ihre Frist rückt mit, und sie geht nur hinaus, solange jede gemahnte Rechnung offen und ohne Mahnsperre ist. Eine Mahnung entsteht nur im Mahnwesen; Belegart, Kunde und Kopf ändern sich an keinem anderen Weg, und Positionen hat sie keine (#1259). Ihren Entwurf, auch als PDF, sieht nur, wer Zahlungen einsehen darf (#1260). Fehlt in den Regeln der Basiszinssatz eines neuen Halbjahrs, nennt der Vorschlag die Zinsen „noch nicht bekannt“, die automatische Mahnung wartet, und erst das Festschreiben weist ab. Eine Zahlung auf eine Mahnung, die vor der Wahl des Kontenrahmens festgeschrieben wurde, bucht bei Ist-Versteuerung die Forderung gegen die Zinserträge. Die Löschung eines Kunden nimmt seine Mahnsperren, die Texte seiner Mahnungen und seine Mahnart mit. Die Migration 0185 bringt die Tabellen und Fassung 19 des Belegs; ihre Rücknahme bricht ab, solange es eine Mahnung oder einen Beleg in Fassung 19 gibt. Einschränkungen: Als Zugang einer Rechnung zählt nur der Versand per E-Mail aus OpenGewerk, ohne ihn beginnt der Verzug erst mit der ersten Mahnung. Ein vereinbarter Zahlungstag nach dem Kalender (§ 286 Abs. 2 Nr. 1 BGB) setzt keinen früheren Verzug. Die Zinsen rechnen mit dem Betrag, der am Tag der Mahnung offen ist, auch für die Zeit vor einer Teilzahlung. Eine festgeschriebene Mahnung lässt sich noch nicht stornieren; das kommt mit #1261. Der Basiszinssatz ab Januar 2027 kommt mit #1219.
 - Skonto auf Abschlagsrechnungen (#1226). Eine Abschlagsrechnung nennt Skonto, wenn es am Beleg eingetragen ist; das Skonto des Kunden gilt für sie nicht, weil ein Skonto auf Abschläge eigens vereinbart sein muss. Die Schlussrechnung zieht das gewährte Skonto neben dem Eingang ab, im PDF, in der E-Rechnung und in der Ansicht im Büro als eigene Zeile, damit der Kunde das Skonto nicht mit der Schlussrechnung nachzahlt. Vor dem Festschreiben bestätigt das Büro je Abschlag Eingang und Skonto, und der Server prüft beides (#1254). Belege, die vor dieser Fassung festgeschrieben wurden, lesen sich ohne Skonto auf ihre Abschläge. Die Migration 0184 bringt die neue Fassung des Belegs; ihre Rücknahme bricht ab, solange ein Beleg in dieser Fassung festgeschrieben ist, weil die Fassung davor ihn nicht lesen kann.
 - Rechnungskorrektur (#330). An einer festgeschriebenen Rechnung legt „Rechnungskorrektur“ einen Entwurf an, mit Kunde,
   Auftrag und Umsatzsteuer der Rechnung und eigenen Positionen mit Minus: ein Nachlass oder über „Position aus der
@@ -184,8 +255,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   beim Storno mit, wenn das Büro das bestätigt: Diese Zahlung lässt sich erst nach der Schlussrechnung stornieren, und
   ohne das Mitnehmen ginge keine der beiden mehr zurück. Deshalb geht das Guthaben einer solchen Zahlung mit keiner
   anderen Schlussrechnung als der, die sie bindet, und bei zwei bindenden mit keiner; mit jeder anderen Rechnung und
-  als Rückzahlung geht es weiter. Was das Storno einer bezahlten Rechnung bis zur Rückzahlung an der Umsatzsteuer ändert (§ 17 UStG), kommt mit
-  der Rechnungskorrektur (#330).
+  als Rückzahlung geht es weiter. Eine bezahlte Rechnung lässt sich in dieser Fassung auch mit einer Rechnungskorrektur (#330) mindern, statt
+  sie zu stornieren; was das an der Umsatzsteuer ändert (§ 17 UStG), steht dort.
 - Das Review der Organisation steht auf `5d6e762` von OpenGewerk/.github (OpenGewerk/.github#66, OpenGewerk/.github#70, OpenGewerk/.github#71, OpenGewerk/.github#58, OpenGewerk/.github#61, OpenGewerk/.github#65). Seine Befunde stehen jetzt als Threads an den Zeilen des Pull Requests, und der nächste Lauf schließt sie selbst, sobald sie behoben sind. Es misst den Pull Request an seiner Beschreibung und den Issues, die er schließt (nicht an Issues, die jemand von außerhalb der Organisation geschrieben hat oder die in einem fremden Repository liegen; die nennt der Bericht nur), lässt vorher semgrep und gitleaks über die geänderten Dateien laufen und arbeitet nach der Methodik von Strix: Beweis vor Befund, ein Abschluss für jeden Kandidaten, Severity erst danach. Das Ergebnis ist die Prüfung `PR-Security-Review`; ohne API-Guthaben endet sie neutral statt rot. Der Aufruf gibt dafür `checks: write`, `issues: read` und `contents: write` frei; schreiben darf nur der Job, der veröffentlicht, um die Threads früherer Läufe zu schließen. Warum: Seit dem 17.11.2026 startete die Shell des Reviews nicht mehr, weil `ubuntu-latest` auf Ubuntu 26.04 wechselte, und jedes Review lief nur lesend; Befunde ließen sich bisher nur im Bericht verfolgen.
 
 ### Behoben

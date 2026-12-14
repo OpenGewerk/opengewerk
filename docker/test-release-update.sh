@@ -18,8 +18,14 @@
 #
 #   sh docker/test-release-update.sh <version>
 #
-# Only on a machine without an installation of OpenGewerk, such as a runner:
-# it stops before it starts anything when the compose project "opengewerk" is there.
+# Another application names its folder in APPLICATION_DIRECTORY, as for
+# start.sh and test-stack.sh (opengewerk-haustechnik#680). Its names come
+# from there: the repository from application.env, the Compose project, which
+# also names the kit and its folder, the port of the application and the
+# version the updater came with from compose.yaml.
+#
+# Only on a machine without an installation of the application, such as a
+# runner: it stops before it starts anything when its compose project is there.
 #
 # Needs gh with a token that reads releases, cosign, jq, openssl, flock,
 # curl, docker and sudo for reading the volume of the update status.
@@ -34,15 +40,28 @@ trap 'exit 129' HUP
 # Start and cleanup take the project, files, profiles, version and port the
 # kit names, not ones this shell inherited: COMPOSE_PROJECT_NAME would move
 # both into a project that the check before the start never looked at.
+scripts=$(cd "$(dirname "$0")" && pwd)
+here=${APPLICATION_DIRECTORY:-$scripts}
+if [ ! -f "$here/application.env" ]; then
+  printf 'In %s fehlt application.env mit den Namen der Anwendung; das Update ist nicht geprüft.\n' "$here" >&2
+  exit 1
+fi
+# shellcheck source=application.env
+. "$here/application.env"
 unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES \
-  OPENGEWERK_VERSION OPENGEWERK_PORT
+  "${APPLICATION_PREFIX}_VERSION" "${APPLICATION_PREFIX}_PORT"
 
 new=${1:-}
-repository=OpenGewerk/opengewerk
+repository=$APPLICATION_REPOSITORY
 identity="https://github.com/$repository/.github/workflows/release.yml@refs/tags"
 issuer=https://token.actions.githubusercontent.com
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
-base=http://127.0.0.1:23700
+# The project, which names the kit and the folder in it as well, the port the
+# application listens on by default, and the version the updater came with.
+project=$(sed -n 's/^name: *//p' "$here/compose.yaml" | head -n 1)
+port=$(sed -n "s/.*\${${APPLICATION_PREFIX}_PORT:-\([0-9][0-9]*\)}.*/\1/p" "$here/compose.yaml" | head -n 1)
+since=$(awk '/^  updater:$/ { inside = 1; next } /^  [a-z-]+:$/ { inside = 0 } inside && /x-since:/ { print $2; exit }' "$here/compose.yaml")
+base=http://127.0.0.1:$port
 statement='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 
 # A sentence for the log and for the summary of the run.
@@ -56,6 +75,8 @@ fail() {
   exit 1
 }
 
+[ -n "$project" ] && [ -n "$port" ] && [ -n "$since" ] ||
+  fail "In $here/compose.yaml fehlen der Name des Projekts, der Port der Anwendung oder die Fassung des Dienstes für Aktualisierungen."
 printf '%s\n' "$new" | grep -Eq "$statement" || fail "Aufruf: sh docker/test-release-update.sh <Fassung>, etwa 0.10.0."
 
 # The release before: the highest release published below this one. A tag
@@ -89,7 +110,7 @@ if not_latest; then
 fi
 
 # Only on a machine without an installation of its own: the kit runs as the
-# compose project "opengewerk", and its start and the cleanup below would
+# compose project of the application, and its start and the cleanup below would
 # take over the containers of one already there and remove its volumes.
 # Each question on its own, since an assignment keeps only the status of its
 # last substitution. One run on this machine at a time: two would both find
@@ -97,22 +118,22 @@ fi
 # of the other. The lock goes with the process, also when it is killed.
 command -v flock > /dev/null ||
   fail "flock fehlt auf dieser Maschine; das Update ist nicht geprüft."
-exec 9>> /tmp/opengewerk-release-update.lock
+exec 9>> "/tmp/$project-release-update.lock"
 flock -n 9 ||
   fail "Auf dieser Maschine läuft schon eine Prüfung des Updates; geprüft ist nichts."
-containers=$(docker ps --all --quiet --filter label=com.docker.compose.project=opengewerk) ||
+containers=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$project") ||
   fail "Docker sagt nicht, ob hier schon eine Installation läuft; das Update ist nicht geprüft."
-volumes=$(docker volume ls --quiet --filter label=com.docker.compose.project=opengewerk) ||
+volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project") ||
   fail "Docker sagt nicht, ob hier schon eine Installation läuft; das Update ist nicht geprüft."
 # And what a run before may have left beside Compose: the container of an
 # update and the volume of its status, which Docker makes anew without the
 # label of the project when such a container starts after the teardown.
-updates=$(docker ps --all --quiet --filter label=opengewerk.update.project=opengewerk) ||
+updates=$(docker ps --all --quiet --filter "label=opengewerk.update.project=$project") ||
   fail "Docker sagt nicht, ob hier schon eine Installation läuft; das Update ist nicht geprüft."
-named=$(docker volume ls --quiet --filter name=opengewerk_update-status) ||
+named=$(docker volume ls --quiet --filter "name=${project}_update-status") ||
   fail "Docker sagt nicht, ob hier schon eine Installation läuft; das Update ist nicht geprüft."
 [ -z "$containers$volumes$updates$named" ] ||
-  fail "Auf dieser Maschine gibt es schon eine Installation im Projekt opengewerk. Das Skript läuft nur auf einer Maschine ohne sie, etwa einem Runner; geprüft ist nichts."
+  fail "Auf dieser Maschine gibt es schon eine Installation im Projekt $project. Das Skript läuft nur auf einer Maschine ohne sie, etwa einem Runner; geprüft ist nichts."
 
 # A folder of this run, made new: nothing there before is removed. It goes
 # with the run however that ends, also before the installation started.
@@ -126,7 +147,7 @@ remove_work() {
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/release-update.XXXXXX") ||
   fail "Es ließ sich kein Arbeitsordner anlegen; das Update ist nicht geprüft."
 trap 'ended=$?; remove_work; exit "$ended"' EXIT
-kit="opengewerk-$previous.tar.gz"
+kit="$project-$previous.tar.gz"
 
 gh release download "v$previous" --repo "$repository" --dir "$work" \
   --pattern "$kit" --pattern "$kit.sigstore.json" ||
@@ -135,9 +156,9 @@ cosign verify-blob "$work/$kit" --bundle "$work/$kit.sigstore.json" \
   --certificate-identity "$identity/v$previous" --certificate-oidc-issuer "$issuer" ||
   fail "Die Signatur des Pakets von $previous stimmt nicht; das Update ist nicht geprüft."
 tar --no-same-owner -xzf "$work/$kit" -C "$work"
-install="$work/opengewerk"
+install="$work/$project"
 
-# The service came with 0.9.0 (x-since in compose.yaml). A file that cannot
+# The service came with the version x-since in compose.yaml names. A file that cannot
 # be read tells nothing about it: only grep finding nothing (1) means a
 # release without the service, an error of grep (2) leaves it untried.
 [ -f "$install/docker/compose.yaml" ] && [ -r "$install/docker/compose.yaml" ] ||
@@ -148,7 +169,7 @@ else
   searched=$?
   [ "$searched" -eq 1 ] ||
     fail "docker/compose.yaml im Paket von $previous ließ sich nicht lesen; das Update ist nicht geprüft."
-  say "Die Fassung $previous hat noch keinen Dienst für Aktualisierungen, er kam mit 0.9.0. Ein Update über ihn lässt sich von ihr aus nicht prüfen."
+  say "Die Fassung $previous hat noch keinen Dienst für Aktualisierungen, er kam mit $since. Ein Update über ihn lässt sich von ihr aus nicht prüfen."
   exit 0
 fi
 
@@ -161,7 +182,7 @@ compose() {
 status_volume=''
 status_file() {
   if [ -z "$status_volume" ]; then
-    status_volume=$(docker volume inspect --format '{{ .Mountpoint }}' opengewerk_update-status)
+    status_volume=$(docker volume inspect --format '{{ .Mountpoint }}' "${project}_update-status")
   fi
   sudo cat "$status_volume/$1" 2>/dev/null
 }
@@ -202,7 +223,7 @@ cleanup() {
   # can land after the first look.
   for pass in 1 2; do
     [ "$pass" = 1 ] || sleep 2
-    if ! update_containers=$(docker ps --all --quiet --filter label=opengewerk.update.project=opengewerk 2>/dev/null); then
+    if ! update_containers=$(docker ps --all --quiet --filter "label=opengewerk.update.project=$project" 2>/dev/null); then
       printf '%s\n' 'Docker sagt nicht, ob der Container des Updates noch läuft.'
       torn=no
       break
@@ -223,11 +244,11 @@ cleanup() {
   # here, but it does not go unsaid: a container of an update or a volume of
   # the project still there after all that is told, and the next run finds it
   # and stops before it starts anything.
-  if ! late=$(docker ps --all --quiet --filter label=opengewerk.update.project=opengewerk 2>/dev/null) ||
-    ! stale=$(docker volume ls --quiet --filter label=com.docker.compose.project=opengewerk 2>/dev/null) ||
-    ! named=$(docker volume ls --quiet --filter name=opengewerk_update-status 2>/dev/null) ||
+  if ! late=$(docker ps --all --quiet --filter "label=opengewerk.update.project=$project" 2>/dev/null) ||
+    ! stale=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project" 2>/dev/null) ||
+    ! named=$(docker volume ls --quiet --filter "name=${project}_update-status" 2>/dev/null) ||
     [ -n "$late$stale$named" ]; then
-    printf '%s\n' 'Nach dem Abbau ist vom Projekt opengewerk noch etwas übrig, oder Docker sagt es nicht.'
+    printf '%s\n' "Nach dem Abbau ist vom Projekt $project noch etwas übrig, oder Docker sagt es nicht."
     torn=no
   fi
   # What is not torn down still needs its files to be.
@@ -241,7 +262,7 @@ cleanup() {
 trap cleanup EXIT
 
 say "Update von $previous auf $new über den Dienst für Aktualisierungen."
-(cd "$install" && OPENGEWERK_ADDRESS="$base" sh docker/start.sh) ||
+(cd "$install" && env -u APPLICATION_DIRECTORY "${APPLICATION_PREFIX}_ADDRESS=$base" sh docker/start.sh) ||
   fail "Die Fassung $previous ließ sich hier nicht starten; das Update ist nicht geprüft."
 
 # start.sh waits for the health of every service (compose up --wait); the
@@ -296,7 +317,7 @@ id=$(cat /proc/sys/kernel/random/uuid)
 compose exec -T app node -e '
 const fs = require("node:fs")
 const [id, version] = process.argv.slice(1)
-const folder = "/var/lib/opengewerk/update-requests"
+const folder = process.env.UPDATE_REQUESTS_PATH
 const body = JSON.stringify({ id, version, by: "Prüfung des Release", at: new Date().toISOString() })
 fs.writeFileSync(`${folder}/.request-${id}.json`, body, { mode: 0o644 })
 fs.renameSync(`${folder}/.request-${id}.json`, `${folder}/request.json`)

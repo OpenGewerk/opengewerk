@@ -332,6 +332,31 @@ export async function emptyCustomer(
     sql`delete from payment_allocations where payment_id in ${unbookedPaymentsOf} returning id`,
   )
   await take('payments', sql`delete from payments where id in ${unbookedPaymentsOf} returning id`)
+  // The Mahnwesen of the customer (#328): what a reminder said, why an invoice
+  // was held back, and how he was dunned. The reminders stay as documents,
+  // emptied like the others below; their bookings name no customer.
+  await take(
+    'dunning_notice_invoices',
+    sql`delete from dunning_notice_invoices
+     where document_id in ${documentsOf} or invoice_id in ${documentsOf} returning id`,
+  )
+  await take(
+    'dunning_notices',
+    sql`delete from dunning_notices where document_id in ${documentsOf} returning id`,
+  )
+  // A hold lifted before is gone as a row, its reason not from the change
+  // log: the log names every hold ever on an invoice of the customer.
+  await tx.execute(sql`delete from dunning_holds where document_id in ${documentsOf}`)
+  await take(
+    'dunning_holds',
+    sql`select distinct record_id as id from audit_entries
+     where table_name = 'dunning_holds' and field = 'document_id'
+       and coalesce(new_value, old_value)::uuid in ${documentsOf}`,
+  )
+  await take(
+    'customer_dunning',
+    sql`delete from customer_dunning where customer_id = ${k} returning id`,
+  )
   await take(
     'offer_declines',
     sql`delete from offer_declines where document_id in ${documentsOf} returning id`,

@@ -244,6 +244,7 @@ const asObject: Readonly<Record<DocumentKind, string>> = {
   credit_note: 'die Rechnungskorrektur',
   cancellation_invoice: 'die Stornorechnung',
   recurring_invoice: 'die Dauerrechnung',
+  dunning_notice: 'die Mahnung',
 }
 
 function objectOf(content: Pick<DocumentContent, 'kind' | 'deductions'>): string {
@@ -276,7 +277,12 @@ export function documentMessage(facts: {
   const amount =
     showsPrices(content.kind) && content.kind !== 'cancellation_invoice'
       ? ` über ${euros.format(
-          (isInvoice(content.kind) ? content.billed.grossCents : content.totals.grossCents) / 100,
+          // A reminder states what is to pay in all, the invoices with it (#328).
+          (content.dunning
+            ? content.dunning.openCents
+            : isInvoice(content.kind)
+              ? content.billed.grossCents
+              : content.totals.grossCents) / 100,
         )}`
       : ''
 

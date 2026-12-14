@@ -23,6 +23,9 @@ export * from './api/test-identity.js'
 // A real photo in HEIC, for a route that takes photos.
 export * from './files/test-pictures.js'
 
+// Deliveries of DATANORM in the characters a wholesaler writes, and as an archive.
+export * from './datanorm/test-files.js'
+
 // Whether the sealed credentials of an application are touched in one
 // place only.
 export * from './secrets/boundaries.js'

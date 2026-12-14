@@ -245,6 +245,7 @@ describe('the ranges of a chart', () => {
       goods_reduced: ['expense', 'goods'],
       goods_standard: ['expense', 'goods'],
       bank_charges: ['expense', 'other_expenses'],
+      interest_income: ['revenue', 'tax_free_revenue'],
       carryforward: ['carryforward', null],
     }
 

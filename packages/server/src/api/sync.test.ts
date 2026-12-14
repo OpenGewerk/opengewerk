@@ -311,6 +311,9 @@ describe('the tables', () => {
       name === 'location_consents' ||
       name === 'payments' ||
       name === 'payment_allocations' ||
+      // The Mahnwesen (#328): the office's, at its routes, as the payments are.
+      name.startsWith('dunning_') ||
+      name === 'customer_dunning' ||
       name === 'deadlines' ||
       name === 'deadline_settings' ||
       name === 'deadline_runs' ||

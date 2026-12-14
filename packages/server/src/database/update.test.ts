@@ -2143,6 +2143,7 @@ const contentVersions: readonly { readonly version: number; readonly tag: string
   { version: 16, tag: '0160_contract_rate_day' },
   { version: 17, tag: '0179_payment_terms_of_customers' },
   { version: 18, tag: '0184_progress_cash_discount' },
+  { version: 19, tag: '0185_dunning' },
 ]
 
 /**

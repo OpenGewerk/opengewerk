@@ -319,6 +319,8 @@ export const accountPurposes = [
   'goods_reduced',
   'goods_standard',
   'bank_charges',
+  /** Default interest, the flat sum of section 288 (5) BGB and dunning fees (#328). */
+  'interest_income',
   'revenue_tax_free',
   'revenue_small_business',
   'revenue_zero',
@@ -350,6 +352,7 @@ export const accountPurposeLabels: Readonly<Record<AccountPurpose, string>> = {
   goods_reduced: 'Wareneingang 7 %',
   goods_standard: 'Wareneingang 19 %',
   bank_charges: 'Nebenkosten des Geldverkehrs',
+  interest_income: 'Sonstige Zinsen und ähnliche Erträge',
   revenue_tax_free: 'Erlöse steuerfrei',
   revenue_small_business: 'Erlöse als Kleinunternehmer',
   revenue_zero: 'Erlöse 0 %',

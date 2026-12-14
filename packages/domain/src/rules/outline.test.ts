@@ -364,6 +364,11 @@ describe('a snapshot written in the first shape', () => {
       ],
     } satisfies DocumentContentV17
 
+    // Before version 19 there were no reminders (#328): one reads without.
+    expect(currentContent(seventeenth).dunning).toBeNull()
+    expect(
+      currentContent({ ...seventeenth, version: 18 as const, deductions: [] }).dunning,
+    ).toBeNull()
     expect(currentContent(seventeenth).deductions).toEqual([
       { ...seventeenth.deductions[0], discounted: null },
     ])

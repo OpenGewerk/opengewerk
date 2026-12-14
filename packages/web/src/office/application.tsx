@@ -80,6 +80,14 @@ const settings = [
     right: 'settings.read',
   },
   {
+    key: 'mahnwesen',
+    to: '/einstellungen/mahnwesen',
+    title: 'Mahnwesen',
+    about: 'Mahnstufen, Fristen und Gebühren, wenn Kunden nicht zahlen.',
+    icon: Mail,
+    right: 'settings.read',
+  },
+  {
     key: 'aufschlag',
     to: '/einstellungen/aufschlag',
     title: 'Aufschlag auf Material',

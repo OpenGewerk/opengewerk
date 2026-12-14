@@ -2,6 +2,7 @@ import {
   cancellationOf,
   type ContentSources,
   type DeductionContent,
+  type DocumentContent,
   type DeliveredContent,
   documentContent,
   type InstructionContent,
@@ -918,5 +919,48 @@ describe('the labels of the guarantees of durability', () => {
     expect(html.split('<symbol id="durability-drawing"').length).toBe(2)
     expect(html.split('<use href="#durability-drawing"/>').length).toBe(201)
     expect(html.length).toBeLessThan(2_000_000)
+  })
+})
+
+describe('a reminder (#328)', () => {
+  it('prints the invoices it asks for with their default, the fee, interest and flat sum, no VAT', () => {
+    const content = {
+      ...invoice({ kind: 'dunning_notice' }, { lines: [] }),
+      introText: 'Leider konnten wir bisher keinen Zahlungseingang feststellen.',
+      dunning: {
+        levelPosition: 2,
+        levelName: '1. Mahnung',
+        payUntil: '2026-10-16',
+        invoices: [
+          {
+            number: 'RE-2026-0219',
+            documentDate: '2026-09-05',
+            dueOn: '2026-09-19',
+            openCents: 114_200,
+            defaultSince: '2026-09-25',
+            defaultBy: 'reminder',
+            interestDays: 14,
+            basisPoints: 1_052,
+            interestCents: 461,
+            flatSumCents: 4_000,
+          },
+        ],
+        feeCents: 500,
+        interestCents: 461,
+        flatSumCents: 4_000,
+        openCents: 119_161,
+      },
+    } as DocumentContent
+    const { html } = printJob(content, { logo: null, durabilityLabel: null })
+
+    expect(html).toContain('RE-2026-0219')
+    expect(html).toContain('25.09.2026')
+    expect(html).toMatch(/14 Tage zu 10,52\s?%<\/div>/u)
+    expect(html).toMatch(/Mahngebühr<\/td><td class="figure">5,00\s€/)
+    expect(html).toMatch(/Verzugszinsen nach § 288 BGB<\/td><td class="figure">4,61\s€/)
+    expect(html).toMatch(/Pauschale nach § 288 Abs. 5 BGB<\/td><td class="figure">40,00\s€/)
+    expect(html).toMatch(/Zu zahlen<\/td><td class="figure">1\.191,61\s€/)
+    expect(html).toContain('Leider konnten wir bisher keinen Zahlungseingang feststellen.')
+    expect(html).not.toContain('Umsatzsteuer')
   })
 })

@@ -1,3 +1,4 @@
+import type { DocumentKind } from '../model/document.js'
 import { describe, expect, it } from 'vitest'
 
 import type { IssuerContent, LineContent, RecipientContent } from '../model/document-content.js'
@@ -5,6 +6,7 @@ import {
   cashAccountingNote,
   reportZeroRateDeclaration,
   reportZeroRateDeclarationOf,
+  consumerDefaultNote,
   retentionNote,
   taxNotes,
   zeroRateDeclarations,
@@ -354,7 +356,7 @@ describe('the printed notes', () => {
         statesCashAccounting: false,
         zeroRated: false,
       }),
-    ).toEqual([retentionNote])
+    ).toEqual([retentionNote, consumerDefaultNote])
     expect(
       printedNotes({
         kind: 'final_invoice',
@@ -375,6 +377,32 @@ describe('the printed notes', () => {
     ).toEqual([])
   })
 
+  it('point a consumer to the 30 days of section 286 (3) BGB on an invoice that asks for money (#328)', () => {
+    const notesOf = (kind: DocumentKind, recipientIsBusiness: boolean) =>
+      printedNotes({
+        kind,
+        taxTreatment: 'standard',
+        recipientIsBusiness,
+        statesCashAccounting: false,
+        zeroRated: false,
+      })
+
+    for (const kind of [
+      'progress_invoice',
+      'partial_invoice',
+      'final_invoice',
+      'recurring_invoice',
+    ] as const) {
+      expect(notesOf(kind, false)).toContain(consumerDefaultNote)
+      expect(notesOf(kind, true)).not.toContain(consumerDefaultNote)
+    }
+
+    // A correction or a cancellation asks for no money, a quote is no invoice.
+    for (const kind of ['credit_note', 'cancellation_invoice', 'quote'] as const) {
+      expect(notesOf(kind, false)).not.toContain(consumerDefaultNote)
+    }
+  })
+
   it('leave the retention out under section 19, where no taxable supply exists', () => {
     expect(
       printedNotes({
@@ -384,7 +412,7 @@ describe('the printed notes', () => {
         statesCashAccounting: false,
         zeroRated: false,
       }),
-    ).toEqual([taxNotes.small_business])
+    ).toEqual([taxNotes.small_business, consumerDefaultNote])
   })
 
   /**
@@ -406,7 +434,10 @@ describe('the printed notes', () => {
     // Nothing to declare without a line at the zero rate.
     expect(invoice({ kind: 'quote' }).notes).toEqual([])
     // An invoice states the rate the contract agreed on and asks nothing.
-    expect(invoice({ kind: 'final_invoice' }, { lines }).notes).toEqual([retentionNote])
+    expect(invoice({ kind: 'final_invoice' }, { lines }).notes).toEqual([
+      retentionNote,
+      consumerDefaultNote,
+    ])
     // Under section 19 no rate applies at all.
     expect(invoice({ kind: 'quote', taxTreatment: 'small_business' }, { lines }).notes).toEqual([
       taxNotes.small_business,
@@ -449,9 +480,16 @@ describe('the printed notes', () => {
     expect(invoice({ documentDate: '2028-01-03' }, permitted).notes).toEqual([
       cashAccountingNote,
       retentionNote,
+      consumerDefaultNote,
     ])
-    expect(invoice({ documentDate: '2027-12-31' }, permitted).notes).toEqual([retentionNote])
-    expect(invoice({ documentDate: '2028-01-03' }).notes).toEqual([retentionNote])
+    expect(invoice({ documentDate: '2027-12-31' }, permitted).notes).toEqual([
+      retentionNote,
+      consumerDefaultNote,
+    ])
+    expect(invoice({ documentDate: '2028-01-03' }).notes).toEqual([
+      retentionNote,
+      consumerDefaultNote,
+    ])
   })
 
   it('put that statement on an invoice under section 13b too, which needs every detail but the tax (#1018)', () => {

@@ -77,6 +77,9 @@ export type SyncRefusal =
       readonly fields: readonly string[]
     }
 
+/** What an application answers that writes a new record itself (`insert`). */
+export type SyncInsert = 'written' | 'taken' | SyncRefusal | undefined
+
 /** What a check of the application is shown of one operation. */
 export interface SyncCheckContext<Sender> {
   readonly tx: TenantTransaction
@@ -153,6 +156,26 @@ export interface SyncApplication<Sender> {
    * check.
    */
   readonly afterWrite?: (context: SyncCheckContext<Sender>) => Promise<void> | void
+  /**
+   * A record the application makes itself for an operation that creates one,
+   * where the sync could not write it: a trace that belongs to a place the
+   * sender no longer sees, written through a function of the database that
+   * checks for itself what the trace needs. Asked after every check and
+   * `complete`, with the values as they would be written, inside the
+   * savepoint of the create. It writes the values it is handed, adding at most
+   * what the row derives where it is written, as its place; `afterWrite` is
+   * shown the values as handed. It answers `written` once it wrote the row under
+   * the id of the operation, `taken` where that id is taken, which is
+   * answered as any taken id, a refusal as a check gives one where what the
+   * row needs is not there, and nothing where the sync writes the row as
+   * always. It decides for this one operation: every other operation of the
+   * transmission stays within what the sender sees, save the record this
+   * transmission made itself, as with every record the sync writes.
+   */
+  readonly insert?: (
+    context: SyncCheckContext<Sender>,
+    recordId: string,
+  ) => Promise<SyncInsert> | SyncInsert
   /**
    * What the application locks before the first operation of a transmission
    * writes anything (opengewerk#1094), shown every operation of it: the rows
@@ -240,6 +263,11 @@ type Tried<Sender> =
       readonly kind: 'refused'
       readonly reason: ConflictReason
       readonly fields: readonly string[]
+      /**
+       * Refused by the application after `complete` (`insert`): what the try
+       * wrote is taken back, a number drawn included.
+       */
+      readonly afterComplete?: true
     }
   | {
       readonly kind: 'written'
@@ -949,7 +977,46 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
 
         const complete = application.complete ? await application.complete(context) : values
 
-        if (operation.kind === 'create') {
+        // The application may write a new record itself (`insert`).
+        const ownWrite =
+          operation.kind === 'create' && application.insert
+            ? await application.insert({ ...context, values: complete }, operation.recordId)
+            : undefined
+
+        if (ownWrite === 'taken') {
+          throw new IdTaken()
+        }
+
+        // Anything else than these four is a mistake of the application, and
+        // no row the receipt could stand for.
+        const said: unknown = ownWrite
+
+        if (
+          said !== undefined &&
+          said !== 'written' &&
+          said !== 'taken' &&
+          (typeof said !== 'object' ||
+            said === null ||
+            !['conflict', 'client'].includes((said as { kind?: unknown }).kind as string))
+        ) {
+          throw new Error(`The application answered a create with ${String(said)}`)
+        }
+
+        // Refused as a check refuses: the one operation, in words or as a conflict.
+        if (typeof ownWrite === 'object') {
+          if (ownWrite.kind === 'client') {
+            throw new UnknownFieldError(ownWrite.message)
+          }
+
+          return {
+            kind: 'refused',
+            reason: ownWrite.reason,
+            fields: ownWrite.fields,
+            afterComplete: true,
+          }
+        }
+
+        if (operation.kind === 'create' && ownWrite === undefined) {
           // Only a conflict on the id of this very row: the key holds for
           // every tenant, and a row of another one, or one another
           // transmission committed since it was read, leaves nothing written
@@ -964,7 +1031,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
           if (inserted.length === 0) {
             throw new IdTaken()
           }
-        } else {
+        } else if (operation.kind !== 'create') {
           const decidedOn = current?.['version']
           // Still in sight as well (`narrow`): an assignment taken away after
           // the read leaves the version as it was, and the write would land on
@@ -1026,6 +1093,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
           }
 
           return await standIn(tx, tenantId, sent, operation, sender, locking, sees)
+        }
+
+        // A refusal after `complete` takes back what the try wrote (`insert`).
+        if (tried.kind === 'refused' && tried.afterComplete === true) {
+          await tx.execute(sql`rollback to savepoint opengewerk_sync_create`)
         }
 
         await tx.execute(sql`release savepoint opengewerk_sync_create`)

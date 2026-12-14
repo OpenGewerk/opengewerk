@@ -24,7 +24,7 @@ import type { Response } from 'express'
 
 import { documents, documentSnapshots } from '../database/schema/index.js'
 import { contentOf } from '../documents/content.js'
-import { paymentsOfADraft, showsReceivedPayments } from '../documents/deductions.js'
+import { paymentsRefusalOf, showsReceivedPayments } from '../documents/deductions.js'
 import { headingOf } from '../documents/template.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles, issuedHeading } from './document-files.js'
@@ -172,7 +172,7 @@ export class DocumentPdfController {
     if (document.status === 'draft' || document.status === 'signed') {
       // What its deductions take off, as received now, is not for everybody.
       if (showsReceivedPayments(document) && !isAllowed(identity, 'payment.read')) {
-        throw new ForbiddenException(paymentsOfADraft)
+        throw new ForbiddenException(paymentsRefusalOf(document))
       }
 
       try {

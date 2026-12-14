@@ -7,13 +7,17 @@ import {
 } from '@opengewerk/domain'
 import {
   type Database,
-  hashToken,
-  mintToken,
+  endCalendar as endFeed,
+  findCalendar,
+  type MadeCalendar,
+  makeCalendar as makeFeed,
+  type OwnCalendar,
+  ownCalendar as ownFeed,
   stillWorks,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
 import { memberships } from '@opengewerk/platform-server/schema'
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 
 import { appointmentPeople, appointments } from '../database/schema/appointments.js'
 import { calendarFeeds } from '../database/schema/calendar-feeds.js'
@@ -36,72 +40,26 @@ import { sites } from '../database/schema/sites.js'
  * keeping customers and addresses for good.
  */
 
-/** Where the calendar of a person stands: since when it has an address, or none. */
-export interface OwnCalendar {
-  readonly since: Date | null
-}
+export type { MadeCalendar, OwnCalendar } from '@opengewerk/platform-server'
 
-/** A new address, shown this once. */
-export interface MadeCalendar {
-  readonly address: string
-  readonly since: Date
-}
-
-/** The address of a calendar, under the address of the instance. */
-export function calendarAddress(origin: string, token: string): string {
-  return `${origin.replace(/\/+$/, '')}/calendar/${token}.ics`
-}
-
-export async function ownCalendar(tx: TenantTransaction, userId: string): Promise<OwnCalendar> {
-  const [open] = await tx
-    .select({ since: calendarFeeds.createdAt })
-    .from(calendarFeeds)
-    .where(and(eq(calendarFeeds.userId, userId), isNull(calendarFeeds.endedAt)))
-
-  return { since: open?.since ?? null }
+export function ownCalendar(tx: TenantTransaction, userId: string): Promise<OwnCalendar> {
+  return ownFeed(tx, calendarFeeds, userId)
 }
 
 /** Ends the open address of a person, if there is one; true where there was. */
-export async function endCalendar(
-  tx: TenantTransaction,
-  userId: string,
-  now: Date,
-): Promise<boolean> {
-  const ended = await tx
-    .update(calendarFeeds)
-    .set({ endedAt: now, updatedAt: now })
-    .where(and(eq(calendarFeeds.userId, userId), isNull(calendarFeeds.endedAt)))
-    .returning({ id: calendarFeeds.id })
-
-  return ended.length > 0
+export function endCalendar(tx: TenantTransaction, userId: string, now: Date): Promise<boolean> {
+  return endFeed(tx, calendarFeeds, userId, now)
 }
 
 /** A new address for a person, which ends the one before it in the same step. */
-export async function makeCalendar(
+export function makeCalendar(
   tx: TenantTransaction,
   tenantId: TenantId,
   userId: string,
   origin: string,
   now: Date,
 ): Promise<MadeCalendar> {
-  await endCalendar(tx, userId, now)
-
-  const { token, hash } = mintToken()
-
-  await tx
-    .insert(calendarFeeds)
-    .values({ tenantId, userId, tokenHash: hash, createdAt: now, updatedAt: now })
-
-  return { address: calendarAddress(origin, token), since: now }
-}
-
-/** The row `calendar_feed_for` hands back. */
-interface FeedRow {
-  readonly feed: string
-  readonly business: TenantId
-  readonly company: string
-  readonly person: string
-  readonly ended: string | Date | null
+  return makeFeed(tx, calendarFeeds, { tenantId, userId }, origin, now)
 }
 
 /**
@@ -117,24 +75,20 @@ export async function calendarFor(
   origin: string,
   now: Date,
 ): Promise<string | null> {
-  const hash = hashToken(token)
-  const found = await database.forInstance((tx) =>
-    tx.execute(sql`select * from calendar_feed_for(${hash})`),
-  )
-  const row = found.rows[0] as FeedRow | undefined
+  const found = await findCalendar(database, token)
 
-  if (!row) {
+  if (!found) {
     return null
   }
 
-  const name = `Termine bei ${row.company}`
+  const name = `Termine bei ${found.tenantName}`
 
-  if (row.ended !== null) {
+  if (found.ended) {
     return calendarOf(name, [])
   }
 
-  const entries = await database.forTenant({ tenantId: row.business, reason: 'calendar' }, (tx) =>
-    entriesOf(tx, row.person, origin, now),
+  const entries = await database.forTenant({ tenantId: found.tenantId, reason: 'calendar' }, (tx) =>
+    entriesOf(tx, found.userId, origin, now),
   )
 
   return calendarOf(name, entries)

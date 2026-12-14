@@ -192,6 +192,7 @@ describe('the navigation of the office', () => {
       'Buchhaltung',
       'Journal',
       'Offene Posten',
+      'Mahnwesen',
       ...foot,
       'Einstellungen',
     ])
@@ -222,6 +223,7 @@ describe('the navigation of the office', () => {
       // The office reads and records payments (#189), so it keeps the open items (#327).
       'Buchhaltung',
       'Offene Posten',
+      'Mahnwesen',
       ...foot,
       'Einstellungen',
     ])

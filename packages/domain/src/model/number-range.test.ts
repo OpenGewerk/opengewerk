@@ -44,6 +44,7 @@ describe('the patterns a sequence starts with', () => {
       'RB-2026-0007',
       'RE-2026-0007',
       'WV-2026-0007',
+      'MA-2026-0007',
     ])
   })
 })

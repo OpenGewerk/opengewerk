@@ -38,4 +38,6 @@ export const { answerFor, DatabaseExceptionFilter } = databaseErrors({
   // The trigger on the period of an invoice over the difference (0183, #1249).
   OG022:
     'Den Zeitraum einer Rechnung über den Unterschied legt OpenGewerk fest. Für andere Tage den Entwurf löschen und neu anlegen.',
+  // The triggers on reminders (0185, #328): made, and kept, by the Mahnwesen.
+  OG023: 'Eine Mahnung entsteht im Mahnwesen; Belegart, Kunde und was sie verlangt legt es fest.',
 })

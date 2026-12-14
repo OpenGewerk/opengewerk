@@ -1,4 +1,4 @@
-import type { Id, IsoDate, TenantOwned } from '@opengewerk/platform-domain'
+import type { Id, IsoDate, Metal, TenantOwned } from '@opengewerk/platform-domain'
 
 import { copperLimits, priceCentsMax, type SupplierArticleId } from './article.js'
 import type { PriceBase } from './document-line.js'
@@ -7,30 +7,9 @@ import type { SupplierId } from './supplier.js'
 export type SupplierArticleMetalId = Id<'supplier-article-metal'>
 export type SupplierMetalPriceId = Id<'supplier-metal-price'>
 
-/**
- * The metal surcharge (#462), decided on 28.09.2026 after the import of a
- * wholesaler's files: a cable's purchase price holds its metal at a base, and
- * what the wholesaler charges follows the day's metal price. A position puts
- * the difference into its unit price, after the metal price of the main
- * supplier on the document's date, so that a consumer sees one final price as
- * the price indication ordinance asks; the office sees the part.
- *
- * Copper and aluminium first, as the wholesaler quotes them; silver and brass
- * came with the Z records of DATANORM (#782). A metal without a price at the
- * supplier adds nothing, so silver and brass cost nothing until the office
- * enters a price for them.
- */
-export const metals = ['copper', 'aluminium', 'silver', 'brass'] as const
-
-export type Metal = (typeof metals)[number]
-
-/** What a metal is called on a screen. */
-export const metalNames: Readonly<Record<Metal, string>> = {
-  copper: 'Kupfer',
-  aluminium: 'Aluminium',
-  silver: 'Silber',
-  brass: 'Messing',
-}
+// The metals and their names are the foundation's, as the reader of DATANORM
+// there hands them on (opengewerk-haustechnik#652).
+export { type Metal, metalNames, metals } from '@opengewerk/platform-domain'
 
 /**
  * The largest figures a metal keeps: the base and the weight as a catalogue

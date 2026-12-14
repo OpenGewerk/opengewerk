@@ -40,6 +40,8 @@ export * from './database/schema/own-columns.js'
 export * from './database/schema/photovoltaic.js'
 export * from './database/schema/people.js'
 export * from './database/schema/qualifications.js'
+export * from './calendar/index.js'
+export * from './database/schema/calendar-feeds.js'
 export * from './database/schema/stock.js'
 export * from './stock/controller.js'
 export * from './people/controller.js'
@@ -166,6 +168,8 @@ export * from './signing/signing.js'
 // The files a tenant keeps: the content addressed store, the row that makes a
 // file a tenant's, what its first bytes show, and the route its bytes are
 // stored through. Who may store one, the application says.
+// The reader of DATANORM, for the import of articles (opengewerk-haustechnik#652).
+export * from './datanorm/index.js'
 export * from './files/controller.js'
 export * from './files/media-type.js'
 export * from './files/naming.js'
@@ -220,6 +224,7 @@ export type { CommandSurroundings } from './command-line.js'
 // application's.
 export * from './secrets/key.js'
 export * from './secrets/store.js'
+export * from './accesses/index.js'
 
 // Mail: addresses and host names as a mail server takes them, the one
 // transport, where a mail server may be and how it is asked, the mail server

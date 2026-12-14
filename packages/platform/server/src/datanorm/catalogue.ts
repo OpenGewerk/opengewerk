@@ -1,11 +1,11 @@
 import {
   type Copper,
   eanProblem,
-  type LineUnit,
+  type DatanormUnit,
   type Metal,
   metalNames,
   type PriceBase,
-} from '@opengewerk/domain'
+} from '@opengewerk/platform-domain'
 
 import {
   type ArticleRecord,
@@ -37,7 +37,7 @@ export interface CatalogueArticle {
   readonly designation: string
   /** Dimension text and long text, a line each. */
   readonly description: string | null
-  readonly unit: LineUnit
+  readonly unit: DatanormUnit
   /** As the file writes it, when it was not recognised. */
   readonly unknownUnit: string | null
   readonly price: {

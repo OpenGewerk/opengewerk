@@ -193,21 +193,10 @@ export function halfYearsOf(text: string): number | null {
 /** The most a price may be, in cents: 999.999,99 euros for one unit. */
 export const priceCentsMax = 99_999_999
 
-/**
- * The copper of an article at a supplier, as the second record of DATANORM
- * carries it (#297, #462): the base the list price already holds, in euros
- * for 100 kg, and the weight in grams for 1000 of the article's units, a
- * kilometre of a cable or a thousand pieces. Checked against a real delivery
- * on 30.10.2026: the same in a catalogue priced per 100 and per piece, and
- * 9.6 kg for a kilometre of H05V-U 1, the known copper figure.
- */
-export interface Copper {
-  readonly baseEuros: number
-  readonly gramsPerThousand: number
-}
-
-/** The largest copper figures a link keeps, seven digits each as a catalogue writes them. */
-export const copperLimits = { baseEuros: 9_999_999, gramsPerThousand: 999_999_900 } as const
+// The copper of an article at a supplier, as the second record of DATANORM
+// carries it (#297, #462), and its limits are the foundation's
+// (opengewerk-haustechnik#652).
+export { type Copper, copperLimits } from '@opengewerk/platform-domain'
 
 /**
  * What is wrong with the fields of an article, by field, as the form shows it
