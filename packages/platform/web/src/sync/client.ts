@@ -503,6 +503,8 @@ export class SyncClient {
   private generation = 0
   private running: Promise<void> | null = null
   private wanted = false
+  /** Whether the server said "not now" to a file in the round under way. */
+  private filesDeferred = false
   private stopListening: (() => void) | null = null
 
   private constructor(
@@ -1220,11 +1222,14 @@ export class SyncClient {
       // halfway up a weak connection would begin again.
       const sending = holdUpdates()
       let refused: RefusedOperation | null
+      let filesNotNow: RequestRefused | null = null
 
       try {
         if (this.filesWaiting > 0) {
-          await this.uploadFiles()
+          filesNotNow = await this.uploadFiles()
         }
+
+        this.filesDeferred = filesNotNow !== null
 
         refused = await this.pushOutbox()
       } finally {
@@ -1252,8 +1257,15 @@ export class SyncClient {
       // A page of an older build than a tab that pulls for the store says so,
       // and not that it is up to date: what it pulls is in its memory alone,
       // and gone with it, until it is loaded again as the newer build.
+      // A file the server could not take now is said once the round is
+      // through, with the server's sentence, and waits for the next one.
       this.publish({
-        ...(this.outdated ? outdatedTrouble : { lastSyncedAt: new Date(), ...untroubled }),
+        ...(this.outdated
+          ? outdatedTrouble
+          : {
+              lastSyncedAt: new Date(),
+              ...(filesNotNow ? troubled('exchange_refused', filesNotNow.message) : untroubled),
+            }),
         exchanging: false,
         refused,
         unowned,
@@ -1406,7 +1418,8 @@ export class SyncClient {
    * a signature of a protocol that shows the photo, would otherwise reach the
    * server ahead of it. What came before it names no waiting file and goes.
    * What waits goes with the next round, which this one asks for, after the
-   * file.
+   * file; unless the server said "not now" to a file in this round
+   * (`filesDeferred`), when asking at once would only be told the same again.
    */
   private async ready(): Promise<readonly Operation[]> {
     const waiting = await this.store.waitingHashes()
@@ -1425,7 +1438,10 @@ export class SyncClient {
     }
 
     this.filesWaiting = Math.max(this.filesWaiting, waiting.size)
-    this.wanted = true
+
+    if (!this.filesDeferred) {
+      this.wanted = true
+    }
 
     return ordered.slice(0, first)
   }
@@ -1798,17 +1814,22 @@ export class SyncClient {
    *
    * An answer that says "not now" is no refusal of the file. A 429 says the
    * account has stored as much as an hour allows, a 507 that the volume of
-   * the server is full, and any 5xx that the server could not answer: the
-   * file stays on the device, the exchange stops with the server's sentence,
-   * and the next one sends it.
+   * the server is full, and any 5xx that the server could not answer, a virus
+   * scanner that is starting among them (opengewerk#340): the file stays on
+   * the device and the next exchange sends it. The others go on, and so do
+   * the push and the pull, which hold back what names a file still waiting;
+   * the answer comes back to be said once the round is through. Before
+   * opengewerk#340 it stopped the whole exchange, and a device went without
+   * the work of the next day for as long as one file waited (#120).
    */
-  private async uploadFiles(): Promise<void> {
+  private async uploadFiles(): Promise<RequestRefused | null> {
     const waiting = await this.store.waitingFiles()
+    let notNow: RequestRefused | null = null
 
     if (waiting.length === 0) {
       this.filesWaiting = 0
 
-      return
+      return null
     }
 
     if (!this.transport.upload) {
@@ -1824,6 +1845,12 @@ export class SyncClient {
         // untrusted address that the next attempt may no longer have. A 409
         // says another account is signed in than the one the file waits for:
         // it waits on, for its person.
+        if (error instanceof RequestRefused && !isRefusedForGood(error)) {
+          notNow = error
+
+          continue
+        }
+
         if (
           !isRefusedForGood(error) ||
           isUnauthenticated(error) ||
@@ -1840,6 +1867,8 @@ export class SyncClient {
     // Counted again rather than set to nothing: a photo taken while this ran
     // is on the list and was not in the batch.
     this.filesWaiting = await this.store.countWaitingFiles()
+
+    return notNow
   }
 
   /**

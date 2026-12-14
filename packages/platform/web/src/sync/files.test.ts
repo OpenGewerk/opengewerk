@@ -975,12 +975,27 @@ describe('a file made on the device', () => {
 
     await attach(client, sha256, sizeBytes)
 
+    // The exchange goes on around the file (opengewerk#340): what names no
+    // waiting file goes up, and the pull comes down; the version that names
+    // the file waits for it.
+    const pull = server.pull.bind(server)
+    let pulls = 0
+
+    server.pull = (...args: Parameters<typeof pull>) => {
+      pulls += 1
+
+      return pull(...args)
+    }
+
     for (const [status, sentence] of answers) {
       server.refuseUploads = new RequestRefused(status, sentence, {})
+      const before = pulls
+
       await client.synchronise()
 
       expect(client.status().trouble).toBe(sentence)
-      expect(server.sent).toEqual([])
+      expect(JSON.stringify(server.sent)).not.toContain(sha256)
+      expect(pulls).toBeGreaterThan(before)
     }
 
     server.refuseUploads = null
