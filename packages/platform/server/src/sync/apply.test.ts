@@ -1744,6 +1744,149 @@ describe('applying what a device queued up', () => {
     expect(shown).toEqual([[note]])
   })
 
+  it('lets the application write a new record itself, and only the operation it takes', async () => {
+    const taken: string[] = []
+    // Writes a note itself, with a text of its own, and leaves every other
+    // create to the sync.
+    const writing = serverSync<Courier>({
+      rules: probeSyncRules,
+      tables: syncTables({ shelves, notes, letters, letterLines }),
+      insert: async ({ tx, operation: made, values, tenantId }, recordId) => {
+        if (made.entity !== 'notes' || values['text'] !== 'selbst') {
+          return undefined
+        }
+
+        taken.push(recordId)
+
+        // The values it is handed, as the sync would write them.
+        const written = await tx
+          .insert(notes)
+          .values({ id: recordId as never, tenantId, text: values['text'] as string })
+          .onConflictDoNothing({ target: notes.id })
+          .returning({ id: notes.id })
+
+        return written.length === 0 ? 'taken' : 'written'
+      },
+    })
+    const own = newId<'note'>()
+    const plain = newId<'note'>()
+    const receipts = await inTenant(north.id, (tx) =>
+      writing.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({ entity: 'notes', recordId: own, patches: [{ field: 'text', to: 'selbst' }] }),
+          operation({
+            entity: 'notes',
+            recordId: plain,
+            patches: [{ field: 'text', to: 'wie immer' }],
+          }),
+        ],
+        courier,
+      ),
+    )
+
+    expect(outcomes(receipts)).toEqual([
+      { outcome: 'applied', reason: null, fields: [] },
+      { outcome: 'applied', reason: null, fields: [] },
+    ])
+    expect(receipts[0]?.version).toEqual(expect.any(Number))
+    expect(taken).toEqual([own])
+
+    const { rows } = await admin.query<{ id: string; text: string }>(
+      'select id, text from notes where id = any($1)',
+      [[own, plain]],
+    )
+
+    expect(Object.fromEntries(rows.map((row) => [row.id, row.text]))).toEqual({
+      [own]: 'selbst',
+      [plain]: 'wie immer',
+    })
+  })
+
+  it('keeps the operation as a conflict where the application refuses to write it, and writes nothing', async () => {
+    const drawn = newId<'note'>()
+    const refusing = serverSync<Courier>({
+      rules: probeSyncRules,
+      tables: syncTables({ shelves, notes, letters, letterLines }),
+      // What `complete` writes goes back with the refusal, as a number drawn would.
+      complete: async ({ tx, tenantId, values }) => {
+        await tx.insert(notes).values({ id: drawn as never, tenantId, text: 'drawn by complete' })
+
+        return values
+      },
+      insert: () => ({ kind: 'conflict', reason: 'record_missing', fields: ['text'] }),
+    })
+    const note = newId<'note'>()
+    const receipts = await inTenant(north.id, (tx) =>
+      refusing.applyOperations(
+        tx,
+        north.id,
+        [operation({ entity: 'notes', recordId: note, patches: [{ field: 'text', to: 'nie' }] })],
+        courier,
+      ),
+    )
+
+    expect(outcomes(receipts)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['text'] },
+    ])
+    expect((await admin.query('select 1 from notes where id = $1', [note])).rows).toEqual([])
+    expect((await admin.query('select 1 from notes where id = $1', [drawn])).rows).toEqual([])
+  })
+
+  it('answers a taken id the application finds as any taken id, and stands in (GHSA-g352-hcgf-h75m)', async () => {
+    const elsewhere = newId<'note'>()
+
+    await send(south.id, [
+      operation({
+        entity: 'notes',
+        recordId: elsewhere,
+        patches: [{ field: 'text', to: 'Süden' }],
+      }),
+    ])
+
+    const asked: string[] = []
+    const writing = serverSync<Courier>({
+      rules: probeSyncRules,
+      tables: syncTables({ shelves, notes, letters, letterLines }),
+      insert: async ({ tx, tenantId }, recordId) => {
+        asked.push(recordId)
+
+        const written = await tx
+          .insert(notes)
+          .values({ id: recordId as never, tenantId, text: 'von der Anwendung' })
+          .onConflictDoNothing({ target: notes.id })
+          .returning({ id: notes.id })
+
+        return written.length === 0 ? 'taken' : 'written'
+      },
+    })
+    const receipts = await inTenant(north.id, (tx) =>
+      writing.applyOperations(
+        tx,
+        north.id,
+        [
+          operation({
+            entity: 'notes',
+            recordId: elsewhere,
+            patches: [{ field: 'text', to: 'Norden' }],
+          }),
+        ],
+        courier,
+      ),
+    )
+
+    expect(outcomes(receipts)).toEqual([{ outcome: 'applied', reason: null, fields: [] }])
+    // Asked for the id of the device, then for the one the create stood in under.
+    expect(asked).toHaveLength(2)
+    expect(asked[0]).toBe(elsewhere)
+    expect(asked[1]).not.toBe(elsewhere)
+    expect(
+      (await admin.query<{ text: string }>('select text from notes where id = $1', [elsewhere]))
+        .rows,
+    ).toEqual([{ text: 'Süden' }])
+  })
+
   it('leaves nothing a hook notes under the transaction from a create that stood in (GHSA-g352-hcgf-h75m)', async () => {
     const noted = new WeakMap<object, string[]>()
     const shown: string[][] = []
