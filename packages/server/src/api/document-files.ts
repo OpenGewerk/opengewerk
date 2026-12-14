@@ -141,7 +141,8 @@ export async function issuedHeading(
   tx: TenantTransaction,
   document: { readonly id: DocumentId; readonly kind: DocumentKind },
 ): Promise<string> {
-  if (document.kind !== 'final_invoice') {
+  // A reminder is called by its level (#1262), which only its frozen state knows.
+  if (document.kind !== 'final_invoice' && document.kind !== 'dunning_notice') {
     return documentTitle(document.kind)
   }
 

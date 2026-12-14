@@ -13,7 +13,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   der Mahnungen: Es nennt die Mahnung, nimmt Gebühr, Zinsen und Pauschale mit umgekehrtem Vorzeichen zurück und
   storniert ihre Buchung, die Rechnungen selbst berührt es nicht. Danach zählt die Mahnung im Mahnwesen nicht mehr,
   weder als Stufe noch für den Beginn des Verzugs, die Zinsen oder die Pauschale. Storniert wird sie erst, wenn ihre
-  Zahlungen storniert sind und keine spätere Mahnung ihrer Rechnungen mehr steht. Warum: Eine Zahlung, die schon vor
+  Zahlungen storniert sind und keine spätere Mahnung ihrer Rechnungen mehr steht. Eine Mail zu einer stornierten
+  Mahnung geht nicht mehr hinaus, auch wenn sie schon eingereiht war, und die Mail zum Storno nennt keinen Betrag.
+  Warum: Eine Zahlung, die schon vor
   der Mahnung da war und erst danach erfasst wurde, oder ein Verzicht auf Gebühr und Zinsen ließ die Forderung bisher
   stehen, ohne Weg hinaus.
 

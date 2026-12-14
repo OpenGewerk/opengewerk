@@ -49,7 +49,7 @@ import type { OutboxRow } from './outbox.js'
 /** Where the files a message carries come from. Handed to the job, so a test can bring its own. */
 export type AttachmentSource = (row: OutboxRow) => Promise<readonly MailAttachment[]>
 
-/** A number as it may stand in a file name. A number pattern may well contain a slash. */
+/** A number or a heading as it may stand in a file name. A number pattern may well contain a slash. */
 function safe(number: string): string {
   return number.replaceAll(/[\\/:*?"<>|]+/g, '-')
 }
@@ -58,12 +58,13 @@ function fileNameOf(file: MailedFile, attachment: 'pdf' | 'zugferd' | 'xrechnung
   if (file.number === null) {
     // A report signed on site, before the office gave it a number. Named the
     // way its PDF is named when somebody opens it.
-    return `${file.heading} unterschrieben.pdf`
+    return `${safe(file.heading)} unterschrieben.pdf`
   }
 
+  // The heading of a reminder is the name the office gave its level (#1262).
   return attachment === 'xrechnung'
     ? `XRechnung ${safe(file.number)}.xml`
-    : `${file.heading} ${safe(file.number)}.pdf`
+    : `${safe(file.heading)} ${safe(file.number)}.pdf`
 }
 
 /**
