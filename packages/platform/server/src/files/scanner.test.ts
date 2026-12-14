@@ -106,7 +106,7 @@ describe('the virus scan of a file (#340)', () => {
     expect(await clamdScanner(closed.address, 2_000).scan(eicar)).toEqual({
       state: 'failed',
       reason: 'Der Virenscanner ist gerade nicht zu erreichen.',
-      answered: false,
+      reached: false,
     })
     expect(await clamdScanner({ host: 'scanner.invalid', port: 3310 }).scan(eicar)).toMatchObject({
       state: 'failed',
@@ -119,7 +119,7 @@ describe('the virus scan of a file (#340)', () => {
     expect(scanAnswer('INSTREAM size limit exceeded. ERROR')).toEqual({
       state: 'failed',
       reason: 'Der Virenscanner antwortete: INSTREAM size limit exceeded. ERROR',
-      answered: true,
+      reached: true,
     })
     expect(scanAnswer('stream: OK')).toEqual({ state: 'clean' })
     expect(scanAnswer('stream: Heuristics.Encrypted.Zip FOUND')).toEqual({
@@ -147,10 +147,33 @@ describe('the virus scan of a file (#340)', () => {
       expect(await clamdScanner({ host: '127.0.0.1', port }, 300).scan(eicar)).toEqual({
         state: 'failed',
         reason: 'Der Virenscanner hat nicht rechtzeitig geantwortet.',
-        answered: false,
+        reached: true,
       })
     } finally {
       silent.close()
+    }
+  })
+
+  it('fails a file a scanner takes and breaks off on, and says it reached it', async () => {
+    const breaking = createServer((socket) => {
+      socket.once('data', () => {
+        socket.resetAndDestroy()
+      })
+    })
+
+    await new Promise<void>((resolve) => breaking.listen(0, '127.0.0.1', resolve))
+
+    try {
+      const bound = breaking.address()
+      const port = typeof bound === 'object' && bound ? bound.port : 0
+
+      expect(await clamdScanner({ host: '127.0.0.1', port }, 2_000).scan(eicar)).toEqual({
+        state: 'failed',
+        reason: 'Der Virenscanner brach die Prüfung ab.',
+        reached: true,
+      })
+    } finally {
+      breaking.close()
     }
   })
 

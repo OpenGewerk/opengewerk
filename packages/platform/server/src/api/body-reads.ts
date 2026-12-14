@@ -141,11 +141,27 @@ class BodyReads {
    * @throws HttpException 408 when the body came too slowly
    * @throws BadRequestException when its sender broke off
    */
-  async read(request: Request, most: number, holder?: BodyHolder): Promise<Buffer | null> {
+  read(request: Request, most: number, holder?: BodyHolder): Promise<Buffer | null> {
+    return this.holding(request, most, (body) => Promise.resolve(body), holder)
+  }
+
+  /**
+   * As `read`, and the body keeps its place until `use` is done with it: a
+   * route that holds the bytes a while after reading them, as while the
+   * scanner checks a file (#340), holds no more at once than one that only
+   * reads. A cut or break while reading makes its account wait; what `use`
+   * throws does not.
+   */
+  async holding<T>(
+    request: Request,
+    most: number,
+    use: (body: Buffer | null) => Promise<T>,
+    holder?: BodyHolder,
+  ): Promise<T> {
     // An application that still reads the body in front of the route holds
     // it already; there is nothing left to wait for.
     if (Buffer.isBuffer(request.body)) {
-      return bodyBytesOf(request, most)
+      return use(await bodyBytesOf(request, most))
     }
 
     // A route that lets a holder send more than one may hold is wrong, not busy.
@@ -204,15 +220,21 @@ class BodyReads {
     this.byAccount.add(account, charge)
 
     try {
-      return await this.timed(request, most, charge)
-    } catch (error) {
-      // Cut off or broken off: the account waits before it holds a place
-      // again. Set anew at the end, so that the list stays in the order of the
-      // cuts when two reads of one account are cut off.
-      this.cutAt.delete(account)
-      this.cutAt.set(account, performance.now())
+      let body: Buffer | null
 
-      throw error
+      try {
+        body = await this.timed(request, most, charge)
+      } catch (error) {
+        // Cut off or broken off: the account waits before it holds a place
+        // again. Set anew at the end, so that the list stays in the order of
+        // the cuts when two reads of one account are cut off.
+        this.cutAt.delete(account)
+        this.cutAt.set(account, performance.now())
+
+        throw error
+      }
+
+      return await use(body)
     } finally {
       this.held -= charge
       this.named -= named

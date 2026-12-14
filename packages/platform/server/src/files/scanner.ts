@@ -18,12 +18,12 @@ export type ScanResult =
   | { readonly state: 'infected'; readonly signature: string }
   | { readonly state: 'unchecked'; readonly reason: string }
   /**
-   * `answered` says whether clamd gave an answer, an error of its own: then
-   * the file was checked as far as it went and counts like any other, so
-   * that a file that fills clamd's room is bounded by the hour. A scanner
-   * that gave none, starting or gone, is the server's doing and counts not.
+   * `reached` says whether clamd took the file: then it counts like any
+   * other, whether clamd answered with an error, broke off or took too long,
+   * so that files that fill or slow it are bounded by the hour. One that never
+   * reached it, a scanner starting or gone, is the server's doing and counts not.
    */
-  | { readonly state: 'failed'; readonly reason: string; readonly answered: boolean }
+  | { readonly state: 'failed'; readonly reason: string; readonly reached: boolean }
   /**
    * A file the scanner cannot check whole, an archive past its limits: not
    * stored, and not sent again either, since it never will be checked.
@@ -84,6 +84,7 @@ function ask(
     const socket = connect({ host: address.host, port: address.port })
     const received: Buffer[] = []
     let settled = false
+    let connected = false
 
     const finish = (error: Error | null, answer?: string) => {
       if (settled) {
@@ -104,7 +105,7 @@ function ask(
       finish(new ScannerTimeout())
     })
     socket.on('error', (error) => {
-      finish(error)
+      finish(connected ? error : new ScannerUnreached())
     })
     socket.on('data', (chunk: Buffer) => {
       received.push(chunk)
@@ -120,11 +121,20 @@ function ask(
       finish(null, Buffer.concat(received).toString('utf8').replace(/\0+$/, ''))
     })
     socket.on('connect', () => {
+      connected = true
+
       for (const part of payload) {
         socket.write(part)
       }
     })
   })
+}
+
+/** A scanner that could not be connected to, as while it starts. */
+class ScannerUnreached extends Error {
+  constructor() {
+    super('Der Virenscanner ist gerade nicht zu erreichen.')
+  }
 }
 
 /** A scanner that took the file and gave no answer in time. */
@@ -185,7 +195,7 @@ export function scanAnswer(answer: string): ScanResult {
   return {
     state: 'failed',
     reason: `Der Virenscanner antwortete: ${text.slice(0, 200)}`,
-    answered: true,
+    reached: true,
   }
 }
 
@@ -206,19 +216,15 @@ export function clamdScanner(address: ScannerAddress, timeoutMs = scannerWaitMs)
       try {
         return scanAnswer(await ask(address, instream(bytes), timeoutMs))
       } catch (error) {
-        // Not reached, as while it starts, or broken off: either way it is
-        // switched on and checked nothing.
-        const code = (error as { code?: unknown } | null)?.code
-
+        // Not reached, as while it starts, broken off or too slow: in every
+        // case it is switched on and checked nothing.
         return {
           state: 'failed',
-          answered: false,
+          reached: !(error instanceof ScannerUnreached),
           reason:
-            typeof code === 'string' && !(error instanceof ScannerTimeout)
-              ? 'Der Virenscanner ist gerade nicht zu erreichen.'
-              : error instanceof Error
-                ? error.message
-                : 'Der Virenscanner brach ab.',
+            error instanceof ScannerUnreached || error instanceof ScannerTimeout
+              ? error.message
+              : 'Der Virenscanner brach die Prüfung ab.',
         }
       }
     },

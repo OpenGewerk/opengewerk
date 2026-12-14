@@ -32,7 +32,7 @@ import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { INSTANCE_SETTINGS } from '../instance/instance.controller.js'
 import { InstanceSettingsCache } from '../instance/settings.js'
-import { bodyReadLimits, bodyReads } from '../api/body-reads.js'
+import { bodiesBusy, bodyReadLimits, bodyReads } from '../api/body-reads.js'
 import { fileParts, type InfectedFile, type InfectedFileHandler } from './controller.js'
 import type { FileScanner } from './scanner.js'
 import { FileStore } from './store.js'
@@ -456,13 +456,13 @@ describe('a file the virus scanner looks at', () => {
               ? {
                   state: 'failed',
                   reason: 'Der Virenscanner ist gerade nicht zu erreichen.',
-                  answered: false,
+                  reached: false,
                 }
               : text.includes('KEIN PLATZ')
                 ? {
                     state: 'failed',
                     reason: "Der Virenscanner antwortete: stream: Can't write to file ERROR",
-                    answered: true,
+                    reached: true,
                   }
                 : { state: 'clean' },
       )
@@ -567,7 +567,53 @@ describe('a file the virus scanner looks at', () => {
     }
   })
 
-  it('counts a file clamd answered with an error for, so that filling its room is bounded', async () => {
+  it('keeps the place of a file in the limits of reading while it waits on the scanner', async () => {
+    let open = () => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    let scanning = () => {}
+    const inScan = new Promise<void>((resolve) => {
+      scanning = resolve
+    })
+    const slow: FileScanner = {
+      switchedOn: true,
+      async scan() {
+        scanning()
+        await gate
+
+        return { state: 'clean' }
+      },
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-slow-'))
+    const waiting = await started(new FileStore(root), undefined, undefined, { scanner: slow })
+    const before = bodyReads.limits
+
+    bodyReads.limits = { ...before, accountBytes: 100 }
+
+    try {
+      const first = upload(Buffer.from('W'.repeat(60)), 'text/plain', 'nina', 200, waiting)
+
+      await inScan
+
+      // The first still waits on the scanner and holds its 60 bytes: a second
+      // of 60 would be more than the account may hold at once.
+      const second = await upload(Buffer.from('V'.repeat(60)), 'text/plain', 'nina', 429, waiting)
+
+      expect(second.message).toBe(bodiesBusy)
+
+      open()
+      await first
+    } finally {
+      open()
+      bodyReads.limits = before
+      await waiting.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('counts a file clamd took and failed on, so that filling or slowing it is bounded', async () => {
     const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-full-'))
     const small = await started(new FileStore(root), smallAllowance, undefined, { scanner })
 

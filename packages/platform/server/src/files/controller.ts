@@ -92,10 +92,11 @@ export async function scanBeforeStoring(
   const result = await scanner.scan(bytes)
 
   if (result.state === 'failed') {
-    // A scanner that gave no answer is not the sender's doing: the file does
-    // not count against the hour it was counted in. One that answered with an
-    // error, a file that filled its room among them, counts as any other.
-    if (!result.answered) {
+    // A scanner the file never reached is not the sender's doing: the file
+    // does not count against the hour it was counted in. One it reached
+    // counts as any other, whether it answered with an error, broke off or
+    // took too long, so that files that fill or slow it are bounded.
+    if (!result.reached) {
       release?.()
     }
 
@@ -194,40 +195,50 @@ function filesController(right: string): Type<unknown> {
       // list of the one before. The client names the person it waits for
       // (`workingAsHeader`), and the guard refuses it for another account
       // before this handler runs, as on every route.
-      const body = await bodyReads.read(request, largestFileBytes)
+      //
+      // The body keeps its place in the limits of reading until the scanner
+      // is done with it, so that files waiting on it are bounded as files being
+      // read are (#340).
+      const { bytes, declared } = await bodyReads.holding(
+        request,
+        largestFileBytes,
+        async (body) => {
+          if (body === null) {
+            throw new PayloadTooLargeException(fileSizeProblem(largestFileBytes + 1) ?? undefined)
+          }
 
-      if (body === null) {
-        throw new PayloadTooLargeException(fileSizeProblem(largestFileBytes + 1) ?? undefined)
-      }
+          const empty = fileSizeProblem(body.byteLength)
 
-      const empty = fileSizeProblem(body.byteLength)
+          if (empty) {
+            throw new BadRequestException(empty)
+          }
 
-      if (empty) {
-        throw new BadRequestException(empty)
-      }
+          const bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
 
-      const bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+          if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
+            throw new UnprocessableEntityException(
+              'Der Inhalt passt nicht zu seiner Prüfsumme. Die Datei ist unterwegs beschädigt ' +
+                'worden; der nächste Abgleich schickt sie noch einmal.',
+            )
+          }
 
-      if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
-        throw new UnprocessableEntityException(
-          'Der Inhalt passt nicht zu seiner Prüfsumme. Die Datei ist unterwegs beschädigt ' +
-            'worden; der nächste Abgleich schickt sie noch einmal.',
-        )
-      }
+          const declared = request.header('x-media-type') ?? ''
 
-      const declared = request.header('x-media-type') ?? ''
+          const counted = await this.limits.admit(identity, bytes.byteLength)
 
-      const counted = await this.limits.admit(identity, bytes.byteLength)
+          // Checked before it is stored, and refused with a finding (#340). A
+          // device lets go of a file refused this way and does not send it again.
+          await scanBeforeStoring(
+            this.scanner,
+            identity,
+            { sha256, sizeBytes: bytes.byteLength, mediaType: storedMediaType(bytes, declared) },
+            bytes,
+            this.infected.handle,
+            counted,
+          )
 
-      // Checked before it is stored, and refused with a finding (#340). A
-      // device lets go of a file refused this way and does not send it again.
-      await scanBeforeStoring(
-        this.scanner,
-        identity,
-        { sha256, sizeBytes: bytes.byteLength, mediaType: storedMediaType(bytes, declared) },
-        bytes,
-        this.infected.handle,
-        counted,
+          return { bytes, declared }
+        },
       )
 
       // Into the store first, then the row: the other order could leave a

@@ -279,51 +279,59 @@ export class LetterheadController {
     'Das Logo wird als Bild geschickt, als PNG oder JPEG, mit dem passenden Content-Type.',
   )
   async uploadLogo(@CurrentIdentity() identity: RequestIdentity, @Req() request: Request) {
-    const body = await bodyReads.read(request, largestLogoBytes)
+    // The body keeps its place in the limits of reading until the scanner is
+    // done with it, as with every file (#340).
+    const { bytes, mediaType } = await bodyReads.holding(
+      request,
+      largestLogoBytes,
+      async (body) => {
+        if (body === null) {
+          throw new PayloadTooLargeException(
+            `Das Logo ist größer als ${String(largestLogoBytes / 1_000_000)} MB. Ein Logo für den ` +
+              'Briefkopf kommt mit einem Bruchteil davon aus.',
+          )
+        }
 
-    if (body === null) {
-      throw new PayloadTooLargeException(
-        `Das Logo ist größer als ${String(largestLogoBytes / 1_000_000)} MB. Ein Logo für den ` +
-          'Briefkopf kommt mit einem Bruchteil davon aus.',
-      )
-    }
+        if (body.byteLength === 0) {
+          throw new UnsupportedMediaTypeException(
+            'Das Logo wird als Bild geschickt, als PNG oder JPEG, mit dem passenden Content-Type.',
+          )
+        }
 
-    if (body.byteLength === 0) {
-      throw new UnsupportedMediaTypeException(
-        'Das Logo wird als Bild geschickt, als PNG oder JPEG, mit dem passenden Content-Type.',
-      )
-    }
+        if (body.byteLength > largestLogoBytes) {
+          throw new PayloadTooLargeException(
+            `Das Logo ist größer als ${String(largestLogoBytes / 1_000_000)} MB. Ein Logo für den ` +
+              'Briefkopf kommt mit einem Bruchteil davon aus.',
+          )
+        }
 
-    if (body.byteLength > largestLogoBytes) {
-      throw new PayloadTooLargeException(
-        `Das Logo ist größer als ${String(largestLogoBytes / 1_000_000)} MB. Ein Logo für den ` +
-          'Briefkopf kommt mit einem Bruchteil davon aus.',
-      )
-    }
+        const bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+        const mediaType = mediaTypeOf(bytes)
 
-    const bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
-    const mediaType = mediaTypeOf(bytes)
+        if (mediaType === null) {
+          throw new UnsupportedMediaTypeException('Das Logo muss ein PNG- oder JPEG-Bild sein.')
+        }
 
-    if (mediaType === null) {
-      throw new UnsupportedMediaTypeException('Das Logo muss ein PNG- oder JPEG-Bild sein.')
-    }
+        // Within what an hour allows and the room the volume keeps, like every
+        // file somebody sends.
+        const counted = await this.limits.admit(identity, bytes.byteLength)
 
-    // Within what an hour allows and the room the volume keeps, like every
-    // file somebody sends.
-    const counted = await this.limits.admit(identity, bytes.byteLength)
+        // Through the virus scanner like every file from outside (#340).
+        await scanBeforeStoring(
+          this.scanner,
+          identity,
+          {
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+            sizeBytes: bytes.byteLength,
+            mediaType,
+          },
+          bytes,
+          this.infected.handle,
+          counted,
+        )
 
-    // Through the virus scanner like every file from outside (#340).
-    await scanBeforeStoring(
-      this.scanner,
-      identity,
-      {
-        sha256: createHash('sha256').update(bytes).digest('hex'),
-        sizeBytes: bytes.byteLength,
-        mediaType,
+        return { bytes, mediaType }
       },
-      bytes,
-      this.infected.handle,
-      counted,
     )
 
     // Into the store first, then the rows, for the same reason as with a PDF:
