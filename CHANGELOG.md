@@ -9,6 +9,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Der Renderer für die PDFs läuft auf browserless/chromium 2.66.0 statt 2.65.0, im Betrieb wie in der Prüfung der E-Rechnung und in `docs/entwicklung.md` (#1264). Warum: Es ist die neueste Fassung, mit puppeteer-core 26, Node 26.15.0 und festgelegten Digests der Basisabbilder, und die CI prüft die PDFs mit demselben Renderer, mit dem eine Instanz sie erzeugt.
 - Der Abgleich auf dem Server lässt eine Anwendung einen neuen Datensatz selbst schreiben (`SyncApplication.insert`):
   gefragt nach allen Prüfungen, mit den Werten, wie sie geschrieben würden, für genau diese eine Operation. So kommt eine
   Spur auch dann an, wenn der Ort inzwischen außerhalb dessen liegt, was die sendende Person sieht, ohne dass die übrigen
