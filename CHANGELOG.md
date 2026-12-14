@@ -12,8 +12,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Der Abgleich auf dem Server lässt eine Anwendung einen neuen Datensatz selbst schreiben (`SyncApplication.insert`):
   gefragt nach allen Prüfungen, mit den Werten, wie sie geschrieben würden, für genau diese eine Operation. So kommt eine
   Spur auch dann an, wenn der Ort inzwischen außerhalb dessen liegt, was die sendende Person sieht, ohne dass die übrigen
-  Operationen derselben Übertragung mehr sehen dürfen (opengewerk/opengewerk-haustechnik#702). Ohne den Haken schreibt
-  der Abgleich wie bisher; die Handwerkersoftware braucht dafür nichts.
+  Operationen derselben Übertragung mehr sehen dürfen; nur den Datensatz, den die Übertragung selbst angelegt hat, sehen
+  sie wie jeden anderen, den sie anlegt (opengewerk/opengewerk-haustechnik#702). Lehnt der Haken ab, geht auch zurück,
+  was `complete` für die Operation geschrieben hat. Ohne den Haken schreibt der Abgleich wie bisher; die
+  Handwerkersoftware braucht dafür nichts.
 - Der eigene Kalender ist ein Baustein des Fundaments: in `@opengewerk/platform-domain` die Datei im Format iCalendar
   (`calendarFileOf`, `calendarEventLines`, `calendarText`, `folded`), jetzt auch mit ganzen Tagen ohne Uhrzeit, und mit
   dem Namen der Anwendung und der Domäne der UID als Argument, dazu `berlinInstant`, der Zeitpunkt zu einer Uhrzeit in

@@ -261,6 +261,11 @@ type Tried<Sender> =
       readonly kind: 'refused'
       readonly reason: ConflictReason
       readonly fields: readonly string[]
+      /**
+       * Refused by the application after `complete` (`insert`): what the try
+       * wrote is taken back, a number drawn included.
+       */
+      readonly afterComplete?: true
     }
   | {
       readonly kind: 'written'
@@ -988,7 +993,9 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
           said !== undefined &&
           said !== 'written' &&
           said !== 'taken' &&
-          (typeof said !== 'object' || said === null)
+          (typeof said !== 'object' ||
+            said === null ||
+            !['conflict', 'client'].includes((said as { kind?: unknown }).kind as string))
         ) {
           throw new Error(`The application answered a create with ${String(said)}`)
         }
@@ -999,7 +1006,12 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
             throw new UnknownFieldError(ownWrite.message)
           }
 
-          return { kind: 'refused', reason: ownWrite.reason, fields: ownWrite.fields }
+          return {
+            kind: 'refused',
+            reason: ownWrite.reason,
+            fields: ownWrite.fields,
+            afterComplete: true,
+          }
         }
 
         if (operation.kind === 'create' && ownWrite === undefined) {
@@ -1079,6 +1091,11 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
           }
 
           return await standIn(tx, tenantId, sent, operation, sender, locking, sees)
+        }
+
+        // A refusal after `complete` takes back what the try wrote (`insert`).
+        if (tried.kind === 'refused' && tried.afterComplete === true) {
+          await tx.execute(sql`rollback to savepoint opengewerk_sync_create`)
         }
 
         await tx.execute(sql`release savepoint opengewerk_sync_create`)

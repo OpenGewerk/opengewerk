@@ -1804,9 +1804,16 @@ describe('applying what a device queued up', () => {
   })
 
   it('keeps the operation as a conflict where the application refuses to write it, and writes nothing', async () => {
+    const drawn = newId<'note'>()
     const refusing = serverSync<Courier>({
       rules: probeSyncRules,
       tables: syncTables({ shelves, notes, letters, letterLines }),
+      // What `complete` writes goes back with the refusal, as a number drawn would.
+      complete: async ({ tx, tenantId, values }) => {
+        await tx.insert(notes).values({ id: drawn as never, tenantId, text: 'drawn by complete' })
+
+        return values
+      },
       insert: () => ({ kind: 'conflict', reason: 'record_missing', fields: ['text'] }),
     })
     const note = newId<'note'>()
@@ -1823,6 +1830,7 @@ describe('applying what a device queued up', () => {
       { outcome: 'conflict', reason: 'record_missing', fields: ['text'] },
     ])
     expect((await admin.query('select 1 from notes where id = $1', [note])).rows).toEqual([])
+    expect((await admin.query('select 1 from notes where id = $1', [drawn])).rows).toEqual([])
   })
 
   it('answers a taken id the application finds as any taken id, and stands in (GHSA-g352-hcgf-h75m)', async () => {
