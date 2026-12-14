@@ -306,6 +306,7 @@ export function CancelPanel({
   readonly reminder?: boolean
 }) {
   const client = useSync()
+  const queries = useQueryClient()
   const navigate = useNavigate()
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -319,6 +320,13 @@ export function CancelPanel({
 
     try {
       const created = await cancelDocument(documentId, reversing)
+
+      // A cancelled reminder counts no more (#1261): its invoices may be
+      // proposed again, and its claim has left the open items.
+      if (reminder) {
+        void queries.invalidateQueries({ queryKey: ['dunning'] }).catch(() => undefined)
+        paymentsChanged(queries)
+      }
 
       await client.synchronise()
       await navigate({ to: `/belege/${String(created['id'])}` })

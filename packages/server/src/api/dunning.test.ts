@@ -12,6 +12,7 @@ import { runDeadlinesOf } from '../deadlines/engine.js'
 import { remindByThemselves } from '../dunning/by-itself.js'
 import { remindersToSend } from '../notifications/contract-invoices.js'
 import { ApiModule } from './api.module.js'
+import { holdQuery } from './test-hold.js'
 import { cancelledReminderRefusal, DocumentFiles } from './document-files.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
@@ -1441,6 +1442,47 @@ describe('the cancellation of a reminder (#1261)', () => {
       message: expect.stringContaining('Zahlungen erfasst') as unknown,
     })
     expect(await statusOf(draft.id)).toBe('issued')
+  })
+
+  it('lets the file of the reminder be kept while it is cancelled', async () => {
+    const north = await business('Elektro Nord GmbH')
+    const hoffmann = await customer(north)
+
+    await levels(north)
+    on('2026-09-05')
+
+    const issued = await invoice(north, hoffmann)
+
+    on('2026-09-25')
+
+    const reminder = await remind(north, [issued.id])
+
+    // The cancellation stopped right after it locked the reminder and its
+    // invoices.
+    const held = holdQuery((text) =>
+      text.includes('from "dunning_notice_invoices" inner join "documents"'),
+    )
+    const cancelling = Promise.resolve(cancel(north, reminder.id))
+
+    await held.reached
+
+    // Keeping the first file of the reminder checks its foreign key with a
+    // key share lock, and that does not wait for the cancellation.
+    const keeping = await admin.connect()
+
+    try {
+      await keeping.query('begin')
+      await keeping.query("set local lock_timeout = '2s'")
+      await expect(
+        keeping.query('select id from documents where id = $1 for key share', [reminder.id]),
+      ).resolves.toBeDefined()
+      await keeping.query('rollback')
+    } finally {
+      keeping.release()
+      held.release()
+    }
+
+    expect((await cancelling).status).toBe(201)
   })
 
   it('is made by the route alone, never by hand', async () => {

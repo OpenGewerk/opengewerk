@@ -1682,6 +1682,19 @@ export async function cancelInvoice(
    */
   confirmed: { readonly reversing?: unknown; readonly credits?: unknown } = {},
 ): Promise<DocumentRow> {
+  // A reminder of the Mahnwesen is cancelled by a cancellation of its own
+  // (#1261), on the same route and with the same right. Asked before the lock
+  // below: the reminder locks itself together with its invoices. A kind never
+  // changes once the document is issued.
+  const [peeked] = await tx
+    .select({ kind: documents.kind })
+    .from(documents)
+    .where(and(eq(documents.id, id as DocumentId), isNull(documents.deletedAt)))
+
+  if (peeked?.kind === 'dunning_notice') {
+    return cancelReminder(tx, identity, id as DocumentId)
+  }
+
   // Locked before the checks below, which guard state that others write:
   // issuing a successor reads this invoice with a share lock and a
   // payment locks it for update, so the cancellation waits for them or
@@ -1694,12 +1707,6 @@ export async function cancelInvoice(
 
   if (!original) {
     throw new NotFoundException()
-  }
-
-  // A reminder of the Mahnwesen is cancelled by a cancellation of its own
-  // (#1261), on the same route and with the same right.
-  if (original.kind === 'dunning_notice') {
-    return cancelReminder(tx, identity, original)
   }
 
   if (original.kind === 'cancellation_invoice') {
@@ -2071,13 +2078,38 @@ export async function cancelInvoice(
  * invoice it takes off. Nor while payments are recorded on it: they go back
  * first, as on an invoice.
  *
- * `original` is the reminder, locked for update by the route.
+ * The reminder and its invoices are locked together, in the order of their
+ * keys, as recording a payment locks the documents it goes to. And with NO
+ * KEY UPDATE: that waits for a payment, the issuing of a reminder and another
+ * cancellation, which lock for update, and lets the check of a foreign key
+ * through, such as the first file of the reminder being kept meanwhile.
  */
 async function cancelReminder(
   tx: TenantTransaction,
   identity: RequestIdentity,
-  original: DocumentRow,
+  id: DocumentId,
 ): Promise<DocumentRow> {
+  // What an issued reminder names does not change any more (0185); a draft
+  // is refused below whatever it names.
+  const invoiceIds = (
+    await tx
+      .select({ invoiceId: dunningNoticeInvoices.invoiceId })
+      .from(dunningNoticeInvoices)
+      .where(eq(dunningNoticeInvoices.documentId, id))
+  ).map((row) => row.invoiceId)
+
+  const locked = await tx
+    .select()
+    .from(documents)
+    .where(inArray(documents.id, [id, ...invoiceIds]))
+    .orderBy(asc(documents.id))
+    .for('no key update')
+  const original = locked.find((row) => row.id === id && row.deletedAt === null)
+
+  if (!original || original.kind !== 'dunning_notice') {
+    throw new NotFoundException()
+  }
+
   if (original.status === 'draft') {
     throw new ConflictException(
       'Ein Entwurf wird nicht storniert, sondern gelöscht: er steht noch in keinen Büchern.',
@@ -2088,24 +2120,10 @@ async function cancelReminder(
     throw new ConflictException('Die Mahnung ist schon storniert.')
   }
 
-  const invoiceIds = (
-    await tx
-      .select({ invoiceId: dunningNoticeInvoices.invoiceId })
-      .from(dunningNoticeInvoices)
-      .where(eq(dunningNoticeInvoices.documentId, original.id))
-  ).map((row) => row.invoiceId)
-
   if (invoiceIds.length > 0) {
-    // Its invoices locked as the issuing of a reminder locks them: a reminder
-    // of them issued at this moment waits for the cancellation, or the
-    // cancellation for it, and the second sees what the first left.
-    await tx
-      .select({ id: documents.id })
-      .from(documents)
-      .where(inArray(documents.id, invoiceIds))
-      .orderBy(asc(documents.id))
-      .for('update')
-
+    // With its invoices locked, a reminder of them issued at this moment
+    // waited for the cancellation, or the cancellation for it, and the second
+    // sees what the first left.
     const [after] = await tx
       .select({ number: documents.number, status: documents.status })
       .from(dunningNoticeInvoices)
