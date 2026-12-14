@@ -1803,6 +1803,28 @@ describe('applying what a device queued up', () => {
     })
   })
 
+  it('keeps the operation as a conflict where the application refuses to write it, and writes nothing', async () => {
+    const refusing = serverSync<Courier>({
+      rules: probeSyncRules,
+      tables: syncTables({ shelves, notes, letters, letterLines }),
+      insert: () => ({ kind: 'conflict', reason: 'record_missing', fields: ['text'] }),
+    })
+    const note = newId<'note'>()
+    const receipts = await inTenant(north.id, (tx) =>
+      refusing.applyOperations(
+        tx,
+        north.id,
+        [operation({ entity: 'notes', recordId: note, patches: [{ field: 'text', to: 'nie' }] })],
+        courier,
+      ),
+    )
+
+    expect(outcomes(receipts)).toEqual([
+      { outcome: 'conflict', reason: 'record_missing', fields: ['text'] },
+    ])
+    expect((await admin.query('select 1 from notes where id = $1', [note])).rows).toEqual([])
+  })
+
   it('answers a taken id the application finds as any taken id, and stands in (GHSA-g352-hcgf-h75m)', async () => {
     const elsewhere = newId<'note'>()
 

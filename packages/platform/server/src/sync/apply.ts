@@ -77,6 +77,9 @@ export type SyncRefusal =
       readonly fields: readonly string[]
     }
 
+/** What an application answers that writes a new record itself (`insert`). */
+export type SyncInsert = 'written' | 'taken' | SyncRefusal | undefined
+
 /** What a check of the application is shown of one operation. */
 export interface SyncCheckContext<Sender> {
   readonly tx: TenantTransaction
@@ -161,14 +164,15 @@ export interface SyncApplication<Sender> {
    * `complete`, with the values as they would be written, inside the
    * savepoint of the create. It answers `written` once it wrote the row under
    * the id of the operation, `taken` where that id is taken, which is
-   * answered as any taken id, and nothing where the sync writes the row as
+   * answered as any taken id, a refusal as a check gives one where what the
+   * row needs is not there, and nothing where the sync writes the row as
    * always. It decides for this one operation: every other operation of the
    * transmission stays within what the sender sees.
    */
   readonly insert?: (
     context: SyncCheckContext<Sender>,
     recordId: string,
-  ) => Promise<'written' | 'taken' | undefined> | 'written' | 'taken' | undefined
+  ) => Promise<SyncInsert> | SyncInsert
   /**
    * What the application locks before the first operation of a transmission
    * writes anything (opengewerk#1094), shown every operation of it: the rows
@@ -973,6 +977,15 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
 
         if (ownWrite === 'taken') {
           throw new IdTaken()
+        }
+
+        // Refused as a check refuses: the one operation, in words or as a conflict.
+        if (typeof ownWrite === 'object') {
+          if (ownWrite.kind === 'client') {
+            throw new UnknownFieldError(ownWrite.message)
+          }
+
+          return { kind: 'refused', reason: ownWrite.reason, fields: ownWrite.fields }
         }
 
         if (operation.kind === 'create' && ownWrite === undefined) {
