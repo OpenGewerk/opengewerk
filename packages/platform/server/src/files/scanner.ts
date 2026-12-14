@@ -173,12 +173,15 @@ export function scanAnswer(answer: string): ScanResult {
 }
 
 /**
- * clamd at an address, asked for every file. It waits longer for an answer
- * than clamd may scan (MaxScanTime in docker/scanner/clamd.conf, 120 s), so
- * that a file too slow to check gets clamd's verdict and is refused for good,
+ * How long the application waits for clamd's answer: longer than clamd may
+ * scan (MaxScanTime in docker/scanner/clamd.conf, five minutes), so that a
+ * file too slow to check gets clamd's verdict and is refused for good,
  * instead of coming back as a scanner that did not answer.
  */
-export function clamdScanner(address: ScannerAddress, timeoutMs = 180_000): FileScanner {
+export const scannerWaitMs = 360_000
+
+/** clamd at an address, asked for every file. */
+export function clamdScanner(address: ScannerAddress, timeoutMs = scannerWaitMs): FileScanner {
   return {
     switchedOn: true,
     async scan(bytes) {

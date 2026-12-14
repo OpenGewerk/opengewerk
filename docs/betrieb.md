@@ -540,7 +540,10 @@ ohne die anderen Dienste; die Anwendung erreicht ihn nur über ein internes Netz
 der beiden. Seine Grenzen stehen in `docker/scanner/clamd.conf` und reichen
 über die größte Datei, die die Anwendung annimmt. Was sich trotzdem nicht ganz
 prüfen lässt, etwa ein Archiv, das ausgepackt über diese Grenzen geht, wird
-abgelehnt. Gemessen am 14.12.2026 mit
+abgelehnt. Eine große Lieferung eines Lieferanten, gepackt bis 200 MB und
+ausgepackt bis 400 MB, prüft er bis zu fünf Minuten lang, und solange braucht
+er entsprechend mehr Speicher, weil er sie in `/tmp` entpackt, das im Speicher
+liegt. Gemessen am 14.12.2026 mit
 `docker stats --no-stream` braucht er rund 1 GiB Speicher, mehr als der Rest
 zusammen.
 

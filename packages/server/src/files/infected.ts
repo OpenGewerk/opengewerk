@@ -47,8 +47,9 @@ function sizeInWords(bytes: number): string {
  * one task a day for each owner who still works there, which names who sent
  * each file, what the scanner found and the checksum to recognise it by, the
  * first twenty one by one and the rest as a number. A file already named is
- * not named again, however many devices send the same bytes, and however
- * many files somebody sends, an owner gets one task a day.
+ * not named again, however many devices send the same bytes; past the
+ * twentieth, a file sent again is counted again. However many files somebody
+ * sends, an owner gets one task a day.
  */
 export function infectedFileTasks(database: Database): InfectedFileHandler {
   return async (identity, file) => {
