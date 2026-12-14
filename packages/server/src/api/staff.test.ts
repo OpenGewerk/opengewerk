@@ -403,15 +403,17 @@ describe('changing what somebody may do', () => {
       .send({ roles: ['bookkeeping'] })
       .expect(200)
 
-    const stopped = await http().get('/customers').set('cookie', asMax).expect(403)
-    expect(stopped.body.message).toContain('zweiter Faktor')
-
-    await http()
-      .patch(`/staff/${idOf(max)}`)
-      .set('cookie', cookies)
-      .set('origin', origin)
-      .send({ roles: ['technician'] })
-      .expect(200)
+    try {
+      const stopped = await http().get('/customers').set('cookie', asMax).expect(403)
+      expect(stopped.body.message).toContain('zweiter Faktor')
+    } finally {
+      await http()
+        .patch(`/staff/${idOf(max)}`)
+        .set('cookie', cookies)
+        .set('origin', origin)
+        .send({ roles: ['technician'] })
+        .expect(200)
+    }
   })
 })
 

@@ -16,7 +16,7 @@ import { connect, migrationsFolderUpTo, ownerDatabaseUrl, resetSchema } from './
  * migrations of this release.
  */
 
-/** The migrations up to 0186, the last before the role. */
+/** The first 187 migrations, 0000 to 0186: the last release before the role. */
 const beforeRole = 187
 
 const withRoles = newId<'tenant'>()
