@@ -154,6 +154,22 @@ export interface SyncApplication<Sender> {
    */
   readonly afterWrite?: (context: SyncCheckContext<Sender>) => Promise<void> | void
   /**
+   * A record the application makes itself for an operation that creates one,
+   * where the sync could not write it: a trace that belongs to a place the
+   * sender no longer sees, written through a function of the database that
+   * checks for itself what the trace needs. Asked after every check and
+   * `complete`, with the values as they would be written, inside the
+   * savepoint of the create. It answers `written` once it wrote the row under
+   * the id of the operation, `taken` where that id is taken, which is
+   * answered as any taken id, and nothing where the sync writes the row as
+   * always. It decides for this one operation: every other operation of the
+   * transmission stays within what the sender sees.
+   */
+  readonly insert?: (
+    context: SyncCheckContext<Sender>,
+    recordId: string,
+  ) => Promise<'written' | 'taken' | undefined> | 'written' | 'taken' | undefined
+  /**
    * What the application locks before the first operation of a transmission
    * writes anything (opengewerk#1094), shown every operation of it: the rows
    * its operations will lock or write further down, where another
@@ -949,7 +965,17 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
 
         const complete = application.complete ? await application.complete(context) : values
 
-        if (operation.kind === 'create') {
+        // The application may write a new record itself (`insert`).
+        const ownWrite =
+          operation.kind === 'create' && application.insert
+            ? await application.insert({ ...context, values: complete }, operation.recordId)
+            : undefined
+
+        if (ownWrite === 'taken') {
+          throw new IdTaken()
+        }
+
+        if (operation.kind === 'create' && ownWrite === undefined) {
           // Only a conflict on the id of this very row: the key holds for
           // every tenant, and a row of another one, or one another
           // transmission committed since it was read, leaves nothing written
@@ -964,7 +990,7 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
           if (inserted.length === 0) {
             throw new IdTaken()
           }
-        } else {
+        } else if (operation.kind !== 'create') {
           const decidedOn = current?.['version']
           // Still in sight as well (`narrow`): an assignment taken away after
           // the read leaves the version as it was, and the write would land on
