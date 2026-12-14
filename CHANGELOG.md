@@ -61,6 +61,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Der Dienst für Aktualisierungen entfernt die letzte Ablehnung, sobald ein Update beginnt (#1266). Warum: Sie nennt,
+  wer den abgelehnten Auftrag gab, und blieb bisher liegen, bis der nächste Auftrag abgelehnt wurde, nach lauter
+  gelungenen Läufen also ohne Ende. Jetzt liegt der Name dort höchstens bis zum nächsten Auftrag, wie im Auftrag selbst.
+
 - Kommt die Antwort auf das Ändern oder Entfernen eines Datensatzes, der nur mit Verbindung gespeichert wird, erst an,
   nachdem sich jemand anderes angemeldet hat, sagt das Formular jetzt genau das, statt „Das geht nur mit Verbindung“
   (#1267). Dasselbe gilt für den Abgleich, der dann nicht mehr „Keine Verbindung“ meldet. Warum: Eine Verbindung war
