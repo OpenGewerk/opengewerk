@@ -1687,11 +1687,20 @@ export async function cancelInvoice(
   // below: the reminder locks itself together with its invoices. A kind never
   // changes once the document is issued.
   const [peeked] = await tx
-    .select({ kind: documents.kind })
+    .select({ kind: documents.kind, status: documents.status })
     .from(documents)
     .where(and(eq(documents.id, id as DocumentId), isNull(documents.deletedAt)))
 
   if (peeked?.kind === 'dunning_notice') {
+    // A draft is refused before anything is locked: its issuing locks the
+    // reminder and then its invoices, the other way round, and the two would
+    // wait for each other. A reminder issued meanwhile is asked again.
+    if (peeked.status === 'draft') {
+      throw new ConflictException(
+        'Ein Entwurf wird nicht storniert, sondern gelöscht: er steht noch in keinen Büchern.',
+      )
+    }
+
     return cancelReminder(tx, identity, id as DocumentId)
   }
 
