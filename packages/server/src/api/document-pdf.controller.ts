@@ -18,7 +18,7 @@ import {
   RuleError,
   shippedRules,
 } from '@opengewerk/domain'
-import { Database, type TenantTransaction } from '@opengewerk/platform-server'
+import { Database, type TenantTransaction, encodedFileName } from '@opengewerk/platform-server'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
 
@@ -29,7 +29,6 @@ import { headingOf } from '../documents/template.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles, issuedHeading } from './document-files.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
-import { encodedFileName } from './content-disposition.js'
 
 /** What the first transaction found out about the document. */
 type Found =

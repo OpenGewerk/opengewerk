@@ -33,6 +33,7 @@ import {
   RENDERER,
   type Renderer,
   RendererUnavailableError,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Response } from 'express'
@@ -51,7 +52,6 @@ import {
 import { personLeads } from '../privacy/erasure.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
-import { encodedFileName } from './content-disposition.js'
 
 /** The reason the change log gives what whoever leads wrote for the record. */
 const recordReason = 'privacy.record'

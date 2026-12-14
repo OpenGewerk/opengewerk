@@ -31,6 +31,7 @@ import {
   RENDERER,
   type Renderer,
   RendererUnavailableError,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
@@ -51,7 +52,6 @@ import { DocumentFiles } from './document-files.js'
 import { readableValues } from './protocol-values.js'
 import { type ProtocolPhotoSource, protocolPhotoSource, withPhotos } from './protocol-photos.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
-import { encodedFileName } from './content-disposition.js'
 
 /** "Gewährleistung bis 05.11.2031: fünf Jahre ab der Abnahme (§ 634a Abs. 1 Nr. 2 BGB)." and the parts, where they end sooner (#310). */
 export function warrantyNotes(

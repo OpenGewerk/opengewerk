@@ -17,6 +17,7 @@ import {
   RENDERER,
   type Renderer,
   RendererUnavailableError,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import type { Response } from 'express'
 
@@ -24,7 +25,6 @@ import { type ApplianceReport, applianceReportJob } from '../forms/appliance-rep
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import { readableHead, reportedAppliances, siteHead } from './site-reports.js'
-import { encodedFileName } from './content-disposition.js'
 
 /**
  * The report of a site after DGUV Vorschrift 3 (#303), as a PDF: every

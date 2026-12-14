@@ -23,6 +23,7 @@ import {
   RENDERER,
   type Renderer,
   type TenantTransaction,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
@@ -61,7 +62,6 @@ import {
   withPhotosOf,
 } from './protocol-photos.js'
 import { readableHead, siteHead } from './site-reports.js'
-import { encodedFileName } from './content-disposition.js'
 
 /** A handover as the office lists it. */
 export interface PvHandoverEntry {

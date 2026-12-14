@@ -9,7 +9,13 @@ import {
   StreamableFile,
 } from '@nestjs/common'
 import { isAllowed, missingPermission } from '@opengewerk/domain'
-import { Database, isUuid, RENDERER, type Renderer } from '@opengewerk/platform-server'
+import {
+  Database,
+  isUuid,
+  RENDERER,
+  type Renderer,
+  encodedFileName,
+} from '@opengewerk/platform-server'
 import type { Response } from 'express'
 
 import { bound, type InspectionReport, inspectionReportJob } from '../forms/inspection-report.js'
@@ -33,7 +39,6 @@ import {
   reportedInstallations,
   siteHead,
 } from './site-reports.js'
-import { encodedFileName } from './content-disposition.js'
 
 /**
  * The test of the electrical installation of a site (#302), as one PDF: the

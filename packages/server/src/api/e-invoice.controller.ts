@@ -23,7 +23,7 @@ import {
   shippedRules,
   supplyDateOf,
 } from '@opengewerk/domain'
-import { Database, type TenantTransaction } from '@opengewerk/platform-server'
+import { Database, type TenantTransaction, encodedFileName } from '@opengewerk/platform-server'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
 
@@ -34,7 +34,6 @@ import { RequiresPermission } from './authorization.js'
 import { DocumentFiles } from './document-files.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import { todayInGermany } from '../today.js'
-import { encodedFileName } from './content-disposition.js'
 
 /**
  * Whether the e-invoice is required for a document that goes out as one.

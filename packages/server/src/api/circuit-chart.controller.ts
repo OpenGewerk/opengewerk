@@ -23,6 +23,7 @@ import {
   type Renderer,
   RendererUnavailableError,
   type TenantTransaction,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
@@ -39,7 +40,6 @@ import {
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import { todayInGermany } from '../today.js'
-import { encodedFileName } from './content-disposition.js'
 
 /** A name as it may stand in a file name. A board called `UV 1/2` is one. */
 function safe(value: string): string {

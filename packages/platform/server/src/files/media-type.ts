@@ -135,6 +135,20 @@ export function storedMediaType(bytes: Uint8Array, declared: string): string {
 }
 
 /**
+ * A file name as the value of `filename*` in a Content-Disposition header
+ * (RFC 6266 with RFC 5987): UTF-8, percent-encoded. `encodeURIComponent`
+ * leaves ' ( ) * as they are, which RFC 5987 does not allow in such a value.
+ * One place for every download of every application, so that all of them
+ * name their files the same way.
+ */
+export function encodedFileName(name: string): string {
+  return encodeURIComponent(name).replace(
+    /['()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  )
+}
+
+/**
  * The value of `Content-Disposition` for a file: in place for what a browser
  * shows safely, as a download for everything else, with the name it had.
  *
@@ -146,10 +160,5 @@ export function storedMediaType(bytes: Uint8Array, declared: string): string {
 export function dispositionFor(mediaType: string, fileName: string): string {
   const kind = isShownInPlace(mediaType) ? 'inline' : 'attachment'
   const ascii = fileName.replace(/[^\x20-\x7e]|["\\]/g, '_')
-  const encoded = encodeURIComponent(fileName).replace(
-    /['()*]/g,
-    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
-
-  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encoded}`
+  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodedFileName(fileName)}`
 }

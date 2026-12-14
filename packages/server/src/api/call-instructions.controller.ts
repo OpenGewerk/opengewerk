@@ -24,6 +24,7 @@ import {
   MAIL,
   type MailContext,
   pick,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import { asc, and, eq, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
@@ -43,7 +44,6 @@ import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { DocumentFiles } from './document-files.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
-import { encodedFileName } from './content-disposition.js'
 
 /** A message with the instructions of a call, as the office lists it. */
 export interface CallMail {
