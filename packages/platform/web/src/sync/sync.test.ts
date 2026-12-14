@@ -26,7 +26,7 @@ import { byRecord, project } from './projection.js'
 import { type LocalStore, openLocalStore, StoreTakenOver, waitingIn } from './store.js'
 import { updatesHeld } from '../shell/updates.js'
 import type { ChangedRows, PullResult, SyncTransport } from './transport.js'
-import { RequestRefused } from './transport.js'
+import { AnsweredForAnotherAccount, RequestRefused } from './transport.js'
 
 // The client with the rules of an application that belongs to nobody: shelves
 // are master data, notes and parcels are what work produces, a letter is
@@ -128,9 +128,14 @@ class Writing implements DirectWriter {
     return Promise.resolve(undefined)
   }
 
-  /** Records the removal and the account it named. */
+  /** Records the removal and the account it named, or refuses it with `refuse`. */
   remove(entity: string, id: string, account?: string) {
     this.accounts.push(account)
+
+    if (this.refuse) {
+      return Promise.reject(this.refuse)
+    }
+
     this.removed.push(`${entity}/${id}`)
 
     return Promise.resolve(undefined)
@@ -2613,6 +2618,50 @@ describe('an exchange with the server', () => {
       await client.update('shelves', 's-1', { name: 'Hall, left' })
 
       expect(client.status().troubleKind).toBe('unreachable')
+    })
+
+    it('says an exchange answered for the sign-in before, not that there was no connection', async () => {
+      const client = await start(transport)
+      const late = new AnsweredForAnotherAccount()
+
+      transport.refuse = late
+      await client.synchronise()
+
+      expect(client.status().troubleKind).toBe('exchange_refused')
+      expect(noConnection(client.status())).toBe(false)
+      expect(exchangeRefusal(client.status())).toBe(late.message)
+    })
+
+    it('says an answer came for the sign-in before, not that there was no connection', async () => {
+      const client = await start(transport)
+
+      await holding(client, transport, {
+        entity: 'shelves',
+        rows: [row({ id: 's-1', name: 'Hall', kind: 'wood' })],
+      })
+      const late = new AnsweredForAnotherAccount()
+
+      writer.refuse = late
+      const changed = await client.update('shelves', 's-1', { name: 'Hall, left' })
+
+      expect(changed).toEqual({
+        outcome: 'refused',
+        reason: 'online_only',
+        fields: [],
+        message: late.message,
+      })
+      expect(client.status().troubleKind).toBe('change_refused')
+      expect(noConnection(client.status())).toBe(false)
+
+      const removed = await client.remove('shelves', 's-1')
+
+      expect(removed).toEqual({
+        outcome: 'refused',
+        reason: 'online_only',
+        fields: [],
+        message: late.message,
+      })
+      expect(noConnection(client.status())).toBe(false)
     })
 
     it('is none while nothing went wrong, and none again once an exchange goes through', async () => {
