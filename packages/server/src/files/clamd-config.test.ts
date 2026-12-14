@@ -51,7 +51,27 @@ describe('the limits of the virus scanner', () => {
     expect(configuration).toMatch(/^AlertEncryptedArchive yes$/m)
   })
 
-  it('end a scan before the application stops waiting for it', () => {
+  it('end a scan before the application stops waiting for it, and both before the proxy', () => {
+    const proxy = (file: string, pattern: RegExp) => {
+      const found = pattern.exec(
+        readFileSync(
+          join(import.meta.dirname, '..', '..', '..', '..', 'docker', 'proxy', file),
+          'utf8',
+        ),
+      )
+
+      if (!found?.[1]) {
+        throw new Error(`${file} sets no timeout`)
+      }
+
+      return Number(found[1]) * 1000
+    }
+    const apache = proxy('apache.conf', /^\s*ProxyTimeout (\d+)$/m)
+    const nginx = proxy('nginx.conf', /^\s*proxy_read_timeout (\d+)s;$/m)
+
     expect(number('MaxScanTime')).toBeLessThan(scannerWaitMs)
+    // Room for sending the file to clamd after the last byte reached the
+    // application, before the proxy answers for it.
+    expect(scannerWaitMs).toBeLessThanOrEqual(Math.min(apache, nginx) - 30_000)
   })
 })
