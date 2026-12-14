@@ -58,6 +58,8 @@ export function useNavigation(): readonly NavigationGroup[] {
   const readsProspects = useMay('prospect.read')
   const keepsAbsences = useMay('absence.write')
   const readsJournal = useMay('journal.read')
+  const readsSites = useMay('site.read')
+  const readsInstallations = useMay('installation.read')
   const readsPayments = useMay('payment.read')
   const plans = useMay('job.write')
   const requests = useOpenRequests(keepsAbsences)
@@ -72,13 +74,25 @@ export function useNavigation(): readonly NavigationGroup[] {
       entries: [
         { to: '/', label: 'Kunden', icon: Users, also: ['/kunden'] },
         // The register of appliances of a site and an appliance in it (#303).
-        { to: '/objekte', label: 'Objekte', icon: House, also: ['/geraete'] },
-        {
-          to: '/anlagen',
-          label: 'Anlagen',
-          icon: Zap,
-          also: ['/verteiler', '/stromkreise', '/wechselrichter', '/strings', '/pruefprotokolle'],
-        },
+        ...(readsSites
+          ? [{ to: '/objekte', label: 'Objekte', icon: House, also: ['/geraete'] }]
+          : []),
+        ...(readsInstallations
+          ? [
+              {
+                to: '/anlagen',
+                label: 'Anlagen',
+                icon: Zap,
+                also: [
+                  '/verteiler',
+                  '/stromkreise',
+                  '/wechselrichter',
+                  '/strings',
+                  '/pruefprotokolle',
+                ],
+              },
+            ]
+          : []),
         // The grid operators and the entry of the business in their directories (#306).
         ...(readsGridOperators
           ? [{ to: '/netzbetreiber', label: 'Netzbetreiber', icon: UtilityPole }]

@@ -33,6 +33,8 @@ const people = {
   viele: { name: 'Vera Viele', roles: ['technician'] },
   // Who blacks out a value of the log, as a deletion does.
   olga: { name: 'Olga Owner', roles: ['owner'] },
+  // Who keeps the books (#325).
+  berta: { name: 'Berta Buchhaltung', roles: ['bookkeeping'] },
 } as const
 
 type Person = keyof typeof people
@@ -775,6 +777,34 @@ describe('the device of the office', () => {
 
     expect(idsOf(pulled, 'jobs')).toEqual(expect.arrayContaining([berg.job, kramer.job]))
     expect(pulled.narrowed['jobs']).toBe('all')
+  })
+})
+
+/**
+ * Bookkeeping reads the customers and documents of the whole business, on
+ * no job (#325), and nothing of the work outside it may not read: no site,
+ * no installation, and no file, of a site or an installation least of all.
+ */
+describe('the device of bookkeeping', () => {
+  it('holds the customers and jobs of the whole business, and no site or installation', async () => {
+    const fuchs = await household('Fuchs')
+    const lang = await household('Lang')
+    const plan = newId()
+    const plate = newId()
+    await make([
+      created('attachments', plan, { siteId: fuchs.site, title: 'Lageplan' }),
+      created('attachments', plate, { installationId: fuchs.installation, title: 'Typenschild' }),
+    ])
+    const pulled = await pull('berta')
+
+    expect(idsOf(pulled, 'customers')).toEqual(
+      expect.arrayContaining([fuchs.customer, lang.customer]),
+    )
+    expect(idsOf(pulled, 'jobs')).toEqual(expect.arrayContaining([fuchs.job, lang.job]))
+    expect(pulled.narrowed['jobs']).toBe('all')
+    expect(idsOf(pulled, 'sites')).toEqual([])
+    expect(idsOf(pulled, 'installations')).toEqual([])
+    expect(idsOf(pulled, 'attachments')).toEqual([])
   })
 })
 

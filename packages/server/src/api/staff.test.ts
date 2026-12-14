@@ -237,6 +237,7 @@ describe('the people of a business', () => {
       ['Inhaber', true],
       ['Büro', false],
       ['Monteur', false],
+      ['Buchhaltung', true],
     ])
   })
 
@@ -327,7 +328,7 @@ describe('changing what somebody may do', () => {
 
     const unknown = await change(['chief']).expect(400)
     expect(unknown.body.message).toBe(
-      'Unbekannte Rollen: chief. Es gibt owner, office, technician.',
+      'Unbekannte Rollen: chief. Es gibt owner, office, technician, bookkeeping.',
     )
 
     const before = (await deadlines()).status
@@ -388,6 +389,31 @@ describe('changing what somebody may do', () => {
       .set('origin', origin)
       .send({ roles: ['technician'] })
       .expect(200)
+  })
+
+  /** The same wall for bookkeeping, a finance role in ADR 0006 (#325). */
+  it('makes a second factor compulsory the moment somebody does the bookkeeping', async () => {
+    const cookies = await workIn(chefin.email, north.id)
+    const asMax = await workIn(max.email, north.id)
+
+    await http()
+      .patch(`/staff/${idOf(max)}`)
+      .set('cookie', cookies)
+      .set('origin', origin)
+      .send({ roles: ['bookkeeping'] })
+      .expect(200)
+
+    try {
+      const stopped = await http().get('/customers').set('cookie', asMax).expect(403)
+      expect(stopped.body.message).toContain('zweiter Faktor')
+    } finally {
+      await http()
+        .patch(`/staff/${idOf(max)}`)
+        .set('cookie', cookies)
+        .set('origin', origin)
+        .send({ roles: ['technician'] })
+        .expect(200)
+    }
   })
 })
 

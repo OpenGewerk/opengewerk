@@ -148,7 +148,7 @@ export const previewRoles: readonly RoleKey[] = ['owner']
 
 /**
  * That person at work in a business, with what the role may do. The rights
- * are what the rows `admitPreviewUser` writes add up to: the three roles as
+ * are what the rows `admitPreviewUser` writes add up to: the shipped roles as
  * the code defines them.
  */
 export function previewIdentity(tenantId: TenantId): Identity {

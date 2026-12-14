@@ -253,11 +253,17 @@ async function start(): Promise<void> {
   // none. It gets the ones a business starts with here, before the first
   // request. Not on a closed instance, which writes nothing.
   if (!configuration.closed) {
+    // The labels of the shipped roles, listed as a sentence names them.
+    const labels = access.shippedRoles.map((role) => role.label)
+    const shippedRoleNames =
+      labels.length > 1
+        ? `${labels.slice(0, -1).join(', ')} und ${labels.at(-1) ?? ''}`
+        : labels.join('')
     await completeRoles(database, access)
       .then((completed) => {
         for (const tenantId of completed) {
           console.info(
-            `Der Betrieb ${tenantId} hatte keine Rollen und hat Inhaber, Büro und Monteur bekommen.`,
+            `Der Betrieb ${tenantId} hatte keine Rollen und hat ${shippedRoleNames} bekommen.`,
           )
         }
       })

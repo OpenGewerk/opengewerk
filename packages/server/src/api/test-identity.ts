@@ -12,7 +12,7 @@ export { noIdentities } from '@opengewerk/platform-server/testing'
 
 /**
  * Somebody as a test names them: who, in which business, with which of the
- * three roles a business starts with. The rights follow from the roles.
+ * roles a business starts with. The rights follow from the roles.
  */
 export type Somebody = Omit<Identity, 'rights' | 'roles'> & { readonly roles: readonly RoleKey[] }
 

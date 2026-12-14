@@ -56,7 +56,7 @@ export {
 } from '@opengewerk/domain'
 
 /**
- * The three roles a business starts with, by key, for the one place that has
+ * The roles a business starts with, by key, for the one place that has
  * a key and no business to ask: an old value in the log of changes. Everywhere
  * else a role is called what its business calls it, which the server says.
  */
@@ -64,6 +64,7 @@ export const roleLabel: Readonly<Record<RoleKey, string>> = {
   owner: 'Inhaber',
   office: 'Büro',
   technician: 'Monteur',
+  bookkeeping: 'Buchhaltung',
 }
 
 /**
