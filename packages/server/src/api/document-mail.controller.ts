@@ -146,15 +146,15 @@ export class DocumentMailController {
         throw new NotFoundException()
       }
 
-      // A signed report has no number yet and is fixed all the same: the
-      // customer's signature is on it, and nothing changes after that. Only a
-      // report: another kind that was signed before migration 0090 refused it
-      // is no proper document without its number.
       // A cancelled reminder asks for nothing any more (#1261).
       if (document.kind === 'dunning_notice' && document.status === 'cancelled') {
         throw new ConflictException(cancelledReminderRefusal)
       }
 
+      // A signed report has no number yet and is fixed all the same: the
+      // customer's signature is on it, and nothing changes after that. Only a
+      // report: another kind that was signed before migration 0090 refused it
+      // is no proper document without its number.
       if (document.number === null && !(document.status === 'signed' && isSignable(document))) {
         throw new ConflictException(
           'Verschickt wird ein festgeschriebener Beleg. Ein Entwurf hat noch keine Nummer, und ' +
