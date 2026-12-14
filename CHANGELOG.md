@@ -10,7 +10,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Hinzugefügt
 
 - Die Rolle Buchhaltung, unter „Zugänge“ wählbar wie die anderen (#325). Sie liest Kunden, Aufträge und Belege, trägt
-  Zahlungen ein und führt das Journal, und sie arbeitet nur mit zweitem Faktor. Belege schreibt und stellt sie nicht aus.
+  Zahlungen ein und führt das Journal, und sie arbeitet nur mit zweitem Faktor. Belege schreibt und stellt sie nicht aus,
+  und Objekte, Anlagen und Dateien sieht sie nicht; „Objekte“ und „Anlagen“ stehen nur noch in der Navigation, wer sie
+  lesen darf.
   Jeder Betrieb, den es schon gibt, bekommt die Rolle mit dem Update. Warum: Die Buchhaltung ist der Kern von Phase 3,
   und wer die Bücher führt, braucht weder die Arbeit auf der Baustelle noch das Recht, Belege auszustellen. Einschränkung:
   Legt eine ältere Fassung in der kurzen Zeit zwischen Migration und Neustart einen Betrieb an, fehlt ihm die Rolle; das

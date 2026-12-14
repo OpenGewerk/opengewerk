@@ -512,11 +512,15 @@ const technicianPermissions: readonly Permission[] = [
  * with the owner and the office, decided on 14.12.2026, and the office goes
  * on entering payments as it has since #189. The rights for the bank, the
  * cash book, incoming invoices and the evaluations come with the issues of
- * phase 3 that bring them. It reads the jobs of the whole business and
- * changes none: without `job.read.all` a device holds only the jobs its
- * person is on and what hangs on them (#140), which for bookkeeping would be
- * no customer and no document at all. No sites, installations, hours of
- * others or people.
+ * phase 3 that bring them. It reads the jobs of the whole business, with
+ * their appointments, who is on them and the on-call plan, as the office
+ * does, and changes none: without `job.read.all` a device holds only the jobs
+ * its person is on and what hangs on them (#140), which for bookkeeping would
+ * be no customer and no document at all. No sites, installations, hours of
+ * others or files: a file hangs on a customer, site, installation, appliance,
+ * job or defect, and whoever reads files reads every one of them, those of
+ * sites and installations too. The right comes with the issue that hangs
+ * receipts on bookings.
  */
 const bookkeepingPermissions: readonly Permission[] = [
   'customer.read',
@@ -527,8 +531,6 @@ const bookkeepingPermissions: readonly Permission[] = [
   'payment.write',
   'journal.read',
   'journal.write',
-  // The receipts and files a booking rests on.
-  'attachment.read',
   // How the business is taxed, which the books follow; not setting it.
   'settings.read',
   // The office reads documents and customers from the device (#907).

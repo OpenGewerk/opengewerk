@@ -14,7 +14,7 @@ INSERT INTO "tenant_roles" ("tenant_id", "key", "label", "leads", "second_factor
 SELECT "tenants"."id", 'bookkeeping', 'Buchhaltung', false, true, ARRAY[
 	'customer.read', 'job.read', 'job.read.all', 'document.read',
 	'payment.read', 'payment.write', 'journal.read', 'journal.write',
-	'attachment.read', 'settings.read', 'sync.read', 'push.write'
+	'settings.read', 'sync.read', 'push.write'
 ]::text[]
   FROM "tenants"
  WHERE EXISTS (SELECT 1 FROM "tenant_roles" WHERE "tenant_roles"."tenant_id" = "tenants"."id")

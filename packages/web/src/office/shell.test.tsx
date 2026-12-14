@@ -264,8 +264,6 @@ describe('the navigation of the office', () => {
     expect(listed(nav)).toEqual([
       'Stammdaten',
       'Kunden *',
-      'Objekte',
-      'Anlagen',
       'Arbeit',
       'Aufträge',
       'Aufgaben',
