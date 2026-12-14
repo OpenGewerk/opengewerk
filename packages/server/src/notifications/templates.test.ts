@@ -152,9 +152,32 @@ describe('the message of a reminder (#328)', () => {
       },
     })
 
-    expect(sent.subject).toBe('Mahnung MA-2026-0002 von Elektro Nord GmbH')
+    // Called by its level (#1262).
+    expect(sent.subject).toBe('1. Mahnung MA-2026-0002 von Elektro Nord GmbH')
     expect(sent.body).toContain('die Mahnung MA-2026-0002')
     expect(sent.body).toMatch(/über 1\.191,61\s€/)
+  })
+})
+
+describe('the message of the cancellation of a reminder (#1261)', () => {
+  it('names it and states no amount, which would read as a credit', () => {
+    const sent = message('dunning_cancellation', [], {
+      number: 'MA-2026-0003',
+      dunning: {
+        levelPosition: 2,
+        levelName: '1. Mahnung',
+        payUntil: '2026-10-16',
+        invoices: [],
+        feeCents: 0,
+        interestCents: -480,
+        flatSumCents: -4_000,
+        openCents: -4_480,
+      },
+    })
+
+    expect(sent.subject).toBe('Storno einer Mahnung MA-2026-0003 von Elektro Nord GmbH')
+    expect(sent.body).toContain('das Storno einer Mahnung MA-2026-0003 vom 21.09.2026.')
+    expect(sent.body).not.toContain('über')
   })
 })
 

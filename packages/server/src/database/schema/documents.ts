@@ -269,6 +269,9 @@ export const documents = pgTable(
     // that continues it, and the next is made out of the last link. A deleted
     // draft, a cancelled invoice and the two corrections do not count, as in
     // `continuesChain` in `domain`, which the route asks before it gets here.
+    // The cancellation of a reminder (#1261) is left out there and counts
+    // here, on purpose: a reminder has no successor in a chain, and the index
+    // holds it to one cancellation.
     uniqueIndex('documents_one_successor')
       .on(table.tenantId, table.predecessorDocumentId)
       .where(

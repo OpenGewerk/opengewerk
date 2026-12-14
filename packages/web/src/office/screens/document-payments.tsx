@@ -233,7 +233,9 @@ export function PaymentsCard({
           </ul>
         ) : (
           <p className="text-[13px] leading-[1.45] text-ink-muted">
-            Auf diese Rechnung ist nichts eingegangen.
+            {kind === 'dunning_notice'
+              ? 'Auf diese Mahnung ist nichts eingegangen.'
+              : 'Auf diese Rechnung ist nichts eingegangen.'}
           </p>
         )}
         {mayWrite && (open > 0 || unclear !== null) ? (

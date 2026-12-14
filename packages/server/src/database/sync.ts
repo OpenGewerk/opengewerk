@@ -909,12 +909,14 @@ const jobProgress: Check = ({ operation, values, current, sender }) => {
 
 /**
  * A cancellation invoice is made by the server out of the invoice it cancels
- * and nowhere else. The database refuses one written by hand, and it would do
- * so for the whole transmission; refused here first, it is a conflict about
- * this one operation, the way a field the server keeps is refused.
+ * and nowhere else, and the cancellation of a reminder out of its reminder
+ * (#1261). The database refuses one written by hand, and it would do so for
+ * the whole transmission; refused here first, it is a conflict about this one
+ * operation, the way a field the server keeps is refused.
  */
 const cancellation: Check = ({ operation, values }) =>
-  operation.entity === 'documents' && values['kind'] === 'cancellation_invoice'
+  operation.entity === 'documents' &&
+  (values['kind'] === 'cancellation_invoice' || values['kind'] === 'dunning_cancellation')
     ? { kind: 'conflict', reason: 'set_by_server', fields: ['kind'] }
     : null
 

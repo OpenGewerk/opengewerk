@@ -102,6 +102,7 @@ const titles: Readonly<Record<DocumentKind, string>> = {
   cancellation_invoice: 'Stornorechnung',
   recurring_invoice: 'Dauerrechnung',
   dunning_notice: 'Mahnung',
+  dunning_cancellation: 'Storno einer Mahnung',
 }
 
 /**
@@ -118,9 +119,19 @@ export function documentTitle(kind: DocumentKind): string {
  * What a document is called at the top of its page, and after that on its
  * files, in the message it goes out with and in the cancellation that takes
  * it back (#132). The kind's title, except for a final invoice that closes a
- * row of progress invoices, which is the "Schlussrechnung".
+ * row of progress invoices, which is the "Schlussrechnung". A reminder is
+ * called by its level, "Zahlungserinnerung" or "1. Mahnung" (#1262), as the
+ * office named it, and "Mahnung" only where it has no name.
  */
-export function headingOf(content: Pick<DocumentContent, 'kind' | 'deductions'>): string {
+export function headingOf(
+  content: Pick<DocumentContent, 'kind' | 'deductions'> & {
+    readonly dunning?: DocumentContent['dunning']
+  },
+): string {
+  if (content.kind === 'dunning_notice' && content.dunning && content.dunning.levelName.trim()) {
+    return content.dunning.levelName.trim()
+  }
+
   return closesProgressInvoices(content) ? 'Schlussrechnung' : titles[content.kind]
 }
 
@@ -262,7 +273,7 @@ function information(content: DocumentContent): string {
 
   if (content.corrects !== null) {
     rows.push([
-      'Zur Rechnung',
+      content.kind === 'dunning_cancellation' ? 'Zur Mahnung' : 'Zur Rechnung',
       `${text(content.corrects.number)} vom ${day(content.corrects.documentDate)}`,
     ])
   }
@@ -408,15 +419,16 @@ function lines(content: DocumentContent): string {
  * interest on it, and under them the fee, the interest, the flat sum and what
  * to pay in all. No VAT anywhere: a fee and default interest are no supply.
  */
-function reminder(dunning: DunningContent): string {
+function reminder(dunning: DunningContent, cancelling: boolean): string {
   const figure = (cents: number) => `<td class="figure">${euros(cents)}</td>`
   const rows = dunning.invoices
     .map(
       (invoice) =>
         `<tr><td>${text(invoice.number)}</td><td>${day(invoice.documentDate)}</td>` +
         `<td>${day(invoice.dueOn)}</td>` +
-        `<td>${invoice.defaultSince === null ? 'mit dieser Mahnung' : day(invoice.defaultSince)}</td>` +
-        `${figure(invoice.openCents)}` +
+        `<td>${invoice.defaultSince === null ? (cancelling ? 'mit der Mahnung' : 'mit dieser Mahnung') : day(invoice.defaultSince)}</td>` +
+        // A cancellation gives back nothing of what the invoices ask for (#1261).
+        `${cancelling ? '' : figure(invoice.openCents)}` +
         `<td class="figure">${invoice.interestCents === 0 ? '' : euros(invoice.interestCents)}` +
         (invoice.interestDays === 0
           ? ''
@@ -426,7 +438,9 @@ function reminder(dunning: DunningContent): string {
     .join('')
   const owed = dunning.invoices.reduce((sum, invoice) => sum + invoice.openCents, 0)
   const sums = [
-    `<tr><td>Offen aus ${dunning.invoices.length === 1 ? 'der Rechnung' : 'den Rechnungen'}</td>${figure(owed)}</tr>`,
+    cancelling
+      ? ''
+      : `<tr><td>Offen aus ${dunning.invoices.length === 1 ? 'der Rechnung' : 'den Rechnungen'}</td>${figure(owed)}</tr>`,
     dunning.feeCents === 0 ? '' : `<tr><td>Mahngebühr</td>${figure(dunning.feeCents)}</tr>`,
     dunning.interestCents === 0
       ? ''
@@ -434,12 +448,12 @@ function reminder(dunning: DunningContent): string {
     dunning.flatSumCents === 0
       ? ''
       : `<tr><td>Pauschale nach § 288 Abs. 5 BGB</td>${figure(dunning.flatSumCents)}</tr>`,
-    `<tr class="grand"><td>Zu zahlen</td>${figure(dunning.openCents)}</tr>`,
+    `<tr class="grand"><td>${cancelling ? 'Zurückgenommen' : 'Zu zahlen'}</td>${figure(dunning.openCents)}</tr>`,
   ].join('')
 
   return (
     `<table class="lines"><thead><tr><th>Rechnung</th><th>vom</th><th>fällig</th>` +
-    `<th>im Verzug seit</th><th class="figure">offen</th><th class="figure">Zinsen</th></tr></thead>` +
+    `<th>im Verzug seit</th>${cancelling ? '' : '<th class="figure">offen</th>'}<th class="figure">Zinsen</th></tr></thead>` +
     `<tbody>${rows}</tbody></table><table class="totals">${sums}</table>`
   )
 }
@@ -957,19 +971,26 @@ export function printJob(
   // the minus sign.
   const cancels = !content.corrects
     ? ''
-    : content.kind === 'credit_note'
-      ? `<div class="text intro">Hiermit korrigieren wir die ${headingOf({
-          kind: content.corrects.kind,
-          deductions: [],
-        })} ` +
+    : content.kind === 'dunning_cancellation'
+      ? // The cancellation of a reminder (#1261) takes back its claim and
+        // leaves the invoices it named as they are.
+        `<div class="text intro">Hiermit stornieren wir unsere Mahnung ` +
         `${text(content.corrects.number)} vom ${day(content.corrects.documentDate)}. ` +
-        'Die Positionen unten mindern, was sie fordert.</div>'
-      : `<div class="text intro">Hiermit stornieren wir die ${headingOf({
-          kind: content.corrects.kind,
-          deductions: content.deductions,
-        })} ` +
-        `${text(content.corrects.number)} vom ${day(content.corrects.documentDate)} in voller Höhe. ` +
-        'Die Beträge sind die dieser Rechnung mit umgekehrtem Vorzeichen.</div>'
+        'Was sie über die Rechnungen hinaus verlangt hat, nehmen wir zurück; die Beträge unten ' +
+        'tragen dafür das umgekehrte Vorzeichen. Die Rechnungen selbst berührt das Storno nicht.</div>'
+      : content.kind === 'credit_note'
+        ? `<div class="text intro">Hiermit korrigieren wir die ${headingOf({
+            kind: content.corrects.kind,
+            deductions: [],
+          })} ` +
+          `${text(content.corrects.number)} vom ${day(content.corrects.documentDate)}. ` +
+          'Die Positionen unten mindern, was sie fordert.</div>'
+        : `<div class="text intro">Hiermit stornieren wir die ${headingOf({
+            kind: content.corrects.kind,
+            deductions: content.deductions,
+          })} ` +
+          `${text(content.corrects.number)} vom ${day(content.corrects.documentDate)} in voller Höhe. ` +
+          'Die Beträge sind die dieser Rechnung mit umgekehrtem Vorzeichen.</div>'
   const closing = present(content.closingText)
     ? `<div class="text closing">${text(content.closingText)}</div>`
     : ''
@@ -1001,7 +1022,7 @@ ${draft ? '<div class="draft">ENTWURF</div>' : ''}
   ${cancels}
   ${intro}
   ${fields}
-  ${content.dunning ? reminder(content.dunning) : `${lines(content)}${totals(content)}`}
+  ${content.dunning ? reminder(content.dunning, content.kind === 'dunning_cancellation') : `${lines(content)}${totals(content)}`}
   ${notes}
   ${closing}
   ${signatureOf(content)}

@@ -245,6 +245,7 @@ const asObject: Readonly<Record<DocumentKind, string>> = {
   cancellation_invoice: 'die Stornorechnung',
   recurring_invoice: 'die Dauerrechnung',
   dunning_notice: 'die Mahnung',
+  dunning_cancellation: 'das Storno einer Mahnung',
 }
 
 function objectOf(content: Pick<DocumentContent, 'kind' | 'deductions'>): string {
@@ -275,7 +276,10 @@ export function documentMessage(facts: {
   const { content } = facts
   const number = content.number ?? ''
   const amount =
-    showsPrices(content.kind) && content.kind !== 'cancellation_invoice'
+    showsPrices(content.kind) &&
+    content.kind !== 'cancellation_invoice' &&
+    // Nor does the cancellation of a reminder (#1261).
+    content.kind !== 'dunning_cancellation'
       ? ` über ${euros.format(
           // A reminder states what is to pay in all, the invoices with it (#328).
           (content.dunning

@@ -99,3 +99,66 @@ export function cancellationOf(
     instructions: [],
   }
 }
+
+/**
+ * The cancellation of a reminder of the Mahnwesen (#1261): the reminder's
+ * figures with what it asked for on top of its invoices turned round, and a
+ * note of which reminder it takes back.
+ *
+ * Only the claim of the reminder is turned round: its fee, the interest and
+ * the flat sum. What the invoices still asked for is theirs, not the
+ * reminder's; the cancellation names them, with what was open of each on the
+ * day of the reminder, and gives back nothing of it. Like the cancellation of
+ * an invoice it is mirrored out of what the reminder froze, it asks for
+ * nothing itself, and it tells the customer nothing new.
+ */
+export function reminderCancellationOf(
+  original: DocumentContent,
+  facts: {
+    readonly number: string | null
+    readonly documentDate: IsoDate
+    readonly issuer: IssuerContent
+  },
+): DocumentContent {
+  const dunning = original.dunning
+
+  if (original.kind !== 'dunning_notice' || original.number === null || dunning === null) {
+    throw new RuleError('Storniert wird hier eine festgeschriebene Mahnung, und nichts anderes.')
+  }
+
+  const claim = dunning.feeCents + dunning.interestCents + dunning.flatSumCents
+
+  return {
+    ...original,
+    kind: 'dunning_cancellation',
+    number: facts.number,
+    documentDate: facts.documentDate,
+    introText: null,
+    closingText: null,
+    issuer: facts.issuer,
+    lines: [],
+    totals: totalsTurnedRound(original.totals),
+    deductions: [],
+    billed: turnedRound(original.billed),
+    signature: null,
+    corrects: {
+      kind: original.kind,
+      number: original.number,
+      documentDate: original.documentDate,
+    },
+    paymentTerm: null,
+    instructions: [],
+    dunning: {
+      ...dunning,
+      invoices: dunning.invoices.map((invoice) => ({
+        ...invoice,
+        interestCents: opposite(invoice.interestCents),
+        flatSumCents: opposite(invoice.flatSumCents),
+      })),
+      feeCents: opposite(dunning.feeCents),
+      interestCents: opposite(dunning.interestCents),
+      flatSumCents: opposite(dunning.flatSumCents),
+      openCents: opposite(claim),
+    },
+  }
+}

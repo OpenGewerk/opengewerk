@@ -43,6 +43,7 @@ import { notify } from '../notifications/occasions.js'
 import type { DocumentAttachment } from '../notifications/templates.js'
 import { whyNoMailTo } from '../privacy/customer-erasure.js'
 import { RequiresPermission } from './authorization.js'
+import { cancelledReminderRefusal } from './document-files.js'
 import { dutyOf } from './e-invoice.controller.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
@@ -143,6 +144,11 @@ export class DocumentMailController {
 
       if (!document) {
         throw new NotFoundException()
+      }
+
+      // A cancelled reminder asks for nothing any more (#1261).
+      if (document.kind === 'dunning_notice' && document.status === 'cancelled') {
+        throw new ConflictException(cancelledReminderRefusal)
       }
 
       // A signed report has no number yet and is fixed all the same: the

@@ -451,6 +451,19 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
   // Held while a choice is saved, so that two choices never cross on the way.
   const [saving, setSaving] = useState(false)
 
+  // A failed reading says so instead of leaving the card out (#1262).
+  if (mayRead && mode.isError) {
+    return (
+      <Panel title="Mahnwesen">
+        <p role="alert" className="text-[13px] text-ink-muted">
+          {mode.error instanceof RequestRefused && mode.error.message
+            ? mode.error.message
+            : 'Wie dieser Kunde gemahnt wird, steht auf dem Server und lässt sich ohne Verbindung nicht anzeigen.'}
+        </p>
+      </Panel>
+    )
+  }
+
   if (mode.data === undefined) {
     return null
   }

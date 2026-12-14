@@ -7,7 +7,24 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- Eine festgeschriebene Mahnung lässt sich stornieren (#1261). Das Storno ist ein eigener Beleg aus dem Nummernkreis
+  der Mahnungen: Es nennt die Mahnung, nimmt Gebühr, Zinsen und Pauschale mit umgekehrtem Vorzeichen zurück und
+  storniert ihre Buchung, die Rechnungen selbst berührt es nicht. Danach zählt die Mahnung im Mahnwesen nicht mehr,
+  weder als Stufe noch für den Beginn des Verzugs, die Zinsen oder die Pauschale. Storniert wird sie erst, wenn ihre
+  Zahlungen storniert sind und keine spätere Mahnung ihrer Rechnungen mehr steht. Eine Mail zu einer stornierten
+  Mahnung nimmt OpenGewerk nicht mehr an, und eine schon eingereihte scheitert, wenn sie an die Reihe kommt; nur eine,
+  die in den Sekunden des Versands storniert wird, geht noch hinaus. Die Mail zum Storno nennt keinen Betrag.
+  Warum: Eine Zahlung, die schon vor
+  der Mahnung da war und erst danach erfasst wurde, oder ein Verzicht auf Gebühr und Zinsen ließ die Forderung bisher
+  stehen, ohne Weg hinaus.
+
 ### Geändert
+
+- Eine Mahnung heißt im PDF und im Betreff ihrer E-Mail wie ihre Stufe, etwa „Zahlungserinnerung“ oder „1. Mahnung“,
+  und nur ohne Namen „Mahnung“ (#1262). Warum: Bisher stand auf jeder Stufe „Mahnung“, und der Kunde sah nicht, wie
+  weit das Mahnwesen schon war.
 
 - Der Renderer für die PDFs läuft auf browserless/chromium 2.66.0 statt 2.65.0, im Betrieb wie in der Prüfung der E-Rechnung und in `docs/entwicklung.md` (#1264). Warum: Es ist die neueste Fassung, mit puppeteer-core 26, Node 26.15.0 und festgelegten Digests der Basisabbilder, und die CI prüft die PDFs mit demselben Renderer, mit dem eine Instanz sie erzeugt.
 - Der Abgleich auf dem Server lässt eine Anwendung einen neuen Datensatz selbst schreiben (`SyncApplication.insert`):
@@ -43,6 +60,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Release, ob ein Update von der vorigen Fassung über den Updater durchgeht, mit demselben Skript.
 
 ### Behoben
+
+- Mahnungen und ihre Stornos zählen bei der Löschung eines Kunden als Buchungsbelege, nicht mehr als Geschäftsbriefe
+  (#1275). Warum: Sie buchen ins Journal, und ein Kunde, dessen jüngster Beleg eine Mahnung war, hätte vor dem Ende
+  der Frist für Buchungsbelege gelöscht werden können.
+- Die Mahnstufen weisen eine Gebühr über 1.000 € schon im Formular ab, wie der Server (#1262). Die Karte „Mahnwesen“ in
+  der Kundenakte sagt, wenn sie sich nicht lesen ließ, statt zu verschwinden, und eine Mahnung, die es auf dem Server
+  nicht mehr gibt, heißt nicht mehr „ohne Verbindung nicht anzuzeigen“. Warum: Alle drei Fälle sagten bisher nicht,
+  was los war.
 
 - Der Zeitpunkt, zu dem der Wert eines Zugangs an einer Baustelle gesetzt wird, kommt jetzt von der Datenbank und liegt immer mindestens eine Millisekunde nach dem vorigen (#1271). Er kam aus der Uhr des Servers, und zwei Werte in derselben Millisekunde oder ein Server mit nachgehender Uhr hätten einem Gerät den neuen Wert unter dem Zeitpunkt des alten ausliefern können.
 - Der Stapeltest „Sicherung und Rückspielen“ wartet vor der Momentaufnahme, bis die eigenen Läufe der Anwendung ihre

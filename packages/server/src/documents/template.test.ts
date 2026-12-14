@@ -8,13 +8,14 @@ import {
   type InstructionContent,
   type IssuerContent,
   type LineContent,
+  reminderCancellationOf,
   type SignatureContent,
   shippedRules,
 } from '@opengewerk/domain'
 import { describe, expect, it } from 'vitest'
 
 import { durabilityLabelSvg } from './durability-label.js'
-import { instructionSheet, legalPagesOf, printJob } from './template.js'
+import { headingOf, instructionSheet, legalPagesOf, printJob } from './template.js'
 import { correction } from './test-samples.js'
 
 /**
@@ -963,4 +964,72 @@ describe('a reminder (#328)', () => {
     expect(html).toContain('Leider konnten wir bisher keinen Zahlungseingang feststellen.')
     expect(html).not.toContain('Umsatzsteuer')
   })
+
+  it('is headed by the name of its level, and by "Mahnung" only without one (#1262)', () => {
+    const named = { ...reminder(), number: 'MA-2026-0007' }
+
+    expect(headingOf(named)).toBe('1. Mahnung')
+    expect(printJob(named, { logo: null, durabilityLabel: null }).html).toContain(
+      '<h1>1. Mahnung MA-2026-0007</h1>',
+    )
+
+    const unnamed = reminder()
+    const nameless = {
+      ...unnamed,
+      dunning: { ...(unnamed.dunning as NonNullable<DocumentContent['dunning']>), levelName: ' ' },
+    }
+
+    expect(headingOf(nameless)).toBe('Mahnung')
+  })
+
+  it('is cancelled by a document that takes back its claim and leaves the invoices be (#1261)', () => {
+    const cancellation = reminderCancellationOf(
+      { ...reminder(), number: 'MA-2026-0007', documentDate: '2026-10-09' },
+      { number: 'MA-2026-0009', documentDate: '2026-10-12', issuer: reminder().issuer },
+    )
+    const { html } = printJob(cancellation, { logo: null, durabilityLabel: null })
+
+    expect(headingOf(cancellation)).toBe('Storno einer Mahnung')
+    expect(html).toContain('<h1>Storno einer Mahnung MA-2026-0009</h1>')
+    expect(html).toContain('Hiermit stornieren wir unsere Mahnung MA-2026-0007 vom 09.10.2026.')
+    expect(html).toContain('Zur Mahnung')
+    expect(html).toMatch(/Verzugszinsen nach § 288 BGB<\/td><td class="figure">-4,61\s€/)
+    expect(html).toMatch(/Pauschale nach § 288 Abs. 5 BGB<\/td><td class="figure">-40,00\s€/)
+    expect(html).toMatch(/Zurückgenommen<\/td><td class="figure">-49,61\s€/)
+    // Nothing of what the invoice still asks for is given back.
+    expect(html).not.toContain('Offen aus der Rechnung')
+    expect(html).not.toContain('1.142,00')
+    expect(html).not.toContain('Zu zahlen')
+  })
 })
+
+/** The reminder of the test above, as a document of its own. */
+function reminder(): DocumentContent {
+  return {
+    ...invoice({ kind: 'dunning_notice' }, { lines: [] }),
+    dunning: {
+      levelPosition: 2,
+      levelName: '1. Mahnung',
+      payUntil: '2026-10-16',
+      invoices: [
+        {
+          number: 'RE-2026-0219',
+          documentDate: '2026-09-05',
+          dueOn: '2026-09-19',
+          openCents: 114_200,
+          defaultSince: '2026-09-25',
+          defaultBy: 'reminder',
+          interestDays: 14,
+          basisPoints: 1_052,
+          interestCents: 461,
+          flatSumCents: 4_000,
+        },
+      ],
+      feeCents: 500,
+      interestCents: 461,
+      flatSumCents: 4_000,
+      openCents: 119_161,
+    },
+    billed: { netCents: 4_961, taxCents: 0, grossCents: 4_961, byRate: [] },
+  } as DocumentContent
+}

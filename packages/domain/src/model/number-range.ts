@@ -47,6 +47,8 @@ const rangeOfKind: Readonly<Record<DocumentKind, NumberRangeKey>> = {
   cancellation_invoice: 'invoice',
   recurring_invoice: 'invoice',
   dunning_notice: 'dunning',
+  // Beside the reminder it takes back, as a cancellation invoice beside its invoice.
+  dunning_cancellation: 'dunning',
 }
 
 export function numberRangeOf(kind: DocumentKind): NumberRangeKey {

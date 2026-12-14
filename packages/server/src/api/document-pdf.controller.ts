@@ -55,16 +55,17 @@ interface Printed {
 /**
  * A file name that works in every browser: the German one in `filename*`, and
  * a plain one for whoever reads only `filename`. Characters a file system
- * refuses are replaced, because a number pattern may well contain a slash.
+ * refuses are replaced, because a number pattern may well contain a slash and
+ * the name of a level of the Mahnwesen anything (#1262), as for an attachment.
  */
 function disposition(printed: Printed): string {
   const safe = (value: string) => value.replaceAll(/[\\/:*?"<>|]+/g, '-')
   const name =
     printed.number !== null
-      ? `${printed.heading} ${safe(printed.number)}.pdf`
+      ? `${safe(printed.heading)} ${safe(printed.number)}.pdf`
       : printed.signed
-        ? `${printed.heading} unterschrieben.pdf`
-        : `Entwurf ${printed.heading}.pdf`
+        ? `${safe(printed.heading)} unterschrieben.pdf`
+        : `Entwurf ${safe(printed.heading)}.pdf`
   const plain =
     printed.number !== null
       ? `Beleg-${safe(printed.number).replaceAll(/[^\w.-]/g, '-')}.pdf`
@@ -72,7 +73,13 @@ function disposition(printed: Printed): string {
         ? 'Unterschrieben.pdf'
         : 'Entwurf.pdf'
 
-  return `inline; filename="${plain}"; filename*=UTF-8''${encodeURIComponent(name)}`
+  // RFC 5987 knows no ' ( ) * as characters of a value, which encodeURIComponent leaves.
+  const encoded = encodeURIComponent(name).replaceAll(
+    /['()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  )
+
+  return `inline; filename="${plain}"; filename*=UTF-8''${encoded}`
 }
 
 /**

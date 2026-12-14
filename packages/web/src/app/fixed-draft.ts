@@ -155,6 +155,9 @@ export function fixedDocumentOf(client: SyncClient, conflict: SyncConflict): str
   if (
     !fixed ||
     fixed['kind'] === 'cancellation_invoice' ||
+    // A reminder and its cancellation are made in the Mahnwesen alone (#1261).
+    fixed['kind'] === 'dunning_notice' ||
+    fixed['kind'] === 'dunning_cancellation' ||
     (fixed['kind'] === 'recurring_invoice' && typeof fixed['maintenanceContractId'] === 'string')
   ) {
     return null

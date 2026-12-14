@@ -66,6 +66,11 @@ const invoices: ReadonlySet<DocumentKind> = new Set<DocumentKind>([
   'credit_note',
   'cancellation_invoice',
   'recurring_invoice',
+  // A reminder books its fee, interest and flat sum into the journal (#328),
+  // and its cancellation reverses that booking (#1261): both are booking
+  // vouchers, not letters.
+  'dunning_notice',
+  'dunning_cancellation',
 ])
 
 /**
@@ -84,7 +89,9 @@ const voucherParts: ReadonlySet<DocumentKind> = new Set<DocumentKind>(['time_and
  * The kind of paper a document is for its retention, or null for one that
  * is kept for no one: a draft never left the business. Every invoice,
  * credit note and cancellation is a booking voucher (section 147 (1) no. 4
- * AO, section 14b UStG), and so is a time and material report (see
+ * AO, section 14b UStG), as are a reminder of the Mahnwesen and its
+ * cancellation, which book into the journal, and so is a time and material
+ * report (see
  * `voucherParts`); every other document that was issued or signed is a
  * business letter sent (section 147 (1) no. 3 AO, section 257 (1) no. 3
  * HGB). A cancelled document was issued and is kept as what it was.

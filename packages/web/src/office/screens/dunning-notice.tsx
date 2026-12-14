@@ -13,6 +13,7 @@ import { date, euros } from '@opengewerk/platform-web/format'
 import { NoteBox } from '@opengewerk/platform-web/office'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
@@ -43,12 +44,18 @@ export function ReminderCard({
   documentId,
   editable,
   issued,
+  cancelled = false,
+  cancelsId = null,
 }: {
   readonly documentId: string
   /** Whether the draft may be changed here: a draft and the right to write. */
   readonly editable: boolean
   /** Whether it is issued, and so booked; a draft somebody may not change is not. */
   readonly issued: boolean
+  /** Whether it is cancelled (#1261): its claim is no longer open nor booked. */
+  readonly cancelled?: boolean
+  /** On the cancellation of a reminder (#1261): the reminder it takes back. */
+  readonly cancelsId?: string | null
 }) {
   const mayRead = useMay('payment.read')
   const [saved, setSaved] = useState(false)
@@ -74,12 +81,24 @@ export function ReminderCard({
   }
 
   if (notice.isError) {
+    // Gone on the server, as after the deletion of its customer, it is not a
+    // matter of the connection (#1262).
+    const gone = notice.error instanceof RequestRefused && notice.error.status === 404
+
     return (
       <Panel title="Mahnung">
         <p className="text-[13px] text-ink-muted">
-          Die Mahnung steht auf dem Server und lässt sich ohne Verbindung nicht anzeigen.
+          {gone
+            ? 'Die Mahnung gibt es auf dem Server nicht mehr, etwa weil ihr Kunde gelöscht wurde.'
+            : 'Die Mahnung steht auf dem Server und lässt sich ohne Verbindung nicht anzeigen.'}
         </p>
       </Panel>
+    )
+  }
+
+  if (notice.data.cancels) {
+    return (
+      <CancellationCards notice={notice.data} cancels={notice.data.cancels} cancelsId={cancelsId} />
     )
   }
 
@@ -107,7 +126,9 @@ export function ReminderCard({
         </Panel>
       )}
       {notice.data.figures ? <ReminderFigures dunning={notice.data.figures} /> : null}
-      {notice.data.figures ? <ClaimNote dunning={notice.data.figures} issued={issued} /> : null}
+      {notice.data.figures ? (
+        <ClaimNote dunning={notice.data.figures} issued={issued} cancelled={cancelled} />
+      ) : null}
     </>
   )
 }
@@ -314,14 +335,26 @@ function ReminderFigures({ dunning }: { readonly dunning: DunningContent }) {
 function ClaimNote({
   dunning,
   issued,
+  cancelled,
 }: {
   readonly dunning: DunningContent
   readonly issued: boolean
+  readonly cancelled: boolean
 }) {
   const claim = dunning.feeCents + dunning.interestCents + dunning.flatSumCents
 
   if (claim === 0) {
     return null
+  }
+
+  // Taken back by its cancellation (#1261), its claim is neither open nor booked.
+  if (cancelled) {
+    return (
+      <NoteBox tone="neutral">
+        {`Was diese Mahnung über die Rechnungen hinaus verlangt hat, zusammen ${euros(claim)}, hat ihr ` +
+          'Storno zurückgenommen: Es steht nicht mehr in den offenen Posten, und die Buchung ist storniert.'}
+      </NoteBox>
+    )
   }
 
   return (
@@ -331,5 +364,125 @@ function ClaimNote({
           ? 'Sie steht in den offenen Posten und ist mit dem Festschreiben gebucht.'
           : 'Sie kommt mit dem Festschreiben in die offenen Posten und wird dabei gebucht.')}
     </NoteBox>
+  )
+}
+
+/**
+ * The cancellation of a reminder (#1261), as the board "Storno einer Mahnung"
+ * has it: the reminder it takes back, the interest and the flat sum it asked
+ * for on each invoice with the minus sign, and what is taken back in all.
+ */
+function CancellationCards({
+  notice,
+  cancels,
+  cancelsId,
+}: {
+  readonly notice: Notice
+  readonly cancels: NonNullable<Notice['cancels']>
+  readonly cancelsId: string | null
+}) {
+  const dunning = notice.figures
+  const row = (label: string, cents: number, strong = false) => (
+    <div
+      className={`flex justify-between gap-4 ${strong ? 'border-t border-line pt-1.5 text-[16px] font-bold' : 'text-ink-muted'}`}
+    >
+      <span>{label}</span>
+      <span className="numeric shrink-0">{euros(cents)}</span>
+    </div>
+  )
+  const named = `Mahnung ${cancels.number}`
+
+  return (
+    <>
+      <Panel title="Storniert">
+        <dl className="grid grid-cols-[130px_1fr] gap-x-3 gap-y-1.5 text-[14px]">
+          <dt className="text-ink-muted">Storniert</dt>
+          <dd>
+            {cancelsId ? (
+              <Link
+                to={`/belege/${cancelsId}`}
+                className="text-copper-text underline underline-offset-2"
+              >
+                {named}
+              </Link>
+            ) : (
+              named
+            )}
+          </dd>
+          <dt className="text-ink-muted">Vom</dt>
+          <dd>{date(cancels.documentDate)}</dd>
+          <dt className="text-ink-muted">Stufe</dt>
+          <dd>{notice.levelName}</dd>
+        </dl>
+      </Panel>
+      {dunning ? (
+        <TablePanel
+          title="Zurückgenommen"
+          caption="Zurückgenommen"
+          note={
+            <div className="ml-auto flex w-full max-w-[420px] flex-col gap-1.5 text-[13px]">
+              {dunning.feeCents !== 0 ? row('Mahngebühr', dunning.feeCents) : null}
+              {dunning.interestCents !== 0 ? row('Verzugszinsen', dunning.interestCents) : null}
+              {dunning.flatSumCents !== 0
+                ? row('Pauschale nach § 288 Abs. 5 BGB', dunning.flatSumCents)
+                : null}
+              {row('Zurückgenommen', dunning.openCents, true)}
+            </div>
+          }
+          cards={dunning.invoices.map((invoice) => ({
+            key: invoice.number,
+            title: invoice.number,
+            sub: `fällig ${date(invoice.dueOn)}`,
+            right: (
+              <span className="numeric font-semibold">
+                {euros(invoice.interestCents + invoice.flatSumCents)}
+              </span>
+            ),
+          }))}
+        >
+          <thead>
+            <tr>
+              <Column className="w-[124px]">Rechnung</Column>
+              <Column className="w-[92px]">Fällig</Column>
+              <Column>Im Verzug seit</Column>
+              <Column numeric className="w-[150px]">
+                Zinsen
+              </Column>
+              <Column numeric className="w-[110px]">
+                Pauschale
+              </Column>
+            </tr>
+          </thead>
+          <tbody>
+            {dunning.invoices.map((invoice) => (
+              <tr key={invoice.number}>
+                <Cell className="font-semibold">{invoice.number}</Cell>
+                <Cell>{date(invoice.dueOn)}</Cell>
+                <Cell>
+                  {invoice.defaultSince === null ? 'mit der Mahnung' : date(invoice.defaultSince)}
+                </Cell>
+                <Cell numeric>
+                  {invoice.interestCents === 0 ? '' : euros(invoice.interestCents)}
+                  {invoice.interestDays > 0 ? (
+                    <span className="block text-[12px] text-ink-faint">
+                      {`${String(invoice.interestDays)} Tage` +
+                        (invoice.basisPoints === 0 ? '' : ` zu ${percent(invoice.basisPoints)}`)}
+                    </span>
+                  ) : null}
+                </Cell>
+                <Cell numeric>{invoice.flatSumCents === 0 ? '' : euros(invoice.flatSumCents)}</Cell>
+              </tr>
+            ))}
+          </tbody>
+        </TablePanel>
+      ) : null}
+      {dunning && dunning.openCents !== 0 ? (
+        <NoteBox tone="neutral">
+          {`Was die Mahnung über die Rechnungen hinaus verlangt hat, zusammen ${euros(-dunning.openCents)}, ` +
+            'steht nicht mehr in den offenen Posten, und ihre Buchung ist storniert. Die Rechnung ' +
+            'selbst bleibt, wie sie ist.'}
+        </NoteBox>
+      ) : null}
+    </>
   )
 }

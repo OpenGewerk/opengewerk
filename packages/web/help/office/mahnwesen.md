@@ -17,4 +17,5 @@ Hier steht jede überfällige Rechnung, deren nächste Mahnstufe fällig ist, un
 - „Sperren“ hält eine Rechnung, über die gestritten wird, aus allen Vorschlägen heraus, mit einem Grund. „Sperre aufheben“ gibt sie wieder frei.
 - Ob ein Kunde vorgeschlagen, automatisch oder gar nicht gemahnt wird, steht in seiner Akte unter „Mahnwesen“. Automatisch schreibt OpenGewerk fällige Mahnungen selbst fest und schickt sie per E-Mail, wenn der Kunde eine Adresse hat.
 - Die Stufen stellt der Inhaber unter [Einstellungen, Mahnwesen](/einstellungen/mahnwesen) ein.
-- Eine festgeschriebene Mahnung lässt sich noch nicht stornieren.
+- „Stornieren“ nimmt eine festgeschriebene Mahnung zurück, etwa wenn eine Zahlung schon da war und erst später erfasst wurde. Das Storno ist ein eigener Beleg aus dem Nummernkreis der Mahnungen: Es nimmt Gebühr, Zinsen und Pauschale zurück und storniert ihre Buchung, die Rechnung bleibt, wie sie ist. Danach zählt die Mahnung im Mahnwesen nicht mehr, weder als Stufe noch für den Verzug.
+- Storniert wird eine Mahnung erst, wenn ihre Zahlungen storniert sind und keine spätere Mahnung derselben Rechnung mehr steht. Eine spätere wird zuerst storniert, ihr Entwurf gelöscht.

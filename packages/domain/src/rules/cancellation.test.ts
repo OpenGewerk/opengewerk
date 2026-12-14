@@ -8,8 +8,9 @@ import type {
   IssuerContent,
   LineContent,
 } from '../model/document-content.js'
-import { cancellationOf } from './cancellation.js'
+import { cancellationOf, reminderCancellationOf } from './cancellation.js'
 import { documentContent } from './document-content.js'
+import { dunningClaimOf } from './dunning.js'
 import { deductedPart } from './invoice.js'
 import { missingDetails } from './mandatory-details.js'
 import { RuleError } from '@opengewerk/platform-domain'
@@ -242,5 +243,94 @@ describe('the mandatory details of a cancellation', () => {
     const unnamed = { ...storno, corrects: null, serviceFrom: null, serviceUntil: null }
 
     expect(missingDetails(rules, unnamed).map((one) => one.detail)).toEqual(['corrected_invoice'])
+  })
+})
+
+describe('the cancellation of a reminder (#1261)', () => {
+  // The first Mahnung of the board "Mahnung stornieren": 14 days of interest
+  // at 10,52 % on 1.142,00 € and the flat 40,00 € towards a business.
+  function reminder(): DocumentContent {
+    const dunning = {
+      levelPosition: 2,
+      levelName: '1. Mahnung',
+      payUntil: '2026-10-16',
+      invoices: [
+        {
+          number: 'RE-2026-0219',
+          documentDate: '2026-09-05',
+          dueOn: '2026-09-19',
+          openCents: 114200,
+          defaultSince: '2026-09-25',
+          defaultBy: 'MA-2026-0004',
+          interestDays: 14,
+          basisPoints: 1052,
+          interestCents: 461,
+          flatSumCents: 4000,
+        },
+      ],
+      feeCents: 0,
+      interestCents: 461,
+      flatSumCents: 4000,
+      openCents: 118661,
+    } as const satisfies DocumentContent['dunning']
+    const claim = dunningClaimOf(dunning)
+    const base = invoice([], [], 'dunning_notice')
+
+    return {
+      ...base,
+      number: 'MA-2026-0007',
+      documentDate: '2026-10-09',
+      dunning,
+      totals: { ...base.totals, ...claim },
+      billed: claim,
+    }
+  }
+
+  const later = { number: 'MA-2026-0009', documentDate: '2026-10-12', issuer } as const
+
+  it('turns round what the reminder asked for on top and names the reminder', () => {
+    const original = reminder()
+    const cancellation = reminderCancellationOf(original, later)
+
+    expect(cancellation.kind).toBe('dunning_cancellation')
+    expect(cancellation.number).toBe('MA-2026-0009')
+    expect(cancellation.corrects).toEqual({
+      kind: 'dunning_notice',
+      number: 'MA-2026-0007',
+      documentDate: '2026-10-09',
+    })
+    expect(cancellation.billed).toEqual({
+      netCents: -4461,
+      taxCents: 0,
+      grossCents: -4461,
+      byRate: [],
+    })
+    expect(cancellation.totals.grossCents).toBe(-4461)
+    expect(cancellation.dunning).toMatchObject({
+      feeCents: 0,
+      interestCents: -461,
+      flatSumCents: -4000,
+      openCents: -4461,
+    })
+    expect(cancellation.paymentTerm).toBeNull()
+  })
+
+  it('gives back nothing of what the invoices still asked for', () => {
+    const [named] = reminderCancellationOf(reminder(), later).dunning?.invoices ?? []
+
+    expect(named).toMatchObject({
+      number: 'RE-2026-0219',
+      openCents: 114200,
+      interestCents: -461,
+      flatSumCents: -4000,
+    })
+  })
+
+  it('is made out of an issued reminder and out of nothing else', () => {
+    expect(() => reminderCancellationOf(invoice([line(1, 1000)]), later)).toThrow(RuleError)
+    expect(() => reminderCancellationOf({ ...reminder(), number: null }, later)).toThrow(RuleError)
+    expect(() => reminderCancellationOf({ ...reminder(), dunning: null }, later)).toThrow(RuleError)
+    // The cancellation of an invoice does not take a reminder either.
+    expect(() => cancellationOf(reminder(), later)).toThrow(RuleError)
   })
 })
