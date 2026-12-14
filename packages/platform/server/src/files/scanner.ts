@@ -192,9 +192,11 @@ export function scanAnswer(answer: string): ScanResult {
     return { state: 'infected', signature: found[1] }
   }
 
+  // What clamd said stays in its own log: it can name paths inside its
+  // container, which are nothing for the sender.
   return {
     state: 'failed',
-    reason: `Der Virenscanner antwortete: ${text.slice(0, 200)}`,
+    reason: 'Der Virenscanner meldete einen Fehler bei der Prüfung.',
     reached: true,
   }
 }

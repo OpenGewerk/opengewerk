@@ -461,7 +461,7 @@ describe('a file the virus scanner looks at', () => {
               : text.includes('KEIN PLATZ')
                 ? {
                     state: 'failed',
-                    reason: "Der Virenscanner antwortete: stream: Can't write to file ERROR",
+                    reason: 'Der Virenscanner meldete einen Fehler bei der Prüfung.',
                     reached: true,
                   }
                 : { state: 'clean' },

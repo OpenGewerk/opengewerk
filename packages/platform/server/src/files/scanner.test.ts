@@ -118,7 +118,7 @@ describe('the virus scan of a file (#340)', () => {
   it('takes an error of clamd for a file it could not check, and not for a clean one', () => {
     expect(scanAnswer('INSTREAM size limit exceeded. ERROR')).toEqual({
       state: 'failed',
-      reason: 'Der Virenscanner antwortete: INSTREAM size limit exceeded. ERROR',
+      reason: 'Der Virenscanner meldete einen Fehler bei der Prüfung.',
       reached: true,
     })
     expect(scanAnswer('stream: OK')).toEqual({ state: 'clean' })
