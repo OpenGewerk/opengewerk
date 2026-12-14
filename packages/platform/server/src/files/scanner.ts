@@ -158,6 +158,13 @@ export function scanAnswer(answer: string): ScanResult {
 
   const found = /^stream: (.{1,200}) FOUND$/.exec(text)
 
+  if (found?.[1]?.startsWith('Heuristics.Encrypted.')) {
+    return {
+      state: 'unscannable',
+      reason: 'Die Datei ist ein verschlüsseltes Archiv, dessen Inhalt sich nicht prüfen lässt.',
+    }
+  }
+
   if (found?.[1]?.startsWith('Heuristics.Limits.Exceeded')) {
     return {
       state: 'unscannable',

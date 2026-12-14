@@ -47,6 +47,8 @@ describe('the limits of the virus scanner', () => {
     expect(size('MaxFileSize')).toBeGreaterThan(Math.max(largestPacked, largestUnpackedBytes))
     expect(size('MaxScanSize')).toBeGreaterThan(largestPacked + largestUnpackedBytes)
     expect(configuration).toMatch(/^AlertExceedsMax yes$/m)
+    // An archive behind a password is reported and refused, not passed as clean.
+    expect(configuration).toMatch(/^AlertEncryptedArchive yes$/m)
   })
 
   it('end a scan before the application stops waiting for it', () => {

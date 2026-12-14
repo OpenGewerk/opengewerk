@@ -120,6 +120,10 @@ describe('the virus scan of a file (#340)', () => {
       reason: 'Der Virenscanner antwortete: INSTREAM size limit exceeded. ERROR',
     })
     expect(scanAnswer('stream: OK')).toEqual({ state: 'clean' })
+    expect(scanAnswer('stream: Heuristics.Encrypted.Zip FOUND')).toEqual({
+      state: 'unscannable',
+      reason: 'Die Datei ist ein verschlüsseltes Archiv, dessen Inhalt sich nicht prüfen lässt.',
+    })
     expect(scanAnswer('stream: Heuristics.Limits.Exceeded.MaxScanTime FOUND')).toMatchObject({
       state: 'unscannable',
     })
