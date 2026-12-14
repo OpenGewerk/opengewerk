@@ -106,6 +106,7 @@ describe('the virus scan of a file (#340)', () => {
     expect(await clamdScanner(closed.address, 2_000).scan(eicar)).toEqual({
       state: 'failed',
       reason: 'Der Virenscanner ist gerade nicht zu erreichen.',
+      answered: false,
     })
     expect(await clamdScanner({ host: 'scanner.invalid', port: 3310 }).scan(eicar)).toMatchObject({
       state: 'failed',
@@ -118,6 +119,7 @@ describe('the virus scan of a file (#340)', () => {
     expect(scanAnswer('INSTREAM size limit exceeded. ERROR')).toEqual({
       state: 'failed',
       reason: 'Der Virenscanner antwortete: INSTREAM size limit exceeded. ERROR',
+      answered: true,
     })
     expect(scanAnswer('stream: OK')).toEqual({ state: 'clean' })
     expect(scanAnswer('stream: Heuristics.Encrypted.Zip FOUND')).toEqual({
@@ -145,6 +147,7 @@ describe('the virus scan of a file (#340)', () => {
       expect(await clamdScanner({ host: '127.0.0.1', port }, 300).scan(eicar)).toEqual({
         state: 'failed',
         reason: 'Der Virenscanner hat nicht rechtzeitig geantwortet.',
+        answered: false,
       })
     } finally {
       silent.close()

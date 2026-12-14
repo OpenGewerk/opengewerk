@@ -546,7 +546,10 @@ ausgepackt bis 400 MB, prüft er bis zu vier Minuten lang, und solange braucht
 er entsprechend mehr Speicher, weil er sie in `/tmp` entpackt, das im Speicher
 liegt. Der Dienst hat deshalb eine Grenze von 2,5 GB und prüft höchstens vier
 Dateien zugleich; reicht das nicht, endet nur er, Dateien werden für diesmal
-abgelehnt, und er startet neu. Gemessen am 14.12.2026 mit
+abgelehnt, und er startet neu. Ist sein Platz zum Entpacken voll, antwortet er
+mit einem Fehler, und die Datei wird ebenfalls für diesmal abgelehnt; sie
+zählt dann gegen das Stundenkontingent, damit niemand den Platz ohne Grenze
+füllen kann. Gemessen am 14.12.2026 mit
 `docker stats --no-stream` braucht er rund 1 GiB Speicher, mehr als der Rest
 zusammen.
 

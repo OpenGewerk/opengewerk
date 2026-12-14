@@ -455,9 +455,16 @@ describe('a file the virus scanner looks at', () => {
             : text.includes('ZU GROSS')
               ? {
                   state: 'failed',
-                  reason: 'Der Virenscanner antwortete: INSTREAM size limit exceeded. ERROR',
+                  reason: 'Der Virenscanner ist gerade nicht zu erreichen.',
+                  answered: false,
                 }
-              : { state: 'clean' },
+              : text.includes('KEIN PLATZ')
+                ? {
+                    state: 'failed',
+                    reason: "Der Virenscanner antwortete: stream: Can't write to file ERROR",
+                    answered: true,
+                  }
+                : { state: 'clean' },
       )
     },
     available: () => Promise.resolve(true),
@@ -554,6 +561,22 @@ describe('a file the virus scanner looks at', () => {
       for (const index of [1, 2, 3]) {
         await upload(Buffer.from(`Sauber ${String(index)}`), 'text/plain', 'nina', 200, small)
       }
+    } finally {
+      await small.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('counts a file clamd answered with an error for, so that filling its room is bounded', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-full-'))
+    const small = await started(new FileStore(root), smallAllowance, undefined, { scanner })
+
+    try {
+      for (const index of [1, 2, 3]) {
+        await upload(Buffer.from(`KEIN PLATZ ${String(index)}`), 'text/plain', 'nina', 503, small)
+      }
+
+      await upload(Buffer.from('KEIN PLATZ 4'), 'text/plain', 'nina', 429, small)
     } finally {
       await small.close()
       rmSync(root, { recursive: true, force: true })

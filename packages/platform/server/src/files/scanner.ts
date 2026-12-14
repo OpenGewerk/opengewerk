@@ -17,7 +17,13 @@ export type ScanResult =
   | { readonly state: 'clean' }
   | { readonly state: 'infected'; readonly signature: string }
   | { readonly state: 'unchecked'; readonly reason: string }
-  | { readonly state: 'failed'; readonly reason: string }
+  /**
+   * `answered` says whether clamd gave an answer, an error of its own: then
+   * the file was checked as far as it went and counts like any other, so
+   * that a file that fills clamd's room is bounded by the hour. A scanner
+   * that gave none, starting or gone, is the server's doing and counts not.
+   */
+  | { readonly state: 'failed'; readonly reason: string; readonly answered: boolean }
   /**
    * A file the scanner cannot check whole, an archive past its limits: not
    * stored, and not sent again either, since it never will be checked.
@@ -176,7 +182,11 @@ export function scanAnswer(answer: string): ScanResult {
     return { state: 'infected', signature: found[1] }
   }
 
-  return { state: 'failed', reason: `Der Virenscanner antwortete: ${text.slice(0, 200)}` }
+  return {
+    state: 'failed',
+    reason: `Der Virenscanner antwortete: ${text.slice(0, 200)}`,
+    answered: true,
+  }
 }
 
 /**
@@ -202,6 +212,7 @@ export function clamdScanner(address: ScannerAddress, timeoutMs = scannerWaitMs)
 
         return {
           state: 'failed',
+          answered: false,
           reason:
             typeof code === 'string' && !(error instanceof ScannerTimeout)
               ? 'Der Virenscanner ist gerade nicht zu erreichen.'

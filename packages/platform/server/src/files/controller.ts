@@ -92,9 +92,13 @@ export async function scanBeforeStoring(
   const result = await scanner.scan(bytes)
 
   if (result.state === 'failed') {
-    // Not the sender's doing: the file does not count against the hour it
-    // was counted in, and the next try is not refused over it.
-    release?.()
+    // A scanner that gave no answer is not the sender's doing: the file does
+    // not count against the hour it was counted in. One that answered with an
+    // error, a file that filled its room among them, counts as any other.
+    if (!result.answered) {
+      release?.()
+    }
+
     throw new ServiceUnavailableException(
       `Der Virenscanner konnte die Datei nicht prüfen. ${result.reason} ` +
         'Sie ist nicht gespeichert; ein neuer Versuch geht später.',
