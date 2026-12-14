@@ -1783,6 +1783,7 @@ describe('the drafts and roles before 0102', () => {
       `select key, 'document.delete' = any(rights) as deletes from tenant_roles order by key`,
     )
     expect(roles).toEqual([
+      { key: 'bookkeeping', deletes: false },
       { key: 'office', deletes: true },
       { key: 'owner', deletes: true },
       { key: 'technician', deletes: false },
@@ -1870,6 +1871,7 @@ describe('the roles before 0109', () => {
          from tenant_roles order by key`,
     )
     expect(roles).toEqual([
+      { key: 'bookkeeping', reads: false, keeps: false },
       { key: 'office', reads: false, keeps: false },
       { key: 'owner', reads: true, keeps: true },
       { key: 'technician', reads: false, keeps: false },
@@ -1909,6 +1911,7 @@ describe('the articles and roles before 0104', () => {
       `select key, 'stock.write' = any(rights) as books from tenant_roles order by key`,
     )
     expect(roles).toEqual([
+      { key: 'bookkeeping', books: false },
       { key: 'office', books: true },
       { key: 'owner', books: true },
       { key: 'technician', books: false },
@@ -2768,6 +2771,7 @@ describe('the roles before 0116', () => {
          from tenant_roles order by key`,
     )
     expect(roles).toEqual([
+      { key: 'bookkeeping', reads: false, keeps: false },
       { key: 'office', reads: true, keeps: true },
       { key: 'owner', reads: true, keeps: true },
       { key: 'technician', reads: false, keeps: false },
@@ -2800,6 +2804,7 @@ describe('the roles before 0121', () => {
     )
     expect(roles).toEqual([
       { key: 'apprentice', onCall: false },
+      { key: 'bookkeeping', onCall: false },
       { key: 'office', onCall: true },
       { key: 'owner', onCall: true },
       { key: 'technician', onCall: true },
@@ -2909,6 +2914,7 @@ describe('the roles before 0117', () => {
          from tenant_roles order by key`,
     )
     expect(roles).toEqual([
+      { key: 'bookkeeping', reads: false, keeps: false },
       { key: 'office', reads: true, keeps: true },
       { key: 'owner', reads: true, keeps: true },
       { key: 'technician', reads: false, keeps: false },
@@ -3079,6 +3085,7 @@ describe('the roles before 0126', () => {
          from tenant_roles order by key`,
     )
     expect(roles).toEqual([
+      { key: 'bookkeeping', reads: false, keeps: false },
       { key: 'office', reads: true, keeps: true },
       { key: 'owner', reads: true, keeps: true },
       { key: 'technician', reads: false, keeps: false },
