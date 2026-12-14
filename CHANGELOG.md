@@ -9,6 +9,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Die Rolle Buchhaltung, unter „Zugänge“ wählbar wie die anderen (#325). Sie liest Kunden, Aufträge und Belege, trägt
+  Zahlungen ein und führt das Journal, und sie arbeitet nur mit zweitem Faktor. Belege schreibt und stellt sie nicht aus.
+  Jeder Betrieb, den es schon gibt, bekommt die Rolle mit dem Update. Warum: Die Buchhaltung ist der Kern von Phase 3,
+  und wer die Bücher führt, braucht weder die Arbeit auf der Baustelle noch das Recht, Belege auszustellen. Einschränkung:
+  Legt eine ältere Fassung in der kurzen Zeit zwischen Migration und Neustart einen Betrieb an, fehlt ihm die Rolle; das
+  gilt genauso für ein neues Recht.
+
 - Eine festgeschriebene Mahnung lässt sich stornieren (#1261). Das Storno ist ein eigener Beleg aus dem Nummernkreis
   der Mahnungen: Es nennt die Mahnung, nimmt Gebühr, Zinsen und Pauschale mit umgekehrtem Vorzeichen zurück und
   storniert ihre Buchung, die Rechnungen selbst berührt es nicht. Danach zählt die Mahnung im Mahnwesen nicht mehr,

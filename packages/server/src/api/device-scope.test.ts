@@ -33,6 +33,8 @@ const people = {
   viele: { name: 'Vera Viele', roles: ['technician'] },
   // Who blacks out a value of the log, as a deletion does.
   olga: { name: 'Olga Owner', roles: ['owner'] },
+  // Who keeps the books (#325).
+  berta: { name: 'Berta Buchhaltung', roles: ['bookkeeping'] },
 } as const
 
 type Person = keyof typeof people
@@ -775,6 +777,27 @@ describe('the device of the office', () => {
 
     expect(idsOf(pulled, 'jobs')).toEqual(expect.arrayContaining([berg.job, kramer.job]))
     expect(pulled.narrowed['jobs']).toBe('all')
+  })
+})
+
+/**
+ * Bookkeeping reads the customers and documents of the whole business, on
+ * no job (#325), and nothing of the work outside it may not read: no site
+ * and no installation.
+ */
+describe('the device of bookkeeping', () => {
+  it('holds the customers and jobs of the whole business, and no site or installation', async () => {
+    const fuchs = await household('Fuchs')
+    const lang = await household('Lang')
+    const pulled = await pull('berta')
+
+    expect(idsOf(pulled, 'customers')).toEqual(
+      expect.arrayContaining([fuchs.customer, lang.customer]),
+    )
+    expect(idsOf(pulled, 'jobs')).toEqual(expect.arrayContaining([fuchs.job, lang.job]))
+    expect(pulled.narrowed['jobs']).toBe('all')
+    expect(idsOf(pulled, 'sites')).toEqual([])
+    expect(idsOf(pulled, 'installations')).toEqual([])
   })
 })
 

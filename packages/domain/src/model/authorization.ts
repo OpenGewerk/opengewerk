@@ -253,10 +253,11 @@ export const permissions = [
   'audit.read',
   /**
    * The journal of the business (#321): reading the bookings, and booking an
-   * opening balance, reversing one and closing a month. Only the owner for
-   * now: the journal holds every figure of the business, and a booking
-   * cannot be taken back, only reversed. The role for bookkeeping comes with
-   * #325, the tax adviser's with #326.
+   * opening balance, reversing one and closing a month. The owner and the
+   * bookkeeping (#325): the journal holds every figure of the business, and a
+   * booking cannot be taken back, only reversed. Not the office, which enters
+   * what came in and leaves the books to whoever keeps them. The tax
+   * adviser's role comes with #326.
    */
   'journal.read',
   'journal.write',
@@ -375,9 +376,9 @@ export function missingPermission(permission: Permission): string {
 }
 
 /**
- * The roles a business starts with. The full list in ADR 0006 is longer;
- * accounting, site manager and the read only role for the tax office arrive
- * with the phases that need them.
+ * The roles a business starts with. The full list in ADR 0006 is longer; the
+ * site manager and the read only role for the tax office arrive with the
+ * phases that need them. Bookkeeping came with phase 3 (#325).
  *
  * Since ADR 0010 they are rows of the business, written when it comes into
  * being (`shippedRoles`), and what somebody may do is read from those rows.
@@ -385,7 +386,7 @@ export function missingPermission(permission: Permission): string {
  * existing one are held against by a test: a right added here needs a
  * migration that adds it to the rows that are there.
  */
-export const roleKeys = ['owner', 'office', 'technician'] as const
+export const roleKeys = ['owner', 'office', 'technician', 'bookkeeping'] as const
 
 export type RoleKey = (typeof roleKeys)[number]
 
@@ -403,8 +404,8 @@ export interface Role {
   /**
    * Whether somebody with this role works only with a second factor. ADR 0006
    * puts it on the role and not on a setting, and that is the point: a switch
-   * somebody can turn off is not a requirement. Bookkeeping is named there
-   * too and joins on the day the role exists.
+   * somebody can turn off is not a requirement. The owner and the
+   * bookkeeping have it, as ADR 0006 names the finance roles (#325).
    */
   readonly secondFactor: boolean
 }
@@ -504,6 +505,37 @@ const technicianPermissions: readonly Permission[] = [
   'push.write',
 ]
 
+/**
+ * Bookkeeping keeps the books (#325): it reads and books the journal, sees
+ * and enters what came in, and reads the documents and customers the
+ * bookings come from. It writes no document and issues none: issuing stays
+ * with the owner and the office, decided on 14.12.2026, and the office goes
+ * on entering payments as it has since #189. The rights for the bank, the
+ * cash book, incoming invoices and the evaluations come with the issues of
+ * phase 3 that bring them. It reads the jobs of the whole business and
+ * changes none: without `job.read.all` a device holds only the jobs its
+ * person is on and what hangs on them (#140), which for bookkeeping would be
+ * no customer and no document at all. No sites, installations, hours of
+ * others or people.
+ */
+const bookkeepingPermissions: readonly Permission[] = [
+  'customer.read',
+  'job.read',
+  'job.read.all',
+  'document.read',
+  'payment.read',
+  'payment.write',
+  'journal.read',
+  'journal.write',
+  // The receipts and files a booking rests on.
+  'attachment.read',
+  // How the business is taxed, which the books follow; not setting it.
+  'settings.read',
+  // The office reads documents and customers from the device (#907).
+  'sync.read',
+  'push.write',
+]
+
 export const roles: Readonly<Record<RoleKey, Role>> = {
   owner: {
     key: 'owner',
@@ -526,10 +558,17 @@ export const roles: Readonly<Record<RoleKey, Role>> = {
     leads: false,
     secondFactor: false,
   },
+  bookkeeping: {
+    key: 'bookkeeping',
+    label: 'Buchhaltung',
+    permissions: bookkeepingPermissions,
+    leads: false,
+    secondFactor: true,
+  },
 }
 
 /**
- * The three roles as the rows a business starts with, in the order a screen
+ * The shipped roles as the rows a business starts with, in the order a screen
  * lists them.
  */
 export const shippedRoles: readonly RoleDefinition<Permission>[] = roleKeys.map((key) => ({
@@ -553,8 +592,8 @@ export const shippedRoles: readonly RoleDefinition<Permission>[] = roleKeys.map(
 export type Identity = MemberIdentity<Permission>
 
 /**
- * Every right these of the three shipped roles add up to, as this version
- * defines them.
+ * Every right these of the shipped roles add up to, as this version defines
+ * them.
  *
  * Not what somebody may do: that is read from the rows of the business, and
  * asked through `isAllowed`. This is for where no row is at hand: a test that

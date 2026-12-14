@@ -45,8 +45,8 @@ import {
  * The roles of a business as rows, as this application binds them (ADR 0010).
  *
  * How rows turn into rights is the foundation's and tested there. What only
- * this application can get wrong is measured here: that Inhaber, Büro and
- * Monteur, read from the rows of a business, may do exactly what the code
+ * this application can get wrong is measured here: that Inhaber, Büro,
+ * Monteur and Buchhaltung, read from the rows of a business, may do exactly what the code
  * says of them, right for right, and that a business has those rows whichever
  * way it came into being. A business without them is one in which nobody
  * holds a right, its owner included.
@@ -62,6 +62,7 @@ const people = {
   owner: { email: 'chefin@nord.example.de', name: 'Christa Chefin', roles: ['owner'] },
   office: { email: 'buero@nord.example.de', name: 'Beate Büro', roles: ['office'] },
   technician: { email: 'monteur@nord.example.de', name: 'Max Monteur', roles: ['technician'] },
+  bookkeeping: { email: 'buchhaltung@nord.example.de', name: 'Bernd Buch', roles: ['bookkeeping'] },
   both: { email: 'beides@nord.example.de', name: 'Bodo Beides', roles: ['office', 'technician'] },
 } as const satisfies Record<string, { email: string; name: string; roles: readonly RoleKey[] }>
 
@@ -188,6 +189,7 @@ beforeAll(async () => {
   }
 
   await setUpSecondFactor(people.owner.email)
+  await setUpSecondFactor(people.bookkeeping.email)
 })
 
 afterAll(async () => {
@@ -196,7 +198,7 @@ afterAll(async () => {
   await admin.end()
 })
 
-describe('what the three roles may do', () => {
+describe('what the shipped roles may do', () => {
   /**
    * Every role against every right, asked where the answer is made: the
    * identity a session resolves to carries the rights, and the guard, the
@@ -236,11 +238,12 @@ describe('what the three roles may do', () => {
   })
 
   /**
-   * The owner is the role that leads a business and the one that works only
-   * with a second factor; the other two are neither. These are the two things
-   * about a role that are not rights, and they are in the rows as well.
+   * The owner is the role that leads a business, and with bookkeeping one of
+   * the two that work only with a second factor (ADR 0006, #325); office and
+   * technician are neither. These are the two things about a role that are
+   * not rights, and they are in the rows as well.
    */
-  it('names the owner as the role that leads, with a second factor', async () => {
+  it('names the owner as the role that leads, and owner and bookkeeping with a second factor', async () => {
     expect(
       (await rolesIn(north.id)).map(({ key, leads, secondFactor }) => ({
         key,
@@ -251,6 +254,7 @@ describe('what the three roles may do', () => {
       { key: 'owner', leads: true, secondFactor: true },
       { key: 'office', leads: false, secondFactor: false },
       { key: 'technician', leads: false, secondFactor: false },
+      { key: 'bookkeeping', leads: false, secondFactor: true },
     ])
   })
 })
