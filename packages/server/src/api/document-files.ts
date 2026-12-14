@@ -196,6 +196,10 @@ async function numberedDocument(
   return { id: document.id, kind: document.kind, number: document.number }
 }
 
+/** Why a cancelled reminder goes out to nobody (#1261), at the route and when its message is sent. */
+export const cancelledReminderRefusal =
+  'Die Mahnung ist storniert und geht nicht mehr an den Kunden.'
+
 /** Thrown in the transaction of `keep` that lost the link, to take back the row of its file. */
 class LinkedBefore extends Error {}
 
@@ -511,30 +515,37 @@ export class DocumentFiles {
    * and not kept. Nothing on it changes any more, the signature saw to that.
    */
   async forMail(actor: Actor, documentId: string, purpose: IssuedPurpose): Promise<MailedFile> {
-    if (purpose === 'pdf') {
-      const signed = await this.database.forTenant(actor, async (tx) => {
-        const [document] = await tx
-          .select()
-          .from(documents)
-          .where(and(eq(documents.id, documentId as DocumentId), isNull(documents.deletedAt)))
+    const signed = await this.database.forTenant(actor, async (tx) => {
+      const [document] = await tx
+        .select()
+        .from(documents)
+        .where(and(eq(documents.id, documentId as DocumentId), isNull(documents.deletedAt)))
 
-        if (!document) {
-          throw new NotFoundException()
-        }
+      if (!document) {
+        throw new NotFoundException()
+      }
 
-        // A signed report, as the mail route lets it go out without a number.
-        return document.number === null && document.status === 'signed' && isSignable(document)
-          ? contentOf(tx, document, shippedRules)
-          : null
-      })
+      // A reminder cancelled after its message was written asks for nothing
+      // any more (#1261): the message does not go out.
+      if (document.kind === 'dunning_notice' && document.status === 'cancelled') {
+        throw new ConflictException(cancelledReminderRefusal)
+      }
 
-      if (signed) {
-        return {
-          bytes: await this.print(signed, actor),
-          kind: signed.kind,
-          number: null,
-          heading: headingOf(signed),
-        }
+      // A signed report, as the mail route lets it go out without a number.
+      return purpose === 'pdf' &&
+        document.number === null &&
+        document.status === 'signed' &&
+        isSignable(document)
+        ? contentOf(tx, document, shippedRules)
+        : null
+    })
+
+    if (signed) {
+      return {
+        bytes: await this.print(signed, actor),
+        kind: signed.kind,
+        number: null,
+        heading: headingOf(signed),
       }
     }
 

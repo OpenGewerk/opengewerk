@@ -43,6 +43,7 @@ import { notify } from '../notifications/occasions.js'
 import type { DocumentAttachment } from '../notifications/templates.js'
 import { whyNoMailTo } from '../privacy/customer-erasure.js'
 import { RequiresPermission } from './authorization.js'
+import { cancelledReminderRefusal } from './document-files.js'
 import { dutyOf } from './e-invoice.controller.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
@@ -149,6 +150,11 @@ export class DocumentMailController {
       // customer's signature is on it, and nothing changes after that. Only a
       // report: another kind that was signed before migration 0090 refused it
       // is no proper document without its number.
+      // A cancelled reminder asks for nothing any more (#1261).
+      if (document.kind === 'dunning_notice' && document.status === 'cancelled') {
+        throw new ConflictException(cancelledReminderRefusal)
+      }
+
       if (document.number === null && !(document.status === 'signed' && isSignable(document))) {
         throw new ConflictException(
           'Verschickt wird ein festgeschriebener Beleg. Ein Entwurf hat noch keine Nummer, und ' +

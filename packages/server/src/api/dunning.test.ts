@@ -12,6 +12,7 @@ import { runDeadlinesOf } from '../deadlines/engine.js'
 import { remindByThemselves } from '../dunning/by-itself.js'
 import { remindersToSend } from '../notifications/contract-invoices.js'
 import { ApiModule } from './api.module.js'
+import { cancelledReminderRefusal, DocumentFiles } from './document-files.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
 
@@ -1344,6 +1345,12 @@ describe('the cancellation of a reminder (#1261)', () => {
     // Cancelled once, and not again; nor is the cancellation cancelled.
     await cancel(north, first.id).expect(409)
     await cancel(north, cancellation.id).expect(400)
+
+    // A message written about it before goes out no more: its file is refused
+    // when the message is sent.
+    await expect(
+      app.get(DocumentFiles).forMail({ tenantId: north.id, reason: 'mail' }, first.id, 'pdf'),
+    ).rejects.toThrow(cancelledReminderRefusal)
   })
 
   it('takes back what began the default, so that the next reminder begins it anew', async () => {
