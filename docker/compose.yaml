@@ -363,10 +363,13 @@ services:
   # into /tmp, which is memory and has a size of its own. Past the limit Docker
   # ends the scanner alone, files are refused for now (503), and it starts
   # again; without one, a few large archives could take the memory of the
-  # database and the application.
+  # database and the application. The image's own start waits forever once
+  # clamd runs, also when clamd ends; scanner/start.sh ends the container
+  # then, so that "restart" starts it again.
   scanner:
     image: clamav/clamav:1.5.5-debian13-slim@sha256:e079692100c1c8b4d615dcecf9f198f192193cd384c66575680859823868676a
     restart: unless-stopped
+    entrypoint: ['/bin/sh', '/usr/local/bin/opengewerk-scanner-start.sh']
     deploy:
       replicas: ${SCANNER_REPLICAS:-1}
     logging: *logging
@@ -382,6 +385,7 @@ services:
     volumes:
       - scanner-signatures:/var/lib/clamav
       - ./scanner/clamd.conf:/etc/clamav/clamd.conf:ro
+      - ./scanner/start.sh:/usr/local/bin/opengewerk-scanner-start.sh:ro
     networks:
       - scanning
       - signatures

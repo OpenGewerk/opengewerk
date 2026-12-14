@@ -213,4 +213,22 @@ describe('the refused files of a day', () => {
     expect(rows[0]?.notes.split('\n').filter((line) => line.startsWith('- '))).toHaveLength(20)
     expect(rows[0]?.notes).toMatch(/Dazu \d+ weitere\.$/)
   })
+
+  it('keep one task per owner when one was ticked off, and open it again for a new finding', async () => {
+    await admin.query(`update tasks set status = 'done' where title = $1`, [infectedFileTaskTitle])
+
+    const late = Buffer.from('Nach dem Abhaken noch ein VIRUS')
+
+    await upload(late).expect(422)
+
+    const { rows } = await admin.query<{ assignee_user_id: string; status: string }>(
+      'select assignee_user_id, status from tasks where title = $1 order by assignee_user_id',
+      [infectedFileTaskTitle],
+    )
+
+    expect(rows).toEqual([
+      { assignee_user_id: 'chefin', status: 'open' },
+      { assignee_user_id: 'zweite', status: 'open' },
+    ])
+  })
 })

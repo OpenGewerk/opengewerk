@@ -116,10 +116,14 @@ describe('the virus scan of a file (#340)', () => {
   })
 
   it('takes an error of clamd for a file it could not check, and not for a clean one', () => {
-    expect(scanAnswer('INSTREAM size limit exceeded. ERROR')).toEqual({
+    expect(scanAnswer("stream: Can't write to file ERROR")).toEqual({
       state: 'failed',
       reason: 'Der Virenscanner meldete einen Fehler bei der Prüfung.',
       reached: true,
+    })
+    expect(scanAnswer('INSTREAM size limit exceeded. ERROR')).toEqual({
+      state: 'unscannable',
+      reason: 'Die Datei ist zu groß, um sie ganz zu prüfen.',
     })
     expect(scanAnswer('stream: OK')).toEqual({ state: 'clean' })
     expect(scanAnswer('stream: Heuristics.Encrypted.Zip FOUND')).toEqual({
@@ -151,6 +155,30 @@ describe('the virus scan of a file (#340)', () => {
       })
     } finally {
       silent.close()
+    }
+  })
+
+  it('takes no answer as clean that closes before its zero byte', async () => {
+    const cut = createServer((socket) => {
+      socket.once('data', () => {
+        socket.end('stream: OK')
+      })
+    })
+
+    await new Promise<void>((resolve) => cut.listen(0, '127.0.0.1', resolve))
+
+    try {
+      const bound = cut.address()
+      const port = typeof bound === 'object' && bound ? bound.port : 0
+
+      expect(await clamdScanner({ host: '127.0.0.1', port }, 2_000).scan(eicar)).toEqual({
+        state: 'failed',
+        reason: 'Der Virenscanner brach die Prüfung ab.',
+        reached: true,
+      })
+      expect(await clamdScanner({ host: '127.0.0.1', port }, 2_000).available()).toBe(false)
+    } finally {
+      cut.close()
     }
   })
 

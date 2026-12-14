@@ -4,7 +4,7 @@ import {
   leadsItsTenant,
 } from '@opengewerk/platform-server'
 import { authUsers, memberships } from '@opengewerk/platform-server/schema'
-import { and, eq, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { tasks } from '../database/schema/tasks.js'
 import { todayInGermany } from '../today.js'
@@ -88,6 +88,8 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
         `(${file.mediaType}, ${sizeInWords(file.sizeBytes)}), Prüfsumme ${file.sha256}`
 
       for (const lead of leads) {
+        // Today's task, done or not: a finding after it was ticked off goes
+        // into it and opens it again, so that a day keeps one task.
         const [open] = await tx
           .select({ id: tasks.id, notes: tasks.notes })
           .from(tasks)
@@ -97,7 +99,6 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
               eq(tasks.assigneeUserId, lead.userId),
               eq(tasks.title, infectedFileTaskTitle),
               eq(tasks.dueOn, today),
-              ne(tasks.status, 'done'),
               isNull(tasks.deletedAt),
             ),
           )
@@ -114,7 +115,7 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
         } else if (!(open.notes ?? '').includes(file.sha256)) {
           await tx
             .update(tasks)
-            .set({ notes: withFinding(open.notes ?? infectedFileIntro, line) })
+            .set({ notes: withFinding(open.notes ?? infectedFileIntro, line), status: 'open' })
             .where(eq(tasks.id, open.id))
         }
       }

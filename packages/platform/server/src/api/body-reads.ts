@@ -158,12 +158,6 @@ class BodyReads {
     use: (body: Buffer | null) => Promise<T>,
     holder?: BodyHolder,
   ): Promise<T> {
-    // An application that still reads the body in front of the route holds
-    // it already; there is nothing left to wait for.
-    if (Buffer.isBuffer(request.body)) {
-      return use(await bodyBytesOf(request, most))
-    }
-
     // A route that lets a holder send more than one may hold is wrong, not busy.
     if (holder !== undefined && most > this.limits.namedAccountBytes) {
       throw new Error(
@@ -180,7 +174,15 @@ class BodyReads {
       holder === undefined ? `signed:${identity?.userId ?? ''}` : `named:${holder.account}`
     const said = Number(request.header('content-length') ?? '')
     const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
-    const charge = announced ? Math.min(Math.max(said, 0), most) : most
+    // An application that still reads the body in front of the route holds
+    // it already: nothing is left to wait for, and it counts as long as it is.
+    const buffered = Buffer.isBuffer(request.body) ? (request.body as Buffer) : null
+    const charge =
+      buffered !== null
+        ? Math.min(buffered.byteLength, most)
+        : announced
+          ? Math.min(Math.max(said, 0), most)
+          : most
     const named = holder === undefined ? 0 : charge
     const accountLimit =
       holder === undefined ? this.limits.accountBytes : this.limits.namedAccountBytes
@@ -223,7 +225,10 @@ class BodyReads {
       let body: Buffer | null
 
       try {
-        body = await this.timed(request, most, charge)
+        body =
+          buffered !== null
+            ? await bodyBytesOf(request, most)
+            : await this.timed(request, most, charge)
       } catch (error) {
         // Cut off or broken off: the account waits before it holds a place
         // again. Set anew at the end, so that the list stays in the order of

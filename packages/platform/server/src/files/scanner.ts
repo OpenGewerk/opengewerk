@@ -92,6 +92,7 @@ function ask(
       }
 
       settled = true
+      clearTimeout(deadline)
       socket.destroy()
 
       if (error) {
@@ -101,9 +102,12 @@ function ask(
       }
     }
 
-    socket.setTimeout(timeoutMs, () => {
-      finish(new ScannerTimeout())
-    })
+    // One time for the whole of it, sending included, from the start: a
+    // scanner not connected to by then was not reached.
+    const deadline = setTimeout(() => {
+      finish(connected ? new ScannerTimeout() : new ScannerUnreached())
+    }, timeoutMs)
+
     socket.on('error', (error) => {
       finish(connected ? error : new ScannerUnreached())
     })
@@ -117,8 +121,10 @@ function ask(
         finish(null, all.subarray(0, end).toString('utf8'))
       }
     })
+    // clamd ends every answer to a z command with a zero byte; one that
+    // closes before it broke off, whatever it sent.
     socket.on('end', () => {
-      finish(null, Buffer.concat(received).toString('utf8').replace(/\0+$/, ''))
+      finish(new Error('The scanner closed before the end of its answer.'))
     })
     socket.on('connect', () => {
       connected = true
@@ -170,6 +176,15 @@ export function scanAnswer(answer: string): ScanResult {
 
   if (text === 'stream: OK') {
     return { state: 'clean' }
+  }
+
+  // A stream past StreamMaxLength never will be checked, however often it
+  // comes; docker/scanner/clamd.conf keeps it past the largest file.
+  if (text === 'INSTREAM size limit exceeded. ERROR') {
+    return {
+      state: 'unscannable',
+      reason: 'Die Datei ist zu groß, um sie ganz zu prüfen.',
+    }
   }
 
   const found = /^stream: (.{1,200}) FOUND$/.exec(text)

@@ -118,7 +118,8 @@ export class HourlyBytes {
     return used + bytes <= this.limit
   }
 
-  count(key: string, bytes: number, now: number): void {
+  /** Counts the bytes, and hands back the minutes they went into, for `uncount`. */
+  count(key: string, bytes: number, now: number): Map<number, number> {
     const minutes = this.recent(key, now)
     const current = Math.floor(now / minute)
 
@@ -135,19 +136,21 @@ export class HourlyBytes {
 
       this.counted.delete(oldest)
     }
+
+    return minutes
   }
 
   /**
    * Takes back bytes counted at `at` (#340), for a file that was counted and
-   * then not stored for a reason of the server's. A minute already let go
-   * has nothing left to take back.
+   * then not stored for a reason of the server's, from the `minutes` they
+   * went into. A minute already let go has nothing left to take back, nor
+   * has a key let go and counted anew since: its new minutes are another's.
    */
-  uncount(key: string, bytes: number, at: number): void {
-    const minutes = this.counted.get(key)
+  uncount(key: string, bytes: number, at: number, minutes: Map<number, number>): void {
     const then = Math.floor(at / minute)
-    const counted = minutes?.get(then)
+    const counted = minutes.get(then)
 
-    if (minutes && counted !== undefined) {
+    if (this.counted.get(key) === minutes && counted !== undefined) {
       minutes.set(then, Math.max(0, counted - bytes))
     }
   }
@@ -241,9 +244,71 @@ export class UploadLimits {
    *
    * Hands back how to take the count back again, for a file the server then
    * does not store for a reason of its own, a virus scanner that could not
-   * check it (#340). A file refused over what it is keeps its count.
+   * check it (#340), and how to ask the room again after a wait. A file
+   * refused over what it is keeps its count.
    */
-  async admit(uploader: Uploader, sizeBytes: number): Promise<() => void> {
+  async admit(uploader: Uploader, sizeBytes: number): Promise<Admission> {
+    await this.room(uploader, sizeBytes)
+
+    // From here on nothing waits, so no other request comes between the
+    // question and the count.
+    const now = this.now()
+    const counted = Math.max(sizeBytes, this.allowance.leastCountedBytes)
+    // The account alone, not the account in the tenant of the session: the
+    // same person in a second tenant is the same hour.
+    const account = uploader.userId
+
+    if (account !== null && !this.accounts.fits(account, counted, now)) {
+      throw tooMuch(
+        'Von diesem Konto ist in der letzten Stunde schon so viel abgelegt worden, wie eine ' +
+          'Stunde zulässt. Weitere Dateien lassen sich in spätestens einer Stunde ablegen.',
+      )
+    }
+
+    if (!this.tenants.fits(uploader.tenantId, counted, now)) {
+      throw tooMuch(
+        'In der letzten Stunde haben alle zusammen schon so viel abgelegt, wie eine Stunde ' +
+          'zulässt. Weitere Dateien lassen sich in spätestens einer Stunde ablegen.',
+      )
+    }
+
+    if (!this.instance.fits(wholeInstance, counted, now)) {
+      throw tooMuch(
+        'Auf dieser Instanz ist in der letzten Stunde schon so viel abgelegt worden, wie eine ' +
+          'Stunde zulässt. Weitere Dateien lassen sich in spätestens einer Stunde ablegen.',
+      )
+    }
+
+    const ofAccount = account !== null ? this.accounts.count(account, counted, now) : null
+    const ofTenant = this.tenants.count(uploader.tenantId, counted, now)
+    const ofInstance = this.instance.count(wholeInstance, counted, now)
+
+    let released = false
+
+    return {
+      release: () => {
+        if (released) {
+          return
+        }
+
+        released = true
+
+        if (account !== null && ofAccount !== null) {
+          this.accounts.uncount(account, counted, now, ofAccount)
+        }
+
+        this.tenants.uncount(uploader.tenantId, counted, now, ofTenant)
+        this.instance.uncount(wholeInstance, counted, now, ofInstance)
+      },
+      stillRoom: () => this.room(uploader, sizeBytes),
+    }
+  }
+
+  /**
+   * Refuses a file of this size with a 507 while the volume is too full for
+   * it or the tenant has used the budget the instance gives it.
+   */
+  private async room(uploader: Uploader, sizeBytes: number): Promise<void> {
     const free = this.store.freeBytes ? await this.store.freeBytes() : null
 
     if (free !== null && free - sizeBytes < this.allowance.keptFreeBytes) {
@@ -282,60 +347,19 @@ export class UploadLimits {
         HttpStatus.INSUFFICIENT_STORAGE,
       )
     }
-
-    // From here on nothing waits, so no other request comes between the
-    // question and the count.
-    const now = this.now()
-    const counted = Math.max(sizeBytes, this.allowance.leastCountedBytes)
-    // The account alone, not the account in the tenant of the session: the
-    // same person in a second tenant is the same hour.
-    const account = uploader.userId
-
-    if (account !== null && !this.accounts.fits(account, counted, now)) {
-      throw tooMuch(
-        'Von diesem Konto ist in der letzten Stunde schon so viel abgelegt worden, wie eine ' +
-          'Stunde zulässt. Weitere Dateien lassen sich in spätestens einer Stunde ablegen.',
-      )
-    }
-
-    if (!this.tenants.fits(uploader.tenantId, counted, now)) {
-      throw tooMuch(
-        'In der letzten Stunde haben alle zusammen schon so viel abgelegt, wie eine Stunde ' +
-          'zulässt. Weitere Dateien lassen sich in spätestens einer Stunde ablegen.',
-      )
-    }
-
-    if (!this.instance.fits(wholeInstance, counted, now)) {
-      throw tooMuch(
-        'Auf dieser Instanz ist in der letzten Stunde schon so viel abgelegt worden, wie eine ' +
-          'Stunde zulässt. Weitere Dateien lassen sich in spätestens einer Stunde ablegen.',
-      )
-    }
-
-    if (account !== null) {
-      this.accounts.count(account, counted, now)
-    }
-
-    this.tenants.count(uploader.tenantId, counted, now)
-    this.instance.count(wholeInstance, counted, now)
-
-    let released = false
-
-    return () => {
-      if (released) {
-        return
-      }
-
-      released = true
-
-      if (account !== null) {
-        this.accounts.uncount(account, counted, now)
-      }
-
-      this.tenants.uncount(uploader.tenantId, counted, now)
-      this.instance.uncount(wholeInstance, counted, now)
-    }
   }
+}
+
+/** A file counted by `admit`. */
+export interface Admission {
+  /** Takes the count back, once, for a file not stored for a reason of the server's. */
+  readonly release: () => void
+  /**
+   * Asks the room on the volume and in the budget of the tenant again, for a
+   * file that waited a while after `admit`, as on the virus scanner (#340):
+   * what others stored meanwhile counts.
+   */
+  readonly stillRoom: () => Promise<void>
 }
 
 function tooMuch(message: string): HttpException {

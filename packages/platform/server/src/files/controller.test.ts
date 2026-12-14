@@ -33,7 +33,12 @@ import { newId } from '../database/identifier.js'
 import { INSTANCE_SETTINGS } from '../instance/instance.controller.js'
 import { InstanceSettingsCache } from '../instance/settings.js'
 import { bodiesBusy, bodyReadLimits, bodyReads } from '../api/body-reads.js'
-import { fileParts, type InfectedFile, type InfectedFileHandler } from './controller.js'
+import {
+  fileParts,
+  type InfectedFile,
+  type InfectedFileHandler,
+  infectedTelling,
+} from './controller.js'
 import type { FileScanner } from './scanner.js'
 import { FileStore } from './store.js'
 import { testHeicPhoto } from './test-pictures.js'
@@ -436,6 +441,7 @@ describe('the bytes of a file', () => {
 describe('a file the virus scanner looks at', () => {
   const heard: { userId: string; file: InfectedFile }[] = []
   let failing = false
+  let hanging = false
   let scannedRoot: string
   let scanned: INestApplication
 
@@ -477,6 +483,10 @@ describe('a file the virus scanner looks at', () => {
       infected: (identity, file) => {
         if (failing) {
           return Promise.reject(new Error('Der Bescheid ging nicht hinaus.'))
+        }
+
+        if (hanging) {
+          return new Promise<void>(() => {})
         }
 
         heard.push({ userId: identity.userId, file })
@@ -523,6 +533,77 @@ describe('a file the virus scanner looks at', () => {
       expect(kept(scannedRoot, bytes)).toBe(false)
     } finally {
       failing = false
+    }
+  })
+
+  it('is refused within its time when telling the finding does not end', async () => {
+    const before = infectedTelling.ms
+
+    hanging = true
+    infectedTelling.ms = 200
+
+    try {
+      const bytes = Buffer.from('Ein VIRUS, dessen Bescheid hängt')
+
+      await upload(bytes, 'text/plain', 'mia', 422, scanned)
+      expect(kept(scannedRoot, bytes)).toBe(false)
+    } finally {
+      hanging = false
+      infectedTelling.ms = before
+    }
+  })
+
+  it('is refused with 507 when the room ran out while it was scanned, and counts nothing', async () => {
+    let full = false
+    let fills = true
+
+    class FillingStore extends FileStore {
+      override freeBytes(): Promise<number> {
+        return Promise.resolve(full ? 0 : Number.MAX_SAFE_INTEGER)
+      }
+    }
+
+    const filling: FileScanner = {
+      switchedOn: true,
+      scan() {
+        full = fills
+
+        return Promise.resolve({ state: 'clean' })
+      },
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-filling-'))
+    const small = await started(
+      new FillingStore(root),
+      { ...smallAllowance, keptFreeBytes: 1 },
+      undefined,
+      { scanner: filling },
+    )
+
+    try {
+      // Three files fill the hour of an account here; four without room
+      // leave it as it was.
+      for (const index of [1, 2, 3, 4]) {
+        full = false
+        await upload(
+          Buffer.from(`Kein Platz mehr ${String(index)}`),
+          'text/plain',
+          'nina',
+          507,
+          small,
+        )
+        expect(kept(root, Buffer.from(`Kein Platz mehr ${String(index)}`))).toBe(false)
+      }
+
+      fills = false
+      full = false
+
+      for (const index of [1, 2, 3]) {
+        await upload(Buffer.from(`Wieder Platz ${String(index)}`), 'text/plain', 'nina', 200, small)
+      }
+    } finally {
+      await small.close()
+      rmSync(root, { recursive: true, force: true })
     }
   })
 

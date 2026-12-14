@@ -32,7 +32,12 @@ import { fileRowFor } from './rows.js'
 import { type FileScanner, noFileScanner } from './scanner.js'
 import { type FileStorage, noFileStorage } from './store.js'
 import { tenantStorage } from './tenant-storage.js'
-import { type UploadAllowance, uploadAllowance, UploadLimits } from './upload-limits.js'
+import {
+  type Admission,
+  type UploadAllowance,
+  uploadAllowance,
+  UploadLimits,
+} from './upload-limits.js'
 
 /**
  * The content addressed file store, under which a module hands it to the
@@ -67,6 +72,9 @@ export interface InfectedFile {
  */
 export type InfectedFileHandler = (identity: RequestIdentity, file: InfectedFile) => Promise<void>
 
+/** How long a refused file waits for its finding to be told; shorter in a test. */
+export const infectedTelling = { ms: 15_000 }
+
 /** The sentence a refused file is answered with. */
 export function infectedFileRefusal(signature: string): string {
   return (
@@ -87,7 +95,7 @@ export async function scanBeforeStoring(
   file: Omit<InfectedFile, 'signature'>,
   bytes: Uint8Array,
   infected: InfectedFileHandler | undefined,
-  release?: () => void,
+  admission?: Admission,
 ): Promise<void> {
   const result = await scanner.scan(bytes)
 
@@ -97,7 +105,7 @@ export async function scanBeforeStoring(
     // counts as any other, whether it answered with an error, broke off or
     // took too long, so that files that fill or slow it are bounded.
     if (!result.reached) {
-      release?.()
+      admission?.release()
     }
 
     throw new ServiceUnavailableException(
@@ -111,13 +119,38 @@ export async function scanBeforeStoring(
   }
 
   if (result.state !== 'infected') {
+    // The scan took a while, and others may have stored meanwhile: the room
+    // is asked again, and a file without room is the server's doing.
+    if (scanner.switchedOn) {
+      try {
+        await admission?.stillRoom()
+      } catch (error) {
+        admission?.release()
+
+        throw error
+      }
+    }
+
     return
   }
 
+  // The finding is told within a time of its own: a database that does not
+  // answer holds the refusal no longer than that.
+  let gaveUp: ReturnType<typeof setTimeout> | undefined
+
   try {
-    await infected?.(identity, { ...file, signature: result.signature })
+    await Promise.race([
+      infected?.(identity, { ...file, signature: result.signature }),
+      new Promise<never>((_, reject) => {
+        gaveUp = setTimeout(() => {
+          reject(new Error('Telling the finding took longer than it may.'))
+        }, infectedTelling.ms)
+      }),
+    ])
   } catch (error) {
     console.error('Ein Fund des Virenscanners ließ sich nicht melden:', error)
+  } finally {
+    clearTimeout(gaveUp)
   }
 
   throw new UnprocessableEntityException(infectedFileRefusal(result.signature))
