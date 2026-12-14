@@ -77,6 +77,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   der Sicherung, etwa im ersten Lauf der Fristen nach dem Neustart; die Sicherung hielt das, die Zählung nicht, und der
   Test wurde rot, ohne dass etwas fehlte.
 
+### Sicherheit
+
+- Die PDF-Datei eines Belegs bleibt nicht mehr stehen, wenn sein Kunde gelöscht wird, während sie zum ersten Mal
+  entsteht (GHSA-pq99-h7vp-hvpw). Bisher las OpenGewerk Beleg und Stand, druckte die Datei und legte sie in einer
+  zweiten Transaktion ab. Lief die Löschung dazwischen, nahm sie die Dateien mit, die es gab, und danach kam ein PDF
+  mit Name und Adresse des Gelöschten dazu. Jetzt liest das Ablegen nach dem Schreiben nach, ob der Kunde inzwischen
+  gelöscht ist; dann nimmt es die Verknüpfung zurück und lehnt ab. Eine Mail mit dieser Datei geht nicht hinaus.
+
 ## [0.11.0] - 2026-12-10
 
 Mit der elften Fassung kommt Geld in die Buchhaltung: offene Posten, Zahlungen und Mahnungen. Unter „Buchhaltung,

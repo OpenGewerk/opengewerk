@@ -54,6 +54,7 @@ import {
   printJob,
 } from '../documents/template.js'
 import { zugferdPdf } from '../documents/zugferd.js'
+import { customerErased } from '../privacy/customer-erasure.js'
 
 /** The tenant a print is for, which the queue of the renderer counts by. */
 type PrintedFor = { readonly tenantId: string }
@@ -204,6 +205,10 @@ export const cancelledReminderRefusal =
 /** Thrown in the transaction of `keep` that lost the link, to take back the row of its file. */
 class LinkedBefore extends Error {}
 
+/** What whoever asked for the file of a document reads when its customer was erased meanwhile. */
+export const erasedBeforeKept =
+  'Der Kunde dieses Belegs wurde inzwischen gelöscht. Seine Datei entsteht nicht mehr.'
+
 /**
  * The files an issued document keeps: its PDF, its XRechnung and its ZUGFeRD
  * PDF.
@@ -282,6 +287,23 @@ export class DocumentFiles {
 
         if (!link) {
           throw new LinkedBefore()
+        }
+
+        // The file was printed out of what the document was before this
+        // transaction. A deletion of its customer that ran meanwhile took the
+        // files the document had, and this one would stay behind with his
+        // name and address (GHSA-pq99-h7vp-hvpw). The insert waits for such a
+        // deletion, so what is read now is its result: erased, the link goes
+        // back with the transaction, and the bytes stay in the store without
+        // a row, for the sweep. A deletion that begins after this waits for
+        // this transaction in turn and takes the link along.
+        const [document] = await tx
+          .select({ customerId: documents.customerId })
+          .from(documents)
+          .where(eq(documents.id, documentId))
+
+        if (document === undefined || (await customerErased(tx, document.customerId))) {
+          throw new ConflictException(erasedBeforeKept)
         }
 
         return blob.sha256
