@@ -18,6 +18,11 @@ export type ScanResult =
   | { readonly state: 'infected'; readonly signature: string }
   | { readonly state: 'unchecked'; readonly reason: string }
   | { readonly state: 'failed'; readonly reason: string }
+  /**
+   * A file the scanner cannot check whole, an archive past its limits: not
+   * stored, and not sent again either, since it never will be checked.
+   */
+  | { readonly state: 'unscannable'; readonly reason: string }
 
 export interface FileScanner {
   scan(bytes: Uint8Array): Promise<ScanResult>
@@ -155,6 +160,13 @@ export function scanAnswer(answer: string): ScanResult {
   }
 
   const found = /^stream: (.{1,200}) FOUND$/.exec(text)
+
+  if (found?.[1]?.startsWith('Heuristics.Limits.Exceeded')) {
+    return {
+      state: 'unscannable',
+      reason: 'Die Datei ist zu groß oder zu tief verschachtelt, um sie ganz zu prüfen.',
+    }
+  }
 
   if (found?.[1]) {
     return { state: 'infected', signature: found[1] }

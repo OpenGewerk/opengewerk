@@ -535,7 +535,9 @@ ein Gerät schickt sie später noch einmal. Der Dienst `scanner` hält seine
 Signaturen selbst aktuell und braucht dafür das Internet, über ein eigenes Netz
 ohne die anderen Dienste; die Anwendung erreicht ihn nur über ein internes Netz
 der beiden. Seine Grenzen stehen in `docker/scanner/clamd.conf` und reichen
-über die größte Datei, die die Anwendung annimmt. Gemessen am 14.12.2026 mit
+über die größte Datei, die die Anwendung annimmt. Was sich trotzdem nicht ganz
+prüfen lässt, etwa ein Archiv, das ausgepackt über diese Grenzen geht, wird
+abgelehnt. Gemessen am 14.12.2026 mit
 `docker stats --no-stream` braucht er rund 1 GiB Speicher, mehr als der Rest
 zusammen.
 

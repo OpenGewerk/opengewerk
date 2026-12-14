@@ -97,6 +97,10 @@ export async function scanBeforeStoring(
     )
   }
 
+  if (result.state === 'unscannable') {
+    throw new UnprocessableEntityException(`${result.reason} Sie ist nicht gespeichert.`)
+  }
+
   if (result.state !== 'infected') {
     return
   }

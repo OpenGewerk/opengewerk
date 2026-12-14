@@ -446,12 +446,17 @@ describe('a file the virus scanner looks at', () => {
       return Promise.resolve(
         text.includes('VIRUS')
           ? { state: 'infected', signature: 'Probe-Signatur' }
-          : text.includes('ZU GROSS')
+          : text.includes('ARCHIV')
             ? {
-                state: 'failed',
-                reason: 'Der Virenscanner antwortete: INSTREAM size limit exceeded. ERROR',
+                state: 'unscannable',
+                reason: 'Die Datei ist zu groß oder zu tief verschachtelt, um sie ganz zu prüfen.',
               }
-            : { state: 'clean' },
+            : text.includes('ZU GROSS')
+              ? {
+                  state: 'failed',
+                  reason: 'Der Virenscanner antwortete: INSTREAM size limit exceeded. ERROR',
+                }
+              : { state: 'clean' },
       )
     },
     available: () => Promise.resolve(true),
@@ -520,6 +525,18 @@ describe('a file the virus scanner looks at', () => {
     expect(answer.message).toContain('Der Virenscanner konnte die Datei nicht prüfen.')
     expect(kept(scannedRoot, bytes)).toBe(false)
     expect(await recorded(bytes)).toBe(false)
+  })
+
+  it('is refused for good, and nobody told, when the scanner cannot check it whole', async () => {
+    const before = heard.length
+    const bytes = Buffer.from('Ein ARCHIV, das sich zu weit entpackt')
+    const answer = await upload(bytes, 'application/zip', 'mia', 422, scanned)
+
+    expect(answer.message).toBe(
+      'Die Datei ist zu groß oder zu tief verschachtelt, um sie ganz zu prüfen. Sie ist nicht gespeichert.',
+    )
+    expect(kept(scannedRoot, bytes)).toBe(false)
+    expect(heard).toHaveLength(before)
   })
 
   it('is stored when the scanner finds nothing', async () => {
