@@ -9,7 +9,13 @@ import {
   StreamableFile,
 } from '@nestjs/common'
 import { isAllowed, missingPermission } from '@opengewerk/domain'
-import { Database, isUuid, RENDERER, type Renderer } from '@opengewerk/platform-server'
+import {
+  Database,
+  isUuid,
+  RENDERER,
+  type Renderer,
+  encodedFileName,
+} from '@opengewerk/platform-server'
 import type { Response } from 'express'
 
 import { bound, type InspectionReport, inspectionReportJob } from '../forms/inspection-report.js'
@@ -139,7 +145,7 @@ export class InspectionReportController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `inline; filename="Pruefung.pdf"; filename*=UTF-8''${encodeURIComponent(`${name}.pdf`)}`,
+      disposition: `inline; filename="Pruefung.pdf"; filename*=UTF-8''${encodedFileName(`${name}.pdf`)}`,
       length: bytes.byteLength,
     })
   }

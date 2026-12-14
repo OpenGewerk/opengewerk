@@ -23,7 +23,7 @@ import {
   shippedRules,
   supplyDateOf,
 } from '@opengewerk/domain'
-import { Database, type TenantTransaction } from '@opengewerk/platform-server'
+import { Database, type TenantTransaction, encodedFileName } from '@opengewerk/platform-server'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
 
@@ -139,7 +139,7 @@ function safe(number: string): string {
 function disposition(name: string, plain: string): string {
   return (
     `attachment; filename="${plain.replaceAll(/[^\w.-]/g, '-')}"; ` +
-    `filename*=UTF-8''${encodeURIComponent(name)}`
+    `filename*=UTF-8''${encodedFileName(name)}`
   )
 }
 

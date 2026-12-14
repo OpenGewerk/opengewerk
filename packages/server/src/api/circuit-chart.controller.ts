@@ -23,6 +23,7 @@ import {
   type Renderer,
   RendererUnavailableError,
   type TenantTransaction,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
@@ -95,7 +96,7 @@ export class CircuitChartController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `inline; filename="Stromkreisverzeichnis.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `inline; filename="Stromkreisverzeichnis.pdf"; filename*=UTF-8''${encodedFileName(name)}`,
       length: bytes.byteLength,
     })
   }

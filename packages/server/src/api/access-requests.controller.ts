@@ -37,6 +37,7 @@ import {
   RENDERER,
   type Renderer,
   RendererUnavailableError,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import { eq, sql } from 'drizzle-orm'
 import type { Response } from 'express'
@@ -338,7 +339,7 @@ export class AccessRequestsController {
 
     return new StreamableFile(Readable.from(zipPieces(entries, moment)), {
       type: 'application/zip',
-      disposition: `attachment; filename="Auskunft.zip"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `attachment; filename="Auskunft.zip"; filename*=UTF-8''${encodedFileName(name)}`,
     })
   }
 

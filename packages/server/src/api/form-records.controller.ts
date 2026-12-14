@@ -31,6 +31,7 @@ import {
   RENDERER,
   type Renderer,
   RendererUnavailableError,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
@@ -215,7 +216,7 @@ export class FormRecordsController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `inline; filename="Protokoll.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `inline; filename="Protokoll.pdf"; filename*=UTF-8''${encodedFileName(name)}`,
       length: bytes.byteLength,
     })
   }

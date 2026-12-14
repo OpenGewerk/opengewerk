@@ -33,6 +33,7 @@ import {
   RENDERER,
   type Renderer,
   RendererUnavailableError,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Response } from 'express'
@@ -309,7 +310,7 @@ export class PrivacyDocumentsController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `attachment; filename="Datenschutz.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `attachment; filename="Datenschutz.pdf"; filename*=UTF-8''${encodedFileName(name)}`,
       length: bytes.byteLength,
     })
   }

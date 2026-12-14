@@ -24,6 +24,7 @@ import {
   MAIL,
   type MailContext,
   pick,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import { asc, and, eq, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
@@ -194,7 +195,7 @@ export class CallInstructionsController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `inline; filename="Belehrungen.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `inline; filename="Belehrungen.pdf"; filename*=UTF-8''${encodedFileName(name)}`,
       length: bytes.byteLength,
     })
   }

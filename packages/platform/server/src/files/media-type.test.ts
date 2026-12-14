@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { dispositionFor, recognisedMediaType, storedMediaType } from './media-type.js'
+import {
+  dispositionFor,
+  encodedFileName,
+  recognisedMediaType,
+  storedMediaType,
+} from './media-type.js'
 import { testHeicPhoto } from './test-pictures.js'
 
 /** The smallest PNG there is, one transparent pixel. */
@@ -97,5 +102,17 @@ describe('the name a file is handed out with', () => {
       `attachment; filename="Aufma_ _neu_.txt"; filename*=UTF-8''Aufma%C3%9F%20%22neu%22.txt`,
     )
     expect(dispositionFor('text/plain', 'a\r\nSet-Cookie: x')).not.toMatch(/[\r\n]/)
+  })
+})
+
+describe('a file name in a Content-Disposition header', () => {
+  it('encodes what RFC 5987 does not allow in a value, the characters encodeURIComponent leaves too', () => {
+    expect(encodedFileName("Widerruf (Muster) zu Angebot AN-2026-0001's *.pdf")).toBe(
+      'Widerruf%20%28Muster%29%20zu%20Angebot%20AN-2026-0001%27s%20%2A.pdf',
+    )
+  })
+
+  it('keeps umlauts as UTF-8 and leaves the characters a value may hold', () => {
+    expect(encodedFileName('Prüfbericht_Zähler-1.pdf')).toBe('Pr%C3%BCfbericht_Z%C3%A4hler-1.pdf')
   })
 })

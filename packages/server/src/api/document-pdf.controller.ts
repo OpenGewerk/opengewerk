@@ -18,7 +18,7 @@ import {
   RuleError,
   shippedRules,
 } from '@opengewerk/domain'
-import { Database, type TenantTransaction } from '@opengewerk/platform-server'
+import { Database, type TenantTransaction, encodedFileName } from '@opengewerk/platform-server'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
 
@@ -73,13 +73,7 @@ function disposition(printed: Printed): string {
         ? 'Unterschrieben.pdf'
         : 'Entwurf.pdf'
 
-  // RFC 5987 knows no ' ( ) * as characters of a value, which encodeURIComponent leaves.
-  const encoded = encodeURIComponent(name).replaceAll(
-    /['()*]/g,
-    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
-
-  return `inline; filename="${plain}"; filename*=UTF-8''${encoded}`
+  return `inline; filename="${plain}"; filename*=UTF-8''${encodedFileName(name)}`
 }
 
 /**

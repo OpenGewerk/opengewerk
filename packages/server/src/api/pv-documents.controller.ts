@@ -23,6 +23,7 @@ import {
   RENDERER,
   type Renderer,
   type TenantTransaction,
+  encodedFileName,
 } from '@opengewerk/platform-server'
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
@@ -499,7 +500,7 @@ export function pdf(response: Response, bytes: Uint8Array, name: string): Stream
 
   return new StreamableFile(Buffer.from(bytes), {
     type: 'application/pdf',
-    disposition: `inline; filename="Unterlagen.pdf"; filename*=UTF-8''${encodeURIComponent(`${name}.pdf`)}`,
+    disposition: `inline; filename="Unterlagen.pdf"; filename*=UTF-8''${encodedFileName(`${name}.pdf`)}`,
     length: bytes.byteLength,
   })
 }

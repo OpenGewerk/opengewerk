@@ -27,7 +27,12 @@ import {
   type WithdrawalVariant,
   withdrawalVariants,
 } from '@opengewerk/domain'
-import { Database, pick, type TenantTransaction } from '@opengewerk/platform-server'
+import {
+  Database,
+  pick,
+  type TenantTransaction,
+  encodedFileName,
+} from '@opengewerk/platform-server'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Response } from 'express'
 
@@ -407,7 +412,7 @@ export class DocumentInstructionsController {
 
     return new StreamableFile(Buffer.from(bytes), {
       type: 'application/pdf',
-      disposition: `inline; filename="Belehrung.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      disposition: `inline; filename="Belehrung.pdf"; filename*=UTF-8''${encodedFileName(name)}`,
       length: bytes.byteLength,
     })
   }
