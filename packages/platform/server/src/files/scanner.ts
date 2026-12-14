@@ -172,8 +172,13 @@ export function scanAnswer(answer: string): ScanResult {
   return { state: 'failed', reason: `Der Virenscanner antwortete: ${text.slice(0, 200)}` }
 }
 
-/** clamd at an address, asked for every file. */
-export function clamdScanner(address: ScannerAddress, timeoutMs = 60_000): FileScanner {
+/**
+ * clamd at an address, asked for every file. It waits longer for an answer
+ * than clamd may scan (MaxScanTime in docker/scanner/clamd.conf, 120 s), so
+ * that a file too slow to check gets clamd's verdict and is refused for good,
+ * instead of coming back as a scanner that did not answer.
+ */
+export function clamdScanner(address: ScannerAddress, timeoutMs = 180_000): FileScanner {
   return {
     switchedOn: true,
     async scan(bytes) {
