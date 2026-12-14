@@ -87,10 +87,14 @@ export async function scanBeforeStoring(
   file: Omit<InfectedFile, 'signature'>,
   bytes: Uint8Array,
   infected: InfectedFileHandler | undefined,
+  release?: () => void,
 ): Promise<void> {
   const result = await scanner.scan(bytes)
 
   if (result.state === 'failed') {
+    // Not the sender's doing: the file does not count against the hour it
+    // was counted in, and the next try is not refused over it.
+    release?.()
     throw new ServiceUnavailableException(
       `Der Virenscanner konnte die Datei nicht prüfen. ${result.reason} ` +
         'Sie ist nicht gespeichert; ein neuer Versuch geht später.',
@@ -209,7 +213,7 @@ function filesController(right: string): Type<unknown> {
 
       const declared = request.header('x-media-type') ?? ''
 
-      await this.limits.admit(identity, bytes.byteLength)
+      const counted = await this.limits.admit(identity, bytes.byteLength)
 
       // Checked before it is stored, and refused with a finding (#340). A
       // device lets go of a file refused this way and does not send it again.
@@ -219,6 +223,7 @@ function filesController(right: string): Type<unknown> {
         { sha256, sizeBytes: bytes.byteLength, mediaType: storedMediaType(bytes, declared) },
         bytes,
         this.infected.handle,
+        counted,
       )
 
       // Into the store first, then the row: the other order could leave a

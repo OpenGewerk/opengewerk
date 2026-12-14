@@ -84,7 +84,7 @@ async function tasksAbout(bytes: Buffer) {
   const { rows } = await admin.query<{ assignee_user_id: string; notes: string }>(
     `select assignee_user_id, notes from tasks
       where title = $1 and notes like $2 order by assignee_user_id`,
-    [infectedFileTaskTitle, `%${hashOf(bytes)}`],
+    [infectedFileTaskTitle, `%${hashOf(bytes)}%`],
   )
 
   return rows
@@ -145,7 +145,7 @@ describe('a file the virus scanner refuses', () => {
     const tasks = await tasksAbout(photo)
 
     expect(tasks.map((task) => task.assignee_user_id)).toEqual(['chefin', 'zweite'])
-    expect(tasks[0]?.notes).toContain('Max Monteur wollte am ')
+    expect(tasks[0]?.notes).toContain('- Max Monteur: Probe-Signatur')
     expect(tasks[0]?.notes).toContain('Probe-Signatur')
 
     // The same bytes from another device leave no second task.
@@ -195,5 +195,22 @@ describe('a file the virus scanner passes', () => {
     await upload(photo).expect(200)
     expect(await storedFile(photo)).toBe(true)
     expect(await tasksAbout(photo)).toEqual([])
+  })
+})
+
+describe('the refused files of a day', () => {
+  it('land in one task per owner, the first twenty named and the rest counted', async () => {
+    for (let index = 0; index < 25; index += 1) {
+      await upload(Buffer.from(`Variante ${String(index)} mit VIRUS`)).expect(422)
+    }
+
+    const { rows } = await admin.query<{ assignee_user_id: string; notes: string }>(
+      'select assignee_user_id, notes from tasks where title = $1 order by assignee_user_id',
+      [infectedFileTaskTitle],
+    )
+
+    expect(rows.map((row) => row.assignee_user_id)).toEqual(['chefin', 'zweite'])
+    expect(rows[0]?.notes.split('\n').filter((line) => line.startsWith('- '))).toHaveLength(20)
+    expect(rows[0]?.notes).toMatch(/Dazu \d+ weitere\.$/)
   })
 })

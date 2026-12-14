@@ -540,6 +540,26 @@ describe('a file the virus scanner looks at', () => {
     expect(heard).toHaveLength(before)
   })
 
+  it('counts nothing against the hour when the scanner could not check it', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-limited-'))
+    const small = await started(new FileStore(root), smallAllowance, undefined, { scanner })
+
+    try {
+      // Three files fill the hour of an account here; four the scanner
+      // could not check leave it as it was.
+      for (const index of [1, 2, 3, 4]) {
+        await upload(Buffer.from(`ZU GROSS ${String(index)}`), 'text/plain', 'nina', 503, small)
+      }
+
+      for (const index of [1, 2, 3]) {
+        await upload(Buffer.from(`Sauber ${String(index)}`), 'text/plain', 'nina', 200, small)
+      }
+    } finally {
+      await small.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('is stored when the scanner finds nothing', async () => {
     const bytes = Buffer.from('Ein sauberer Lageplan')
 

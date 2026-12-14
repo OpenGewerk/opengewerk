@@ -4,13 +4,36 @@ import {
   leadsItsTenant,
 } from '@opengewerk/platform-server'
 import { authUsers, memberships } from '@opengewerk/platform-server/schema'
-import { and, eq, isNull, like, sql } from 'drizzle-orm'
+import { and, eq, isNull, ne, sql } from 'drizzle-orm'
 
 import { tasks } from '../database/schema/tasks.js'
 import { todayInGermany } from '../today.js'
 
-/** The title of the task a refused file leaves for whoever leads the business. */
-export const infectedFileTaskTitle = 'Datei mit Schadsoftware abgewiesen'
+/** The title of the task the refused files of a day leave for whoever leads the business. */
+export const infectedFileTaskTitle = 'Dateien mit Schadsoftware abgewiesen'
+
+/** What the task says first, above the files. */
+const infectedFileIntro =
+  'In diesen Dateien hat der Virenscanner heute Schadsoftware gefunden. Sie sind nicht ' +
+  'gespeichert. Die Geräte, von denen sie kamen, gehören geprüft.'
+
+/** How many files a task names one by one; the ones after are counted. */
+export const listedFindings = 20
+
+/** The notes of the task with one file more: a line of its own, or one more counted. */
+export function withFinding(notes: string, line: string): string {
+  const lines = notes.split('\n')
+  const listed = lines.filter((entry) => entry.startsWith('- ')).length
+  const more = /^Dazu (\d+) weitere\.$/.exec(lines.at(-1) ?? '')
+
+  if (listed < listedFindings) {
+    return `${notes}\n${line}`
+  }
+
+  return more
+    ? [...lines.slice(0, -1), `Dazu ${String(Number(more[1]) + 1)} weitere.`].join('\n')
+    : `${notes}\n\nDazu 1 weitere.`
+}
 
 /** A size as the office reads it, in kB or MB. */
 function sizeInWords(bytes: number): string {
@@ -21,9 +44,11 @@ function sizeInWords(bytes: number): string {
 
 /**
  * Tells whoever leads the business of a file the virus scanner refused (#340):
- * a task for each owner who still works there, due today, naming who sent it,
- * what the scanner found and the checksum to recognise it by. Once per file
- * and owner, however many devices send the same bytes.
+ * one task a day for each owner who still works there, which names who sent
+ * each file, what the scanner found and the checksum to recognise it by, the
+ * first twenty one by one and the rest as a number. A file already named is
+ * not named again, however many devices send the same bytes, and however
+ * many files somebody sends, an owner gets one task a day.
  */
 export function infectedFileTasks(database: Database): InfectedFileHandler {
   return async (identity, file) => {
@@ -40,10 +65,10 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
     )
 
     await database.forTenant(identity, async (tx) => {
-      // One at a time per file, so that two devices sending the same bytes at
-      // once leave one task each and not two.
+      // One at a time per business, so that two files at once land in the
+      // same task and not in two.
       await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${`infected:${file.sha256}`}, 0))`,
+        sql`select pg_advisory_xact_lock(hashtextextended(${`infected:${identity.tenantId}`}, 0))`,
       )
       const today = todayInGermany()
       const leads = await tx
@@ -57,22 +82,21 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
             sql`(${memberships.lastDay} is null or ${memberships.lastDay} >= ${today})`,
           ),
         )
-      const notes =
-        `${sender?.name ?? 'Jemand'} wollte am ${today.split('-').reverse().join('.')} eine Datei ` +
-        `hochladen (${file.mediaType}, ${sizeInWords(file.sizeBytes)}), in der der Virenscanner ` +
-        `Schadsoftware gefunden hat: ${file.signature}. Sie ist nicht gespeichert. Das Gerät, ` +
-        `von dem sie kam, gehört geprüft.\n\nPrüfsumme: ${file.sha256}`
+      const line =
+        `- ${sender?.name ?? 'Jemand'}: ${file.signature} in einer Datei ` +
+        `(${file.mediaType}, ${sizeInWords(file.sizeBytes)}), Prüfsumme ${file.sha256}`
 
       for (const lead of leads) {
         const [open] = await tx
-          .select({ id: tasks.id })
+          .select({ id: tasks.id, notes: tasks.notes })
           .from(tasks)
           .where(
             and(
               eq(tasks.tenantId, identity.tenantId),
               eq(tasks.assigneeUserId, lead.userId),
               eq(tasks.title, infectedFileTaskTitle),
-              like(tasks.notes, `%Prüfsumme: ${file.sha256}`),
+              eq(tasks.dueOn, today),
+              ne(tasks.status, 'done'),
               isNull(tasks.deletedAt),
             ),
           )
@@ -82,10 +106,15 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
           await tx.insert(tasks).values({
             tenantId: identity.tenantId,
             title: infectedFileTaskTitle,
-            notes,
+            notes: `${infectedFileIntro}\n\n${line}`,
             dueOn: today,
             assigneeUserId: lead.userId,
           })
+        } else if (!(open.notes ?? '').includes(file.sha256)) {
+          await tx
+            .update(tasks)
+            .set({ notes: withFinding(open.notes ?? infectedFileIntro, line) })
+            .where(eq(tasks.id, open.id))
         }
       }
     })

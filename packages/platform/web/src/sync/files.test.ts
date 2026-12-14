@@ -1005,6 +1005,35 @@ describe('a file made on the device', () => {
     expect(client.status().pending).toBe(0)
   })
 
+  it('sends no further file in a round once the server said not now to one (opengewerk#340)', async () => {
+    const client = await start()
+
+    server.refuseUploads = new RequestRefused(503, 'Der Virenscanner startet noch.', {})
+
+    for (const text of ['eins', 'zwei', 'drei']) {
+      await client.keepFile(new TextEncoder().encode(text).buffer, 'text/plain')
+    }
+
+    const upload = server.upload.bind(server)
+    let tried = 0
+
+    server.upload = (...args: Parameters<typeof upload>) => {
+      tried += 1
+
+      return upload(...args)
+    }
+
+    await client.synchronise()
+
+    expect(tried).toBe(1)
+    expect(client.status().trouble).toBe('Der Virenscanner startet noch.')
+
+    server.refuseUploads = null
+    await client.synchronise()
+
+    expect(server.uploaded.size).toBe(3)
+  })
+
   it('stays on the device over a 401 as well, and the session is asked for again', async () => {
     let signedOut = 0
     const client = await SyncClient.start({

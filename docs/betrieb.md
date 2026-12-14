@@ -529,7 +529,9 @@ Seit #340 prüft ClamAV jede Datei, bevor sie gespeichert wird: Fotos und
 Dateien aus der Baustelle und dem Büro, das Logo des Briefkopfs und die
 Dateien eines Artikelimports. Findet er etwas, wird die Datei nicht
 gespeichert, wer sie geschickt hat, bekommt den Grund genannt, und jeder
-Inhaber eine Aufgabe mit der Prüfsumme der Datei. Antwortet der Scanner nicht,
+Inhaber eine Aufgabe am Tag, die jeden Fund mit Absender und Prüfsumme nennt,
+die ersten zwanzig einzeln und den Rest als Zahl. Eine Datei, die der Scanner
+gerade nicht prüfen konnte, zählt nicht gegen das Stundenkontingent. Antwortet der Scanner nicht,
 etwa in der Minute, in der er nach einem Neustart seine Signaturen lädt, mit
 einem Fehler oder nicht rechtzeitig, wird die Datei für diesmal abgelehnt, und
 ein Gerät schickt sie später noch einmal. Der Dienst `scanner` hält seine

@@ -1816,8 +1816,9 @@ export class SyncClient {
    * account has stored as much as an hour allows, a 507 that the volume of
    * the server is full, and any 5xx that the server could not answer, a virus
    * scanner that is starting among them (opengewerk#340): the file stays on
-   * the device and the next exchange sends it. The others go on, and so do
-   * the push and the pull, which hold back what names a file still waiting;
+   * the device and the next exchange sends it, and so do the files after it,
+   * which would get the same answer; the push and the pull go on, and hold
+   * back what names a file still waiting;
    * the answer comes back to be said once the round is through. Before
    * opengewerk#340 it stopped the whole exchange, and a device went without
    * the work of the next day for as long as one file waited (#120).
@@ -1845,10 +1846,13 @@ export class SyncClient {
         // untrusted address that the next attempt may no longer have. A 409
         // says another account is signed in than the one the file waits for:
         // it waits on, for its person.
+        // An answer for the whole server, not for this file: the others would
+        // get the same one, so the round of uploads ends here, and the push
+        // and the pull go on.
         if (error instanceof RequestRefused && !isRefusedForGood(error)) {
           notNow = error
 
-          continue
+          break
         }
 
         if (

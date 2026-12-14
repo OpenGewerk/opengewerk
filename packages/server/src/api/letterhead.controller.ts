@@ -310,7 +310,7 @@ export class LetterheadController {
 
     // Within what an hour allows and the room the volume keeps, like every
     // file somebody sends.
-    await this.limits.admit(identity, bytes.byteLength)
+    const counted = await this.limits.admit(identity, bytes.byteLength)
 
     // Through the virus scanner like every file from outside (#340).
     await scanBeforeStoring(
@@ -323,6 +323,7 @@ export class LetterheadController {
       },
       bytes,
       this.infected.handle,
+      counted,
     )
 
     // Into the store first, then the rows, for the same reason as with a PDF:

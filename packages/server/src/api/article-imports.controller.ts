@@ -352,7 +352,7 @@ export class ArticleImportsController {
       )
     }
 
-    await this.limits.admit(identity, bytes.byteLength)
+    const counted = await this.limits.admit(identity, bytes.byteLength)
 
     // Through the virus scanner like every file from outside (#340).
     await scanBeforeStoring(
@@ -361,6 +361,7 @@ export class ArticleImportsController {
       { sha256, sizeBytes: bytes.byteLength, mediaType: storedMediaType(bytes, '') },
       bytes,
       this.infected.handle,
+      counted,
     )
 
     // Into the store first, then the row, as the foundation does.

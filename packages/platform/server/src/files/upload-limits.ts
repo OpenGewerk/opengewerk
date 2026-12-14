@@ -137,6 +137,21 @@ export class HourlyBytes {
     }
   }
 
+  /**
+   * Takes back bytes counted at `at` (#340), for a file that was counted and
+   * then not stored for a reason of the server's. A minute already let go
+   * has nothing left to take back.
+   */
+  uncount(key: string, bytes: number, at: number): void {
+    const minutes = this.counted.get(key)
+    const then = Math.floor(at / minute)
+    const counted = minutes?.get(then)
+
+    if (minutes && counted !== undefined) {
+      minutes.set(then, Math.max(0, counted - bytes))
+    }
+  }
+
   /** The minutes of a key within the last hour; the ones before are let go. */
   private recent(key: string, now: number): Map<number, number> {
     const minutes = this.counted.get(key) ?? new Map<number, number>()
@@ -223,8 +238,12 @@ export class UploadLimits {
    * 507 while the volume is too full for it, and with a 429 while the account,
    * the tenant or the instance has stored as much as an hour allows. A refused
    * file counts for nothing.
+   *
+   * Hands back how to take the count back again, for a file the server then
+   * does not store for a reason of its own, a virus scanner that could not
+   * check it (#340). A file refused over what it is keeps its count.
    */
-  async admit(uploader: Uploader, sizeBytes: number): Promise<void> {
+  async admit(uploader: Uploader, sizeBytes: number): Promise<() => void> {
     const free = this.store.freeBytes ? await this.store.freeBytes() : null
 
     if (free !== null && free - sizeBytes < this.allowance.keptFreeBytes) {
@@ -299,6 +318,23 @@ export class UploadLimits {
 
     this.tenants.count(uploader.tenantId, counted, now)
     this.instance.count(wholeInstance, counted, now)
+
+    let released = false
+
+    return () => {
+      if (released) {
+        return
+      }
+
+      released = true
+
+      if (account !== null) {
+        this.accounts.uncount(account, counted, now)
+      }
+
+      this.tenants.uncount(uploader.tenantId, counted, now)
+      this.instance.uncount(wholeInstance, counted, now)
+    }
   }
 }
 
