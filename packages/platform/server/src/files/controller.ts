@@ -147,13 +147,15 @@ function filesController(right: string): Type<unknown> {
     ) {}
 
     /**
-     * Whether files from outside are checked for viruses now, for the screens
-     * that take them to say so when they are not (#340).
+     * Whether files are checked for viruses, for the screens that take them
+     * to say so when they are not (#340): no scanner set up, or switched off.
+     * A scanner that is switched on and starting refuses files for now
+     * instead, and that is said with each.
      */
     @Get('scanner')
     @RequiresPermission(right)
-    async scannerState() {
-      return { available: await this.scanner.available() }
+    scannerState() {
+      return { available: this.scanner.switchedOn }
     }
 
     /**

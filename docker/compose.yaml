@@ -205,9 +205,11 @@ services:
       # saying none is set up. The first is the true one.
       RENDERER_URL: http://renderer:3000
       RENDERER_TOKEN: ${RENDERER_TOKEN}
-      # The virus scanner below (#340). Set with or without it: a file that
-      # finds no scanner is stored unchecked, and the screens say so.
+      # The virus scanner below (#340), and whether it is switched on: at 0 a
+      # file is stored unchecked, and the screens say so; otherwise a file it
+      # cannot check, as while it starts, is refused for now and sent again.
       SCANNER_URL: tcp://scanner:3310
+      SCANNER_REPLICAS: ${SCANNER_REPLICAS:-1}
       # The content addressed file store from ADR 0007. The application
       # refuses to start when it cannot write here, because a wrong mount
       # otherwise shows up as the first lost photo rather than as an error.

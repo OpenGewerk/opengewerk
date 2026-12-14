@@ -39,6 +39,7 @@ const people = {
 type Person = keyof typeof people
 
 const scanner: FileScanner = {
+  switchedOn: true,
   scan: (bytes) =>
     Promise.resolve(
       Buffer.from(bytes).toString('latin1').includes('VIRUS')

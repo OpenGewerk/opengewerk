@@ -440,6 +440,7 @@ describe('a file the virus scanner looks at', () => {
   let scanned: INestApplication
 
   const scanner: FileScanner = {
+    switchedOn: true,
     scan: (bytes) => {
       const text = Buffer.from(bytes).toString('latin1')
 

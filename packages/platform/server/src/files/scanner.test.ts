@@ -99,15 +99,16 @@ describe('the virus scan of a file (#340)', () => {
     expect(fake.streams.at(-1)?.equals(Buffer.from(large))).toBe(true)
   })
 
-  it('leaves a file unchecked where no scanner listens, and says so', async () => {
+  it('fails a file where a scanner switched on does not listen, as while it starts', async () => {
     const closed = await fakeClamd()
     closed.server.close()
 
-    const result = await clamdScanner(closed.address, 2_000).scan(eicar)
-
-    expect(result.state).toBe('unchecked')
+    expect(await clamdScanner(closed.address, 2_000).scan(eicar)).toEqual({
+      state: 'failed',
+      reason: 'Der Virenscanner ist gerade nicht zu erreichen.',
+    })
     expect(await clamdScanner({ host: 'scanner.invalid', port: 3310 }).scan(eicar)).toMatchObject({
-      state: 'unchecked',
+      state: 'failed',
     })
     expect(await clamdScanner(closed.address).available()).toBe(false)
     expect(await clamdScanner(fake.address).available()).toBe(true)
@@ -145,6 +146,13 @@ describe('the virus scan of a file (#340)', () => {
 
   it('has none without SCANNER_URL and refuses an address of another form', async () => {
     expect(fileScannerFrom({})).toBe(noFileScanner)
+    expect(fileScannerFrom({ SCANNER_URL: 'tcp://scanner:3310', SCANNER_REPLICAS: '0' })).toBe(
+      noFileScanner,
+    )
+    expect(
+      fileScannerFrom({ SCANNER_URL: 'tcp://scanner:3310', SCANNER_REPLICAS: '1' }).switchedOn,
+    ).toBe(true)
+    expect(fileScannerFrom({ SCANNER_URL: 'tcp://scanner:3310' }).switchedOn).toBe(true)
     expect(await noFileScanner.scan(eicar)).toMatchObject({ state: 'unchecked' })
     expect(scannerAddressOf('tcp://scanner:3310')).toEqual({ host: 'scanner', port: 3310 })
     expect(() => scannerAddressOf('http://scanner:3310')).toThrow('SCANNER_URL')

@@ -4,14 +4,14 @@ import { connect } from 'node:net'
  * The virus scan of a file before it is stored (#340, ADR 0007): ClamAV in a
  * container of its own, asked over the INSTREAM command of clamd.
  *
- * Four answers. A clean file is stored. A file with a finding is not, and
- * the application hears of it. A file nobody could check because there is no
- * scanner, none set up or none at its address, is stored as before: the
- * scanner is optional, and an installation without it says on its screens
- * that files go unchecked instead of refusing every photo. And a file a
- * scanner that is there could not check, because it answered with an error
- * or not in time, is refused for now: otherwise a file too large or too slow
- * for it would go past it unchecked.
+ * A clean file is stored. A file with a finding is not, and the application
+ * hears of it. Without a scanner, one not set up or switched off, a file is
+ * stored unchecked as before: the scanner is optional, and an installation
+ * without it says on its screens that files go unchecked instead of refusing
+ * every photo. And a file a scanner that is switched on could not check, be
+ * it starting, gone or answering with an error or not in time, is refused for
+ * now and sent again later: otherwise every file in such a moment, or one too
+ * large or too slow for it, would go past it unchecked.
  */
 export type ScanResult =
   | { readonly state: 'clean' }
@@ -25,13 +25,16 @@ export type ScanResult =
   | { readonly state: 'unscannable'; readonly reason: string }
 
 export interface FileScanner {
+  /** Whether files are checked at all, for a screen that says when they are not. */
+  readonly switchedOn: boolean
   scan(bytes: Uint8Array): Promise<ScanResult>
-  /** Whether a scanner answers now, for a screen that says files go unchecked. */
+  /** Whether the scanner answers now, for whoever waits for it to start. */
   available(): Promise<boolean>
 }
 
 /** No scanner at all: every file goes unchecked. */
 export const noFileScanner: FileScanner = {
+  switchedOn: false,
   scan: () => Promise.resolve({ state: 'unchecked', reason: 'Kein Virenscanner eingerichtet.' }),
   available: () => Promise.resolve(false),
 }
@@ -125,12 +128,6 @@ class ScannerTimeout extends Error {
   }
 }
 
-/**
- * The errors of a connection that say no scanner is there: none listens at
- * the address, or the address names no machine, as with SCANNER_REPLICAS=0.
- */
-const absent = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
-
 /** The bytes of an INSTREAM command: the file in pieces, each with its length. */
 function instream(bytes: Uint8Array): Uint8Array[] {
   const parts: Uint8Array[] = [Buffer.from('zINSTREAM\0', 'ascii')]
@@ -178,19 +175,23 @@ export function scanAnswer(answer: string): ScanResult {
 /** clamd at an address, asked for every file. */
 export function clamdScanner(address: ScannerAddress, timeoutMs = 60_000): FileScanner {
   return {
+    switchedOn: true,
     async scan(bytes) {
       try {
         return scanAnswer(await ask(address, instream(bytes), timeoutMs))
       } catch (error) {
+        // Not reached, as while it starts, or broken off: either way it is
+        // switched on and checked nothing.
         const code = (error as { code?: unknown } | null)?.code
-
-        if (typeof code === 'string' && absent.has(code)) {
-          return { state: 'unchecked', reason: 'Der Virenscanner ist nicht zu erreichen.' }
-        }
 
         return {
           state: 'failed',
-          reason: error instanceof Error ? error.message : 'Der Virenscanner brach ab.',
+          reason:
+            typeof code === 'string' && !(error instanceof ScannerTimeout)
+              ? 'Der Virenscanner ist gerade nicht zu erreichen.'
+              : error instanceof Error
+                ? error.message
+                : 'Der Virenscanner brach ab.',
         }
       }
     },
@@ -204,9 +205,17 @@ export function clamdScanner(address: ScannerAddress, timeoutMs = 60_000): FileS
   }
 }
 
-/** The scanner SCANNER_URL names, or none. */
+/**
+ * The scanner SCANNER_URL names, or none. Compose sets the address whether
+ * the scanner runs or not, and hands SCANNER_REPLICAS along with it: at 0 the
+ * scanner is switched off, and anything else means it is to be there.
+ */
 export function fileScannerFrom(environment: NodeJS.ProcessEnv = process.env): FileScanner {
   const address = scannerAddressOf(environment['SCANNER_URL'])
 
-  return address ? clamdScanner(address) : noFileScanner
+  if (!address || environment['SCANNER_REPLICAS']?.trim() === '0') {
+    return noFileScanner
+  }
+
+  return clamdScanner(address)
 }
