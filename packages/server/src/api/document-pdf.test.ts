@@ -20,12 +20,18 @@ import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  whileDeleting,
+} from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
 import { binary } from './test-binary.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, issuableDraft, readyToInvoice } from './test-invoice.js'
 import { waitingFor } from './test-hold.js'
+import { erasedBeforeKept } from './document-files.js'
 
 /**
  * The PDF of a document, with a renderer that is not Chromium.
@@ -272,6 +278,42 @@ describe('an issued invoice', () => {
 
   it('counts with the limits it is handed, the ones the mail worker counts with as well', () => {
     expect(app.get(UploadLimits)).toBe(limits)
+  })
+
+  it('is not kept when its customer was erased while it was printed (GHSA-pq99-h7vp-hvpw)', async () => {
+    const created = await http()
+      .post('/customers')
+      .set('x-test-identity', office())
+      .send({ kind: 'private', name: 'Familie Kern', ...invoiceable })
+      .expect(201)
+    const kern = (created.body as { id: string }).id
+    const id = await issuableDraft(app, office(), kern, {})
+
+    await http().post(`/documents/${id}/issue`).set('x-test-identity', office()).expect(201)
+
+    // The customer is erased while the file is made: the deletion holds the
+    // write locks of the business, and the file waits for it with its first
+    // write. What the deletion took of the document's files, it took then.
+    const answer = await whileDeleting(
+      admin,
+      north.id,
+      {
+        text: `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+         values ($1, 'customer', $2, 'Privatkunde', false, 0, 'lena')`,
+        values: [north.id, kern],
+      },
+      () => Promise.resolve(pdfOf(id)),
+      { text: 'delete from document_files where document_id = $1', values: [id] },
+      'insert into%',
+    )
+
+    expect(answer.status).toBe(409)
+    expect((JSON.parse(String(answer.body)) as { message: string }).message).toBe(erasedBeforeKept)
+
+    // No file stays behind with the document.
+    const { rows } = await admin.query('select id from document_files where document_id = $1', [id])
+
+    expect(rows).toEqual([])
   })
 
   it('is not found from another business, which is the same answer as not there at all', async () => {

@@ -121,7 +121,8 @@ export async function outboxInsertWaits(
  * it reads after the insert is the deletion's result. Any other wait, for the
  * shipped instructions made first for one, does not count. `after`, when given, runs once `writing` waits and
  * before the end: a deletion that locked the customer first and writes only
- * then. Returns what `writing` came to.
+ * then. `waiting`, when given, is the statement the writing waits with in
+ * place of the insert into the outbox. Returns what `writing` came to.
  */
 export async function whileDeleting<T>(
   through: Pool,
@@ -129,6 +130,7 @@ export async function whileDeleting<T>(
   deletion: { readonly text: string; readonly values: readonly unknown[] },
   writing: () => Promise<T>,
   after?: { readonly text: string; readonly values: readonly unknown[] },
+  waiting = 'insert into "mail_outbox"%',
 ): Promise<T> {
   const deleting = await through.connect()
   let written: Promise<{ value: T } | { error: unknown }> | null = null
@@ -153,7 +155,7 @@ export async function whileDeleting<T>(
     })
 
     // The insert waits for this deletion, not for anything else.
-    const waits = await outboxInsertWaits(through, {
+    const waits = await sessionWaitsForALock(through, waiting, {
       ...(session ? { blockedBy: session.pid } : {}),
       unless: () => ended,
     })
