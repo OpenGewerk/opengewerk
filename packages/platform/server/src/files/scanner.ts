@@ -4,16 +4,20 @@ import { connect } from 'node:net'
  * The virus scan of a file before it is stored (#340, ADR 0007): ClamAV in a
  * container of its own, asked over the INSTREAM command of clamd.
  *
- * Three answers. A clean file is stored. A file with a finding is not, and
- * the application hears of it. And a file nobody could check, because there
- * is no scanner or it does not answer, is stored as before: the scanner is
- * optional, and an installation without it says on its screens that files
- * from outside go unchecked instead of refusing every photo.
+ * Four answers. A clean file is stored. A file with a finding is not, and
+ * the application hears of it. A file nobody could check because there is no
+ * scanner, none set up or none at its address, is stored as before: the
+ * scanner is optional, and an installation without it says on its screens
+ * that files go unchecked instead of refusing every photo. And a file a
+ * scanner that is there could not check, because it answered with an error
+ * or not in time, is refused for now: otherwise a file too large or too slow
+ * for it would go past it unchecked.
  */
 export type ScanResult =
   | { readonly state: 'clean' }
   | { readonly state: 'infected'; readonly signature: string }
   | { readonly state: 'unchecked'; readonly reason: string }
+  | { readonly state: 'failed'; readonly reason: string }
 
 export interface FileScanner {
   scan(bytes: Uint8Array): Promise<ScanResult>
@@ -83,7 +87,7 @@ function ask(
     }
 
     socket.setTimeout(timeoutMs, () => {
-      finish(new Error('Der Virenscanner hat nicht rechtzeitig geantwortet.'))
+      finish(new ScannerTimeout())
     })
     socket.on('error', (error) => {
       finish(error)
@@ -108,6 +112,19 @@ function ask(
     })
   })
 }
+
+/** A scanner that took the file and gave no answer in time. */
+class ScannerTimeout extends Error {
+  constructor() {
+    super('Der Virenscanner hat nicht rechtzeitig geantwortet.')
+  }
+}
+
+/**
+ * The errors of a connection that say no scanner is there: none listens at
+ * the address, or the address names no machine, as with SCANNER_REPLICAS=0.
+ */
+const absent = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
 
 /** The bytes of an INSTREAM command: the file in pieces, each with its length. */
 function instream(bytes: Uint8Array): Uint8Array[] {
@@ -143,7 +160,7 @@ export function scanAnswer(answer: string): ScanResult {
     return { state: 'infected', signature: found[1] }
   }
 
-  return { state: 'unchecked', reason: `Der Virenscanner antwortete: ${text.slice(0, 200)}` }
+  return { state: 'failed', reason: `Der Virenscanner antwortete: ${text.slice(0, 200)}` }
 }
 
 /** clamd at an address, asked for every file. */
@@ -153,10 +170,15 @@ export function clamdScanner(address: ScannerAddress, timeoutMs = 60_000): FileS
       try {
         return scanAnswer(await ask(address, instream(bytes), timeoutMs))
       } catch (error) {
+        const code = (error as { code?: unknown } | null)?.code
+
+        if (typeof code === 'string' && absent.has(code)) {
+          return { state: 'unchecked', reason: 'Der Virenscanner ist nicht zu erreichen.' }
+        }
+
         return {
-          state: 'unchecked',
-          reason:
-            error instanceof Error ? error.message : 'Der Virenscanner war nicht zu erreichen.',
+          state: 'failed',
+          reason: error instanceof Error ? error.message : 'Der Virenscanner brach ab.',
         }
       }
     },

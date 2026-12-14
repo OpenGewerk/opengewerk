@@ -440,12 +440,20 @@ describe('a file the virus scanner looks at', () => {
   let scanned: INestApplication
 
   const scanner: FileScanner = {
-    scan: (bytes) =>
-      Promise.resolve(
-        Buffer.from(bytes).toString('latin1').includes('VIRUS')
+    scan: (bytes) => {
+      const text = Buffer.from(bytes).toString('latin1')
+
+      return Promise.resolve(
+        text.includes('VIRUS')
           ? { state: 'infected', signature: 'Probe-Signatur' }
-          : { state: 'clean' },
-      ),
+          : text.includes('ZU GROSS')
+            ? {
+                state: 'failed',
+                reason: 'Der Virenscanner antwortete: INSTREAM size limit exceeded. ERROR',
+              }
+            : { state: 'clean' },
+      )
+    },
     available: () => Promise.resolve(true),
   }
 
@@ -503,6 +511,15 @@ describe('a file the virus scanner looks at', () => {
     } finally {
       failing = false
     }
+  })
+
+  it('is refused for now when the scanner that is there could not check it', async () => {
+    const bytes = Buffer.from('Eine Datei, ZU GROSS für den Scanner')
+    const answer = await upload(bytes, 'text/plain', 'mia', 503, scanned)
+
+    expect(answer.message).toContain('Der Virenscanner konnte die Datei nicht prüfen.')
+    expect(kept(scannedRoot, bytes)).toBe(false)
+    expect(await recorded(bytes)).toBe(false)
   })
 
   it('is stored when the scanner finds nothing', async () => {

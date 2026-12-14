@@ -99,23 +99,44 @@ describe('the virus scan of a file (#340)', () => {
     expect(fake.streams.at(-1)?.equals(Buffer.from(large))).toBe(true)
   })
 
-  it('leaves a file unchecked where no scanner answers, and says so', async () => {
+  it('leaves a file unchecked where no scanner listens, and says so', async () => {
     const closed = await fakeClamd()
     closed.server.close()
 
     const result = await clamdScanner(closed.address, 2_000).scan(eicar)
 
     expect(result.state).toBe('unchecked')
+    expect(await clamdScanner({ host: 'scanner.invalid', port: 3310 }).scan(eicar)).toMatchObject({
+      state: 'unchecked',
+    })
     expect(await clamdScanner(closed.address).available()).toBe(false)
     expect(await clamdScanner(fake.address).available()).toBe(true)
   })
 
-  it('takes an error of clamd for a file it did not check', () => {
+  it('takes an error of clamd for a file it could not check, and not for a clean one', () => {
     expect(scanAnswer('INSTREAM size limit exceeded. ERROR')).toEqual({
-      state: 'unchecked',
+      state: 'failed',
       reason: 'Der Virenscanner antwortete: INSTREAM size limit exceeded. ERROR',
     })
     expect(scanAnswer('stream: OK')).toEqual({ state: 'clean' })
+  })
+
+  it('fails a file a scanner takes and does not answer for in time', async () => {
+    const silent = createServer(() => {})
+
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve))
+
+    try {
+      const bound = silent.address()
+      const port = typeof bound === 'object' && bound ? bound.port : 0
+
+      expect(await clamdScanner({ host: '127.0.0.1', port }, 300).scan(eicar)).toEqual({
+        state: 'failed',
+        reason: 'Der Virenscanner hat nicht rechtzeitig geantwortet.',
+      })
+    } finally {
+      silent.close()
+    }
   })
 
   it('has none without SCANNER_URL and refuses an address of another form', async () => {

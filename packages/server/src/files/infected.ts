@@ -40,6 +40,11 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
     )
 
     await database.forTenant(identity, async (tx) => {
+      // One at a time per file, so that two devices sending the same bytes at
+      // once leave one task each and not two.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`infected:${file.sha256}`}, 0))`,
+      )
       const today = todayInGermany()
       const leads = await tx
         .select({ userId: memberships.userId })

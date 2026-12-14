@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import {
   BadRequestException,
   Controller,
+  ServiceUnavailableException,
   Get,
   Inject,
   Param,
@@ -75,8 +76,10 @@ export function infectedFileRefusal(signature: string): string {
 }
 
 /**
- * Scans the bytes of a file from outside and refuses them with a finding,
- * after telling the application. A file nobody could check goes on.
+ * Scans the bytes of a file and refuses them with a finding, after telling
+ * the application. A file nobody could check, with no scanner there, goes
+ * on; one a scanner that is there could not check is refused for now, with a
+ * status a device sends it again on (503).
  */
 export async function scanBeforeStoring(
   scanner: FileScanner,
@@ -86,6 +89,13 @@ export async function scanBeforeStoring(
   infected: InfectedFileHandler | undefined,
 ): Promise<void> {
   const result = await scanner.scan(bytes)
+
+  if (result.state === 'failed') {
+    throw new ServiceUnavailableException(
+      `Der Virenscanner konnte die Datei nicht prüfen. ${result.reason} ` +
+        'Sie ist nicht gespeichert; ein neuer Versuch geht später.',
+    )
+  }
 
   if (result.state !== 'infected') {
     return

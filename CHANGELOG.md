@@ -11,7 +11,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 - Ein Virenscanner prüft jede Datei, bevor sie gespeichert wird (#340): Fotos und Dateien aus Baustelle und Büro, das
   Logo des Briefkopfs und die Dateien eines Artikelimports. Findet ClamAV etwas, wird die Datei nicht gespeichert, und
-  jeder Inhaber bekommt eine Aufgabe dazu. Der Dienst startet von Haus aus mit und braucht rund 1 GiB Speicher; mit
+  jeder Inhaber bekommt eine Aufgabe dazu. Kann der Scanner eine Datei nicht prüfen, wird sie für diesmal abgelehnt
+  und später noch einmal geschickt. Der Dienst startet von Haus aus mit und braucht rund 1 GiB Speicher; mit
   `SCANNER_REPLICAS=0` in `docker/.env` ist er aus, dann sagt die Karte „Dateien“, dass nichts geprüft wird. Warum:
   Mit dem Empfang von E-Rechnungen kommen Dateien von außen in die Instanz, und ein Foto vom Telefon kann ebenso
   etwas mitbringen.

@@ -529,9 +529,13 @@ Seit #340 prüft ClamAV jede Datei, bevor sie gespeichert wird: Fotos und
 Dateien aus der Baustelle und dem Büro, das Logo des Briefkopfs und die
 Dateien eines Artikelimports. Findet er etwas, wird die Datei nicht
 gespeichert, wer sie geschickt hat, bekommt den Grund genannt, und jeder
-Inhaber eine Aufgabe mit der Prüfsumme der Datei. Der Dienst `scanner` hält
-seine Signaturen selbst aktuell und braucht dafür das Internet; die Anwendung
-erreicht ihn nur über ein eigenes, internes Netz. Gemessen am 14.12.2026 mit
+Inhaber eine Aufgabe mit der Prüfsumme der Datei. Antwortet der Scanner mit
+einem Fehler oder nicht rechtzeitig, wird die Datei für diesmal abgelehnt, und
+ein Gerät schickt sie später noch einmal. Der Dienst `scanner` hält seine
+Signaturen selbst aktuell und braucht dafür das Internet, über ein eigenes Netz
+ohne die anderen Dienste; die Anwendung erreicht ihn nur über ein internes Netz
+der beiden. Seine Grenzen stehen in `docker/scanner/clamd.conf` und reichen
+über die größte Datei, die die Anwendung annimmt. Gemessen am 14.12.2026 mit
 `docker stats --no-stream` braucht er rund 1 GiB Speicher, mehr als der Rest
 zusammen.
 

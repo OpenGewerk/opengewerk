@@ -347,9 +347,12 @@ services:
   #
   # Pinned to a release and its digest like the renderer. The image brings
   # the signatures of its day, which land in the volume on the first start;
-  # freshclam fetches newer ones from there on, so it needs the internet
-  # (default). The application reaches it only on a network of the two
-  # (scanning), and nothing of the stack reaches it otherwise.
+  # freshclam fetches newer ones from there on, so it needs the internet,
+  # through a network of its own (signatures) and not default, where the
+  # database is. The application reaches it only on a network of the two
+  # (scanning), and nothing of the stack reaches it otherwise. Its limits
+  # come from scanner/clamd.conf, which reach past the largest file the
+  # application takes.
   #
   # Its entry script gives its folders to the user clamav and changes to it,
   # which takes the five capabilities below; the root file system stays
@@ -370,9 +373,10 @@ services:
       - /var/log/clamav
     volumes:
       - scanner-signatures:/var/lib/clamav
+      - ./scanner/clamd.conf:/etc/clamav/clamd.conf:ro
     networks:
-      - default
       - scanning
+      - signatures
 
   # Backup and restore by hand. The nightly backup is the next service; this
   # one is for the backup before an update and for the restore:
@@ -566,10 +570,11 @@ networks:
   # that nothing on it reaches beyond the host.
   printing:
     internal: true
-  # The virus scanner and the application (#340). Internal like printing; the
-  # scanner reaches the internet for its signatures through default.
+  # The virus scanner and the application (#340). Internal like printing.
   scanning:
     internal: true
+  # The virus scanner alone, for its signatures from the internet (#340).
+  signatures:
   # The service for updates, alone: it reaches GitHub and nothing of the
   # stack (#1093).
   updates:
