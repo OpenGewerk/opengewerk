@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import {
   BadRequestException,
   Body,
@@ -28,7 +30,12 @@ import {
   AcceptsBody,
   bodyReads,
   Database,
+  FILE_SCANNER,
   FILE_STORE,
+  type FileScanner,
+  INFECTED_FILES,
+  type InfectedFileHandler,
+  scanBeforeStoring,
   fileRowFor,
   type FileStorage,
   type TenantTransaction,
@@ -158,6 +165,8 @@ export class LetterheadController {
     private readonly database: Database,
     @Inject(FILE_STORE) private readonly store: FileStorage,
     private readonly limits: UploadLimits,
+    @Inject(FILE_SCANNER) private readonly scanner: FileScanner,
+    @Inject(INFECTED_FILES) private readonly infected: { readonly handle?: InfectedFileHandler },
   ) {}
 
   /**
@@ -302,6 +311,19 @@ export class LetterheadController {
     // Within what an hour allows and the room the volume keeps, like every
     // file somebody sends.
     await this.limits.admit(identity, bytes.byteLength)
+
+    // Through the virus scanner like every file from outside (#340).
+    await scanBeforeStoring(
+      this.scanner,
+      identity,
+      {
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        sizeBytes: bytes.byteLength,
+        mediaType,
+      },
+      bytes,
+      this.infected.handle,
+    )
 
     // Into the store first, then the rows, for the same reason as with a PDF:
     // the other order could leave a row pointing at a file nobody wrote.

@@ -3,6 +3,7 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core'
 import { auditVocabulary, numberRangeKeys } from '@opengewerk/domain'
 import {
   attachmentParts,
+  type FileScanner,
   auditLogParts,
   type Authentication,
   authenticationParts,
@@ -39,6 +40,7 @@ import {
   VERSION,
 } from '@opengewerk/platform-server'
 
+import { infectedFileTasks } from '../files/infected.js'
 import { access } from '../authentication/access.js'
 import { ArticleImports } from '../datanorm/imports.js'
 import { SellingPrices } from '../pricing/selling-prices.js'
@@ -161,6 +163,11 @@ export interface ApiOptions {
    */
   readonly renderer?: Renderer
   /**
+   * The virus scanner files from outside go through (#340). Left out, there
+   * is none: every file is stored unchecked, and the screens say so.
+   */
+  readonly scanner?: FileScanner
+  /**
    * What the routes around mail need. Left out, the instance sends none, and
    * every route that would refuses with the sentence saying so.
    */
@@ -262,7 +269,16 @@ export class ApiModule {
     const auditing = auditLogParts({ access, vocabulary: auditVocabulary })
     // The bytes of the files in the records go into the store through the
     // route of the foundation, under the right of the records (#77).
-    const storing = fileParts({ access, upload: 'attachment.write', store: files, limits })
+    // Each through the virus scanner first, where there is one, and a file it
+    // refuses leaves a task for whoever leads the business (#340).
+    const storing = fileParts({
+      access,
+      upload: 'attachment.write',
+      store: files,
+      limits,
+      ...(options.scanner ? { scanner: options.scanner } : {}),
+      infected: infectedFileTasks(database),
+    })
     // And come out again by version, on the routes of the foundation
     // (opengewerk-haustechnik#97), for whoever may read the records.
     const filing = attachmentParts({

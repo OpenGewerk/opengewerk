@@ -11,7 +11,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -29,6 +29,8 @@ import { ProtocolScreen } from './protocols.js'
 
 let server: TestServer
 let counter = 0
+/** What the virus scanner of the instance says, per test (#340). */
+let scannerAnswer: { available: boolean } = { available: true }
 
 const signature = { name: 'Anna Weber', path: 'M1,1L2,2', signedAt: '2025-11-04T10:00:00.000Z' }
 
@@ -166,10 +168,14 @@ beforeEach(() => {
     ['/auth/tenants', [aTenantChoice(['office'])]],
   ])
 
+  scannerAnswer = { available: true }
+
+  const answerOf = (path: string) => (path === '/files/scanner' ? scannerAnswer : answers.get(path))
+
   vi.stubGlobal('fetch', (path: string) =>
     Promise.resolve(
-      new Response(JSON.stringify(answers.get(path) ?? {}), {
-        status: answers.has(path) ? 200 : 404,
+      new Response(JSON.stringify(answerOf(path) ?? {}), {
+        status: answerOf(path) !== undefined ? 200 : 404,
         headers: { 'Content-Type': 'application/json' },
       }),
     ),
@@ -276,6 +282,26 @@ describe('the register of appliances in the office (#303)', () => {
         client.list('attachments').filter((row) => !['f-1', 'f-2'].includes(String(row['id']))),
       ).toEqual([expect.objectContaining({ applianceId: 'a-2', siteId: 's-1', customerId: 'c-1' })])
     })
+  })
+
+  it('says under the files that nothing checks them where no virus scanner runs (#340)', async () => {
+    const unchecked =
+      'Dateien werden nicht auf Viren geprüft: Auf dieser Instanz läuft kein Virenscanner.'
+
+    await mount('/geraete/a-2')
+
+    const files = await screen.findByRole('region', { name: 'Dateien' })
+
+    await within(files).findByText('Anschlussleitung')
+    expect(within(files).queryByText(unchecked)).toBeNull()
+
+    cleanup()
+    scannerAnswer = { available: false }
+    await mount('/geraete/a-2')
+
+    expect(
+      await within(await screen.findByRole('region', { name: 'Dateien' })).findByText(unchecked),
+    ).toBeTruthy()
   })
 
   it('hangs a new file on no customer the device does not hold, as at an installation (#817)', async () => {

@@ -743,6 +743,39 @@ jobs:
         working-directory: docker
         run: sh test-stack.sh print-network
 
+      # The virus scanner belongs to the default stack as well (#340). Asked
+      # from inside the application container through the function the routes
+      # scan with, so the address comes from its environment. clamd loads its
+      # signatures for a while after the container is up, hence the retries.
+      # The EICAR test file is put together at run time, so that this file is
+      # none.
+      - name: Der Virenscanner läuft von Haus aus und findet die EICAR-Testdatei
+        working-directory: docker
+        run: |
+          set -eu
+          docker compose ps --status running --services | grep -qx scanner
+          docker compose exec -T app node --input-type=module -e '
+            const { fileScannerFrom } = await import("@opengewerk/platform-server")
+            const scanner = fileScannerFrom()
+            const eicar = new TextEncoder().encode(
+              ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$", "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].join(""),
+            )
+            for (let attempt = 1; !(await scanner.available()); attempt++) {
+              if (attempt === 60) {
+                console.error("Der Virenscanner hat nach 60 Versuchen nicht geantwortet.")
+                process.exit(1)
+              }
+              await new Promise((resolve) => setTimeout(resolve, 3000))
+            }
+            const found = await scanner.scan(eicar)
+            const clean = await scanner.scan(new TextEncoder().encode("Ein Lageplan."))
+            if (found.state !== "infected" || clean.state !== "clean") {
+              console.error(`Der Virenscanner antwortete: ${JSON.stringify({ found, clean })}`)
+              process.exit(1)
+            }
+            console.log(`EICAR gefunden: ${found.signature}`)
+          '
+
       - name: Speicherbedarf im Leerlauf melden
         working-directory: docker
         run: docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}'

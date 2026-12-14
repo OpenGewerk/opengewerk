@@ -33,7 +33,8 @@ import { newId } from '../database/identifier.js'
 import { INSTANCE_SETTINGS } from '../instance/instance.controller.js'
 import { InstanceSettingsCache } from '../instance/settings.js'
 import { bodyReadLimits, bodyReads } from '../api/body-reads.js'
-import { fileParts } from './controller.js'
+import { fileParts, type InfectedFile, type InfectedFileHandler } from './controller.js'
+import type { FileScanner } from './scanner.js'
 import { FileStore } from './store.js'
 import { testHeicPhoto } from './test-pictures.js'
 import type { UploadAllowance } from './upload-limits.js'
@@ -150,10 +151,11 @@ async function started(
   store: FileStore,
   allowance?: UploadAllowance,
   settings?: InstanceSettingsCache,
+  scanning?: { readonly scanner: FileScanner; readonly infected?: InfectedFileHandler },
 ) {
   const started = (
     await Test.createTestingModule({
-      imports: [ProbeFilesModule.create(database, store, allowance, settings)],
+      imports: [ProbeFilesModule.create(database, store, allowance, settings, scanning)],
     }).compile()
   ).createNestApplication()
 
@@ -173,12 +175,14 @@ class ProbeFilesModule {
     store: FileStore,
     allowance?: UploadAllowance,
     settings?: InstanceSettingsCache,
+    scanning?: { readonly scanner: FileScanner; readonly infected?: InfectedFileHandler },
   ): DynamicModule {
     const parts = fileParts({
       access: probeAccess,
       upload: 'notes.write',
       store,
       ...(allowance ? { allowance } : {}),
+      ...(scanning ?? {}),
     })
 
     return {
@@ -422,6 +426,112 @@ describe('the bytes of a file', () => {
 
     expect(rows.map((row) => row.tenant_id)).toEqual([north.id, south.id].sort())
     expect(onDisk).toEqual([hash])
+  })
+})
+
+/**
+ * The virus scan before a file is stored (#340), with a scanner that finds
+ * every file holding the word VIRUS and checks the rest.
+ */
+describe('a file the virus scanner looks at', () => {
+  const heard: { userId: string; file: InfectedFile }[] = []
+  let failing = false
+  let scannedRoot: string
+  let scanned: INestApplication
+
+  const scanner: FileScanner = {
+    scan: (bytes) =>
+      Promise.resolve(
+        Buffer.from(bytes).toString('latin1').includes('VIRUS')
+          ? { state: 'infected', signature: 'Probe-Signatur' }
+          : { state: 'clean' },
+      ),
+    available: () => Promise.resolve(true),
+  }
+
+  beforeAll(async () => {
+    scannedRoot = mkdtempSync(join(tmpdir(), 'file-route-scanned-'))
+    scanned = await started(new FileStore(scannedRoot), undefined, undefined, {
+      scanner,
+      infected: (identity, file) => {
+        if (failing) {
+          return Promise.reject(new Error('Der Bescheid ging nicht hinaus.'))
+        }
+
+        heard.push({ userId: identity.userId, file })
+
+        return Promise.resolve()
+      },
+    })
+  })
+
+  afterAll(async () => {
+    await scanned.close()
+    rmSync(scannedRoot, { recursive: true, force: true })
+  })
+
+  it('is refused with a finding, not stored, and the application hears of it once', async () => {
+    const bytes = Buffer.from('Ein Anhang mit VIRUS darin')
+    const answer = await upload(bytes, 'text/plain', 'mia', 422, scanned)
+
+    expect(answer.message).toBe(
+      'In der Datei hat der Virenscanner Schadsoftware gefunden (Probe-Signatur). Sie ist nicht gespeichert.',
+    )
+    expect(kept(scannedRoot, bytes)).toBe(false)
+    expect(await recorded(bytes)).toBe(false)
+    expect(heard).toEqual([
+      {
+        userId: 'mia',
+        file: {
+          sha256: hashOf(bytes),
+          sizeBytes: bytes.byteLength,
+          mediaType: expect.any(String) as string,
+          signature: 'Probe-Signatur',
+        },
+      },
+    ])
+  })
+
+  it('is refused all the same when the application cannot be told', async () => {
+    failing = true
+
+    try {
+      const bytes = Buffer.from('Noch ein VIRUS')
+
+      await upload(bytes, 'text/plain', 'mia', 422, scanned)
+      expect(kept(scannedRoot, bytes)).toBe(false)
+    } finally {
+      failing = false
+    }
+  })
+
+  it('is stored when the scanner finds nothing', async () => {
+    const bytes = Buffer.from('Ein sauberer Lageplan')
+
+    await upload(bytes, 'text/plain', 'mia', 200, scanned)
+    expect(kept(scannedRoot, bytes)).toBe(true)
+  })
+
+  it('is stored unchecked without a scanner, and the route says there is none', async () => {
+    const bytes = Buffer.from('Ohne Scanner, auch mit VIRUS')
+
+    await upload(bytes, 'text/plain', 'mia', 200, app)
+    expect(kept(storageRoot, bytes)).toBe(true)
+
+    const none = await request(app.getHttpServer())
+      .get('/files/scanner')
+      .set(testIdentityHeader, identityOf('mia'))
+      .expect(200)
+    const there = await request(scanned.getHttpServer())
+      .get('/files/scanner')
+      .set(testIdentityHeader, identityOf('mia'))
+      .expect(200)
+
+    expect([none.body, there.body]).toEqual([{ available: false }, { available: true }])
+    await request(app.getHttpServer())
+      .get('/files/scanner')
+      .set(testIdentityHeader, identityOf('gero'))
+      .expect(403)
   })
 })
 

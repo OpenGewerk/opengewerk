@@ -9,6 +9,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Ein Virenscanner prüft jede Datei, bevor sie gespeichert wird (#340): Fotos und Dateien aus Baustelle und Büro, das
+  Logo des Briefkopfs und die Dateien eines Artikelimports. Findet ClamAV etwas, wird die Datei nicht gespeichert, und
+  jeder Inhaber bekommt eine Aufgabe dazu. Der Dienst startet von Haus aus mit und braucht rund 1 GiB Speicher; mit
+  `SCANNER_REPLICAS=0` in `docker/.env` ist er aus, dann sagt die Karte „Dateien“, dass nichts geprüft wird. Warum:
+  Mit dem Empfang von E-Rechnungen kommen Dateien von außen in die Instanz, und ein Foto vom Telefon kann ebenso
+  etwas mitbringen.
+
 - Die Rolle Buchhaltung, unter „Zugänge“ wählbar wie die anderen (#325). Sie liest Kunden, Aufträge und Belege, trägt
   Zahlungen ein und führt das Journal, und sie arbeitet nur mit zweitem Faktor. Belege schreibt und stellt sie nicht aus,
   und Objekte, Anlagen und Dateien sieht sie nicht; „Objekte“ und „Anlagen“ stehen nur noch in der Navigation, wer sie

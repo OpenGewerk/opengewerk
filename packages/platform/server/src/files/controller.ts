@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import {
   BadRequestException,
   Controller,
+  Get,
   Inject,
   Param,
   PayloadTooLargeException,
@@ -27,6 +28,7 @@ import { INSTANCE_SETTINGS } from '../instance/instance.controller.js'
 import type { InstanceSettingsCache } from '../instance/settings.js'
 import { storedMediaType } from './media-type.js'
 import { fileRowFor } from './rows.js'
+import { type FileScanner, noFileScanner } from './scanner.js'
 import { type FileStorage, noFileStorage } from './store.js'
 import { tenantStorage } from './tenant-storage.js'
 import { type UploadAllowance, uploadAllowance, UploadLimits } from './upload-limits.js'
@@ -38,6 +40,65 @@ import { type UploadAllowance, uploadAllowance, UploadLimits } from './upload-li
  * moment it is used, instead of writing into some directory nobody chose.
  */
 export const FILE_STORE = Symbol('FileStore')
+
+/**
+ * The virus scanner every route that takes a file from outside asks before it
+ * stores one (#340), under which a module hands it to them.
+ */
+export const FILE_SCANNER = Symbol('FileScanner')
+
+/** The handler of `InfectedFileHandler`, wrapped, for the routes to inject. */
+export const INFECTED_FILES = Symbol('InfectedFiles')
+
+/** A file a scan found something in, as the application hears of it. */
+export interface InfectedFile {
+  readonly sha256: string
+  readonly sizeBytes: number
+  readonly mediaType: string
+  /** The name of what the scanner found, as it names it. */
+  readonly signature: string
+}
+
+/**
+ * What the application does with a file the scanner refused, besides not
+ * storing it: tell whoever leads, in its own words. It runs before the refusal
+ * goes out, and a failure of it keeps the refusal as it is.
+ */
+export type InfectedFileHandler = (identity: RequestIdentity, file: InfectedFile) => Promise<void>
+
+/** The sentence a refused file is answered with. */
+export function infectedFileRefusal(signature: string): string {
+  return (
+    `In der Datei hat der Virenscanner Schadsoftware gefunden (${signature}). ` +
+    'Sie ist nicht gespeichert.'
+  )
+}
+
+/**
+ * Scans the bytes of a file from outside and refuses them with a finding,
+ * after telling the application. A file nobody could check goes on.
+ */
+export async function scanBeforeStoring(
+  scanner: FileScanner,
+  identity: RequestIdentity,
+  file: Omit<InfectedFile, 'signature'>,
+  bytes: Uint8Array,
+  infected: InfectedFileHandler | undefined,
+): Promise<void> {
+  const result = await scanner.scan(bytes)
+
+  if (result.state !== 'infected') {
+    return
+  }
+
+  try {
+    await infected?.(identity, { ...file, signature: result.signature })
+  } catch (error) {
+    console.error('Ein Fund des Virenscanners ließ sich nicht melden:', error)
+  }
+
+  throw new UnprocessableEntityException(infectedFileRefusal(result.signature))
+}
 
 /** How a file travels: as bytes, with a type a form cannot send. */
 export const fileUploadType = 'application/octet-stream'
@@ -67,7 +128,19 @@ function filesController(right: string): Type<unknown> {
       readonly database: Database,
       @Inject(FILE_STORE) readonly store: FileStorage,
       readonly limits: UploadLimits,
+      @Inject(FILE_SCANNER) readonly scanner: FileScanner,
+      @Inject(INFECTED_FILES) readonly infected: { readonly handle?: InfectedFileHandler },
     ) {}
+
+    /**
+     * Whether files from outside are checked for viruses now, for the screens
+     * that take them to say so when they are not (#340).
+     */
+    @Get('scanner')
+    @RequiresPermission(right)
+    async scannerState() {
+      return { available: await this.scanner.available() }
+    }
 
     /**
      * The body is the file itself as `application/octet-stream`, a type no
@@ -122,6 +195,16 @@ function filesController(right: string): Type<unknown> {
 
       await this.limits.admit(identity, bytes.byteLength)
 
+      // Checked before it is stored, and refused with a finding (#340). A
+      // device lets go of a file refused this way and does not send it again.
+      await scanBeforeStoring(
+        this.scanner,
+        identity,
+        { sha256, sizeBytes: bytes.byteLength, mediaType: storedMediaType(bytes, declared) },
+        bytes,
+        this.infected.handle,
+      )
+
       // Into the store first, then the row: the other order could leave a
       // row pointing at a file nobody wrote.
       const blob = await this.store.put(bytes)
@@ -163,6 +246,13 @@ export interface FileParts<Right extends string> {
    * module counts with limits of its own, built from the allowance.
    */
   readonly limits?: UploadLimits
+  /**
+   * The virus scanner, or none: without one every file is stored unchecked,
+   * and the screens say so (#340).
+   */
+  readonly scanner?: FileScanner
+  /** What the application does with a file the scanner refused. */
+  readonly infected?: InfectedFileHandler
 }
 
 /**
@@ -192,6 +282,8 @@ export function fileParts<Right extends string>(
     controllers: [filesController(parts.upload)],
     providers: [
       { provide: FILE_STORE, useValue: store },
+      { provide: FILE_SCANNER, useValue: parts.scanner ?? noFileScanner },
+      { provide: INFECTED_FILES, useValue: { handle: parts.infected } },
       {
         provide: UploadLimits,
         // With the budget of a tenant from the settings of the instance (B9),
