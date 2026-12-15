@@ -17,12 +17,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   auf, und der Bestand fällt nach keiner Zeile unter null. Auf der Baustelle vermerkt der Monteur am Auftrag, was ein Kunde
   bar bezahlt hat; im Büro steht es als „Beim Monteur“, bis das Büro das Geld entgegennimmt. Dann zählt die Zahlung ab
   dem Tag beim Kunden, in die Kasse kommt sie am Tag der Übergabe. Eine Barzahlung wird im Kassenbuch storniert, nicht
-  unter „Offene Posten“; nimmt das Storno einer Schlussrechnung eine Barzahlung mit, schreibt es ihr Storno ins
-  Kassenbuch. Bargeld beim Monteur hält die Löschung des Kunden auf. Warum: Bargeld kommt im Handwerk
+  unter „Offene Posten“. Nimmt das Storno einer Schlussrechnung eine Barzahlung mit, erfasst es sie selbst als Guthaben
+  des Kunden neu, mit einer Neubuchung und einem Storno im Kassenbuch; Bargeld bewegt ein Storno nicht. Bargeld beim
+  Monteur hält die Löschung des Kunden auf. Warum: Bargeld kommt im Handwerk
   vor, etwa bei der Abrechnung vor Ort, und musste bisher außerhalb von OpenGewerk aufgezeichnet werden. Eine
   Registrierkasse ist es nicht, es druckt keinen Bon und kassiert nicht. Einschränkungen: Barausgaben für Material
   kommen mit den Eingangsrechnungen; Einlage und Entnahme buchen auf die Privatkonten, auch in einer GmbH; Skonto
-  bietet das Kassenbuch nicht an, zieht ein Kunde bei Barzahlung Skonto ab, bleibt der Rest der Rechnung offen.
+  bietet das Kassenbuch nicht an, zieht ein Kunde bei Barzahlung Skonto ab, bleibt der Rest der Rechnung offen; bei
+  einem Kunden, der nach einer Löschanfrage gesperrt ist, lässt sich Bargeld beim Monteur noch nicht entgegennehmen
+  (#1289).
 
 - Ein Virenscanner prüft jede Datei, bevor sie gespeichert wird (#340): Fotos und Dateien aus Baustelle und Büro, das
   Logo des Briefkopfs und die Dateien eines Artikelimports. Findet ClamAV etwas, wird die Datei nicht gespeichert, und

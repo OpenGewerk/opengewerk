@@ -714,7 +714,7 @@ describe('cash noted at a job', () => {
     expect(await balanceOf(of, '1360')).toBe(0)
   })
 
-  it('goes back with its line when a final invoice that takes its credit off is cancelled', async () => {
+  it('stays where it is when a final invoice that takes its credit off is cancelled, recorded again as credit', async () => {
     const of = await business('Elektro Fünfzehn GmbH')
     const progress = await invoice(of, 'progress_invoice')
     const noted = await note(of, 'jonas', 30_000)
@@ -773,11 +773,19 @@ describe('cash noted at a job', () => {
       .send({ documentId: final.id, amountCents: 5_000, on: today })
       .expect(201)
 
+    // The money went to the bank since: the cash holds nothing.
+    await write(of, { kind: 'to_bank', on: today, amountCents: 30_000, text: 'Einzahlung' })
+
     const asked = await http()
       .post(`/documents/${final.id}/cancellation`)
       .set('x-test-identity', of.office)
       .send({})
       .expect(409)
+
+    expect((asked.body as { message: string }).message).toContain(
+      'Barzahlung erfasst das Storno selbst neu',
+    )
+
     const { reversing, credits } = asked.body as {
       reversing: string[]
       credits: Record<string, number>
@@ -793,15 +801,31 @@ describe('cash noted at a job', () => {
 
     const after = await book(of)
 
-    // The payment goes back with a reversal in the cash book, and the money
-    // stands with the technician again.
-    expect(after.lines.map((line) => [line.kind, line.amountCents])).toEqual([
-      ['handover', 30_000],
-      ['reversal', -30_000],
+    // A cancellation moves no cash: the payment is recorded again as the
+    // customer's credit, with a new line before the reversal of the old one,
+    // and the note stays taken.
+    expect(after.lines.map((line) => [line.kind, line.amountCents, line.balanceCents])).toEqual([
+      ['handover', 30_000, 30_000],
+      ['to_bank', -30_000, 0],
+      ['handover', 30_000, 30_000],
+      ['reversal', -30_000, 0],
     ])
-    expect(after.notes.map((item) => item.id)).toEqual([noted.id])
+    expect(after.notes).toEqual([])
     expect(await balanceOf(of, '1000')).toBe(0)
-    expect(await balanceOf(of, '1360')).toBe(0)
+    // What is left on money in transit is the deposit on its way to the bank.
+    expect(await balanceOf(of, '1360')).toBe(30_000)
+
+    const items = await http()
+      .get('/payments/open-items')
+      .set('x-test-identity', of.office)
+      .expect(200)
+    const body = items.body as {
+      credits: { creditCents: number }[]
+      invoices: { documentId: string; openCents: number }[]
+    }
+
+    expect(body.credits).toEqual([expect.objectContaining({ creditCents: 30_000 })])
+    expect(body.invoices.find((item) => item.documentId === progress.id)?.openCents).toBe(18_600)
   })
 
   it('is removed by its author only, and only until the office took the money', async () => {

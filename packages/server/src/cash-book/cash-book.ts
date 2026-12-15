@@ -13,6 +13,7 @@ import {
   firstDayBelowNothing,
   type IsoDate,
   type JournalEntryId,
+  type PaymentAccount,
   shippedRules,
   type TenantId,
   type WrittenCashEntryKind,
@@ -31,6 +32,7 @@ import {
   journalEntries,
   journalLines,
   paymentAllocations,
+  payments,
 } from '../database/schema/index.js'
 import { PaymentRefused, recordPayment, requestKey, reversePayment } from '../payments/payments.js'
 
@@ -49,8 +51,21 @@ import { PaymentRefused, recordPayment, requestKey, reversePayment } from '../pa
 /** A line or a note the cash book turned away, with the sentence for the office. */
 export class CashBookRefused extends Error {}
 
-export async function holdCashBook(tx: TenantTransaction, tenantId: TenantId): Promise<void> {
+async function holdCashBook(tx: TenantTransaction, tenantId: TenantId): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`cash:${tenantId}`}, 0))`)
+}
+
+/**
+ * Holds the cash book without waiting, for a write that has locked other
+ * rows already: whether it holds it now. Waiting there, it would wait for a
+ * write of the book that waits for one of those rows.
+ */
+export async function triedCashBook(tx: TenantTransaction, tenantId: TenantId): Promise<boolean> {
+  const { rows } = await tx.execute<{ held: boolean }>(
+    sql`select pg_try_advisory_xact_lock(hashtextextended(${`cash:${tenantId}`}, 0)) as held`,
+  )
+
+  return rows[0]?.held === true
 }
 
 async function chartOrRefuse(tx: TenantTransaction): Promise<Chart> {
@@ -473,6 +488,8 @@ export async function reverseCashEntry(
   tenantId: TenantId,
   entryId: string,
   today: IsoDate,
+  /** Whether a note the line took stays taken, by a line written in its place. */
+  noteStays = false,
 ): Promise<CashEntry> {
   if (!isUuid(entryId)) {
     throw new CashBookRefused('Diese Zeile gibt es nicht.')
@@ -542,7 +559,7 @@ export async function reverseCashEntry(
     journalEntryId = reversal.id
   }
 
-  if (found.noteId !== null) {
+  if (found.noteId !== null && !noteStays) {
     await tx
       .update(cashNotes)
       .set({ takenAt: null })
@@ -563,27 +580,96 @@ export async function reverseCashEntry(
 }
 
 /**
- * Reverses a payment in cash with its line (#336), for a cancelled final
- * invoice that takes it along: the cash book writes the reversal, reverses the
- * payment and opens a note again, as for any line. Refused, with the sentence
- * of the book, when the cash would fall below nothing.
+ * Takes a payment in cash out of a cancelled final invoice (#336). A
+ * cancellation moves no cash: the money stays where it is, in the cash or
+ * already at the bank. So the payment is recorded again as the customer's
+ * credit, on the same account, with a line of its own, and then the line of
+ * the old payment is reversed with it: a new line and its reversal, both
+ * today, that leave the cash as it was. A note the old line took stays taken
+ * by the new one.
+ *
+ * Recorded again on the cash account, the payment is received today, the day
+ * of its line, so that the cash in the journal follows the book; on money in
+ * transit, on the day the customer paid, as when the office took it.
  */
-export async function reverseCashPayment(
+export async function rebookCashPayment(
   tx: TenantTransaction,
   tenantId: TenantId,
   paymentId: string,
   today: IsoDate,
-): Promise<CashEntry> {
+  cancelled: string,
+): Promise<void> {
+  const chart = await chartOrRefuse(tx)
+
+  await holdCashBook(tx, tenantId)
+
   const [line] = await tx
-    .select({ id: cashEntries.id })
+    .select()
     .from(cashEntries)
     .where(eq(cashEntries.paymentId, paymentId as never))
+  const [old] = await tx
+    .select({
+      customerId: payments.customerId,
+      amountCents: payments.amountCents,
+      receivedOn: payments.receivedOn,
+      account: payments.account,
+    })
+    .from(payments)
+    .where(eq(payments.id, paymentId as never))
 
-  if (!line) {
+  if (!line || !old) {
     throw new Error('A payment in cash has no line in the cash book.')
   }
 
-  return reverseCashEntry(tx, tenantId, line.id, today)
+  const account = old.account as PaymentAccount
+  let again: string
+
+  try {
+    const { payment } = await recordPayment(
+      tx,
+      tenantId,
+      {
+        customerId: old.customerId,
+        amountCents: old.amountCents,
+        receivedOn: account === 'cash' ? today : (old.receivedOn as IsoDate),
+        shares: [],
+      },
+      today,
+      '',
+      account,
+    )
+
+    again = payment.id
+  } catch (error) {
+    if (error instanceof PaymentRefused) {
+      throw new CashBookRefused(error.message)
+    }
+
+    throw error
+  }
+
+  const number = await nextNumber(tx)
+  const journalEntryId =
+    line.kind === 'handover'
+      ? await bookLine(tx, tenantId, chart, {
+          posting: { kind: 'handover' },
+          on: today,
+          number,
+          amountCents: line.amountCents,
+        })
+      : null
+
+  await writeLine(tx, tenantId, {
+    kind: line.kind as CashEntryKind,
+    on: today,
+    amountCents: line.amountCents,
+    text: `neu erfasst als Guthaben, Schlussrechnung ${cancelled} storniert`,
+    paymentId: again,
+    noteId: line.noteId,
+    journalEntryId,
+    number,
+  })
+  await reverseCashEntry(tx, tenantId, line.id, today, true)
 }
 
 /**
