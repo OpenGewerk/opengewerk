@@ -637,6 +637,7 @@ export async function rebookCashPayment(
       today,
       '',
       account,
+      true,
     )
 
     again = payment.id

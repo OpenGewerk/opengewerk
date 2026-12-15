@@ -1057,6 +1057,12 @@ export async function recordPayment(
    * from the cash book (#336), which writes its line in the same transaction.
    */
   account: PaymentAccount = 'bank',
+  /**
+   * Money already received, recorded again by the cancellation of a final
+   * invoice that took its payment along (#336): no new money, so a customer
+   * restricted on a request for deletion gets the credit back that he had.
+   */
+  recordedAgain = false,
 ): Promise<RecordedPayment> {
   const key = requestKey(input.key, tenantId, keyScope)
   const problem = paymentProblem(input, today)
@@ -1114,7 +1120,7 @@ export async function recordPayment(
   // is only paid back to him (#1169): a new one would be money taken only to
   // be sent back, and it would hold the customer until it is. What its
   // invoices ask for is paid.
-  if (spread < amountCents && (await customerRestricted(tx, customer.id))) {
+  if (spread < amountCents && !recordedAgain && (await customerRestricted(tx, customer.id))) {
     throw new PaymentRefused(
       'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
     )

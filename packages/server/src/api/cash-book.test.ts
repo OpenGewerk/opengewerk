@@ -714,119 +714,146 @@ describe('cash noted at a job', () => {
     expect(await balanceOf(of, '1360')).toBe(0)
   })
 
-  it('stays where it is when a final invoice that takes its credit off is cancelled, recorded again as credit', async () => {
-    const of = await business('Elektro Fünfzehn GmbH')
-    const progress = await invoice(of, 'progress_invoice')
-    const noted = await note(of, 'jonas', 30_000)
+  it.each([
+    ['a customer', false],
+    ['a customer restricted on a request for deletion', true],
+  ])(
+    'stays where it is when a final invoice of %s that takes its credit off is cancelled, recorded again as credit',
+    async (_, restricted) => {
+      const of = await business(restricted ? 'Elektro Sechzehn GmbH' : 'Elektro Fünfzehn GmbH')
+      const progress = await invoice(of, 'progress_invoice')
+      const noted = await note(of, 'jonas', 30_000)
 
-    await http()
-      .post(`/cash-notes/${noted.id}/taking`)
-      .set('x-test-identity', of.office)
-      .send({ documentId: null, on: today })
-      .expect(201)
-
-    const { rows } = await admin.query<{ payment_id: string }>(
-      'select payment_id from cash_entries where note_id = $1',
-      [noted.id],
-    )
-    const paymentId = rows[0]?.payment_id ?? ''
-
-    // The credit pays the progress invoice, the final invoice takes it off,
-    // and the rest of the credit goes to the final invoice.
-    await http()
-      .post(`/payments/${paymentId}/set-offs`)
-      .set('x-test-identity', of.office)
-      .send({ documentId: progress.id, amountCents: 18_600, on: today })
-      .expect(201)
-
-    const final = (
       await http()
-        .post(`/documents/${progress.id}/successors`)
+        .post(`/cash-notes/${noted.id}/taking`)
         .set('x-test-identity', of.office)
-        .send({ kind: 'final_invoice' })
+        .send({ documentId: null, on: today })
         .expect(201)
-    ).body as { id: string }
 
-    await http()
-      .patch(`/documents/${final.id}`)
-      .set('x-test-identity', of.office)
-      .send({ serviceFrom: twoDaysAgo, serviceUntil: twoDaysAgo })
-      .expect(200)
-    await http()
-      .post(`/documents/${final.id}/lines`)
-      .set('x-test-identity', of.office)
-      .send({
-        designation: 'Messung',
-        quantityMilli: 1000,
-        unit: 'flat_rate',
-        unitPriceCents: 10_000,
-      })
-      .expect(201)
-    await http()
-      .post(`/documents/${final.id}/issue`)
-      .set('x-test-identity', of.office)
-      .send({ received: { [progress.number]: 18_600 } })
-      .expect(201)
-    await http()
-      .post(`/payments/${paymentId}/set-offs`)
-      .set('x-test-identity', of.office)
-      .send({ documentId: final.id, amountCents: 5_000, on: today })
-      .expect(201)
+      const { rows } = await admin.query<{ payment_id: string }>(
+        'select payment_id from cash_entries where note_id = $1',
+        [noted.id],
+      )
+      const paymentId = rows[0]?.payment_id ?? ''
 
-    // The money went to the bank since: the cash holds nothing.
-    await write(of, { kind: 'to_bank', on: today, amountCents: 30_000, text: 'Einzahlung' })
+      // The credit pays the progress invoice, the final invoice takes it off,
+      // and the rest of the credit goes to the final invoice.
+      await http()
+        .post(`/payments/${paymentId}/set-offs`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: progress.id, amountCents: 18_600, on: today })
+        .expect(201)
 
-    const asked = await http()
-      .post(`/documents/${final.id}/cancellation`)
-      .set('x-test-identity', of.office)
-      .send({})
-      .expect(409)
+      const final = (
+        await http()
+          .post(`/documents/${progress.id}/successors`)
+          .set('x-test-identity', of.office)
+          .send({ kind: 'final_invoice' })
+          .expect(201)
+      ).body as { id: string }
 
-    expect((asked.body as { message: string }).message).toContain(
-      'Barzahlung erfasst das Storno selbst neu',
-    )
+      await http()
+        .patch(`/documents/${final.id}`)
+        .set('x-test-identity', of.office)
+        .send({ serviceFrom: twoDaysAgo, serviceUntil: twoDaysAgo })
+        .expect(200)
+      await http()
+        .post(`/documents/${final.id}/lines`)
+        .set('x-test-identity', of.office)
+        .send({
+          designation: 'Messung',
+          quantityMilli: 1000,
+          unit: 'flat_rate',
+          unitPriceCents: 10_000,
+        })
+        .expect(201)
+      await http()
+        .post(`/documents/${final.id}/issue`)
+        .set('x-test-identity', of.office)
+        .send({ received: { [progress.number]: 18_600 } })
+        .expect(201)
+      await http()
+        .post(`/payments/${paymentId}/set-offs`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: final.id, amountCents: 5_000, on: today })
+        .expect(201)
 
-    const { reversing, credits } = asked.body as {
-      reversing: string[]
-      credits: Record<string, number>
-    }
+      // The money went to the bank since: the cash holds nothing.
+      await write(of, { kind: 'to_bank', on: today, amountCents: 30_000, text: 'Einzahlung' })
 
-    expect(reversing).toEqual([paymentId])
+      // Restricted, the customer gets no new credit; the money recorded again
+      // is not new (#1169).
+      if (restricted) {
+        // As the office records it: the database takes its author from the connection.
+        const office = await admin.connect()
 
-    await http()
-      .post(`/documents/${final.id}/cancellation`)
-      .set('x-test-identity', of.office)
-      .send({ reversing, credits })
-      .expect(201)
+        try {
+          await office.query('begin')
+          await office.query("select set_config('app.user_id', 'jonas', true)")
+          await office.query(
+            `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+             values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'jonas')`,
+            [of.id, of.customerId, today],
+          )
+          await office.query('commit')
+        } finally {
+          office.release()
+        }
+      }
 
-    const after = await book(of)
+      const asked = await http()
+        .post(`/documents/${final.id}/cancellation`)
+        .set('x-test-identity', of.office)
+        .send({})
+        .expect(409)
 
-    // A cancellation moves no cash: the payment is recorded again as the
-    // customer's credit, with a new line before the reversal of the old one,
-    // and the note stays taken.
-    expect(after.lines.map((line) => [line.kind, line.amountCents, line.balanceCents])).toEqual([
-      ['handover', 30_000, 30_000],
-      ['to_bank', -30_000, 0],
-      ['handover', 30_000, 30_000],
-      ['reversal', -30_000, 0],
-    ])
-    expect(after.notes).toEqual([])
-    expect(await balanceOf(of, '1000')).toBe(0)
-    // What is left on money in transit is the deposit on its way to the bank.
-    expect(await balanceOf(of, '1360')).toBe(30_000)
+      expect((asked.body as { message: string }).message).toContain(
+        'Barzahlung erfasst das Storno selbst neu',
+      )
 
-    const items = await http()
-      .get('/payments/open-items')
-      .set('x-test-identity', of.office)
-      .expect(200)
-    const body = items.body as {
-      credits: { creditCents: number }[]
-      invoices: { documentId: string; openCents: number }[]
-    }
+      const { reversing, credits } = asked.body as {
+        reversing: string[]
+        credits: Record<string, number>
+      }
 
-    expect(body.credits).toEqual([expect.objectContaining({ creditCents: 30_000 })])
-    expect(body.invoices.find((item) => item.documentId === progress.id)?.openCents).toBe(18_600)
-  })
+      expect(reversing).toEqual([paymentId])
+
+      await http()
+        .post(`/documents/${final.id}/cancellation`)
+        .set('x-test-identity', of.office)
+        .send({ reversing, credits })
+        .expect(201)
+
+      const after = await book(of)
+
+      // A cancellation moves no cash: the payment is recorded again as the
+      // customer's credit, with a new line before the reversal of the old one,
+      // and the note stays taken.
+      expect(after.lines.map((line) => [line.kind, line.amountCents, line.balanceCents])).toEqual([
+        ['handover', 30_000, 30_000],
+        ['to_bank', -30_000, 0],
+        ['handover', 30_000, 30_000],
+        ['reversal', -30_000, 0],
+      ])
+      expect(after.notes).toEqual([])
+      expect(await balanceOf(of, '1000')).toBe(0)
+      // What is left on money in transit is the deposit on its way to the bank.
+      expect(await balanceOf(of, '1360')).toBe(30_000)
+
+      const items = await http()
+        .get('/payments/open-items')
+        .set('x-test-identity', of.office)
+        .expect(200)
+      const body = items.body as {
+        credits: { creditCents: number }[]
+      }
+
+      expect(body.credits).toEqual([expect.objectContaining({ creditCents: 30_000 })])
+      // The progress invoice asks again for what the payment had paid on it;
+      // the open items show no invoice of a restricted customer.
+      expect(await openOf(of, progress.id)).toBe(restricted ? 0 : 18_600)
+    },
+  )
 
   it('is removed by its author only, and only until the office took the money', async () => {
     const of = await business('Elektro Elf GmbH')
