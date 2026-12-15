@@ -27,6 +27,7 @@ import {
   SelectField,
   Status,
   Table,
+  useBand,
 } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
 import { FactList } from '@opengewerk/platform-web/office'
@@ -120,6 +121,8 @@ export function StateDutiesPanel({
   const [changing, setChanging] = useState<SiteStateDutyEntry | null>(null)
   const [all, setAll] = useState(false)
   const heading = useId()
+  // On a phone the duties taken over are cards, as the other tables are.
+  const asCards = useBand() === 'S'
 
   if ((maybeText(site, 'country') ?? 'DE') !== 'DE') {
     return null
@@ -194,15 +197,23 @@ export function StateDutiesPanel({
       >
         <div className="flex min-w-0 grow flex-col gap-px">
           <span className="text-[13px]">{label}</span>
+          {/* On a phone the interval goes under the name, which then has the width. */}
+          {asCards ? (
+            <span className="numeric text-[12px] text-ink-muted">
+              {intervalText(suggestion.system.intervalMonths)}
+            </span>
+          ) : null}
           {extra.map((part) => (
             <span key={part} className="text-[12px] text-ink-faint">
               {part}
             </span>
           ))}
         </div>
-        <span className="numeric w-[64px] shrink-0 text-[13px] text-ink-muted">
-          {intervalText(suggestion.system.intervalMonths)}
-        </span>
+        {asCards ? null : (
+          <span className="numeric w-[64px] shrink-0 text-[13px] text-ink-muted">
+            {intervalText(suggestion.system.intervalMonths)}
+          </span>
+        )}
         {writes ? (
           <Button
             size="small"
@@ -249,7 +260,45 @@ export function StateDutiesPanel({
         </p>
       ) : null}
 
-      {taken.length > 0 ? (
+      {taken.length > 0 && asCards ? (
+        <ul
+          className="m-0 list-none border-b border-line p-0"
+          aria-label="Übernommene Prüfpflichten des Landes"
+        >
+          {taken.map((duty) => (
+            <li
+              key={duty.id}
+              className="flex items-center gap-[10px] border-b border-row px-[14px] py-[9px] last:border-b-0"
+            >
+              <div className="flex min-w-0 grow flex-col gap-px">
+                <span className="font-medium">
+                  {stateLawInstallationKindLabels[duty.systemKind]}
+                </span>
+                {duty.installation === null ? null : (
+                  <span className="text-[12px] text-ink-faint">{duty.installation}</span>
+                )}
+                <span className="numeric text-[13px] text-ink-muted">
+                  {`${monthsText(duty.intervalMonths)} · zuletzt ${
+                    duty.lastInspectedOn === null ? 'nicht bekannt' : date(duty.lastInspectedOn)
+                  } · nächste ${date(duty.dueOn)}`}
+                </span>
+              </div>
+              {writes ? (
+                <IconButton
+                  label={`${stateLawInstallationKindLabels[duty.systemKind]} bearbeiten`}
+                  onClick={() => {
+                    setChanging(duty)
+                  }}
+                >
+                  <Pencil size={15} aria-hidden="true" />
+                </IconButton>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {taken.length > 0 && !asCards ? (
         <div className="px-[14px] pt-[10px]">
           <Table caption="Übernommene Prüfpflichten des Landes">
             <thead>
