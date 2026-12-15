@@ -24,6 +24,7 @@ export const readRights: Readonly<Record<string, Permission>> = {
   sites: 'site.read',
   site_tags: 'site.read',
   site_accesses: 'site.read',
+  site_state_duties: 'site.read',
   installations: 'installation.read',
   appliances: 'installation.read',
   distribution_boards: 'installation.read',

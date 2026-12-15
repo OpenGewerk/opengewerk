@@ -28,6 +28,8 @@ const writableFields = [
   'city',
   'country',
   'notes',
+  'federalState',
+  'buildingKind',
 ] as const
 
 @Controller('sites')

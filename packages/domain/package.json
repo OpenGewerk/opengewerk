@@ -11,6 +11,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./state-duty": {
+      "types": "./dist/state-duty.d.ts",
+      "default": "./dist/state-duty.js"
     }
   },
   "scripts": {

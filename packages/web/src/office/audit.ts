@@ -114,7 +114,7 @@ export const auditScreenWords: AuditScreenWords = {
   linkWords: (table) => links[table] ?? null,
   partsWords: {
     customers: 'mit Ansprechpartnern und Tags',
-    sites: 'mit Ansprechpartnern, Geräten, Tags und Zugängen',
+    sites: 'mit Ansprechpartnern, Geräten, Tags, Zugängen und Prüfpflichten des Landes',
     installations: 'mit Struktur, Mängeln und Etiketten',
     jobs: 'mit Notizen, Einteilung, Mängeln und Verlangen auf vorzeitigen Beginn',
     documents: 'mit Positionen, Unterschrift, Belehrungen, Herkunft und Zahlungen',

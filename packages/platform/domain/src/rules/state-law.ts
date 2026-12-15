@@ -748,3 +748,5 @@ export function inForce<Entry extends StateLawEntry>(
       (entry.validUntil === null || on <= entry.validUntil),
   )
 }
+
+export { federalStateOfPostalCode, postalCodeTablesOf } from './postal-codes.js'

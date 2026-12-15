@@ -89,5 +89,7 @@ await checkWidths({
     'Eintragen',
     'Geld entgegennehmen',
     'Barzahlung vermerken',
+    // Taking an inspection of the state over at a site (#1293).
+    'Übernehmen',
   ],
 })

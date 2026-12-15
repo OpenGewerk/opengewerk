@@ -207,6 +207,18 @@
       "responsible": "lead",
       "actions": ["task"],
       "taskTitle": "Zahlung nachgehen: {quelle}"
+    },
+    {
+      "key": "state_inspection.recurring",
+      "trade": null,
+      "title": "Prüfung nach Landesrecht",
+      "about": "Kommt aus jeder Prüfpflicht des Landes, die das Büro an einem Objekt übernommen hat: fällig eine Frist nach der letzten Prüfung, ohne bekannte letzte Prüfung am Tag der Übernahme. Rechtzeitig davor entsteht eine Aufgabe, die Prüfung zu veranlassen; wer prüfen darf, steht an der Pflicht. Trägt das Büro eine neue letzte Prüfung ein, wandert die Frist mit; ist die Pflicht entfernt oder das Objekt gelöscht, entfällt sie.",
+      "source": "state_inspection",
+      "intervalDays": null,
+      "leadDays": 90,
+      "responsible": "lead",
+      "actions": ["task", "reminder"],
+      "taskTitle": "Prüfung nach Landesrecht veranlassen: {quelle}"
     }
   ]
 }

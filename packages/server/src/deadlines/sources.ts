@@ -34,6 +34,7 @@ import {
   termEndOn,
   warrantyTerms,
 } from '@opengewerk/domain'
+import { stateDutyDueOn, stateLawInstallationKindLabels } from '@opengewerk/domain/state-duty'
 import { type SourceQuery, stockLevels } from '@opengewerk/platform-server'
 import { and, desc, eq, inArray, isNotNull, isNull, type SQL, sql } from 'drizzle-orm'
 
@@ -1098,6 +1099,67 @@ export const openReceivables: SourceQuery<DeadlineValues> = async (tx) => {
   )
 }
 
+/**
+ * The inspections of a state's ordinance the office took over at a site
+ * (#1293): one source for each living duty of a living site of a living
+ * customer, named by the kind of installation and the site, as
+ * "Brandmeldeanlagen am Objekt Markt Lindenthal", or by the installation it
+ * hangs on where it hangs on one. Due an interval after the last inspection,
+ * or on the day it was taken over where none is known (`stateDutyDueOn`); a
+ * new last inspection moves it, and the duty removed or its site, customer or
+ * installation deleted lets it drop. The duty names nobody, so the kind gives
+ * it to the owner.
+ */
+export const stateInspectionsDue: SourceQuery<DeadlineValues> = async (tx) => {
+  const { rows } = await tx.execute<{
+    id: string
+    system_kind: keyof typeof stateLawInstallationKindLabels
+    interval_months: number
+    last_inspected_on: string | null
+    taken_over_on: string
+    installation_id: string | null
+    installation: string | null
+    site_id: string
+    site: string
+    customer_id: string
+  }>(sql`
+    select d.id, d.system_kind, d.interval_months, d.last_inspected_on::text as last_inspected_on,
+           d.taken_over_on::text as taken_over_on, i.id as installation_id,
+           i.designation as installation, s.id as site_id, s.designation as site, s.customer_id
+      from site_state_duties d
+      join sites s on s.id = d.site_id and s.deleted_at is null
+      join customers c on c.id = s.customer_id and c.deleted_at is null
+      left join installations i on i.id = d.installation_id
+     where d.deleted_at is null
+       and (d.installation_id is null or i.deleted_at is null)`)
+
+  return rows.map((row) => {
+    const lastInspectedOn = row.last_inspected_on as IsoDate | null
+    const takenOverOn = row.taken_over_on as IsoDate
+    const kind = stateLawInstallationKindLabels[row.system_kind]
+    const what = row.installation === null ? kind : `${kind}, ${row.installation}`
+
+    return {
+      sourceId: row.id,
+      sourceLabel: `${what} am Objekt ${row.site}`,
+      anchorOn: lastInspectedOn ?? takenOverOn,
+      namedDueOn: stateDutyDueOn({
+        intervalMonths: Number(row.interval_months),
+        lastInspectedOn,
+        takenOverOn,
+      }),
+      naturalUserId: null,
+      values: {
+        documentId: null,
+        installationId: row.installation_id as InstallationId | null,
+        customerId: row.customer_id as CustomerId,
+        siteId: row.site_id as SiteId,
+        jobId: null,
+      },
+    }
+  })
+}
+
 /** Every source there is, by the name a kind gives it. */
 export const deadlineSourceQueries: Readonly<Record<DeadlineSource, SourceQuery<DeadlineValues>>> =
   {
@@ -1121,4 +1183,5 @@ export const deadlineSourceQueries: Readonly<Record<DeadlineSource, SourceQuery<
     person: erasablePeople,
     site: erasableSites,
     receivable: openReceivables,
+    state_inspection: stateInspectionsDue,
   }

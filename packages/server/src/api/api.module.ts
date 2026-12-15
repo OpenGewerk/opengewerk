@@ -103,6 +103,7 @@ import { ReportFieldsController } from './report-fields.controller.js'
 import { SettingsController } from './settings.controller.js'
 import { SECRETS } from './handed-in.js'
 import { SiteAccessesController } from './site-accesses.controller.js'
+import { SiteStateDutiesController } from './site-state-duties.controller.js'
 import { SitesController } from './sites.controller.js'
 import { SuppliersController } from './suppliers.controller.js'
 import { syncRoutes } from './sync-routes.js'
@@ -343,6 +344,7 @@ export class ApiModule {
         ...stocking.controllers,
         ...filingPeople.controllers,
         SitesController,
+        SiteStateDutiesController,
         SiteAccessesController,
         InstallationsController,
         CircuitChartController,

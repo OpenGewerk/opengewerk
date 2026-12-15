@@ -1,0 +1,400 @@
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import type { TenantId } from '@opengewerk/domain'
+import { Database, newId } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { todayInGermany } from '../today.js'
+import { ApiModule } from './api.module.js'
+import { as, testIdentities as identities } from './test-identity.js'
+
+/**
+ * The inspections of a state's ordinance taken over at a site (#1293): the
+ * owner and the office take one over for the state and the kind of the site,
+ * judged against the package of the day; whoever may see the site reads
+ * them; a duty hangs on an installation of the same site or on none.
+ */
+
+const north = { id: newId<'tenant'>() as TenantId, name: 'Elektro Nord GmbH' }
+const south = { id: newId<'tenant'>() as TenantId, name: 'Elektro Süd GmbH' }
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+
+const office = (tenant: TenantId = north.id) => as(tenant, 'office')
+const technician = (tenant: TenantId = north.id) => as(tenant, 'technician')
+
+function http() {
+  return request(app.getHttpServer())
+}
+
+async function post(path: string, body: Record<string, unknown>, who = office()) {
+  const answer = await http().post(path).set('x-test-identity', who).send(body).expect(201)
+
+  return String((answer.body as { id: string }).id)
+}
+
+function refusal(answer: { body: unknown }): string {
+  return String((answer.body as { message?: string }).message)
+}
+
+const fireAlarm = { ruleKey: 'technical_installations', systemKind: 'fire_alarm' }
+
+let customer = ''
+let market = ''
+let cabinet = ''
+let elsewhere = ''
+let foreignCabinet = ''
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  await admin.query('insert into tenants (id, name) values ($1, $2), ($3, $4)', [
+    north.id,
+    north.name,
+    south.id,
+    south.name,
+  ])
+
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [ApiModule.create(database, identities)],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+
+  customer = await post('/customers', { kind: 'business', name: 'Lindenthaler Einzelhandel GmbH' })
+  elsewhere = await post('/sites', {
+    customerId: customer,
+    designation: 'Lager',
+    postalCode: '50931',
+  })
+  foreignCabinet = await post('/installations', {
+    siteId: elsewhere,
+    kind: 'meter_cabinet',
+    designation: 'Zählerschrank, Lager',
+  })
+})
+
+beforeEach(async () => {
+  await admin.query(
+    `begin; set local session_replication_role = replica; delete from site_state_duties; commit;`,
+  )
+  market = await post('/sites', {
+    customerId: customer,
+    designation: 'Markt Lindenthal',
+    postalCode: '50931',
+    city: 'Köln',
+    buildingKind: 'retail',
+  })
+  cabinet = await post('/installations', {
+    siteId: market,
+    kind: 'meter_cabinet',
+    designation: 'Hauptverteilung, Keller',
+  })
+})
+
+afterAll(async () => {
+  await app.close()
+  await database.close()
+  await admin.end()
+})
+
+describe('taking an inspection of a state over at a site', () => {
+  it('keeps what the ordinance of the state of the postal code says, due an interval after the last inspection', async () => {
+    const answer = await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...fireAlarm, installationId: cabinet, lastInspectedOn: '2024-06-18' })
+      .expect(201)
+
+    expect(answer.body).toMatchObject({
+      siteId: market,
+      installationId: cabinet,
+      installation: 'Hauptverteilung, Keller',
+      state: 'DE-NW',
+      buildingKind: 'retail',
+      systemKind: 'fire_alarm',
+      intervalMonths: 36,
+      intervalFromOrdinance: true,
+      inspector: 'certified_expert',
+      source: '§§ 1 und 2 PrüfVO NRW',
+      lastInspectedOn: '2024-06-18',
+      takenOverOn: todayInGermany(),
+      dueOn: '2027-06-18',
+    })
+
+    const listed = await http()
+      .get(`/sites/${market}/state-duties`)
+      .set('x-test-identity', technician())
+      .expect(200)
+
+    expect(listed.body).toEqual([expect.objectContaining({ systemKind: 'fire_alarm' })])
+  })
+
+  it('is due at once without a last inspection', async () => {
+    const answer = await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send(fireAlarm)
+      .expect(201)
+
+    expect(answer.body).toMatchObject({ lastInspectedOn: null, dueOn: todayInGermany() })
+  })
+
+  it('follows the state the office chose over the postal code', async () => {
+    await http()
+      .patch(`/sites/${market}`)
+      .set('x-test-identity', office())
+      .send({ federalState: 'DE-BY' })
+      .expect(200)
+
+    const answer = await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send(fireAlarm)
+      .expect(422)
+
+    expect(refusal(answer)).toBe('Diese Verordnung gilt in diesem Land heute nicht.')
+
+    await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ruleKey: 'safety_installations', systemKind: 'fire_alarm' })
+      .expect(201)
+    await http()
+      .patch(`/sites/${market}`)
+      .set('x-test-identity', office())
+      .send({ federalState: null })
+      .expect(200)
+  })
+
+  it('takes over nothing for a site without a state', async () => {
+    const nowhere = await post('/sites', {
+      customerId: customer,
+      designation: 'Ohne Postleitzahl',
+      buildingKind: 'retail',
+    })
+    const answer = await http()
+      .post(`/sites/${nowhere}/state-duties`)
+      .set('x-test-identity', office())
+      .send(fireAlarm)
+      .expect(422)
+
+    expect(refusal(answer)).toContain('kein Bundesland')
+  })
+
+  it('refuses a kind of building the ordinance does not name, and an installation it does not list', async () => {
+    const shop = await post('/sites', {
+      customerId: customer,
+      designation: 'Wohnhaus',
+      postalCode: '50931',
+    })
+
+    await http()
+      .post(`/sites/${shop}/state-duties`)
+      .set('x-test-identity', office())
+      .send(fireAlarm)
+      .expect(422)
+    await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...fireAlarm, systemKind: 'portable_extinguisher' })
+      .expect(422)
+  })
+
+  it('wants the interval in Bavaria, where the ordinance names none, and refuses another one elsewhere', async () => {
+    const munich = await post('/sites', {
+      customerId: customer,
+      designation: 'Schule',
+      postalCode: '80331',
+      buildingKind: 'school',
+    })
+    const lightning = { ruleKey: 'safety_installations', systemKind: 'lightning_protection' }
+
+    await http()
+      .post(`/sites/${munich}/state-duties`)
+      .set('x-test-identity', office())
+      .send(lightning)
+      .expect(422)
+
+    const answer = await http()
+      .post(`/sites/${munich}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...lightning, intervalMonths: 48 })
+      .expect(201)
+
+    expect(answer.body).toMatchObject({ intervalMonths: 48, intervalFromOrdinance: false })
+
+    await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...fireAlarm, intervalMonths: 12 })
+      .expect(422)
+  })
+
+  it('refuses the same duty twice while it lives, and takes it over again once removed', async () => {
+    const id = await post(`/sites/${market}/state-duties`, fireAlarm)
+
+    const twice = await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send(fireAlarm)
+      .expect(409)
+
+    expect(refusal(twice)).toBe('Diese Prüfpflicht ist am Objekt schon übernommen.')
+
+    await http()
+      .delete(`/sites/${market}/state-duties/${id}`)
+      .set('x-test-identity', office())
+      .expect(200)
+    await post(`/sites/${market}/state-duties`, fireAlarm)
+
+    const listed = await http()
+      .get(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .expect(200)
+
+    expect(listed.body).toHaveLength(1)
+  })
+
+  it('hangs a duty on an installation of the same site only', async () => {
+    await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...fireAlarm, installationId: foreignCabinet })
+      .expect(422)
+
+    const id = await post(`/sites/${market}/state-duties`, fireAlarm)
+
+    await http()
+      .patch(`/sites/${market}/state-duties/${id}`)
+      .set('x-test-identity', office())
+      .send({ installationId: foreignCabinet })
+      .expect(422)
+  })
+
+  it('refuses a last inspection in the future', async () => {
+    await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...fireAlarm, lastInspectedOn: '2999-01-01' })
+      .expect(422)
+  })
+})
+
+describe('changing a duty taken over', () => {
+  it('moves its next day with the last inspection', async () => {
+    const id = await post(`/sites/${market}/state-duties`, fireAlarm)
+    const answer = await http()
+      .patch(`/sites/${market}/state-duties/${id}`)
+      .set('x-test-identity', office())
+      .send({ lastInspectedOn: '2025-02-20', installationId: cabinet })
+      .expect(200)
+
+    expect(answer.body).toMatchObject({
+      lastInspectedOn: '2025-02-20',
+      dueOn: '2028-02-20',
+      installation: 'Hauptverteilung, Keller',
+    })
+  })
+
+  it('keeps the interval of the ordinance, and changes one the office set', async () => {
+    const id = await post(`/sites/${market}/state-duties`, fireAlarm)
+
+    await http()
+      .patch(`/sites/${market}/state-duties/${id}`)
+      .set('x-test-identity', office())
+      .send({ intervalMonths: 12 })
+      .expect(422)
+
+    const munich = await post('/sites', {
+      customerId: customer,
+      designation: 'Schule',
+      postalCode: '80331',
+      buildingKind: 'school',
+    })
+    const own = await post(`/sites/${munich}/state-duties`, {
+      ruleKey: 'safety_installations',
+      systemKind: 'fire_door',
+      intervalMonths: 12,
+    })
+    const answer = await http()
+      .patch(`/sites/${munich}/state-duties/${own}`)
+      .set('x-test-identity', office())
+      .send({ intervalMonths: 24 })
+      .expect(200)
+
+    expect(answer.body).toMatchObject({ intervalMonths: 24 })
+  })
+
+  it('finds no duty through another site', async () => {
+    const id = await post(`/sites/${market}/state-duties`, fireAlarm)
+
+    await http()
+      .patch(`/sites/${elsewhere}/state-duties/${id}`)
+      .set('x-test-identity', office())
+      .send({ lastInspectedOn: '2025-02-20' })
+      .expect(404)
+    await http()
+      .delete(`/sites/${elsewhere}/state-duties/${id}`)
+      .set('x-test-identity', office())
+      .expect(404)
+  })
+})
+
+describe('who may keep the duties of a state', () => {
+  it('lets the technician read them, but not take one over, change or remove one', async () => {
+    const id = await post(`/sites/${market}/state-duties`, fireAlarm)
+
+    await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', technician())
+      .send({ ...fireAlarm, systemKind: 'alarm' })
+      .expect(403)
+    await http()
+      .patch(`/sites/${market}/state-duties/${id}`)
+      .set('x-test-identity', technician())
+      .send({ lastInspectedOn: '2025-02-20' })
+      .expect(403)
+    await http()
+      .delete(`/sites/${market}/state-duties/${id}`)
+      .set('x-test-identity', technician())
+      .expect(403)
+  })
+
+  it('shows another business neither the site nor its duties', async () => {
+    await post(`/sites/${market}/state-duties`, fireAlarm)
+
+    await http()
+      .get(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office(south.id))
+      .expect(404)
+    await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office(south.id))
+      .send({ ...fireAlarm, systemKind: 'alarm' })
+      .expect(404)
+  })
+})
+
+describe('the state and the kind of a site', () => {
+  it('refuses a state or a kind that does not exist', async () => {
+    await http()
+      .patch(`/sites/${market}`)
+      .set('x-test-identity', office())
+      .send({ federalState: 'DE-XX' })
+      .expect(400)
+    await http()
+      .patch(`/sites/${market}`)
+      .set('x-test-identity', office())
+      .send({ buildingKind: 'any' })
+      .expect(400)
+  })
+})

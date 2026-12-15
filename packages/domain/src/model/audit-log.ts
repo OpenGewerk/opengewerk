@@ -95,6 +95,8 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
     { table: 'appliances', column: 'site_id' },
     { table: 'site_tags', column: 'site_id' },
     { table: 'site_accesses', column: 'site_id' },
+    // The inspections of the state taken over there (#1293).
+    { table: 'site_state_duties', column: 'site_id' },
   ],
   site_accesses: [
     { table: 'site_access_reveals', column: 'site_access_id' },

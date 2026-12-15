@@ -1,0 +1,59 @@
+import type { IsoDate } from '@opengewerk/domain'
+import type { SiteStateDuty } from '@opengewerk/domain/state-duty'
+import { request } from '@opengewerk/platform-web/sync'
+
+/**
+ * The inspections of a state's ordinance taken over at a site (#1293), as
+ * the server keeps them. Read and written straight at the route, like the
+ * grid operators: the office keeps them at a desk, and no device carries them.
+ */
+export interface SiteStateDutyEntry extends SiteStateDuty {
+  readonly dueOn: IsoDate
+  /** The installation it hangs on, by its designation. */
+  readonly installation: string | null
+}
+
+export interface TakeOver {
+  readonly ruleKey: string
+  readonly systemKind: string
+  readonly installationId: string | null
+  readonly lastInspectedOn: IsoDate | null
+  /** Only where the ordinance names no interval. */
+  readonly intervalMonths: number | null
+}
+
+export type DutyChange = Partial<
+  Pick<TakeOver, 'installationId' | 'lastInspectedOn' | 'intervalMonths'>
+>
+
+function path(siteId: string, id?: string): string {
+  const base = `/sites/${encodeURIComponent(siteId)}/state-duties`
+
+  return id === undefined ? base : `${base}/${encodeURIComponent(id)}`
+}
+
+export function stateDuties(siteId: string): Promise<readonly SiteStateDutyEntry[]> {
+  return request<readonly SiteStateDutyEntry[]>(path(siteId))
+}
+
+export function takeOverDuty(siteId: string, values: TakeOver): Promise<SiteStateDutyEntry> {
+  return request<SiteStateDutyEntry>(path(siteId), {
+    method: 'POST',
+    body: JSON.stringify(values),
+  })
+}
+
+export function changeDuty(
+  siteId: string,
+  id: string,
+  values: DutyChange,
+): Promise<SiteStateDutyEntry> {
+  return request<SiteStateDutyEntry>(path(siteId, id), {
+    method: 'PATCH',
+    body: JSON.stringify(values),
+  })
+}
+
+export function removeDuty(siteId: string, id: string): Promise<unknown> {
+  return request(path(siteId, id), { method: 'DELETE' })
+}

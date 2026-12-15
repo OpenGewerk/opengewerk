@@ -1,0 +1,205 @@
+import type { TenantId } from '@opengewerk/domain'
+import { Database, newId } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+import { deadlines } from '../database/schema/index.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  shipRoles,
+} from '../database/test-database.js'
+import { type DeadlineRow, runDeadlinesOf } from './engine.js'
+
+/**
+ * The inspections of a state's ordinance taken over at a site as deadlines
+ * (#1293), run against a database: due an interval after the last
+ * inspection, or on the day taken over without one, the owner's, ninety days
+ * ahead. A new last inspection moves it; the duty removed or its site,
+ * customer or installation deleted lets it drop.
+ */
+
+const north = newId<'tenant'>() as TenantId
+const south = newId<'tenant'>() as TenantId
+
+let admin: Pool
+let database: Database
+
+/** Long before the reminder, like the other tests of the engine. */
+const early = new Date('2026-12-15T08:00:00Z')
+
+const place = {
+  customer: newId<'customer'>(),
+  site: newId<'site'>(),
+  installation: newId<'installation'>(),
+}
+
+async function aDuty(over: {
+  last?: string | null
+  interval?: number
+  installation?: string | null
+}): Promise<string> {
+  const id = newId<'site-state-duty'>()
+
+  await admin.query(
+    `insert into site_state_duties
+       (id, tenant_id, site_id, installation_id, state, rule_key, rule_valid_from, building_kind,
+        system_kind, interval_months, interval_from_ordinance, inspector, retention_years, source,
+        law, last_inspected_on, taken_over_on)
+     values ($1, $2, $3, $4, 'DE-NW', 'technical_installations', '2009-12-28', 'retail',
+             'fire_alarm', $5, true, 'certified_expert', 6, '§§ 1 und 2 PrüfVO NRW',
+             'Prüfverordnung NRW', $6, '2026-12-15')`,
+    [
+      id,
+      north,
+      place.site,
+      over.installation === undefined ? null : over.installation,
+      over.interval ?? 36,
+      over.last === undefined ? '2025-02-20' : over.last,
+    ],
+  )
+
+  return id
+}
+
+async function kept(tenant: TenantId = north): Promise<DeadlineRow[]> {
+  return database.forTenant({ tenantId: tenant }, (tx) => tx.select().from(deadlines))
+}
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  await admin.query('insert into tenants (id, name) values ($1, $2), ($3, $4)', [
+    north,
+    'Elektro Nord GmbH',
+    south,
+    'Elektro Süd GmbH',
+  ])
+  await shipRoles(admin, north, south)
+  database = Database.connect(applicationDatabaseUrl())
+})
+
+beforeEach(async () => {
+  await admin.query(
+    `begin; set local session_replication_role = replica;
+     delete from deadlines; delete from tasks; delete from site_state_duties;
+     delete from installations; delete from sites; delete from customers;
+     commit;`,
+  )
+  await admin.query(
+    `insert into customers (id, tenant_id, kind, name) values ($1, $2, 'business', 'Lindenthaler Einzelhandel GmbH')`,
+    [place.customer, north],
+  )
+  await admin.query(
+    `insert into sites (id, tenant_id, customer_id, designation, postal_code, building_kind)
+     values ($1, $2, $3, 'Markt Lindenthal', '50931', 'retail')`,
+    [place.site, north, place.customer],
+  )
+  await admin.query(
+    `insert into installations (id, tenant_id, site_id, kind, designation)
+     values ($1, $2, $3, 'meter_cabinet', 'Hauptverteilung, Keller')`,
+    [place.installation, north, place.site],
+  )
+})
+
+afterAll(async () => {
+  await database.close()
+  await admin.end()
+})
+
+describe('an inspection of a state taken over at a site', () => {
+  it('is due an interval after the last inspection, named by the installation kind and the site', async () => {
+    const duty = await aDuty({})
+
+    expect(await runDeadlinesOf({ database }, north, early)).toMatchObject({ created: 1 })
+    expect(await kept()).toEqual([
+      expect.objectContaining({
+        kind: 'state_inspection.recurring',
+        sourceId: duty,
+        sourceLabel: 'Brandmeldeanlagen am Objekt Markt Lindenthal',
+        customerId: place.customer,
+        siteId: place.site,
+        installationId: null,
+        anchorOn: '2025-02-20',
+        dueOn: '2028-02-20',
+        naturalUserId: null,
+        status: 'open',
+      }),
+    ])
+    // Only in its own business.
+    expect(await kept(south)).toEqual([])
+  })
+
+  it('is due on the day it was taken over without a last inspection', async () => {
+    await aDuty({ last: null })
+    await runDeadlinesOf({ database }, north, early)
+
+    expect(await kept()).toEqual([
+      expect.objectContaining({ anchorOn: '2026-12-15', dueOn: '2026-12-15' }),
+    ])
+  })
+
+  it('names the installation it hangs on', async () => {
+    await aDuty({ installation: place.installation })
+    await runDeadlinesOf({ database }, north, early)
+
+    expect(await kept()).toEqual([
+      expect.objectContaining({
+        sourceLabel: 'Brandmeldeanlagen, Hauptverteilung, Keller am Objekt Markt Lindenthal',
+        installationId: place.installation,
+      }),
+    ])
+  })
+
+  it('moves with a new last inspection', async () => {
+    const duty = await aDuty({})
+
+    await runDeadlinesOf({ database }, north, early)
+    await admin.query(
+      `update site_state_duties set last_inspected_on = '2026-06-01' where id = $1`,
+      [duty],
+    )
+    await runDeadlinesOf({ database }, north, early)
+
+    expect(await kept()).toEqual([
+      expect.objectContaining({ anchorOn: '2026-06-01', dueOn: '2029-06-01', status: 'open' }),
+    ])
+  })
+
+  it('drops when the duty is removed', async () => {
+    const duty = await aDuty({})
+
+    await runDeadlinesOf({ database }, north, early)
+    await admin.query(`update site_state_duties set deleted_at = now() where id = $1`, [duty])
+    await runDeadlinesOf({ database }, north, early)
+
+    expect((await kept()).filter((row) => row.status === 'open')).toEqual([])
+  })
+
+  it('drops with its site, with its customer and with the installation it hangs on', async () => {
+    for (const [table, id] of [
+      ['sites', place.site],
+      ['customers', place.customer],
+      ['installations', place.installation],
+    ] as const) {
+      await admin.query(
+        `begin; set local session_replication_role = replica;
+         delete from deadlines; delete from site_state_duties;
+         update sites set deleted_at = null; update customers set deleted_at = null;
+         update installations set deleted_at = null; commit;`,
+      )
+      await aDuty({ installation: place.installation })
+      await runDeadlinesOf({ database }, north, early)
+      expect(await kept()).toHaveLength(1)
+
+      await admin.query(`update ${table} set deleted_at = now() where id = $1`, [id])
+      await runDeadlinesOf({ database }, north, early)
+
+      expect(
+        (await kept()).filter((row) => row.status === 'open'),
+        table,
+      ).toEqual([])
+    }
+  })
+})

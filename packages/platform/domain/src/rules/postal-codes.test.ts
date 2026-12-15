@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest'
+
+import postalCodes from './state-law/postal-codes.json' with { type: 'json' }
+import { RuleError } from './rule.js'
+import { federalStateOfPostalCode, postalCodeTablesOf } from './state-law.js'
+
+describe('the state a postal code lies in (opengewerk#1293)', () => {
+  it('answers by the area where the whole area lies in one state', () => {
+    expect(federalStateOfPostalCode('50931')).toBe('DE-NW')
+    expect(federalStateOfPostalCode('68535')).toBe('DE-BW')
+    expect(federalStateOfPostalCode('10115')).toBe('DE-BE')
+    expect(federalStateOfPostalCode('80331')).toBe('DE-BY')
+    expect(federalStateOfPostalCode('01067')).toBe('DE-SN')
+  })
+
+  it('answers by the code in an area that reaches over a border', () => {
+    const [code, state] = Object.entries(postalCodes.codes)[0] ?? []
+
+    expect(code).toBeDefined()
+    expect(
+      postalCodes.prefixes[(code ?? '').slice(0, 3) as keyof typeof postalCodes.prefixes],
+    ).toBeUndefined()
+    expect(federalStateOfPostalCode(code)).toBe(state)
+  })
+
+  it('answers nothing for a code of a mixed area that the table does not name', () => {
+    const mixed = Object.keys(postalCodes.codes)[0]?.slice(0, 3) ?? ''
+    const named = new Set(Object.keys(postalCodes.codes))
+    const unnamed = Array.from(
+      { length: 100 },
+      (_, index) => `${mixed}${String(index).padStart(2, '0')}`,
+    ).find((code) => !named.has(code))
+
+    expect(unnamed).toBeDefined()
+    expect(federalStateOfPostalCode(unnamed)).toBeNull()
+  })
+
+  it('answers nothing for what is not five digits, and reads past spaces', () => {
+    expect(federalStateOfPostalCode(null)).toBeNull()
+    expect(federalStateOfPostalCode('')).toBeNull()
+    expect(federalStateOfPostalCode('5093')).toBeNull()
+    expect(federalStateOfPostalCode('509310')).toBeNull()
+    expect(federalStateOfPostalCode('A-1010')).toBeNull()
+    expect(federalStateOfPostalCode(' 50931 ')).toBe('DE-NW')
+  })
+
+  it('names the source of the data', () => {
+    expect(postalCodes.note).toContain('GeoNames (geonames.org), CC BY 4.0')
+  })
+})
+
+describe('a table of postal codes is refused when it is wrong', () => {
+  const base = { package: 'postal-codes', note: '', researched: '2026-12-15' }
+
+  it('refuses a state that does not exist', () => {
+    expect(() => postalCodeTablesOf({ ...base, prefixes: { '509': 'DE-XX' }, codes: {} })).toThrow(
+      RuleError,
+    )
+  })
+
+  it('refuses an area or a code of the wrong length', () => {
+    expect(() => postalCodeTablesOf({ ...base, prefixes: { '5093': 'DE-NW' }, codes: {} })).toThrow(
+      RuleError,
+    )
+    expect(() => postalCodeTablesOf({ ...base, prefixes: {}, codes: { '5093': 'DE-NW' } })).toThrow(
+      RuleError,
+    )
+  })
+
+  it('refuses a code listed on its own in an area of one state', () => {
+    expect(() =>
+      postalCodeTablesOf({ ...base, prefixes: { '509': 'DE-NW' }, codes: { '50931': 'DE-RP' } }),
+    ).toThrow(RuleError)
+    expect(() =>
+      postalCodeTablesOf({ ...base, prefixes: { '509': 'DE-NW' }, codes: { '51931': 'DE-RP' } }),
+    ).not.toThrow()
+  })
+})

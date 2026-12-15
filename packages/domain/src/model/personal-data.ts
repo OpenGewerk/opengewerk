@@ -373,6 +373,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   site_access_deliveries: ofPerson('site_access_id', 'user_id'),
   site_access_reveals: ofPerson('site_access_id', 'user_id'),
   site_accesses: { about: ['customer'], columns: ['site_id', 'designation', 'hint'] },
+  site_state_duties: { about: ['customer'], columns: ['site_id', 'installation_id'] },
   site_tags: { about: ['customer'], columns: ['site_id'] },
   sites: {
     about: ['customer'],

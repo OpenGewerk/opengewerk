@@ -20,6 +20,7 @@ export type DocumentSnapshotId = Id<'document-snapshot'>
 export type DocumentFileId = Id<'document-file'>
 export type TextSnippetId = Id<'text-snippet'>
 export type GridOperatorId = Id<'grid-operator'>
+export type SiteStateDutyId = Id<'site-state-duty'>
 export type FundingProgramId = Id<'funding-program'>
 export type MaintenanceContractId = Id<'maintenance-contract'>
 export type ProspectId = Id<'prospect'>
