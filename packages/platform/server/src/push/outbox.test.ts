@@ -215,6 +215,86 @@ describe('writing a message', () => {
     expect(await store.write(database, north.id, aDraft(), new Date())).toHaveLength(1)
   })
 
+  it('asks the application in the writing transaction, and writes nothing when it says no', async () => {
+    await aDevice('lena')
+    const asked: string[] = []
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          within: (tx) => {
+            asked.push(typeof tx.execute)
+
+            return Promise.resolve(false)
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+    expect(asked).toHaveLength(1)
+    expect(await messages()).toEqual([])
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({ within: () => Promise.resolve(true) }),
+        new Date(),
+      ),
+    ).toHaveLength(1)
+  })
+
+  it('asks the application nothing where no device is reached', async () => {
+    let asked = 0
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          within: () => {
+            asked += 1
+
+            return Promise.resolve(true)
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+    expect(asked).toBe(0)
+  })
+
+  it('takes back what the application wrote when the messages cannot be written', async () => {
+    await aDevice('lena')
+
+    await expect(
+      store.write(
+        database,
+        north.id,
+        aDraft({
+          expiresAt: new Date(Number.NaN),
+          within: async (tx) => {
+            await tx
+              .insert(pushOptOuts)
+              .values({ tenantId: north.id, userId: 'lena', occasion: 'visit_announced' })
+
+            return true
+          },
+        }),
+        new Date(),
+      ),
+    ).rejects.toThrow()
+
+    const kept = await database.forTenant({ tenantId: north.id }, (tx) =>
+      tx.select().from(pushOptOuts),
+    )
+
+    expect(kept).toEqual([])
+    expect(await messages()).toEqual([])
+  })
+
   it('writes once per cause and device, however often it is asked', async () => {
     await aDevice('lena')
     const draft = aDraft()

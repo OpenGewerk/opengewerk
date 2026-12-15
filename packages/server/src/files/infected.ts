@@ -97,7 +97,9 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       identity.userId,
     )
 
-    const today = todayInGermany()
+    // The day of the finding, which the mail and the push name and are told
+    // once by. The day of the task is read again behind the lock.
+    const foundOn = todayInGermany()
     const line = findingLine(sender?.name, file)
 
     // Written by the server, not by the sender: the task has no author
@@ -119,6 +121,10 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtextextended(${`infected:${identity.tenantId}`}, 0))`,
           )
+          // After the lock, which may have waited past midnight: the task is
+          // the one of the day it is written on, for who leads the business
+          // on it (CodeRabbit on #1302).
+          const today = todayInGermany()
           const leads = await leadsOn(tx, identity.tenantId, today)
           for (const lead of leads) {
             // Today's task, done or not: a finding after it was ticked off goes
@@ -178,7 +184,7 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       console.error('Die Aufgabe zu einem Fund ließ sich nicht schreiben.', error)
       told = await database
         .forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) =>
-          (await leadsOn(tx, identity.tenantId, today)).map((lead) => lead.userId),
+          (await leadsOn(tx, identity.tenantId, todayInGermany())).map((lead) => lead.userId),
         )
         .catch((reading: unknown) => {
           console.error('Wer den Betrieb führt, ließ sich für die Meldung nicht lesen.', reading)
@@ -193,7 +199,7 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       await tellInfectedFile(
         database,
         identity.tenantId,
-        { userId, day: today, finding: line },
+        { userId, day: foundOn, finding: line },
         origin,
       )
     }

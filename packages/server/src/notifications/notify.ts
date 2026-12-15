@@ -61,6 +61,7 @@ import {
   taskDueMessage,
 } from './templates.js'
 import { customerDeleted, customerErased, customerRestricted } from '../privacy/customer-erasure.js'
+import { todayInGermany } from '../today.js'
 import { Overtaken, unlessOvertaken } from './overtaken.js'
 
 /**
@@ -1146,15 +1147,20 @@ export async function deadlineDue(
 }
 
 /**
- * Whether a person still leads the business on a day: an owner, not shut
- * out, and not past the last day. Who gets the task of a refused file is who
- * gets its mail and its push (#1299).
+ * Whether a person still leads the business: an owner, not shut out, and not
+ * past the last day, which counts as a day at work. Who gets the task of a
+ * refused file is who gets its mail and its push (#1299).
+ *
+ * Asked of the day it is when the message is written, not of the day of the
+ * finding, and in the transaction that writes it: the row of the membership
+ * is held (`for share`), so that shutting the person out waits for the
+ * message, or the message for it, and never both pass.
  */
 export async function leadsOn(
   tx: TenantTransaction,
   tenantId: TenantId,
   userId: string,
-  day: IsoDate,
+  day: IsoDate = todayInGermany(),
 ): Promise<boolean> {
   const [lead] = await tx
     .select({ userId: memberships.userId })
@@ -1169,6 +1175,7 @@ export async function leadsOn(
       ),
     )
     .limit(1)
+    .for('share')
 
   return lead !== undefined
 }
@@ -1186,19 +1193,11 @@ export async function infectedFileByMail(
   const actor = { tenantId, reason: 'notification' }
 
   const found = await database.forTenant(actor, async (tx) => {
-    if (!(await leadsOn(tx, tenantId, notification.userId, notification.day))) {
-      return null
-    }
-
     const issuer = await issuerOf(tx, tenantId)
 
     // A refused file was sent by nobody in the name of the business.
     return { issuer, signature: await signatureFor(tx, tenantId, issuer, null) }
   })
-
-  if (!found) {
-    return []
-  }
 
   const account = (await accountsOf(database, [notification.userId], '')).get(notification.userId)
 
@@ -1214,8 +1213,14 @@ export async function infectedFileByMail(
     signature: found.signature,
   })
 
-  const written = await database.forTenant(actor, (tx) =>
-    tx
+  const written = await database.forTenant(actor, async (tx) => {
+    // Asked where the mail is written, with the membership held: one shut
+    // out meanwhile gets nothing (CodeRabbit on #1302).
+    if (!(await leadsOn(tx, tenantId, notification.userId))) {
+      return []
+    }
+
+    return tx
       .insert(mailOutbox)
       .values({
         tenantId,
@@ -1229,8 +1234,8 @@ export async function infectedFileByMail(
         body: text.body,
       })
       .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
-      .returning({ id: mailOutbox.id }),
-  )
+      .returning({ id: mailOutbox.id })
+  })
 
   return written.map((row) => row.id)
 }

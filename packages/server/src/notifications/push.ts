@@ -14,6 +14,7 @@ import type { Database, PushDraft, PushRules } from '@opengewerk/platform-server
 import { decisionNews, openRequest } from '../absences/leave-news.js'
 import { stillNews } from '../appointments/appointments.js'
 import { deadlineKinds } from '../deadlines/registry.js'
+import { infectedFileMarks } from '../database/schema/index.js'
 import { pushes } from '../push/outbox.js'
 import { causeOf, deadlineStillDue, leadsOn, type Notification, taskStillDue } from './notify.js'
 import {
@@ -271,7 +272,11 @@ export async function pushLeaveDecision(
 
 /**
  * The push of a refused file (#1299), to one who leads the business, while
- * the person does; it goes stale at the end of the day.
+ * the person does; it goes stale at the end of the day. Once per person and
+ * day, whatever devices come and go: a mark of the day is written in the
+ * transaction that writes the messages, and a mark already there writes
+ * none. That transaction asks whether the person still leads, with the
+ * membership held, as the mail does (CodeRabbit on #1302).
  */
 export async function pushInfectedFile(
   database: Database,
@@ -279,15 +284,6 @@ export async function pushInfectedFile(
   notification: Of<'infected_file'>,
   context: PushNotifyContext,
 ): Promise<readonly string[]> {
-  const actor = { tenantId, reason: 'notification' }
-  const leads = await database.forTenant(actor, (tx) =>
-    leadsOn(tx, tenantId, notification.userId, notification.day),
-  )
-
-  if (!leads) {
-    return []
-  }
-
   return writePush(
     database,
     tenantId,
@@ -298,6 +294,19 @@ export async function pushInfectedFile(
       text: infectedFilePush(),
       urls: links.infected_file,
       expiresAt: endOfDay(context.now),
+      within: async (tx) => {
+        if (!(await leadsOn(tx, tenantId, notification.userId))) {
+          return false
+        }
+
+        const marked = await tx
+          .insert(infectedFileMarks)
+          .values({ tenantId, userId: notification.userId, day: notification.day })
+          .onConflictDoNothing()
+          .returning({ id: infectedFileMarks.id })
+
+        return marked.length > 0
+      },
     },
     context.now,
   )

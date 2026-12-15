@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { RoleKey, TenantId } from '@opengewerk/domain'
+import { addDays, type RoleKey, type TenantId } from '@opengewerk/domain'
 import { Database, type FileScanner, FileStore, newId } from '@opengewerk/platform-server'
 import type { Pool, PoolClient } from 'pg'
 import request from 'supertest'
@@ -26,6 +26,7 @@ import {
 import { tasks } from '../database/schema/tasks.js'
 import { runDeadlineCycle } from '../deadlines/engine.js'
 import { tellInfectedFile } from '../notifications/infected-file.js'
+import { infectedFilePush } from '../notifications/templates.js'
 import { pushes as pushStoreOf } from '../push/outbox.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
@@ -434,8 +435,15 @@ describe('a refused file told by mail and by push (#1299)', () => {
 
     const rung = await pushes()
 
-    expect(rung.map((message) => message.user)).toEqual(['chefin', 'zweite'])
-    expect(rung[0]?.body).not.toContain('Max')
+    // Only that a file was refused, the same words for both: no sender, no
+    // signature and no checksum, neither in the title nor in the text.
+    expect(rung).toEqual([
+      { user: 'chefin', ...infectedFilePush() },
+      { user: 'zweite', ...infectedFilePush() },
+    ])
+    expect(rung.map((message) => `${message.title} ${message.body}`).join(' ')).not.toMatch(
+      /Max|Probe-Signatur|Prüfsumme/,
+    )
   })
 
   it('rings no device a second time the same day, though it was signed in again', async () => {
@@ -572,6 +580,28 @@ describe('a refused file told by mail and by push (#1299)', () => {
 
     expect(await mails()).toEqual([])
     expect(await pushes()).toEqual([])
+  })
+
+  it('asks who leads on the day the message is written, not on the day of the finding', async () => {
+    // A finding of yesterday, told today to an owner whose last day was
+    // yesterday: no longer at work, told neither way (CodeRabbit on #1302).
+    const yesterday = addDays(todayInGermany(), -1)
+
+    await admin.query(`update memberships set last_day = $1 where user_id = 'chefin'`, [yesterday])
+
+    try {
+      await tellInfectedFile(
+        database,
+        north.id,
+        { userId: 'chefin', day: yesterday, finding: '- Max Monteur: Probe-Signatur' },
+        '',
+      )
+
+      expect(await mails()).toEqual([])
+      expect(await pushes()).toEqual([])
+    } finally {
+      await admin.query(`update memberships set last_day = null where user_id = 'chefin'`)
+    }
   })
 
   it('lets the marks of the days before go with the pass over every business', async () => {

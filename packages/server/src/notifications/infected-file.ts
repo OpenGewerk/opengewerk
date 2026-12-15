@@ -1,39 +1,9 @@
 import type { IsoDate, TenantId } from '@opengewerk/domain'
 import type { Database } from '@opengewerk/platform-server'
-import { and, eq, lt } from 'drizzle-orm'
+import { lt } from 'drizzle-orm'
 
 import { infectedFileMarks } from '../database/schema/index.js'
 import { notify, notifyPush } from './occasions.js'
-
-/** Whether a person was told of a refused file by push on a day. */
-async function toldByPush(
-  database: Database,
-  tenantId: TenantId,
-  userId: string,
-  day: IsoDate,
-): Promise<boolean> {
-  const [mark] = await database.forTenant({ tenantId, reason: 'notification' }, (tx) =>
-    tx
-      .select({ id: infectedFileMarks.id })
-      .from(infectedFileMarks)
-      .where(and(eq(infectedFileMarks.userId, userId), eq(infectedFileMarks.day, day)))
-      .limit(1),
-  )
-
-  return mark !== undefined
-}
-
-/** Marks a person told by push on a day. */
-async function markToldByPush(
-  database: Database,
-  tenantId: TenantId,
-  userId: string,
-  day: IsoDate,
-): Promise<void> {
-  await database.forTenant({ tenantId, reason: 'notification' }, (tx) =>
-    tx.insert(infectedFileMarks).values({ tenantId, userId, day }).onConflictDoNothing(),
-  )
-}
 
 /**
  * Lets the marks of the days before today go, for the pass over every
@@ -70,16 +40,12 @@ export async function tellInfectedFile(
     console.error('Die Meldung eines Funds ließ sich nicht als E-Mail schreiben.', error)
   }
 
-  // Marked only once a message is written: with no device signed in, or the
-  // occasion switched off, a device of later that day still rings, and a
-  // push that could not be written is tried again with the next finding.
-  // Two findings at once write each device's message once all the same.
+  // Marked in the transaction that writes the messages (`pushInfectedFile`):
+  // with no device signed in, or the occasion switched off, a device of later
+  // that day still rings, and a push that could not be written leaves no mark
+  // and is tried again with the next finding.
   try {
-    if (!(await toldByPush(database, tenantId, facts.userId, facts.day))) {
-      if ((await notifyPush(database, tenantId, notification, { now: new Date() })).length > 0) {
-        await markToldByPush(database, tenantId, facts.userId, facts.day)
-      }
-    }
+    await notifyPush(database, tenantId, notification, { now: new Date() })
   } catch (error) {
     console.error('Die Meldung eines Funds ließ sich nicht als Push schreiben.', error)
   }

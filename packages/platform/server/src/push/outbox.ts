@@ -60,6 +60,14 @@ export interface PushDraft<Entry extends string, Occasion extends string> {
    * still goes to no device that is signed out.
    */
   readonly always?: boolean
+  /**
+   * Asked in the transaction that writes the messages, once a device is
+   * reached and before anything is written: false writes none. What it
+   * writes itself stands or falls with the messages, so an application can
+   * keep a mark of its own that holds exactly when a message was written,
+   * and ask again what it asked before, with the locks it needs.
+   */
+  readonly within?: (tx: TenantTransaction) => Promise<boolean>
 }
 
 /** Why a message did not go out, and whether waiting can help. */
@@ -241,6 +249,10 @@ export function pushStore<const Entry extends string, const Occasion extends str
         const reached = live.filter((device) => entries.has(device.id))
 
         if (reached.length === 0) {
+          return []
+        }
+
+        if (draft.within !== undefined && !(await draft.within(tx))) {
           return []
         }
 
