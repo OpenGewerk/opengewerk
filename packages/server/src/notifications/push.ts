@@ -10,6 +10,7 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import type { Database, PushDraft, PushRules } from '@opengewerk/platform-server'
+import { and, eq } from 'drizzle-orm'
 
 import { decisionNews, openRequest } from '../absences/leave-news.js'
 import { stillNews } from '../appointments/appointments.js'
@@ -294,9 +295,23 @@ export async function pushInfectedFile(
       text: infectedFilePush(),
       urls: links.infected_file,
       expiresAt: endOfDay(context.now),
-      // The membership held ahead of the write locks of the tenant, in the
-      // order shutting somebody out takes them (security review of #1302).
-      before: (tx) => leadsOn(tx, tenantId, notification.userId),
+      // A mark of the day already there writes nothing, read before any lock;
+      // then the membership held ahead of the write locks of the tenant, in
+      // the order shutting somebody out takes them (security review of #1302).
+      before: async (tx) => {
+        const [told] = await tx
+          .select({ id: infectedFileMarks.id })
+          .from(infectedFileMarks)
+          .where(
+            and(
+              eq(infectedFileMarks.userId, notification.userId),
+              eq(infectedFileMarks.day, notification.day),
+            ),
+          )
+          .limit(1)
+
+        return told === undefined && (await leadsOn(tx, tenantId, notification.userId))
+      },
       within: async (tx) => {
         const marked = await tx
           .insert(infectedFileMarks)

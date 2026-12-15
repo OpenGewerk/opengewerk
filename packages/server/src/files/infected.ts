@@ -97,9 +97,10 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       identity.userId,
     )
 
-    // The day of the finding, which the mail and the push name and are told
-    // once by. The day of the task is read again behind the lock.
-    const foundOn = todayInGermany()
+    // The day the mail and the push name and are told once by: the day of the
+    // task, read behind the lock (security review of #1302), so that a
+    // finding told past midnight is the next day's in all three.
+    let toldOn = todayInGermany()
     const line = findingLine(sender?.name, file)
 
     // Written by the server, not by the sender: the task has no author
@@ -125,6 +126,7 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
           // the one of the day it is written on, for who leads the business
           // on it (CodeRabbit on #1302).
           const today = todayInGermany()
+          toldOn = today
           const leads = await leadsOn(tx, identity.tenantId, today)
           for (const lead of leads) {
             // Today's task, done or not: a finding after it was ticked off goes
@@ -182,9 +184,10 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       // mail and the push are then all that tells of the finding.
       failed = { error }
       console.error('Die Aufgabe zu einem Fund ließ sich nicht schreiben.', error)
+      toldOn = todayInGermany()
       told = await database
         .forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) =>
-          (await leadsOn(tx, identity.tenantId, todayInGermany())).map((lead) => lead.userId),
+          (await leadsOn(tx, identity.tenantId, toldOn)).map((lead) => lead.userId),
         )
         .catch((reading: unknown) => {
           console.error('Wer den Betrieb führt, ließ sich für die Meldung nicht lesen.', reading)
@@ -199,7 +202,7 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       await tellInfectedFile(
         database,
         identity.tenantId,
-        { userId, day: foundOn, finding: line },
+        { userId, day: toldOn, finding: line },
         origin,
       )
     }
