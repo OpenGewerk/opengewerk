@@ -378,7 +378,7 @@ function check(condition: boolean, message: string): void {
 }
 
 function checkEntry(entry: StateLawEntry, where: string): void {
-  const name = `${where} ${entry.key}`
+  const name = `${where} ${entry.key} (${entry.state})`
 
   check(
     entry.key.length > 0 && !entry.key.includes('.'),
@@ -449,26 +449,33 @@ export function stateLawOf(files: {
 }): StateLaw {
   for (const entry of files.inspections.entries) {
     checkEntry(entry, 'Prüfpflicht')
-    check(entry.buildingKinds.length > 0, `Prüfpflicht ${entry.key}: Keine Gebäudeart.`)
-    check(entry.systems.length > 0, `Prüfpflicht ${entry.key}: Keine Anlage.`)
+    check(
+      entry.buildingKinds.length > 0,
+      `Prüfpflicht ${entry.key} (${entry.state}): Keine Gebäudeart.`,
+    )
+    check(entry.systems.length > 0, `Prüfpflicht ${entry.key} (${entry.state}): Keine Anlage.`)
 
     for (const kind of entry.buildingKinds) {
-      oneOf(kind, stateLawBuildingKinds, `Prüfpflicht ${entry.key}: ${kind} ist keine Gebäudeart.`)
+      oneOf(
+        kind,
+        stateLawBuildingKinds,
+        `Prüfpflicht ${entry.key} (${entry.state}): ${kind} ist keine Gebäudeart.`,
+      )
     }
 
     check(
       new Set(entry.buildingKinds).size === entry.buildingKinds.length,
-      `Prüfpflicht ${entry.key}: Eine Gebäudeart steht zweimal.`,
+      `Prüfpflicht ${entry.key} (${entry.state}): Eine Gebäudeart steht zweimal.`,
     )
 
     for (const [kind, threshold] of Object.entries(entry.thresholds ?? {})) {
       check(
         (entry.buildingKinds as readonly string[]).includes(kind),
-        `Prüfpflicht ${entry.key}: Die Schwelle für ${kind} gehört zu keiner ihrer Gebäudearten.`,
+        `Prüfpflicht ${entry.key} (${entry.state}): Die Schwelle für ${kind} gehört zu keiner ihrer Gebäudearten.`,
       )
       check(
         typeof threshold === 'string' && threshold.trim().length > 0,
-        `Prüfpflicht ${entry.key}: Die Schwelle für ${kind} ist kein Text.`,
+        `Prüfpflicht ${entry.key} (${entry.state}): Die Schwelle für ${kind} ist kein Text.`,
       )
     }
 
@@ -476,36 +483,36 @@ export function stateLawOf(files: {
 
     check(
       new Set(kinds).size === kinds.length,
-      `Prüfpflicht ${entry.key}: Eine Anlage steht zweimal.`,
+      `Prüfpflicht ${entry.key} (${entry.state}): Eine Anlage steht zweimal.`,
     )
 
     for (const installation of entry.systems) {
       oneOf(
         installation.kind,
         stateLawInstallationKinds,
-        `Prüfpflicht ${entry.key}: ${installation.kind} ist keine Anlage.`,
+        `Prüfpflicht ${entry.key} (${entry.state}): ${installation.kind} ist keine Anlage.`,
       )
       oneOf(
         installation.inspector,
         stateLawInspectors,
-        `Prüfpflicht ${entry.key}: ${installation.inspector} prüft nicht.`,
+        `Prüfpflicht ${entry.key} (${entry.state}): ${installation.inspector} prüft nicht.`,
       )
       check(
         installation.intervalMonths === null
           ? installation.inspector === 'skilled_person'
           : Number.isInteger(installation.intervalMonths) && installation.intervalMonths > 0,
-        `Prüfpflicht ${entry.key}: Die Frist von ${installation.kind} ist keine Zahl von Monaten, und ohne Frist prüfen nur Sachkundige.`,
+        `Prüfpflicht ${entry.key} (${entry.state}): Die Frist von ${installation.kind} ist keine Zahl von Monaten, und ohne Frist prüfen nur Sachkundige.`,
       )
       check(
         installation.recurringBySkilledPerson === undefined ||
           isBoolean(installation.recurringBySkilledPerson),
-        `Prüfpflicht ${entry.key}: recurringBySkilledPerson von ${installation.kind} ist weder true noch false.`,
+        `Prüfpflicht ${entry.key} (${entry.state}): recurringBySkilledPerson von ${installation.kind} ist weder true noch false.`,
       )
     }
 
     wholeOrNull(
       entry.retentionYears,
-      `Prüfpflicht ${entry.key}: Die Aufbewahrung ist keine Zahl von Jahren.`,
+      `Prüfpflicht ${entry.key} (${entry.state}): Die Aufbewahrung ist keine Zahl von Jahren.`,
     )
   }
 
@@ -514,75 +521,82 @@ export function stateLawOf(files: {
     oneOf(
       entry.rooms,
       smokeAlarmRooms,
-      `Rauchwarnmelder ${entry.key}: ${entry.rooms} sind keine Räume.`,
+      `Rauchwarnmelder ${entry.key} (${entry.state}): ${entry.rooms} sind keine Räume.`,
     )
     oneOf(
       entry.readiness,
       smokeAlarmReadiness,
-      `Rauchwarnmelder ${entry.key}: ${entry.readiness} ist keine Zuständigkeit.`,
+      `Rauchwarnmelder ${entry.key} (${entry.state}): ${entry.readiness} ist keine Zuständigkeit.`,
     )
     check(
       entry.retrofitUntil === null || isDay(entry.retrofitUntil),
-      `Rauchwarnmelder ${entry.key}: retrofitUntil ist kein Tag.`,
+      `Rauchwarnmelder ${entry.key} (${entry.state}): retrofitUntil ist kein Tag.`,
     )
     check(
       isBoolean(entry.beyondDwellings),
-      `Rauchwarnmelder ${entry.key}: beyondDwellings ist weder true noch false.`,
+      `Rauchwarnmelder ${entry.key} (${entry.state}): beyondDwellings ist weder true noch false.`,
     )
     check(
       entry.beyondDwellings === (entry.readinessBeyondDwellings !== null),
-      `Rauchwarnmelder ${entry.key}: Nur wer über Wohnungen hinausreicht, nennt, wer dort zuständig ist, und jeder solche nennt es.`,
+      `Rauchwarnmelder ${entry.key} (${entry.state}): Nur wer über Wohnungen hinausreicht, nennt, wer dort zuständig ist, und jeder solche nennt es.`,
     )
     if (entry.readinessBeyondDwellings !== null) {
       oneOf(
         entry.readinessBeyondDwellings,
         smokeAlarmReadiness,
-        `Rauchwarnmelder ${entry.key}: ${entry.readinessBeyondDwellings} ist keine Zuständigkeit.`,
+        `Rauchwarnmelder ${entry.key} (${entry.state}): ${entry.readinessBeyondDwellings} ist keine Zuständigkeit.`,
       )
     }
   }
 
   for (const entry of files.solar.entries) {
     checkEntry(entry, 'Solarpflicht')
-    check(isBoolean(entry.binding), `Solarpflicht ${entry.key}: binding ist weder true noch false.`)
+    check(
+      isBoolean(entry.binding),
+      `Solarpflicht ${entry.key} (${entry.state}): binding ist weder true noch false.`,
+    )
     oneOf(
       entry.trigger,
       solarTriggers,
-      `Solarpflicht ${entry.key}: ${entry.trigger} ist kein Anlass.`,
+      `Solarpflicht ${entry.key} (${entry.state}): ${entry.trigger} ist kein Anlass.`,
     )
-    oneOf(entry.use, solarUses, `Solarpflicht ${entry.key}: ${entry.use} ist keine Nutzung.`)
+    oneOf(
+      entry.use,
+      solarUses,
+      `Solarpflicht ${entry.key} (${entry.state}): ${entry.use} ist keine Nutzung.`,
+    )
     check(
       entry.shareBasisPoints === null ||
         (Number.isInteger(entry.shareBasisPoints) &&
           entry.shareBasisPoints > 0 &&
           entry.shareBasisPoints <= 10000),
-      `Solarpflicht ${entry.key}: Der Anteil liegt nicht zwischen 0 und 100 Prozent.`,
+      `Solarpflicht ${entry.key} (${entry.state}): Der Anteil liegt nicht zwischen 0 und 100 Prozent.`,
     )
     wholeOrNull(
       entry.parkingSpacesOver,
-      `Solarpflicht ${entry.key}: Die Zahl der Stellplätze ist keine Zahl.`,
+      `Solarpflicht ${entry.key} (${entry.state}): Die Zahl der Stellplätze ist keine Zahl.`,
     )
     if (entry.area !== null) {
       check(
         Number.isInteger(entry.area.squareMetres) && entry.area.squareMetres > 0,
-        `Solarpflicht ${entry.key}: Die Fläche ist keine Zahl.`,
+        `Solarpflicht ${entry.key} (${entry.state}): Die Fläche ist keine Zahl.`,
       )
       oneOf(
         entry.area.comparison,
         solarAreaComparisons,
-        `Solarpflicht ${entry.key}: ${entry.area.comparison} ist kein Vergleich.`,
+        `Solarpflicht ${entry.key} (${entry.state}): ${entry.area.comparison} ist kein Vergleich.`,
       )
     }
     wholeOrNull(
       entry.proofMonths,
-      `Solarpflicht ${entry.key}: Die Frist des Nachweises ist keine Zahl von Monaten.`,
+      `Solarpflicht ${entry.key} (${entry.state}): Die Frist des Nachweises ist keine Zahl von Monaten.`,
     )
     check(
       (entry.trigger === 'new_parking' ||
         entry.trigger === 'parking_renovation' ||
         entry.trigger === 'parking_extension') ===
         (entry.parkingSpacesOver !== null),
-      `Solarpflicht ${entry.key}: Nur eine Pflicht für Stellplätze nennt eine Zahl von Stellplätzen, und jede nennt eine.`,
+      `Solarpflicht ${entry.key} (${entry.state}): Nur eine Pflicht für Stellplätze nennt eine Zahl von Stellplätzen, und jede nennt eine.`,
     )
   }
 
@@ -590,51 +604,51 @@ export function stateLawOf(files: {
     checkEntry(entry, 'Bildungsurlaub')
     check(
       Number.isInteger(entry.days) && entry.days > 0,
-      `Bildungsurlaub ${entry.key}: Die Tage sind keine Zahl.`,
+      `Bildungsurlaub ${entry.key} (${entry.state}): Die Tage sind keine Zahl.`,
     )
     check(
       entry.periodYears === 1 || entry.periodYears === 2,
-      `Bildungsurlaub ${entry.key}: Der Zeitraum ist nicht ein oder zwei Jahre.`,
+      `Bildungsurlaub ${entry.key} (${entry.state}): Der Zeitraum ist nicht ein oder zwei Jahre.`,
     )
     oneOf(
       entry.periodStart,
       educationLeavePeriodStarts,
-      `Bildungsurlaub ${entry.key}: ${entry.periodStart} ist kein Beginn.`,
+      `Bildungsurlaub ${entry.key} (${entry.state}): ${entry.periodStart} ist kein Beginn.`,
     )
     check(
       (entry.periodYears === 1) === (entry.periodStart === 'calendar_year'),
-      `Bildungsurlaub ${entry.key}: Ein Zeitraum von einem Jahr ist das Kalenderjahr, einer von zwei Jahren beginnt anders.`,
+      `Bildungsurlaub ${entry.key} (${entry.state}): Ein Zeitraum von einem Jahr ist das Kalenderjahr, einer von zwei Jahren beginnt anders.`,
     )
     check(
       Number.isInteger(entry.waitingMonths) && entry.waitingMonths >= 0,
-      `Bildungsurlaub ${entry.key}: Die Wartezeit ist keine Zahl.`,
+      `Bildungsurlaub ${entry.key} (${entry.state}): Die Wartezeit ist keine Zahl.`,
     )
     check(
       Number.isInteger(entry.noticeWeeks) && entry.noticeWeeks > 0,
-      `Bildungsurlaub ${entry.key}: Die Frist der Ankündigung ist keine Zahl.`,
+      `Bildungsurlaub ${entry.key} (${entry.state}): Die Frist der Ankündigung ist keine Zahl.`,
     )
     oneOf(
       entry.deemedGranted,
       educationLeaveDeemedGranted,
-      `Bildungsurlaub ${entry.key}: ${entry.deemedGranted} ist keine Fiktion.`,
+      `Bildungsurlaub ${entry.key} (${entry.state}): ${entry.deemedGranted} ist keine Fiktion.`,
     )
     check(
       (entry.deemedGranted === 'never') === (entry.deemedGrantedWeeks === null),
-      `Bildungsurlaub ${entry.key}: Nur eine Fiktion nennt Wochen, und jede nennt welche.`,
+      `Bildungsurlaub ${entry.key} (${entry.state}): Nur eine Fiktion nennt Wochen, und jede nennt welche.`,
     )
     wholeOrNull(
       entry.deemedGrantedWeeks,
-      `Bildungsurlaub ${entry.key}: Die Wochen der Fiktion sind keine Zahl.`,
+      `Bildungsurlaub ${entry.key} (${entry.state}): Die Wochen der Fiktion sind keine Zahl.`,
     )
     if (entry.noClaim !== null) {
       check(
         Number.isInteger(entry.noClaim.employees) && entry.noClaim.employees > 0,
-        `Bildungsurlaub ${entry.key}: Die Zahl der Beschäftigten ist keine Zahl.`,
+        `Bildungsurlaub ${entry.key} (${entry.state}): Die Zahl der Beschäftigten ist keine Zahl.`,
       )
       oneOf(
         entry.noClaim.comparison,
         educationLeaveNoClaimComparisons,
-        `Bildungsurlaub ${entry.key}: ${entry.noClaim.comparison} ist kein Vergleich.`,
+        `Bildungsurlaub ${entry.key} (${entry.state}): ${entry.noClaim.comparison} ist kein Vergleich.`,
       )
     }
   }

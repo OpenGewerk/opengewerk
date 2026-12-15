@@ -12,9 +12,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Das Recht der Länder für alle 16 Länder im Fundament (#1292, ADR 0018): die gesetzlichen Feiertage, die Prüfung technischer
   Anlagen nach dem Bauordnungsrecht, die Rauchwarnmelder der Landesbauordnungen, die Solarpflicht und der
   Bildungsurlaub, je Land mit Fundstelle, Gesetz und dem Tag, ab dem und bis zu dem es gilt. Bisher stand nur das
-  Feiertagsrecht für alle Länder bereit, das Bauordnungsrecht nur für Baden-Württemberg in der Haustechnik. Jede Angabe
-  ist an der amtlichen Quelle des Landes gelesen und gegengelesen; ob sie jemand fachlich abgenommen hat, sagt sie
-  selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
+  Feiertagsrecht für alle Länder bereit, das Bauordnungsrecht nur für Baden-Württemberg in der Haustechnik. Gelesen
+  und gegengelesen ist an der amtlichen Quelle des Landes, mit zwei Ausnahmen, die der Eintrag selbst nennt: Prüfpflicht
+  und Rauchwarnmelder von Sachsen stehen aus einer Abschrift, das alte Bildungsfreistellungsgesetz von Rheinland-Pfalz
+  aus der Übersicht des Landesamts. Ob jemand eine Angabe fachlich abgenommen hat, sagt sie selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
   mit festem Ende ausläuft, legt der Workflow „Regelpakete erneuern“ ein Issue an. Die Feiertage liest die
   Handwerkersoftware jetzt von dort; was sie aus dem übrigen Recht macht, kommt mit #1293 bis #1295 in Phase 3.
 - Ein Kassenbuch ohne Kassenfunktion unter „Buchhaltung“ (#336). Jede Bewegung von Bargeld steht auf einer eigenen
