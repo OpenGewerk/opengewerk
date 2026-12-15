@@ -2,7 +2,7 @@
 status: angenommen
 date: 2026-12-15
 decision-makers: Projektleitung OpenGewerk
-consulted: Feature-Gliederung v2.110 (1.7, 3.2, 4.4, 5.2), Planungskonzept OpenGewerk Haustechnik (2.3, 10), ADR 0004, ADR 0010, Diskussion #1272
+consulted: Feature-Gliederung v2.110 (1.7, 3.2, 4.9, 5.1), Planungskonzept OpenGewerk Haustechnik (2.3, 10), ADR 0004, ADR 0010, Diskussion #1272
 informed: Mitwirkende der Organisation opengewerk
 ---
 
@@ -39,7 +39,7 @@ Gewählt: **Option 3**. Option 1 ist der Zustand, den die Entscheidung vom 15.12
 - **Der Wortschatz ist der des Bauordnungsrechts und des Arbeitsrechts**, nicht der einer Anwendung: Gebäudearten nach den Sonderbauten der Musterbauordnung, Anlagen nach den Prüfverordnungen, Prüfer nach Prüfsachverständigen, anerkannten Sachverständigen und Sachkundigen. Schwellen, unter denen eine Gebäudeart herausfällt, stehen als Text, weil nur wer das Gebäude kennt, sagen kann, ob es sie erreicht.
 - **Geprüft wird beim Laden.** `stateLawOf` lehnt einen falschen Eintrag mit Paket, Schlüssel und Grund ab, bevor eine Anwendung ihn liest: unbekanntes Land, Art oder Anlage, Ende vor Beginn, eine fehlende Fundstelle, sich überschneidende Fassungen, Felder, die nicht zum Anlass passen. `shippedStateLaw` ist das geprüfte Recht, das ausgeliefert wird.
 - **Was ein Text des Fundaments nicht sagen darf, gilt auch für die Daten.** Der Pakettest von `platform-domain` liest seit diesem ADR auch die JSON-Dateien.
-- **Die Anwendung entscheidet, was sie daraus macht.** Die Handwerkersoftware liest die Feiertage über den Hauptindex des Pakets (`stateHolidays`); der Rest des Landesrechts hat einen eigenen Einstieg, `@opengewerk/platform-domain/state-law`, damit eine Anwendung, die nur Tage zählt, ihn weder lädt noch prüft und baut die Oberflächen für Prüfvorschläge am Objekt, Bildungsurlaub und Solarhinweis in eigenen Issues; die Haustechnik bildet die Prüfpflichten auf ihre Anlagenarten und Gebäudearten ab und übernimmt Feiertage und Rauchwarnmelder in ihren Katalog.
+- **Die Anwendung entscheidet, was sie daraus macht.** Die Handwerkersoftware liest die Feiertage über den Hauptindex des Pakets (`stateHolidays`); der Rest des Landesrechts hat einen eigenen Einstieg, `@opengewerk/platform-domain/state-law`, damit eine Anwendung, die nur Tage zählt, ihn weder lädt noch prüft. Die Oberflächen für Prüfvorschläge am Objekt, Bildungsurlaub und Solarhinweis baut die Handwerkersoftware in eigenen Issues; die Haustechnik bildet die Prüfpflichten auf ihre Anlagenarten und Gebäudearten ab und übernimmt Feiertage und Rauchwarnmelder in ihren Katalog.
 - **Ein Ende wird angekündigt.** Der Workflow "Regelpakete erneuern" legt dreißig Tage vor dem Ende der letzten Fassung eines Eintrags ein Issue an, damit jemand im Gesetzblatt nachsieht, ob die Vorschrift verlängert, ersetzt oder ausgelaufen ist.
 - **Das Land bleibt `FederalState`.** `nationwide = 'DE'` und die Liste der Länder bleiben, wie sie sind; ein zweites Land bekommt seinen Geltungsbereich mit dem ADR zu Österreich.
 

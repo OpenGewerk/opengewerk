@@ -19,7 +19,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "at_least"
+        "comparison": "at_least",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -39,7 +40,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "at_least"
+        "comparison": "at_least",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -59,7 +61,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "at_least"
+        "comparison": "at_least",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -79,7 +82,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "at_least"
+        "comparison": "at_least",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -201,7 +205,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -221,7 +226,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -241,7 +247,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -295,7 +302,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "usable"
       },
       "proofMonths": null
     },
@@ -315,7 +323,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "usable"
       },
       "proofMonths": null
     },
@@ -335,7 +344,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "at_least"
+        "comparison": "at_least",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -440,7 +450,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "at_least"
+        "comparison": "at_least",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -460,7 +471,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "at_least"
+        "comparison": "at_least",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -514,7 +526,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "usable"
       },
       "proofMonths": null
     },
@@ -534,7 +547,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "usable"
       },
       "proofMonths": null
     },
@@ -554,7 +568,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "usable"
       },
       "proofMonths": null
     },
@@ -591,7 +606,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 100,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "usable"
       },
       "proofMonths": 3
     },
@@ -611,7 +627,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 100,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "usable"
       },
       "proofMonths": 3
     },
@@ -631,7 +648,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 100,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "usable"
       },
       "proofMonths": 3
     },
@@ -685,7 +703,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "at_least"
+        "comparison": "at_least",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -824,7 +843,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 100,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -844,7 +864,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 100,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -881,7 +902,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 100,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -901,7 +923,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 100,
-        "comparison": "over"
+        "comparison": "over",
+        "basis": "roof"
       },
       "proofMonths": null
     },
@@ -938,7 +961,8 @@
       "parkingSpacesOver": null,
       "area": {
         "squareMetres": 50,
-        "comparison": "at_least"
+        "comparison": "at_least",
+        "basis": "roof"
       },
       "proofMonths": null
     }

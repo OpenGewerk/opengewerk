@@ -436,7 +436,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "co_warning",
@@ -459,11 +460,6 @@
           "inspector": "certified_expert"
         },
         {
-          "kind": "manual_extinguishing",
-          "intervalMonths": 36,
-          "inspector": "certified_expert"
-        },
-        {
           "kind": "fire_alarm",
           "intervalMonths": 36,
           "inspector": "certified_expert"
@@ -479,13 +475,19 @@
           "inspector": "certified_expert"
         },
         {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
+        },
+        {
           "kind": "electrical_installation",
           "intervalMonths": 36,
           "inspector": "certified_expert"
         }
       ],
       "retentionYears": null,
-      "note": "Elektrische Anlagen einschließlich der Sicherheitsstromversorgung; Teilprüfungen sind unzulässig, der Bericht geht mit Mängelbericht auch an die Bauaufsicht. Eine Frist für die Aufbewahrung nennt § 2 nicht. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3)."
+      "note": "Elektrische Anlagen einschließlich der Sicherheitsstromversorgung; Teilprüfungen sind unzulässig, der Bericht geht mit Mängelbericht auch an die Bauaufsicht. Eine Frist für die Aufbewahrung nennt § 2 nicht. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3)."
     },
     {
       "key": "school_safety_power",
@@ -504,7 +506,7 @@
         }
       ],
       "retentionYears": null,
-      "note": "In allgemein- und berufsbildenden Schulen nur die Sicherheitsstromversorgung. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3)."
+      "note": "In allgemein- und berufsbildenden Schulen nur die Sicherheitsstromversorgung. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3)."
     },
     {
       "key": "technical_installations",

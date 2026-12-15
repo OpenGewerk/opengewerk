@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { federalStates, RuleError } from './rule.js'
+import { type FederalState, federalStates, RuleError } from './rule.js'
 import {
   educationLeaveWithoutClaim,
   inForce,
@@ -133,9 +133,23 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     expect(spaces('2026-03-29')).toBe(70)
   })
 
+  it('measures Berlin by the usable area and Lower Saxony by the roof', () => {
+    const basis = (state: FederalState, key: string) =>
+      inForce(shippedStateLaw.solar, state, today).find((entry) => entry.key === key)?.area?.basis
+
+    expect(basis('DE-BE', 'new_building')).toBe('usable')
+    expect(basis('DE-NI', 'new_building')).toBe('roof')
+  })
+
   it('reads an area limit as the law says it, more than or at least', () => {
-    const over = { ...solar, area: { squareMetres: 50, comparison: 'over' as const } }
-    const atLeast = { ...solar, area: { squareMetres: 50, comparison: 'at_least' as const } }
+    const over = {
+      ...solar,
+      area: { squareMetres: 50, comparison: 'over' as const, basis: 'roof' as const },
+    }
+    const atLeast = {
+      ...solar,
+      area: { squareMetres: 50, comparison: 'at_least' as const, basis: 'roof' as const },
+    }
 
     expect(solarAreaApplies(over, 50)).toBe(false)
     expect(solarAreaApplies(over, 50.5)).toBe(true)
@@ -300,9 +314,18 @@ describe('a package of state law is refused when an entry is wrong', () => {
   it('refuses an area or a count of employees compared in a way the package does not know', () => {
     expect(() =>
       stateLawOf(
-        withEntries('solar', [{ ...solar, area: { squareMetres: 50, comparison: 'about' } }]),
+        withEntries('solar', [
+          { ...solar, area: { squareMetres: 50, comparison: 'about', basis: 'roof' } },
+        ]),
       ),
     ).toThrow(/Vergleich/)
+    expect(() =>
+      stateLawOf(
+        withEntries('solar', [
+          { ...solar, area: { squareMetres: 50, comparison: 'over', basis: 'floor' } },
+        ]),
+      ),
+    ).toThrow(/keine Fläche/)
     const [leave] = stateLawPackages.educationLeave.entries
 
     expect(() =>

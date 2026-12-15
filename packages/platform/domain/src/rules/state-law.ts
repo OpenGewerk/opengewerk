@@ -1,5 +1,5 @@
-import { isCalendarDay } from '../model/calendar.js'
 import type { IsoDate } from '../model/identifier.js'
+import { isCalendarDay } from './calendar-day.js'
 import { type FederalState, federalStates, RuleError } from './rule.js'
 import educationLeave from './state-law/education-leave.json' with { type: 'json' }
 import inspections from './state-law/inspections.json' with { type: 'json' }
@@ -276,9 +276,15 @@ export const solarAreaComparisons = ['over', 'at_least'] as const
 
 export type SolarAreaComparison = (typeof solarAreaComparisons)[number]
 
+/** Which area the limit measures: the roof, or the usable floor area of the building. */
+export const solarAreaBases = ['roof', 'usable'] as const
+
+export type SolarAreaBasis = (typeof solarAreaBases)[number]
+
 export interface SolarArea {
   readonly squareMetres: number
   readonly comparison: SolarAreaComparison
+  readonly basis: SolarAreaBasis
 }
 
 export interface StateLawSolar extends StateLawEntry {
@@ -587,6 +593,11 @@ export function stateLawOf(files: {
         solarAreaComparisons,
         `Solarpflicht ${entry.key} (${entry.state}): ${entry.area.comparison} ist kein Vergleich.`,
       )
+      oneOf(
+        entry.area.basis,
+        solarAreaBases,
+        `Solarpflicht ${entry.key} (${entry.state}): ${entry.area.basis} ist keine Fläche.`,
+      )
     }
     wholeOrNull(
       entry.proofMonths,
@@ -670,7 +681,8 @@ export function stateLawOf(files: {
 
 /**
  * Whether a building of this area falls under a solar duty, as far as the
- * area goes: "more than 50 m²" leaves out 50, "at least 50 m²" takes it.
+ * area goes: "more than 50 m²" leaves out 50, "at least 50 m²" takes it. The
+ * area is the one `basis` names, the roof or the usable floor area.
  */
 export function solarAreaApplies(entry: StateLawSolar, squareMetres: number): boolean {
   if (entry.area === null) {

@@ -1,4 +1,4 @@
-import { isCalendarDay } from '../model/calendar.js'
+import { isCalendarDay } from './calendar-day.js'
 import { type RuleRecord, RuleError } from './rule.js'
 import holidays from './state-law/holidays.json' with { type: 'json' }
 
