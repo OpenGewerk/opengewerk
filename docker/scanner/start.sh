@@ -4,8 +4,9 @@
 # /init starts freshclam and clamd in the background and then waits forever
 # with "tail -f /dev/null". If clamd ends, say because Docker ended it at the
 # memory limit of the service, the container would go on running without a
-# scanner, and "restart: unless-stopped" would never start it again. This
-# watches clamd and ends with an error instead, so that Docker does.
+# scanner, and "restart: unless-stopped" would never start it again; if
+# freshclam ends, it would go on with signatures that never get newer. This
+# watches both and ends with an error instead, so that Docker starts it again.
 
 /init &
 init=$!
@@ -28,10 +29,10 @@ while ! pidof clamd > /dev/null 2>&1; do
   sleep 1
 done
 
-while pidof clamd > /dev/null 2>&1; do
+while pidof clamd > /dev/null 2>&1 && pidof freshclam > /dev/null 2>&1; do
   sleep 5
 done
 
-echo 'clamd ended; the container ends, so that Docker starts it again.' >&2
+echo 'clamd or freshclam ended; the container ends, so that Docker starts it again.' >&2
 kill "$init" 2>/dev/null
 exit 1
