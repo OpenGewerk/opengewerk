@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# The settings of this repository for CodeRabbit, the same on a pull request and in
+# the CLI run before a push. Everything else comes from the defaults of the
+# organization (inheritance), which both read as well.
+inheritance: true
+knowledge_base:
+  linked_repositories:
+    - repository: OpenGewerk/opengewerk-api-spec
+      instructions: >-
+        Der API-Vertrag zwischen Handwerkersoftware und Kanzlei-Hub (OpenAPI, Scopes,
+        Webhooks). Endpunkte, Scopes und Webhooks in diesem Repository müssen dazu passen.
+    - repository: OpenGewerk/opengewerk-haustechnik
+      instructions: >-
+        Bindet das Fundament unter packages/platform als Submodul ein. Eine Änderung an
+        Tabelle, Funktion, Policy oder Schnittstelle des Fundaments wirkt dort mit und
+        braucht dort dieselbe Migration.
