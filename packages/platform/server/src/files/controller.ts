@@ -140,7 +140,11 @@ function failedAgain(key: string): boolean {
     scanFailures.delete(oldest)
   }
 
-  return seen.count >= scanFailureLimits.times && now - seen.first >= scanFailureLimits.overMs
+  // And this failure has to count itself: a scanner that has failed on every
+  // file since does not turn three early ones into a refusal for good.
+  return (
+    counts && seen.count >= scanFailureLimits.times && now - seen.first >= scanFailureLimits.overMs
+  )
 }
 
 /** The sentence a refused file is answered with. */
@@ -229,8 +233,11 @@ export async function scanBeforeStoring(
     )
   }
 
-  // An answer about a file: clamd is shown to work.
+  // An answer about a file: clamd is shown to work, and what failed on this
+  // one before no longer counts. Its own answer is no proof for itself: a
+  // file that fails, is checked and fails again begins again.
   if (result.state !== 'unchecked') {
+    scanFailures.delete(`${identity.tenantId}:${file.sha256}`)
     scannerAnswered = performance.now()
   }
 

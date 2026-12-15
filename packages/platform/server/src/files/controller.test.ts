@@ -450,6 +450,8 @@ describe('a file the virus scanner looks at', () => {
   const heard: { userId: string; file: InfectedFile }[] = []
   let failing = false
   let hanging = false
+  // Whether a file holding WACKELIG is one clamd fails on, or checks (#1286).
+  let wobbly = true
   let scannedRoot: string
   let scanned: INestApplication
 
@@ -461,24 +463,33 @@ describe('a file the virus scanner looks at', () => {
       return Promise.resolve(
         text.includes('VIRUS')
           ? { state: 'infected', signature: 'Probe-Signatur' }
-          : text.includes('ARCHIV')
-            ? {
-                state: 'unscannable',
-                reason: 'Die Datei ist zu groß oder zu tief verschachtelt, um sie ganz zu prüfen.',
-              }
-            : text.includes('ZU GROSS')
+          : text.includes('WACKELIG')
+            ? wobbly
               ? {
                   state: 'failed',
-                  reason: 'Der Virenscanner ist gerade nicht zu erreichen.',
-                  reached: false,
+                  reason: 'Der Virenscanner meldete einen Fehler bei der Prüfung.',
+                  reached: true,
                 }
-              : text.includes('KEIN PLATZ')
+              : { state: 'clean' }
+            : text.includes('ARCHIV')
+              ? {
+                  state: 'unscannable',
+                  reason:
+                    'Die Datei ist zu groß oder zu tief verschachtelt, um sie ganz zu prüfen.',
+                }
+              : text.includes('ZU GROSS')
                 ? {
                     state: 'failed',
-                    reason: 'Der Virenscanner meldete einen Fehler bei der Prüfung.',
-                    reached: true,
+                    reason: 'Der Virenscanner ist gerade nicht zu erreichen.',
+                    reached: false,
                   }
-                : { state: 'clean' },
+                : text.includes('KEIN PLATZ')
+                  ? {
+                      state: 'failed',
+                      reason: 'Der Virenscanner meldete einen Fehler bei der Prüfung.',
+                      reached: true,
+                    }
+                  : { state: 'clean' },
       )
     },
     available: () => Promise.resolve(true),
@@ -1063,6 +1074,57 @@ describe('a file the virus scanner looks at', () => {
       )
       expect(kept(scannedRoot, stuck)).toBe(false)
     } finally {
+      Object.assign(scanFailureLimits, before)
+    }
+  })
+
+  it('begins again for a file the scanner checked between, and is not refused for good over failures that no longer count (#1286)', async () => {
+    const wobbling = Buffer.from('WACKELIG ab und zu')
+    const stuck = Buffer.from('KEIN PLATZ früh dreimal')
+    let clean = 0
+    const another = () =>
+      upload(
+        Buffer.from(`Sauber dazwischen ${String((clean += 1))}`),
+        'text/plain',
+        'mia',
+        200,
+        scanned,
+      )
+    const before = { ...scanFailureLimits }
+
+    try {
+      scanFailureLimits.overMs = 0
+
+      // A file that fails, is checked and fails again: its own answer is no
+      // proof that the scanner works for others, and it begins again.
+      for (const _ of [1, 2, 3]) {
+        wobbly = true
+        await upload(wobbling, 'text/plain', 'mia', 503, scanned)
+        wobbly = false
+        await upload(wobbling, 'text/plain', 'mia', 200, scanned)
+      }
+
+      wobbly = true
+      await upload(wobbling, 'text/plain', 'mia', 503, scanned)
+
+      // Three failures that count, early in the hour.
+      scanFailureLimits.overMs = 3_600_000
+
+      for (const _ of [1, 2, 3]) {
+        await another()
+        await upload(stuck, 'text/plain', 'mia', 503, scanned)
+      }
+
+      // The hour is over, but the scanner checked nothing since: this one
+      // does not count, and refuses for now only.
+      scanFailureLimits.overMs = 0
+      await upload(stuck, 'text/plain', 'mia', 503, scanned)
+
+      // Once it checks another again, the next failure does.
+      await another()
+      await upload(stuck, 'text/plain', 'mia', 422, scanned)
+    } finally {
+      wobbly = true
       Object.assign(scanFailureLimits, before)
     }
   })
