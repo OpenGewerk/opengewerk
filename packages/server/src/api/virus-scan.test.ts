@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -7,7 +7,7 @@ import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import type { RoleKey, TenantId } from '@opengewerk/domain'
 import { Database, type FileScanner, FileStore, newId } from '@opengewerk/platform-server'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -87,20 +87,22 @@ function upload(bytes: Buffer, who: Person = 'max') {
     .send(bytes)
 }
 
-async function tasksAbout(bytes: Buffer) {
+async function tasksAbout(bytes: Buffer, hash = hashOf(bytes)) {
   const { rows } = await admin.query<{ assignee_user_id: string; notes: string }>(
     `select assignee_user_id, notes from tasks
       where title = $1 and notes like $2 order by assignee_user_id`,
-    [infectedFileTaskTitle, `%${hashOf(bytes)}%`],
+    [infectedFileTaskTitle, `%${hash}%`],
   )
 
   return rows
 }
 
+/** Whether the bytes have a row, or lie in the store at all. */
 async function storedFile(bytes: Buffer): Promise<boolean> {
-  const { rows } = await admin.query('select 1 from files where sha256 = $1', [hashOf(bytes)])
+  const hash = hashOf(bytes)
+  const { rows } = await admin.query('select 1 from files where sha256 = $1', [hash])
 
-  return rows.length > 0
+  return rows.length > 0 || existsSync(join(storageRoot, hash.slice(0, 2), hash.slice(2, 4), hash))
 }
 
 beforeAll(async () => {
@@ -135,10 +137,24 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await app.close()
-  await database.close()
-  await admin.end()
-  rmSync(storageRoot, { recursive: true, force: true })
+  // Each step whatever came before failed: one that was never made throws,
+  // and the next still runs.
+  const steps = [
+    () => app.close(),
+    () => database.close(),
+    () => admin.end(),
+    () => {
+      rmSync(storageRoot, { recursive: true, force: true })
+    },
+  ]
+
+  for (const step of steps) {
+    try {
+      await step()
+    } catch (error) {
+      console.error('Cleaning up after the virus scan tests failed:', error)
+    }
+  }
 })
 
 describe('a file the virus scanner refuses', () => {
@@ -303,30 +319,46 @@ describe('the task about refused files', () => {
 
   it('ends within its own time when the lock of the business is held, and holds nothing after', async () => {
     const before = infectedTellingLimits.databaseMs
-    const holder = await admin.connect()
     const key = `infected:${north.id}`
-
-    infectedTellingLimits.databaseMs = 300
-    await holder.query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+    const tell = infectedFileTasks(database)
+    const max = { userId: 'max', tenantId: north.id, roles: [...people.max.roles] } as never
+    const finding = (sha256: string) => ({
+      signature: 'Probe-Signatur',
+      mediaType: 'image/jpeg',
+      sizeBytes: 2_000,
+      sha256,
+    })
+    let holder: PoolClient | undefined
+    let broken = false
 
     try {
-      const telling = infectedFileTasks(database)(
-        { userId: 'max', tenantId: north.id, roles: [...people.max.roles] } as never,
-        {
-          signature: 'Probe-Signatur',
-          mediaType: 'image/jpeg',
-          sizeBytes: 2_000,
-          sha256: 'cd'.repeat(32),
-        },
-      )
+      infectedTellingLimits.databaseMs = 300
+      holder = await admin.connect()
+      await holder.query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+
       const started = performance.now()
 
-      await expect(telling).rejects.toThrow()
+      // The database ends the wait for the lock, not anything before it.
+      const refusal = await tell(max, finding('cd'.repeat(32))).then(
+        () => null,
+        (error: unknown) => error as { cause?: unknown },
+      )
+
+      expect(String(refusal?.cause)).toMatch(/lock timeout|statement timeout/)
       expect(performance.now() - started).toBeLessThan(5_000)
+
+      await holder.query('select pg_advisory_unlock(hashtextextended($1, 0))', [key])
+      // With the lock free again, the next finding is told as ever.
+      await tell(max, finding('ef'.repeat(32)))
+      expect(await tasksAbout(Buffer.alloc(0), 'ef'.repeat(32))).toHaveLength(2)
+    } catch (error) {
+      broken = true
+
+      throw error
     } finally {
       infectedTellingLimits.databaseMs = before
-      await holder.query('select pg_advisory_unlock(hashtextextended($1, 0))', [key])
-      holder.release()
+      // A client whose lock is in doubt does not go back to the pool.
+      holder?.release(broken)
     }
   })
 })

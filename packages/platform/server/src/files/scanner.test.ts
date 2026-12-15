@@ -36,6 +36,17 @@ function fakeClamd(): Promise<{ server: Server; address: ScannerAddress; streams
           return
         }
 
+        // Anything but INSTREAM is an answer no client wants.
+        if (received.byteLength < 10) {
+          return
+        }
+
+        if (received.subarray(0, 10).toString('ascii') !== 'zINSTREAM\0') {
+          socket.end('UNKNOWN COMMAND\0')
+
+          return
+        }
+
         const command = 'zINSTREAM\0'.length
         let at = command
         const pieces: Buffer[] = []
@@ -130,8 +141,9 @@ describe('the virus scan of a file (#340)', () => {
       state: 'unscannable',
       reason: 'Die Datei ist ein verschlüsseltes Archiv, dessen Inhalt sich nicht prüfen lässt.',
     })
-    expect(scanAnswer('stream: Heuristics.Limits.Exceeded.MaxScanTime FOUND')).toMatchObject({
+    expect(scanAnswer('stream: Heuristics.Limits.Exceeded.MaxScanTime FOUND')).toEqual({
       state: 'unscannable',
+      reason: 'Die Prüfung der Datei dauerte länger, als sie dauern darf.',
     })
     expect(scanAnswer('stream: Heuristics.Limits.Exceeded.MaxFileSize FOUND')).toEqual({
       state: 'unscannable',
@@ -155,6 +167,29 @@ describe('the virus scan of a file (#340)', () => {
       })
     } finally {
       silent.close()
+    }
+  })
+
+  it('breaks off on an answer longer than any of clamd, also with its zero byte in it', async () => {
+    const chatty = createServer((socket) => {
+      socket.once('data', () => {
+        // Without the limit this would pass as clean once trimmed.
+        socket.write(`${' '.repeat(10_000)}stream: OK\0`)
+      })
+    })
+
+    await new Promise<void>((resolve) => chatty.listen(0, '127.0.0.1', resolve))
+
+    try {
+      const bound = chatty.address()
+      const port = typeof bound === 'object' && bound ? bound.port : 0
+
+      expect(await clamdScanner({ host: '127.0.0.1', port }, 2_000).scan(eicar)).toMatchObject({
+        state: 'failed',
+        reached: true,
+      })
+    } finally {
+      chatty.close()
     }
   })
 
@@ -183,8 +218,8 @@ describe('the virus scan of a file (#340)', () => {
 
   it('takes no answer as clean that closes before its zero byte', async () => {
     const cut = createServer((socket) => {
-      socket.once('data', () => {
-        socket.end('stream: OK')
+      socket.once('data', (chunk: Buffer) => {
+        socket.end(chunk.toString('ascii').startsWith('zPING') ? 'PONG' : 'stream: OK')
       })
     })
 

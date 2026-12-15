@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { importFileBytes } from '@opengewerk/domain'
+import { importFileBytes, largestFileBytes } from '@opengewerk/domain'
 import {
   afterScanMs,
   largestUnpackedBytes,
@@ -52,6 +52,10 @@ describe('the limits of the virus scanner', () => {
     expect(size('MaxFileSize')).toBeGreaterThan(Math.max(largestPacked, largestUnpackedBytes))
     expect(size('MaxScanSize')).toBeGreaterThan(largestPacked + largestUnpackedBytes)
     expect(size('PCREMaxFileSize')).toBeGreaterThanOrEqual(size('MaxFileSize'))
+    // The normalised checks of HTML and scripts reach past every file but a delivery.
+    for (const name of ['MaxHTMLNormalize', 'MaxHTMLNoTags', 'MaxScriptNormalize']) {
+      expect(size(name)).toBeGreaterThan(largestFileBytes)
+    }
     expect(configuration).toMatch(/^AlertExceedsMax yes$/m)
     // An archive behind a password is reported and refused, not passed as clean.
     expect(configuration).toMatch(/^AlertEncryptedArchive yes$/m)
@@ -88,7 +92,9 @@ describe('the limits of the virus scanner', () => {
       join(import.meta.dirname, '..', '..', '..', '..', 'docker', 'compose.yaml'),
       'utf8',
     )
-    const room = /- \/tmp:size=(\d+)m$/m.exec(compose)
+    // The service of the scanner alone, up to the next service.
+    const service = /^ {2}scanner:\n(?:(?: {4}.*)?\n)+/m.exec(compose)?.[0] ?? ''
+    const room = /- \/tmp:size=(\d+)m$/m.exec(service)
 
     if (!room?.[1]) {
       throw new Error('compose.yaml gives the scanner no size of /tmp')

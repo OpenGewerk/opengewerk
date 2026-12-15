@@ -118,15 +118,16 @@ function ask(
 
       const end = chunk.indexOf(0)
 
-      if (end >= 0) {
+      // As long up to the zero byte as any answer can be, wherever it came.
+      if ((end >= 0 ? length - chunk.byteLength + end : length) > longestAnswerBytes) {
+        finish(new Error('The scanner sent more than an answer holds.'))
+      } else if (end >= 0) {
         finish(
           null,
           Buffer.concat(received)
             .subarray(0, length - chunk.byteLength + end)
             .toString('utf8'),
         )
-      } else if (length > longestAnswerBytes) {
-        finish(new Error('The scanner sent more than an answer holds.'))
       }
     })
     // clamd ends every answer to a z command with a zero byte; one that
@@ -204,6 +205,13 @@ export function scanAnswer(answer: string): ScanResult {
     return {
       state: 'unscannable',
       reason: 'Die Datei ist ein verschlüsseltes Archiv, dessen Inhalt sich nicht prüfen lässt.',
+    }
+  }
+
+  if (found?.[1]?.startsWith('Heuristics.Limits.Exceeded.MaxScanTime')) {
+    return {
+      state: 'unscannable',
+      reason: 'Die Prüfung der Datei dauerte länger, als sie dauern darf.',
     }
   }
 

@@ -142,7 +142,10 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
             assigneeUserId: lead.userId,
           })
         } else {
-          const known = (open.notes ?? '').includes(file.sha256)
+          // Named already: a line that ends in its checksum.
+          const known = (open.notes ?? '')
+            .split('\n')
+            .some((entry) => entry.startsWith('- ') && entry.endsWith(`Prüfsumme ${file.sha256}`))
 
           // A file already named opens a ticked-off task again all the same,
           // since it came again; one still open is left as it is.
