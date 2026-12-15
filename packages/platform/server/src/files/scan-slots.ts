@@ -53,14 +53,19 @@ class ScanSlots {
         throw new NoScanSlot()
       }
 
-      // Woken when a place is freed, or at the end of the wait.
+      // Woken when a place is freed, or at the end of the wait, which takes
+      // it off the list again.
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, left)
-
-        this.waiting.push(() => {
+        const wake = () => {
           clearTimeout(timer)
           resolve()
-        })
+        }
+        const timer = setTimeout(() => {
+          this.waiting = this.waiting.filter((other) => other !== wake)
+          resolve()
+        }, left)
+
+        this.waiting.push(wake)
       })
     }
 
@@ -79,6 +84,11 @@ class ScanSlots {
         wake()
       }
     }
+  }
+
+  /** How many wait for a place now. */
+  get waitingCount(): number {
+    return this.waiting.length
   }
 
   private fits(holder: ScanHolder): boolean {

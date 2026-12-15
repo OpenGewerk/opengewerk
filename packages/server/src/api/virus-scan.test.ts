@@ -215,6 +215,9 @@ describe('the refused files of a day', () => {
   })
 
   it('keep one task per owner when one was ticked off, and open it again for a new finding', async () => {
+    // A day with one finding so far, ticked off.
+    await admin.query('delete from tasks where title = $1', [infectedFileTaskTitle])
+    await upload(Buffer.from('Der erste VIRUS des Tages')).expect(422)
     await admin.query(`update tasks set status = 'done' where title = $1`, [infectedFileTaskTitle])
 
     const late = Buffer.from('Nach dem Abhaken noch ein VIRUS')
@@ -230,5 +233,18 @@ describe('the refused files of a day', () => {
       { assignee_user_id: 'chefin', status: 'open' },
       { assignee_user_id: 'zweite', status: 'open' },
     ])
+
+    // The same file again after the task was ticked off opens it again too,
+    // and names it once.
+    await admin.query(`update tasks set status = 'done' where title = $1`, [infectedFileTaskTitle])
+    await upload(late).expect(422)
+
+    const again = await admin.query<{ status: string; notes: string }>(
+      'select status, notes from tasks where title = $1 order by assignee_user_id',
+      [infectedFileTaskTitle],
+    )
+
+    expect(again.rows.map((row) => row.status)).toEqual(['open', 'open'])
+    expect(again.rows[0]?.notes.split(hashOf(late))).toHaveLength(2)
   })
 })

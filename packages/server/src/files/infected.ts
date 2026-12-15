@@ -91,7 +91,7 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
         // Today's task, done or not: a finding after it was ticked off goes
         // into it and opens it again, so that a day keeps one task.
         const [open] = await tx
-          .select({ id: tasks.id, notes: tasks.notes })
+          .select({ id: tasks.id, notes: tasks.notes, status: tasks.status })
           .from(tasks)
           .where(
             and(
@@ -112,11 +112,20 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
             dueOn: today,
             assigneeUserId: lead.userId,
           })
-        } else if (!(open.notes ?? '').includes(file.sha256)) {
-          await tx
-            .update(tasks)
-            .set({ notes: withFinding(open.notes ?? infectedFileIntro, line), status: 'open' })
-            .where(eq(tasks.id, open.id))
+        } else {
+          const known = (open.notes ?? '').includes(file.sha256)
+
+          // A file already named opens a ticked-off task again all the same,
+          // since it came again; one still open is left as it is.
+          if (!known || open.status === 'done') {
+            await tx
+              .update(tasks)
+              .set({
+                notes: known ? open.notes : withFinding(open.notes ?? infectedFileIntro, line),
+                status: 'open',
+              })
+              .where(eq(tasks.id, open.id))
+          }
         }
       }
     })

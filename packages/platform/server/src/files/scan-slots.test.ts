@@ -104,6 +104,8 @@ describe('the places on the virus scanner', () => {
     await expect(
       scanSlots.run({ tenant: 'west', account: 'tom' }, () => Promise.resolve('geprüft')),
     ).rejects.toBeInstanceOf(NoScanSlot)
+    // One that waited too long is off the list.
+    expect(scanSlots.waitingCount).toBe(0)
 
     north.letGo()
     south.letGo()
