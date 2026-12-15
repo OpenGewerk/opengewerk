@@ -71,8 +71,17 @@ export function CustomerPaymentsCard({ customerId }: { readonly customerId: stri
                   <div className="text-[12px] text-ink-faint">{whereItWent(payment)}</div>
                   {/* As in the open items: one a final invoice keeps is not offered for a
                       restricted customer, whose invoices the question would name (#1169). */}
+                  {/* Cash is reversed in the cash book, with its line (#336). */}
                   {mayWrite &&
                   payment.reversedOn === null &&
+                  (payment.account ?? 'bank') !== 'bank' ? (
+                    <div className="mt-1 text-[12px] text-ink-faint">
+                      Bar, im Kassenbuch zu stornieren
+                    </div>
+                  ) : null}
+                  {mayWrite &&
+                  payment.reversedOn === null &&
+                  (payment.account ?? 'bank') === 'bank' &&
                   !(payment.restricted && payment.keptByFinal) ? (
                     <div className="mt-1">
                       <Button

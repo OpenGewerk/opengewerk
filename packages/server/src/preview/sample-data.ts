@@ -1065,6 +1065,52 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
     throw new Error(`The sample notes were not all taken: ${JSON.stringify(unwritten)}`)
   }
 
+  // The cash book of #336: change put in, cash taken without an invoice,
+  // money to the bank, and cash the technician noted at the job this morning,
+  // still with him.
+  for (const line of [
+    { kind: 'contribution', on: addDays(today, -6), amountCents: 20_000, text: 'Wechselgeld' },
+    {
+      kind: 'receipt',
+      on: addDays(today, -3),
+      amountCents: 2_856,
+      text: 'Kabelbinder und Klemmen an Laufkunden',
+      tax: 'standard',
+    },
+    { kind: 'to_bank', on: addDays(today, -1), amountCents: 10_000, text: 'Einzahlung Sparkasse' },
+  ]) {
+    await post('/cash-book', line)
+  }
+
+  const cashNoted = await post('/sync', {
+    deviceId: 'vorschau-tablet',
+    operations: [
+      {
+        id: newId<'operation'>(),
+        entity: 'cash_notes',
+        recordId: newId<'cash-note'>(),
+        kind: 'create',
+        baseVersion: null,
+        patches: [
+          { field: 'jobId', from: null, to: renewal },
+          { field: 'amountCents', from: null, to: 18_600 },
+          { field: 'receivedAt', from: null, to: hoursAgo(3) },
+        ],
+        recordedAt: new Date().toISOString(),
+      },
+    ],
+  })
+
+  if (
+    ((cashNoted['receipts'] ?? []) as { outcome?: string }[]).some(
+      (taken) => taken.outcome !== 'applied',
+    )
+  ) {
+    throw new Error(
+      `The sample note of cash was not taken: ${JSON.stringify(cashNoted['receipts'])}`,
+    )
+  }
+
   // Two defects at the cabinet (#311): one reported on site this morning with
   // the customer's deadline, one in progress since this morning. The
   // reservation of the acceptance above is a defect of its own, written by

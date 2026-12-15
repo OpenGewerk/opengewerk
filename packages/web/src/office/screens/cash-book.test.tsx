@@ -1,0 +1,354 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { InRouter } from '../../app/in-router.js'
+import type { CashBookMonth } from '../../session/cash-book.js'
+import { aTenantChoice } from '../../session/test-tenants.js'
+import { CashBookScreen } from './cash-book.js'
+
+/**
+ * The cash book of #336 on its screen: the lines of a month with the balance
+ * after each and at the end of each day, the cash still with a technician,
+ * taking it, writing a line and reversing one, and nothing to press without
+ * the right to record payments.
+ */
+
+const records: Record<string, Record<string, unknown>> = {
+  'j-1': { id: 'j-1', number: 'A-2026-0147', designation: 'Wallbox Garage montieren' },
+  'c-1': { id: 'c-1', name: 'Weber, Familie' },
+}
+
+vi.mock('@opengewerk/platform-web/sync', async (original) => ({
+  ...(await original<typeof import('@opengewerk/platform-web/sync')>()),
+  useRecord: (_entity: string, id: string | undefined) => (id ? records[id] : undefined),
+  useRecords: () => [],
+}))
+
+interface Call {
+  readonly path: string
+  readonly method: string
+  readonly body: unknown
+}
+
+let calls: Call[]
+let answers: Map<string, { status: number; body: unknown }>
+
+function serverSays(method: string, path: string, body: unknown, status = 200): void {
+  answers.set(`${method} ${path}`, { status, body })
+}
+
+function signedInAs(rights?: readonly string[]) {
+  serverSays('GET', '/api/auth/get-session', {
+    user: { id: 'u-1', email: 'buero@nord.example.de', name: 'Britta Büro' },
+    session: { activeTenantId: 't-1' },
+  })
+  serverSays('GET', '/auth/tenants', [
+    aTenantChoice(['office'], rights === undefined ? {} : { rights: [...rights] }),
+  ])
+}
+
+const line = {
+  text: '',
+  tax: null,
+  paymentId: null,
+  noteId: null,
+  reverses: null,
+  reversedBy: null,
+  invoiceNumber: null,
+} as const
+
+const october: CashBookMonth = {
+  month: '2026-10',
+  openingCents: 8_850,
+  todayCents: 74_090,
+  lines: [
+    {
+      ...line,
+      id: 'e-14',
+      number: 14,
+      kind: 'contribution',
+      label: 'Einlage',
+      on: '2026-10-01',
+      amountCents: 20_000,
+      text: 'Wechselgeld',
+      balanceCents: 28_850,
+    },
+    {
+      ...line,
+      id: 'e-15',
+      number: 15,
+      kind: 'invoice',
+      label: 'Rechnung bar bezahlt',
+      on: '2026-10-02',
+      amountCents: 31_240,
+      paymentId: 'p-1',
+      invoiceNumber: 'RE-2026-0229',
+      balanceCents: 60_090,
+    },
+    {
+      ...line,
+      id: 'e-17',
+      number: 17,
+      kind: 'receipt',
+      label: 'Bareinnahme ohne Rechnung',
+      on: '2026-10-07',
+      amountCents: 2_380,
+      text: 'Kabelbinder',
+      tax: 'standard',
+      reversedBy: 'e-20',
+      balanceCents: 62_470,
+    },
+    {
+      ...line,
+      id: 'e-19',
+      number: 19,
+      kind: 'withdrawal',
+      label: 'Entnahme',
+      on: '2026-10-08',
+      amountCents: -10_000,
+      text: 'Privat',
+      balanceCents: 52_470,
+    },
+    {
+      ...line,
+      id: 'e-19b',
+      number: 21,
+      kind: 'to_bank',
+      label: 'Einzahlung auf die Bank',
+      on: '2026-10-08',
+      amountCents: -2_000,
+      balanceCents: 50_470,
+    },
+    {
+      ...line,
+      id: 'e-20',
+      number: 20,
+      kind: 'reversal',
+      label: 'Storno',
+      on: '2026-10-09',
+      amountCents: -2_380,
+      text: 'Storno von Nr. 17',
+      reverses: 'e-17',
+      balanceCents: 48_090,
+    },
+  ] as CashBookMonth['lines'],
+  notes: [
+    {
+      id: 'n-1',
+      jobId: 'j-1',
+      amountCents: 18_600,
+      receivedAt: '2026-10-09T12:10:00.000Z',
+      createdBy: 'u-7',
+      customerId: 'c-1',
+    },
+  ],
+}
+
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  render(
+    <QueryClientProvider client={client}>
+      <InRouter>
+        <CashBookScreen />
+      </InRouter>
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-09T10:00:00Z') })
+  calls = []
+  answers = new Map()
+  serverSays('GET', '/cash-book?month=2026-10', october)
+  serverSays('GET', '/payments/open-items', { invoices: [], credits: [], bankAccount: '1200' })
+  serverSays('GET', '/payments/open-items?customerId=c-1', {
+    invoices: [
+      {
+        documentId: 'd-242',
+        number: 'RE-2026-0242',
+        kind: 'final_invoice',
+        customerId: 'c-1',
+        customerName: 'Weber, Familie',
+        documentDate: '2026-10-01',
+        dueOn: '2026-10-15',
+        billedCents: 218_603,
+        receivedCents: 0,
+        openCents: 218_603,
+        state: 'open',
+        overdueDays: null,
+        cashDiscount: null,
+      },
+    ],
+    credits: [],
+    bankAccount: '1200',
+  })
+  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+
+    calls.push({
+      path,
+      method,
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
+    })
+
+    const answer =
+      answers.get(`${method} ${path}`) ??
+      (method === 'GET'
+        ? { status: 200, body: {} }
+        : { status: 404, body: { message: 'Nicht eingerichtet' } })
+
+    return Promise.resolve(
+      new Response(JSON.stringify(answer.body), {
+        status: answer.status,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+  })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+const writes = () => calls.filter((call) => call.method !== 'GET')
+
+describe('the cash book', () => {
+  it('lists the lines of the month with the balance after each and at the end of each day', async () => {
+    signedInAs()
+    mount()
+
+    const table = await screen.findByRole('table', { name: 'Einträge im Kassenbuch' })
+    const rows = within(table)
+      .getAllByRole('row')
+      .map((row) => row.textContent ?? '')
+
+    expect(rows.some((row) => row.includes('Anfangsbestand') && row.includes('88,50'))).toBe(true)
+    // The day ends with the balance of its last line.
+    expect(
+      rows.filter((row) => row.includes('Bestand am Ende des Tages') && row.includes('504,70')),
+    ).toHaveLength(1)
+    expect(rows.some((row) => row.includes('RE-2026-0229'))).toBe(true)
+    expect(
+      screen.getAllByText('Bestand heute').map((label) => label.parentElement?.textContent ?? ''),
+    ).toContainEqual(expect.stringContaining('740,90'))
+  })
+
+  it('offers no reversal of a reversal or of a line already reversed', async () => {
+    signedInAs()
+    mount()
+
+    await screen.findByRole('table', { name: 'Einträge im Kassenbuch' })
+
+    expect(screen.queryAllByRole('button', { name: 'Eintrag Nr. 17 stornieren' })).toHaveLength(0)
+    expect(screen.queryAllByRole('button', { name: 'Eintrag Nr. 20 stornieren' })).toHaveLength(0)
+    expect(screen.getAllByRole('button', { name: 'Eintrag Nr. 19 stornieren' })).not.toHaveLength(0)
+  })
+
+  it('reverses a line after asking', async () => {
+    signedInAs()
+    serverSays('POST', '/cash-book/e-19/reversal', {}, 201)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      (
+        await screen.findAllByRole('button', { name: 'Eintrag Nr. 19 stornieren' })
+      )[0] as HTMLElement,
+    )
+
+    const asking = await screen.findByRole('alertdialog', { name: 'Eintrag stornieren' })
+
+    await person.click(within(asking).getByRole('button', { name: 'Stornieren' }))
+
+    await waitFor(() => {
+      expect(writes()).toEqual([
+        { path: '/cash-book/e-19/reversal', method: 'POST', body: undefined },
+      ])
+    })
+  })
+
+  it('takes the money of a technician onto an invoice of the customer, on the day of handing over', async () => {
+    signedInAs()
+    serverSays('POST', '/cash-notes/n-1/taking', {}, 201)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Geld entgegennehmen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Geld vom Monteur entgegennehmen' })
+
+    await within(dialog).findByRole('option', { name: /RE-2026-0242, offen 2\.186,03\s€/ })
+    await person.selectOptions(within(dialog).getByLabelText(/^Auf die Rechnung/), 'd-242')
+    await person.click(within(dialog).getByRole('button', { name: 'Entgegennehmen und buchen' }))
+
+    await waitFor(() => {
+      expect(writes()).toEqual([
+        {
+          path: '/cash-notes/n-1/taking',
+          method: 'POST',
+          body: { documentId: 'd-242', on: '2026-10-09' },
+        },
+      ])
+    })
+  })
+
+  it('asks for the note of cash taken without an invoice before it sends, and sends a key with the line', async () => {
+    signedInAs()
+    serverSays('POST', '/cash-book', {}, 201)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/^Art/), 'receipt')
+    await person.type(within(dialog).getByLabelText(/^Betrag in Euro, brutto/), '28,56')
+    await person.click(within(dialog).getByRole('button', { name: 'Eintragen und buchen' }))
+
+    expect(
+      await within(dialog).findByText(
+        'Ohne Rechnung braucht eine Bareinnahme eine Notiz, wofür das Geld kam.',
+      ),
+    ).toBeTruthy()
+    expect(writes()).toEqual([])
+
+    await person.type(within(dialog).getByLabelText(/^Notiz/), 'Kabelbinder an Laufkunden')
+    await person.click(within(dialog).getByRole('button', { name: 'Eintragen und buchen' }))
+
+    await waitFor(() => {
+      expect(writes()).toEqual([
+        {
+          path: '/cash-book',
+          method: 'POST',
+          body: {
+            kind: 'receipt',
+            on: '2026-10-09',
+            amountCents: 2_856,
+            text: 'Kabelbinder an Laufkunden',
+            key: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+            tax: 'standard',
+          },
+        },
+      ])
+    })
+  })
+
+  it('offers nothing to write to whoever may only read payments', async () => {
+    signedInAs(['payment.read'])
+    mount()
+
+    await screen.findByRole('table', { name: 'Einträge im Kassenbuch' })
+
+    expect(screen.queryAllByRole('button', { name: 'Eintragen' })).toHaveLength(0)
+    expect(screen.queryAllByRole('button', { name: 'Geld entgegennehmen' })).toHaveLength(0)
+    expect(screen.queryAllByRole('button', { name: /stornieren/ })).toHaveLength(0)
+  })
+})

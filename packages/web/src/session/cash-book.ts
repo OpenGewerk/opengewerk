@@ -1,0 +1,100 @@
+import type {
+  CashEntryKind,
+  CashReceiptTax,
+  IsoDate,
+  WrittenCashEntryKind,
+} from '@opengewerk/domain'
+import { request } from '@opengewerk/platform-web/sync'
+
+/**
+ * The cash book of #336, on the server only, like the payments: a line is
+ * written in the office with a connection, and nothing on site reads it.
+ */
+
+/** A line as the screen shows it, with the balance after it. */
+export interface CashBookLine {
+  readonly id: string
+  readonly number: number
+  readonly kind: CashEntryKind
+  readonly label: string
+  readonly on: IsoDate
+  readonly amountCents: number
+  readonly text: string
+  readonly tax: CashReceiptTax | null
+  readonly paymentId: string | null
+  readonly noteId: string | null
+  readonly reverses: string | null
+  readonly reversedBy: string | null
+  readonly invoiceNumber: string | null
+  readonly balanceCents: number
+}
+
+/** Cash a technician noted at a job and the office has not taken. */
+export interface OpenCashNote {
+  readonly id: string
+  readonly jobId: string
+  readonly amountCents: number
+  readonly receivedAt: string
+  readonly createdBy: string | null
+  readonly customerId: string
+}
+
+/** An opening booking on the cash account, or its reversal, in the month, with the balance after it. */
+export interface CashOpening {
+  readonly on: IsoDate
+  readonly amountCents: number
+  readonly balanceCents: number
+}
+
+export interface CashBookMonth {
+  readonly month: string
+  readonly openingCents: number
+  readonly lines: readonly CashBookLine[]
+  /** Stands before the lines of its day; missing from an older server. */
+  readonly openings?: readonly CashOpening[]
+  readonly todayCents: number
+  readonly notes: readonly OpenCashNote[]
+}
+
+export const cashBookKey = ['cash-book'] as const
+
+export function cashBook(month: string): Promise<CashBookMonth> {
+  return request<CashBookMonth>(`/cash-book?month=${encodeURIComponent(month)}`)
+}
+
+export function writeCashEntry(entry: {
+  readonly kind: WrittenCashEntryKind
+  readonly on: IsoDate
+  readonly amountCents: number
+  readonly text: string
+  readonly tax?: CashReceiptTax
+  readonly documentId?: string
+  /** Drawn once by the form, so that a line sent again is written once. */
+  readonly key: string
+}): Promise<unknown> {
+  return request('/cash-book', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(entry),
+  })
+}
+
+export function reverseCashEntry(id: string): Promise<unknown> {
+  return request(`/cash-book/${encodeURIComponent(id)}/reversal`, { method: 'POST' })
+}
+
+export function takeCashNote(
+  id: string,
+  taking: { readonly documentId: string | null; readonly on: IsoDate },
+): Promise<unknown> {
+  return request(`/cash-notes/${encodeURIComponent(id)}/taking`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(taking),
+  })
+}
+
+/** Removes a note of the person signed in, with a connection. */
+export function removeCashNote(id: string): Promise<unknown> {
+  return request(`/cash-notes/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}

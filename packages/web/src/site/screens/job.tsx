@@ -43,6 +43,7 @@ import { UrgentRepairNote } from '../../app/service-calls.js'
 import { JobContacts } from './contacts.js'
 import { JobFiles } from './files.js'
 import { JobNotes } from './notes.js'
+import { JobCashNotes } from './cash.js'
 import { InstallationProtocols } from './protocol.js'
 import { shownStatus } from './report.js'
 import { SiteAccessPanel } from './access.js'
@@ -425,6 +426,8 @@ export function SiteJobScreen() {
       <JobNotes job={job} />
       {/* What is wrong with the work, under what happened (#311). */}
       <JobDefects job={job} />
+      {/* Cash the customer paid here, until it is handed over (#336). */}
+      <JobCashNotes job={job} />
     </>
   )
   const time = <JobTime job={job} />

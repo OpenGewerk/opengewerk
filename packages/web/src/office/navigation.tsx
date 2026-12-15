@@ -204,6 +204,8 @@ export function useNavigation(): readonly NavigationGroup[] {
       entries: [
         ...(readsJournal ? [{ to: '/buchungen', label: 'Journal', icon: BookOpen }] : []),
         ...(readsPayments ? [{ to: '/offene-posten', label: 'Offene Posten', icon: Euro }] : []),
+        // The cash book of #336, for whoever reads payments: cash paid on an invoice is a payment.
+        ...(readsPayments ? [{ to: '/kassenbuch', label: 'Kassenbuch', icon: Euro }] : []),
         // The Mahnwesen of #328, for whoever reads payments.
         ...(readsPayments ? [{ to: '/mahnwesen', label: 'Mahnwesen', icon: Mail }] : []),
       ],

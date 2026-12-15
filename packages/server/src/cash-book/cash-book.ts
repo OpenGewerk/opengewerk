@@ -186,6 +186,8 @@ async function writeLine(
   tx: TenantTransaction,
   tenantId: TenantId,
   line: {
+    /** The key of the form it came from, which becomes its id. */
+    readonly id?: string | null
     readonly kind: CashEntryKind
     readonly on: IsoDate
     readonly amountCents: number
@@ -201,6 +203,7 @@ async function writeLine(
   const [row] = await tx
     .insert(cashEntries)
     .values({
+      ...(line.id === undefined || line.id === null ? {} : { id: line.id as never }),
       tenantId,
       number: line.number,
       kind: line.kind,
@@ -277,6 +280,11 @@ export async function writeCashEntry(
     readonly text: unknown
     readonly tax?: unknown
     readonly documentId?: unknown
+    /**
+     * Drawn by the form once: a line sent again after a lost answer is
+     * written once, and the answer is the line written the first time.
+     */
+    readonly key?: unknown
   },
   today: IsoDate,
 ): Promise<CashEntry> {
@@ -297,6 +305,31 @@ export async function writeCashEntry(
 
   const out = kind === 'withdrawal' || kind === 'to_bank'
   const amountCents = out ? -magnitude : magnitude
+  const key = typeof input.key === 'string' && isUuid(input.key) ? input.key.toLowerCase() : null
+
+  if (input.key !== undefined && input.key !== null && key === null) {
+    throw new CashBookRefused('Der Schlüssel des Formulars ist keine Kennung.')
+  }
+
+  // Sent again after a lost answer: what the first request wrote. Asked with
+  // the cash book held, so that the same request sent while the first still
+  // ran waits for it and finds it.
+  if (key !== null) {
+    const [earlier] = await tx
+      .select()
+      .from(cashEntries)
+      .where(eq(cashEntries.id, key as never))
+
+    if (earlier) {
+      if (earlier.kind !== kind || earlier.on !== on || earlier.amountCents !== amountCents) {
+        throw new CashBookRefused(
+          'Aus diesem Formular ist schon ein anderer Eintrag gebucht. Bitte die Seite neu laden.',
+        )
+      }
+
+      return asEntry(earlier, null)
+    }
+  }
 
   await balanceOrRefuse(tx, chart, [{ on, amountCents }])
 
@@ -327,14 +360,16 @@ export async function writeCashEntry(
           amountCents: magnitude,
           receivedOn: on,
           shares: [{ documentId, amountCents: magnitude }],
+          ...(key === null ? {} : { key }),
         },
         today,
-        '',
+        'cash-book',
         'cash',
       )
 
       return asEntry(
         await writeLine(tx, tenantId, {
+          id: key,
           kind,
           on,
           amountCents,
@@ -380,6 +415,7 @@ export async function writeCashEntry(
 
   return asEntry(
     await writeLine(tx, tenantId, {
+      id: key,
       kind,
       on,
       amountCents,
@@ -602,7 +638,7 @@ export async function takeCashNote(
       kind: 'handover',
       on: on as IsoDate,
       amountCents: note.amountCents,
-      text: '',
+      text: `beim Kunden erhalten am ${dayInWords(received)}`,
       paymentId,
       noteId: note.id,
       journalEntryId,
@@ -669,10 +705,23 @@ export interface OpenCashNote {
 }
 
 /** What the screen shows of a month: the lines with their balances, where it started, and the notes still out. */
+/**
+ * An opening booking on the cash account, or its reversal, in the month: a
+ * cash balance taken over from earlier books, which the journal holds and the
+ * book shows among its lines, with the balance after it.
+ */
+export interface CashOpening {
+  readonly on: IsoDate
+  readonly amountCents: number
+  readonly balanceCents: number
+}
+
 export interface CashBookMonth {
   readonly month: string
   readonly openingCents: number
   readonly lines: readonly CashBookLine[]
+  /** Stands before the lines of its day. */
+  readonly openings: readonly CashOpening[]
   readonly todayCents: number
   readonly notes: readonly OpenCashNote[]
 }
@@ -752,10 +801,18 @@ export async function cashBookOf(
     .where(and(isNull(cashNotes.deletedAt), isNull(cashNotes.takenAt)))
     .orderBy(asc(cashNotes.receivedAt))
 
+  const inMonth = openings.filter((opening) => opening.on.startsWith(month))
+
   return {
     month,
     openingCents: sum(movements.filter((movement) => movement.on < first)),
     lines,
+    openings: inMonth.map((opening, index) => ({
+      ...opening,
+      balanceCents:
+        sum(movements.filter((movement) => movement.on < opening.on)) +
+        sum(inMonth.slice(0, index + 1).filter((other) => other.on === opening.on)),
+    })),
     todayCents: sum(movements.filter((movement) => movement.on <= today)),
     notes: notes.map((note) => ({ ...note, receivedAt: note.receivedAt.toISOString() })),
   }

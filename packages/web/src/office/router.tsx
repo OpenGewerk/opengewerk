@@ -55,6 +55,7 @@ const screens = {
   chart: () => import('./screens/chart.js'),
   journal: () => import('./screens/journal.js'),
   openItems: () => import('./screens/open-items.js'),
+  cashBook: () => import('./screens/cash-book.js'),
   dunning: () => import('./screens/dunning.js'),
   dunningLevels: () => import('./screens/dunning-levels.js'),
   letterhead: () => import('./screens/letterhead.js'),
@@ -164,6 +165,7 @@ const TaxScreen = lazyRouteComponent(screens.taxes, 'TaxScreen')
 const ChartScreen = lazyRouteComponent(screens.chart, 'ChartScreen')
 const JournalScreen = lazyRouteComponent(screens.journal, 'JournalScreen')
 const OpenItemsScreen = lazyRouteComponent(screens.openItems, 'OpenItemsScreen')
+const CashBookScreen = lazyRouteComponent(screens.cashBook, 'CashBookScreen')
 const DunningScreen = lazyRouteComponent(screens.dunning, 'DunningScreen')
 const TextSnippetScreen = lazyRouteComponent(screens.textSnippets, 'TextSnippetScreen')
 const GridOperatorList = lazyRouteComponent(screens.gridOperators, 'GridOperatorList')
@@ -395,6 +397,7 @@ const routes = [
   createRoute({ getParentRoute: () => office, path: '/buchungen', component: JournalScreen }),
   // The open items (#327), for whoever reads payments; the server's path is /payments.
   createRoute({ getParentRoute: () => office, path: '/offene-posten', component: OpenItemsScreen }),
+  createRoute({ getParentRoute: () => office, path: '/kassenbuch', component: CashBookScreen }),
   createRoute({ getParentRoute: () => office, path: '/mahnwesen', component: DunningScreen }),
   createRoute({
     getParentRoute: () => office,

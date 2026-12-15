@@ -1908,6 +1908,8 @@ export interface InvoicePayment {
   readonly paymentReceivedOn: IsoDate
   /** The whole payment, which may be more than this invoice got. */
   readonly paymentCents: number
+  /** The account it came in on: one in cash is reversed in the cash book (#336). */
+  readonly account: PaymentAccount
   /** Whether it came from a credit set off later. */
   readonly fromCredit: boolean
   /** Where the whole payment went, which its reversal opens again. */
@@ -2174,6 +2176,7 @@ export async function paymentsOf(
         receivedOn: allocation.allocatedOn as IsoDate,
         paymentReceivedOn: payment.receivedOn as IsoDate,
         paymentCents: payment.amountCents,
+        account: payment.account as PaymentAccount,
         // Written after the payment, not with it: set off from its credit,
         // on the same day too.
         fromCredit: !withPayment,
@@ -2339,6 +2342,8 @@ export interface Credit {
   readonly restricted: boolean
   /** Whether the payment went to an invoice too, which its reversal opens again, named or not. */
   readonly onInvoice: boolean
+  /** The account it came in on: one in cash is reversed in the cash book (#336). */
+  readonly account: PaymentAccount
   /**
    * Whether a final invoice takes off what it paid, which keeps it from its
    * reversal: said for a restricted customer, whose spread names no invoice.
@@ -2470,10 +2475,11 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
     name: string
     received_on: string
     amount_cents: number
+    account: string
     taken: string
     restricted: boolean
   }>(sql`
-    select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents,
+    select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents, p.account,
            coalesce((select sum(case when a.kind = 'release' then -a.amount_cents else a.amount_cents end)
                        from payment_allocations a where a.payment_id = p.id), 0) as taken,
            not ${notRestricted(sql`p.customer_id`)} as restricted
@@ -2503,6 +2509,7 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
             customerName: row.name,
             receivedOn: row.received_on as IsoDate,
             paymentCents: row.amount_cents,
+            account: row.account as PaymentAccount,
             creditCents: spread.creditCents,
             spread: row.restricted ? { ...spread, invoices: [] } : spread,
             restricted: row.restricted,
@@ -2535,10 +2542,11 @@ export async function paymentsOfCustomer(
     name: string
     received_on: string
     amount_cents: number
+    account: string
     reversed_on: string | null
     restricted: boolean
   }>(sql`
-    select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents,
+    select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents, p.account,
            p.reversed_on::text as reversed_on,
            not ${notRestricted(sql`p.customer_id`)} as restricted
       from payments p
@@ -2567,6 +2575,7 @@ export async function paymentsOfCustomer(
         customerName: row.name,
         receivedOn: row.received_on as IsoDate,
         paymentCents: row.amount_cents,
+        account: row.account as PaymentAccount,
         creditCents: own.creditCents,
         // A restricted customer's invoices stay out of every list (#1169).
         spread: row.restricted ? { ...own, invoices: [] } : own,

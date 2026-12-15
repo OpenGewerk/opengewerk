@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addDays, type IsoDate, type TenantId } from '@opengewerk/domain'
+import { addDays, type TenantId } from '@opengewerk/domain'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
@@ -50,6 +50,7 @@ interface Line {
   readonly kind: string
   readonly on: string
   readonly amountCents: number
+  readonly text: string
   readonly reversedBy: string | null
   readonly paymentId: string | null
   readonly invoiceNumber: string | null
@@ -309,6 +310,20 @@ describe('the cash book', () => {
     expect(await balanceOf(of, '1776')).toBe(-456)
   })
 
+  it('writes a line sent again after a lost answer once, and refuses another under the same key', async () => {
+    const of = await business('Elektro Zwölf GmbH')
+    const key = newId()
+    const line = { kind: 'contribution', on: today, amountCents: 3_000, text: 'Wechselgeld', key }
+    const first = await write(of, line)
+    const again = await write(of, line)
+
+    expect((again.body as { id: string }).id).toBe((first.body as { id: string }).id)
+    expect((await book(of)).lines).toHaveLength(1)
+    expect(await balanceOf(of, '1000')).toBe(3_000)
+
+    await write(of, { ...line, amountCents: 3_001 }, 422)
+  })
+
   it('refuses a line that leaves the cash below nothing on any day, also one written for an earlier day', async () => {
     const of = await business('Elektro Zwei GmbH')
 
@@ -465,6 +480,22 @@ describe('the cash book', () => {
       .set('x-test-identity', of.office)
       .expect(422)
     expect(await balanceOf(of, '1000')).toBe(0)
+
+    // The withdrawal goes back once, and only once.
+    const [withdrawal] = (await book(of)).lines.filter((line) => line.kind === 'withdrawal')
+
+    await http()
+      .post(`/cash-book/${withdrawal?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    const twice = await http()
+      .post(`/cash-book/${withdrawal?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(422)
+
+    expect((twice.body as { message: string }).message).toBe('Diese Zeile ist schon storniert.')
+    expect(await balanceOf(of, '1000')).toBe(10_000)
   })
 
   it('starts from a cash balance taken over in an opening booking, which goes back only while the cash bears it', async () => {
@@ -485,6 +516,16 @@ describe('the cash book', () => {
 
     expect(opened.status).toBe(201)
     expect((await book(of)).todayCents).toBe(8_850)
+
+    // The month shows it among its lines, with the balance after it.
+    const month = await http()
+      .get(`/cash-book?month=${twoDaysAgo.slice(0, 7)}`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    expect((month.body as { openings: unknown[] }).openings).toEqual([
+      { on: twoDaysAgo, amountCents: 8_850, balanceCents: 8_850 },
+    ])
 
     await write(of, { kind: 'withdrawal', on: today, amountCents: 8_000, text: '' })
 
@@ -565,6 +606,9 @@ describe('cash noted at a job', () => {
     expect(
       after.lines.map((line) => [line.kind, line.on, line.amountCents, line.invoiceNumber]),
     ).toEqual([['handover', today, 18_600, open.number]])
+    expect(after.lines[0]?.text).toBe(
+      `beim Kunden erhalten am ${yesterday.slice(8, 10)}.${yesterday.slice(5, 7)}.${yesterday.slice(0, 4)}`,
+    )
     expect(await openOf(of, open.id)).toBe(0)
 
     // Paid on the day the customer paid, into the cash on the day it was handed over.

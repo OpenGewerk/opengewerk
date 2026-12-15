@@ -217,7 +217,13 @@ export function PaymentsCard({
                     </span>
                   ) : null}
                 </span>
-                {mayWrite && takenOffBy === null ? (
+                {/* Cash is reversed in the cash book, with its line (#336). */}
+                {mayWrite && takenOffBy === null && (payment.account ?? 'bank') !== 'bank' ? (
+                  <span className="text-[12px] text-ink-faint">
+                    Bar, im Kassenbuch zu stornieren
+                  </span>
+                ) : null}
+                {mayWrite && takenOffBy === null && (payment.account ?? 'bank') === 'bank' ? (
                   <Button
                     size="small"
                     aria-label={`Zahlung vom ${date(payment.paymentReceivedOn)} über ${euros(payment.paymentCents)} stornieren`}

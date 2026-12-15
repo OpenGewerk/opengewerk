@@ -1,4 +1,11 @@
-import type { DocumentKind, IsoDate, OpenItemState, Payment, Share } from '@opengewerk/domain'
+import type {
+  DocumentKind,
+  IsoDate,
+  OpenItemState,
+  Payment,
+  PaymentAccount,
+  Share,
+} from '@opengewerk/domain'
 import { request } from '@opengewerk/platform-web/sync'
 
 import type { Spread } from './documents.js'
@@ -40,6 +47,8 @@ export interface Credit {
   readonly onInvoice: boolean
   /** Whether a final invoice takes off what it paid, which keeps it from its reversal. */
   readonly keptByFinal: boolean
+  /** The account it came in on; one in cash is reversed in the cash book (#336). Missing from an older server. */
+  readonly account?: PaymentAccount
 }
 
 /** One payment of a customer as the file of the customer lists it (#1165). */
