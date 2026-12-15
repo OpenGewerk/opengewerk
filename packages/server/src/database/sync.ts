@@ -1274,8 +1274,9 @@ async function lockTasksOf(tx: TenantTransaction, operations: readonly Operation
   const customers = keyedOnto('customerId')
   const sites = keyedOnto('siteId')
   // A note of cash (#336) keys onto its job only, and holds the deletion of
-  // the job's customer up while it is open: the customer is held as well, so
-  // that a deletion either sees the note or the note finds the job gone.
+  // the job's customer up while it is open: the customer is held for share,
+  // which a deletion at the desk, holding it for no key update, waits for and
+  // the other way round, so that it sees the note or the note comes after it.
   const notedJobs = [
     ...new Set(
       operations
@@ -1287,14 +1288,21 @@ async function lockTasksOf(tx: TenantTransaction, operations: readonly Operation
     ),
   ]
 
-  if (customers.length > 0 || named.length > 0 || notedJobs.length > 0) {
+  if (customers.length > 0 || named.length > 0) {
     await tx.execute(sql`
       select id from customers
        where id = any(${idArray(customers)})
           or id in (select customer_id from tasks where id = any(${idArray(named)}))
-          or id in (select customer_id from jobs where id = any(${idArray(notedJobs)}))
        order by id
          for key share`)
+  }
+
+  if (notedJobs.length > 0) {
+    await tx.execute(sql`
+      select id from customers
+       where id in (select customer_id from jobs where id = any(${idArray(notedJobs)}))
+       order by id
+         for share`)
   }
 
   if (sites.length > 0 || named.length > 0) {

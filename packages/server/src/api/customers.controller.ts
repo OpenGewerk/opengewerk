@@ -337,10 +337,12 @@ export class CustomersController {
       // Cash a technician noted at a job of the customer and the office has not
       // taken (#336) stays with the customer: taken without an invoice it is
       // his credit, which a customer marked deleted cannot get. Asked once the
-      // customer is held, which a note from a device holds as well: in a
-      // statement of its own, which sees a note written before the lock.
+      // customer is held as its update holds it, which a note from a device
+      // waits for and the other way round (it holds the customer for share),
+      // while a mail that only reads the customer does not: in a statement of
+      // its own, which sees a note written before the lock.
       await tx.execute(sql`
-        select id from customers where id = ${id}::uuid and deleted_at is null for update`)
+        select id from customers where id = ${id}::uuid and deleted_at is null for no key update`)
 
       const { rows: held } = await tx.execute<{ noted: boolean }>(sql`
         select exists (
