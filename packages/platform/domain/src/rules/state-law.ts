@@ -165,8 +165,11 @@ export const stateLawInspectorLabels: Readonly<Record<StateLawInspector, string>
 /** One kind of installation in an inspection rule, with its own interval and inspector. */
 export interface StateLawInspectedSystem {
   readonly kind: StateLawInstallationKind
-  /** The longest time between two recurring inspections. */
-  readonly intervalMonths: number
+  /**
+   * The longest time between two recurring inspections. None where the law
+   * asks for recurring inspections by a skilled person without naming a time.
+   */
+  readonly intervalMonths: number | null
   readonly inspector: StateLawInspector
   /** Whether a skilled person may do the recurring inspection instead. */
   readonly recurringBySkilledPerson?: boolean
@@ -238,15 +241,33 @@ export const solarTriggers = [
   'roof_renovation',
   'new_parking',
   'parking_renovation',
+  'parking_extension',
   'solar_ready',
 ] as const
 
 export type SolarTrigger = (typeof solarTriggers)[number]
 
 /** Which buildings a duty is for. */
-export const solarUses = ['any', 'residential', 'non_residential', 'commercial', 'public'] as const
+export const solarUses = [
+  'any',
+  'residential',
+  'non_residential',
+  'commercial',
+  'public',
+  'non_public',
+] as const
 
 export type SolarUse = (typeof solarUses)[number]
+
+/** Whether a limit counts the value itself: more than it, or at least it. */
+export const solarAreaComparisons = ['over', 'at_least'] as const
+
+export type SolarAreaComparison = (typeof solarAreaComparisons)[number]
+
+export interface SolarArea {
+  readonly squareMetres: number
+  readonly comparison: SolarAreaComparison
+}
 
 export interface StateLawSolar extends StateLawEntry {
   readonly trigger: SolarTrigger
@@ -255,10 +276,13 @@ export interface StateLawSolar extends StateLawEntry {
   readonly binding: boolean
   /** The least share of the area to cover, in basis points, where the law names one. */
   readonly shareBasisPoints: number | null
-  /** The fewest parking spaces from which a parking duty holds (more than this many). */
+  /**
+   * The parking spaces a parking duty holds above (more than this many); for
+   * an extension the spaces it adds, otherwise the spaces of the car park.
+   */
   readonly parkingSpacesOver: number | null
-  /** The roof or usable area a building duty holds above, in square metres (more than this). */
-  readonly areaOverSquareMetres: number | null
+  /** The roof or usable area from which a building duty holds, where the law names one. */
+  readonly area: SolarArea | null
   /** Months after completion by which the panels are to be proven, where the law asks for it. */
   readonly proofMonths: number | null
 }
@@ -302,8 +326,21 @@ export interface StateLawEducationLeave extends StateLawEntry {
   readonly deemedGranted: EducationLeaveDeemedGranted
   /** The weeks of `deemedGranted`, none for `never`. */
   readonly deemedGrantedWeeks: number | null
-  /** No claim at an employer with fewer people than this, where the law says so. */
-  readonly noClaimBelowEmployees: number | null
+  /** Where the law says so, the size of an employer at which there is no claim. */
+  readonly noClaim: EducationLeaveNoClaim | null
+}
+
+/**
+ * How the law counts a small employer: fewer people than the number, or at
+ * most that many. Part-timers count in part, so the count need not be whole.
+ */
+export const educationLeaveNoClaimComparisons = ['below', 'at_most'] as const
+
+export type EducationLeaveNoClaimComparison = (typeof educationLeaveNoClaimComparisons)[number]
+
+export interface EducationLeaveNoClaim {
+  readonly employees: number
+  readonly comparison: EducationLeaveNoClaimComparison
 }
 
 // --- Loading and checking --------------------------------------------------
@@ -419,10 +456,19 @@ export function stateLawOf(files: {
       oneOf(kind, stateLawBuildingKinds, `Prüfpflicht ${entry.key}: ${kind} ist keine Gebäudeart.`)
     }
 
-    for (const kind of Object.keys(entry.thresholds ?? {})) {
+    check(
+      new Set(entry.buildingKinds).size === entry.buildingKinds.length,
+      `Prüfpflicht ${entry.key}: Eine Gebäudeart steht zweimal.`,
+    )
+
+    for (const [kind, threshold] of Object.entries(entry.thresholds ?? {})) {
       check(
         (entry.buildingKinds as readonly string[]).includes(kind),
         `Prüfpflicht ${entry.key}: Die Schwelle für ${kind} gehört zu keiner ihrer Gebäudearten.`,
+      )
+      check(
+        typeof threshold === 'string' && threshold.trim().length > 0,
+        `Prüfpflicht ${entry.key}: Die Schwelle für ${kind} ist kein Text.`,
       )
     }
 
@@ -445,8 +491,10 @@ export function stateLawOf(files: {
         `Prüfpflicht ${entry.key}: ${installation.inspector} prüft nicht.`,
       )
       check(
-        Number.isInteger(installation.intervalMonths) && installation.intervalMonths > 0,
-        `Prüfpflicht ${entry.key}: Die Frist von ${installation.kind} ist keine Zahl von Monaten.`,
+        installation.intervalMonths === null
+          ? installation.inspector === 'skilled_person'
+          : Number.isInteger(installation.intervalMonths) && installation.intervalMonths > 0,
+        `Prüfpflicht ${entry.key}: Die Frist von ${installation.kind} ist keine Zahl von Monaten, und ohne Frist prüfen nur Sachkundige.`,
       )
       check(
         installation.recurringBySkilledPerson === undefined ||
@@ -514,13 +562,25 @@ export function stateLawOf(files: {
       entry.parkingSpacesOver,
       `Solarpflicht ${entry.key}: Die Zahl der Stellplätze ist keine Zahl.`,
     )
-    wholeOrNull(entry.areaOverSquareMetres, `Solarpflicht ${entry.key}: Die Fläche ist keine Zahl.`)
+    if (entry.area !== null) {
+      check(
+        Number.isInteger(entry.area.squareMetres) && entry.area.squareMetres > 0,
+        `Solarpflicht ${entry.key}: Die Fläche ist keine Zahl.`,
+      )
+      oneOf(
+        entry.area.comparison,
+        solarAreaComparisons,
+        `Solarpflicht ${entry.key}: ${entry.area.comparison} ist kein Vergleich.`,
+      )
+    }
     wholeOrNull(
       entry.proofMonths,
       `Solarpflicht ${entry.key}: Die Frist des Nachweises ist keine Zahl von Monaten.`,
     )
     check(
-      (entry.trigger === 'new_parking' || entry.trigger === 'parking_renovation') ===
+      (entry.trigger === 'new_parking' ||
+        entry.trigger === 'parking_renovation' ||
+        entry.trigger === 'parking_extension') ===
         (entry.parkingSpacesOver !== null),
       `Solarpflicht ${entry.key}: Nur eine Pflicht für Stellplätze nennt eine Zahl von Stellplätzen, und jede nennt eine.`,
     )
@@ -566,10 +626,17 @@ export function stateLawOf(files: {
       entry.deemedGrantedWeeks,
       `Bildungsurlaub ${entry.key}: Die Wochen der Fiktion sind keine Zahl.`,
     )
-    wholeOrNull(
-      entry.noClaimBelowEmployees,
-      `Bildungsurlaub ${entry.key}: Die Zahl der Beschäftigten ist keine Zahl.`,
-    )
+    if (entry.noClaim !== null) {
+      check(
+        Number.isInteger(entry.noClaim.employees) && entry.noClaim.employees > 0,
+        `Bildungsurlaub ${entry.key}: Die Zahl der Beschäftigten ist keine Zahl.`,
+      )
+      oneOf(
+        entry.noClaim.comparison,
+        educationLeaveNoClaimComparisons,
+        `Bildungsurlaub ${entry.key}: ${entry.noClaim.comparison} ist kein Vergleich.`,
+      )
+    }
   }
 
   overlapping(files.inspections.entries, 'Prüfpflicht')
@@ -584,6 +651,37 @@ export function stateLawOf(files: {
     solar: files.solar.entries,
     educationLeave: files.educationLeave.entries,
   }
+}
+
+/**
+ * Whether a building of this area falls under a solar duty, as far as the
+ * area goes: "more than 50 m²" leaves out 50, "at least 50 m²" takes it.
+ */
+export function solarAreaApplies(entry: StateLawSolar, squareMetres: number): boolean {
+  if (entry.area === null) {
+    return true
+  }
+
+  return entry.area.comparison === 'over'
+    ? squareMetres > entry.area.squareMetres
+    : squareMetres >= entry.area.squareMetres
+}
+
+/**
+ * Whether an employer of this size owes no leave under the entry. The count
+ * may be a fraction, since part-timers count in part.
+ */
+export function educationLeaveWithoutClaim(
+  entry: StateLawEducationLeave,
+  employees: number,
+): boolean {
+  if (entry.noClaim === null) {
+    return false
+  }
+
+  return entry.noClaim.comparison === 'below'
+    ? employees < entry.noClaim.employees
+    : employees <= entry.noClaim.employees
 }
 
 /** The packages as they ship, for an application that loads them the way it loads its own. */

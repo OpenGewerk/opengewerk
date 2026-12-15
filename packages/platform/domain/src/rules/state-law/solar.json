@@ -1,8 +1,105 @@
 {
   "package": "state-solar",
-  "note": "Die Pflichten der Länder, Photovoltaik auf Dächern und über Parkplätzen zu installieren, je Anlass, Nutzung und Stichtag, mit dem Mindestanteil, der Zahl der Stellplätze und der Fläche, ab der sie gelten, und der Frist eines Nachweises, wo das Gesetz eine nennt. Keine Pflicht haben Mecklenburg-Vorpommern, Sachsen, Sachsen-Anhalt und Thüringen; Brandenburg hat seine mit dem Gesetz vom 29.06.2026 gestrichen; vor dem Tag des Inkrafttretens beantragte Vorhaben sind beim Gegenlesen einzuordnen. Am 15.12.2026 an der amtlichen Quelle jedes Landes gelesen; fachlich abgenommen ist noch keines. Die Verordnungen zu den Einzelheiten (PVPf-VO BW, PVUmsVO HH, LSolarGDVO RP, die Verordnungen nach § 42a Abs. 8 BauO NRW und § 27 EWKG) sind nicht gelesen. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
+  "note": "Die Pflichten der Länder, Photovoltaik auf Dächern und über Parkplätzen zu installieren, je Anlass, Nutzung und Stichtag, mit dem Mindestanteil, der Zahl der Stellplätze und der Fläche, ab der sie gelten, und der Frist eines Nachweises, wo das Gesetz eine nennt. Keine Pflicht haben Mecklenburg-Vorpommern, Sachsen, Sachsen-Anhalt und Thüringen; Brandenburg hatte eine vom 01.06.2024 bis zum 29.06.2026, sie steht mit diesem Ende im Paket. Am 15.12.2026 an der amtlichen Quelle jedes Landes gelesen; fachlich abgenommen ist noch keines. Die Verordnungen zu den Einzelheiten (PVPf-VO BW, PVUmsVO HH, LSolarGDVO RP, die Verordnungen nach § 42a Abs. 8 BauO NRW und § 27 EWKG) sind nicht gelesen. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
   "researched": "2026-12-15",
   "entries": [
+    {
+      "key": "new_public",
+      "state": "DE-BB",
+      "validFrom": "2024-06-01",
+      "validUntil": "2026-06-29",
+      "source": "§ 32a Abs. 1 Satz 1 und 3 Nr. 1 BbgBO",
+      "law": "Brandenburgische Bauordnung (BbgBO) in der Fassung der Bekanntmachung vom 15. November 2018, § 32a eingefügt durch Gesetz vom 28. September 2023 (GVBl. I Nr. 18), aufgehoben durch Art. 1 des Gesetzes vom 29. Juni 2026 (GVBl. I Nr. 20)",
+      "reviewed": false,
+      "note": "Errichtung eines überwiegend öffentlich genutzten Gebäudes mit einer Dachfläche von mindestens 50 m²: mindestens 50 % der Dachfläche mit Photovoltaik. Maßgeblich ist der Eingang des Antrags auf Baugenehmigung ab dem 01.06.2024; die Pflicht entfällt bei entgegenstehendem öffentlichem Recht, technischer Unmöglichkeit, wirtschaftlicher Unvertretbarkeit und auf der Dachfläche mit Solarthermie. Seit dem 30.06.2026 gestrichen; ein offenes Verfahren läuft nach § 88 Abs. 4 BbgBO nach altem Recht weiter, das neue gilt, wo es günstiger ist.",
+      "trigger": "new_building",
+      "use": "public",
+      "binding": true,
+      "shareBasisPoints": 5000,
+      "parkingSpacesOver": null,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "at_least"
+      },
+      "proofMonths": null
+    },
+    {
+      "key": "new_commercial",
+      "state": "DE-BB",
+      "validFrom": "2024-06-01",
+      "validUntil": "2026-06-29",
+      "source": "§ 32a Abs. 1 Satz 1 und 3 Nr. 2 BbgBO",
+      "law": "Brandenburgische Bauordnung (BbgBO) in der Fassung der Bekanntmachung vom 15. November 2018, § 32a eingefügt durch Gesetz vom 28. September 2023 (GVBl. I Nr. 18), aufgehoben durch Art. 1 des Gesetzes vom 29. Juni 2026 (GVBl. I Nr. 20)",
+      "reviewed": false,
+      "note": "Errichtung eines überwiegend gewerblich genutzten Gebäudes mit einer Dachfläche von mindestens 50 m²: mindestens 50 % der Dachfläche mit Photovoltaik. Maßgeblich ist der Eingang des Antrags auf Baugenehmigung ab dem 01.06.2024; die Pflicht entfällt bei entgegenstehendem öffentlichem Recht, technischer Unmöglichkeit, wirtschaftlicher Unvertretbarkeit und auf der Dachfläche mit Solarthermie. Seit dem 30.06.2026 gestrichen; ein offenes Verfahren läuft nach § 88 Abs. 4 BbgBO nach altem Recht weiter, das neue gilt, wo es günstiger ist.",
+      "trigger": "new_building",
+      "use": "commercial",
+      "binding": true,
+      "shareBasisPoints": 5000,
+      "parkingSpacesOver": null,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "at_least"
+      },
+      "proofMonths": null
+    },
+    {
+      "key": "roof_public",
+      "state": "DE-BB",
+      "validFrom": "2024-06-01",
+      "validUntil": "2026-06-29",
+      "source": "§ 32a Abs. 1 Satz 2 BbgBO",
+      "law": "Brandenburgische Bauordnung (BbgBO) in der Fassung der Bekanntmachung vom 15. November 2018, § 32a eingefügt durch Gesetz vom 28. September 2023 (GVBl. I Nr. 18), aufgehoben durch Art. 1 des Gesetzes vom 29. Juni 2026 (GVBl. I Nr. 20)",
+      "reviewed": false,
+      "note": "Vollständige Erneuerung der Dachhaut eines überwiegend öffentlich genutzten Gebäudes mit mindestens 50 m² Dachfläche. Maßgeblich ist der Eingang des Antrags auf Baugenehmigung ab dem 01.06.2024; die Pflicht entfällt bei entgegenstehendem öffentlichem Recht, technischer Unmöglichkeit, wirtschaftlicher Unvertretbarkeit und auf der Dachfläche mit Solarthermie. Seit dem 30.06.2026 gestrichen; ein offenes Verfahren läuft nach § 88 Abs. 4 BbgBO nach altem Recht weiter, das neue gilt, wo es günstiger ist.",
+      "trigger": "roof_renovation",
+      "use": "public",
+      "binding": true,
+      "shareBasisPoints": 5000,
+      "parkingSpacesOver": null,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "at_least"
+      },
+      "proofMonths": null
+    },
+    {
+      "key": "roof_commercial",
+      "state": "DE-BB",
+      "validFrom": "2024-06-01",
+      "validUntil": "2026-06-29",
+      "source": "§ 32a Abs. 1 Satz 2 BbgBO",
+      "law": "Brandenburgische Bauordnung (BbgBO) in der Fassung der Bekanntmachung vom 15. November 2018, § 32a eingefügt durch Gesetz vom 28. September 2023 (GVBl. I Nr. 18), aufgehoben durch Art. 1 des Gesetzes vom 29. Juni 2026 (GVBl. I Nr. 20)",
+      "reviewed": false,
+      "note": "Vollständige Erneuerung der Dachhaut eines überwiegend gewerblich genutzten Gebäudes mit mindestens 50 m² Dachfläche. Maßgeblich ist der Eingang des Antrags auf Baugenehmigung ab dem 01.06.2024; die Pflicht entfällt bei entgegenstehendem öffentlichem Recht, technischer Unmöglichkeit, wirtschaftlicher Unvertretbarkeit und auf der Dachfläche mit Solarthermie. Seit dem 30.06.2026 gestrichen; ein offenes Verfahren läuft nach § 88 Abs. 4 BbgBO nach altem Recht weiter, das neue gilt, wo es günstiger ist.",
+      "trigger": "roof_renovation",
+      "use": "commercial",
+      "binding": true,
+      "shareBasisPoints": 5000,
+      "parkingSpacesOver": null,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "at_least"
+      },
+      "proofMonths": null
+    },
+    {
+      "key": "new_parking",
+      "state": "DE-BB",
+      "validFrom": "2024-06-01",
+      "validUntil": "2026-06-29",
+      "source": "§ 32a Abs. 2 BbgBO",
+      "law": "Brandenburgische Bauordnung (BbgBO) in der Fassung der Bekanntmachung vom 15. November 2018, § 32a eingefügt durch Gesetz vom 28. September 2023 (GVBl. I Nr. 18), aufgehoben durch Art. 1 des Gesetzes vom 29. Juni 2026 (GVBl. I Nr. 20)",
+      "reviewed": false,
+      "note": "Für eine Solarnutzung geeignete offene Parkplatzfläche mit mehr als 35 Stellplätzen bei einem Gebäude, das kein Wohngebäude ist: Photovoltaik über der Fläche; Solarthermie steht gleich; die Bauaufsicht kann Ausnahmen oder Befreiungen gewähren. Maßgeblich ist der Eingang des Antrags auf Baugenehmigung ab dem 01.06.2024; die Pflicht entfällt bei entgegenstehendem öffentlichem Recht, technischer Unmöglichkeit, wirtschaftlicher Unvertretbarkeit und auf der Dachfläche mit Solarthermie. Seit dem 30.06.2026 gestrichen; ein offenes Verfahren läuft nach § 88 Abs. 4 BbgBO nach altem Recht weiter, das neue gilt, wo es günstiger ist.",
+      "trigger": "new_parking",
+      "use": "non_residential",
+      "binding": true,
+      "shareBasisPoints": null,
+      "parkingSpacesOver": 35,
+      "area": null,
+      "proofMonths": null
+    },
     {
       "key": "new_non_residential",
       "state": "DE-BW",
@@ -17,7 +114,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": 12
     },
     {
@@ -34,7 +131,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": 12
     },
     {
@@ -51,7 +148,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": 12
     },
     {
@@ -68,7 +165,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": 35,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": 12
     },
     {
@@ -85,7 +182,10 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 50,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -102,7 +202,10 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 50,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -119,7 +222,10 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 50,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -136,7 +242,7 @@
       "binding": false,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -153,7 +259,7 @@
       "binding": false,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -164,13 +270,16 @@
       "source": "§§ 3 bis 5 SolarG BE",
       "law": "Solargesetz Berlin (SolarG BE) vom 5. Juli 2021",
       "reviewed": false,
-      "note": "Eigentümer nicht-öffentlicher Gebäude mit mehr als 50 m² Nutzungsfläche, wenn mit der Errichtung nach dem 31.12.2022 begonnen wird: Photovoltaik auf mindestens 30 % der Bruttodachfläche, begrenzt auf die Leistung mit gesetzlichem Vergütungsanspruch nach dem EEG ohne Ausschreibung. Erfüllt auch durch Solarthermie nach dem GEG oder PV auf anderen Außenflächen; entfällt bei reiner Nordausrichtung, technischer Unmöglichkeit oder anderem entgegenstehendem Recht. Nachweis auf Verlangen beim Bauaufsichtsamt.",
+      "note": "Eigentümer nicht-öffentlicher Gebäude mit mehr als 50 m² Nutzungsfläche, wenn mit der Errichtung nach dem 31.12.2022 begonnen wird: Photovoltaik auf mindestens 30 % der Bruttodachfläche, begrenzt auf die Leistung mit gesetzlichem Vergütungsanspruch nach dem EEG ohne Ausschreibung. Erfüllt auch durch Solarthermie nach dem GEG oder PV auf anderen Außenflächen; entfällt bei technischer Unmöglichkeit im Einzelfall, anderem entgegenstehendem öffentlichem Recht oder wenn die Bruttodachfläche des Neubaus aus zwingenden rechtlichen oder tatsächlichen Gründen nur nach Norden ausgerichtet werden kann (§ 5 Abs. 1). Öffentliche Gebäude fallen nicht unter das Gesetz. Nachweis auf Verlangen beim Bauaufsichtsamt.",
       "trigger": "new_building",
-      "use": "any",
+      "use": "non_public",
       "binding": true,
       "shareBasisPoints": 3000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 50,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -181,13 +290,16 @@
       "source": "§§ 2 Nr. 7, 3 bis 5 SolarG BE",
       "law": "Solargesetz Berlin (SolarG BE) vom 5. Juli 2021",
       "reviewed": false,
-      "note": "Wesentlicher Umbau des Daches nach dem 31.12.2022 (wasserführende Schicht durch Ausbau, Aufstockung oder grundständige Sanierung erheblich erneuert): mindestens 30 % der Nettodachfläche, bei Wohngebäuden mit bis zu zwei Wohnungen ersatzweise 2 kW, mit drei bis fünf 3 kW, mit sechs bis zehn 6 kW.",
+      "note": "Wesentlicher Umbau des Daches nach dem 31.12.2022 (wasserführende Schicht durch Ausbau, Aufstockung oder grundständige Sanierung erheblich erneuert): mindestens 30 % der Nettodachfläche, bei Wohngebäuden mit bis zu zwei Wohnungen ersatzweise 2 kW, mit drei bis fünf 3 kW, mit sechs bis zehn 6 kW. Bei einem Bestandsgebäude entfällt die Pflicht, wenn die Bruttodachfläche nur nach Norden ausgerichtet ist (§ 5 Abs. 1 Nr. 3 Buchst. b); öffentliche Gebäude fallen nicht unter das Gesetz.",
       "trigger": "roof_renovation",
-      "use": "any",
+      "use": "non_public",
       "binding": true,
       "shareBasisPoints": 3000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 50,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -204,7 +316,10 @@
       "binding": true,
       "shareBasisPoints": 5000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 49,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "at_least"
+      },
       "proofMonths": null
     },
     {
@@ -221,7 +336,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -238,7 +353,7 @@
       "binding": true,
       "shareBasisPoints": 3000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -255,7 +370,7 @@
       "binding": true,
       "shareBasisPoints": 3000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -272,7 +387,7 @@
       "binding": true,
       "shareBasisPoints": 4000,
       "parkingSpacesOver": 35,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -289,7 +404,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": 50,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -306,7 +421,10 @@
       "binding": true,
       "shareBasisPoints": 5000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 49,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "at_least"
+      },
       "proofMonths": null
     },
     {
@@ -323,7 +441,10 @@
       "binding": true,
       "shareBasisPoints": 5000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 49,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "at_least"
+      },
       "proofMonths": null
     },
     {
@@ -340,7 +461,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": 25,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -357,7 +478,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": 25,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -374,7 +495,10 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 50,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -391,7 +515,10 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 50,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -408,7 +535,10 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 50,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -425,7 +555,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": 35,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -442,7 +572,10 @@
       "binding": true,
       "shareBasisPoints": 6000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 100,
+      "area": {
+        "squareMetres": 100,
+        "comparison": "over"
+      },
       "proofMonths": 3
     },
     {
@@ -459,7 +592,10 @@
       "binding": true,
       "shareBasisPoints": 6000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 100,
+      "area": {
+        "squareMetres": 100,
+        "comparison": "over"
+      },
       "proofMonths": 3
     },
     {
@@ -476,7 +612,10 @@
       "binding": true,
       "shareBasisPoints": 6000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 100,
+      "area": {
+        "squareMetres": 100,
+        "comparison": "over"
+      },
       "proofMonths": 3
     },
     {
@@ -493,7 +632,7 @@
       "binding": true,
       "shareBasisPoints": 6000,
       "parkingSpacesOver": 49,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": 3
     },
     {
@@ -510,7 +649,7 @@
       "binding": true,
       "shareBasisPoints": 6000,
       "parkingSpacesOver": 49,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": 3
     },
     {
@@ -527,7 +666,10 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 49,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "at_least"
+      },
       "proofMonths": null
     },
     {
@@ -544,7 +686,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -561,7 +703,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -578,7 +720,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -595,7 +737,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": 100,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -612,7 +754,7 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": 70,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -623,13 +765,30 @@
       "source": "§ 25 Abs. 1 und 6 EWKG",
       "law": "Energiewende- und Klimaschutzgesetz Schleswig-Holstein (EWKG) vom 7. März 2017, §§ 25 und 26 in der Fassung des Änderungsgesetzes mit Inkrafttreten am 29. März 2025",
       "reviewed": false,
-      "note": "Grundlegende Sanierung eines geeigneten offenen Parkplatzes mit mehr als 70 Stellplätzen oder seine Erweiterung um mindestens 70; frei war, wer binnen eines Jahres ab dem 29.03.2025 beantragt, angezeigt oder begonnen hat.",
+      "note": "Grundlegende Sanierung eines geeigneten offenen Parkplatzes mit mehr als 70 Stellplätzen; frei war, wer binnen eines Jahres ab dem 29.03.2025 beantragt, angezeigt oder begonnen hat.",
       "trigger": "parking_renovation",
       "use": "any",
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": 70,
-      "areaOverSquareMetres": null,
+      "area": null,
+      "proofMonths": null
+    },
+    {
+      "key": "parking_extension",
+      "state": "DE-SH",
+      "validFrom": "2026-03-29",
+      "validUntil": null,
+      "source": "§ 25 Abs. 1 und 6 EWKG",
+      "law": "Energiewende- und Klimaschutzgesetz Schleswig-Holstein (EWKG) vom 7. März 2017, §§ 25 und 26 in der Fassung des Änderungsgesetzes mit Inkrafttreten am 29. März 2025",
+      "reviewed": false,
+      "note": "Erweiterung eines geeigneten offenen Parkplatzes um mindestens 70 Stellplätze, gezählt werden die neuen; frei war, wer binnen eines Jahres ab dem 29.03.2025 beantragt, angezeigt oder begonnen hat.",
+      "trigger": "parking_extension",
+      "use": "any",
+      "binding": true,
+      "shareBasisPoints": null,
+      "parkingSpacesOver": 69,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -646,7 +805,10 @@
       "binding": true,
       "shareBasisPoints": 6000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 100,
+      "area": {
+        "squareMetres": 100,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -663,7 +825,10 @@
       "binding": true,
       "shareBasisPoints": 6000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 100,
+      "area": {
+        "squareMetres": 100,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -680,7 +845,7 @@
       "binding": true,
       "shareBasisPoints": 6000,
       "parkingSpacesOver": 34,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -697,7 +862,10 @@
       "binding": true,
       "shareBasisPoints": 6000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 100,
+      "area": {
+        "squareMetres": 100,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -714,7 +882,10 @@
       "binding": true,
       "shareBasisPoints": 6000,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 100,
+      "area": {
+        "squareMetres": 100,
+        "comparison": "over"
+      },
       "proofMonths": null
     },
     {
@@ -731,7 +902,7 @@
       "binding": true,
       "shareBasisPoints": 6000,
       "parkingSpacesOver": 34,
-      "areaOverSquareMetres": null,
+      "area": null,
       "proofMonths": null
     },
     {
@@ -748,7 +919,10 @@
       "binding": true,
       "shareBasisPoints": null,
       "parkingSpacesOver": null,
-      "areaOverSquareMetres": 49,
+      "area": {
+        "squareMetres": 50,
+        "comparison": "at_least"
+      },
       "proofMonths": null
     }
   ]

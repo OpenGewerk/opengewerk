@@ -19,7 +19,7 @@
       "noticeWeeks": 9,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 4,
-      "noClaimBelowEmployees": null
+      "noClaim": null
     },
     {
       "key": "education_leave",
@@ -37,17 +37,17 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 2,
-      "noClaimBelowEmployees": null
+      "noClaim": null
     },
     {
       "key": "education_leave",
       "state": "DE-BB",
-      "validFrom": "2023-12-20",
+      "validFrom": "2024-01-01",
       "validUntil": null,
       "source": "§§ 22 bis 26 BbgEBG",
-      "law": "Brandenburgisches Erwachsenenbildungsgesetz (BbgEBG) vom 20. Dezember 2023",
+      "law": "Brandenburgisches Erwachsenenbildungsgesetz (BbgEBG) vom 20. Dezember 2023, in Kraft seit 1. Januar 2024 (§ 39)",
       "reviewed": false,
-      "note": "Zehn Arbeitstage in zwei aufeinander folgenden Kalenderjahren, gezählt ab dem Jahr der ersten Inanspruchnahme; Freistellung eines früheren Arbeitgebers im selben Jahr wird angerechnet. Ohne Ablehnung mit Gründen binnen zwei Wochen nach der Mitteilung gilt sie als erteilt. Abgelehnt werden kann auch, wenn die Tage im Jahr das Zweieinhalbfache, bei bis zu 20 Berechtigten das Eineinhalbfache der Berechtigten erreichen. Gültig ab dem Tag des Gesetzes.",
+      "note": "Zehn Arbeitstage in zwei aufeinander folgenden Kalenderjahren, gezählt ab dem Jahr der ersten Inanspruchnahme; Freistellung eines früheren Arbeitgebers im selben Jahr wird angerechnet. Ohne Ablehnung mit Gründen binnen zwei Wochen nach der Mitteilung gilt sie als erteilt. Abgelehnt werden kann auch, wenn die Tage im Jahr das Zweieinhalbfache, bei bis zu 20 Berechtigten das Eineinhalbfache der Berechtigten erreichen. Davor galt das Brandenburgische Weiterbildungsgesetz von 1993, es steht nicht im Paket.",
       "days": 10,
       "periodYears": 2,
       "periodStart": "first_leave",
@@ -55,7 +55,7 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 2,
-      "noClaimBelowEmployees": null
+      "noClaim": null
     },
     {
       "key": "education_leave",
@@ -73,7 +73,7 @@
       "noticeWeeks": 4,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaimBelowEmployees": null
+      "noClaim": null
     },
     {
       "key": "education_leave",
@@ -91,7 +91,7 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaimBelowEmployees": null
+      "noClaim": null
     },
     {
       "key": "education_leave",
@@ -109,7 +109,7 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 3,
-      "noClaimBelowEmployees": null
+      "noClaim": null
     },
     {
       "key": "education_leave",
@@ -127,25 +127,25 @@
       "noticeWeeks": 8,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaimBelowEmployees": null
+      "noClaim": null
     },
     {
       "key": "education_leave",
       "state": "DE-NI",
       "validFrom": "1991-01-25",
       "validUntil": "2026-12-31",
-      "source": "§ 2 NBildUG",
+      "source": "§§ 2 und 8 NBildUG",
       "law": "Niedersächsisches Bildungsurlaubsgesetz (NBildUG) in der Fassung vom 25. Januar 1991 (Nds. GVBl. S. 29), zuletzt geändert durch Gesetz vom 17. Dezember 1999 (Nds. GVBl. S. 430)",
       "reviewed": false,
-      "note": "Fünf Arbeitstage im Kalenderjahr, der Rest des Vorjahres im laufenden Jahr nutzbar, mit Zustimmung bis zu vier Jahre für eine zusammenhängende Veranstaltung. Gilt bis 31.12.2026; danach das NBildZG.",
+      "note": "Fünf Arbeitstage im Kalenderjahr, der Rest des Vorjahres im laufenden Jahr nutzbar, mit Zustimmung bis zu vier Jahre für eine zusammenhängende Veranstaltung. Mitteilung in der Regel mindestens vier Wochen vorher schriftlich; hat der Arbeitgeber eine rechtzeitig mitgeteilte Teilnahme nicht spätestens zwei Wochen vor Beginn schriftlich abgelehnt, gilt der Bildungsurlaub als bewilligt (§ 8 Abs. 4). Gilt bis 31.12.2026; danach das NBildZG.",
       "days": 5,
       "periodYears": 1,
       "periodStart": "calendar_year",
       "waitingMonths": 6,
       "noticeWeeks": 4,
-      "deemedGranted": "never",
-      "deemedGrantedWeeks": null,
-      "noClaimBelowEmployees": null
+      "deemedGranted": "before_start",
+      "deemedGrantedWeeks": 2,
+      "noClaim": null
     },
     {
       "key": "education_leave",
@@ -163,7 +163,7 @@
       "noticeWeeks": 8,
       "deemedGranted": "before_start",
       "deemedGrantedWeeks": 4,
-      "noClaimBelowEmployees": null
+      "noClaim": null
     },
     {
       "key": "education_leave",
@@ -181,7 +181,10 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 3,
-      "noClaimBelowEmployees": 10
+      "noClaim": {
+        "employees": 10,
+        "comparison": "below"
+      }
     },
     {
       "key": "education_leave",
@@ -199,7 +202,10 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaimBelowEmployees": 5
+      "noClaim": {
+        "employees": 5,
+        "comparison": "below"
+      }
     },
     {
       "key": "education_leave",
@@ -217,7 +223,10 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaimBelowEmployees": 6
+      "noClaim": {
+        "employees": 5,
+        "comparison": "at_most"
+      }
     },
     {
       "key": "education_leave",
@@ -235,7 +244,7 @@
       "noticeWeeks": 6,
       "deemedGranted": "before_start",
       "deemedGrantedWeeks": 2,
-      "noClaimBelowEmployees": null
+      "noClaim": null
     },
     {
       "key": "education_leave",
@@ -253,7 +262,10 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaimBelowEmployees": 5
+      "noClaim": {
+        "employees": 5,
+        "comparison": "below"
+      }
     },
     {
       "key": "education_leave",
@@ -271,7 +283,7 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaimBelowEmployees": null
+      "noClaim": null
     },
     {
       "key": "education_leave",
@@ -289,7 +301,10 @@
       "noticeWeeks": 8,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 4,
-      "noClaimBelowEmployees": 5
+      "noClaim": {
+        "employees": 5,
+        "comparison": "below"
+      }
     }
   ]
 }

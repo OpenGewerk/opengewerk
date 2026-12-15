@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { federalStates, RuleError } from './rule.js'
 import {
+  educationLeaveWithoutClaim,
   inForce,
   shippedStateLaw,
+  solarAreaApplies,
   type StateLawEducationLeave,
   type StateLawInspection,
   stateLawOf,
@@ -67,7 +69,11 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
   })
 
   it('names a duty for solar panels in the states that have one and in no other', () => {
-    const states = new Set(shippedStateLaw.solar.map((entry) => entry.state))
+    const states = new Set(
+      shippedStateLaw.solar
+        .filter((entry) => entry.validUntil === null || entry.validUntil >= today)
+        .map((entry) => entry.state),
+    )
 
     expect([...states].sort()).toEqual(
       [
@@ -106,6 +112,65 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     expect(inForce(shippedStateLaw.inspections, 'DE-HE', '2027-12-31')).toHaveLength(1)
     expect(inForce(shippedStateLaw.inspections, 'DE-HE', '2028-01-01')).toHaveLength(0)
     expect(inForce(shippedStateLaw.inspections, 'DE-BY', '2029-01-01')).toHaveLength(0)
+  })
+
+  it('answers the Brandenburg solar duty only for the time it was law', () => {
+    const duties = (day: string) =>
+      inForce(shippedStateLaw.solar, 'DE-BB', day).map((entry) => entry.key)
+
+    expect(duties('2024-05-31')).toEqual([])
+    expect(duties('2024-06-01')).toContain('new_commercial')
+    expect(duties('2026-06-29')).toContain('new_commercial')
+    expect(duties('2026-06-30')).toEqual([])
+  })
+
+  it('answers the parking duty of Schleswig-Holstein above 100 spaces until 28 March 2026 and above 70 from the next day', () => {
+    const spaces = (day: string) =>
+      inForce(shippedStateLaw.solar, 'DE-SH', day).find((entry) => entry.key === 'new_parking')
+        ?.parkingSpacesOver
+
+    expect(spaces('2026-03-28')).toBe(100)
+    expect(spaces('2026-03-29')).toBe(70)
+  })
+
+  it('reads an area limit as the law says it, more than or at least', () => {
+    const over = { ...solar, area: { squareMetres: 50, comparison: 'over' as const } }
+    const atLeast = { ...solar, area: { squareMetres: 50, comparison: 'at_least' as const } }
+
+    expect(solarAreaApplies(over, 50)).toBe(false)
+    expect(solarAreaApplies(over, 50.5)).toBe(true)
+    expect(solarAreaApplies(atLeast, 49.5)).toBe(false)
+    expect(solarAreaApplies(atLeast, 50)).toBe(true)
+    expect(solarAreaApplies({ ...solar, area: null }, 1)).toBe(true)
+  })
+
+  it('reads the size of a small employer as the law says it, fewer than or at most', () => {
+    const [newer] = inForce(shippedStateLaw.educationLeave, 'DE-RP', '2026-03-01')
+    const [thuringia] = inForce(shippedStateLaw.educationLeave, 'DE-TH', today)
+
+    if (newer === undefined || thuringia === undefined) {
+      throw new Error('Rhineland-Palatinate and Thuringia have leave for further education.')
+    }
+
+    expect(educationLeaveWithoutClaim(newer, 5)).toBe(true)
+    expect(educationLeaveWithoutClaim(newer, 5.5)).toBe(false)
+    expect(educationLeaveWithoutClaim(thuringia, 4.5)).toBe(true)
+    expect(educationLeaveWithoutClaim(thuringia, 5)).toBe(false)
+  })
+
+  it('answers the Lower Saxon deemed grant two weeks before the course until 2026', () => {
+    const [older] = inForce(shippedStateLaw.educationLeave, 'DE-NI', '2026-12-31')
+
+    expect(older).toMatchObject({ deemedGranted: 'before_start', deemedGrantedWeeks: 2 })
+  })
+
+  it('answers the Hessian exception for rooms of a special kind only from 11 June 2020', () => {
+    expect(inForce(shippedStateLaw.smokeAlarms, 'DE-HE', '2020-06-10')[0]?.note).not.toMatch(
+      /besonderer Art/,
+    )
+    expect(inForce(shippedStateLaw.smokeAlarms, 'DE-HE', '2020-06-11')[0]?.note).toMatch(
+      /besonderer Art/,
+    )
   })
 
   it('answers the Rhineland-Palatinate law of 2026 from 1 March 2026 and the old one until then', () => {
@@ -162,16 +227,77 @@ describe('a package of state law is refused when an entry is wrong', () => {
     ).toThrow(/recurringBySkilledPerson/)
   })
 
-  it('refuses an inspection without an interval', () => {
+  it('refuses a building kind named twice and a threshold that is not a text', () => {
+    expect(() =>
+      stateLawOf(
+        withEntries('inspections', [
+          {
+            ...inspection,
+            buildingKinds: [inspection.buildingKinds[0], inspection.buildingKinds[0]],
+          },
+        ]),
+      ),
+    ).toThrow(/zweimal/)
+    expect(() =>
+      stateLawOf(
+        withEntries('inspections', [
+          { ...inspection, thresholds: { [inspection.buildingKinds[0] as string]: 2000 } },
+        ]),
+      ),
+    ).toThrow(/kein Text/)
+  })
+
+  it('refuses an inspection without an interval unless a skilled person does it', () => {
     const [system] = inspection.systems
+
+    if (system === undefined) {
+      throw new Error('The first inspection rule names a system.')
+    }
 
     expect(() =>
       stateLawOf(
         withEntries('inspections', [
-          { ...inspection, systems: [{ ...system, intervalMonths: null }] },
+          {
+            ...inspection,
+            systems: [{ ...system, intervalMonths: null, inspector: 'certified_expert' }],
+          },
         ]),
       ),
     ).toThrow(/Monaten/)
+    expect(() =>
+      stateLawOf(
+        withEntries('inspections', [
+          {
+            ...inspection,
+            systems: [{ ...system, intervalMonths: null, inspector: 'skilled_person' }],
+          },
+        ]),
+      ),
+    ).not.toThrow()
+  })
+
+  it('names the Bavarian inspections by a skilled person that have no interval', () => {
+    const [bavaria] = inForce(shippedStateLaw.inspections, 'DE-BY', today)
+    const lightning = bavaria?.systems.find((system) => system.kind === 'lightning_protection')
+
+    expect(lightning).toMatchObject({ intervalMonths: null, inspector: 'skilled_person' })
+  })
+
+  it('refuses an area or a count of employees compared in a way the package does not know', () => {
+    expect(() =>
+      stateLawOf(
+        withEntries('solar', [{ ...solar, area: { squareMetres: 50, comparison: 'about' } }]),
+      ),
+    ).toThrow(/Vergleich/)
+    const [leave] = stateLawPackages.educationLeave.entries
+
+    expect(() =>
+      stateLawOf(
+        withEntries('educationLeave', [
+          { ...leave, noClaim: { employees: 5, comparison: 'roughly' } },
+        ]),
+      ),
+    ).toThrow(/Vergleich/)
   })
 
   it('names who keeps alarms working outside dwellings exactly where a state reaches past them', () => {
