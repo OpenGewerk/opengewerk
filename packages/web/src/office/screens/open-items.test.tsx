@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -188,6 +188,33 @@ describe('the open items', () => {
     expect(within(table).getByText('aus der Zahlung vom 30.09.2026')).toBeDefined()
     expect(within(table).getByText('-50,00')).toBeDefined()
     expect(screen.getByText('Davon überfällig').parentElement?.textContent).toMatch(/6\.868,26\s€/)
+  })
+
+  it('offer no reversal of a payment that came in cash: the cash book reverses it, with its line (#336)', async () => {
+    signedInAs()
+    // From the bank, the credit offers its reversal.
+    mount()
+
+    await screen.findByRole('button', { name: 'Guthaben von Hausverwaltung Süd GmbH zurückzahlen' })
+    expect(
+      screen.getAllByRole('button', {
+        name: /Zahlung vom 30\.09\.2026 über 1\.294,70\s€ stornieren/,
+      }),
+    ).not.toHaveLength(0)
+
+    cleanup()
+    serverSays('GET', '/payments/open-items', {
+      ...items,
+      credits: [{ ...credit, account: 'cash' }],
+    })
+    mount()
+
+    await screen.findByRole('button', { name: 'Guthaben von Hausverwaltung Süd GmbH zurückzahlen' })
+    expect(
+      screen.queryAllByRole('button', {
+        name: /Zahlung vom 30\.09\.2026 über 1\.294,70\s€ stornieren/,
+      }),
+    ).toHaveLength(0)
   })
 
   it('narrow to the overdue invoices and to the credits', async () => {

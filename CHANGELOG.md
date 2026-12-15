@@ -9,6 +9,25 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Ein Kassenbuch ohne Kassenfunktion unter „Buchhaltung“ (#336). Jede Bewegung von Bargeld steht auf einer eigenen
+  Zeile mit fortlaufender Nummer, Tag, Betrag und dem Bestand danach; am Ende jedes Tages steht der Bestand der Kasse.
+  Eingetragen werden eine Rechnung, die bar bezahlt wurde (eine Zahlung auf die Kasse, wie unter „Offene Posten“), eine
+  Bareinnahme ohne Rechnung mit ihrer Umsatzsteuer und einer Notiz, Einlage und Entnahme sowie Abhebung und Einzahlung
+  über Geldtransit. Jede Zeile wird sofort gebucht und festgeschrieben, eine falsche hebt ein Storno mit eigener Nummer
+  auf, und der Bestand fällt nach keiner Zeile unter null. Auf der Baustelle vermerkt der Monteur am Auftrag, was ein
+  Kunde bar bezahlt hat. Im Büro steht es als „Beim Monteur“, bis das Büro das Geld entgegennimmt; die Zahlung zählt
+  dann ab dem Tag beim Kunden, in die Kasse kommt das Geld am Tag der Übergabe. Eine Barzahlung wird im Kassenbuch
+  storniert, nicht unter „Offene Posten“. Nimmt das Storno einer Schlussrechnung eine Barzahlung mit, erfasst es sie
+  selbst als Guthaben des Kunden neu (eine Neubuchung und ein Storno im Kassenbuch), denn ein Storno bewegt kein
+  Bargeld. Bargeld beim Monteur hält die Löschung des Kunden auf. Warum: Im Handwerk wird auch bar bezahlt, etwa bei
+  der Abrechnung vor Ort, und das musste bisher außerhalb von OpenGewerk aufgezeichnet werden. Eine Registrierkasse ist
+  das Kassenbuch nicht: Es druckt keinen Bon und kassiert nicht. Einschränkungen: Barausgaben für Material kommen mit
+  den Eingangsrechnungen. Einlage und Entnahme buchen auf die Privatkonten, auch in einer GmbH. Skonto bietet das
+  Kassenbuch nicht an; zieht ein Kunde bei Barzahlung Skonto ab, bleibt der Rest der Rechnung offen. Bargeld beim
+  Monteur nimmt das Büro auch für einen Kunden entgegen, der inzwischen gelöscht oder nach einer Löschanfrage gesperrt
+  ist, dann als Guthaben, das ihm nur zurückgezahlt wird; die Rechnungen eines gesperrten Kunden stehen dabei noch
+  nicht zur Wahl (#1289).
+
 - Ein Virenscanner prüft jede Datei, bevor sie gespeichert wird (#340): Fotos und Dateien aus Baustelle und Büro, das
   Logo des Briefkopfs und die Dateien eines Artikelimports. Findet ClamAV etwas, wird die Datei nicht gespeichert, und
   jeder Inhaber bekommt eine Aufgabe am Tag, die die Funde nennt. Kann der Scanner eine Datei gerade nicht prüfen, etwa während er startet,

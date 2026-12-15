@@ -85,5 +85,9 @@ await checkWidths({
     // What the owner writes for an activity of the record of the processing
     // (#319), on the first, which every business uses.
     'Konten, Anmeldung und Zugänge bearbeiten',
+    // The cash book (#336): a line, the money of a technician, and a note of cash on site.
+    'Eintragen',
+    'Geld entgegennehmen',
+    'Barzahlung vermerken',
   ],
 })

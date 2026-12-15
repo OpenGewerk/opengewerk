@@ -214,6 +214,14 @@ export const syncPolicies: Readonly<Record<string, SyncPolicy>> = {
    */
   job_notes: { create: true, change: 'never', reserved: ['createdBy'] },
   /**
+   * A note from the site that a customer paid in cash (#336), written without
+   * a network at the job and never changed afterwards, like a note: `change:
+   * 'never'`. Its author removes it with a connection, through a route that
+   * asks whether the office has taken the money; when the office took it, the
+   * server writes, so `takenAt` is its own, and so is who noted it.
+   */
+  cash_notes: { create: true, change: 'never', reserved: ['createdBy', 'takenAt'] },
+  /**
    * A defect (#311), recorded on site without a network and corrected there
    * until it is accepted: field work, merged field by field. Where it stands
    * the database writes out of its steps, so `status` is the server's, and so

@@ -65,6 +65,7 @@ import { DatabaseExceptionFilter } from './database-errors.js'
 import { DocumentFiles } from './document-files.js'
 import { DocumentInstructionsController } from './document-instructions.controller.js'
 import { DunningController } from './dunning.controller.js'
+import { CashBookController, CashNotesController } from './cash-book.controller.js'
 import { OpenPaymentsController, PaymentsController } from './payments.controller.js'
 import { DocumentLinesController, DocumentTotalsController } from './document-lines.controller.js'
 import { RecurringInvoicesController } from './recurring-invoices.controller.js'
@@ -395,6 +396,9 @@ export class ApiModule {
         PaymentsController,
         OpenPaymentsController,
         DunningController,
+        // The cash book of #336.
+        CashBookController,
+        CashNotesController,
         ...syncing.controllers,
         SettingsController,
         ReportFieldsController,

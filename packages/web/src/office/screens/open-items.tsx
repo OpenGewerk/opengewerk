@@ -43,7 +43,7 @@ import {
 import type { Spread } from '../../session/documents.js'
 import { Fact, Facts } from '../layout.js'
 
-const openItemsKey = ['open-items'] as const
+export const openItemsKey = ['open-items'] as const
 
 function problemOf(error: unknown): string {
   return error instanceof RequestRefused || error instanceof Error
@@ -414,7 +414,10 @@ function CreditActions({
       {/* Of a restricted customer too: an entry made wrong is corrected (#1169). One a final
           invoice keeps is not offered for him: his invoices, which the question would name, are
           in no list. */}
-      {onReverse && !(credit.restricted && credit.keptByFinal) ? (
+      {/* Cash is reversed in the cash book, with its line (#336). */}
+      {onReverse &&
+      (credit.account ?? 'bank') === 'bank' &&
+      !(credit.restricted && credit.keptByFinal) ? (
         <Button
           size="small"
           aria-label={`Zahlung vom ${date(credit.receivedOn)} über ${euros(credit.paymentCents)} stornieren`}

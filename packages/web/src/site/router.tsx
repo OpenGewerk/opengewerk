@@ -29,6 +29,7 @@ const screens = {
   labelScanner: () => import('./screens/label-scanner.js'),
   files: () => import('./screens/files.js'),
   notes: () => import('./screens/notes.js'),
+  cash: () => import('./screens/cash.js'),
   defects: () => import('./screens/defects.js'),
   callInstructions: () => import('./screens/call-instructions.js'),
   invoice: () => import('./screens/invoice.js'),
@@ -54,6 +55,7 @@ const SiteInstallationScreen = lazyRouteComponent(screens.installation, 'SiteIns
 const SiteLabelScanScreen = lazyRouteComponent(screens.labelScanner, 'SiteLabelScanScreen')
 const SiteFilesScreen = lazyRouteComponent(screens.files, 'SiteFilesScreen')
 const SiteNoteScreen = lazyRouteComponent(screens.notes, 'SiteNoteScreen')
+const SiteCashNoteScreen = lazyRouteComponent(screens.cash, 'SiteCashNoteScreen')
 const SiteDefectScreen = lazyRouteComponent(screens.defects, 'SiteDefectScreen')
 const SiteNewDefectScreen = lazyRouteComponent(screens.defects, 'SiteNewDefectScreen')
 const SiteInstructionsScreen = lazyRouteComponent(
@@ -183,6 +185,12 @@ const routes = [
     getParentRoute: () => root,
     path: '/auftraege/$jobId/notiz',
     component: SiteNoteScreen,
+  }),
+  // Noting cash a customer paid at the job (#336).
+  createRoute({
+    getParentRoute: () => root,
+    path: '/auftraege/$jobId/barzahlung',
+    component: SiteCashNoteScreen,
   }),
   // A defect of the job and a new one (#311).
   createRoute({

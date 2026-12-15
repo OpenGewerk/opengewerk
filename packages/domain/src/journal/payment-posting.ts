@@ -2,6 +2,7 @@ import type { IsoDate } from '@opengewerk/platform-domain'
 
 import { accountFor, type AccountPurpose, type Chart } from '../chart/chart.js'
 import type { DocumentKind, TaxTreatment } from '../model/document.js'
+import type { PaymentAccount } from '../model/payment.js'
 import { type BilledAmount, receivedShare } from '../rules/invoice.js'
 import type { VatRate } from '../rules/tax.js'
 import { type JournalEntryDraft, type JournalLine, journalTextLength } from './journal.js'
@@ -205,14 +206,20 @@ function draft(booked: Booked, lines: JournalLine[] | null): JournalEntryDraft |
       }
 }
 
-/** The money coming in, on the account it came in on, against receivables. */
+/**
+ * The money coming in, on the account it came in on, against receivables:
+ * the bank, the cash for an invoice paid in cash, and money in transit for
+ * cash a technician took and the office has not counted into the cash yet
+ * (#336).
+ */
 export function receiptPosting(
   chart: Chart,
-  booked: Booked & { readonly amountCents: number },
+  booked: Booked & { readonly amountCents: number; readonly account?: PaymentAccount },
 ): JournalEntryDraft {
   const account = (purpose: AccountPurpose) => accountFor(chart, purpose, booked.bookedOn).number
+  const into = booked.account ?? 'bank'
   const balance = new Map<string, number>([
-    [account('bank'), booked.amountCents],
+    [account(into), booked.amountCents],
     [account('receivables'), -booked.amountCents],
   ])
 

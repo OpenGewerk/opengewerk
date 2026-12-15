@@ -40,6 +40,9 @@ export const serverPaths = [
   'payments',
   // The Mahnwesen (#328): its levels, proposals, holds and reminders.
   'dunning',
+  // The cash book of #336 and the notes of cash from the site.
+  'cash-book',
+  'cash-notes',
   // Leave and sickness, and the public holidays they count with (#288).
   'absences',
   'holidays',

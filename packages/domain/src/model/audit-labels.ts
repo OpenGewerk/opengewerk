@@ -128,6 +128,29 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
     },
   },
   chart_choices: { label: 'Kontenrahmen', fields: { chart: 'Kontenrahmen' } },
+  // The cash book of #336.
+  cash_entries: {
+    label: 'Zeile des Kassenbuchs',
+    fields: {
+      number: 'Nummer',
+      on: 'Tag',
+      amount_cents: 'Betrag',
+      tax: 'Umsatzsteuer',
+      payment_id: 'Zahlungseingang',
+      note_id: 'Vermerk vom Monteur',
+      reverses_id: 'Storniert die Zeile',
+      journal_entry_id: 'Buchung',
+    },
+  },
+  cash_notes: {
+    label: 'Vermerk über Bargeld',
+    fields: {
+      amount_cents: 'Betrag',
+      received_at: 'Erhalten am',
+      taken_at: 'Vom Büro entgegengenommen am',
+      created_by: 'Vermerkt von',
+    },
+  },
   customer_dunning: {
     label: 'Mahnart eines Kunden',
     fields: { customer_id: 'Kunde', mode: 'Mahnen' },

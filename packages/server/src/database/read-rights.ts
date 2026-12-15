@@ -37,6 +37,7 @@ export const readRights: Readonly<Record<string, Permission>> = {
   form_records: 'installation.read',
   jobs: 'job.read',
   job_notes: 'job.read',
+  cash_notes: 'job.read',
   defects: 'job.read',
   defect_steps: 'job.read',
   early_start_requests: 'job.read',

@@ -11,6 +11,9 @@ import {
   Query,
 } from '@nestjs/common'
 import {
+  accountFor,
+  ChartError,
+  type CashMovement,
   type Chart,
   chartLabels,
   type IsoDate,
@@ -32,6 +35,7 @@ import {
 import { Database, isUniqueViolation, type TenantTransaction } from '@opengewerk/platform-server'
 import { eq } from 'drizzle-orm'
 
+import { cashBalanceProblem } from '../cash-book/cash-book.js'
 import {
   book,
   bookingOf,
@@ -154,6 +158,41 @@ function linesOf(body: unknown): JournalLine[] {
  * with; a document books itself when it is issued (#322), and its booking is
  * reversed only by its cancellation.
  */
+/**
+ * What a booking moves on the cash account on its day, for the balance of the
+ * cash book (#336): with `way` 1 as it books, with -1 as its reversal does.
+ * One movement for the booking, whatever its lines on the cash account, as
+ * the book counts it. Nothing on a day the chart has no cash account for:
+ * the check of the booking refuses that day with its own sentence.
+ */
+function cashMovementsOf(
+  chart: Chart,
+  bookedOn: string,
+  lines: readonly JournalLine[],
+  way: 1 | -1,
+): CashMovement[] {
+  let cash: string
+
+  try {
+    cash = accountFor(chart, 'cash', bookedOn as IsoDate).number
+  } catch (error) {
+    if (error instanceof ChartError) {
+      return []
+    }
+
+    throw error
+  }
+
+  const amountCents = lines
+    .filter((line) => line.account === cash)
+    .reduce(
+      (sum, line) => sum + way * (line.side === 'debit' ? line.amountCents : -line.amountCents),
+      0,
+    )
+
+  return amountCents === 0 ? [] : [{ on: bookedOn as IsoDate, amountCents }]
+}
+
 @Controller('journal')
 export class JournalController {
   constructor(private readonly database: Database) {}
@@ -265,6 +304,17 @@ export class JournalController {
       }
 
       const draft = { kind: 'opening' as const, bookedOn, documentDate: bookedOn, text, lines }
+      // A cash balance taken over is where the cash book starts (#336), and
+      // it falls below nothing on no day there either.
+      const onCash = cashMovementsOf(chart, bookedOn, lines, 1)
+
+      if (onCash.length > 0) {
+        const problem = await cashBalanceProblem(tx, identity.tenantId, chart, onCash)
+
+        if (problem !== null) {
+          throw new ConflictException(problem)
+        }
+      }
 
       try {
         await book(tx, { tenantId: identity.tenantId, chart, draft })
@@ -319,6 +369,17 @@ export class JournalController {
 
       if (bookedOn < original.bookedOn) {
         throw new BadRequestException('Ein Storno steht nicht vor der Buchung, die es aufhebt.')
+      }
+
+      // Taking back a cash balance takes it out of the cash book (#336).
+      const onCash = cashMovementsOf(chart, bookedOn, original.lines, -1)
+
+      if (onCash.length > 0) {
+        const problem = await cashBalanceProblem(tx, identity.tenantId, chart, onCash)
+
+        if (problem !== null) {
+          throw new ConflictException(problem)
+        }
       }
 
       try {

@@ -111,6 +111,7 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
   ...structureAuditParts,
   jobs: [
     { table: 'job_notes', column: 'job_id' },
+    { table: 'cash_notes', column: 'job_id' },
     { table: 'job_assignments', column: 'job_id' },
     { table: 'defects', column: 'job_id' },
     { table: 'early_start_requests', column: 'job_id' },
@@ -275,6 +276,9 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   appliances: ['designation'],
   document_signatures: ['signer_name'],
   job_notes: ['text'],
+  // The cash book of #336: a note by its amount, a line by its number.
+  cash_notes: ['amount_cents'],
+  cash_entries: ['number'],
   // A defect by what is wrong, a step by the step (#311).
   defects: ['description'],
   defect_steps: ['step'],

@@ -67,7 +67,7 @@ export class PaymentRefused extends Error {}
  * once: the second request answers with what the first one wrote. Without a
  * key every request writes, as before.
  */
-function requestKey(value: unknown, tenantId: TenantId, scope = ''): string | null {
+export function requestKey(value: unknown, tenantId: TenantId, scope = ''): string | null {
   if (value === undefined || value === null) {
     return null
   }
@@ -104,6 +104,8 @@ async function earlierPayment(
     readonly customerId: string
     readonly amountCents: number
     readonly receivedOn: IsoDate
+    /** The account it came in on (#336), bank unless named. */
+    readonly account?: PaymentAccount
   },
   sameSpread: (first: readonly AllocationRow[]) => boolean,
 ): Promise<RecordedPayment | null> {
@@ -119,7 +121,8 @@ async function earlierPayment(
   if (
     earlier.customerId !== payment.customerId ||
     earlier.amountCents !== payment.amountCents ||
-    earlier.receivedOn !== payment.receivedOn
+    earlier.receivedOn !== payment.receivedOn ||
+    earlier.account !== (payment.account ?? 'bank')
   ) {
     throw new PaymentRefused(
       'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
@@ -989,17 +992,61 @@ async function bookAllocation(
   }
 }
 
+/**
+ * Whether what is set off or paid back from a payment on a day would stand in
+ * the journal before the payment itself, and the sentence if so. A payment is
+ * booked from the day it came in on, so this never happens to one recorded
+ * the usual way; a payment in cash that the cancellation of a final invoice
+ * recorded again (#336) keeps the day it came in on and is booked from the
+ * day of the cancellation, and its credit goes nowhere before that day.
+ */
+async function beforeItsBooking(
+  tx: TenantTransaction,
+  paymentId: string,
+  on: IsoDate,
+): Promise<string | null> {
+  const chart = await chosenChartOf(tx)
+
+  if (chart === null) {
+    return null
+  }
+
+  const [receipt] = await tx
+    .select({ bookedOn: journalEntries.bookedOn })
+    .from(journalEntries)
+    .where(
+      and(
+        eq(journalEntries.paymentId, paymentId as never),
+        isNull(journalEntries.allocationId),
+        eq(journalEntries.kind, 'regular'),
+      ),
+    )
+    .orderBy(asc(journalEntries.year), asc(journalEntries.number))
+    .limit(1)
+
+  if (!receipt || (await firstOpenDayFrom(tx, chart, on)) >= receipt.bookedOn) {
+    return null
+  }
+
+  const [year, month, day] = receipt.bookedOn.split('-')
+
+  return `Die Zahlung ist erst ab dem ${day ?? ''}.${month ?? ''}.${year ?? ''} gebucht; ihr Guthaben geht frühestens an diesem Tag weiter.`
+}
+
 async function bookReceipt(
   tx: TenantTransaction,
   tenantId: TenantId,
   chart: Chart,
   payment: PaymentRow,
   text: string,
+  /** Booked from this day instead of the day it came in on (#336). */
+  bookedFrom?: IsoDate,
 ): Promise<void> {
   const draft = receiptPosting(chart, {
-    bookedOn: await firstOpenDayFrom(tx, chart, payment.receivedOn as IsoDate),
+    bookedOn: await firstOpenDayFrom(tx, chart, bookedFrom ?? (payment.receivedOn as IsoDate)),
     documentDate: payment.receivedOn as IsoDate,
     amountCents: payment.amountCents,
+    account: payment.account as PaymentAccount,
     text,
   })
 
@@ -1048,6 +1095,21 @@ export async function recordPayment(
   today: IsoDate,
   /** What else the key is the key of: the invoice at whose card it was sent. */
   keyScope = '',
+  /**
+   * The account the money came in on. The cash and money in transit only
+   * from the cash book (#336), which writes its line in the same transaction.
+   */
+  account: PaymentAccount = 'bank',
+  /**
+   * Money already in hand (#336): cash a technician took at a job, or a
+   * payment the cancellation of a final invoice records again. It is no new
+   * money a customer could be refused, so a customer restricted on a request
+   * for deletion or marked deleted gets it as credit all the same, which is
+   * then only paid back to him. Recorded again, it keeps the day it came in
+   * on, which a discount asks about later, and is booked from `bookedFrom`,
+   * the day of the cancellation, so that the journal moves nothing before.
+   */
+  recordedAgain: { readonly bookedFrom?: IsoDate } | null = null,
 ): Promise<RecordedPayment> {
   const key = requestKey(input.key, tenantId, keyScope)
   const problem = paymentProblem(input, today)
@@ -1091,11 +1153,13 @@ export async function recordPayment(
     0,
   )
 
-  if (!customer || (customer.deletedAt !== null && spread === 0)) {
+  // Money already received and recorded again (#336) is no new credit, for a
+  // customer marked deleted no more than for a restricted one.
+  if (!customer || (customer.deletedAt !== null && spread === 0 && recordedAgain === null)) {
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
   }
 
-  if (customer.deletedAt !== null && spread < amountCents) {
+  if (customer.deletedAt !== null && spread < amountCents && recordedAgain === null) {
     throw new PaymentRefused(
       'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
     )
@@ -1105,7 +1169,11 @@ export async function recordPayment(
   // is only paid back to him (#1169): a new one would be money taken only to
   // be sent back, and it would hold the customer until it is. What its
   // invoices ask for is paid.
-  if (spread < amountCents && (await customerRestricted(tx, customer.id))) {
+  if (
+    spread < amountCents &&
+    recordedAgain === null &&
+    (await customerRestricted(tx, customer.id))
+  ) {
     throw new PaymentRefused(
       'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
     )
@@ -1153,7 +1221,7 @@ export async function recordPayment(
       : await earlierPayment(
           tx,
           key,
-          { customerId: customer.id, amountCents, receivedOn },
+          { customerId: customer.id, amountCents, receivedOn, account },
           spreadAs(shares),
         )
 
@@ -1206,7 +1274,7 @@ export async function recordPayment(
       customerId: customer.id,
       amountCents,
       receivedOn,
-      account: 'bank',
+      account,
       journal: chart === null ? 'outside' : 'booked',
     })
     .onConflictDoNothing({ target: payments.id })
@@ -1220,7 +1288,7 @@ export async function recordPayment(
         : await earlierPayment(
             tx,
             key,
-            { customerId: customer.id, amountCents, receivedOn },
+            { customerId: customer.id, amountCents, receivedOn, account },
             spreadAs(shares),
           )
 
@@ -1243,6 +1311,7 @@ export async function recordPayment(
         'Zahlung',
         invoices.map((invoice) => invoice.number),
       ),
+      recordedAgain?.bookedFrom,
     )
   }
 
@@ -1585,7 +1654,9 @@ export async function setOffCredit(
     throw new PaymentRefused(restrictedCreditSentence)
   }
 
-  const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
+  const dayTrouble =
+    creditDayProblem(input.on, payment.receivedOn as IsoDate, today) ??
+    (await beforeItsBooking(tx, payment.id, input.on as IsoDate))
 
   if (dayTrouble !== null) {
     throw new PaymentRefused(dayTrouble)
@@ -1686,7 +1757,9 @@ export async function refundCredit(
     throw new PaymentRefused('Die Zahlung ist storniert.')
   }
 
-  const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
+  const dayTrouble =
+    creditDayProblem(input.on, payment.receivedOn as IsoDate, today) ??
+    (await beforeItsBooking(tx, payment.id, input.on as IsoDate))
 
   if (dayTrouble !== null) {
     throw new PaymentRefused(dayTrouble)
@@ -1763,6 +1836,8 @@ export async function reversePayment(
   paymentId: string,
   today: IsoDate,
   confirmed: { readonly creditCents?: unknown; readonly releasedCents?: unknown } = {},
+  /** Whether the cash book reverses it, with its line (#336). */
+  fromCashBook = false,
 ): Promise<Payment> {
   // Refused before anything is locked when a final invoice keeps it already:
   // a cancellation of that final invoice holds it and would wait for the
@@ -1791,6 +1866,15 @@ export async function reversePayment(
 
   if (found.reversedAt !== null) {
     throw new PaymentRefused('Die Zahlung ist schon storniert.')
+  }
+
+  // Cash came into the cash book with a line, and goes out of it with one
+  // (#336): reversed here, the book would still count money no payment stands
+  // for.
+  if (found.account !== 'bank' && !fromCashBook) {
+    throw new PaymentRefused(
+      'Diese Zahlung kam bar und wird im Kassenbuch storniert, zusammen mit ihrer Zeile.',
+    )
   }
 
   // A credit set off between reading the invoices and locking the payment
@@ -1891,6 +1975,8 @@ export interface InvoicePayment {
   readonly paymentReceivedOn: IsoDate
   /** The whole payment, which may be more than this invoice got. */
   readonly paymentCents: number
+  /** The account it came in on: one in cash is reversed in the cash book (#336). */
+  readonly account: PaymentAccount
   /** Whether it came from a credit set off later. */
   readonly fromCredit: boolean
   /** Where the whole payment went, which its reversal opens again. */
@@ -2157,6 +2243,7 @@ export async function paymentsOf(
         receivedOn: allocation.allocatedOn as IsoDate,
         paymentReceivedOn: payment.receivedOn as IsoDate,
         paymentCents: payment.amountCents,
+        account: payment.account as PaymentAccount,
         // Written after the payment, not with it: set off from its credit,
         // on the same day too.
         fromCredit: !withPayment,
@@ -2322,6 +2409,8 @@ export interface Credit {
   readonly restricted: boolean
   /** Whether the payment went to an invoice too, which its reversal opens again, named or not. */
   readonly onInvoice: boolean
+  /** The account it came in on: one in cash is reversed in the cash book (#336). */
+  readonly account: PaymentAccount
   /**
    * Whether a final invoice takes off what it paid, which keeps it from its
    * reversal: said for a restricted customer, whose spread names no invoice.
@@ -2453,10 +2542,11 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
     name: string
     received_on: string
     amount_cents: number
+    account: string
     taken: string
     restricted: boolean
   }>(sql`
-    select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents,
+    select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents, p.account,
            coalesce((select sum(case when a.kind = 'release' then -a.amount_cents else a.amount_cents end)
                        from payment_allocations a where a.payment_id = p.id), 0) as taken,
            not ${notRestricted(sql`p.customer_id`)} as restricted
@@ -2486,6 +2576,7 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
             customerName: row.name,
             receivedOn: row.received_on as IsoDate,
             paymentCents: row.amount_cents,
+            account: row.account as PaymentAccount,
             creditCents: spread.creditCents,
             spread: row.restricted ? { ...spread, invoices: [] } : spread,
             restricted: row.restricted,
@@ -2518,10 +2609,11 @@ export async function paymentsOfCustomer(
     name: string
     received_on: string
     amount_cents: number
+    account: string
     reversed_on: string | null
     restricted: boolean
   }>(sql`
-    select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents,
+    select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents, p.account,
            p.reversed_on::text as reversed_on,
            not ${notRestricted(sql`p.customer_id`)} as restricted
       from payments p
@@ -2550,6 +2642,7 @@ export async function paymentsOfCustomer(
         customerName: row.name,
         receivedOn: row.received_on as IsoDate,
         paymentCents: row.amount_cents,
+        account: row.account as PaymentAccount,
         creditCents: own.creditCents,
         // A restricted customer's invoices stay out of every list (#1169).
         spread: row.restricted ? { ...own, invoices: [] } : own,

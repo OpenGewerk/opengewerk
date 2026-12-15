@@ -35,6 +35,8 @@ export type DocumentInstructionChoicesId = Id<'document-instruction-choices'>
 export type TimeEntryId = Id<'time-entry'>
 export type LocationConsentId = Id<'location-consent'>
 export type JobNoteId = Id<'job-note'>
+/** A note from the site that a customer paid in cash (#336). */
+export type CashNoteId = Id<'cash-note'>
 export type DefectId = Id<'defect'>
 export type DefectStepId = Id<'defect-step'>
 export type EarlyStartRequestId = Id<'early-start-request'>

@@ -105,6 +105,7 @@ import {
   reshareAfterCorrection,
   reversePayment,
 } from '../payments/payments.js'
+import { CashBookRefused, rebookCashPayment, triedCashBook } from '../cash-book/cash-book.js'
 import { RequiresPermission } from './authorization.js'
 import { requireReferences } from './references.js'
 import { eInvoiceRefusals } from './e-invoice.controller.js'
@@ -1833,6 +1834,7 @@ export async function cancelInvoice(
       id: payments.id,
       receivedOn: payments.receivedOn,
       amountCents: payments.amountCents,
+      account: payments.account,
     })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
@@ -1867,6 +1869,19 @@ export async function cancelInvoice(
     // and its first write, a payment on one of them at the same moment
     // could close a circle. Held by another, the cancellation asks to be
     // tried again.
+    // A payment in cash is recorded again with lines of the cash book (#336),
+    // which holds the book before it locks invoices and payments. Asked for
+    // without waiting, like the rows below: this final invoice is locked
+    // already, and a line of the book on it would wait for it the other way round.
+    if (
+      bound.some((payment) => payment.account !== 'bank') &&
+      !(await triedCashBook(tx, identity.tenantId))
+    ) {
+      throw new ConflictException(
+        'Das Kassenbuch wird gerade beschrieben. Das Storno gleich noch einmal versuchen.',
+      )
+    }
+
     await lockAlong(tx, original.id, bound)
 
     // Kept by another final invoice as well, a payment goes back only after
@@ -2056,11 +2071,24 @@ export async function cancelInvoice(
   )
 
   // Then the payments it took along, now that it takes nothing off any more.
+  // One in cash is recorded again as the customer's credit, with its lines in
+  // the cash book (#336): the cancellation moves no cash, which may be at the
+  // bank by now.
   for (const payment of takenAlong) {
     try {
-      await reversePayment(tx, identity.tenantId, payment.id, documentDate)
+      if (payment.account === 'bank') {
+        await reversePayment(tx, identity.tenantId, payment.id, documentDate)
+      } else {
+        await rebookCashPayment(
+          tx,
+          identity.tenantId,
+          payment.id,
+          documentDate,
+          original.number ?? '',
+        )
+      }
     } catch (error) {
-      if (error instanceof PaymentRefused) {
+      if (error instanceof PaymentRefused || error instanceof CashBookRefused) {
         throw new UnprocessableEntityException(error.message)
       }
 
@@ -2368,6 +2396,7 @@ function takenAlongSentence(
     readonly receivedOn: string
     readonly amountCents: number
     readonly creditCents: number
+    readonly account: string
   }[],
 ): string {
   const each = along.map(
@@ -2380,13 +2409,29 @@ function takenAlongSentence(
   const named =
     each.length === 1 ? (each[0] ?? '') : `${each.slice(0, -1).join(', ')} und ${each.at(-1) ?? ''}`
 
+  // Cash is recorded again by the cancellation itself (#336); a payment to
+  // the bank is recorded again by the office.
+  const bank = along.some((payment) => payment.account === 'bank')
+  const cash = along.some((payment) => payment.account !== 'bank')
+  const after =
+    (bank
+      ? along.length === 1
+        ? ' Danach die Zahlung neu erfassen.'
+        : cash
+          ? ' Danach die Zahlungen an die Bank neu erfassen.'
+          : ' Danach die Zahlungen neu erfassen.'
+      : '') +
+    (cash
+      ? ' Eine Barzahlung erfasst das Storno selbst neu, als Guthaben des Kunden, mit einer Neubuchung und einem Storno im Kassenbuch.'
+      : '')
+
   return along.length === 1
     ? `Die Zahlung ${named} bezahlte auch eine Abschlagsrechnung, die diese Schlussrechnung ` +
         'abzieht, und lässt sich deshalb nur zusammen mit ihr stornieren. Noch einmal ' +
-        '„Jetzt stornieren“ drücken, dann storniert das Storno sie mit. Danach die Zahlung neu erfassen.'
+        `„Jetzt stornieren“ drücken, dann storniert das Storno sie mit.${after}`
     : `Die Zahlungen ${named} bezahlten auch eine Abschlagsrechnung, die diese Schlussrechnung ` +
         'abzieht, und lassen sich deshalb nur zusammen mit ihr stornieren. Noch einmal ' +
-        '„Jetzt stornieren“ drücken, dann storniert das Storno sie mit. Danach die Zahlungen neu erfassen.'
+        `„Jetzt stornieren“ drücken, dann storniert das Storno sie mit.${after}`
 }
 
 /**

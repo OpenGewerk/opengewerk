@@ -246,6 +246,11 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   invitations: ofPerson('email', 'name', 'invited_by', 'token_hash'),
   job_assignments: ofPerson('job_id', 'user_id'),
   job_notes: { about: ['customer', 'person'], columns: ['job_id', 'text', 'created_by'] },
+  // The cash book of #336: what a customer paid in cash at a job and who
+  // noted it, and who wrote a line, whose text may name a customer. Kept
+  // with the books, as the payments are.
+  cash_notes: { about: ['customer', 'person'], columns: ['job_id', 'amount_cents', 'created_by'] },
+  cash_entries: { about: ['customer', 'person'], columns: ['text', 'payment_id', 'created_by'] },
   jobs: {
     about: ['customer'],
     columns: ['customer_id', 'site_id', 'installation_id', 'designation', 'description'],

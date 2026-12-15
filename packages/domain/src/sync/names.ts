@@ -31,6 +31,7 @@ export const syncEntityNames: Readonly<Record<string, string>> = {
   attachment_versions: 'Fassung einer Datei',
   time_entries: 'Zeiteintrag',
   job_notes: 'Notiz',
+  cash_notes: 'Vermerk über Bargeld',
   defects: 'Mangel',
   defect_steps: 'Schritt eines Mangels',
   early_start_requests: 'Verlangen auf vorzeitigen Beginn',
@@ -232,6 +233,9 @@ export const syncFieldNames: Readonly<Record<string, string>> = {
   note: 'Notiz',
   text: 'Text',
   writtenAt: 'Geschrieben um',
+  // Cash a customer paid at the job (#336).
+  amountCents: 'Betrag',
+  receivedAt: 'Erhalten um',
   // An appointment of the planning board and who goes to it (#290).
   startsAt: 'Beginn',
   endsAt: 'Ende',
