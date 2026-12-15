@@ -111,7 +111,7 @@ CREATE TRIGGER "cash_notes_record_author" BEFORE INSERT ON "cash_notes"
 -- the money; a note that is removed is not taken.
 CREATE FUNCTION "cash_note_as_noted"() RETURNS trigger
 	LANGUAGE plpgsql
-	SET search_path = pg_catalog, public
+	SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
 	IF tg_op = 'INSERT' THEN
@@ -159,7 +159,7 @@ CREATE TRIGGER "cash_notes_as_noted" BEFORE INSERT OR UPDATE ON "cash_notes"
 -- Nothing of the cash book is ever deleted, also not by whoever owns the table.
 CREATE FUNCTION "cash_entries_stay"() RETURNS trigger
 	LANGUAGE plpgsql
-	SET search_path = pg_catalog, public
+	SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
 	RAISE EXCEPTION 'Eine Zeile des Kassenbuchs wird weder geändert noch gelöscht. Eine falsche Zeile hebt ein Storno auf.'

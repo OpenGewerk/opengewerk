@@ -400,7 +400,10 @@ describe('the tables', () => {
       // no device keeps a copy of the books.
       name === 'journal_entries' ||
       name === 'journal_lines' ||
-      name === 'journal_periods'
+      name === 'journal_periods' ||
+      // The lines of the cash book (#336), written at the desk; a device
+      // writes only its notes of cash.
+      name === 'cash_entries'
 
     const declared = new Set<string>(syncEntities)
     const unaccounted = rows

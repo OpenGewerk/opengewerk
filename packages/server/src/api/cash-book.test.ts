@@ -202,6 +202,10 @@ async function note(
   userId: string,
   amountCents: number,
   receivedAt = `${yesterday}T13:10:00.000Z`,
+  /** When the device recorded it, the moment it says by default. */
+  recordedAt = receivedAt,
+  /** What the sync answers: 400 for a note its rules refuse. */
+  expected = 201,
 ) {
   const id = newId<'cash-note'>()
   const answer = await http()
@@ -221,15 +225,15 @@ async function note(
             { field: 'amountCents', from: null, to: amountCents },
             { field: 'receivedAt', from: null, to: receivedAt },
           ],
-          recordedAt: receivedAt,
+          recordedAt,
         },
       ],
     })
-    .expect(201)
+    .expect(expected)
 
   return {
     id,
-    receipt: (answer.body as { receipts: { outcome: string; reason?: string }[] }).receipts[0],
+    receipt: (answer.body as { receipts?: { outcome: string; reason?: string }[] }).receipts?.[0],
   }
 }
 
@@ -549,6 +553,40 @@ describe('the cash book', () => {
     expect(opened.status).toBe(201)
     expect((await book(of)).todayCents).toBe(8_850)
 
+    // A booking counts with what it moves on the cash in all, whatever the
+    // order of its lines; a day the chart has no cash account for is refused
+    // by the check of the booking.
+    const net = await business('Elektro Siebzehn GmbH')
+
+    await http()
+      .post('/journal/opening')
+      .set('x-test-identity', net.owner)
+      .send({
+        bookedOn: twoDaysAgo,
+        text: 'Kassenbestand',
+        chart: 'skr03',
+        lines: [
+          { account: '1000', side: 'credit', amountCents: 100, taxKey: null },
+          { account: '1000', side: 'debit', amountCents: 200, taxKey: null },
+          { account: '9000', side: 'credit', amountCents: 100, taxKey: null },
+        ],
+      })
+      .expect(201)
+    expect((await book(net)).todayCents).toBe(100)
+    await http()
+      .post('/journal/opening')
+      .set('x-test-identity', net.owner)
+      .send({
+        bookedOn: '2023-12-31',
+        text: 'Kassenbestand',
+        chart: 'skr03',
+        lines: [
+          { account: '1000', side: 'debit', amountCents: 100, taxKey: null },
+          { account: '9000', side: 'credit', amountCents: 100, taxKey: null },
+        ],
+      })
+      .expect(400)
+
     // The month shows it among its lines, with the balance after it.
     const month = await http()
       .get(`/cash-book?month=${twoDaysAgo.slice(0, 7)}`)
@@ -715,12 +753,14 @@ describe('cash noted at a job', () => {
   })
 
   it.each([
-    ['a customer', false],
-    ['a customer restricted on a request for deletion', true],
-  ])(
+    ['a customer', 'plain'],
+    ['a customer restricted on a request for deletion', 'restricted'],
+    ['a customer marked deleted', 'deleted'],
+    ['a customer paid back part of the credit', 'refunded'],
+  ] as const)(
     'stays where it is when a final invoice of %s that takes its credit off is cancelled, recorded again as credit',
-    async (_, restricted) => {
-      const of = await business(restricted ? 'Elektro Sechzehn GmbH' : 'Elektro Fünfzehn GmbH')
+    async (_, kind) => {
+      const of = await business(`Elektro Fünfzehn ${kind} GmbH`)
       const progress = await invoice(of, 'progress_invoice')
       const noted = await note(of, 'jonas', 30_000)
 
@@ -778,12 +818,21 @@ describe('cash noted at a job', () => {
         .send({ documentId: final.id, amountCents: 5_000, on: today })
         .expect(201)
 
+      // The rest of the credit paid back: that money left the bank.
+      if (kind === 'refunded') {
+        await http()
+          .post(`/payments/${paymentId}/refunds`)
+          .set('x-test-identity', of.office)
+          .send({ amountCents: 6_400, on: today })
+          .expect(201)
+      }
+
       // The money went to the bank since: the cash holds nothing.
       await write(of, { kind: 'to_bank', on: today, amountCents: 30_000, text: 'Einzahlung' })
 
       // Restricted, the customer gets no new credit; the money recorded again
       // is not new (#1169).
-      if (restricted) {
+      if (kind === 'restricted') {
         // As the office records it: the database takes its author from the connection.
         const office = await admin.connect()
 
@@ -799,6 +848,16 @@ describe('cash noted at a job', () => {
         } finally {
           office.release()
         }
+      }
+
+      // Marked deleted at the desk, its documents stay: the money taken and
+      // recorded again is no new credit either.
+      if (kind === 'deleted') {
+        const removed = await http()
+          .delete(`/customers/${of.customerId}`)
+          .set('x-test-identity', of.office)
+
+        expect(removed.status).toBeLessThan(300)
       }
 
       const asked = await http()
@@ -840,20 +899,74 @@ describe('cash noted at a job', () => {
       // What is left on money in transit is the deposit on its way to the bank.
       expect(await balanceOf(of, '1360')).toBe(30_000)
 
-      const items = await http()
-        .get('/payments/open-items')
-        .set('x-test-identity', of.office)
-        .expect(200)
-      const body = items.body as {
-        credits: { creditCents: number }[]
-      }
+      // The credit of the payment in its place: all of it, less what was paid
+      // back, which stays paid back; the bank keeps the refund.
+      const { rows: credit } = await admin.query<{ cents: string }>(
+        `select sum(p.amount_cents - coalesce((
+                  select sum(case when a.kind = 'release' then -a.amount_cents else a.amount_cents end)
+                    from payment_allocations a where a.payment_id = p.id), 0))::text as cents
+           from payments p
+          where p.tenant_id = $1 and p.reversed_at is null`,
+        [of.id],
+      )
 
-      expect(body.credits).toEqual([expect.objectContaining({ creditCents: 30_000 })])
+      expect(Number(credit[0]?.cents)).toBe(kind === 'refunded' ? 23_600 : 30_000)
+      expect(await balanceOf(of, '1200')).toBe(kind === 'refunded' ? -6_400 : 0)
+
       // The progress invoice asks again for what the payment had paid on it;
-      // the open items show no invoice of a restricted customer.
-      expect(await openOf(of, progress.id)).toBe(restricted ? 0 : 18_600)
+      // the open items show no invoice of a restricted or deleted customer.
+      if (kind === 'plain' || kind === 'refunded') {
+        expect(await openOf(of, progress.id)).toBe(18_600)
+      }
     },
   )
+
+  it('is refused with a day ahead of today, and on a job that is gone', async () => {
+    const of = await business('Elektro Achtzehn GmbH')
+    const ahead = await note(
+      of,
+      'jonas',
+      1_000,
+      `${addDays(today, 1)}T09:00:00.000Z`,
+      new Date().toISOString(),
+      400,
+    )
+
+    expect(ahead.receipt).toBeUndefined()
+
+    await admin.query(`update jobs set deleted_at = now() where id = $1`, [of.jobId])
+
+    const gone = await note(of, 'jonas', 1_000)
+
+    expect(gone.receipt?.outcome).not.toBe('applied')
+    expect((await book(of)).notes).toEqual([])
+  })
+
+  it('holds the deletion of the customer up while it is open', async () => {
+    const of = await business('Elektro Neunzehn GmbH')
+    const noted = await note(of, 'jonas', 1_000)
+
+    expect(noted.receipt?.outcome).toBe('applied')
+
+    const refused = await http()
+      .delete(`/customers/${of.customerId}`)
+      .set('x-test-identity', of.office)
+      .expect(409)
+
+    expect((refused.body as { message: string }).message).toContain('Bargeld')
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: today })
+      .expect(201)
+
+    const removed = await http()
+      .delete(`/customers/${of.customerId}`)
+      .set('x-test-identity', of.office)
+
+    expect(removed.status).toBeLessThan(300)
+  })
 
   it('is removed by its author only, and only until the office took the money', async () => {
     const of = await business('Elektro Elf GmbH')

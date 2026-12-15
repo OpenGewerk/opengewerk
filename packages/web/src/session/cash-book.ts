@@ -52,6 +52,8 @@ export interface CashBookMonth {
   readonly lines: readonly CashBookLine[]
   /** Stands before the lines of its day; missing from an older server. */
   readonly openings?: readonly CashOpening[]
+  /** The first month with a line or an opening, or null. */
+  readonly firstMonth?: string | null
   readonly todayCents: number
   readonly notes: readonly OpenCashNote[]
 }

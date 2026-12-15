@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common'
 import {
   accountFor,
+  ChartError,
   type CashMovement,
   type Chart,
   chartLabels,
@@ -160,6 +161,9 @@ function linesOf(body: unknown): JournalLine[] {
 /**
  * What a booking moves on the cash account on its day, for the balance of the
  * cash book (#336): with `way` 1 as it books, with -1 as its reversal does.
+ * One movement for the booking, whatever its lines on the cash account, as
+ * the book counts it. Nothing on a day the chart has no cash account for:
+ * the check of the booking refuses that day with its own sentence.
  */
 function cashMovementsOf(
   chart: Chart,
@@ -167,14 +171,26 @@ function cashMovementsOf(
   lines: readonly JournalLine[],
   way: 1 | -1,
 ): CashMovement[] {
-  const cash = accountFor(chart, 'cash', bookedOn as IsoDate).number
+  let cash: string
 
-  return lines
+  try {
+    cash = accountFor(chart, 'cash', bookedOn as IsoDate).number
+  } catch (error) {
+    if (error instanceof ChartError) {
+      return []
+    }
+
+    throw error
+  }
+
+  const amountCents = lines
     .filter((line) => line.account === cash)
-    .map((line) => ({
-      on: bookedOn as IsoDate,
-      amountCents: way * (line.side === 'debit' ? line.amountCents : -line.amountCents),
-    }))
+    .reduce(
+      (sum, line) => sum + way * (line.side === 'debit' ? line.amountCents : -line.amountCents),
+      0,
+    )
+
+  return amountCents === 0 ? [] : [{ on: bookedOn as IsoDate, amountCents }]
 }
 
 @Controller('journal')

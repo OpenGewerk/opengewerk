@@ -14,6 +14,7 @@ import {
   inverterLinkProblem,
   jobNoteProblem,
   cashNoteProblem,
+  cashReceivedProblem,
   linePositionProblem,
   lineTextProblem,
   locationProblem,
@@ -283,7 +284,10 @@ const rules: RecordRules = {
   // A note of cash (#336): an amount above nothing, and the moment it was noted.
   cash_notes: [
     { fields: ['amountCents'], problem: (at) => cashNoteProblem(at('amountCents')) },
-    { fields: ['receivedAt'], problem: (at) => noteTimeProblem(at('receivedAt')) },
+    {
+      fields: ['receivedAt'],
+      problem: (at) => cashReceivedProblem(at('receivedAt'), new Date()),
+    },
   ],
   job_notes: [
     { fields: ['text'], problem: (at) => jobNoteProblem(at('text')) },

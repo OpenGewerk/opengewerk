@@ -1273,12 +1273,26 @@ async function lockTasksOf(tx: TenantTransaction, operations: readonly Operation
   ]
   const customers = keyedOnto('customerId')
   const sites = keyedOnto('siteId')
+  // A note of cash (#336) keys onto its job only, and holds the deletion of
+  // the job's customer up while it is open: the customer is held as well, so
+  // that a deletion either sees the note or the note finds the job gone.
+  const notedJobs = [
+    ...new Set(
+      operations
+        .filter((operation) => operation.entity === 'cash_notes')
+        .flatMap((operation) => operation.patches)
+        .filter((patch) => patch.field === 'jobId' && typeof patch.to === 'string')
+        .map((patch) => canonical(patch.to as string))
+        .filter(isUuid),
+    ),
+  ]
 
-  if (customers.length > 0 || named.length > 0) {
+  if (customers.length > 0 || named.length > 0 || notedJobs.length > 0) {
     await tx.execute(sql`
       select id from customers
        where id = any(${idArray(customers)})
           or id in (select customer_id from tasks where id = any(${idArray(named)}))
+          or id in (select customer_id from jobs where id = any(${idArray(notedJobs)}))
        order by id
          for key share`)
   }

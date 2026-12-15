@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -17,8 +18,14 @@ import {
   paymentTermProblem,
   reminderGroundProblem,
 } from '@opengewerk/domain'
-import { Database, pick, requireFields, requireSomething } from '@opengewerk/platform-server'
-import { and, eq, isNull } from 'drizzle-orm'
+import {
+  Database,
+  isUuid,
+  pick,
+  requireFields,
+  requireSomething,
+} from '@opengewerk/platform-server'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { customers, customerTags } from '../database/schema/index.js'
 import { RequiresPermission } from './authorization.js'
@@ -322,7 +329,30 @@ export class CustomersController {
   @Delete(':id')
   @RequiresPermission('customer.write')
   async remove(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
+    if (!isUuid(id)) {
+      throw new NotFoundException()
+    }
+
     const [removed] = await this.database.forTenant(identity, async (tx) => {
+      // Cash a technician noted at a job of the customer and the office has not
+      // taken (#336) stays with the customer: taken without an invoice it is
+      // his credit, which a customer marked deleted cannot get. Asked with the
+      // customer held, which a note from a device holds as well.
+      const { rows: held } = await tx.execute<{ noted: boolean }>(sql`
+        select exists (
+          select 1 from cash_notes n join jobs j on j.id = n.job_id
+           where j.customer_id = c.id and n.deleted_at is null and n.taken_at is null
+        ) as noted
+          from customers c
+         where c.id = ${id}::uuid and c.deleted_at is null
+           for update of c`)
+
+      if (held[0]?.noted === true) {
+        throw new ConflictException(
+          'Ein Monteur hält noch Bargeld dieses Kunden. Erst im Kassenbuch entgegennehmen, dann den Kunden löschen.',
+        )
+      }
+
       const now = new Date()
       const [gone] = await tx
         .update(customers)

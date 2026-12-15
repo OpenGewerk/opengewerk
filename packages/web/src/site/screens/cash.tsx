@@ -51,8 +51,13 @@ export function JobCashNotes({ job }: { readonly job: RecordState }) {
   const navigate = useNavigate()
   const author = useAuthorName()
   const { me } = usePeople()
+  // Removed on the server, and gone here at once: the copy on the device
+  // follows with the next sync, which may not come through right away.
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set())
   const notes = useRelated('cash_notes', 'jobId', jobId).filter(
-    (note) => note['deletedAt'] === null || note['deletedAt'] === undefined,
+    (note) =>
+      (note['deletedAt'] === null || note['deletedAt'] === undefined) &&
+      !removed.has(String(note['id'])),
   )
   const [removing, setRemoving] = useState<string | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -67,6 +72,7 @@ export function JobCashNotes({ job }: { readonly job: RecordState }) {
 
     try {
       await removeCashNote(id)
+      setRemoved((before) => new Set(before).add(id))
       await client.synchronise()
     } catch (error) {
       setTrouble(

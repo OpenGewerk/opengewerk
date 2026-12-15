@@ -272,6 +272,37 @@ describe('the cash book', () => {
     })
   })
 
+  it('takes the money of a technician only once the invoices of the customer are known', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items?customerId=c-1', { message: 'Fehler' }, 500)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Geld entgegennehmen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Geld vom Monteur entgegennehmen' })
+
+    expect(
+      await within(dialog).findByText(/offenen Rechnungen des Kunden ließen sich nicht laden/),
+    ).toBeTruthy()
+    expect(
+      (
+        within(dialog).getByRole('button', {
+          name: 'Entgegennehmen und buchen',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true)
+  })
+
+  it('offers every month back to the first of the book', async () => {
+    signedInAs()
+    serverSays('GET', '/cash-book?month=2026-10', { ...october, firstMonth: '2023-05' })
+    mount()
+
+    expect(await screen.findByRole('option', { name: 'Mai 2023' })).toBeTruthy()
+  })
+
   it('takes the money of a technician onto an invoice of the customer, on the day of handing over', async () => {
     signedInAs()
     serverSays('POST', '/cash-notes/n-1/taking', {}, 201)

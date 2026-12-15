@@ -50,7 +50,12 @@ export class CashBookController {
     const today = todayInGermany()
 
     return refusedAsAnswer(() =>
-      this.database.forTenant(identity, (tx) => cashBookOf(tx, month ?? today.slice(0, 7), today)),
+      // One moment for all of it: the lines and the notes still out, read
+      // apart, would otherwise count money handed over between them twice or
+      // not at all.
+      this.database.readingTenant(identity, (tx) =>
+        cashBookOf(tx, month ?? today.slice(0, 7), today),
+      ),
     )
   }
 

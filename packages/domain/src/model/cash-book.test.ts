@@ -7,6 +7,7 @@ import {
   cashEntryProblem,
   cashNoteProblem,
   type CashMovement,
+  cashReceivedProblem,
   firstDayBelowNothing,
 } from './cash-book.js'
 
@@ -61,6 +62,20 @@ describe('the balance of the cash book', () => {
     )
   })
 
+  it('judges from what a write adds on, when it is named', () => {
+    // An opening taken over below nothing on the 1st, made good on the 2nd.
+    const before: CashMovement[] = [
+      { on: day('2026-10-01'), amountCents: -50 },
+      { on: day('2026-10-02'), amountCents: 50 },
+    ]
+    const out: CashMovement = { on: day('2026-10-05'), amountCents: -10 }
+    const fine: CashMovement = { on: day('2026-10-05'), amountCents: 0 }
+
+    expect(firstDayBelowNothing(before)).toBe('2026-10-01')
+    expect(firstDayBelowNothing([...before, fine], new Set([fine]))).toBeNull()
+    expect(firstDayBelowNothing([...before, out], new Set([out]))).toBe('2026-10-05')
+  })
+
   it('is what came in less what went out, up to a day, whatever the order', () => {
     fc.assert(
       fc.property(
@@ -110,6 +125,10 @@ describe('a line as somebody typed it', () => {
     expect(cashEntryProblem({ ...contribution, amountCents: 0 }, today)).not.toBeNull()
     expect(cashEntryProblem({ ...contribution, amountCents: 10.5 }, today)).not.toBeNull()
     expect(cashEntryProblem({ ...contribution, amountCents: 2_147_483_648 }, today)).not.toBeNull()
+    // As the journal checks a day: the year 0 is none, though a date parses it.
+    expect(cashEntryProblem({ ...contribution, on: '0000-01-01' }, today)).toBe(
+      'Der Tag ist kein Datum.',
+    )
     expect(cashEntryProblem({ ...contribution, on: '2026-02-30' }, today)).toBe(
       'Der Tag ist kein Datum.',
     )
@@ -155,5 +174,21 @@ describe('a note of cash from the site', () => {
     expect(cashNoteProblem(0)).not.toBeNull()
     expect(cashNoteProblem(-100)).not.toBeNull()
     expect(cashNoteProblem('186')).not.toBeNull()
+  })
+})
+
+describe('the moment a note says the cash came', () => {
+  // Now is 23:30 on the 9th in Germany. 22:30 in UTC is 00:30 on the 10th
+  // there, a day ahead, though UTC still says the 9th.
+  const now = new Date('2026-10-09T21:30:00.000Z')
+
+  it('is a moment on a day no later than today in Germany', () => {
+    expect(cashReceivedProblem('2026-10-09T08:00:00.000Z', now)).toBeNull()
+    expect(cashReceivedProblem('2026-09-30T08:00:00.000Z', now)).toBeNull()
+    expect(cashReceivedProblem('2026-10-09T22:30:00.000Z', now)).toBe(
+      'Das Geld kam spätestens heute. Bitte die Uhr des Geräts prüfen.',
+    )
+    expect(cashReceivedProblem('gestern', now)).not.toBeNull()
+    expect(cashReceivedProblem(null, now)).not.toBeNull()
   })
 })

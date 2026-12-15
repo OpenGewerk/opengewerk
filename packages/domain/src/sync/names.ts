@@ -233,6 +233,9 @@ export const syncFieldNames: Readonly<Record<string, string>> = {
   note: 'Notiz',
   text: 'Text',
   writtenAt: 'Geschrieben um',
+  // Cash a customer paid at the job (#336).
+  amountCents: 'Betrag',
+  receivedAt: 'Erhalten um',
   // An appointment of the planning board and who goes to it (#290).
   startsAt: 'Beginn',
   endsAt: 'Ende',

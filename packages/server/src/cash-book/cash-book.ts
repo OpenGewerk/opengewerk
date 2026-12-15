@@ -8,6 +8,7 @@ import {
   type CashMovement,
   cashPosting,
   type CashPosting,
+  ChartError,
   type CashReceiptTax,
   type Chart,
   firstDayBelowNothing,
@@ -22,7 +23,7 @@ import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 
 import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
-import { book, bookingOf, reverse } from '../database/journal.js'
+import { book, BookingRefused, bookingOf, reverse } from '../database/journal.js'
 import { parameterAt } from '../database/parameters.js'
 import {
   cashEntries,
@@ -34,7 +35,13 @@ import {
   paymentAllocations,
   payments,
 } from '../database/schema/index.js'
-import { PaymentRefused, recordPayment, requestKey, reversePayment } from '../payments/payments.js'
+import {
+  PaymentRefused,
+  recordPayment,
+  refundCredit,
+  requestKey,
+  reversePayment,
+} from '../payments/payments.js'
 
 /**
  * The cash book of #336 (decided by Moritz on 15.12.2026): every movement of
@@ -92,12 +99,13 @@ async function openingsOf(tx: TenantTransaction, chart: Chart | null): Promise<C
   }
 
   const { rows } = await tx.execute<{
+    id: string
     booked_on: string
     account: string
     side: string
     amount_cents: number | string
   }>(sql`
-    select e.booked_on::text as booked_on, l.account, l.side, l.amount_cents
+    select e.id, e.booked_on::text as booked_on, l.account, l.side, l.amount_cents
       from ${journalEntries} e
       join ${journalLines} l on l.entry_id = e.id
      where e.kind = 'opening'
@@ -105,13 +113,24 @@ async function openingsOf(tx: TenantTransaction, chart: Chart | null): Promise<C
             and exists (select 1 from ${journalEntries} o where o.id = e.reverses_id and o.kind = 'opening'))
      order by e.booked_on, e.year, e.number, l.id`)
 
-  return rows.flatMap((row) => {
+  // One movement for each booking, whatever its lines on the cash account,
+  // as the journal checks it when it books.
+  const byEntry = new Map<string, CashMovement>()
+
+  for (const row of rows) {
     const day = row.booked_on as IsoDate
 
-    return row.account === accountFor(chart, 'cash', day).number
-      ? [{ on: day, amountCents: (row.side === 'debit' ? 1 : -1) * Number(row.amount_cents) }]
-      : []
-  })
+    if (row.account !== accountFor(chart, 'cash', day).number) {
+      continue
+    }
+
+    const amountCents = (row.side === 'debit' ? 1 : -1) * Number(row.amount_cents)
+    const before = byEntry.get(row.id)
+
+    byEntry.set(row.id, { on: day, amountCents: (before?.amountCents ?? 0) + amountCents })
+  }
+
+  return [...byEntry.values()].filter((movement) => movement.amountCents !== 0)
 }
 
 function dayInWords(day: IsoDate): string {
@@ -138,10 +157,17 @@ async function balanceOrRefuse(
     .from(cashEntries)
     .orderBy(asc(cashEntries.number))
   const written = lines.map((line) => ({ on: line.on as IsoDate, amountCents: line.amountCents }))
+
+  // What brings money in leaves no balance worse than it was.
+  if (added.every((movement) => movement.amountCents >= 0)) {
+    return
+  }
+
   const below = firstDayBelowNothing(
     addedAs === 'opening'
       ? [...openings, ...added, ...written]
       : [...openings, ...written, ...added],
+    new Set(added),
   )
 
   if (below !== null) {
@@ -259,13 +285,23 @@ async function bookLine(
     readonly amountCents: number
   },
 ): Promise<string> {
-  const draft = cashPosting(chart, {
-    ...line,
-    bookedOn: await firstOpenDayFrom(tx, chart, line.on),
-  })
-  const entry = await book(tx, { tenantId, chart, draft })
+  try {
+    const draft = cashPosting(chart, {
+      ...line,
+      bookedOn: await firstOpenDayFrom(tx, chart, line.on),
+    })
+    const entry = await book(tx, { tenantId, chart, draft })
 
-  return entry.id
+    return entry.id
+  } catch (error) {
+    // A day the chart has no account for, or one the journal refuses: the
+    // sentence of the journal, as a refusal of the book.
+    if (error instanceof BookingRefused || error instanceof ChartError) {
+      throw new CashBookRefused(error.message)
+    }
+
+    throw error
+  }
 }
 
 /** The rate of a tax on a day, in basis points, from the shipped rules. */
@@ -348,16 +384,20 @@ export async function writeCashEntry(
       .where(eq(cashEntries.id, id as never))
 
     if (earlier) {
+      // The invoice the line paid when it was written: the allocation written
+      // with its payment, not one a set-off added since.
       const [paid] =
         earlier.paymentId === null
           ? []
           : await tx
               .select({ documentId: paymentAllocations.documentId })
               .from(paymentAllocations)
+              .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
               .where(
                 and(
                   eq(paymentAllocations.paymentId, earlier.paymentId),
                   eq(paymentAllocations.kind, 'invoice'),
+                  sql`${paymentAllocations.createdAt} = ${payments.createdAt}`,
                 ),
               )
 
@@ -588,9 +628,9 @@ export async function reverseCashEntry(
  * today, that leave the cash as it was. A note the old line took stays taken
  * by the new one.
  *
- * Recorded again on the cash account, the payment is received today, the day
- * of its line, so that the cash in the journal follows the book; on money in
- * transit, on the day the customer paid, as when the office took it.
+ * Recorded again, the payment is received today, the day of its line and of
+ * the reversal of the old one, so that the journal moves nothing on any day
+ * before: the cash follows the book, and money in transit stays as it was.
  */
 export async function rebookCashPayment(
   tx: TenantTransaction,
@@ -631,7 +671,7 @@ export async function rebookCashPayment(
       {
         customerId: old.customerId,
         amountCents: old.amountCents,
-        receivedOn: account === 'cash' ? today : (old.receivedOn as IsoDate),
+        receivedOn: today,
         shares: [],
       },
       today,
@@ -641,6 +681,24 @@ export async function rebookCashPayment(
     )
 
     again = payment.id
+
+    // What was paid back of it stays paid back: the money left the bank. Paid
+    // back again from the payment in its place, while the reversal of the old
+    // one gives the old refund back, both today.
+    const [refunded] = await tx
+      .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+      .from(paymentAllocations)
+      .where(
+        and(
+          eq(paymentAllocations.paymentId, paymentId as never),
+          eq(paymentAllocations.kind, 'refund'),
+        ),
+      )
+    const refundedCents = Number(refunded?.cents ?? 0)
+
+    if (refundedCents > 0) {
+      await refundCredit(tx, tenantId, again, { amountCents: refundedCents, on: today }, today)
+    }
   } catch (error) {
     if (error instanceof PaymentRefused) {
       throw new CashBookRefused(error.message)
@@ -866,6 +924,8 @@ export interface CashBookMonth {
   readonly lines: readonly CashBookLine[]
   /** Stands before the lines of its day. */
   readonly openings: readonly CashOpening[]
+  /** The first month with a line or an opening, `YYYY-MM`, or null: how far back the book goes. */
+  readonly firstMonth: string | null
   readonly todayCents: number
   readonly notes: readonly OpenCashNote[]
 }
@@ -905,10 +965,14 @@ export async function cashBookOf(
           .select({ paymentId: paymentAllocations.paymentId, number: documents.number })
           .from(paymentAllocations)
           .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
+          .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
           .where(
             and(
               inArray(paymentAllocations.paymentId, paymentIds as never[]),
               eq(paymentAllocations.kind, 'invoice'),
+              // The invoice the line paid when it was written, not one a
+              // set-off of its credit added since.
+              sql`${paymentAllocations.createdAt} = ${payments.createdAt}`,
             ),
           )
   const invoiceOf = new Map(invoices.map((row) => [row.paymentId as string, row.number]))
@@ -958,8 +1022,13 @@ export async function cashBookOf(
     .where(and(isNull(cashNotes.deletedAt), isNull(cashNotes.takenAt)))
     .orderBy(asc(cashNotes.receivedAt))
 
+  const firstDay = [rows[0]?.on, ...openings.map((opening) => opening.on)]
+    .filter((on): on is string => on !== undefined)
+    .sort()[0]
+
   return {
     month,
+    firstMonth: firstDay === undefined ? null : firstDay.slice(0, 7),
     openingCents: sum(movements.filter((movement) => movement.on < first)),
     lines,
     openings: openingsOfMonth.map((opening) => ({

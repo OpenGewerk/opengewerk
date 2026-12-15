@@ -1106,11 +1106,13 @@ export async function recordPayment(
     0,
   )
 
-  if (!customer || (customer.deletedAt !== null && spread === 0)) {
+  // Money already received and recorded again (#336) is no new credit, for a
+  // customer marked deleted no more than for a restricted one.
+  if (!customer || (customer.deletedAt !== null && spread === 0 && !recordedAgain)) {
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
   }
 
-  if (customer.deletedAt !== null && spread < amountCents) {
+  if (customer.deletedAt !== null && spread < amountCents && !recordedAgain) {
     throw new PaymentRefused(
       'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
     )

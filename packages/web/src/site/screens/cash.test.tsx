@@ -136,6 +136,10 @@ describe('the cash noted at a job', () => {
       expect(deleted).toEqual(['/cash-notes/n-own'])
     })
     expect(synchronised).toBe(1)
+    // Gone at once, before the copy on the device hears of it.
+    await waitFor(() => {
+      expect(screen.queryByText(/186,00\s€ bar erhalten/)).toBeNull()
+    })
   })
 
   it('offers neither noting nor removing without the right to note at a job', async () => {

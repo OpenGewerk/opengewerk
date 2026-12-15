@@ -83,15 +83,22 @@ function monthBefore(month: string): string {
     : `${String(year)}-${String(number - 1).padStart(2, '0')}`
 }
 
-/** This month and the 23 before it, newest first. */
-function monthsUpTo(month: string): string[] {
+/**
+ * This month and the 23 before it, newest first, and back to the first month
+ * of the book when it goes further: every line stays to be seen and reversed.
+ */
+function monthsUpTo(month: string, first: string | null | undefined): string[] {
   const months = [month]
 
-  while (months.length < 24) {
-    months.push(monthBefore(months[months.length - 1] as string))
-  }
+  for (;;) {
+    const last = months[months.length - 1] as string
 
-  return months
+    if (months.length >= 24 && (first === null || first === undefined || last <= first)) {
+      return months
+    }
+
+    months.push(monthBefore(last))
+  }
 }
 
 const rules =
@@ -163,7 +170,10 @@ export function CashBookScreen() {
             <SelectField
               label="Monat"
               value={month}
-              options={monthsUpTo(thisMonth).map((value) => ({ value, label: monthLabel(value) }))}
+              options={monthsUpTo(thisMonth, data?.firstMonth).map((value) => ({
+                value,
+                label: monthLabel(value),
+              }))}
               onChange={setMonth}
             />
             {mayWrite ? (
@@ -955,6 +965,7 @@ function TakeDialog({
               required
               starred
               value={documentId}
+              disabled={!open.isSuccess}
               options={[
                 { value: '', label: 'Ohne Rechnung, als Guthaben des Kunden' },
                 ...(open.data?.invoices ?? []).map((invoice) => ({
@@ -985,12 +996,24 @@ function TakeDialog({
             Ohne Rechnung wird der Betrag Guthaben des Kunden, wie eine Überzahlung. Stimmt der
             Betrag nicht, entfernt der Monteur seinen Vermerk und vermerkt neu.
           </p>
-          <Problem>{problem}</Problem>
+          {/* Taken without the invoices of the customer known, the money would
+              become his credit unseen. */}
+          {open.isPending ? (
+            <p className="m-0 text-[13px] text-ink-muted">
+              Die offenen Rechnungen des Kunden werden geladen.
+            </p>
+          ) : null}
+          <Problem>
+            {problem ??
+              (open.isError
+                ? 'Die offenen Rechnungen des Kunden ließen sich nicht laden. Ohne sie wird nichts gebucht; bitte später noch einmal.'
+                : null)}
+          </Problem>
           <DialogActions>
             <Button onClick={onClose} disabled={busy}>
               Abbrechen
             </Button>
-            <Button type="submit" tone="primary" icon={Check} disabled={busy}>
+            <Button type="submit" tone="primary" icon={Check} disabled={busy || !open.isSuccess}>
               Entgegennehmen und buchen
             </Button>
           </DialogActions>

@@ -1,6 +1,7 @@
-import type { IsoDate, Synced } from '@opengewerk/platform-domain'
+import { berlinClock, type IsoDate, type Synced } from '@opengewerk/platform-domain'
 
 import type { CashNoteId, JobId } from './identifier.js'
+import { isCalendarDay } from './article.js'
 import { amountTooLarge, largestPaymentCents } from './payment.js'
 
 /**
@@ -110,16 +111,26 @@ export interface CashMovement {
  * day the movements in the order the book counts them, the openings first and
  * then the lines by number, a new line last. The book shows the balance after
  * every line, and none of them is below nothing (#336).
+ *
+ * With `added`, the movements a write adds among them: judged is only what
+ * comes from the first of them on, so that a balance below nothing from
+ * earlier openings in the journal, which the book took over as they were,
+ * holds no new line up that leaves it no worse.
  */
-export function firstDayBelowNothing(movements: readonly CashMovement[]): IsoDate | null {
+export function firstDayBelowNothing(
+  movements: readonly CashMovement[],
+  added?: ReadonlySet<CashMovement>,
+): IsoDate | null {
   // Sorted by day only: a stable sort keeps the order within a day.
   const ordered = [...movements].sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0))
   let balance = 0
+  let judged = added === undefined
 
   for (const movement of ordered) {
     balance += movement.amountCents
+    judged ||= added?.has(movement) === true
 
-    if (balance < 0) {
+    if (judged && balance < 0) {
       return movement.on
     }
   }
@@ -134,13 +145,9 @@ export function cashBalanceOn(movements: readonly CashMovement[], day: IsoDate):
     .reduce((sum, movement) => sum + movement.amountCents, 0)
 }
 
+/** A day of the calendar, checked as the journal checks the day of a booking. */
 function isDay(value: unknown): value is IsoDate {
-  return (
-    typeof value === 'string' &&
-    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
-    new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value
-  )
+  return isCalendarDay(value)
 }
 
 function isCents(value: unknown): value is number {
@@ -238,6 +245,30 @@ export interface CashNote extends Synced {
 }
 
 /** What is wrong with a note's amount, as a sentence, or null. */
+/**
+ * What is wrong with the moment a note says the cash was received, or null: a
+ * moment, on a day in Germany no later than today. A device whose clock runs
+ * a day ahead would note a day the office could never take the money from,
+ * as it is handed over no earlier than paid and no later than today. A day
+ * gone by is fine: a device without a network sends its notes later.
+ */
+export function cashReceivedProblem(receivedAt: unknown, now: Date): string | null {
+  const moment =
+    receivedAt instanceof Date
+      ? receivedAt
+      : typeof receivedAt === 'string'
+        ? new Date(receivedAt)
+        : null
+
+  if (moment === null || Number.isNaN(moment.getTime())) {
+    return 'Ein Vermerk über Bargeld braucht die Uhrzeit, zu der das Geld kam.'
+  }
+
+  return berlinClock(moment).day > berlinClock(now).day
+    ? 'Das Geld kam spätestens heute. Bitte die Uhr des Geräts prüfen.'
+    : null
+}
+
 export function cashNoteProblem(amountCents: unknown): string | null {
   if (!isCents(amountCents)) {
     return 'Der Betrag ist ein Betrag in Euro und Cent über null.'
