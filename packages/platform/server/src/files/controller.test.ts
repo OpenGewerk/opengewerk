@@ -44,6 +44,7 @@ import {
   type InfectedFile,
   type InfectedFileHandler,
   infectedTelling,
+  scanFailureLimits,
 } from './controller.js'
 import { scanSlotLimits, scanSlots } from './scan-slots.js'
 import { type FileScanner, scannerWaitMs } from './scanner.js'
@@ -449,6 +450,8 @@ describe('a file the virus scanner looks at', () => {
   const heard: { userId: string; file: InfectedFile }[] = []
   let failing = false
   let hanging = false
+  // Whether a file holding WACKELIG is one clamd fails on, or checks (#1286).
+  let wobbly = true
   let scannedRoot: string
   let scanned: INestApplication
 
@@ -460,24 +463,33 @@ describe('a file the virus scanner looks at', () => {
       return Promise.resolve(
         text.includes('VIRUS')
           ? { state: 'infected', signature: 'Probe-Signatur' }
-          : text.includes('ARCHIV')
-            ? {
-                state: 'unscannable',
-                reason: 'Die Datei ist zu groß oder zu tief verschachtelt, um sie ganz zu prüfen.',
-              }
-            : text.includes('ZU GROSS')
+          : text.includes('WACKELIG')
+            ? wobbly
               ? {
                   state: 'failed',
-                  reason: 'Der Virenscanner ist gerade nicht zu erreichen.',
-                  reached: false,
+                  reason: 'Der Virenscanner meldete einen Fehler bei der Prüfung.',
+                  reached: true,
                 }
-              : text.includes('KEIN PLATZ')
+              : { state: 'clean' }
+            : text.includes('ARCHIV')
+              ? {
+                  state: 'unscannable',
+                  reason:
+                    'Die Datei ist zu groß oder zu tief verschachtelt, um sie ganz zu prüfen.',
+                }
+              : text.includes('ZU GROSS')
                 ? {
                     state: 'failed',
-                    reason: 'Der Virenscanner meldete einen Fehler bei der Prüfung.',
-                    reached: true,
+                    reason: 'Der Virenscanner ist gerade nicht zu erreichen.',
+                    reached: false,
                   }
-                : { state: 'clean' },
+                : text.includes('KEIN PLATZ')
+                  ? {
+                      state: 'failed',
+                      reason: 'Der Virenscanner meldete einen Fehler bei der Prüfung.',
+                      reached: true,
+                    }
+                  : { state: 'clean' },
       )
     },
     available: () => Promise.resolve(true),
@@ -1010,6 +1022,127 @@ describe('a file the virus scanner looks at', () => {
         'Prüfung. Sie ist nicht gespeichert; ein neuer Versuch geht später.',
     )
     expect(unreached).not.toHaveProperty('code')
+  })
+
+  it('is refused for good once clamd failed on it three times over the hour while it checked others (#1286)', async () => {
+    const stuck = Buffer.from('KEIN PLATZ dauerhaft')
+    const young = Buffer.from('KEIN PLATZ erst seit eben')
+    let clean = 0
+    const another = () =>
+      upload(
+        Buffer.from(`Sauber zwischendurch ${String((clean += 1))}`),
+        'text/plain',
+        'mia',
+        200,
+        scanned,
+      )
+    const before = { ...scanFailureLimits }
+
+    try {
+      // Three failures while others are checked, but within the hour: not
+      // enough yet.
+      for (const _ of [1, 2, 3]) {
+        await upload(young, 'text/plain', 'mia', 503, scanned)
+        await another()
+      }
+
+      await upload(young, 'text/plain', 'mia', 503, scanned)
+
+      scanFailureLimits.overMs = 0
+
+      // A scanner that fails on every file says nothing about this one: no
+      // other file answered between, and the failures do not count.
+      for (const _ of [1, 2, 3, 4]) {
+        await upload(stuck, 'text/plain', 'mia', 503, scanned)
+      }
+
+      await another()
+      await upload(stuck, 'text/plain', 'mia', 503, scanned)
+
+      // Another tenant's tries are its own: the same bytes there start again,
+      // and add nothing to these, though the scanner answered between.
+      await another()
+      await upload(stuck, 'text/plain', 'susi', 503, scanned)
+
+      // The third that counts: refused as a file that cannot be checked.
+      await another()
+      const refused = await upload(stuck, 'text/plain', 'mia', 422, scanned)
+
+      expect(refused.message).toBe(
+        'Der Virenscanner ist mehrmals an dieser Datei gescheitert, zuletzt: Der Virenscanner meldete ' +
+          'einen Fehler bei der Prüfung. Sie lässt sich nicht prüfen und ist nicht gespeichert.',
+      )
+      expect(kept(scannedRoot, stuck)).toBe(false)
+    } finally {
+      Object.assign(scanFailureLimits, before)
+    }
+  })
+
+  it('begins again for a file the scanner checked between, and is not refused for good over failures that no longer count (#1286)', async () => {
+    const wobbling = Buffer.from('WACKELIG ab und zu')
+    const stuck = Buffer.from('KEIN PLATZ früh dreimal')
+    let clean = 0
+    const another = () =>
+      upload(
+        Buffer.from(`Sauber dazwischen ${String((clean += 1))}`),
+        'text/plain',
+        'mia',
+        200,
+        scanned,
+      )
+    const before = { ...scanFailureLimits }
+
+    try {
+      scanFailureLimits.overMs = 0
+
+      // A file that fails, is checked and fails again: its own answer is no
+      // proof that the scanner works for others, and it begins again.
+      for (const _ of [1, 2, 3]) {
+        wobbly = true
+        await upload(wobbling, 'text/plain', 'mia', 503, scanned)
+        wobbly = false
+        await upload(wobbling, 'text/plain', 'mia', 200, scanned)
+      }
+
+      wobbly = true
+      await upload(wobbling, 'text/plain', 'mia', 503, scanned)
+
+      // A file that never reached clamd is no failure of clamd with it, even
+      // with others checked between.
+      for (const _ of [1, 2, 3, 4]) {
+        await another()
+        await upload(Buffer.from('ZU GROSS nie erreicht'), 'text/plain', 'mia', 503, scanned)
+      }
+
+      // Three failures that count, early in the hour.
+      scanFailureLimits.overMs = 3_600_000
+
+      for (const _ of [1, 2, 3]) {
+        await another()
+        await upload(stuck, 'text/plain', 'mia', 503, scanned)
+      }
+
+      // The hour is over, but the scanner checked nothing since: this one
+      // does not count, and refuses for now only.
+      scanFailureLimits.overMs = 0
+      await upload(stuck, 'text/plain', 'mia', 503, scanned)
+
+      // A file quiet for longer than a day begins again: the failure after
+      // the pause is its first, and refuses for now only.
+      await another()
+      scanFailureLimits.quietMs = -1
+      await upload(stuck, 'text/plain', 'mia', 503, scanned)
+      scanFailureLimits.quietMs = before.quietMs
+
+      // Two more that count, and it is refused for good.
+      for (const expected of [503, 422]) {
+        await another()
+        await upload(stuck, 'text/plain', 'mia', expected, scanned)
+      }
+    } finally {
+      wobbly = true
+      Object.assign(scanFailureLimits, before)
+    }
   })
 
   it('is stored when the scanner finds nothing', async () => {
