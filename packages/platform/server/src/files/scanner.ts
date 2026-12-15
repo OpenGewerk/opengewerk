@@ -23,7 +23,16 @@ export type ScanResult =
    * so that files that fill or slow it are bounded by the hour. One that never
    * reached it, a scanner starting or gone, is the server's doing and counts not.
    */
-  | { readonly state: 'failed'; readonly reason: string; readonly reached: boolean }
+  | {
+      readonly state: 'failed'
+      readonly reason: string
+      readonly reached: boolean
+      /**
+       * When clamd took the file and is still at it after the wait: settled
+       * once it is done, so that its place on the scanner stays taken until then.
+       */
+      readonly stillBusy?: Promise<void>
+    }
   /**
    * A file the scanner cannot check whole, an archive past its limits: not
    * stored, and not sent again either, since it never will be checked.
@@ -91,14 +100,17 @@ function ask(
     let connected = false
     let length = 0
 
-    const finish = (error: Error | null, answer?: string) => {
+    const finish = (error: Error | null, answer?: string, keepOpen = false) => {
       if (settled) {
         return
       }
 
       settled = true
       clearTimeout(deadline)
-      socket.destroy()
+
+      if (!keepOpen) {
+        socket.destroy()
+      }
 
       if (error) {
         reject(error)
@@ -110,13 +122,41 @@ function ask(
     // One time for the whole of it, sending included, from the start: a
     // scanner not connected to by then was not reached.
     const deadline = setTimeout(() => {
-      finish(connected ? new ScannerTimeout() : new ScannerUnreached())
+      if (!connected) {
+        finish(new ScannerUnreached())
+
+        return
+      }
+
+      // Taken and not answered in time: clamd goes on with the file, as no
+      // client breaking off ends a scan. The connection stays open until
+      // clamd answers or closes it, at most `stillBusyMs`, so that whoever
+      // waits on the scan knows when it is really over.
+      const ended = new Promise<void>((resolve) => {
+        const cap = setTimeout(() => {
+          socket.destroy()
+        }, stillBusyMs)
+
+        socket.once('close', () => {
+          clearTimeout(cap)
+          resolve()
+        })
+      })
+
+      finish(new ScannerTimeout(ended), undefined, true)
     }, timeoutMs)
 
     socket.on('error', (error) => {
       finish(connected ? error : new ScannerUnreached())
     })
     socket.on('data', (chunk: Buffer) => {
+      // An answer after the wait ended: the scan is over, and so is this.
+      if (settled) {
+        socket.destroy()
+
+        return
+      }
+
       received.push(chunk)
       length += chunk.byteLength
 
@@ -159,9 +199,15 @@ class ScannerUnreached extends Error {
   }
 }
 
-/** A scanner that took the file and gave no answer in time. */
+/**
+ * How long clamd may still be at a file after the application stopped
+ * waiting for it, before its connection is closed all the same.
+ */
+export const stillBusyMs = 600_000
+
+/** A scanner that took the file and gave no answer in time; `ended` when it is done with it. */
 class ScannerTimeout extends Error {
-  constructor() {
+  constructor(readonly ended: Promise<void>) {
     super('Der Virenscanner hat nicht rechtzeitig geantwortet.')
   }
 }
@@ -268,6 +314,7 @@ export function clamdScanner(address: ScannerAddress, timeoutMs = scannerWaitMs)
         return {
           state: 'failed',
           reached: !(error instanceof ScannerUnreached),
+          ...(error instanceof ScannerTimeout ? { stillBusy: error.ended } : {}),
           reason:
             error instanceof ScannerUnreached || error instanceof ScannerTimeout
               ? error.message

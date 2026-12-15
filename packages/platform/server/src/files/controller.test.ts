@@ -770,7 +770,8 @@ describe('a file the virus scanner looks at', () => {
       expect(given).toHaveLength(1)
       expect(given[0]).toBeGreaterThan(0)
       // What the slow first look took is not given to the scan again.
-      expect(given[0]).toBeLessThanOrEqual(5_000 - 400)
+      // A little room, as a timer may fire a fraction of a millisecond early.
+      expect(given[0]).toBeLessThanOrEqual(5_000 - 390)
     } finally {
       scanSlots.limits = { ...scanSlotLimits }
       await left.close()

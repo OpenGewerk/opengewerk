@@ -39,13 +39,20 @@ class ScanSlots {
   private waiting: (() => void)[] = []
 
   /**
-   * Runs `work` once a place is free for this holder, and frees it after.
-   * `waitMs` shortens the wait for a place, for a file whose time is partly
-   * spent already.
+   * Runs `work` once a place is free for this holder, and frees it after,
+   * or once what `holdAfter` hands back for its value has settled: a scan
+   * the scanner goes on with keeps its place while the answer is already
+   * out. `waitMs` shortens the wait for a place, for a file whose time is
+   * partly spent already.
    *
    * @throws NoScanSlot when none was free within `waitMs`
    */
-  async run<T>(holder: ScanHolder, work: () => Promise<T>, waitMs?: number): Promise<T> {
+  async run<T>(
+    holder: ScanHolder,
+    work: () => Promise<T>,
+    waitMs?: number,
+    holdAfter?: (value: T) => Promise<void> | undefined,
+  ): Promise<T> {
     const until = performance.now() + Math.min(this.limits.waitMs, waitMs ?? this.limits.waitMs)
     let waited = false
 
@@ -81,17 +88,31 @@ class ScanSlots {
 
     this.take(holder, 1)
 
+    let hold: Promise<void> | undefined
+
     try {
-      return await work()
+      const value = await work()
+
+      hold = holdAfter?.(value)
+
+      return value
     } finally {
-      this.take(holder, -1)
+      const free = () => {
+        this.take(holder, -1)
 
-      const woken = this.waiting
+        const woken = this.waiting
 
-      this.waiting = []
+        this.waiting = []
 
-      for (const wake of woken) {
-        wake()
+        for (const wake of woken) {
+          wake()
+        }
+      }
+
+      if (hold) {
+        void hold.then(free, free)
+      } else {
+        free()
       }
     }
   }

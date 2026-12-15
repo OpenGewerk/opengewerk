@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:net'
+import { createServer, type Server, type Socket } from 'node:net'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -151,21 +151,48 @@ describe('the virus scan of a file (#340)', () => {
     })
   })
 
-  it('fails a file a scanner takes and does not answer for in time', async () => {
-    const silent = createServer(() => {})
+  it('fails a file a scanner takes and does not answer for in time, and knows when it is done', async () => {
+    const taken: Socket[] = []
+    const silent = createServer((socket) => {
+      taken.push(socket)
+    })
 
     await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve))
 
     try {
       const bound = silent.address()
       const port = typeof bound === 'object' && bound ? bound.port : 0
+      const result = await clamdScanner({ host: '127.0.0.1', port }, 300).scan(eicar)
 
-      expect(await clamdScanner({ host: '127.0.0.1', port }, 300).scan(eicar)).toEqual({
+      expect(result).toMatchObject({
         state: 'failed',
         reason: 'Der Virenscanner hat nicht rechtzeitig geantwortet.',
         reached: true,
       })
+
+      // The connection stays open while clamd is at the file; it is done once
+      // clamd closes it.
+      const busy = result.state === 'failed' ? result.stillBusy : undefined
+      let done = false
+
+      expect(busy).toBeDefined()
+      void busy?.then(() => {
+        done = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(done).toBe(false)
+
+      for (const socket of taken) {
+        socket.end()
+      }
+
+      await busy
+      expect(done).toBe(true)
     } finally {
+      for (const socket of taken) {
+        socket.destroy()
+      }
+
       silent.close()
     }
   })

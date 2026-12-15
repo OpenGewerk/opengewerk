@@ -122,6 +122,8 @@ export async function scanBeforeStoring(
           () => scanner.scan(bytes, until - afterScanMs - performance.now()),
           // The wait for a place gets what is left after `admit`.
           until - scannerWaitMs - afterScanMs - performance.now(),
+          // A scan clamd goes on with keeps its place until clamd is done.
+          (scanned) => (scanned.state === 'failed' ? scanned.stillBusy : undefined),
         )
       : await scanner.scan(bytes)
   } catch (error) {

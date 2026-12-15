@@ -149,6 +149,35 @@ describe('the places on the virus scanner', () => {
     await running
   })
 
+  it('keep a place after the answer for as long as the scanner is still at the file', async () => {
+    let done = () => {}
+    const stillBusy = new Promise<void>((resolve) => {
+      done = resolve
+    })
+
+    expect(
+      await scanSlots.run(
+        { tenant: 'nord', account: 'mia' },
+        () => Promise.resolve('zu langsam'),
+        undefined,
+        () => stillBusy,
+      ),
+    ).toBe('zu langsam')
+
+    const next = held()
+    const waiting = scanSlots.run({ tenant: 'nord', account: 'mia' }, next.work)
+
+    await tick()
+    expect(next.started()).toBe(false)
+
+    done()
+    await tick()
+    expect(next.started()).toBe(true)
+
+    next.letGo()
+    await waiting
+  })
+
   it('free the place of a scan that failed', async () => {
     await expect(
       scanSlots.run({ tenant: 'nord', account: 'mia' }, () => Promise.reject(new Error('kaputt'))),
