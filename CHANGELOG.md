@@ -135,6 +135,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   `APPLICATION_DIRECTORY` nennt: Repository, Projekt und Paket, Port und die Fassung, mit der der Dienst für
   Aktualisierungen kam (opengewerk/opengewerk-haustechnik#680). Warum: So prüft auch OpenGewerk Haustechnik nach jedem
   Release, ob ein Update von der vorigen Fassung über den Updater durchgeht, mit demselben Skript.
+- Das Review der Organisation steht auf `c7d92ce` von OpenGewerk/.github (OpenGewerk/.github#75, OpenGewerk/.github#73). Die Sandbox des Agenten sperrt jetzt auch `~/.config` gegen Schreiben, wo git seine globale Konfiguration sucht, und das Review richtet Node mit `actions/setup-node` 7.2.0 ein. Warum: Bisher hielt diesen Ordner nur die angeheftete Fassung von Claude Code zu; jetzt hängt der Schutz an keiner Fassung.
 
 ### Behoben
 
