@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import {
   BadRequestException,
   Controller,
+  ServiceUnavailableException,
+  Get,
   Inject,
   Param,
   PayloadTooLargeException,
@@ -27,9 +29,16 @@ import { INSTANCE_SETTINGS } from '../instance/instance.controller.js'
 import type { InstanceSettingsCache } from '../instance/settings.js'
 import { storedMediaType } from './media-type.js'
 import { fileRowFor } from './rows.js'
+import { NoScanSlot, scanSlots } from './scan-slots.js'
+import { type FileScanner, noFileScanner, type ScanResult, scannerWaitMs } from './scanner.js'
 import { type FileStorage, noFileStorage } from './store.js'
 import { tenantStorage } from './tenant-storage.js'
-import { type UploadAllowance, uploadAllowance, UploadLimits } from './upload-limits.js'
+import {
+  type Admission,
+  type UploadAllowance,
+  uploadAllowance,
+  UploadLimits,
+} from './upload-limits.js'
 
 /**
  * The content addressed file store, under which a module hands it to the
@@ -38,6 +47,206 @@ import { type UploadAllowance, uploadAllowance, UploadLimits } from './upload-li
  * moment it is used, instead of writing into some directory nobody chose.
  */
 export const FILE_STORE = Symbol('FileStore')
+
+/**
+ * The virus scanner every route that takes a file from outside asks before it
+ * stores one (#340), under which a module hands it to them.
+ */
+export const FILE_SCANNER = Symbol('FileScanner')
+
+/** The handler of `InfectedFileHandler`, wrapped, for the routes to inject. */
+export const INFECTED_FILES = Symbol('InfectedFiles')
+
+/** A file a scan found something in, as the application hears of it. */
+export interface InfectedFile {
+  readonly sha256: string
+  readonly sizeBytes: number
+  readonly mediaType: string
+  /** The name of what the scanner found, as it names it. */
+  readonly signature: string
+}
+
+/**
+ * What the application does with a file the scanner refused, besides not
+ * storing it: tell whoever leads, in its own words. It runs before the refusal
+ * goes out, and a failure of it keeps the refusal as it is.
+ */
+export type InfectedFileHandler = (identity: RequestIdentity, file: InfectedFile) => Promise<void>
+
+/**
+ * What is left after the wait for a place and the scan, for asking the room
+ * again (#340); with both, it ends before the proxy gives up.
+ */
+export const afterScanMs = 10_000
+
+/** How long a refused file waits for its finding to be told; shorter in a test. */
+export const infectedTelling = { ms: 15_000 }
+
+/** The sentence a refused file is answered with. */
+export function infectedFileRefusal(signature: string): string {
+  return (
+    `In der Datei hat der Virenscanner Schadsoftware gefunden (${signature}). ` +
+    'Sie ist nicht gespeichert.'
+  )
+}
+
+/**
+ * Scans the bytes of a file and refuses them with a finding, after telling
+ * the application. A file nobody could check, with no scanner there, goes
+ * on; one a scanner that is there could not check is refused for now, with a
+ * status a device sends it again on (503).
+ */
+export async function scanBeforeStoring(
+  scanner: FileScanner,
+  identity: RequestIdentity,
+  file: Omit<InfectedFile, 'signature'>,
+  bytes: Uint8Array,
+  infected: InfectedFileHandler | undefined,
+  admission?: Admission,
+  since = performance.now(),
+): Promise<void> {
+  // One time for the place, the scan and the room after it, from `since`,
+  // which the route takes before `admit` asks the room the first time, so
+  // that the answer comes before the proxy gives up: a file stored after a
+  // 504 would be stored where the sender was told it was not.
+  const until = since + scanSlots.limits.waitMs + scannerWaitMs + afterScanMs
+  let result: ScanResult
+
+  try {
+    // A place on the scanner first, so that no sender takes all of it.
+    result = scanner.switchedOn
+      ? await scanSlots.run(
+          { tenant: identity.tenantId, account: identity.userId },
+          // The scan gets what is left of the time after the wait for a
+          // place, less what the room asked after it may take.
+          () => scanner.scan(bytes, until - afterScanMs - performance.now()),
+          // The wait for a place gets what is left after `admit`.
+          until - scannerWaitMs - afterScanMs - performance.now(),
+          // A scan clamd goes on with keeps its place until clamd is done.
+          (scanned) => (scanned.state === 'failed' ? scanned.stillBusy : undefined),
+        )
+      : await scanner.scan(bytes)
+  } catch (error) {
+    if (!(error instanceof NoScanSlot)) {
+      throw error
+    }
+
+    // It never reached the scanner: not the sender's doing.
+    admission?.release()
+
+    throw new ServiceUnavailableException(
+      `${error.message} Die Datei ist nicht gespeichert; ein neuer Versuch geht gleich.`,
+    )
+  }
+
+  if (result.state === 'failed') {
+    // A scanner the file never reached is not the sender's doing: the file
+    // does not count against the hour it was counted in. One it reached
+    // counts as any other, whether it answered with an error, broke off or
+    // took too long, so that files that fill or slow it are bounded.
+    if (!result.reached) {
+      admission?.release()
+    }
+
+    throw new ServiceUnavailableException(
+      `Der Virenscanner konnte die Datei nicht prüfen. ${result.reason} ` +
+        'Sie ist nicht gespeichert; ein neuer Versuch geht später.',
+    )
+  }
+
+  // Unchecked is for no scanner at all; one switched on that says it is a
+  // scanner that did not check.
+  if (result.state === 'unchecked' && scanner.switchedOn) {
+    admission?.release()
+
+    throw new ServiceUnavailableException(
+      `Der Virenscanner konnte die Datei nicht prüfen. ${result.reason} ` +
+        'Sie ist nicht gespeichert; ein neuer Versuch geht später.',
+    )
+  }
+
+  if (result.state === 'unscannable') {
+    throw new UnprocessableEntityException(`${result.reason} Sie ist nicht gespeichert.`)
+  }
+
+  if (result.state !== 'infected') {
+    // The scan took a while, and others may have stored meanwhile: the room
+    // is asked again, and a file without room is the server's doing.
+    if (scanner.switchedOn && admission) {
+      // Past the time already, after a slow first look at the room and a
+      // long scan: not stored, as the proxy may have answered for it.
+      if (performance.now() >= until) {
+        admission.release()
+
+        throw new ServiceUnavailableException(
+          'Die Prüfung der Datei hat länger gedauert, als eine Anfrage dauern darf. Sie ist ' +
+            'nicht gespeichert; ein neuer Versuch geht später.',
+        )
+      }
+
+      let gaveUp: ReturnType<typeof setTimeout> | undefined
+
+      try {
+        await Promise.race([
+          admission.stillRoom(),
+          new Promise<never>((_, reject) => {
+            gaveUp = setTimeout(
+              () => {
+                reject(
+                  new ServiceUnavailableException(
+                    'Der Platz für die Datei ließ sich nicht rechtzeitig prüfen. Sie ist nicht ' +
+                      'gespeichert; ein neuer Versuch geht später.',
+                  ),
+                )
+              },
+              Math.max(0, until - performance.now()),
+            )
+          }),
+        ])
+      } catch (error) {
+        admission.release()
+
+        throw error
+      } finally {
+        clearTimeout(gaveUp)
+      }
+    }
+
+    // Past the time, with a scanner or without one, after a slow first look
+    // at the room: not stored, as the proxy may have answered for it.
+    if (performance.now() >= until) {
+      admission?.release()
+
+      throw new ServiceUnavailableException(
+        'Die Prüfung der Datei hat länger gedauert, als eine Anfrage dauern darf. Sie ist ' +
+          'nicht gespeichert; ein neuer Versuch geht später.',
+      )
+    }
+
+    return
+  }
+
+  // The finding is told within a time of its own: a database that does not
+  // answer holds the refusal no longer than that.
+  let gaveUp: ReturnType<typeof setTimeout> | undefined
+
+  try {
+    await Promise.race([
+      infected?.(identity, { ...file, signature: result.signature }),
+      new Promise<never>((_, reject) => {
+        gaveUp = setTimeout(() => {
+          reject(new Error('Telling the finding took longer than it may.'))
+        }, infectedTelling.ms)
+      }),
+    ])
+  } catch (error) {
+    console.error('Ein Fund des Virenscanners ließ sich nicht melden:', error)
+  } finally {
+    clearTimeout(gaveUp)
+  }
+
+  throw new UnprocessableEntityException(infectedFileRefusal(result.signature))
+}
 
 /** How a file travels: as bytes, with a type a form cannot send. */
 export const fileUploadType = 'application/octet-stream'
@@ -67,7 +276,21 @@ function filesController(right: string): Type<unknown> {
       readonly database: Database,
       @Inject(FILE_STORE) readonly store: FileStorage,
       readonly limits: UploadLimits,
+      @Inject(FILE_SCANNER) readonly scanner: FileScanner,
+      @Inject(INFECTED_FILES) readonly infected: { readonly handle?: InfectedFileHandler },
     ) {}
+
+    /**
+     * Whether files are checked for viruses, for the screens that take them
+     * to say so when they are not (#340): no scanner set up, or switched off.
+     * A scanner that is switched on and starting refuses files for now
+     * instead, and that is said with each.
+     */
+    @Get('scanner')
+    @RequiresPermission(right)
+    scannerState() {
+      return { available: this.scanner.switchedOn }
+    }
 
     /**
      * The body is the file itself as `application/octet-stream`, a type no
@@ -97,30 +320,54 @@ function filesController(right: string): Type<unknown> {
       // list of the one before. The client names the person it waits for
       // (`workingAsHeader`), and the guard refuses it for another account
       // before this handler runs, as on every route.
-      const body = await bodyReads.read(request, largestFileBytes)
+      //
+      // The body keeps its place in the limits of reading until the scanner
+      // is done with it, so that files waiting on it are bounded as files being
+      // read are (#340).
+      const { bytes, declared } = await bodyReads.holding(
+        request,
+        largestFileBytes,
+        async (body) => {
+          if (body === null) {
+            throw new PayloadTooLargeException(fileSizeProblem(largestFileBytes + 1) ?? undefined)
+          }
 
-      if (body === null) {
-        throw new PayloadTooLargeException(fileSizeProblem(largestFileBytes + 1) ?? undefined)
-      }
+          const empty = fileSizeProblem(body.byteLength)
 
-      const empty = fileSizeProblem(body.byteLength)
+          if (empty) {
+            throw new BadRequestException(empty)
+          }
 
-      if (empty) {
-        throw new BadRequestException(empty)
-      }
+          const bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
 
-      const bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+          if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
+            throw new UnprocessableEntityException(
+              'Der Inhalt passt nicht zu seiner Prüfsumme. Die Datei ist unterwegs beschädigt ' +
+                'worden; der nächste Abgleich schickt sie noch einmal.',
+            )
+          }
 
-      if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
-        throw new UnprocessableEntityException(
-          'Der Inhalt passt nicht zu seiner Prüfsumme. Die Datei ist unterwegs beschädigt ' +
-            'worden; der nächste Abgleich schickt sie noch einmal.',
-        )
-      }
+          const declared = request.header('x-media-type') ?? ''
 
-      const declared = request.header('x-media-type') ?? ''
+          // The time of the scan starts before the first look at the room (#340).
+          const since = performance.now()
+          const counted = await this.limits.admit(identity, bytes.byteLength)
 
-      await this.limits.admit(identity, bytes.byteLength)
+          // Checked before it is stored, and refused with a finding (#340). A
+          // device lets go of a file refused this way and does not send it again.
+          await scanBeforeStoring(
+            this.scanner,
+            identity,
+            { sha256, sizeBytes: bytes.byteLength, mediaType: storedMediaType(bytes, declared) },
+            bytes,
+            this.infected.handle,
+            counted,
+            since,
+          )
+
+          return { bytes, declared }
+        },
+      )
 
       // Into the store first, then the row: the other order could leave a
       // row pointing at a file nobody wrote.
@@ -163,6 +410,13 @@ export interface FileParts<Right extends string> {
    * module counts with limits of its own, built from the allowance.
    */
   readonly limits?: UploadLimits
+  /**
+   * The virus scanner, or none: without one every file is stored unchecked,
+   * and the screens say so (#340).
+   */
+  readonly scanner?: FileScanner
+  /** What the application does with a file the scanner refused. */
+  readonly infected?: InfectedFileHandler
 }
 
 /**
@@ -192,6 +446,8 @@ export function fileParts<Right extends string>(
     controllers: [filesController(parts.upload)],
     providers: [
       { provide: FILE_STORE, useValue: store },
+      { provide: FILE_SCANNER, useValue: parts.scanner ?? noFileScanner },
+      { provide: INFECTED_FILES, useValue: { handle: parts.infected } },
       {
         provide: UploadLimits,
         // With the budget of a tenant from the settings of the instance (B9),

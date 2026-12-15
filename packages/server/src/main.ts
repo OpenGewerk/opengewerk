@@ -16,6 +16,7 @@ import {
   invitationLinks,
   reachableOnly,
   readRendererConfiguration,
+  fileScannerFrom,
   rendererFor,
   runInstance,
   SecretKey,
@@ -173,6 +174,9 @@ async function start(): Promise<void> {
       tenantStorage(database, instanceSettings),
     ),
     renderer: rendererFor(readRendererConfiguration()),
+    // ClamAV at SCANNER_URL, which compose.yaml sets (#340); without it every
+    // file is stored unchecked, and the screens say so.
+    scanner: fileScannerFrom(),
     trustedOrigins: configuration.trustedOrigins,
     backupStatus: configuration.backupStatusPath,
     version: configuration.version,

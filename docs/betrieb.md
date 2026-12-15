@@ -449,13 +449,14 @@ In der `.env` steht dafür höchstens eine Zeile, und meist bleibt sie leer. Jed
 
 **Ein Mailserver im eigenen Netz braucht die Freigabe des Betreibers.** OpenGewerk verbindet sich nur mit Mailservern im Internet, und nur auf den Ports für E-Mail: 25, 465, 587 und die Ausweichports 2465, 2525 und 2587. Ein Server unter einer internen Adresse, also diese Maschine, das eigene Netz oder ein Dienst der Instanz wie die Datenbank, wird abgelehnt, bei "Verbindung prüfen" wie beim Versand. Der Name wird dafür einmal aufgelöst, und die Verbindung geht genau an die geprüfte Adresse; das Zertifikat wird weiter gegen den Namen geprüft. Wer einen Mailserver im eigenen Netz betreibt, gibt ihn im Bereich der Instanz frei, unter "Einstellungen", "Mailserver im eigenen Netz", mit Namen oder Adresse, einen je Zeile, und für diese Server gilt dann jeder Port. Das steht dort und nicht im Büro eines Betriebs, denn es ist eine Grenze der Instanz: auf einer Instanz mit mehreren Betrieben öffnete sonst jeder Inhaber das Netz des Betreibers für sich. Stand er bisher in `MAIL_INTERNAL_HOSTS` in der `.env`, übernimmt der nächste Start ihn einmal dorthin, neben das, was dort schon steht; danach ändert ein Wert in der `.env` nichts mehr. Eine Prüfung sagt, welche Art Fehler es war, und nennt die drei Ziffern einer SMTP-Antwort, nie den Text, den das Gegenüber geschickt hat; und ein Betrieb kann die Verbindung höchstens dreißigmal in zehn Minuten prüfen.
 
-## Vier Dienste, und was sie kosten
+## Fünf Dienste, und was sie kosten
 
 | Dienst | Abbild | Speicher im Leerlauf |
 | --- | --- | --- |
 | Anwendung | 291 MB | 81 MiB unter einem Limit von 1 GB, 195 MiB ohne Limit |
 | PostgreSQL 19 | 446 MB | 33 MiB |
 | Renderer (abschaltbar) | 3,9 GB | 342 MiB |
+| Virenscanner (abschaltbar) | 570 MB, dazu rund 300 MB Signaturen im Volume | 1,05 GiB |
 | Nächtliche Sicherung | 465 MB, davon 446 MB mit PostgreSQL geteilt | 1,8 MiB |
 
 Gemessen am 19.09.2026 mit `docker stats --no-stream` auf einer leeren
@@ -521,6 +522,56 @@ der Vorlage nach, die in der `.env` fehlt, und damit auch diese. Ohne Renderer
 läuft alles andere weiter, und ein Versuch, ein PDF zu erzeugen, bekommt eine
 Meldung, die sagt, wie er startet und wo er abgeschaltet ist. Das ist die
 Zusage aus ADR 0007.
+
+### Der Virenscanner
+
+Seit #340 prüft ClamAV jede Datei, bevor sie gespeichert wird: Fotos und
+Dateien aus der Baustelle und dem Büro, das Logo des Briefkopfs und die
+Dateien eines Artikelimports. Findet er etwas, wird die Datei nicht
+gespeichert, wer sie geschickt hat, bekommt den Grund genannt, und jeder
+Inhaber eine Aufgabe am Tag, die jeden Fund mit Absender und Prüfsumme nennt,
+die ersten zwanzig einzeln und den Rest als Zahl. Ist der Scanner nicht zu
+erreichen, etwa in der Minute, in der er nach einem Neustart seine Signaturen
+lädt (beim ersten Start einige Minuten, ohne dass `docker/start.sh` darauf
+wartet), oder antwortet er mit einem Fehler oder nicht rechtzeitig, wird die Datei
+für diesmal abgelehnt, und ein Gerät schickt sie später noch einmal. Gegen das
+Stundenkontingent zählt sie dann nur, wenn sie den Scanner erreicht hat; eine
+Datei, die wartet, bis er sie geprüft hat, belegt so lange ihren Platz in den
+Grenzen, die für das Lesen gelten. Der Dienst `scanner` hält seine
+Signaturen selbst aktuell und braucht dafür das Internet, über ein eigenes Netz
+ohne die anderen Dienste; die Anwendung erreicht ihn nur über ein internes Netz
+der beiden. Seine Grenzen stehen in `docker/scanner/clamd.conf` und reichen
+über die größte Datei, die die Anwendung annimmt. Was sich trotzdem nicht ganz
+prüfen lässt, etwa ein Archiv, das ausgepackt über diese Grenzen geht, oder
+ein Archiv mit Passwort, wird abgelehnt. PDFs mit Passwort bleiben erlaubt,
+viele Datenblätter sind so gegen Drucken oder Ändern geschützt. Eine große Lieferung eines Lieferanten, gepackt bis 200 MB und
+ausgepackt bis 400 MB, prüft er bis zu dreieinhalb Minuten lang, und solange braucht
+er entsprechend mehr Speicher, weil er sie in `/tmp` entpackt, das im Speicher
+liegt. Der Dienst hat deshalb eine Grenze von 3,2 GB und prüft höchstens zwei
+Dateien zugleich, je Betrieb und je Konto eine; eine weitere wartet bis zu 30
+Sekunden auf einen freien Platz und wird sonst für diesmal abgelehnt, ohne
+gegen das Stundenkontingent zu zählen. So kann niemand mit vielen Archiven,
+die sich stark entpacken, den Scanner für die anderen Betriebe der Instanz
+belegen. Reicht der Speicher trotzdem nicht, endet nur er, Dateien werden für
+diesmal abgelehnt, und er startet neu. Ist sein Platz zum Entpacken voll, antwortet er
+mit einem Fehler, und die Datei wird ebenfalls für diesmal abgelehnt; sie
+zählt dann gegen das Stundenkontingent, damit niemand den Platz ohne Grenze
+füllen kann. Gemessen am 14.12.2026 mit
+`docker stats --no-stream` braucht er rund 1 GiB Speicher, mehr als der Rest
+zusammen.
+
+**Er startet von Haus aus mit.** Wer den Speicher nicht hat, schaltet ihn in
+`docker/.env` ab:
+
+```bash
+SCANNER_REPLICAS=0
+```
+
+Wie beim Renderer mit einem Wert und nicht durch Löschen der Zeile, die
+`setup.sh` sonst aus der Vorlage nachträgt; bei einer bestehenden Instanz
+kommt die Zeile so mit dem Update und schaltet den Scanner ein. Ohne Scanner
+wird jede Datei ungeprüft gespeichert, und die Karte „Dateien“ im Büro sagt
+das jedem, der Dateien hinzufügen darf.
 
 > Das Abbild `ghcr.io/browserless/chromium` bringt eine fertige PDF-Schnittstelle
 > mit, ist mit 3,9 GB aber deutlich größer als die 300 MB, mit denen ADR 0007

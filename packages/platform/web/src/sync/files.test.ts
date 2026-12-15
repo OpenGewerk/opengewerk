@@ -975,12 +975,27 @@ describe('a file made on the device', () => {
 
     await attach(client, sha256, sizeBytes)
 
+    // The exchange goes on around the file (opengewerk#340): what names no
+    // waiting file goes up, and the pull comes down; the version that names
+    // the file waits for it.
+    const pull = server.pull.bind(server)
+    let pulls = 0
+
+    server.pull = (...args: Parameters<typeof pull>) => {
+      pulls += 1
+
+      return pull(...args)
+    }
+
     for (const [status, sentence] of answers) {
       server.refuseUploads = new RequestRefused(status, sentence, {})
+      const before = pulls
+
       await client.synchronise()
 
       expect(client.status().trouble).toBe(sentence)
-      expect(server.sent).toEqual([])
+      expect(JSON.stringify(server.sent)).not.toContain(sha256)
+      expect(pulls).toBeGreaterThan(before)
     }
 
     server.refuseUploads = null
@@ -988,6 +1003,35 @@ describe('a file made on the device', () => {
 
     expect([...server.uploaded.keys()]).toEqual([sha256])
     expect(client.status().pending).toBe(0)
+  })
+
+  it('sends no further file in a round once the server said not now to one (opengewerk#340)', async () => {
+    const client = await start()
+
+    server.refuseUploads = new RequestRefused(503, 'Der Virenscanner startet noch.', {})
+
+    for (const text of ['eins', 'zwei', 'drei']) {
+      await client.keepFile(new TextEncoder().encode(text).buffer, 'text/plain')
+    }
+
+    const upload = server.upload.bind(server)
+    let tried = 0
+
+    server.upload = (...args: Parameters<typeof upload>) => {
+      tried += 1
+
+      return upload(...args)
+    }
+
+    await client.synchronise()
+
+    expect(tried).toBe(1)
+    expect(client.status().trouble).toBe('Der Virenscanner startet noch.')
+
+    server.refuseUploads = null
+    await client.synchronise()
+
+    expect(server.uploaded.size).toBe(3)
   })
 
   it('stays on the device over a 401 as well, and the session is asked for again', async () => {

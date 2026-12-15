@@ -29,7 +29,12 @@ import {
   AcceptsBody,
   bodyBytesOf,
   Database,
+  FILE_SCANNER,
   FILE_STORE,
+  type FileScanner,
+  INFECTED_FILES,
+  type InfectedFileHandler,
+  scanBeforeStoring,
   type FileStorage,
   fileRowFor,
   fileUploadType,
@@ -163,6 +168,8 @@ export class ArticleImportsController {
     private readonly database: Database,
     @Inject(FILE_STORE) private readonly store: FileStorage,
     private readonly limits: UploadLimits,
+    @Inject(FILE_SCANNER) private readonly scanner: FileScanner,
+    @Inject(INFECTED_FILES) private readonly infected: { readonly handle?: InfectedFileHandler },
   ) {}
 
   private importerOf(identity: RequestIdentity): Importer {
@@ -345,7 +352,20 @@ export class ArticleImportsController {
       )
     }
 
-    await this.limits.admit(identity, bytes.byteLength)
+    // The time of the scan starts before the first look at the room (#340).
+    const since = performance.now()
+    const counted = await this.limits.admit(identity, bytes.byteLength)
+
+    // Through the virus scanner like every file from outside (#340).
+    await scanBeforeStoring(
+      this.scanner,
+      identity,
+      { sha256, sizeBytes: bytes.byteLength, mediaType: storedMediaType(bytes, '') },
+      bytes,
+      this.infected.handle,
+      counted,
+      since,
+    )
 
     // Into the store first, then the row, as the foundation does.
     const blob = await this.store.put(bytes)

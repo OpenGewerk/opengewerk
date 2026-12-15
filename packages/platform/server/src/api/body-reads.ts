@@ -141,13 +141,23 @@ class BodyReads {
    * @throws HttpException 408 when the body came too slowly
    * @throws BadRequestException when its sender broke off
    */
-  async read(request: Request, most: number, holder?: BodyHolder): Promise<Buffer | null> {
-    // An application that still reads the body in front of the route holds
-    // it already; there is nothing left to wait for.
-    if (Buffer.isBuffer(request.body)) {
-      return bodyBytesOf(request, most)
-    }
+  read(request: Request, most: number, holder?: BodyHolder): Promise<Buffer | null> {
+    return this.holding(request, most, (body) => Promise.resolve(body), holder)
+  }
 
+  /**
+   * As `read`, and the body keeps its place until `use` is done with it: a
+   * route that holds the bytes a while after reading them, as while the
+   * scanner checks a file (#340), holds no more at once than one that only
+   * reads. A cut or break while reading makes its account wait; what `use`
+   * throws does not.
+   */
+  async holding<T>(
+    request: Request,
+    most: number,
+    use: (body: Buffer | null) => Promise<T>,
+    holder?: BodyHolder,
+  ): Promise<T> {
     // A route that lets a holder send more than one may hold is wrong, not busy.
     if (holder !== undefined && most > this.limits.namedAccountBytes) {
       throw new Error(
@@ -164,7 +174,20 @@ class BodyReads {
       holder === undefined ? `signed:${identity?.userId ?? ''}` : `named:${holder.account}`
     const said = Number(request.header('content-length') ?? '')
     const announced = request.header('transfer-encoding') === undefined && Number.isFinite(said)
-    const charge = announced ? Math.min(Math.max(said, 0), most) : most
+    // An application that still reads the body in front of the route holds
+    // it already: nothing is left to wait for, and it counts as long as it is.
+    const buffered = Buffer.isBuffer(request.body) ? (request.body as Buffer) : null
+
+    // One longer than allowed is refused as too long, not as busy.
+    if (buffered !== null && buffered.byteLength > most) {
+      return use(null)
+    }
+    const charge =
+      buffered !== null
+        ? Math.min(buffered.byteLength, most)
+        : announced
+          ? Math.min(Math.max(said, 0), most)
+          : most
     const named = holder === undefined ? 0 : charge
     const accountLimit =
       holder === undefined ? this.limits.accountBytes : this.limits.namedAccountBytes
@@ -204,15 +227,24 @@ class BodyReads {
     this.byAccount.add(account, charge)
 
     try {
-      return await this.timed(request, most, charge)
-    } catch (error) {
-      // Cut off or broken off: the account waits before it holds a place
-      // again. Set anew at the end, so that the list stays in the order of the
-      // cuts when two reads of one account are cut off.
-      this.cutAt.delete(account)
-      this.cutAt.set(account, performance.now())
+      let body: Buffer | null
 
-      throw error
+      try {
+        body =
+          buffered !== null
+            ? await bodyBytesOf(request, most)
+            : await this.timed(request, most, charge)
+      } catch (error) {
+        // Cut off or broken off: the account waits before it holds a place
+        // again. Set anew at the end, so that the list stays in the order of
+        // the cuts when two reads of one account are cut off.
+        this.cutAt.delete(account)
+        this.cutAt.set(account, performance.now())
+
+        throw error
+      }
+
+      return await use(body)
     } finally {
       this.held -= charge
       this.named -= named

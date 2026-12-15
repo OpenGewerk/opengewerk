@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { FileStorage } from './store.js'
 import type { TenantStorage } from './tenant-storage.js'
-import { type UploadAllowance, UploadLimits } from './upload-limits.js'
+import { HourlyBytes, type UploadAllowance, UploadLimits } from './upload-limits.js'
 
 /**
  * The limits of storing on their own, with a clock and a volume of the test's:
@@ -271,5 +271,38 @@ describe('the limits of storing', () => {
     expect(await print(5601)).toMatch(/kein Platz mehr/)
     expect(await print(1000)).toBeNull()
     expect(await print(1)).toMatch(/Dateien erzeugt/)
+  })
+})
+
+describe('taking back what an hour counted', () => {
+  it('takes back from the minutes it counted into, not from those of a key counted anew', () => {
+    const now = 1_000_000
+    const hourly = new HourlyBytes(100, 1)
+    const first = hourly.count('a', 60, now)
+
+    // A second key lets the first go, and the first is counted anew.
+    hourly.count('b', 1, now)
+    hourly.count('a', 60, now)
+
+    hourly.uncount(60, first)
+    expect(hourly.fits('a', 41, now)).toBe(false)
+
+    const second = hourly.count('c', 60, now)
+
+    hourly.uncount(60, second)
+    expect(hourly.fits('c', 100, now)).toBe(true)
+  })
+
+  it('takes back nothing from a minute let go and counted anew, as after the clock went back', () => {
+    const hourly = new HourlyBytes(100)
+    const early = 20 * 60_000
+    const first = hourly.count('a', 60, early)
+
+    // The clock jumps an hour ahead, which lets the minute go, and back.
+    hourly.fits('a', 0, early + 61 * 60_000)
+    hourly.count('a', 60, early)
+
+    hourly.uncount(60, first)
+    expect(hourly.fits('a', 41, early)).toBe(false)
   })
 })

@@ -9,6 +9,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Ein Virenscanner prüft jede Datei, bevor sie gespeichert wird (#340): Fotos und Dateien aus Baustelle und Büro, das
+  Logo des Briefkopfs und die Dateien eines Artikelimports. Findet ClamAV etwas, wird die Datei nicht gespeichert, und
+  jeder Inhaber bekommt eine Aufgabe am Tag, die die Funde nennt. Kann der Scanner eine Datei gerade nicht prüfen, etwa während er startet,
+  wird sie für diesmal abgelehnt, und ein Gerät schickt sie später noch einmal; lässt sie sich gar nicht ganz prüfen, etwa ein zu
+  tief verschachteltes Archiv oder eines mit Passwort, wird sie abgelehnt. Er prüft höchstens zwei Dateien zugleich, je
+  Betrieb und je Konto eine, damit kein Absender ihn den anderen Betrieben der Instanz wegnimmt. Der Dienst startet von Haus aus mit und braucht rund 1 GiB Speicher; mit
+  `SCANNER_REPLICAS=0` in `docker/.env` ist er aus, dann sagt die Karte „Dateien“, dass nichts geprüft wird. Warum:
+  Mit dem Empfang von E-Rechnungen kommen Dateien von außen in die Instanz, und ein Foto vom Telefon kann ebenso
+  etwas mitbringen.
+
 - Die Rolle Buchhaltung, unter „Zugänge“ wählbar wie die anderen (#325). Sie liest Kunden, Aufträge und Belege, trägt
   Zahlungen ein und führt das Journal, und sie arbeitet nur mit zweitem Faktor. Belege schreibt und stellt sie nicht aus,
   und Objekte, Anlagen und Dateien sieht sie nicht; „Objekte“ und „Anlagen“ stehen nur noch in der Navigation, wer sie
@@ -30,6 +40,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   stehen, ohne Weg hinaus.
 
 ### Geändert
+
+- Sagt der Server zu einer Datei „nicht jetzt“, etwa weil das Kontingent einer Stunde erreicht ist oder der
+  Virenscanner gerade startet, läuft der Abgleich weiter (#340): Die Datei wartet auf dem Gerät, alles andere geht
+  hinaus und kommt herein, und der Streifen sagt danach den Satz des Servers. Warum: Bisher hielt eine einzige
+  wartende Datei den ganzen Abgleich an, und ein Gerät bekam die Aufträge des nächsten Tages nicht.
 
 - Eine Mahnung heißt im PDF und im Betreff ihrer E-Mail wie ihre Stufe, etwa „Zahlungserinnerung“ oder „1. Mahnung“,
   und nur ohne Namen „Mahnung“ (#1262). Warum: Bisher stand auf jeder Stufe „Mahnung“, und der Kunde sah nicht, wie

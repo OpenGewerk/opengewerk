@@ -205,6 +205,11 @@ services:
       # saying none is set up. The first is the true one.
       RENDERER_URL: http://renderer:3000
       RENDERER_TOKEN: ${RENDERER_TOKEN}
+      # The virus scanner below (#340), and whether it is switched on: at 0 a
+      # file is stored unchecked, and the screens say so; otherwise a file it
+      # cannot check, as while it starts, is refused for now and sent again.
+      SCANNER_URL: tcp://scanner:3310
+      SCANNER_REPLICAS: ${SCANNER_REPLICAS:-1}
       # The content addressed file store from ADR 0007. The application
       # refuses to start when it cannot write here, because a wrong mount
       # otherwise shows up as the first lost photo rather than as an error.
@@ -271,11 +276,12 @@ services:
     # an application keeping invoices does not stand unencrypted on a network.
     ports:
       - '127.0.0.1:${OPENGEWERK_PORT:-23700}:23700'
-    # The network of every service, and the one it shares with the renderer
-    # alone (#686).
+    # The network of every service, the one it shares with the renderer
+    # alone (#686), and the one it shares with the virus scanner (#340).
     networks:
       - default
       - printing
+      - scanning
 
   # Chromium for document rendering, per ADR 0007 a container of its own and
   # not part of the application process. The reason is the memory target from
@@ -333,6 +339,68 @@ services:
     # reach and, the network being internal, no internet either.
     networks:
       - printing
+
+  # The virus scanner for files from outside (#340, ADR 0007): ClamAV, whose
+  # clamd the application hands every file it is sent before storing it, and
+  # whose freshclam keeps the signatures up to date. It starts with the
+  # instance and takes around 1 GB of memory; whoever cannot spare that sets
+  # SCANNER_REPLICAS=0 in the .env, and every file is then stored unchecked,
+  # which the screens say.
+  #
+  # Pinned to a release and its digest like the renderer. The image brings
+  # the signatures of its day, which land in the volume on the first start;
+  # freshclam fetches newer ones from there on, so it needs the internet,
+  # through a network of its own (signatures) and not default, where the
+  # database is. The application reaches it only on a network of the two
+  # (scanning), and nothing of the stack reaches it otherwise. Its limits
+  # come from scanner/clamd.conf, which reach past the largest file the
+  # application takes.
+  #
+  # Its entry script gives its folders to the user clamav and changes to it,
+  # which takes the five capabilities below; the root file system stays
+  # read-only, and what it writes lies in the volume and in tmpfs. Its memory
+  # has a limit: the signatures take around 1 GB, and two scans at once hold
+  # their streams and what they unpack in /tmp, which is memory and has room
+  # for both at their largest. Past the limit Docker
+  # ends the scanner alone, files are refused for now (503), and it starts
+  # again; without one, a few large archives could take the memory of the
+  # database and the application. The image's own start waits forever once
+  # clamd runs, also when clamd ends; scanner/start.sh ends the container
+  # then, so that "restart" starts it again.
+  scanner:
+    image: clamav/clamav:1.5.5-debian13-slim@sha256:e079692100c1c8b4d615dcecf9f198f192193cd384c66575680859823868676a
+    restart: unless-stopped
+    entrypoint: ['/bin/sh', '/usr/local/bin/opengewerk-scanner-start.sh']
+    # How long /init waits for clamd to open its socket once it started it,
+    # half an hour by default: a clamd that ended before ends the container
+    # after five minutes, so that Docker starts it again.
+    environment:
+      CLAMD_STARTUP_TIMEOUT: '300'
+    # The image's own health check gives it six minutes to start, the time
+    # its first signatures can take, and "up --wait" in docker/start.sh would
+    # wait that long and report the instance as not started. The application
+    # asks the scanner itself (PING) and refuses files for now until it answers.
+    healthcheck:
+      disable: true
+    deploy:
+      replicas: ${SCANNER_REPLICAS:-1}
+    logging: *logging
+    <<: *hardening
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    mem_limit: 3200m
+    read_only: true
+    tmpfs:
+      - /tmp:size=1900m
+      - /run
+      - /var/lock
+      - /var/log/clamav
+    volumes:
+      - scanner-signatures:/var/lib/clamav
+      - ./scanner/clamd.conf:/etc/clamav/clamd.conf:ro
+      - ./scanner/start.sh:/usr/local/bin/opengewerk-scanner-start.sh:ro
+    networks:
+      - scanning
+      - signatures
 
   # Backup and restore by hand. The nightly backup is the next service; this
   # one is for the backup before an update and for the restore:
@@ -526,12 +594,20 @@ networks:
   # that nothing on it reaches beyond the host.
   printing:
     internal: true
+  # The virus scanner and the application (#340). Internal like printing.
+  scanning:
+    internal: true
+  # The virus scanner alone, for its signatures from the internet (#340).
+  signatures:
   # The service for updates, alone: it reaches GitHub and nothing of the
   # stack (#1093).
   updates:
 
 volumes:
   database:
+  # The signatures of the virus scanner, a few hundred MB, kept over restarts
+  # so that freshclam fetches only what is new.
+  scanner-signatures:
   # The programs of PostgreSQL 18 for a move onto 19 (postgres-previous).
   # About 100 MB; after the move it can go (docs/betrieb.md).
   postgres-18:

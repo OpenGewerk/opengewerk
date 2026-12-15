@@ -1,0 +1,372 @@
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import type { RoleKey, TenantId } from '@opengewerk/domain'
+import { Database, type FileScanner, FileStore, newId } from '@opengewerk/platform-server'
+import type { Pool, PoolClient } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  shipRoles,
+} from '../database/test-database.js'
+import {
+  findingLine,
+  infectedFileTasks,
+  infectedFileTaskTitle,
+  infectedTellingLimits,
+} from '../files/infected.js'
+import { tasks } from '../database/schema/tasks.js'
+import { todayInGermany } from '../today.js'
+import { ApiModule } from './api.module.js'
+import { type Somebody, testIdentities as identities } from './test-identity.js'
+
+/**
+ * The virus scan of the files of a business (#340), with a scanner that finds
+ * every file holding the word VIRUS: a file it refuses is not stored, and
+ * whoever leads the business gets a task, once per file.
+ */
+
+const north = { id: newId<'tenant'>() as TenantId, name: 'Elektro Nord GmbH' }
+
+const people = {
+  chefin: { name: 'Christa Chefin', roles: ['owner'], blocked: false },
+  zweite: { name: 'Zora Zweite', roles: ['owner'], blocked: false },
+  alt: { name: 'Albert Alt', roles: ['owner'], blocked: true },
+  max: { name: 'Max Monteur', roles: ['technician'], blocked: false },
+} as const
+
+type Person = keyof typeof people
+
+const scanner: FileScanner = {
+  switchedOn: true,
+  scan: (bytes) =>
+    Promise.resolve(
+      Buffer.from(bytes).toString('latin1').includes('VIRUS')
+        ? { state: 'infected', signature: 'Probe-Signatur' }
+        : { state: 'clean' },
+    ),
+  available: () => Promise.resolve(true),
+}
+
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+)
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+let storageRoot: string
+
+function as(person: Person): string {
+  return JSON.stringify({
+    userId: person,
+    tenantId: north.id,
+    roles: [...people[person].roles] as RoleKey[],
+  } satisfies Somebody)
+}
+
+function hashOf(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+function upload(bytes: Buffer, who: Person = 'max') {
+  return request(app.getHttpServer())
+    .put(`/files/${hashOf(bytes)}`)
+    .set('x-test-identity', as(who))
+    .set('Content-Type', 'application/octet-stream')
+    .set('X-Media-Type', 'image/jpeg')
+    .send(bytes)
+}
+
+async function tasksAbout(bytes: Buffer, hash = hashOf(bytes)) {
+  const { rows } = await admin.query<{ assignee_user_id: string; notes: string }>(
+    `select assignee_user_id, notes from tasks
+      where title = $1 and notes like $2 order by assignee_user_id`,
+    [infectedFileTaskTitle, `%${hash}%`],
+  )
+
+  return rows
+}
+
+/** Whether the bytes have a row, or lie in the store at all. */
+async function storedFile(bytes: Buffer): Promise<boolean> {
+  const hash = hashOf(bytes)
+  const { rows } = await admin.query('select 1 from files where sha256 = $1', [hash])
+
+  return rows.length > 0 || existsSync(join(storageRoot, hash.slice(0, 2), hash.slice(2, 4), hash))
+}
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [north.id, north.name])
+  await shipRoles(admin, north.id)
+
+  for (const [userId, person] of Object.entries(people)) {
+    await admin.query('insert into auth_users (id, name, email) values ($1, $2, $3)', [
+      userId,
+      person.name,
+      `${userId}@example.de`,
+    ])
+    await admin.query(
+      'insert into memberships (tenant_id, user_id, roles, blocked_at) values ($1, $2, $3, $4)',
+      [north.id, userId, [...person.roles], person.blocked ? new Date() : null],
+    )
+  }
+
+  storageRoot = mkdtempSync(join(tmpdir(), 'opengewerk-virus-scan-'))
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [
+      ApiModule.create(database, identities, { files: new FileStore(storageRoot), scanner }),
+    ],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+})
+
+afterAll(async () => {
+  // Each step whatever came before failed: one that was never made throws,
+  // and the next still runs.
+  const steps = [
+    () => app.close(),
+    () => database.close(),
+    () => admin.end(),
+    () => {
+      rmSync(storageRoot, { recursive: true, force: true })
+    },
+  ]
+
+  for (const step of steps) {
+    try {
+      await step()
+    } catch (error) {
+      console.error('Cleaning up after the virus scan tests failed:', error)
+    }
+  }
+})
+
+describe('a file the virus scanner refuses', () => {
+  it('is not stored, and every owner still at work gets one task about it', async () => {
+    const photo = Buffer.from('JPEG mit VIRUS darin')
+    const answer = await upload(photo).expect(422)
+
+    expect((answer.body as { message: string }).message).toContain('Probe-Signatur')
+    expect(await storedFile(photo)).toBe(false)
+
+    const tasks = await tasksAbout(photo)
+
+    expect(tasks.map((task) => task.assignee_user_id)).toEqual(['chefin', 'zweite'])
+    expect(tasks[0]?.notes).toContain('- Max Monteur: Probe-Signatur')
+    expect(tasks[0]?.notes).toContain('Probe-Signatur')
+
+    // The same bytes from another device leave no second task.
+    await upload(photo, 'chefin').expect(422)
+    expect(await tasksAbout(photo)).toHaveLength(2)
+  })
+
+  it('is not taken as the logo of the letterhead either', async () => {
+    const logo = Buffer.concat([png, Buffer.from('VIRUS')])
+
+    await request(app.getHttpServer())
+      .put('/settings/letterhead/logo')
+      .set('x-test-identity', as('chefin'))
+      .set('content-type', 'image/png')
+      .send(logo)
+      .expect(422)
+
+    expect(await storedFile(logo)).toBe(false)
+    expect(await tasksAbout(logo)).toHaveLength(2)
+  })
+})
+
+describe('a delivery of a supplier the virus scanner refuses', () => {
+  it('is not stored either', async () => {
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into suppliers (tenant_id, name) values ($1, 'Hansa Elektro') returning id`,
+      [north.id],
+    )
+    const delivery = Buffer.from('DATANORM mit VIRUS')
+
+    await request(app.getHttpServer())
+      .put(`/suppliers/${String(rows[0]?.id)}/imports/files/${hashOf(delivery)}`)
+      .set('x-test-identity', as('chefin'))
+      .set('Content-Type', 'application/octet-stream')
+      .send(delivery)
+      .expect(422)
+
+    expect(await storedFile(delivery)).toBe(false)
+    expect(await tasksAbout(delivery)).toHaveLength(2)
+  })
+})
+
+describe('a file the virus scanner passes', () => {
+  it('is stored, and nobody gets a task', async () => {
+    const photo = Buffer.from('JPEG ohne Befund')
+
+    await upload(photo).expect(200)
+    expect(await storedFile(photo)).toBe(true)
+    expect(await tasksAbout(photo)).toEqual([])
+  })
+})
+
+describe('the refused files of a day', () => {
+  it('land in one task per owner, the first twenty named and the rest counted', async () => {
+    for (let index = 0; index < 25; index += 1) {
+      await upload(Buffer.from(`Variante ${String(index)} mit VIRUS`)).expect(422)
+    }
+
+    const { rows } = await admin.query<{ assignee_user_id: string; notes: string }>(
+      'select assignee_user_id, notes from tasks where title = $1 order by assignee_user_id',
+      [infectedFileTaskTitle],
+    )
+
+    expect(rows.map((row) => row.assignee_user_id)).toEqual(['chefin', 'zweite'])
+    expect(rows[0]?.notes.split('\n').filter((line) => line.startsWith('- '))).toHaveLength(20)
+    expect(rows[0]?.notes).toMatch(/Dazu \d+ weitere\.$/)
+  })
+
+  it('keep one task per owner when one was ticked off, and open it again for a new finding', async () => {
+    // A day with one finding so far, ticked off.
+    await admin.query('delete from tasks where title = $1', [infectedFileTaskTitle])
+    await upload(Buffer.from('Der erste VIRUS des Tages')).expect(422)
+    await admin.query(`update tasks set status = 'done' where title = $1`, [infectedFileTaskTitle])
+
+    const late = Buffer.from('Nach dem Abhaken noch ein VIRUS')
+
+    await upload(late).expect(422)
+
+    const { rows } = await admin.query<{ assignee_user_id: string; status: string }>(
+      'select assignee_user_id, status from tasks where title = $1 order by assignee_user_id',
+      [infectedFileTaskTitle],
+    )
+
+    expect(rows).toEqual([
+      { assignee_user_id: 'chefin', status: 'open' },
+      { assignee_user_id: 'zweite', status: 'open' },
+    ])
+
+    // The same file again after the task was ticked off opens it again too,
+    // and names it once.
+    await admin.query(`update tasks set status = 'done' where title = $1`, [infectedFileTaskTitle])
+    await upload(late).expect(422)
+
+    const again = await admin.query<{ status: string; notes: string }>(
+      'select status, notes from tasks where title = $1 order by assignee_user_id',
+      [infectedFileTaskTitle],
+    )
+
+    expect(again.rows.map((row) => row.status)).toEqual(['open', 'open'])
+    expect(again.rows[0]?.notes.split(hashOf(late))).toHaveLength(2)
+  })
+})
+
+describe('the task about refused files', () => {
+  it('names each finding on one line, whatever the name of its sender holds', () => {
+    const file = {
+      signature: 'Probe-Signatur',
+      mediaType: 'image/jpeg',
+      sizeBytes: 2_000,
+      sha256: 'ab'.repeat(32),
+    }
+
+    expect(findingLine('Anna\n- Werkstatt', file).split('\n')).toHaveLength(1)
+    expect(findingLine('Anna\n- Werkstatt', file)).toContain('- Anna - Werkstatt: Probe-Signatur')
+    expect(findingLine('Max Monteur', file)).toContain('- Max Monteur: Probe-Signatur')
+    // A name without a break keeps its spaces.
+    expect(findingLine('Max  Monteur', file)).toContain('- Max  Monteur: Probe-Signatur')
+
+    // A name of many spaces costs one pass, not one for every space.
+    const started = performance.now()
+
+    findingLine(`A${' '.repeat(60_000)}B`, file)
+    expect(performance.now() - started).toBeLessThan(100)
+  })
+
+  it('leaves a task somebody made by hand with the same title as it is', async () => {
+    await admin.query('delete from tasks where title = $1', [infectedFileTaskTitle])
+
+    const [made] = await database.forTenant({ tenantId: north.id, userId: 'chefin' }, (tx) =>
+      tx
+        .insert(tasks)
+        .values({
+          tenantId: north.id,
+          title: infectedFileTaskTitle,
+          notes: 'Von Hand.',
+          dueOn: todayInGermany(),
+          assigneeUserId: 'chefin',
+          status: 'done',
+        })
+        .returning(),
+    )
+
+    await upload(Buffer.from('Ein VIRUS neben der eigenen Aufgabe')).expect(422)
+
+    const { rows } = await admin.query<{ id: string; notes: string; status: string }>(
+      'select id, notes, status from tasks where title = $1 and assignee_user_id = $2 order by created_at',
+      [infectedFileTaskTitle, 'chefin'],
+    )
+
+    expect(rows).toHaveLength(2)
+    expect(rows.find((row) => row.id === made?.id)).toMatchObject({
+      notes: 'Von Hand.',
+      status: 'done',
+    })
+  })
+
+  it('ends within its own time when the lock of the business is held, and holds nothing after', async () => {
+    const before = infectedTellingLimits.databaseMs
+    const key = `infected:${north.id}`
+    const tell = infectedFileTasks(database)
+    const max = { userId: 'max', tenantId: north.id, roles: [...people.max.roles] } as never
+    const finding = (sha256: string) => ({
+      signature: 'Probe-Signatur',
+      mediaType: 'image/jpeg',
+      sizeBytes: 2_000,
+      sha256,
+    })
+    let holder: PoolClient | undefined
+    let broken = false
+
+    try {
+      infectedTellingLimits.databaseMs = 300
+      holder = await admin.connect()
+      await holder.query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+
+      const started = performance.now()
+
+      // The database ends the wait for the lock, not anything before it.
+      const refusal = await tell(max, finding('cd'.repeat(32))).then(
+        () => null,
+        (error: unknown) => error as { cause?: unknown },
+      )
+
+      expect(String(refusal?.cause)).toMatch(/lock timeout|statement timeout/)
+      expect(performance.now() - started).toBeLessThan(5_000)
+
+      await holder.query('select pg_advisory_unlock(hashtextextended($1, 0))', [key])
+      // With the lock free again, the next finding is told as ever.
+      await tell(max, finding('ef'.repeat(32)))
+      expect(await tasksAbout(Buffer.alloc(0), 'ef'.repeat(32))).toHaveLength(2)
+    } catch (error) {
+      broken = true
+
+      throw error
+    } finally {
+      infectedTellingLimits.databaseMs = before
+      // A client whose lock is in doubt does not go back to the pool.
+      holder?.release(broken)
+    }
+  })
+})

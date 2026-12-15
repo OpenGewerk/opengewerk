@@ -381,6 +381,35 @@ if renderer is not None:
     if not internal:
         problems.append("Das Netz von renderer reicht nach außen (internal: true).")
 
+# The virus scanner (#340): it shares the network scanning with the
+# application alone, and that network is internal. Its other network, for its
+# signatures, is its own: nothing else of the stack is on it, the database
+# least of all.
+scanner = services.get("scanner")
+if scanner is None:
+    problems.append("Es gibt keinen Dienst scanner.")
+else:
+    on = set((scanner.get("networks") or {"default": None}).keys())
+    sharing = sorted(
+        name
+        for name, service in services.items()
+        if name != "scanner" and "scanning" in (service.get("networks") or {})
+    )
+    print(f"scanner: in den Netzen {', '.join(sorted(on))}, scanning außerdem {', '.join(sharing) or 'niemand'}")
+    if "scanning" not in on or sharing != ["app"]:
+        problems.append("scanner teilt das Netz scanning nicht mit app allein (networks).")
+    if (networks.get("scanning") or {}).get("internal") is not True:
+        problems.append("Das Netz scanning reicht nach außen (internal: true).")
+    if on != {"scanning", "signatures"}:
+        problems.append("scanner hängt an anderen Netzen als scanning und signatures (networks).")
+    beside = sorted(
+        name
+        for name, service in services.items()
+        if name != "scanner" and "signatures" in (service.get("networks") or {})
+    )
+    if beside:
+        problems.append("Das Netz signatures des Scanners teilen außerdem: " + ", ".join(beside))
+
 if not services or problems:
     print("\n".join(problems or ["Kein Dienst gefunden."]))
     sys.exit(1)

@@ -32,8 +32,16 @@ import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { INSTANCE_SETTINGS } from '../instance/instance.controller.js'
 import { InstanceSettingsCache } from '../instance/settings.js'
-import { bodyReadLimits, bodyReads } from '../api/body-reads.js'
-import { fileParts } from './controller.js'
+import { bodiesBusy, bodyReadLimits, bodyReads } from '../api/body-reads.js'
+import {
+  afterScanMs,
+  fileParts,
+  type InfectedFile,
+  type InfectedFileHandler,
+  infectedTelling,
+} from './controller.js'
+import { scanSlotLimits, scanSlots } from './scan-slots.js'
+import { type FileScanner, scannerWaitMs } from './scanner.js'
 import { FileStore } from './store.js'
 import { testHeicPhoto } from './test-pictures.js'
 import type { UploadAllowance } from './upload-limits.js'
@@ -150,10 +158,11 @@ async function started(
   store: FileStore,
   allowance?: UploadAllowance,
   settings?: InstanceSettingsCache,
+  scanning?: { readonly scanner: FileScanner; readonly infected?: InfectedFileHandler },
 ) {
   const started = (
     await Test.createTestingModule({
-      imports: [ProbeFilesModule.create(database, store, allowance, settings)],
+      imports: [ProbeFilesModule.create(database, store, allowance, settings, scanning)],
     }).compile()
   ).createNestApplication()
 
@@ -173,12 +182,14 @@ class ProbeFilesModule {
     store: FileStore,
     allowance?: UploadAllowance,
     settings?: InstanceSettingsCache,
+    scanning?: { readonly scanner: FileScanner; readonly infected?: InfectedFileHandler },
   ): DynamicModule {
     const parts = fileParts({
       access: probeAccess,
       upload: 'notes.write',
       store,
       ...(allowance ? { allowance } : {}),
+      ...(scanning ?? {}),
     })
 
     return {
@@ -422,6 +433,587 @@ describe('the bytes of a file', () => {
 
     expect(rows.map((row) => row.tenant_id)).toEqual([north.id, south.id].sort())
     expect(onDisk).toEqual([hash])
+  })
+})
+
+/**
+ * The virus scan before a file is stored (#340), with a scanner that finds
+ * every file holding the word VIRUS and checks the rest.
+ */
+describe('a file the virus scanner looks at', () => {
+  const heard: { userId: string; file: InfectedFile }[] = []
+  let failing = false
+  let hanging = false
+  let scannedRoot: string
+  let scanned: INestApplication
+
+  const scanner: FileScanner = {
+    switchedOn: true,
+    scan: (bytes) => {
+      const text = Buffer.from(bytes).toString('latin1')
+
+      return Promise.resolve(
+        text.includes('VIRUS')
+          ? { state: 'infected', signature: 'Probe-Signatur' }
+          : text.includes('ARCHIV')
+            ? {
+                state: 'unscannable',
+                reason: 'Die Datei ist zu groß oder zu tief verschachtelt, um sie ganz zu prüfen.',
+              }
+            : text.includes('ZU GROSS')
+              ? {
+                  state: 'failed',
+                  reason: 'Der Virenscanner ist gerade nicht zu erreichen.',
+                  reached: false,
+                }
+              : text.includes('KEIN PLATZ')
+                ? {
+                    state: 'failed',
+                    reason: 'Der Virenscanner meldete einen Fehler bei der Prüfung.',
+                    reached: true,
+                  }
+                : { state: 'clean' },
+      )
+    },
+    available: () => Promise.resolve(true),
+  }
+
+  beforeAll(async () => {
+    scannedRoot = mkdtempSync(join(tmpdir(), 'file-route-scanned-'))
+    scanned = await started(new FileStore(scannedRoot), undefined, undefined, {
+      scanner,
+      infected: (identity, file) => {
+        if (failing) {
+          return Promise.reject(new Error('Der Bescheid ging nicht hinaus.'))
+        }
+
+        if (hanging) {
+          return new Promise<void>(() => {})
+        }
+
+        heard.push({ userId: identity.userId, file })
+
+        return Promise.resolve()
+      },
+    })
+  })
+
+  afterAll(async () => {
+    await scanned.close()
+    rmSync(scannedRoot, { recursive: true, force: true })
+  })
+
+  it('is refused with a finding, not stored, and the application hears of it once', async () => {
+    const bytes = Buffer.from('Ein Anhang mit VIRUS darin')
+    const answer = await upload(bytes, 'text/plain', 'mia', 422, scanned)
+
+    expect(answer.message).toBe(
+      'In der Datei hat der Virenscanner Schadsoftware gefunden (Probe-Signatur). Sie ist nicht gespeichert.',
+    )
+    expect(kept(scannedRoot, bytes)).toBe(false)
+    expect(await recorded(bytes)).toBe(false)
+    expect(heard).toEqual([
+      {
+        userId: 'mia',
+        file: {
+          sha256: hashOf(bytes),
+          sizeBytes: bytes.byteLength,
+          mediaType: expect.any(String) as string,
+          signature: 'Probe-Signatur',
+        },
+      },
+    ])
+  })
+
+  it('is refused all the same when the application cannot be told', async () => {
+    failing = true
+
+    try {
+      const bytes = Buffer.from('Noch ein VIRUS')
+
+      await upload(bytes, 'text/plain', 'mia', 422, scanned)
+      expect(kept(scannedRoot, bytes)).toBe(false)
+    } finally {
+      failing = false
+    }
+  })
+
+  it('is refused within its time when telling the finding does not end', async () => {
+    const before = infectedTelling.ms
+
+    hanging = true
+    infectedTelling.ms = 200
+
+    try {
+      const bytes = Buffer.from('Ein VIRUS, dessen Bescheid hängt')
+
+      await upload(bytes, 'text/plain', 'mia', 422, scanned)
+      expect(kept(scannedRoot, bytes)).toBe(false)
+    } finally {
+      hanging = false
+      infectedTelling.ms = before
+    }
+  })
+
+  it('is refused with 507 when the room ran out while it was scanned, and counts nothing', async () => {
+    let full = false
+    let fills = true
+
+    class FillingStore extends FileStore {
+      override freeBytes(): Promise<number> {
+        return Promise.resolve(full ? 0 : Number.MAX_SAFE_INTEGER)
+      }
+    }
+
+    const filling: FileScanner = {
+      switchedOn: true,
+      scan() {
+        full = fills
+
+        return Promise.resolve({ state: 'clean' })
+      },
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-filling-'))
+    const small = await started(
+      new FillingStore(root),
+      { ...smallAllowance, keptFreeBytes: 1 },
+      undefined,
+      { scanner: filling },
+    )
+
+    try {
+      // Three files fill the hour of an account here; four without room
+      // leave it as it was.
+      for (const index of [1, 2, 3, 4]) {
+        full = false
+        await upload(
+          Buffer.from(`Kein Platz mehr ${String(index)}`),
+          'text/plain',
+          'nina',
+          507,
+          small,
+        )
+        expect(kept(root, Buffer.from(`Kein Platz mehr ${String(index)}`))).toBe(false)
+      }
+
+      fills = false
+      full = false
+
+      for (const index of [1, 2, 3]) {
+        await upload(Buffer.from(`Wieder Platz ${String(index)}`), 'text/plain', 'nina', 200, small)
+      }
+    } finally {
+      await small.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is refused for now when a scanner switched on says it checked nothing', async () => {
+    const lazy: FileScanner = {
+      switchedOn: true,
+      scan: () => Promise.resolve({ state: 'unchecked', reason: 'Nicht geprüft.' }),
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-lazy-'))
+    const lazyApp = await started(new FileStore(root), undefined, undefined, { scanner: lazy })
+
+    try {
+      const bytes = Buffer.from('Eine Datei, die niemand prüfte')
+
+      await upload(bytes, 'text/plain', 'mia', 503, lazyApp)
+      expect(kept(root, bytes)).toBe(false)
+    } finally {
+      await lazyApp.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is refused for now, and counts nothing, when the room cannot be asked again in time', async () => {
+    let scanned = false
+
+    class SlowStore extends FileStore {
+      override freeBytes(): Promise<number> {
+        return scanned ? new Promise<number>(() => {}) : Promise.resolve(Number.MAX_SAFE_INTEGER)
+      }
+    }
+
+    const quick: FileScanner = {
+      switchedOn: true,
+      scan() {
+        scanned = true
+
+        return Promise.resolve({ state: 'clean' })
+      },
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-slow-room-'))
+    const slowRoom = await started(
+      new SlowStore(root),
+      { ...smallAllowance, keptFreeBytes: 1 },
+      undefined,
+      {
+        scanner: quick,
+      },
+    )
+
+    // The time for the place, the scan and the room is the wait for a place
+    // and two constants: a wait below zero leaves a fraction of a second.
+    scanSlots.limits = { ...scanSlotLimits, waitMs: 200 - scannerWaitMs - afterScanMs }
+
+    try {
+      for (const index of [1, 2, 3, 4]) {
+        scanned = false
+
+        const answer = await upload(
+          Buffer.from(`Langsamer Platz ${String(index)}`),
+          'text/plain',
+          'nina',
+          503,
+          slowRoom,
+        )
+
+        expect(answer.message).toContain('nicht rechtzeitig prüfen')
+        expect(kept(root, Buffer.from(`Langsamer Platz ${String(index)}`))).toBe(false)
+      }
+    } finally {
+      scanSlots.limits = { ...scanSlotLimits }
+      await slowRoom.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is not stored when the first look at the room took the time already', async () => {
+    let looks = 0
+
+    class SlowFirstStore extends FileStore {
+      override async freeBytes(): Promise<number> {
+        looks += 1
+
+        // The look of `admit`, before the scan, is slow; the one after is not.
+        if (looks % 2 === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 400))
+        }
+
+        return Number.MAX_SAFE_INTEGER
+      }
+    }
+
+    const quick: FileScanner = {
+      switchedOn: true,
+      scan: () => Promise.resolve({ state: 'clean' }),
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-slow-first-'))
+    const slowFirst = await started(
+      new SlowFirstStore(root),
+      { ...smallAllowance, keptFreeBytes: 1 },
+      undefined,
+      { scanner: quick },
+    )
+
+    // As in the test before: the time is the wait for a place and two constants.
+    scanSlots.limits = { ...scanSlotLimits, waitMs: 200 - scannerWaitMs - afterScanMs }
+
+    try {
+      const bytes = Buffer.from('Langsamer erster Blick')
+      const answer = await upload(bytes, 'text/plain', 'nina', 503, slowFirst)
+
+      expect(answer.message).toContain('länger gedauert, als eine Anfrage dauern darf')
+      expect(kept(root, bytes)).toBe(false)
+    } finally {
+      scanSlots.limits = { ...scanSlotLimits }
+      await slowFirst.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+  it('gives the scan what is left of the time after a slow first look at the room', async () => {
+    const given: (number | undefined)[] = []
+
+    class SlowFirstStore extends FileStore {
+      looks = 0
+
+      override async freeBytes(): Promise<number> {
+        this.looks += 1
+
+        if (this.looks === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 400))
+        }
+
+        return Number.MAX_SAFE_INTEGER
+      }
+    }
+
+    const listening: FileScanner = {
+      switchedOn: true,
+      scan(_bytes, waitMs) {
+        given.push(waitMs)
+
+        return Promise.resolve({ state: 'clean' })
+      },
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-left-'))
+    const left = await started(
+      new SlowFirstStore(root),
+      { ...smallAllowance, keptFreeBytes: 1 },
+      undefined,
+      { scanner: listening },
+    )
+
+    // Five seconds in all for the place and the scan.
+    scanSlots.limits = { ...scanSlotLimits, waitMs: 5_000 - scannerWaitMs }
+
+    try {
+      await upload(Buffer.from('Ein Scan mit dem Rest der Zeit'), 'text/plain', 'nina', 200, left)
+
+      expect(given).toHaveLength(1)
+      expect(given[0]).toBeGreaterThan(0)
+      // What the slow first look took is not given to the scan again.
+      // A little room, as a timer may fire a fraction of a millisecond early.
+      expect(given[0]).toBeLessThanOrEqual(5_000 - 390)
+    } finally {
+      scanSlots.limits = { ...scanSlotLimits }
+      await left.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is not stored without a scanner either when the first look at the room took the time', async () => {
+    let looks = 0
+
+    class SlowFirstStore extends FileStore {
+      override async freeBytes(): Promise<number> {
+        looks += 1
+
+        // The look of `admit`, before the scan, is slow; the one after is not.
+        if (looks % 2 === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 400))
+        }
+
+        return Number.MAX_SAFE_INTEGER
+      }
+    }
+
+    const root = mkdtempSync(join(tmpdir(), 'file-route-unscanned-slow-first-'))
+    const slowFirst = await started(
+      new SlowFirstStore(root),
+      { ...smallAllowance, keptFreeBytes: 1 },
+      undefined,
+      undefined,
+    )
+
+    // As in the test before: the time is the wait for a place and two constants.
+    scanSlots.limits = { ...scanSlotLimits, waitMs: 200 - scannerWaitMs - afterScanMs }
+
+    try {
+      const bytes = Buffer.from('Langsamer erster Blick ohne Scanner')
+      const answer = await upload(bytes, 'text/plain', 'nina', 503, slowFirst)
+
+      expect(answer.message).toContain('länger gedauert, als eine Anfrage dauern darf')
+      expect(kept(root, bytes)).toBe(false)
+    } finally {
+      scanSlots.limits = { ...scanSlotLimits }
+      await slowFirst.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is refused for now when the scanner that is there could not check it', async () => {
+    const bytes = Buffer.from('Eine Datei, ZU GROSS für den Scanner')
+    const answer = await upload(bytes, 'text/plain', 'mia', 503, scanned)
+
+    expect(answer.message).toContain('Der Virenscanner konnte die Datei nicht prüfen.')
+    expect(kept(scannedRoot, bytes)).toBe(false)
+    expect(await recorded(bytes)).toBe(false)
+  })
+
+  it('is refused for good, and nobody told, when the scanner cannot check it whole', async () => {
+    const before = heard.length
+    const bytes = Buffer.from('Ein ARCHIV, das sich zu weit entpackt')
+    const answer = await upload(bytes, 'application/zip', 'mia', 422, scanned)
+
+    expect(answer.message).toBe(
+      'Die Datei ist zu groß oder zu tief verschachtelt, um sie ganz zu prüfen. Sie ist nicht gespeichert.',
+    )
+    expect(kept(scannedRoot, bytes)).toBe(false)
+    expect(heard).toHaveLength(before)
+  })
+
+  it('counts nothing against the hour when the scanner could not check it', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-limited-'))
+    const small = await started(new FileStore(root), smallAllowance, undefined, { scanner })
+
+    try {
+      // Three files fill the hour of an account here; four the scanner
+      // could not check leave it as it was.
+      for (const index of [1, 2, 3, 4]) {
+        await upload(Buffer.from(`ZU GROSS ${String(index)}`), 'text/plain', 'nina', 503, small)
+      }
+
+      for (const index of [1, 2, 3]) {
+        await upload(Buffer.from(`Sauber ${String(index)}`), 'text/plain', 'nina', 200, small)
+      }
+    } finally {
+      await small.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is refused for now, and counts nothing, when no place on the scanner frees in time', async () => {
+    let open = () => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    let scanning = () => {}
+    const inScan = new Promise<void>((resolve) => {
+      scanning = resolve
+    })
+    const slow: FileScanner = {
+      switchedOn: true,
+      async scan() {
+        scanning()
+        await gate
+
+        return { state: 'clean' }
+      },
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-busy-'))
+    const busy = await started(new FileStore(root), smallAllowance, undefined, { scanner: slow })
+
+    scanSlots.limits = { ...scanSlotLimits, waitMs: 100 }
+
+    try {
+      const first = upload(Buffer.from('Die erste Datei'), 'text/plain', 'nina', 200, busy)
+
+      await Promise.race([
+        inScan,
+        first.then(() => {
+          throw new Error('The first upload ended before the scanner had it.')
+        }),
+      ])
+
+      // Three files fill the hour of an account here: the second, third and
+      // fourth find no place, and the hour is left as it was.
+      for (const index of [2, 3, 4]) {
+        const answer = await upload(
+          Buffer.from(`Datei ${String(index)}`),
+          'text/plain',
+          'nina',
+          503,
+          busy,
+        )
+
+        expect(answer.message).toContain('Der Virenscanner prüft gerade andere Dateien.')
+      }
+
+      open()
+      await first
+      await upload(Buffer.from('Die zweite Datei'), 'text/plain', 'nina', 200, busy)
+    } finally {
+      open()
+      scanSlots.limits = { ...scanSlotLimits }
+      await busy.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the place of a file in the limits of reading while it waits on the scanner', async () => {
+    let open = () => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    let scanning = () => {}
+    const inScan = new Promise<void>((resolve) => {
+      scanning = resolve
+    })
+    const slow: FileScanner = {
+      switchedOn: true,
+      async scan() {
+        scanning()
+        await gate
+
+        return { state: 'clean' }
+      },
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-slow-'))
+    const waiting = await started(new FileStore(root), undefined, undefined, { scanner: slow })
+    const before = bodyReads.limits
+
+    bodyReads.limits = { ...before, accountBytes: 100 }
+
+    try {
+      const first = upload(Buffer.from('W'.repeat(60)), 'text/plain', 'nina', 200, waiting)
+
+      // A first upload that ends before its scan fails here, not by hanging.
+      await Promise.race([
+        inScan,
+        first.then(() => {
+          throw new Error('The first upload ended before the scanner had it.')
+        }),
+      ])
+
+      // The first still waits on the scanner and holds its 60 bytes: a second
+      // of 60 would be more than the account may hold at once.
+      const second = await upload(Buffer.from('V'.repeat(60)), 'text/plain', 'nina', 429, waiting)
+
+      expect(second.message).toBe(bodiesBusy)
+
+      open()
+      await first
+    } finally {
+      open()
+      bodyReads.limits = before
+      await waiting.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('counts a file clamd took and failed on, so that filling or slowing it is bounded', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-full-'))
+    const small = await started(new FileStore(root), smallAllowance, undefined, { scanner })
+
+    try {
+      for (const index of [1, 2, 3]) {
+        await upload(Buffer.from(`KEIN PLATZ ${String(index)}`), 'text/plain', 'nina', 503, small)
+      }
+
+      await upload(Buffer.from('KEIN PLATZ 4'), 'text/plain', 'nina', 429, small)
+    } finally {
+      await small.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is stored when the scanner finds nothing', async () => {
+    const bytes = Buffer.from('Ein sauberer Lageplan')
+
+    await upload(bytes, 'text/plain', 'mia', 200, scanned)
+    expect(kept(scannedRoot, bytes)).toBe(true)
+  })
+
+  it('is stored unchecked without a scanner, and the route says there is none', async () => {
+    const bytes = Buffer.from('Ohne Scanner, auch mit VIRUS')
+
+    await upload(bytes, 'text/plain', 'mia', 200, app)
+    expect(kept(storageRoot, bytes)).toBe(true)
+
+    const none = await request(app.getHttpServer())
+      .get('/files/scanner')
+      .set(testIdentityHeader, identityOf('mia'))
+      .expect(200)
+    const there = await request(scanned.getHttpServer())
+      .get('/files/scanner')
+      .set(testIdentityHeader, identityOf('mia'))
+      .expect(200)
+
+    expect([none.body, there.body]).toEqual([{ available: false }, { available: true }])
+    await request(app.getHttpServer())
+      .get('/files/scanner')
+      .set(testIdentityHeader, identityOf('gero'))
+      .expect(403)
   })
 })
 
