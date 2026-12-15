@@ -44,6 +44,7 @@ import {
   type InfectedFile,
   type InfectedFileHandler,
   infectedTelling,
+  scanFailureLimits,
 } from './controller.js'
 import { scanSlotLimits, scanSlots } from './scan-slots.js'
 import { type FileScanner, scannerWaitMs } from './scanner.js'
@@ -1010,6 +1011,60 @@ describe('a file the virus scanner looks at', () => {
         'Prüfung. Sie ist nicht gespeichert; ein neuer Versuch geht später.',
     )
     expect(unreached).not.toHaveProperty('code')
+  })
+
+  it('is refused for good once clamd failed on it three times over the hour while it checked others (#1286)', async () => {
+    const stuck = Buffer.from('KEIN PLATZ dauerhaft')
+    const young = Buffer.from('KEIN PLATZ erst seit eben')
+    let clean = 0
+    const another = () =>
+      upload(
+        Buffer.from(`Sauber zwischendurch ${String((clean += 1))}`),
+        'text/plain',
+        'mia',
+        200,
+        scanned,
+      )
+    const before = { ...scanFailureLimits }
+
+    try {
+      // Three failures while others are checked, but within the hour: not
+      // enough yet.
+      for (const _ of [1, 2, 3]) {
+        await upload(young, 'text/plain', 'mia', 503, scanned)
+        await another()
+      }
+
+      await upload(young, 'text/plain', 'mia', 503, scanned)
+
+      scanFailureLimits.overMs = 0
+
+      // A scanner that fails on every file says nothing about this one: no
+      // other file answered between, and the failures do not count.
+      for (const _ of [1, 2, 3, 4]) {
+        await upload(stuck, 'text/plain', 'mia', 503, scanned)
+      }
+
+      await another()
+      await upload(stuck, 'text/plain', 'mia', 503, scanned)
+
+      // Another tenant's tries are its own: the same bytes there start again,
+      // and add nothing to these, though the scanner answered between.
+      await another()
+      await upload(stuck, 'text/plain', 'susi', 503, scanned)
+
+      // The third that counts: refused as a file that cannot be checked.
+      await another()
+      const refused = await upload(stuck, 'text/plain', 'mia', 422, scanned)
+
+      expect(refused.message).toBe(
+        'Der Virenscanner ist mehrmals an dieser Datei gescheitert, zuletzt: Der Virenscanner meldete ' +
+          'einen Fehler bei der Prüfung. Sie lässt sich nicht prüfen und ist nicht gespeichert.',
+      )
+      expect(kept(scannedRoot, stuck)).toBe(false)
+    } finally {
+      Object.assign(scanFailureLimits, before)
+    }
   })
 
   it('is stored when the scanner finds nothing', async () => {

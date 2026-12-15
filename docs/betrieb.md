@@ -534,7 +534,12 @@ die ersten zwanzig einzeln und den Rest als Zahl. Ist der Scanner nicht zu
 erreichen, etwa in der Minute, in der er nach einem Neustart seine Signaturen
 lädt (beim ersten Start einige Minuten, ohne dass `docker/start.sh` darauf
 wartet), oder antwortet er mit einem Fehler oder nicht rechtzeitig, wird die Datei
-für diesmal abgelehnt, und ein Gerät schickt sie später noch einmal. Gegen das
+für diesmal abgelehnt, und ein Gerät schickt sie später noch einmal. Scheitert
+er dreimal an derselben Datei, über mindestens eine Stunde und jedes Mal,
+nachdem er zwischendurch eine andere Datei geprüft hat, gilt sie als nicht zu
+prüfen und wird abgelehnt; auf dem Gerät kommt sie dann als Konflikt zurück,
+wo jemand sie loslassen kann. Ein Scanner, der an jeder Datei scheitert, lässt
+so keine Datei endgültig ablehnen. Gegen das
 Stundenkontingent zählt sie dann nur, wenn sie den Scanner erreicht hat; eine
 Datei, die wartet, bis er sie geprüft hat, belegt so lange ihren Platz in den
 Grenzen, die für das Lesen gelten. Der Dienst `scanner` hält seine

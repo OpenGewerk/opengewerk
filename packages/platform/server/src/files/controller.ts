@@ -87,6 +87,62 @@ export const afterScanMs = 10_000
 /** How long a refused file waits for its finding to be told; shorter in a test. */
 export const infectedTelling = { ms: 15_000 }
 
+/**
+ * When a file clamd fails on every time counts as one that cannot be checked
+ * (#1286): after `times` failures, the first and the last at least `overMs`
+ * apart, it is refused as such (422) and not for now (503). A device then
+ * takes it off its list, and what names it comes back as a conflict where a
+ * person can let it go; before, it stayed in front of everything the device
+ * made after it. Kept for `kept` files at most, the oldest let go first, and
+ * in memory: a restart begins again.
+ */
+export const scanFailureLimits = { times: 3, overMs: 3_600_000, kept: 10_000 }
+
+/** The failures clamd had with a file, by tenant and hash. */
+const scanFailures = new Map<string, { count: number; first: number; last: number }>()
+
+/** When clamd last answered for any file: proof that it works. */
+let scannerAnswered = Number.NEGATIVE_INFINITY
+
+/**
+ * Counts a failure of clamd with this file of this tenant, and says whether
+ * the file has now failed often enough and long enough to count as one that
+ * cannot be checked.
+ *
+ * A failure counts only when clamd answered for another file since the one
+ * before: a scanner that fails on every file, with its `/tmp` full through a
+ * night, says nothing about this one, and a photo is not to be refused for
+ * good over it. By tenant: another tenant that sends the same bytes in a busy
+ * hour does not use up the tries of this one.
+ */
+function failedAgain(key: string): boolean {
+  const now = performance.now()
+  const before = scanFailures.get(key)
+  const counts = before === undefined || scannerAnswered > before.last
+  const seen = {
+    count: (before?.count ?? 0) + (counts ? 1 : 0),
+    first: before?.first ?? now,
+    last: now,
+  }
+
+  // Taken out and put back, so that the map is in the order of the last
+  // failure, and the one dropped when it is full is the one longest quiet.
+  scanFailures.delete(key)
+  scanFailures.set(key, seen)
+
+  while (scanFailures.size > scanFailureLimits.kept) {
+    const oldest = scanFailures.keys().next().value
+
+    if (oldest === undefined) {
+      break
+    }
+
+    scanFailures.delete(oldest)
+  }
+
+  return seen.count >= scanFailureLimits.times && now - seen.first >= scanFailureLimits.overMs
+}
+
 /** The sentence a refused file is answered with. */
 export function infectedFileRefusal(signature: string): string {
   return (
@@ -153,6 +209,15 @@ export async function scanBeforeStoring(
       admission?.release()
     }
 
+    // Failed on this file again and again, over a long enough time: it
+    // counts as one that cannot be checked, and is refused for good (#1286).
+    if (result.reached && failedAgain(`${identity.tenantId}:${file.sha256}`)) {
+      throw new UnprocessableEntityException(
+        `Der Virenscanner ist mehrmals an dieser Datei gescheitert, zuletzt: ${result.reason} ` +
+          'Sie lässt sich nicht prüfen und ist nicht gespeichert.',
+      )
+    }
+
     const message =
       `Der Virenscanner konnte die Datei nicht prüfen. ${result.reason} ` +
       'Sie ist nicht gespeichert; ein neuer Versuch geht später.'
@@ -162,6 +227,11 @@ export async function scanBeforeStoring(
     throw new ServiceUnavailableException(
       result.reached ? { statusCode: 503, code: fileNotChecked, message } : message,
     )
+  }
+
+  // An answer about a file: clamd is shown to work.
+  if (result.state !== 'unchecked') {
+    scannerAnswered = performance.now()
   }
 
   // Unchecked is for no scanner at all; one switched on that says it is a
