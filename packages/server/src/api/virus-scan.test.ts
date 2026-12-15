@@ -536,6 +536,7 @@ describe('a refused file told by mail and by push (#1299)', () => {
     const failing = vi
       .spyOn(database, 'forTenant')
       .mockRejectedValueOnce(new Error('Die Sperre des Betriebs ist belegt.'))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
     try {
       await expect(
@@ -546,8 +547,11 @@ describe('a refused file told by mail and by push (#1299)', () => {
           sha256: 'e'.repeat(64),
         }),
       ).rejects.toThrow('Die Sperre des Betriebs ist belegt.')
+      // The cause stands in the log, not only that the telling took long.
+      expect(String(logged.mock.calls[0]?.[0])).toContain('Aufgabe zu einem Fund')
     } finally {
       failing.mockRestore()
+      logged.mockRestore()
     }
 
     expect((await mails()).map((mail) => mail.to)).toEqual([

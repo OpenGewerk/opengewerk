@@ -175,11 +175,16 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       // The task could not be written, its lock held too long perhaps: the
       // mail and the push are then all that tells of the finding.
       failed = { error }
+      console.error('Die Aufgabe zu einem Fund ließ sich nicht schreiben.', error)
       told = await database
         .forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) =>
           (await leadsOn(tx, identity.tenantId, today)).map((lead) => lead.userId),
         )
-        .catch(() => [])
+        .catch((reading: unknown) => {
+          console.error('Wer den Betrieb führt, ließ sich für die Meldung nicht lesen.', reading)
+
+          return []
+        })
     }
 
     // After the task, outside its transaction and its lock: a mail or a push
