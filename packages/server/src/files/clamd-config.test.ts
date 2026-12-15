@@ -71,9 +71,12 @@ describe('the limits of the virus scanner', () => {
     const nginx = proxy('nginx.conf', /^\s*proxy_read_timeout (\d+)s;$/m)
 
     expect(number('MaxScanTime')).toBeLessThan(scannerWaitMs)
-    // Room for sending the file to clamd after the last byte reached the
-    // application, before the proxy answers for it.
-    expect(scannerWaitMs).toBeLessThanOrEqual(Math.min(apache, nginx) - 30_000)
+    // The wait for a place, then the scan, and room for sending the file to
+    // clamd after the last byte reached the application, before the proxy
+    // answers for it.
+    expect(scanSlotLimits.waitMs + scannerWaitMs).toBeLessThanOrEqual(
+      Math.min(apache, nginx) - 30_000,
+    )
   })
 
   it('give clamd as many scans as the application lets in at once, with room in /tmp for them', () => {

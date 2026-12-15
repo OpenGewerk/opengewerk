@@ -544,7 +544,7 @@ der beiden. Seine Grenzen stehen in `docker/scanner/clamd.conf` und reichen
 prüfen lässt, etwa ein Archiv, das ausgepackt über diese Grenzen geht, oder
 ein Archiv mit Passwort, wird abgelehnt. PDFs mit Passwort bleiben erlaubt,
 viele Datenblätter sind so gegen Drucken oder Ändern geschützt. Eine große Lieferung eines Lieferanten, gepackt bis 200 MB und
-ausgepackt bis 400 MB, prüft er bis zu vier Minuten lang, und solange braucht
+ausgepackt bis 400 MB, prüft er bis zu dreieinhalb Minuten lang, und solange braucht
 er entsprechend mehr Speicher, weil er sie in `/tmp` entpackt, das im Speicher
 liegt. Der Dienst hat deshalb eine Grenze von 3,2 GB und prüft höchstens zwei
 Dateien zugleich, je Betrieb und je Konto eine; eine weitere wartet bis zu 30

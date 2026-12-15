@@ -138,6 +138,8 @@ export async function scanBeforeStoring(
   // Unchecked is for no scanner at all; one switched on that says it is a
   // scanner that did not check.
   if (result.state === 'unchecked' && scanner.switchedOn) {
+    admission?.release()
+
     throw new ServiceUnavailableException(
       `Der Virenscanner konnte die Datei nicht prüfen. ${result.reason} ` +
         'Sie ist nicht gespeichert; ein neuer Versuch geht später.',
