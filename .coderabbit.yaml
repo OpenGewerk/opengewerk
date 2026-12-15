@@ -11,6 +11,8 @@ knowledge_base:
         Webhooks). Endpunkte, Scopes und Webhooks in diesem Repository müssen dazu passen.
     - repository: OpenGewerk/opengewerk-haustechnik
       instructions: >-
-        Bindet das Fundament unter packages/platform als Submodul ein. Eine Änderung an
-        Tabelle, Funktion, Policy oder Schnittstelle des Fundaments wirkt dort mit und
-        braucht dort dieselbe Migration.
+        Bindet dieses Repository als Submodul unter upstream/opengewerk ein; das Fundament
+        liegt dort unter upstream/opengewerk/packages/platform. Eine Änderung an Tabelle,
+        Funktion oder Policy des Fundaments braucht dort dieselbe Änderung als eigene
+        Migration. Bei einer Änderung an einer Schnittstelle des Fundaments ist zu prüfen,
+        ob die Haustechnik sie mitziehen muss.
