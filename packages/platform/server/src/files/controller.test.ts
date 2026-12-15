@@ -1120,9 +1120,18 @@ describe('a file the virus scanner looks at', () => {
       scanFailureLimits.overMs = 0
       await upload(stuck, 'text/plain', 'mia', 503, scanned)
 
-      // Once it checks another again, the next failure does.
+      // A file quiet for longer than a day begins again: the failure after
+      // the pause is its first, and refuses for now only.
       await another()
-      await upload(stuck, 'text/plain', 'mia', 422, scanned)
+      scanFailureLimits.quietMs = -1
+      await upload(stuck, 'text/plain', 'mia', 503, scanned)
+      scanFailureLimits.quietMs = before.quietMs
+
+      // Two more that count, and it is refused for good.
+      for (const expected of [503, 422]) {
+        await another()
+        await upload(stuck, 'text/plain', 'mia', expected, scanned)
+      }
     } finally {
       wobbly = true
       Object.assign(scanFailureLimits, before)

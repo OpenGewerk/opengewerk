@@ -44,7 +44,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Eine Datei, an der der Virenscanner immer wieder scheitert, wird abgelehnt (#1286): nach dem dritten Mal über
   mindestens eine Stunde, und nur, wenn er zwischendurch andere Dateien geprüft hat. Auf dem Gerät kommt sie dann als
   Konflikt zurück, wo jemand sie loslassen kann, und was danach entstanden ist, geht an den Server. Gemerkt wird das
-  je Betrieb im Speicher des Servers, ein Neustart fängt von vorn an. Warum: Eine solche Datei blieb vorn stehen, und
+  je Betrieb im Speicher des Servers; ein Neustart, eine gelungene Prüfung der Datei oder ein Tag ohne Versuch
+  fängt von vorn an. Warum: Eine solche Datei blieb vorn stehen, und
   nichts, was das Gerät danach aufnahm, kam noch beim Büro an. Ein Scanner, der an jeder Datei scheitert, etwa mit
   vollem `/tmp` über Nacht, lehnt so keine Datei endgültig ab.
 

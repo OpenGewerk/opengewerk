@@ -96,7 +96,13 @@ export const infectedTelling = { ms: 15_000 }
  * made after it. Kept for `kept` files at most, the oldest let go first, and
  * in memory: a restart begins again.
  */
-export const scanFailureLimits = { times: 3, overMs: 3_600_000, kept: 10_000 }
+export const scanFailureLimits = {
+  times: 3,
+  overMs: 3_600_000,
+  /** A file quiet this long begins again: days offline are no hour of failures. */
+  quietMs: 86_400_000,
+  kept: 10_000,
+}
 
 /** The failures clamd had with a file, by tenant and hash. */
 const scanFailures = new Map<string, { count: number; first: number; last: number }>()
@@ -117,7 +123,11 @@ let scannerAnswered = Number.NEGATIVE_INFINITY
  */
 function failedAgain(key: string): boolean {
   const now = performance.now()
-  const before = scanFailures.get(key)
+  const seenBefore = scanFailures.get(key)
+  const before =
+    seenBefore !== undefined && now - seenBefore.last <= scanFailureLimits.quietMs
+      ? seenBefore
+      : undefined
   const counts = before === undefined || scannerAnswered > before.last
   const seen = {
     count: (before?.count ?? 0) + (counts ? 1 : 0),
