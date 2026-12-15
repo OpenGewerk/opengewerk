@@ -1119,6 +1119,48 @@ describe('a file made on the device', () => {
     expect(server.uploaded.size).toBe(0)
   })
 
+  it('puts the second file the scanner could not check behind the others as well (#1285)', async () => {
+    const client = await start()
+    const files = ['eins', 'zwei', 'drei', 'vier'].map(
+      (text) => new TextEncoder().encode(text).buffer as ArrayBuffer,
+    )
+    const clock = vi.spyOn(Date, 'now')
+
+    for (const [index, bytes] of files.entries()) {
+      clock.mockReturnValue(1_000 + index)
+      await client.keepFile(bytes, 'text/plain')
+    }
+
+    clock.mockRestore()
+
+    // The first three are files the scanner fails on, the fourth goes.
+    const [first, second, third, fine] = files.map(hashOf) as [string, string, string, string]
+    const upload = server.upload.bind(server)
+    const tried: string[] = []
+
+    server.upload = (...args: Parameters<typeof upload>) => {
+      tried.push(args[0])
+
+      return args[0] === fine
+        ? upload(...args)
+        : Promise.reject(
+            new RequestRefused(503, 'Der Virenscanner konnte die Datei nicht prüfen.', {
+              statusCode: 503,
+              code: fileNotChecked,
+            }),
+          )
+    }
+
+    await client.synchronise()
+    expect(tried).toEqual([first, second])
+
+    // Both refused go behind the two not tried yet, and the fourth goes up.
+    tried.length = 0
+    await client.synchronise()
+    expect(tried).toEqual([third, fine, first])
+    expect([...server.uploaded.keys()]).toEqual([fine])
+  })
+
   it('stays on the device over a 401 as well, and the session is asked for again', async () => {
     let signedOut = 0
     const client = await SyncClient.start({

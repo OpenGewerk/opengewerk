@@ -1878,11 +1878,16 @@ export class SyncClient {
           // About this file alone: it waits, and the next one is sent; once
           // in a round, as a scanner that fails on every file says so for
           // each, and it would otherwise take all of them and their hour.
-          if (isFileNotChecked(error) && !passedOne) {
+          if (isFileNotChecked(error)) {
+            // Behind the others next time, the second as well, so that a
+            // file not tried yet comes ahead of both.
             this.notCheckedFiles.add(file.sha256)
-            passedOne = true
 
-            continue
+            if (!passedOne) {
+              passedOne = true
+
+              continue
+            }
           }
 
           break
