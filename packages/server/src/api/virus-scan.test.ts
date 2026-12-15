@@ -634,6 +634,7 @@ describe('a refused file told by mail and by push (#1299)', () => {
     // of #1302). The push waits for the membership and goes out afterwards.
     const client = await admin.connect()
     const log: string[] = []
+    let pushing: Promise<unknown> = Promise.resolve()
 
     try {
       await client.query('begin')
@@ -643,7 +644,7 @@ describe('a refused file told by mail and by push (#1299)', () => {
         [north.id],
       )
 
-      const pushing = pushInfectedFile(
+      pushing = pushInfectedFile(
         database,
         north.id,
         { kind: 'infected_file', userId: 'chefin', day: todayInGermany(), finding: '- x' },
@@ -663,9 +664,15 @@ describe('a refused file told by mail and by push (#1299)', () => {
       )
       await client.query('rollback')
       log.push('blocked')
-      await pushing
     } finally {
-      client.release()
+      // Let go of the memberships on every way out, also where waiting
+      // failed, and only then of the connection; the push may finish then.
+      try {
+        await client.query('rollback')
+      } finally {
+        client.release()
+      }
+      await pushing
     }
 
     expect(log).toEqual(['blocked', 'push 1'])
