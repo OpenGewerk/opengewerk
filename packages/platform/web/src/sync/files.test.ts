@@ -1161,6 +1161,55 @@ describe('a file made on the device', () => {
     expect([...server.uploaded.keys()]).toEqual([fine])
   })
 
+  it('takes turns among the files the scanner could not check, so that two always refused hold back no third (#1285)', async () => {
+    const client = await start()
+    const files = ['eins', 'zwei', 'drei'].map(
+      (text) => new TextEncoder().encode(text).buffer as ArrayBuffer,
+    )
+    const clock = vi.spyOn(Date, 'now')
+
+    for (const [index, bytes] of files.entries()) {
+      clock.mockReturnValue(1_000 + index)
+      await client.keepFile(bytes, 'text/plain')
+    }
+
+    clock.mockRestore()
+
+    const [first, second, third] = files.map(hashOf) as [string, string, string]
+    const upload = server.upload.bind(server)
+    const tried: string[] = []
+    // The first two the scanner fails on every time, the third for a while.
+    let thirdFails = true
+
+    server.upload = (...args: Parameters<typeof upload>) => {
+      tried.push(args[0])
+
+      return args[0] === third && !thirdFails
+        ? upload(...args)
+        : Promise.reject(
+            new RequestRefused(503, 'Der Virenscanner konnte die Datei nicht prüfen.', {
+              statusCode: 503,
+              code: fileNotChecked,
+            }),
+          )
+    }
+
+    await client.synchronise()
+    expect(tried).toEqual([first, second])
+
+    tried.length = 0
+    await client.synchronise()
+    expect(tried).toEqual([third, first])
+
+    // Now each of the three has been refused; the one refused longest ago
+    // goes first, and the third gets its turn.
+    thirdFails = false
+    tried.length = 0
+    await client.synchronise()
+    expect(tried).toEqual([second, third, first])
+    expect([...server.uploaded.keys()]).toEqual([third])
+  })
+
   it('stays on the device over a 401 as well, and the session is asked for again', async () => {
     let signedOut = 0
     const client = await SyncClient.start({

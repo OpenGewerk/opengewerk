@@ -509,7 +509,9 @@ export class SyncClient {
   /**
    * The files the virus scanner had and could not check (#1285), by hash:
    * sent after the others in the rounds that follow, so that a file that is
-   * always refused takes neither their turn nor their share of the hour.
+   * always refused takes neither their turn nor their share of the hour. In
+   * the order they were last refused, each refusal putting its file at the
+   * end, so that two refused every time cannot keep a third from its turn.
    */
   private readonly notCheckedFiles = new Set<string>()
   private stopListening: (() => void) | null = null
@@ -1839,10 +1841,12 @@ export class SyncClient {
    */
   private async uploadFiles(): Promise<RequestRefused | null> {
     const listed = await this.store.waitingFiles()
-    // In their order, and those the scanner could not check behind the rest.
+    // In their order, and those the scanner could not check behind the rest,
+    // the one refused longest ago first.
+    const byHash = new Map(listed.map((file) => [file.sha256, file]))
     const waiting = [
       ...listed.filter((file) => !this.notCheckedFiles.has(file.sha256)),
-      ...listed.filter((file) => this.notCheckedFiles.has(file.sha256)),
+      ...[...this.notCheckedFiles].flatMap((sha256) => byHash.get(sha256) ?? []),
     ]
     let notNow: RequestRefused | null = null
 
@@ -1880,7 +1884,9 @@ export class SyncClient {
           // each, and it would otherwise take all of them and their hour.
           if (isFileNotChecked(error)) {
             // Behind the others next time, the second as well, so that a
-            // file not tried yet comes ahead of both.
+            // file not tried yet comes ahead of both; and at the end of
+            // those refused before, taken out and put back in.
+            this.notCheckedFiles.delete(file.sha256)
             this.notCheckedFiles.add(file.sha256)
 
             if (!passedOne) {
