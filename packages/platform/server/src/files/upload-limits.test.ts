@@ -284,12 +284,25 @@ describe('taking back what an hour counted', () => {
     hourly.count('b', 1, now)
     hourly.count('a', 60, now)
 
-    hourly.uncount('a', 60, now, first)
+    hourly.uncount(60, first)
     expect(hourly.fits('a', 41, now)).toBe(false)
 
     const second = hourly.count('c', 60, now)
 
-    hourly.uncount('c', 60, now, second)
+    hourly.uncount(60, second)
     expect(hourly.fits('c', 100, now)).toBe(true)
+  })
+
+  it('takes back nothing from a minute let go and counted anew, as after the clock went back', () => {
+    const hourly = new HourlyBytes(100)
+    const early = 20 * 60_000
+    const first = hourly.count('a', 60, early)
+
+    // The clock jumps an hour ahead, which lets the minute go, and back.
+    hourly.fits('a', 0, early + 61 * 60_000)
+    hourly.count('a', 60, early)
+
+    hourly.uncount(60, first)
+    expect(hourly.fits('a', 41, early)).toBe(false)
   })
 })

@@ -17,7 +17,14 @@ import {
   resetToMigrated,
   shipRoles,
 } from '../database/test-database.js'
-import { infectedFileTaskTitle } from '../files/infected.js'
+import {
+  findingLine,
+  infectedFileTasks,
+  infectedFileTaskTitle,
+  infectedTellingLimits,
+} from '../files/infected.js'
+import { tasks } from '../database/schema/tasks.js'
+import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { type Somebody, testIdentities as identities } from './test-identity.js'
 
@@ -246,5 +253,80 @@ describe('the refused files of a day', () => {
 
     expect(again.rows.map((row) => row.status)).toEqual(['open', 'open'])
     expect(again.rows[0]?.notes.split(hashOf(late))).toHaveLength(2)
+  })
+})
+
+describe('the task about refused files', () => {
+  it('names each finding on one line, whatever the name of its sender holds', () => {
+    const file = {
+      signature: 'Probe-Signatur',
+      mediaType: 'image/jpeg',
+      sizeBytes: 2_000,
+      sha256: 'ab'.repeat(32),
+    }
+
+    expect(findingLine('Anna\n- Werkstatt', file).split('\n')).toHaveLength(1)
+    expect(findingLine('Anna\n- Werkstatt', file)).toContain('- Anna - Werkstatt: Probe-Signatur')
+    expect(findingLine('Max Monteur', file)).toContain('- Max Monteur: Probe-Signatur')
+  })
+
+  it('leaves a task somebody made by hand with the same title as it is', async () => {
+    await admin.query('delete from tasks where title = $1', [infectedFileTaskTitle])
+
+    const [made] = await database.forTenant({ tenantId: north.id, userId: 'chefin' }, (tx) =>
+      tx
+        .insert(tasks)
+        .values({
+          tenantId: north.id,
+          title: infectedFileTaskTitle,
+          notes: 'Von Hand.',
+          dueOn: todayInGermany(),
+          assigneeUserId: 'chefin',
+          status: 'done',
+        })
+        .returning(),
+    )
+
+    await upload(Buffer.from('Ein VIRUS neben der eigenen Aufgabe')).expect(422)
+
+    const { rows } = await admin.query<{ id: string; notes: string; status: string }>(
+      'select id, notes, status from tasks where title = $1 and assignee_user_id = $2 order by created_at',
+      [infectedFileTaskTitle, 'chefin'],
+    )
+
+    expect(rows).toHaveLength(2)
+    expect(rows.find((row) => row.id === made?.id)).toMatchObject({
+      notes: 'Von Hand.',
+      status: 'done',
+    })
+  })
+
+  it('ends within its own time when the lock of the business is held, and holds nothing after', async () => {
+    const before = infectedTellingLimits.databaseMs
+    const holder = await admin.connect()
+    const key = `infected:${north.id}`
+
+    infectedTellingLimits.databaseMs = 300
+    await holder.query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+
+    try {
+      const telling = infectedFileTasks(database)(
+        { userId: 'max', tenantId: north.id, roles: [...people.max.roles] } as never,
+        {
+          signature: 'Probe-Signatur',
+          mediaType: 'image/jpeg',
+          sizeBytes: 2_000,
+          sha256: 'cd'.repeat(32),
+        },
+      )
+      const started = performance.now()
+
+      await expect(telling).rejects.toThrow()
+      expect(performance.now() - started).toBeLessThan(5_000)
+    } finally {
+      infectedTellingLimits.databaseMs = before
+      await holder.query('select pg_advisory_unlock(hashtextextended($1, 0))', [key])
+      holder.release()
+    }
   })
 })

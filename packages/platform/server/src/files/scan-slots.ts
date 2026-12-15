@@ -45,6 +45,7 @@ class ScanSlots {
    */
   async run<T>(holder: ScanHolder, work: () => Promise<T>): Promise<T> {
     const until = performance.now() + this.limits.waitMs
+    let waited = false
 
     while (!this.fits(holder)) {
       const left = until - performance.now()
@@ -67,6 +68,13 @@ class ScanSlots {
 
         this.waiting.push(wake)
       })
+      waited = true
+    }
+
+    // A place freed just after the wait ended, before its timer ran, is not
+    // taken: the wait is over.
+    if (waited && performance.now() >= until) {
+      throw new NoScanSlot()
     }
 
     this.take(holder, 1)

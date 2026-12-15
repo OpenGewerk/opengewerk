@@ -30,7 +30,7 @@ import type { InstanceSettingsCache } from '../instance/settings.js'
 import { storedMediaType } from './media-type.js'
 import { fileRowFor } from './rows.js'
 import { NoScanSlot, scanSlots } from './scan-slots.js'
-import { type FileScanner, noFileScanner, type ScanResult } from './scanner.js'
+import { type FileScanner, noFileScanner, type ScanResult, scannerWaitMs } from './scanner.js'
 import { type FileStorage, noFileStorage } from './store.js'
 import { tenantStorage } from './tenant-storage.js'
 import {
@@ -73,6 +73,12 @@ export interface InfectedFile {
  */
 export type InfectedFileHandler = (identity: RequestIdentity, file: InfectedFile) => Promise<void>
 
+/**
+ * What is left after the wait for a place and the scan, for asking the room
+ * again (#340); with both, it ends before the proxy gives up.
+ */
+export const afterScanMs = 10_000
+
 /** How long a refused file waits for its finding to be told; shorter in a test. */
 export const infectedTelling = { ms: 15_000 }
 
@@ -98,6 +104,10 @@ export async function scanBeforeStoring(
   infected: InfectedFileHandler | undefined,
   admission?: Admission,
 ): Promise<void> {
+  // One time for the place, the scan and the room after it, so that the
+  // answer comes before the proxy gives up: a file stored after a 504 would
+  // be stored where the sender was told it was not.
+  const until = performance.now() + scanSlots.limits.waitMs + scannerWaitMs + afterScanMs
   let result: ScanResult
 
   try {
@@ -153,13 +163,32 @@ export async function scanBeforeStoring(
   if (result.state !== 'infected') {
     // The scan took a while, and others may have stored meanwhile: the room
     // is asked again, and a file without room is the server's doing.
-    if (scanner.switchedOn) {
+    if (scanner.switchedOn && admission) {
+      let gaveUp: ReturnType<typeof setTimeout> | undefined
+
       try {
-        await admission?.stillRoom()
+        await Promise.race([
+          admission.stillRoom(),
+          new Promise<never>((_, reject) => {
+            gaveUp = setTimeout(
+              () => {
+                reject(
+                  new ServiceUnavailableException(
+                    'Der Platz für die Datei ließ sich nicht rechtzeitig prüfen. Sie ist nicht ' +
+                      'gespeichert; ein neuer Versuch geht später.',
+                  ),
+                )
+              },
+              Math.max(0, until - performance.now()),
+            )
+          }),
+        ])
       } catch (error) {
-        admission?.release()
+        admission.release()
 
         throw error
+      } finally {
+        clearTimeout(gaveUp)
       }
     }
 

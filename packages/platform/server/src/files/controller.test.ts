@@ -34,13 +34,14 @@ import { INSTANCE_SETTINGS } from '../instance/instance.controller.js'
 import { InstanceSettingsCache } from '../instance/settings.js'
 import { bodiesBusy, bodyReadLimits, bodyReads } from '../api/body-reads.js'
 import {
+  afterScanMs,
   fileParts,
   type InfectedFile,
   type InfectedFileHandler,
   infectedTelling,
 } from './controller.js'
 import { scanSlotLimits, scanSlots } from './scan-slots.js'
-import type { FileScanner } from './scanner.js'
+import { type FileScanner, scannerWaitMs } from './scanner.js'
 import { FileStore } from './store.js'
 import { testHeicPhoto } from './test-pictures.js'
 import type { UploadAllowance } from './upload-limits.js'
@@ -624,6 +625,60 @@ describe('a file the virus scanner looks at', () => {
       expect(kept(root, bytes)).toBe(false)
     } finally {
       await lazyApp.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is refused for now, and counts nothing, when the room cannot be asked again in time', async () => {
+    let scanned = false
+
+    class SlowStore extends FileStore {
+      override freeBytes(): Promise<number> {
+        return scanned ? new Promise<number>(() => {}) : Promise.resolve(Number.MAX_SAFE_INTEGER)
+      }
+    }
+
+    const quick: FileScanner = {
+      switchedOn: true,
+      scan() {
+        scanned = true
+
+        return Promise.resolve({ state: 'clean' })
+      },
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-slow-room-'))
+    const slowRoom = await started(
+      new SlowStore(root),
+      { ...smallAllowance, keptFreeBytes: 1 },
+      undefined,
+      {
+        scanner: quick,
+      },
+    )
+
+    // The time for the place, the scan and the room is the wait for a place
+    // and two constants: a wait below zero leaves a fraction of a second.
+    scanSlots.limits = { ...scanSlotLimits, waitMs: 200 - scannerWaitMs - afterScanMs }
+
+    try {
+      for (const index of [1, 2, 3, 4]) {
+        scanned = false
+
+        const answer = await upload(
+          Buffer.from(`Langsamer Platz ${String(index)}`),
+          'text/plain',
+          'nina',
+          503,
+          slowRoom,
+        )
+
+        expect(answer.message).toContain('nicht rechtzeitig prüfen')
+        expect(kept(root, Buffer.from(`Langsamer Platz ${String(index)}`))).toBe(false)
+      }
+    } finally {
+      scanSlots.limits = { ...scanSlotLimits }
+      await slowRoom.close()
       rmSync(root, { recursive: true, force: true })
     }
   })

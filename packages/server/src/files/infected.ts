@@ -35,6 +35,29 @@ export function withFinding(notes: string, line: string): string {
     : `${notes}\n\nDazu 1 weitere.`
 }
 
+/**
+ * The line of one finding: one line whatever the name of the sender holds,
+ * so that every finding counts once among the twenty.
+ */
+export function findingLine(
+  sender: string | undefined,
+  file: { signature: string; mediaType: string; sizeBytes: number; sha256: string },
+): string {
+  const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+  return (
+    `- ${oneLine(sender ?? '') || 'Jemand'}: ${oneLine(file.signature)} in einer Datei ` +
+    `(${file.mediaType}, ${sizeInWords(file.sizeBytes)}), Prüfsumme ${file.sha256}`
+  )
+}
+
+/**
+ * How long telling a finding may wait for the database, for its lock and for
+ * any statement (#340): the refused file waits no longer for it, and a
+ * telling past it ends instead of holding its connection and the lock.
+ */
+export const infectedTellingLimits = { databaseMs: 10_000 }
+
 /** A size as the office reads it, in kB or MB. */
 function sizeInWords(bytes: number): string {
   return bytes >= 1_000_000
@@ -65,7 +88,14 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
       identity.userId,
     )
 
-    await database.forTenant(identity, async (tx) => {
+    // Written by the server, not by the sender: the task has no author
+    // (`createdBy` stays empty, as for a deadline), which tells it from one
+    // somebody made by hand with the same title.
+    await database.forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) => {
+      await tx.execute(
+        sql`select set_config('lock_timeout', ${String(infectedTellingLimits.databaseMs)}, true),
+                   set_config('statement_timeout', ${String(infectedTellingLimits.databaseMs)}, true)`,
+      )
       // One at a time per business, so that two files at once land in the
       // same task and not in two.
       await tx.execute(
@@ -83,9 +113,7 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
             sql`(${memberships.lastDay} is null or ${memberships.lastDay} >= ${today})`,
           ),
         )
-      const line =
-        `- ${sender?.name ?? 'Jemand'}: ${file.signature} in einer Datei ` +
-        `(${file.mediaType}, ${sizeInWords(file.sizeBytes)}), Prüfsumme ${file.sha256}`
+      const line = findingLine(sender?.name, file)
 
       for (const lead of leads) {
         // Today's task, done or not: a finding after it was ticked off goes
@@ -99,6 +127,7 @@ export function infectedFileTasks(database: Database): InfectedFileHandler {
               eq(tasks.assigneeUserId, lead.userId),
               eq(tasks.title, infectedFileTaskTitle),
               eq(tasks.dueOn, today),
+              isNull(tasks.createdBy),
               isNull(tasks.deletedAt),
             ),
           )

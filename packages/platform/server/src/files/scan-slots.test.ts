@@ -112,6 +112,29 @@ describe('the places on the virus scanner', () => {
     await Promise.all(runs)
   })
 
+  it('take no place freed after the wait ended, before its timer ran', async () => {
+    scanSlots.limits = { ...scanSlotLimits, waitMs: 50 }
+
+    const first = held()
+    const running = scanSlots.run({ tenant: 'nord', account: 'mia' }, first.work)
+    const late = scanSlots.run({ tenant: 'nord', account: 'max' }, () => Promise.resolve('geprüft'))
+
+    // The place is freed in the same turn as the end of the wait comes due:
+    // the process is busy past it, and the freeing runs first.
+    setTimeout(() => {
+      const busyUntil = performance.now() + 80
+
+      while (performance.now() < busyUntil) {
+        // Busy, as a process under load.
+      }
+
+      first.letGo()
+    }, 10)
+
+    await expect(late).rejects.toBeInstanceOf(NoScanSlot)
+    await running
+  })
+
   it('free the place of a scan that failed', async () => {
     await expect(
       scanSlots.run({ tenant: 'nord', account: 'mia' }, () => Promise.reject(new Error('kaputt'))),

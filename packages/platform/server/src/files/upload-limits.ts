@@ -100,7 +100,7 @@ const wholeInstance = 'instance'
  * they were counted in: sixty numbers a key at most, however many files.
  */
 export class HourlyBytes {
-  private readonly counted = new Map<string, Map<number, number>>()
+  private readonly counted = new Map<string, Map<number, Bucket>>()
 
   constructor(
     private readonly limit: number,
@@ -112,18 +112,20 @@ export class HourlyBytes {
     let used = 0
 
     for (const counted of this.recent(key, now).values()) {
-      used += counted
+      used += counted.bytes
     }
 
     return used + bytes <= this.limit
   }
 
-  /** Counts the bytes, and hands back the minutes they went into, for `uncount`. */
-  count(key: string, bytes: number, now: number): Map<number, number> {
+  /** Counts the bytes, and hands back where they went, for `uncount`. */
+  count(key: string, bytes: number, now: number): Counted {
     const minutes = this.recent(key, now)
     const current = Math.floor(now / minute)
+    const bucket = minutes.get(current) ?? { bytes: 0 }
 
-    minutes.set(current, (minutes.get(current) ?? 0) + bytes)
+    bucket.bytes += bytes
+    minutes.set(current, bucket)
 
     // Taken out and put back, so the order of the map is the order of use.
     this.counted.delete(key)
@@ -137,27 +139,22 @@ export class HourlyBytes {
       this.counted.delete(oldest)
     }
 
-    return minutes
+    return { bucket }
   }
 
   /**
-   * Takes back bytes counted at `at` (#340), for a file that was counted and
-   * then not stored for a reason of the server's, from the `minutes` they
-   * went into. A minute already let go has nothing left to take back, nor
-   * has a key let go and counted anew since: its new minutes are another's.
+   * Takes back bytes counted before (#340), for a file that was counted and
+   * then not stored for a reason of the server's, from the very minute they
+   * went into. A minute let go since, or a key let go, counts no longer
+   * anyway; one counted anew in its place is another, and keeps its bytes.
    */
-  uncount(key: string, bytes: number, at: number, minutes: Map<number, number>): void {
-    const then = Math.floor(at / minute)
-    const counted = minutes.get(then)
-
-    if (this.counted.get(key) === minutes && counted !== undefined) {
-      minutes.set(then, Math.max(0, counted - bytes))
-    }
+  uncount(bytes: number, counted: Counted): void {
+    counted.bucket.bytes = Math.max(0, counted.bucket.bytes - bytes)
   }
 
   /** The minutes of a key within the last hour; the ones before are let go. */
-  private recent(key: string, now: number): Map<number, number> {
-    const minutes = this.counted.get(key) ?? new Map<number, number>()
+  private recent(key: string, now: number): Map<number, Bucket> {
+    const minutes = this.counted.get(key) ?? new Map<number, Bucket>()
     const tooOld = Math.floor((now - hour) / minute)
 
     for (const at of minutes.keys()) {
@@ -168,6 +165,16 @@ export class HourlyBytes {
 
     return minutes
   }
+}
+
+/** The bytes of one key in one minute. */
+interface Bucket {
+  bytes: number
+}
+
+/** Where `HourlyBytes.count` put bytes, to take them back from there alone. */
+export interface Counted {
+  readonly bucket: Bucket
 }
 
 /**
@@ -294,11 +301,11 @@ export class UploadLimits {
         released = true
 
         if (account !== null && ofAccount !== null) {
-          this.accounts.uncount(account, counted, now, ofAccount)
+          this.accounts.uncount(counted, ofAccount)
         }
 
-        this.tenants.uncount(uploader.tenantId, counted, now, ofTenant)
-        this.instance.uncount(wholeInstance, counted, now, ofInstance)
+        this.tenants.uncount(counted, ofTenant)
+        this.instance.uncount(counted, ofInstance)
       },
       stillRoom: () => this.room(uploader, sizeBytes),
     }

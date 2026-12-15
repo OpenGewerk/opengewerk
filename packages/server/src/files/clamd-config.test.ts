@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { importFileBytes } from '@opengewerk/domain'
-import { largestUnpackedBytes, scannerWaitMs, scanSlotLimits } from '@opengewerk/platform-server'
+import {
+  afterScanMs,
+  largestUnpackedBytes,
+  scannerWaitMs,
+  scanSlotLimits,
+} from '@opengewerk/platform-server'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -71,11 +76,10 @@ describe('the limits of the virus scanner', () => {
     const nginx = proxy('nginx.conf', /^\s*proxy_read_timeout (\d+)s;$/m)
 
     expect(number('MaxScanTime')).toBeLessThan(scannerWaitMs)
-    // The wait for a place, then the scan, and room for sending the file to
-    // clamd after the last byte reached the application, before the proxy
-    // answers for it.
-    expect(scanSlotLimits.waitMs + scannerWaitMs).toBeLessThanOrEqual(
-      Math.min(apache, nginx) - 30_000,
+    // The wait for a place, the scan and the room asked after it, and still
+    // time to store the file and answer before the proxy answers for it.
+    expect(scanSlotLimits.waitMs + scannerWaitMs + afterScanMs).toBeLessThanOrEqual(
+      Math.min(apache, nginx) - 20_000,
     )
   })
 
