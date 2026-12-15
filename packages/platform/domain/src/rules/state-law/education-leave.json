@@ -1,6 +1,6 @@
 {
   "package": "state-education-leave",
-  "note": "Die bezahlte Freistellung für Weiterbildung nach den Gesetzen der Länder (Bildungsurlaub, Bildungszeit, Bildungsfreistellung): Tage je Zeitraum bei fünf Arbeitstagen in der Woche, wie der Zeitraum beginnt, die Wartezeit, wie lange vorher anzukündigen ist, wann ein Antrag ohne rechtzeitige Antwort als bewilligt gilt und unter wie vielen Beschäftigten kein Anspruch besteht. Bayern hat kein Gesetz. Sachsen hat am 04.02.2026 das Sächsische Qualifizierungszeitgesetz (SächsQZG) beschlossen, drei Tage im Jahr ab 2027; es steht nicht im Paket, bis es amtlich gelesen ist. Gerüst war die Übersicht des Landesamts für Soziales, Jugend und Versorgung Rheinland-Pfalz (Stand Oktober 2025); jedes Gesetz ist am 15.12.2026 an der amtlichen Quelle gegengelesen außer dem von Rheinland-Pfalz. Fachlich abgenommen ist noch keines. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
+  "note": "Die bezahlte Freistellung für Weiterbildung nach den Gesetzen der Länder (Bildungsurlaub, Bildungszeit, Bildungsfreistellung): Tage je Zeitraum bei fünf Arbeitstagen in der Woche, wie der Zeitraum beginnt, die Wartezeit, wie lange vorher anzukündigen ist, wann ein Antrag ohne rechtzeitige Antwort als bewilligt gilt und unter wie vielen Beschäftigten kein Anspruch besteht. Bayern hat kein Gesetz. Sachsen hat am 04.02.2026 das Sächsische Qualifizierungszeitgesetz (SächsQZG) beschlossen, drei Tage im Jahr ab 2027; es steht nicht im Paket, bis es amtlich gelesen ist. Gerüst war die Übersicht des Landesamts für Soziales, Jugend und Versorgung Rheinland-Pfalz (Stand Oktober 2025); jedes Gesetz ist am 15.12.2026 an der amtlichen Quelle gegengelesen; das alte Gesetz von Rheinland-Pfalz nur in der Übersicht, das LBZG im Gesetzblatt. Fachlich abgenommen ist noch keines. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
   "researched": "2026-12-15",
   "entries": [
     {
@@ -187,11 +187,11 @@
       "key": "education_leave",
       "state": "DE-RP",
       "validFrom": "1993-03-30",
-      "validUntil": null,
+      "validUntil": "2026-02-28",
       "source": "BFG Rheinland-Pfalz",
-      "law": "Bildungsfreistellungsgesetz (BFG) vom 30. März 1993, zuletzt geändert durch Gesetz vom 19. Dezember 2012",
+      "law": "Bildungsfreistellungsgesetz (BFG) vom 30. März 1993, zuletzt geändert durch Gesetz vom 19. Dezember 2012; außer Kraft mit dem Inkrafttreten des LBZG am 1. März 2026",
       "reviewed": false,
-      "note": "Zehn Arbeitstage in zwei Jahren ab dem 1. Januar eines ungeraden Jahres, verfallen danach. Abgelehnt werden kann, wenn die bewilligten Tage die Zahl der am 30. April Beschäftigten übersteigen; unter fünf Beschäftigten besteht kein Anspruch. Auszubildende: fünf Tage je Ausbildungsjahr für gesellschaftspolitische Weiterbildung. Gelesen nur in der Übersicht des Landesamts für Soziales, Jugend und Versorgung (Stand Oktober 2025), weil das Landesportal das Gesetz am 15.12.2026 nicht fand; am Gesetz gegenzulesen.",
+      "note": "Zehn Arbeitstage in zwei Jahren ab dem 1. Januar eines ungeraden Jahres, verfallen danach. Abgelehnt werden kann, wenn die bewilligten Tage die Zahl der am 30. April Beschäftigten übersteigen; unter fünf Beschäftigten besteht kein Anspruch. Auszubildende: fünf Tage je Ausbildungsjahr für gesellschaftspolitische Weiterbildung. Gelesen nur in der Übersicht des Landesamts für Soziales, Jugend und Versorgung (Stand Oktober 2025); das Landesportal führt das abgelöste Gesetz nicht mehr.",
       "days": 10,
       "periodYears": 2,
       "periodStart": "odd_year",
@@ -200,6 +200,24 @@
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
       "noClaimBelowEmployees": 5
+    },
+    {
+      "key": "education_leave",
+      "state": "DE-RP",
+      "validFrom": "2026-03-01",
+      "validUntil": null,
+      "source": "§§ 2 und 4 LBZG",
+      "law": "Landesbildungszeitgesetz (LBZG) vom 11. Februar 2026 (GVBl. S. 29)",
+      "reviewed": false,
+      "note": "Zehn Arbeitstage für jeden Zeitraum zweier Kalenderjahre ab dem 1. Januar eines ungeraden Jahres; wer in einem geraden Jahr eintritt, hat in diesem Jahr fünf; angepasst an die Wochenarbeitstage; Krankheit mit Attest wird nicht angerechnet. Kein Anspruch bei einem Arbeitgeber, der in der Regel nicht mehr als fünf Personen ständig beschäftigt (Teilzeit anteilig). Spätestens sechs Wochen vorher schriftlich oder elektronisch mit Nachweis der Anerkennung; abgelehnt werden kann, sobald die Tage im Jahr die Zahl der am 30. April Berechtigten erreichen, oder bei zwingenden Belangen, dann in der Regel mindestens drei Wochen vor Beginn; nach einer solchen Ablehnung geht der Anspruch in den nächsten Zeitraum über. Auszubildende: fünf Tage je Ausbildungsjahr, nicht für berufliche Weiterbildung. Gelesen im Gesetzblatt (GVBl. Nr. 2 vom 18.02.2026, S. 29 ff.).",
+      "days": 10,
+      "periodYears": 2,
+      "periodStart": "odd_year",
+      "waitingMonths": 6,
+      "noticeWeeks": 6,
+      "deemedGranted": "never",
+      "deemedGrantedWeeks": null,
+      "noClaimBelowEmployees": 6
     },
     {
       "key": "education_leave",

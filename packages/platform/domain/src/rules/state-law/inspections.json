@@ -1,6 +1,6 @@
 {
   "package": "state-inspections",
-  "note": "Die Prüfung technischer Anlagen nach dem Bauordnungsrecht der Länder: welche Anlagen in welchen Gebäuden vor der ersten Nutzung, nach einer wesentlichen Änderung und danach wiederkehrend geprüft werden, von wem, in welcher Frist und wie lange die Berichte der wiederkehrenden Prüfungen aufzuheben sind. Baden-Württemberg regelt das in den Sonderbauverordnungen, die übrigen Länder in einer eigenen Prüfverordnung nach dem Muster der ARGEBAU. Baden-Württemberg ist am 14.10.2026 gelesen und vom Pilotbetrieb einer Anwendung fachlich abgenommen (reviewed: true); die übrigen Länder sind am 15.12.2026 an der amtlichen Quelle gelesen und gegengeprüft, Sachsen als Abschrift, fachlich abgenommen ist noch keines (reviewed: false). Schwellen, unter denen eine Gebäudeart herausfällt, stehen als Text: Ob ein Gebäude sie erreicht, weiß nur, wer es kennt. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
+  "note": "Die Prüfung technischer Anlagen nach dem Bauordnungsrecht der Länder: welche Anlagen in welchen Gebäuden vor der ersten Nutzung, nach einer wesentlichen Änderung und danach wiederkehrend geprüft werden, von wem, in welcher Frist und wie lange die Berichte der wiederkehrenden Prüfungen aufzuheben sind. Baden-Württemberg regelt das in den Sonderbauverordnungen, die übrigen Länder in einer eigenen Prüfverordnung nach dem Muster der ARGEBAU. Baden-Württemberg ist am 14.10.2026 gelesen und am 16.10.2026 fachlich abgenommen (reviewed: true); die übrigen Länder sind am 15.12.2026 an der amtlichen Quelle gelesen und gegengeprüft, Sachsen als Abschrift, fachlich abgenommen ist noch keines (reviewed: false). Schwellen, unter denen eine Gebäudeart herausfällt, stehen als Text: Ob ein Gebäude sie erreicht, weiß nur, wer es kennt. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
   "researched": "2026-12-15",
   "entries": [
     {
@@ -75,6 +75,9 @@
       "law": "Verkaufsstättenverordnung Baden-Württemberg (VkVO) vom 11. Februar 1997 (GBl. S. 84)",
       "reviewed": true,
       "buildingKinds": ["retail"],
+      "thresholds": {
+        "retail": "Verkaufsräume und Ladenstraßen zusammen über 2000 m²"
+      },
       "systems": [
         {
           "kind": "automatic_extinguishing",
@@ -103,7 +106,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Prüfung durch nach § 1 BauSVO anerkannte Sachverständige. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Prüfung durch nach § 1 BauSVO anerkannte Sachverständige; eine Feuerlöschanlage, die keine Sprinkleranlage ist, fällt nicht darunter. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
     },
     {
       "key": "garage",
@@ -114,6 +117,9 @@
       "law": "Garagenverordnung Baden-Württemberg (GaVO) vom 7. Juli 1997 (GBl. S. 332)",
       "reviewed": true,
       "buildingKinds": ["garage"],
+      "thresholds": {
+        "garage": "nur geschlossene Mittel- und Großgaragen"
+      },
       "systems": [
         {
           "kind": "smoke_extraction",
@@ -157,7 +163,7 @@
     {
       "key": "technical_installations",
       "state": "DE-BB",
-      "validFrom": "2003-09-01",
+      "validFrom": "2003-10-14",
       "validUntil": null,
       "source": "§§ 1 bis 3 BbgSGPrüfV",
       "law": "Brandenburgische Sicherheitstechnische Gebäudeausrüstungs-Prüfverordnung (BbgSGPrüfV) vom 1. September 2003 (GVBl. II/03, Nr. 24, S. 557), zuletzt geändert durch Art. 5 der Verordnung vom 26. April 2024 (GVBl. II/24, Nr. 25)",
@@ -226,7 +232,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Sonderbauten und nach § 1 Abs. 2 auch andere Gebäude, wenn die Anlage nach § 33 Abs. 2 Satz 3 oder § 67 Abs. 1 BbgBO gefordert ist. Keine Lüftung einzelner Räume unmittelbar ins Freie, keine nichtselbsttätige Löschanlage mit trockener Steigleitung ohne Druckerhöhung. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage. Gültig ab dem Tag der Verordnung; der Tag ihres Inkrafttretens und der Fassung von § 2 (Änderung vom 31. März 2021) ist beim Gegenlesen zu bestätigen."
+      "note": "Sonderbauten und nach § 1 Abs. 2 auch andere Gebäude, wenn die Anlage nach § 33 Abs. 2 Satz 3 oder § 67 Abs. 1 BbgBO gefordert ist. Keine Lüftung einzelner Räume unmittelbar ins Freie, keine nichtselbsttätige Löschanlage mit trockener Steigleitung ohne Druckerhöhung. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage. Die Verordnung trat am Tag nach ihrer Verkündung in Kraft (§ 5); die Fassung von § 2 nach der Änderung vom 31. März 2021 ist gelesen, frühere Fassungen stehen nicht im Paket, und der Tag beim Gegenlesen zu bestätigen."
     },
     {
       "key": "safety_installations",
@@ -1347,10 +1353,20 @@
           "kind": "sliding_door",
           "intervalMonths": 36,
           "inspector": "skilled_person"
+        },
+        {
+          "kind": "manual_fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "manual_alarm",
+          "intervalMonths": 36,
+          "inspector": "skilled_person"
         }
       ],
       "retentionYears": 5,
-      "note": "Jedes Gebäude, wenn die Anlage bauordnungsrechtlich gefordert ist; Brandmeldeanlagen mit nichtautomatischen Meldern und nichtautomatische Alarmierung prüfen Sachkundige. Die Prüfung entfällt, wenn eine andere Rechtsvorschrift sie schon verlangt. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Jedes Gebäude, wenn die Anlage bauordnungsrechtlich gefordert ist. Prüfsachverständige prüfen automatische Brandmelde- und Alarmierungsanlagen, Sachkundige solche mit nichtautomatischen Meldern und die nichtautomatische Alarmierung. Die Prüfung entfällt, wenn eine andere Rechtsvorschrift sie schon verlangt. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
     },
     {
       "key": "technical_installations",

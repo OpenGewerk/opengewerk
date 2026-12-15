@@ -15,6 +15,7 @@
       "rooms": "sleeping_anywhere",
       "beyondDwellings": true,
       "readiness": "occupant",
+      "readinessBeyondDwellings": "occupant",
       "retrofitUntil": null
     },
     {
@@ -29,6 +30,7 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "occupant_unless_owner",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": "2017-12-31"
     },
     {
@@ -43,6 +45,7 @@
       "rooms": "dwelling_all_but_kitchen",
       "beyondDwellings": false,
       "readiness": "occupant_unless_owner",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": "2020-12-31"
     },
     {
@@ -57,6 +60,7 @@
       "rooms": "dwelling_all_but_kitchen",
       "beyondDwellings": false,
       "readiness": "unregulated",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": "2020-12-31"
     },
     {
@@ -71,6 +75,7 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "occupant_unless_owner",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": "2015-12-31"
     },
     {
@@ -85,6 +90,7 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "unregulated",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": null
     },
     {
@@ -99,6 +105,7 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": true,
       "readiness": "occupant_unless_owner",
+      "readinessBeyondDwellings": "operator_unless_owner",
       "retrofitUntil": null
     },
     {
@@ -113,6 +120,7 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "unregulated",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": null
     },
     {
@@ -127,6 +135,7 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "occupant_unless_owner",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": "2015-12-31"
     },
     {
@@ -141,6 +150,7 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "occupant_unless_owner",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": null
     },
     {
@@ -155,6 +165,7 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "unregulated",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": null
     },
     {
@@ -169,20 +180,22 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "occupant_unless_owner",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": "2016-12-31"
     },
     {
       "key": "smoke_alarms",
       "state": "DE-SN",
-      "validFrom": "2016-05-11",
+      "validFrom": "2022-06-08",
       "validUntil": null,
       "source": "§ 47 Abs. 4 SächsBO",
       "law": "Sächsische Bauordnung (SächsBO) in der Fassung der Bekanntmachung vom 11. Mai 2016, rechtsbereinigt mit Stand vom 19. März 2024",
       "reviewed": false,
-      "note": "Aufenthaltsräume, in denen bestimmungsgemäß Personen schlafen, und Flure, die zu ihnen führen, in jedem Gebäude, soweit nicht eine automatische Rauchdetektion mit angemessener Alarmierung besteht. Gelesen als Abschrift, weil das amtliche Portal REVOSax am 15.12.2026 nichts auslieferte; amtlich gegenzulesen, auch auf Änderungen nach März 2024.",
+      "note": "Aufenthaltsräume, in denen bestimmungsgemäß Personen schlafen, und Flure, die zu ihnen führen, in jedem Gebäude, soweit nicht eine automatische Rauchdetektion mit angemessener Alarmierung besteht. Gelesen als Abschrift, weil das amtliche Portal REVOSax am 15.12.2026 nichts auslieferte; amtlich gegenzulesen, auch auf Änderungen nach März 2024. Die Pflicht im Bestand mit der Frist bis 31.12.2023 kam mit der Änderung, die am 08.06.2022 in Kraft trat; davor galt sie für Neubauten, diese Fassung steht nicht im Paket.",
       "rooms": "sleeping_anywhere",
       "beyondDwellings": true,
       "readiness": "occupant_unless_owner",
+      "readinessBeyondDwellings": "occupant_unless_owner",
       "retrofitUntil": "2023-12-31"
     },
     {
@@ -197,6 +210,7 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "unregulated",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": "2015-12-31"
     },
     {
@@ -211,6 +225,7 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "unregulated",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": null
     },
     {
@@ -225,6 +240,7 @@
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "unregulated",
+      "readinessBeyondDwellings": null,
       "retrofitUntil": null
     }
   ]

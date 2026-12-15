@@ -53,8 +53,8 @@ Gewählt: **Option 3**. Option 1 ist der Zustand, den die Entscheidung vom 15.12
 
 ### Bestätigung
 
-Die Tests in `platform-domain` halten fest, dass jedes Land Feiertage, eine Prüfpflicht und Rauchwarnmelder hat, welche Länder eine Solarpflicht und einen Bildungsurlaub haben, dass eine Fassung zu ihrem Tag gilt, und dass jede Prüfung beim Laden einen falschen Eintrag ablehnt; jede dieser Prüfungen hat eine Gegenprobe. Der Pakettest hält die Wörter einer Anwendung aus den Daten.
+Die Tests in `platform-domain` halten fest, dass jedes Land Feiertage, eine Prüfpflicht und Rauchwarnmelder hat, welche Länder eine Solarpflicht und einen Bildungsurlaub haben, dass eine Fassung zu ihrem Tag gilt, und dass die Prüfungen beim Laden einen falschen Eintrag ablehnen. Gegenproben haben die Prüfungen, an denen ein Fehler eine falsche Antwort gäbe statt eines Absturzes: Land, Schlüssel, Gebäudeart und Anlage, Schwelle, Frist, Anteil, sich überschneidende Fassungen und die Felder, die nur zu einem Anlass oder einer Fiktion gehören. Der Pakettest hält die Wörter einer Anwendung aus den Daten.
 
 ## Mehr Informationen
 
-Die Recherche mit Fundstellen, Gegenrecherche und Zusammenfassung lag während des Baus außerhalb des Repositories; was davon zählt, steht in den Notizen der Pakete. Gebaut mit #1292. Die Oberflächen der Handwerkersoftware kommen mit #1293 (Prüfvorschlag und Rauchwarnmelder am Objekt), #1294 (Bildungsurlaub) und #1295 (Solarhinweis im Angebot). Die fachliche Abnahme der Länder ohne Abnahme folgt mit #1296; Sachsen und das Bildungsfreistellungsgesetz von Rheinland-Pfalz werden mit #1297 am amtlichen Portal gegengelesen, sobald es wieder ausliefert.
+Die Recherche mit Fundstellen, Gegenrecherche und Zusammenfassung lag während des Baus außerhalb des Repositories; was davon zählt, steht in den Notizen der Pakete. Gebaut mit #1292. Die Oberflächen der Handwerkersoftware kommen mit #1293 (Prüfvorschlag und Rauchwarnmelder am Objekt), #1294 (Bildungsurlaub) und #1295 (Solarhinweis im Angebot). Die fachliche Abnahme der Länder ohne Abnahme folgt mit #1296; Sachsen wird mit #1297 am amtlichen Portal gegengelesen, sobald REVOSax wieder ausliefert.

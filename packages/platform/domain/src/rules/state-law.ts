@@ -104,7 +104,9 @@ export const stateLawInstallationKinds = [
   'automatic_extinguishing',
   'manual_extinguishing',
   'fire_alarm',
+  'manual_fire_alarm',
   'alarm',
+  'manual_alarm',
   'safety_power_supply',
   'safety_lighting',
   'electrical_installation',
@@ -127,7 +129,9 @@ export const stateLawInstallationKindLabels: Readonly<Record<StateLawInstallatio
   automatic_extinguishing: 'Selbsttätige Feuerlöschanlagen',
   manual_extinguishing: 'Nichtselbsttätige Feuerlöschanlagen',
   fire_alarm: 'Brandmeldeanlagen',
+  manual_fire_alarm: 'Brandmeldeanlagen mit nichtautomatischen Meldern',
   alarm: 'Alarmierungsanlagen',
+  manual_alarm: 'Nichtautomatische Alarmierungseinrichtungen',
   safety_power_supply: 'Sicherheitsstromversorgung',
   safety_lighting: 'Sicherheitsbeleuchtung',
   electrical_installation: 'Elektrische Anlagen',
@@ -202,9 +206,15 @@ export type SmokeAlarmRooms = (typeof smokeAlarmRooms)[number]
 
 /**
  * Who keeps the alarms working: whoever lives there, whoever lives there
- * unless the owner takes it on, or the law does not say.
+ * unless the owner takes it on, whoever runs the unit unless the owner takes
+ * it on, or the law does not say.
  */
-export const smokeAlarmReadiness = ['occupant', 'occupant_unless_owner', 'unregulated'] as const
+export const smokeAlarmReadiness = [
+  'occupant',
+  'occupant_unless_owner',
+  'operator_unless_owner',
+  'unregulated',
+] as const
 
 export type SmokeAlarmReadiness = (typeof smokeAlarmReadiness)[number]
 
@@ -212,7 +222,10 @@ export interface StateLawSmokeAlarms extends StateLawEntry {
   readonly rooms: SmokeAlarmRooms
   /** Rooms people sleep in outside dwellings, where a state reaches past them. */
   readonly beyondDwellings: boolean
+  /** Who keeps the alarms working in dwellings, or everywhere where a state does not tell them apart. */
   readonly readiness: SmokeAlarmReadiness
+  /** Who keeps them working outside dwellings, where a state reaches past them; none otherwise. */
+  readonly readinessBeyondDwellings: SmokeAlarmReadiness | null
   /** The last day existing dwellings had to be equipped, where the text still names it. */
   readonly retrofitUntil: IsoDate | null
 }
@@ -305,6 +318,22 @@ export interface StateLaw {
 
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
 
+/** Whether a text is a day the calendar has: 2028-02-29 is, 2027-02-29 is not. */
+function isDay(value: unknown): boolean {
+  if (typeof value !== 'string' || !isoDate.test(value)) {
+    return false
+  }
+
+  const day = new Date(`${value}T00:00:00Z`)
+
+  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value
+}
+
+/** Whether a value read from JSON is a boolean, which a string "false" is not. */
+function isBoolean(value: unknown): boolean {
+  return value === true || value === false
+}
+
 function check(condition: boolean, message: string): void {
   if (!condition) {
     throw new RuleError(message)
@@ -322,14 +351,14 @@ function checkEntry(entry: StateLawEntry, where: string): void {
     (federalStates as readonly string[]).includes(entry.state),
     `${name}: ${entry.state} ist kein Land.`,
   )
-  check(isoDate.test(entry.validFrom), `${name}: validFrom ist kein Tag.`)
+  check(isDay(entry.validFrom), `${name}: validFrom ist kein Tag.`)
   check(
-    entry.validUntil === null ||
-      (isoDate.test(entry.validUntil) && entry.validFrom <= entry.validUntil),
+    entry.validUntil === null || (isDay(entry.validUntil) && entry.validFrom <= entry.validUntil),
     `${name}: validUntil ist kein Tag oder liegt vor validFrom.`,
   )
   check(entry.source.trim().length > 0, `${name}: Die Fundstelle fehlt.`)
   check(entry.law.trim().length > 0, `${name}: Das Gesetz fehlt.`)
+  check(isBoolean(entry.reviewed), `${name}: reviewed ist weder true noch false.`)
 }
 
 function overlapping<Entry extends StateLawEntry>(entries: readonly Entry[], where: string): void {
@@ -415,9 +444,14 @@ export function stateLawOf(files: {
         stateLawInspectors,
         `Prüfpflicht ${entry.key}: ${installation.inspector} prüft nicht.`,
       )
-      wholeOrNull(
-        installation.intervalMonths,
+      check(
+        Number.isInteger(installation.intervalMonths) && installation.intervalMonths > 0,
         `Prüfpflicht ${entry.key}: Die Frist von ${installation.kind} ist keine Zahl von Monaten.`,
+      )
+      check(
+        installation.recurringBySkilledPerson === undefined ||
+          isBoolean(installation.recurringBySkilledPerson),
+        `Prüfpflicht ${entry.key}: recurringBySkilledPerson von ${installation.kind} ist weder true noch false.`,
       )
     }
 
@@ -440,13 +474,29 @@ export function stateLawOf(files: {
       `Rauchwarnmelder ${entry.key}: ${entry.readiness} ist keine Zuständigkeit.`,
     )
     check(
-      entry.retrofitUntil === null || isoDate.test(entry.retrofitUntil),
+      entry.retrofitUntil === null || isDay(entry.retrofitUntil),
       `Rauchwarnmelder ${entry.key}: retrofitUntil ist kein Tag.`,
     )
+    check(
+      isBoolean(entry.beyondDwellings),
+      `Rauchwarnmelder ${entry.key}: beyondDwellings ist weder true noch false.`,
+    )
+    check(
+      entry.beyondDwellings === (entry.readinessBeyondDwellings !== null),
+      `Rauchwarnmelder ${entry.key}: Nur wer über Wohnungen hinausreicht, nennt, wer dort zuständig ist, und jeder solche nennt es.`,
+    )
+    if (entry.readinessBeyondDwellings !== null) {
+      oneOf(
+        entry.readinessBeyondDwellings,
+        smokeAlarmReadiness,
+        `Rauchwarnmelder ${entry.key}: ${entry.readinessBeyondDwellings} ist keine Zuständigkeit.`,
+      )
+    }
   }
 
   for (const entry of files.solar.entries) {
     checkEntry(entry, 'Solarpflicht')
+    check(isBoolean(entry.binding), `Solarpflicht ${entry.key}: binding ist weder true noch false.`)
     oneOf(
       entry.trigger,
       solarTriggers,

@@ -7,6 +7,7 @@ import {
   type StateLawInspection,
   stateLawOf,
   stateLawPackages,
+  type StateLawSmokeAlarms,
   type StateLawSolar,
 } from './state-law.js'
 
@@ -41,6 +42,8 @@ const parking: StateLawSolar = firstOf(
 const leave: StateLawEducationLeave = firstOf(
   stateLawPackages.educationLeave.entries.filter((entry) => entry.deemedGranted !== 'never'),
 )
+
+const smokeAlarm: StateLawSmokeAlarms = firstOf(stateLawPackages.smokeAlarms.entries)
 
 const today = '2026-12-15'
 
@@ -105,6 +108,11 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     expect(inForce(shippedStateLaw.inspections, 'DE-BY', '2029-01-01')).toHaveLength(0)
   })
 
+  it('answers the Rhineland-Palatinate law of 2026 from 1 March 2026 and the old one until then', () => {
+    expect(inForce(shippedStateLaw.educationLeave, 'DE-RP', '2026-02-28')[0]?.law).toMatch(/BFG/)
+    expect(inForce(shippedStateLaw.educationLeave, 'DE-RP', '2026-03-01')[0]?.law).toMatch(/LBZG/)
+  })
+
   it('answers the new Lower Saxon law from 2027 and the old one until then', () => {
     expect(inForce(shippedStateLaw.educationLeave, 'DE-NI', '2026-12-31')[0]?.noticeWeeks).toBe(4)
     expect(inForce(shippedStateLaw.educationLeave, 'DE-NI', '2027-01-01')[0]?.noticeWeeks).toBe(8)
@@ -121,6 +129,68 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
 })
 
 describe('a package of state law is refused when an entry is wrong', () => {
+  it('refuses a day the calendar does not have, and accepts a leap day', () => {
+    expect(() =>
+      stateLawOf(withEntries('inspections', [{ ...inspection, validUntil: '2027-02-29' }])),
+    ).toThrow(/validUntil/)
+    expect(() =>
+      stateLawOf(withEntries('inspections', [{ ...inspection, validUntil: '2028-02-29' }])),
+    ).not.toThrow()
+    expect(() =>
+      stateLawOf(withEntries('smokeAlarms', [{ ...smokeAlarm, retrofitUntil: '2023-02-30' }])),
+    ).toThrow(/retrofitUntil/)
+  })
+
+  it('refuses a flag that is a string, since "false" would read as true', () => {
+    expect(() =>
+      stateLawOf(withEntries('inspections', [{ ...inspection, reviewed: 'false' }])),
+    ).toThrow(/reviewed/)
+    expect(() => stateLawOf(withEntries('solar', [{ ...solar, binding: 'true' }]))).toThrow(
+      /binding/,
+    )
+    expect(() =>
+      stateLawOf(withEntries('smokeAlarms', [{ ...smokeAlarm, beyondDwellings: 'false' }])),
+    ).toThrow(/beyondDwellings/)
+    const [system] = inspection.systems
+
+    expect(() =>
+      stateLawOf(
+        withEntries('inspections', [
+          { ...inspection, systems: [{ ...system, recurringBySkilledPerson: 'yes' }] },
+        ]),
+      ),
+    ).toThrow(/recurringBySkilledPerson/)
+  })
+
+  it('refuses an inspection without an interval', () => {
+    const [system] = inspection.systems
+
+    expect(() =>
+      stateLawOf(
+        withEntries('inspections', [
+          { ...inspection, systems: [{ ...system, intervalMonths: null }] },
+        ]),
+      ),
+    ).toThrow(/Monaten/)
+  })
+
+  it('names who keeps alarms working outside dwellings exactly where a state reaches past them', () => {
+    expect(() =>
+      stateLawOf(
+        withEntries('smokeAlarms', [
+          { ...smokeAlarm, beyondDwellings: false, readinessBeyondDwellings: 'occupant' },
+        ]),
+      ),
+    ).toThrow(/Wohnungen/)
+    expect(() =>
+      stateLawOf(
+        withEntries('smokeAlarms', [
+          { ...smokeAlarm, beyondDwellings: true, readinessBeyondDwellings: null },
+        ]),
+      ),
+    ).toThrow(/Wohnungen/)
+  })
+
   it('refuses a state that does not exist', () => {
     expect(() =>
       stateLawOf(withEntries('inspections', [{ ...inspection, state: 'DE-XX' }])),

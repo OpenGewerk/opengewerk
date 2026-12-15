@@ -82,9 +82,11 @@ jobs:
                       state_due.append((package, path, f"{state} {key}", end, entry))
 
           for package, path, key, end, entry in state_due:
+              # Closed counts as well: the reminder allows leaving the end as it
+              # is, and the title carries the day, so a new end gets a new one.
               title = f"Landesrecht {package['package']}: {key} endet am {end:%d.%m.%Y}"
               existing = subprocess.run(
-                  ["gh", "issue", "list", "--state", "open", "--search", f'"{title}" in:title',
+                  ["gh", "issue", "list", "--state", "all", "--search", f'"{title}" in:title',
                    "--json", "title", "--jq", ".[].title"],
                   capture_output=True, text=True, check=True,
               ).stdout.splitlines()
