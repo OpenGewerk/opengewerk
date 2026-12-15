@@ -1,5 +1,5 @@
 import type { TenantId } from '@opengewerk/platform-domain'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -319,6 +319,31 @@ describe('writing a message', () => {
       ),
     ).toHaveLength(1)
     expect(order).toEqual(['before', 'before', 'within'])
+  })
+
+  it('takes the write locks of the tenant only once the application was asked first', async () => {
+    await aDevice('lena')
+
+    // Another transaction takes the write locks of the tenant while `before`
+    // runs, with a short wait: held by the writer already, they would make it
+    // fail rather than pass (CodeRabbit on #1302).
+    const written = await store.write(
+      database,
+      north.id,
+      aDraft({
+        before: async () => {
+          await database.forTenant({ tenantId: north.id }, async (other) => {
+            await other.execute(sql`select set_config('lock_timeout', '2000', true)`)
+            await holdTenantWrites(other)
+          })
+
+          return true
+        },
+      }),
+      new Date(),
+    )
+
+    expect(written).toHaveLength(1)
   })
 
   it('asks the application nothing where no device is reached', async () => {

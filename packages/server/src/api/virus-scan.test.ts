@@ -605,6 +605,29 @@ describe('a refused file told by mail and by push (#1299)', () => {
     }
   })
 
+  /** Until a session waits for a lock the session `pid` holds, ten seconds at most. */
+  async function waitingBehind(pid: number): Promise<void> {
+    const deadline = Date.now() + 10_000
+
+    for (;;) {
+      const { rows } = await admin.query<{ waiting: number }>(
+        `select count(*)::int as waiting from pg_stat_activity
+          where wait_event_type = 'Lock' and $1 = any(pg_blocking_pids(pid))`,
+        [pid],
+      )
+
+      if ((rows[0]?.waiting ?? 0) > 0) {
+        return
+      }
+
+      if (Date.now() > deadline) {
+        throw new Error('Der Push wartete nicht auf die gesperrte Mitgliedschaft.')
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+
   it('takes its locks in the order of shutting an owner out, and waits rather than deadlocks', async () => {
     // As `setBlocked` does it: every lead held for update, then one changed,
     // which takes the write locks of the business behind it (security review
@@ -614,6 +637,7 @@ describe('a refused file told by mail and by push (#1299)', () => {
 
     try {
       await client.query('begin')
+      const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() as pid')
       await client.query(
         `select user_id from memberships where tenant_id = $1 and roles && '{owner}' order by user_id for update`,
         [north.id],
@@ -630,7 +654,9 @@ describe('a refused file told by mail and by push (#1299)', () => {
           log.push(`push failed ${error.cause?.code ?? '?'}`),
       )
 
-      await new Promise((resolve) => setTimeout(resolve, 700))
+      // Until the push stands in line behind this transaction, not for a
+      // while: only then are both in the race the order decides (CodeRabbit).
+      await waitingBehind(rows[0]?.pid ?? 0)
       await client.query(
         `update memberships set blocked_at = now() where tenant_id = $1 and user_id = 'zweite'`,
         [north.id],
