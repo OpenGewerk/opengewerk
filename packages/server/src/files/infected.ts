@@ -43,7 +43,8 @@ export function findingLine(
   sender: string | undefined,
   file: { signature: string; mediaType: string; sizeBytes: number; sha256: string },
 ): string {
-  const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+  // Breaks of a line become a space; every other character stays as it is.
+  const oneLine = (text: string) => text.replace(/\s*[\n\r\v\f\u0085\u2028\u2029]+\s*/g, ' ')
 
   return (
     `- ${oneLine(sender ?? '') || 'Jemand'}: ${oneLine(file.signature)} in einer Datei ` +

@@ -284,6 +284,8 @@ describe('the task about refused files', () => {
     expect(findingLine('Anna\n- Werkstatt', file).split('\n')).toHaveLength(1)
     expect(findingLine('Anna\n- Werkstatt', file)).toContain('- Anna - Werkstatt: Probe-Signatur')
     expect(findingLine('Max Monteur', file)).toContain('- Max Monteur: Probe-Signatur')
+    // A name without a break keeps its spaces.
+    expect(findingLine('Max  Monteur', file)).toContain('- Max  Monteur: Probe-Signatur')
   })
 
   it('leaves a task somebody made by hand with the same title as it is', async () => {
