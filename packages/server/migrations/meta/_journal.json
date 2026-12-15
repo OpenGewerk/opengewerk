@@ -1331,6 +1331,13 @@
       "when": 1797368623059,
       "tag": "0189_infected_file_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 190,
+      "version": "7",
+      "when": 1797375785643,
+      "tag": "0190_state_inspections",
+      "breakpoints": true
     }
   ]
 }

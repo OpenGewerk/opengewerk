@@ -382,7 +382,8 @@ export async function emptySite(tx: TenantTransaction, siteId: string): Promise<
   await take(
     'sites',
     sql`update sites set designation = 'Gelöschtes Objekt', street = null, house_number = null,
-           postal_code = null, city = null, notes = null, deleted_at = coalesce(deleted_at, now())
+           postal_code = null, city = null, notes = null, federal_state = null, building_kind = null,
+           deleted_at = coalesce(deleted_at, now())
      where id = ${k} returning id`,
   )
 
