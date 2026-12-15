@@ -628,6 +628,54 @@ describe('a refused file told by mail and by push (#1299)', () => {
     }
   }
 
+  it('keeps to the limits of telling a finding while the write locks of the business are held', async () => {
+    // The task, the mail and the push each end within the limit rather than
+    // hold a connection for as long as the locks are held (security review
+    // of #1302). Told again with the next finding once they are free.
+    const before = infectedTellingLimits.databaseMs
+    const tell = infectedFileTasks(database, '')
+    const max = { userId: 'max', tenantId: north.id, roles: [...people.max.roles] } as never
+    const finding = (sha256: string) => ({
+      signature: 'Probe-Signatur',
+      mediaType: 'image/jpeg',
+      sizeBytes: 2_000,
+      sha256,
+    })
+    const holder = await admin.connect()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    try {
+      infectedTellingLimits.databaseMs = 300
+      await holder.query('begin')
+      await holder.query(`select set_config('app.tenant_id', $1, true)`, [north.id])
+      await holder.query('select public.file_naming_lock($1::uuid)', [north.id])
+
+      const started = performance.now()
+
+      await tell(max, finding('ab'.repeat(32))).catch(() => undefined)
+
+      expect(performance.now() - started).toBeLessThan(3_000)
+      expect(await mails()).toEqual([])
+      expect(await pushes()).toEqual([])
+    } finally {
+      infectedTellingLimits.databaseMs = before
+      try {
+        await holder.query('rollback')
+      } finally {
+        holder.release()
+        logged.mockRestore()
+      }
+    }
+
+    await tell(max, finding('ba'.repeat(32)))
+
+    expect((await mails()).map((mail) => mail.to)).toEqual([
+      'chefin@example.de',
+      'zweite@example.de',
+    ])
+    expect((await pushes()).map((message) => message.user)).toEqual(['chefin', 'zweite'])
+  })
+
   it('takes its locks in the order of shutting an owner out, and waits rather than deadlocks', async () => {
     // As `setBlocked` does it: every lead held for update, then one changed,
     // which takes the write locks of the business behind it (security review

@@ -62,6 +62,7 @@ import {
 } from './templates.js'
 import { customerDeleted, customerErased, customerRestricted } from '../privacy/customer-erasure.js'
 import { todayInGermany } from '../today.js'
+import { withinTellingLimits } from './telling-limits.js'
 import { Overtaken, unlessOvertaken } from './overtaken.js'
 
 /**
@@ -1193,6 +1194,7 @@ export async function infectedFileByMail(
   const actor = { tenantId, reason: 'notification' }
 
   const found = await database.forTenant(actor, async (tx) => {
+    await withinTellingLimits(tx)
     const issuer = await issuerOf(tx, tenantId)
 
     // A refused file was sent by nobody in the name of the business.
@@ -1214,6 +1216,8 @@ export async function infectedFileByMail(
   })
 
   const written = await database.forTenant(actor, async (tx) => {
+    await withinTellingLimits(tx)
+
     // Asked where the mail is written, with the membership held: one shut
     // out meanwhile gets nothing (CodeRabbit on #1302).
     if (!(await leadsOn(tx, tenantId, notification.userId))) {

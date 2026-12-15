@@ -9,6 +9,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { tasks } from '../database/schema/tasks.js'
 import { tellInfectedFile } from '../notifications/infected-file.js'
+import { withinTellingLimits } from '../notifications/telling-limits.js'
 import { infectedFileTaskTitle } from '../notifications/templates.js'
 import { todayInGermany } from '../today.js'
 
@@ -55,12 +56,7 @@ export function findingLine(
   )
 }
 
-/**
- * How long telling a finding may wait for the database, for its lock and for
- * any statement (#340): the refused file waits no longer for it, and a
- * telling past it ends instead of holding its connection and the lock.
- */
-export const infectedTellingLimits = { databaseMs: 10_000 }
+export { infectedTellingLimits } from '../notifications/telling-limits.js'
 
 /** A size as the office reads it, in kB or MB. */
 function sizeInWords(bytes: number): string {
@@ -113,10 +109,7 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       told = await database.forTenant(
         { tenantId: identity.tenantId, reason: 'virus-scan' },
         async (tx) => {
-          await tx.execute(
-            sql`select set_config('lock_timeout', ${String(infectedTellingLimits.databaseMs)}, true),
-                   set_config('statement_timeout', ${String(infectedTellingLimits.databaseMs)}, true)`,
-          )
+          await withinTellingLimits(tx)
           // One at a time per business, so that two files at once land in the
           // same task and not in two.
           await tx.execute(
@@ -186,9 +179,11 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       console.error('Die Aufgabe zu einem Fund ließ sich nicht schreiben.', error)
       toldOn = todayInGermany()
       told = await database
-        .forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) =>
-          (await leadsOn(tx, identity.tenantId, toldOn)).map((lead) => lead.userId),
-        )
+        .forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) => {
+          await withinTellingLimits(tx)
+
+          return (await leadsOn(tx, identity.tenantId, toldOn)).map((lead) => lead.userId)
+        })
         .catch((reading: unknown) => {
           console.error('Wer den Betrieb führt, ließ sich für die Meldung nicht lesen.', reading)
 

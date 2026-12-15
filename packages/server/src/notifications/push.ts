@@ -17,6 +17,7 @@ import { stillNews } from '../appointments/appointments.js'
 import { deadlineKinds } from '../deadlines/registry.js'
 import { infectedFileMarks } from '../database/schema/index.js'
 import { pushes } from '../push/outbox.js'
+import { withinTellingLimits } from './telling-limits.js'
 import { causeOf, deadlineStillDue, leadsOn, type Notification, taskStillDue } from './notify.js'
 import {
   appointmentPush,
@@ -299,6 +300,10 @@ export async function pushInfectedFile(
       // then the membership held ahead of the write locks of the tenant, in
       // the order shutting somebody out takes them (security review of #1302).
       before: async (tx) => {
+        // First in the transaction that writes, so that its locks and the
+        // messages keep to the limits of telling a finding.
+        await withinTellingLimits(tx)
+
         const [told] = await tx
           .select({ id: infectedFileMarks.id })
           .from(infectedFileMarks)
