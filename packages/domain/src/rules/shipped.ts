@@ -2,11 +2,10 @@ import baseRate from './data/base-rate.json' with { type: 'json' }
 import cashAccounting from './data/cash-accounting.json' with { type: 'json' }
 import contract from './data/contract.json' with { type: 'json' }
 import eInvoice from './data/e-invoice.json' with { type: 'json' }
-import holidays from './data/holidays.json' with { type: 'json' }
 import invoice from './data/invoice.json' with { type: 'json' }
 import payment from './data/payment.json' with { type: 'json' }
 import retention from './data/retention.json' with { type: 'json' }
-import { type RuleRecord, ruleSet, type RuleSet } from '@opengewerk/platform-domain'
+import { type RuleRecord, ruleSet, type RuleSet, stateHolidays } from '@opengewerk/platform-domain'
 import smallBusiness from './data/small-business.json' with { type: 'json' }
 import vat from './data/vat.json' with { type: 'json' }
 import warranty from './data/warranty.json' with { type: 'json' }
@@ -52,7 +51,9 @@ export const rulePackages: readonly RulePackage[] = [
   payment as RulePackage,
   baseRate as RulePackage,
   workingTime as RulePackage,
-  holidays as RulePackage,
+  // The holidays of the states ship with the foundation, which every
+  // application reads them from (ADR 0018).
+  stateHolidays as RulePackage,
   warranty as RulePackage,
   contract as RulePackage,
   retention as RulePackage,

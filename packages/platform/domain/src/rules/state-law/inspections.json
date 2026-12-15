@@ -1,0 +1,1471 @@
+{
+  "package": "state-inspections",
+  "note": "Die Prüfung technischer Anlagen nach dem Bauordnungsrecht der Länder: welche Anlagen in welchen Gebäuden vor der ersten Nutzung, nach einer wesentlichen Änderung und danach wiederkehrend geprüft werden, von wem, in welcher Frist und wie lange die Berichte der wiederkehrenden Prüfungen aufzuheben sind. Wo das steht, ist verschieden: Baden-Württemberg regelt es in den Sonderbauverordnungen, Niedersachsen die Prüfpflicht in § 30 der Durchführungsverordnung zur Bauordnung und seit dem 01.09.2026 die Anerkennung der Prüfsachverständigen, die dort prüfen, in der NBauPrüfVO, Berlin in der BetrVO, die übrigen Länder in einer eigenen Prüfverordnung nach dem Muster der ARGEBAU. Baden-Württemberg ist am 14.10.2026 gelesen und am 16.10.2026 fachlich abgenommen (reviewed: true); die übrigen Länder sind am 15.12.2026 an der amtlichen Quelle gelesen und gegengeprüft, Sachsen als Abschrift, fachlich abgenommen ist noch keines (reviewed: false). Schwellen, unter denen eine Gebäudeart herausfällt, stehen als Text: Ob ein Gebäude sie erreicht, weiß nur, wer es kennt. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
+  "researched": "2026-12-15",
+  "entries": [
+    {
+      "key": "assembly",
+      "state": "DE-BW",
+      "validFrom": "2004-07-01",
+      "validUntil": null,
+      "source": "§ 37 Abs. 1 bis 4 und 6 VStättVO BW",
+      "law": "Versammlungsstättenverordnung Baden-Württemberg (VStättVO) vom 28. April 2004 (GBl. S. 311)",
+      "reviewed": true,
+      "buildingKinds": ["assembly"],
+      "thresholds": {
+        "assembly": "Versammlungsräume für mehr als 200 Besucher, allein oder mit gemeinsamen Rettungswegen; im Freien Szenenflächen für mehr als 1000, Sportstadien für mehr als 5000 Besucher"
+      },
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "lightning_protection",
+          "intervalMonths": 36,
+          "inspector": "skilled_person",
+          "note": "§ 37 Abs. 4: durch Sachkundige"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Prüfung durch nach § 1 BauSVO anerkannte Sachverständige ihrer Fachrichtung; Klimaanlagen zählen als Lüftungsanlagen, eine Lüftung einzelner Räume im selben Geschoss unmittelbar ins Freie nicht. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "retail",
+      "state": "DE-BW",
+      "validFrom": "1997-04-01",
+      "validUntil": null,
+      "source": "§ 30 Abs. 1 und 2 VkVO BW",
+      "law": "Verkaufsstättenverordnung Baden-Württemberg (VkVO) vom 11. Februar 1997 (GBl. S. 84)",
+      "reviewed": true,
+      "buildingKinds": ["retail"],
+      "thresholds": {
+        "retail": "Verkaufsräume und Ladenstraßen zusammen über 2000 m²"
+      },
+      "systems": [
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Prüfung durch nach § 1 BauSVO anerkannte Sachverständige; eine Feuerlöschanlage, die keine Sprinkleranlage ist, fällt nicht darunter. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "garage",
+      "state": "DE-BW",
+      "validFrom": "2021-02-01",
+      "validUntil": null,
+      "source": "§ 16 Abs. 1 und 2 GaVO BW",
+      "law": "Garagenverordnung Baden-Württemberg (GaVO) vom 7. Juli 1997 (GBl. S. 332)",
+      "reviewed": true,
+      "buildingKinds": ["garage"],
+      "thresholds": {
+        "garage": "nur geschlossene Mittel- und Großgaragen"
+      },
+      "systems": [
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "garage_ventilation",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Prüfung durch nach § 1 BauSVO anerkannte Sachverständige. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-BB",
+      "validFrom": "2021-04-09",
+      "validUntil": null,
+      "source": "§§ 1 bis 3 BbgSGPrüfV",
+      "law": "Brandenburgische Sicherheitstechnische Gebäudeausrüstungs-Prüfverordnung (BbgSGPrüfV) vom 1. September 2003 (GVBl. II/03, Nr. 24, S. 557), zuletzt geändert durch Art. 5 der Verordnung vom 26. April 2024 (GVBl. II/24, Nr. 25)",
+      "reviewed": false,
+      "buildingKinds": [
+        "retail",
+        "assembly",
+        "hospital",
+        "care",
+        "accommodation",
+        "garage",
+        "high_rise",
+        "special",
+        "any"
+      ],
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Sonderbauten und nach § 1 Abs. 2 auch andere Gebäude, wenn die Anlage nach § 33 Abs. 2 Satz 3 oder § 67 Abs. 1 BbgBO gefordert ist. Keine Lüftung einzelner Räume unmittelbar ins Freie, keine nichtselbsttätige Löschanlage mit trockener Steigleitung ohne Druckerhöhung. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage. Gelesen ist § 2 in der Fassung seit dem 09.04.2021 (Art. 7 der Verordnung vom 31. März 2021, GVBl. II Nr. 33 vom 8. April 2021, in Kraft am Tag nach der Verkündung; sie ersetzte nur „nichtselbstständige“ durch „nichtselbsttätige“). Die Verordnung gilt seit 2003; ältere Fassungen stehen nicht im Paket."
+    },
+    {
+      "key": "safety_installations",
+      "state": "DE-BY",
+      "validFrom": "2018-09-01",
+      "validUntil": "2028-12-31",
+      "source": "§§ 1 und 2 SPrüfV",
+      "law": "Sicherheitsanlagen-Prüfverordnung (SPrüfV) vom 3. August 2001 (GVBl. S. 593), zuletzt geändert durch § 5 der Verordnung vom 7. August 2018 (GVBl. S. 694); tritt mit Ablauf des 31. Dezember 2028 außer Kraft",
+      "reviewed": false,
+      "buildingKinds": [
+        "high_rise",
+        "retail",
+        "assembly",
+        "hospital",
+        "care",
+        "accommodation",
+        "school",
+        "industrial_hall",
+        "special",
+        "garage"
+      ],
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "recurringBySkilledPerson": true
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "recurringBySkilledPerson": true
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "recurringBySkilledPerson": true
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "recurringBySkilledPerson": true
+        },
+        {
+          "kind": "fire_door",
+          "intervalMonths": null,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "sliding_door",
+          "intervalMonths": null,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "door_locking",
+          "intervalMonths": null,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "smoke_curtain",
+          "intervalMonths": null,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "lightning_protection",
+          "intervalMonths": null,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "fire_damper",
+          "intervalMonths": null,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "portable_extinguisher",
+          "intervalMonths": null,
+          "inspector": "skilled_person"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Sonderbauten nach Art. 2 Abs. 4 BayBO und Mittel- und Großgaragen, wenn eine Sonderbauverordnung, eine Anordnung oder ein geprüfter Brandschutznachweis die Anlage verlangt; bei Industriebauten soll die Bauaufsicht verzichten, wenn die Sicherheit anders gewahrt ist. Die wiederkehrende Prüfung der nichtselbsttätigen Feuerlöschanlagen, der Brandmelde- und Alarmierungsanlagen und der Sicherheitsstromversorgung dürfen auch Sachkundige übernehmen, darunter Handwerker mit abgeschlossener Ausbildung und fünf Jahren Erfahrung in der Fachrichtung (§ 2 Abs. 3). Feuerschutzabschlüsse, automatische Schiebetüren und elektrisch verriegelte Türen in Rettungswegen, Schutzvorhänge, Blitzschutzanlagen, Brandschutzklappen und tragbare Feuerlöscher prüfen Sachkundige vor der ersten Inbetriebnahme und wiederkehrend, ohne Frist in der Verordnung (§ 2 Abs. 4); sie stehen ohne Frist in der Liste. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-BE",
+      "validFrom": "2017-04-08",
+      "validUntil": null,
+      "source": "§ 2 BetrVO",
+      "law": "BetrVO Berlin vom 10. Oktober 2007 (GVBl. S. 516), § 2 in der Fassung ab 8. April 2017, zuletzt geändert durch Verordnung vom 10. Mai 2019 (GVBl. S. 273)",
+      "reviewed": false,
+      "buildingKinds": ["any"],
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "skilled_person",
+          "note": "§ 2 Abs. 5: Sachkundige mit Fachhochschulabschluss und fünf Jahren Berufserfahrung"
+        },
+        {
+          "kind": "smoke_curtain",
+          "intervalMonths": 36,
+          "inspector": "skilled_person",
+          "note": "§ 2 Abs. 6"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Sicherheitsrelevante technische Anlagen jedes Gebäudes, wenn sie bauordnungsrechtlich gefordert sind oder an sie Anforderungen des Brandschutzes gestellt werden; nicht bei einer Werkfeuerwehr. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-HH",
+      "validFrom": "2026-01-01",
+      "validUntil": null,
+      "source": "§§ 1 und 2 PrüfVO",
+      "law": "Prüfverordnung (PrüfVO) vom 11. November 2025 (HmbGVBl. S. 653, 665)",
+      "reviewed": false,
+      "buildingKinds": [
+        "retail",
+        "assembly",
+        "hospital",
+        "care",
+        "accommodation",
+        "high_rise",
+        "garage",
+        "industrial_hall"
+      ],
+      "thresholds": {
+        "care": "Pflegeheime",
+        "garage": "nur geschlossene Großgaragen",
+        "industrial_hall": "Geschossfläche über 2000 m², genehmigt vor dem 31.12.2025; entfällt, wenn eine wesentliche Änderung nach dem 01.01.2026 genehmigt wird"
+      },
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
+        },
+        {
+          "kind": "electrical_installation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": null,
+      "note": "Elektrische Anlagen einschließlich der Sicherheitsstromversorgung; Teilprüfungen sind unzulässig, der Bericht geht mit Mängelbericht auch an die Bauaufsicht. Eine Frist für die Aufbewahrung nennt § 2 nicht. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3)."
+    },
+    {
+      "key": "school_safety_power",
+      "state": "DE-HH",
+      "validFrom": "2026-01-01",
+      "validUntil": null,
+      "source": "§ 1 Abs. 1 Nr. 7 und § 2 PrüfVO",
+      "law": "Prüfverordnung (PrüfVO) vom 11. November 2025 (HmbGVBl. S. 653, 665)",
+      "reviewed": false,
+      "buildingKinds": ["school"],
+      "systems": [
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": null,
+      "note": "In allgemein- und berufsbildenden Schulen nur die Sicherheitsstromversorgung. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3)."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-HB",
+      "validFrom": "2016-03-01",
+      "validUntil": null,
+      "source": "§§ 1 bis 3 BremAnlPrüfV",
+      "law": "Bremische Anlagenprüfverordnung (BremAnlPrüfV) vom 7. Januar 2016 (Brem.GBl. S. 82)",
+      "reviewed": false,
+      "buildingKinds": [
+        "retail",
+        "assembly",
+        "hospital",
+        "accommodation",
+        "high_rise",
+        "garage",
+        "school"
+      ],
+      "thresholds": {
+        "retail": "Verkaufsräume und Ladenstraßen zusammen über 2000 m²",
+        "assembly": "Räume für mehr als 200 Besucher, allein oder mit gemeinsamen Rettungswegen; im Freien Szenenflächen für mehr als 1000, Sportstadien für mehr als 5000 Besucher",
+        "accommodation": "mehr als 12 Gastbetten"
+      },
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Eine Neufassung lag im Juli 2026 als Entwurf zur Anhörung vor und ist noch nicht verkündet. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-NI",
+      "validFrom": "2012-11-01",
+      "validUntil": "2026-08-31",
+      "source": "§ 30 DVO-NBauO",
+      "law": "Allgemeine Durchführungsverordnung zur Niedersächsischen Bauordnung (DVO-NBauO) vom 26. September 2012 (Nds. GVBl. S. 382)",
+      "reviewed": false,
+      "buildingKinds": [
+        "retail",
+        "assembly",
+        "hospital",
+        "care",
+        "high_rise",
+        "accommodation",
+        "school",
+        "garage",
+        "escape_stairway"
+      ],
+      "thresholds": {
+        "accommodation": "mehr als 12 Betten",
+        "garage": "auch automatische Garagen"
+      },
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Bis zum 31.08.2026 prüfen Sachverständige nach § 1 oder § 5 Abs. 1 oder 4 BauSVO. Brandmeldeanlagen einschließlich der Brandfallsteuerung von Aufzügen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-NI",
+      "validFrom": "2026-09-01",
+      "validUntil": null,
+      "source": "§ 30 DVO-NBauO in der Fassung der Verordnung vom 12. August 2026 (Nds. GVBl. 2026 Nr. 67)",
+      "law": "Allgemeine Durchführungsverordnung zur Niedersächsischen Bauordnung (DVO-NBauO) vom 26. September 2012 (Nds. GVBl. S. 382), zuletzt geändert durch Art. 1 der Verordnung vom 12. August 2026 (Nds. GVBl. 2026 Nr. 67)",
+      "reviewed": false,
+      "buildingKinds": [
+        "retail",
+        "assembly",
+        "hospital",
+        "care",
+        "high_rise",
+        "accommodation",
+        "school",
+        "garage",
+        "escape_stairway"
+      ],
+      "thresholds": {
+        "accommodation": "mehr als 12 Betten",
+        "garage": "auch automatische Garagen"
+      },
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Ab dem 01.09.2026 prüfen Prüfsachverständige für technische Anlagen nach § 23 oder § 27 NBauPrüfVO. Brandmeldeanlagen einschließlich der Brandfallsteuerung von Aufzügen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-HE",
+      "validFrom": "2021-01-01",
+      "validUntil": "2027-12-31",
+      "source": "§§ 1 bis 4 TPrüfV",
+      "law": "Technische Prüfverordnung (TPrüfV) vom 4. Dezember 2020 (GVBl. 2020 Nr. 62, S. 857); tritt mit Ablauf des 31. Dezember 2027 außer Kraft",
+      "reviewed": false,
+      "buildingKinds": [
+        "high_rise",
+        "retail",
+        "assembly",
+        "care",
+        "hospital",
+        "accommodation",
+        "school",
+        "garage",
+        "special"
+      ],
+      "thresholds": {
+        "assembly": "in Museen nur Versammlungsräume für mehr als 200 Besucher und ihre Rettungswege",
+        "accommodation": "mehr als 100 Gastbetten",
+        "garage": "Nutzfläche einschließlich Verkehrsflächen über 1000 m²",
+        "school": "nicht Schulen nur für Erwachsene",
+        "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet"
+      },
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "nur Anlagen, deren Leitungen durch Decken oder Wände mit Feuerwiderstand geführt sind"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": 6,
+      "note": "Die Prüfung entfällt, soweit amtliche oder andere Prüfungen Wirksamkeit und Betriebssicherheit schon feststellen; die Bauaufsicht kann im Einzelfall andere Fristen anordnen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-MV",
+      "validFrom": "2016-04-30",
+      "validUntil": null,
+      "source": "§§ 28 und 29 BauPrüfVO M-V",
+      "law": "Bauprüfverordnung (BauPrüfVO M-V) vom 14. April 2016 (GVOBl. M-V S. 171)",
+      "reviewed": false,
+      "buildingKinds": [
+        "retail",
+        "assembly",
+        "hospital",
+        "care",
+        "accommodation",
+        "high_rise",
+        "garage",
+        "school"
+      ],
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-NW",
+      "validFrom": "2009-12-28",
+      "validUntil": null,
+      "source": "§§ 1 und 2 PrüfVO NRW",
+      "law": "Prüfverordnung NRW (PrüfVO NRW) vom 24. November 2009, in der Fassung vom 26. November 2024; § 6 geändert durch Art. 9 der Verordnung vom 17. November 2026 (GV. NRW. S. 832)",
+      "reviewed": false,
+      "buildingKinds": [
+        "retail",
+        "assembly",
+        "accommodation",
+        "garage",
+        "hospital",
+        "high_rise",
+        "care",
+        "school",
+        "industrial_hall",
+        "exhibition",
+        "special"
+      ],
+      "thresholds": {
+        "care": "über 500 m² Brutto-Grundfläche in einem Gebäude",
+        "industrial_hall": "Geschossfläche über 2000 m²",
+        "exhibition": "über 2000 m²",
+        "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet"
+      },
+      "systems": [
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "in geschlossenen Großgaragen"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "garage_ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "in geschlossenen Mittel- und Großgaragen"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "electrical_installation",
+          "intervalMonths": 72,
+          "inspector": "certified_expert",
+          "note": "im Krankenhaus nur die dem Krankenhausbetrieb dienenden, im Hochhaus wiederkehrend nur außerhalb der Wohnungen, in Garagen nur in geschlossenen Großgaragen"
+        },
+        {
+          "kind": "natural_smoke_extraction",
+          "intervalMonths": 72,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 72,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": 6,
+      "note": "Prüfsachverständige der Fachrichtungen Versorgungstechnik und Elektrotechnik. Geprüft wird vor der ersten Inbetriebnahme und nach einer wesentlichen Änderung vor der Wiederinbetriebnahme, danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 1)."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-RP",
+      "validFrom": "2022-07-30",
+      "validUntil": null,
+      "source": "§§ 1 und 2 und Anlage AnlPrüfVO",
+      "law": "Landesverordnung über die Prüfung technischer Anlagen (AnlPrüfVO) vom 13. Juli 2022 (GVBl. S. 260), § 1 in der Fassung ab 8. Februar 2025, Anlage in der Fassung ab 26. August 2023",
+      "reviewed": false,
+      "buildingKinds": [
+        "assembly",
+        "retail",
+        "exhibition",
+        "industrial_hall",
+        "garage",
+        "accommodation",
+        "high_rise",
+        "hospital",
+        "school",
+        "care",
+        "special",
+        "any"
+      ],
+      "thresholds": {
+        "exhibition": "über 2000 m²",
+        "industrial_hall": "über 2000 m²",
+        "accommodation": "mehr als 400 Gastplätze oder mehr als 60 Gastbetten",
+        "care": "Einrichtungen nach §§ 4 und 5 LWTG"
+      },
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "garage_ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "in geschlossenen Mittel- und Großgaragen"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "in geschlossenen Großgaragen"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "natural_smoke_extraction",
+          "intervalMonths": 72,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 72,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "electrical_installation",
+          "intervalMonths": 72,
+          "inspector": "certified_expert",
+          "note": "im Krankenhaus nur die dem Krankenhausbetrieb dienenden, im Hochhaus wiederkehrend nur außerhalb der Wohnungen, in Garagen nur in geschlossenen Großgaragen"
+        }
+      ],
+      "retentionYears": 6,
+      "note": "Prüfsachverständige für technische Anlagen. Nach § 1 Abs. 2 auch Gebäude, die keine Sonderbauten sind, wenn die Anlage nach § 15 Abs. 4 Satz 4 Nr. 1 oder § 69 Abs. 1 LBauO gefordert ist. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-SH",
+      "validFrom": "2024-01-26",
+      "validUntil": null,
+      "source": "§§ 1 bis 3 PrüfVO",
+      "law": "Prüfverordnung (PrüfVO) vom 13. Dezember 2023 (GVOBl. Schl.-H. 2024 S. 29)",
+      "reviewed": false,
+      "buildingKinds": [
+        "retail",
+        "assembly",
+        "hospital",
+        "care",
+        "accommodation",
+        "high_rise",
+        "garage",
+        "school",
+        "special"
+      ],
+      "thresholds": {
+        "care": "Pflegeheime und stationäre Einrichtungen nach § 7 SbStG",
+        "special": "nur, wenn die Prüfung als besondere Anforderung nach § 51 Abs. 1 Satz 3 Nr. 23 LBO gestellt wurde"
+      },
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Sicherheitsstromversorgung einschließlich der Sicherheitsbeleuchtung; Bestand ohne bisherige Prüfung war binnen eines Jahres nach Inkrafttreten erstmals zu prüfen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-SL",
+      "validFrom": "2011-02-11",
+      "validUntil": null,
+      "source": "§§ 1 bis 3 TPrüfVO",
+      "law": "Technische Prüfverordnung (TPrüfVO) vom 26. Januar 2011 (Amtsbl. I S. 24), zuletzt geändert durch Art. 20 der Verordnung vom 12. November 2015 (Amtsbl. I S. 888)",
+      "reviewed": false,
+      "buildingKinds": [
+        "retail",
+        "assembly",
+        "accommodation",
+        "hospital",
+        "care",
+        "high_rise",
+        "garage",
+        "school",
+        "special"
+      ],
+      "thresholds": {
+        "care": "Alten-, Altenwohn- und Pflegeheime, Wohnheime für Menschen mit Behinderungen",
+        "school": "nicht Schulen nur für Erwachsene",
+        "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet"
+      },
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Anerkannte Prüfsachverständige; die Bauaufsicht kann die Frist im Einzelfall verkürzen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-SN",
+      "validFrom": "2014-11-11",
+      "validUntil": null,
+      "source": "§§ 1 bis 3 SächsTechPrüfVO",
+      "law": "Sächsische Technische Prüfverordnung (SächsTechPrüfVO) vom 7. Februar 2000, zuletzt geändert durch Art. 3 der Verordnung vom 8. Oktober 2014 (SächsGVBl. S. 647, 654)",
+      "reviewed": false,
+      "buildingKinds": [
+        "high_rise",
+        "retail",
+        "assembly",
+        "accommodation",
+        "hospital",
+        "care",
+        "school",
+        "special",
+        "garage"
+      ],
+      "thresholds": {
+        "retail": "Verkaufsräume und Ladenstraßen zusammen über 2000 m²",
+        "assembly": "Räume für mehr als 200 Besucher mit gemeinsamen Rettungswegen; im Freien mehr als 1000 Besucher",
+        "accommodation": "mehr als 12 Gastbetten",
+        "school": "auch Hochschulen",
+        "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet"
+      },
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "bezüglich der Belange des Brandschutzes"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Gelesen als Abschrift mit Stand vom 11.11.2014, weil das amtliche Portal REVOSax am 15.12.2026 nichts auslieferte; amtlich gegenzulesen. Nichtselbsttätige Feuerlöschanlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlage fallen nicht darunter (§ 2 Abs. 1 Nr. 5). Die Bauaufsicht kann die Frist im Einzelfall verkürzen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-ST",
+      "validFrom": "2014-12-01",
+      "validUntil": null,
+      "source": "§§ 1 bis 3 TAnlVO",
+      "law": "Verordnung über technische Anlagen und Einrichtungen nach Bauordnungsrecht (TAnlVO) vom 29. Mai 2006, § 2 in der Fassung ab 1. Dezember 2014, zuletzt geändert durch Verordnung vom 25. November 2014 (GVBl. LSA S. 475)",
+      "reviewed": false,
+      "buildingKinds": ["any"],
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "lightning_protection",
+          "intervalMonths": 60,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "natural_smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "hold_open_device",
+          "intervalMonths": 36,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "door_locking",
+          "intervalMonths": 36,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "sliding_door",
+          "intervalMonths": 36,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "manual_fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "manual_alarm",
+          "intervalMonths": 36,
+          "inspector": "skilled_person"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Jedes Gebäude, wenn die Anlage bauordnungsrechtlich gefordert ist. Prüfsachverständige prüfen automatische Brandmelde- und Alarmierungsanlagen, Sachkundige solche mit nichtautomatischen Meldern und die nichtautomatische Alarmierung. Die Prüfung entfällt, wenn eine andere Rechtsvorschrift sie schon verlangt. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "technical_installations",
+      "state": "DE-TH",
+      "validFrom": "2004-06-11",
+      "validUntil": null,
+      "source": "§§ 1 bis 3 ThürTechPrüfVO",
+      "law": "Thüringer Verordnung über die Prüfung technischer Anlagen und Einrichtungen in Gebäuden (ThürTechPrüfVO) vom 6. Mai 2004, zuletzt geändert durch Verordnung vom 20. November 2013 (GVBl. S. 333)",
+      "reviewed": false,
+      "buildingKinds": [
+        "retail",
+        "assembly",
+        "hospital",
+        "accommodation",
+        "high_rise",
+        "garage",
+        "school"
+      ],
+      "systems": [
+        {
+          "kind": "ventilation",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "co_warning",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "automatic_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "fire_alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "alarm",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_power_supply",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+    }
+  ]
+}
