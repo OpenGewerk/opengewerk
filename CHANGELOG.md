@@ -42,15 +42,19 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Geändert
 
 - Dass kein Virenscanner läuft, steht jetzt an jeder Stelle, an der Dateien hereinkommen (#1284): auf der Baustelle
-  bei Fotos und Dateien, Mängeln, Protokoll und Bericht, beim Logo des Briefkopfs und beim Artikelimport, bisher nur
+  bei Fotos und Dateien, Mängeln, Protokoll und Bericht, beim Logo des Briefkopfs, beim Artikelimport und beim
+  Nachweis einer Qualifikation in der Mitarbeiterakte, bisher nur
   auf der Karte „Dateien“ im Büro. `SCANNER_REPLICAS` liest die Anwendung dabei als Zahl, `00` schaltet den Scanner
   also ab wie bei Docker Compose. Warum: Wer auf der Baustelle ein Foto aufnimmt, soll genauso wissen, dass es niemand
   prüft. Bei `00` startete Compose keinen Scanner, die Anwendung erwartete aber einen und lehnte jede Datei ab.
 
-- Kann der Virenscanner eine einzelne Datei nicht prüfen, schickt ein Gerät die Dateien danach trotzdem (#1285), und
-  die abgewiesene Datei geht als letzte, solange die Seite offen ist. Ist das Stundenkontingent erreicht, der Platz auf
-  dem Server erschöpft oder der Scanner nicht zu erreichen, endet die Runde wie bisher. Warum: Eine Datei, an der clamd jedes Mal scheitert,
-  stand vorn und hielt alle anderen Dateien des Geräts fest.
+- Kann der Virenscanner eine einzelne Datei nicht prüfen, schickt ein Gerät die Dateien danach trotzdem hoch (#1285),
+  und die abgewiesene Datei geht als letzte, solange die Seite offen ist. Das geht einmal je Runde: Lehnt der Scanner
+  auch die nächste Datei so ab, scheitert er an jeder, und die Runde endet. Ebenso endet sie, wenn das
+  Stundenkontingent erreicht ist, der Platz auf dem Server erschöpft oder der Scanner nicht zu erreichen. Die Einträge
+  zu diesen Dateien, etwa das Foto am Auftrag, warten weiter hinter der abgewiesenen, damit nichts vor ihr beim Server
+  ankommt, was auf sie zeigt; was mit einer Datei geschieht, an der der Scanner dauerhaft scheitert, klärt #1286.
+  Warum: Eine solche Datei stand vorn, und keine Datei des Geräts kam mehr auf den Server.
 
 - Sagt der Server zu einer Datei „nicht jetzt“, etwa weil das Kontingent einer Stunde erreicht ist oder der
   Virenscanner gerade startet, läuft der Abgleich weiter (#340): Die Datei wartet auf dem Gerät, alles andere geht

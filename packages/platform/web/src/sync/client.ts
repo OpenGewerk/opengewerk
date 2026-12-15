@@ -1829,7 +1829,11 @@ export class SyncClient {
    * the answer comes back to be said once the round is through. A 503 that
    * says the scanner had this file and could not check it (`isFileNotChecked`)
    * is about the file alone: the round goes on with the next, and the file
-   * is sent after the others from then on (#1285). Before
+   * is sent after the others from then on (#1285). Once in a round: a second
+   * file refused alike says the scanner fails on every file, and the round
+   * ends there. What names the file still waits behind it, and so does every
+   * operation after that (`ready`, opengewerk#939); the bytes of the others
+   * are on the server when it goes. Before
    * opengewerk#340 it stopped the whole exchange, and a device went without
    * the work of the next day for as long as one file waited (#120).
    */
@@ -1852,6 +1856,10 @@ export class SyncClient {
       throw new Error('Dieser Abgleich kann keine Dateien hochladen.')
     }
 
+    // Whether one file has been let pass this round: a second the scanner
+    // cannot check says the scanner fails on every file, and the round ends.
+    let passedOne = false
+
     for (const file of waiting) {
       try {
         await this.transport.upload(file.sha256, file.bytes, file.mediaType, this.store.owner)
@@ -1867,9 +1875,12 @@ export class SyncClient {
         if (error instanceof RequestRefused && !isRefusedForGood(error)) {
           notNow = error
 
-          // About this file alone: it waits, and the next one is sent.
-          if (isFileNotChecked(error)) {
+          // About this file alone: it waits, and the next one is sent; once
+          // in a round, as a scanner that fails on every file says so for
+          // each, and it would otherwise take all of them and their hour.
+          if (isFileNotChecked(error) && !passedOne) {
             this.notCheckedFiles.add(file.sha256)
+            passedOne = true
 
             continue
           }

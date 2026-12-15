@@ -84,6 +84,11 @@ export interface PeopleScreenProps {
 
 export interface PersonScreenProps extends PeopleScreenProps {
   readonly personId: string
+  /**
+   * Said under the file of a qualification, as the application has it: that
+   * nothing checks the file for viruses, where that is so.
+   */
+  readonly fileNote?: ReactNode
 }
 
 const peopleKey = ['people'] as const
@@ -279,7 +284,13 @@ type Asking =
   | { readonly kind: 'qualification'; readonly qualification: QualificationRow | null }
 
 /** One file: the working times from the latest down, the qualifications and the facts beside. */
-export function PersonScreen({ personId, words, paths, mayWrite: writes }: PersonScreenProps) {
+export function PersonScreen({
+  personId,
+  words,
+  paths,
+  mayWrite: writes,
+  fileNote,
+}: PersonScreenProps) {
   const file = useQuery({
     queryKey: [...peopleKey, 'file', personId],
     queryFn: () => personOf(personId),
@@ -373,7 +384,12 @@ export function PersonScreen({ personId, words, paths, mayWrite: writes }: Perso
         <WorkingTimeDialog file={current} time={asking.time} onClose={close} />
       ) : null}
       {current && asking?.kind === 'qualification' ? (
-        <QualificationDialog file={current} qualification={asking.qualification} onClose={close} />
+        <QualificationDialog
+          file={current}
+          qualification={asking.qualification}
+          fileNote={fileNote}
+          onClose={close}
+        />
       ) : null}
     </Screen>
   )
@@ -1092,10 +1108,12 @@ function WorkingTimeDialog({
 function QualificationDialog({
   file,
   qualification,
+  fileNote,
   onClose,
 }: {
   readonly file: PersonFile
   readonly qualification: QualificationRow | null
+  readonly fileNote?: ReactNode
   readonly onClose: () => void
 }) {
   const queries = useQueryClient()
@@ -1366,6 +1384,7 @@ function QualificationDialog({
           <div className="mt-1 text-[13px] text-ink-faint">
             PDF oder Foto. Lesen kann ihn, wer die Akte liest.
           </div>
+          {fileNote === undefined ? null : <div className="mt-1">{fileNote}</div>}
         </div>
         <Problem>{problem}</Problem>
         <DialogActions>

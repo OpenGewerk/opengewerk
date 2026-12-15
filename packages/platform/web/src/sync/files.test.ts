@@ -1089,6 +1089,36 @@ describe('a file made on the device', () => {
     expect(server.uploaded.size).toBe(4)
   })
 
+  it('ends the round at a second file the scanner cannot check, as it then fails on every file (#1285)', async () => {
+    const client = await start()
+
+    for (const text of ['eins', 'zwei', 'drei', 'vier']) {
+      await client.keepFile(new TextEncoder().encode(text).buffer, 'text/plain')
+    }
+
+    let tried = 0
+
+    server.upload = () => {
+      tried += 1
+
+      return Promise.reject(
+        new RequestRefused(503, 'Der Virenscanner konnte die Datei nicht prüfen.', {
+          statusCode: 503,
+          code: fileNotChecked,
+        }),
+      )
+    }
+
+    await client.synchronise()
+    expect(tried).toBe(2)
+
+    // The next round alike: one let pass, the second ends it.
+    tried = 0
+    await client.synchronise()
+    expect(tried).toBe(2)
+    expect(server.uploaded.size).toBe(0)
+  })
+
   it('stays on the device over a 401 as well, and the session is asked for again', async () => {
     let signedOut = 0
     const client = await SyncClient.start({
