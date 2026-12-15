@@ -61,11 +61,22 @@ export interface PushDraft<Entry extends string, Occasion extends string> {
    */
   readonly always?: boolean
   /**
+   * Asked first in the transaction that writes the messages, before it takes
+   * the write locks of the tenant (`holdTenantWrites`): the place for a row
+   * held with a share lock that another transaction locks for update before
+   * its first logged change, as the membership of a person is when somebody
+   * is shut out. Taken after the write locks, the two would wait for each
+   * other the other way round. False writes none.
+   */
+  readonly before?: (tx: TenantTransaction) => Promise<boolean>
+  /**
    * Asked in the transaction that writes the messages, once a device is
-   * reached and before anything is written: false writes none. What it
-   * writes itself stands or falls with the messages, so an application can
-   * keep a mark of its own that holds exactly when a message was written,
-   * and ask again what it asked before, with the locks it needs.
+   * reached and before anything is written: false writes none and takes
+   * back what it wrote itself. What it writes stands or falls with the
+   * messages, so an application can keep a mark of its own that holds
+   * exactly when a message was written. It runs behind the write locks of
+   * the tenant, so it locks no row another transaction may lock first
+   * (`before` is for that).
    */
   readonly within?: (tx: TenantTransaction) => Promise<boolean>
 }
@@ -227,54 +238,68 @@ export function pushStore<const Entry extends string, const Occasion extends str
       }
 
       const urls = draft.urls as Readonly<Record<string, string>>
-      const written = await database.forTenant(actor, async (tx) => {
-        // The write locks of the tenant first: the key of each message waits
-        // for a device being taken off, and taking one off holds the locks
-        // before it (opengewerk#1176). A device taken off since it was read
-        // gets nothing.
-        await holdTenantWrites(tx)
+      // Thrown when the application says no, so that its own writes go too.
+      const declined = new Error('declined')
+      const written = await database
+        .forTenant(actor, async (tx) => {
+          if (draft.before !== undefined && !(await draft.before(tx))) {
+            throw declined
+          }
 
-        // With the entry each has now: signed up again meanwhile, a device
-        // may open the application elsewhere.
-        const still = await tx
-          .select({ id: pushSubscriptions.id, entry: pushSubscriptions.entry })
-          .from(pushSubscriptions)
-          .where(
-            inArray(
-              pushSubscriptions.id,
-              live.map((device) => device.id),
-            ),
-          )
-        const entries = new Map(still.map((device) => [device.id, device.entry]))
-        const reached = live.filter((device) => entries.has(device.id))
+          // The write locks of the tenant next: the key of each message waits
+          // for a device being taken off, and taking one off holds the locks
+          // before it (opengewerk#1176). A device taken off since it was read
+          // gets nothing.
+          await holdTenantWrites(tx)
 
-        if (reached.length === 0) {
-          return []
-        }
+          // With the entry each has now: signed up again meanwhile, a device
+          // may open the application elsewhere.
+          const still = await tx
+            .select({ id: pushSubscriptions.id, entry: pushSubscriptions.entry })
+            .from(pushSubscriptions)
+            .where(
+              inArray(
+                pushSubscriptions.id,
+                live.map((device) => device.id),
+              ),
+            )
+          const entries = new Map(still.map((device) => [device.id, device.entry]))
+          const reached = live.filter((device) => entries.has(device.id))
 
-        if (draft.within !== undefined && !(await draft.within(tx))) {
-          return []
-        }
+          if (reached.length === 0) {
+            return []
+          }
 
-        return tx
-          .insert(pushOutbox)
-          .values(
-            reached.map((device) => ({
-              tenantId,
-              kind: draft.kind,
-              cause: draft.cause,
-              subscriptionId: device.id,
-              title: draft.text.title,
-              body: draft.text.body,
-              url: urls[entries.get(device.id) ?? device.entry] ?? '/',
-              expiresAt: draft.expiresAt,
-            })),
-          )
-          .onConflictDoNothing({
-            target: [pushOutbox.tenantId, pushOutbox.cause, pushOutbox.subscriptionId],
-          })
-          .returning({ id: pushOutbox.id })
-      })
+          if (draft.within !== undefined && !(await draft.within(tx))) {
+            throw declined
+          }
+
+          return tx
+            .insert(pushOutbox)
+            .values(
+              reached.map((device) => ({
+                tenantId,
+                kind: draft.kind,
+                cause: draft.cause,
+                subscriptionId: device.id,
+                title: draft.text.title,
+                body: draft.text.body,
+                url: urls[entries.get(device.id) ?? device.entry] ?? '/',
+                expiresAt: draft.expiresAt,
+              })),
+            )
+            .onConflictDoNothing({
+              target: [pushOutbox.tenantId, pushOutbox.cause, pushOutbox.subscriptionId],
+            })
+            .returning({ id: pushOutbox.id })
+        })
+        .catch((error: unknown) => {
+          if (error === declined) {
+            return []
+          }
+
+          throw error
+        })
 
       return written.map((row) => row.id)
     },

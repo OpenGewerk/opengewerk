@@ -246,6 +246,81 @@ describe('writing a message', () => {
     ).toHaveLength(1)
   })
 
+  it('takes back what the application wrote when it says no', async () => {
+    await aDevice('lena')
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          within: async (tx) => {
+            await tx
+              .insert(pushOptOuts)
+              .values({ tenantId: north.id, userId: 'lena', occasion: 'visit_announced' })
+
+            return false
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+
+    const kept = await database.forTenant({ tenantId: north.id }, (tx) =>
+      tx.select().from(pushOptOuts),
+    )
+
+    expect(kept).toEqual([])
+  })
+
+  it('asks the application before the write locks of the tenant, and writes nothing when it says no', async () => {
+    await aDevice('lena')
+    const order: string[] = []
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          before: () => {
+            order.push('before')
+
+            return Promise.resolve(false)
+          },
+          within: () => {
+            order.push('within')
+
+            return Promise.resolve(true)
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+    expect(order).toEqual(['before'])
+    expect(await messages()).toEqual([])
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          before: () => {
+            order.push('before')
+
+            return Promise.resolve(true)
+          },
+          within: () => {
+            order.push('within')
+
+            return Promise.resolve(true)
+          },
+        }),
+        new Date(),
+      ),
+    ).toHaveLength(1)
+    expect(order).toEqual(['before', 'before', 'within'])
+  })
+
   it('asks the application nothing where no device is reached', async () => {
     let asked = 0
 

@@ -26,6 +26,7 @@ import {
 import { tasks } from '../database/schema/tasks.js'
 import { runDeadlineCycle } from '../deadlines/engine.js'
 import { tellInfectedFile } from '../notifications/infected-file.js'
+import { pushInfectedFile } from '../notifications/push.js'
 import { infectedFilePush } from '../notifications/templates.js'
 import { pushes as pushStoreOf } from '../push/outbox.js'
 import { todayInGermany } from '../today.js'
@@ -602,6 +603,46 @@ describe('a refused file told by mail and by push (#1299)', () => {
     } finally {
       await admin.query(`update memberships set last_day = null where user_id = 'chefin'`)
     }
+  })
+
+  it('takes its locks in the order of shutting an owner out, and waits rather than deadlocks', async () => {
+    // As `setBlocked` does it: every lead held for update, then one changed,
+    // which takes the write locks of the business behind it (security review
+    // of #1302). The push waits for the membership and goes out afterwards.
+    const client = await admin.connect()
+    const log: string[] = []
+
+    try {
+      await client.query('begin')
+      await client.query(
+        `select user_id from memberships where tenant_id = $1 and roles && '{owner}' order by user_id for update`,
+        [north.id],
+      )
+
+      const pushing = pushInfectedFile(
+        database,
+        north.id,
+        { kind: 'infected_file', userId: 'chefin', day: todayInGermany(), finding: '- x' },
+        { now: new Date() },
+      ).then(
+        (ids) => log.push(`push ${String(ids.length)}`),
+        (error: { cause?: { code?: string } }) =>
+          log.push(`push failed ${error.cause?.code ?? '?'}`),
+      )
+
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      await client.query(
+        `update memberships set blocked_at = now() where tenant_id = $1 and user_id = 'zweite'`,
+        [north.id],
+      )
+      await client.query('rollback')
+      log.push('blocked')
+      await pushing
+    } finally {
+      client.release()
+    }
+
+    expect(log).toEqual(['blocked', 'push 1'])
   })
 
   it('lets the marks of the days before go with the pass over every business', async () => {

@@ -1151,19 +1151,20 @@ export async function deadlineDue(
  * past the last day, which counts as a day at work. Who gets the task of a
  * refused file is who gets its mail and its push (#1299).
  *
- * Asked of the day it is when the message is written, not of the day of the
- * finding, and in the transaction that writes it: the row of the membership
- * is held (`for share`), so that shutting the person out waits for the
- * message, or the message for it, and never both pass.
+ * Asked in the transaction that writes the message, before it takes the
+ * write locks of the tenant: the row of the membership is held (`for share`),
+ * so that shutting the person out waits for the message, or the message for
+ * it, in the order of `write-order.ts`, and never both pass. The last day is
+ * compared with the day it is once the row is held, not with the day of the
+ * finding nor the one before a wait on the lock, which may cross midnight.
  */
 export async function leadsOn(
   tx: TenantTransaction,
   tenantId: TenantId,
   userId: string,
-  day: IsoDate = todayInGermany(),
 ): Promise<boolean> {
   const [lead] = await tx
-    .select({ userId: memberships.userId })
+    .select({ lastDay: memberships.lastDay })
     .from(memberships)
     .where(
       and(
@@ -1171,13 +1172,12 @@ export async function leadsOn(
         eq(memberships.userId, userId),
         leadsItsTenant(),
         isNull(memberships.blockedAt),
-        sql`(${memberships.lastDay} is null or ${memberships.lastDay} >= ${day})`,
       ),
     )
     .limit(1)
     .for('share')
 
-  return lead !== undefined
+  return lead !== undefined && (lead.lastDay === null || lead.lastDay >= todayInGermany())
 }
 
 /**

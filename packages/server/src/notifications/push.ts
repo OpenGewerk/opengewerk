@@ -275,8 +275,8 @@ export async function pushLeaveDecision(
  * the person does; it goes stale at the end of the day. Once per person and
  * day, whatever devices come and go: a mark of the day is written in the
  * transaction that writes the messages, and a mark already there writes
- * none. That transaction asks whether the person still leads, with the
- * membership held, as the mail does (CodeRabbit on #1302).
+ * none. That transaction asks first whether the person still leads, with
+ * the membership held, as the mail does (CodeRabbit on #1302).
  */
 export async function pushInfectedFile(
   database: Database,
@@ -294,11 +294,10 @@ export async function pushInfectedFile(
       text: infectedFilePush(),
       urls: links.infected_file,
       expiresAt: endOfDay(context.now),
+      // The membership held ahead of the write locks of the tenant, in the
+      // order shutting somebody out takes them (security review of #1302).
+      before: (tx) => leadsOn(tx, tenantId, notification.userId),
       within: async (tx) => {
-        if (!(await leadsOn(tx, tenantId, notification.userId))) {
-          return false
-        }
-
         const marked = await tx
           .insert(infectedFileMarks)
           .values({ tenantId, userId: notification.userId, day: notification.day })
