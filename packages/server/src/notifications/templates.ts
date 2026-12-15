@@ -229,13 +229,13 @@ export function infectedFileMessage(facts: {
   const body = [
     facts.recipientName ? `Hallo ${facts.recipientName},` : 'Hallo,',
     '',
-    `heute, am ${germanDate(facts.day)}, hat der Virenscanner in einer hochgeladenen Datei ` +
+    `am ${germanDate(facts.day)} hat der Virenscanner in einer hochgeladenen Datei ` +
       'Schadsoftware gefunden. Die Datei ist nicht gespeichert, und das Gerät, von dem sie ' +
       'kam, gehört geprüft:',
     '',
     facts.finding,
     '',
-    `Weitere Funde von heute kommen ohne neue E-Mail in die Aufgabe „${infectedFileTaskTitle}“.`,
+    `Weitere Funde dieses Tages kommen ohne neue E-Mail in die Aufgabe „${infectedFileTaskTitle}“.`,
     '',
     `Alle Aufgaben: ${facts.origin}/aufgaben`,
     '',

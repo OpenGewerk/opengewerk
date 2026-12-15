@@ -530,6 +530,33 @@ describe('a refused file told by mail and by push (#1299)', () => {
     ])
   })
 
+  it('is told by mail and by push where the task could not be written', async () => {
+    const tell = infectedFileTasks(database, '')
+    const max = { userId: 'max', tenantId: north.id, roles: [...people.max.roles] } as never
+    const failing = vi
+      .spyOn(database, 'forTenant')
+      .mockRejectedValueOnce(new Error('Die Sperre des Betriebs ist belegt.'))
+
+    try {
+      await expect(
+        tell(max, {
+          signature: 'Probe-Signatur',
+          mediaType: 'image/jpeg',
+          sizeBytes: 12,
+          sha256: 'e'.repeat(64),
+        }),
+      ).rejects.toThrow('Die Sperre des Betriebs ist belegt.')
+    } finally {
+      failing.mockRestore()
+    }
+
+    expect((await mails()).map((mail) => mail.to)).toEqual([
+      'chefin@example.de',
+      'zweite@example.de',
+    ])
+    expect((await pushes()).map((message) => message.user)).toEqual(['chefin', 'zweite'])
+  })
+
   it('tells nobody who no longer leads the business when the message is written', async () => {
     // Shut out between the task and the message: told neither way.
     await tellInfectedFile(

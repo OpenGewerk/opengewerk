@@ -2,6 +2,7 @@ import {
   type Database,
   type InfectedFileHandler,
   leadsItsTenant,
+  type TenantTransaction,
 } from '@opengewerk/platform-server'
 import { authUsers, memberships } from '@opengewerk/platform-server/schema'
 import { and, eq, isNull, sql } from 'drizzle-orm'
@@ -102,78 +103,84 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
     // Written by the server, not by the sender: the task has no author
     // (`createdBy` stays empty, as for a deadline), which tells it from one
     // somebody made by hand with the same title.
-    const told = await database.forTenant(
-      { tenantId: identity.tenantId, reason: 'virus-scan' },
-      async (tx) => {
-        await tx.execute(
-          sql`select set_config('lock_timeout', ${String(infectedTellingLimits.databaseMs)}, true),
+    let told: readonly string[]
+    let failed: { readonly error: unknown } | null = null
+
+    try {
+      told = await database.forTenant(
+        { tenantId: identity.tenantId, reason: 'virus-scan' },
+        async (tx) => {
+          await tx.execute(
+            sql`select set_config('lock_timeout', ${String(infectedTellingLimits.databaseMs)}, true),
                    set_config('statement_timeout', ${String(infectedTellingLimits.databaseMs)}, true)`,
-        )
-        // One at a time per business, so that two files at once land in the
-        // same task and not in two.
-        await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtextextended(${`infected:${identity.tenantId}`}, 0))`,
-        )
-        const leads = await tx
-          .select({ userId: memberships.userId })
-          .from(memberships)
-          .where(
-            and(
-              eq(memberships.tenantId, identity.tenantId),
-              leadsItsTenant(),
-              isNull(memberships.blockedAt),
-              sql`(${memberships.lastDay} is null or ${memberships.lastDay} >= ${today})`,
-            ),
           )
-        for (const lead of leads) {
-          // Today's task, done or not: a finding after it was ticked off goes
-          // into it and opens it again, so that a day keeps one task.
-          const [open] = await tx
-            .select({ id: tasks.id, notes: tasks.notes, status: tasks.status })
-            .from(tasks)
-            .where(
-              and(
-                eq(tasks.tenantId, identity.tenantId),
-                eq(tasks.assigneeUserId, lead.userId),
-                eq(tasks.title, infectedFileTaskTitle),
-                eq(tasks.dueOn, today),
-                isNull(tasks.createdBy),
-                isNull(tasks.deletedAt),
-              ),
-            )
-            .limit(1)
+          // One at a time per business, so that two files at once land in the
+          // same task and not in two.
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtextextended(${`infected:${identity.tenantId}`}, 0))`,
+          )
+          const leads = await leadsOn(tx, identity.tenantId, today)
+          for (const lead of leads) {
+            // Today's task, done or not: a finding after it was ticked off goes
+            // into it and opens it again, so that a day keeps one task.
+            const [open] = await tx
+              .select({ id: tasks.id, notes: tasks.notes, status: tasks.status })
+              .from(tasks)
+              .where(
+                and(
+                  eq(tasks.tenantId, identity.tenantId),
+                  eq(tasks.assigneeUserId, lead.userId),
+                  eq(tasks.title, infectedFileTaskTitle),
+                  eq(tasks.dueOn, today),
+                  isNull(tasks.createdBy),
+                  isNull(tasks.deletedAt),
+                ),
+              )
+              .limit(1)
 
-          if (!open) {
-            await tx.insert(tasks).values({
-              tenantId: identity.tenantId,
-              title: infectedFileTaskTitle,
-              notes: `${infectedFileIntro}\n\n${line}`,
-              dueOn: today,
-              assigneeUserId: lead.userId,
-            })
-          } else {
-            // Named already: a line that ends in its checksum.
-            const known = (open.notes ?? '')
-              .split('\n')
-              .some((entry) => entry.startsWith('- ') && entry.endsWith(`Prüfsumme ${file.sha256}`))
+            if (!open) {
+              await tx.insert(tasks).values({
+                tenantId: identity.tenantId,
+                title: infectedFileTaskTitle,
+                notes: `${infectedFileIntro}\n\n${line}`,
+                dueOn: today,
+                assigneeUserId: lead.userId,
+              })
+            } else {
+              // Named already: a line that ends in its checksum.
+              const known = (open.notes ?? '')
+                .split('\n')
+                .some(
+                  (entry) => entry.startsWith('- ') && entry.endsWith(`Prüfsumme ${file.sha256}`),
+                )
 
-            // A file already named opens a ticked-off task again all the same,
-            // since it came again; one still open is left as it is.
-            if (!known || open.status === 'done') {
-              await tx
-                .update(tasks)
-                .set({
-                  notes: known ? open.notes : withFinding(open.notes ?? infectedFileIntro, line),
-                  status: 'open',
-                })
-                .where(eq(tasks.id, open.id))
+              // A file already named opens a ticked-off task again all the same,
+              // since it came again; one still open is left as it is.
+              if (!known || open.status === 'done') {
+                await tx
+                  .update(tasks)
+                  .set({
+                    notes: known ? open.notes : withFinding(open.notes ?? infectedFileIntro, line),
+                    status: 'open',
+                  })
+                  .where(eq(tasks.id, open.id))
+              }
             }
           }
-        }
 
-        return leads.map((lead) => lead.userId)
-      },
-    )
+          return leads.map((lead) => lead.userId)
+        },
+      )
+    } catch (error) {
+      // The task could not be written, its lock held too long perhaps: the
+      // mail and the push are then all that tells of the finding.
+      failed = { error }
+      told = await database
+        .forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) =>
+          (await leadsOn(tx, identity.tenantId, today)).map((lead) => lead.userId),
+        )
+        .catch(() => [])
+    }
 
     // After the task, outside its transaction and its lock: a mail or a push
     // that cannot be written keeps nobody's task from being written.
@@ -185,5 +192,28 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
         origin,
       )
     }
+
+    if (failed) {
+      throw failed.error
+    }
   }
+}
+
+/** Who leads the business on a day: the owners not shut out and not past their last day. */
+function leadsOn(
+  tx: TenantTransaction,
+  tenantId: Parameters<InfectedFileHandler>[0]['tenantId'],
+  today: string,
+): Promise<readonly { readonly userId: string }[]> {
+  return tx
+    .select({ userId: memberships.userId })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.tenantId, tenantId),
+        leadsItsTenant(),
+        isNull(memberships.blockedAt),
+        sql`(${memberships.lastDay} is null or ${memberships.lastDay} >= ${today})`,
+      ),
+    )
 }
