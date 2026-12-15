@@ -922,6 +922,29 @@ describe('cash noted at a job', () => {
       )
 
       expect(again).toEqual([{ received_on: yesterday, booked_on: today }])
+
+      // Its credit goes nowhere before the day it is booked from: set off on
+      // the day it came in on, the set-off would stand before it.
+      if (kind === 'plain') {
+        const { rows: replacing } = await admin.query<{ id: string }>(
+          'select id from payments where tenant_id = $1 and reversed_at is null',
+          [of.id],
+        )
+        const other = await invoice(of)
+        const early = await http()
+          .post(`/payments/${replacing[0]?.id ?? ''}/set-offs`)
+          .set('x-test-identity', of.office)
+          .send({ documentId: other.id, amountCents: 5_000, on: yesterday })
+          .expect(422)
+
+        expect((early.body as { message: string }).message).toContain('erst ab dem')
+
+        await http()
+          .post(`/payments/${replacing[0]?.id ?? ''}/set-offs`)
+          .set('x-test-identity', of.office)
+          .send({ documentId: other.id, amountCents: 5_000, on: today })
+          .expect(201)
+      }
       expect(await balanceOf(of, '1200')).toBe(kind === 'refunded' ? -6_400 : 0)
 
       // The progress invoice asks again for what the payment had paid on it;

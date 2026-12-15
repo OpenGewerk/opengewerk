@@ -992,6 +992,47 @@ async function bookAllocation(
   }
 }
 
+/**
+ * Whether what is set off or paid back from a payment on a day would stand in
+ * the journal before the payment itself, and the sentence if so. A payment is
+ * booked from the day it came in on, so this never happens to one recorded
+ * the usual way; a payment in cash that the cancellation of a final invoice
+ * recorded again (#336) keeps the day it came in on and is booked from the
+ * day of the cancellation, and its credit goes nowhere before that day.
+ */
+async function beforeItsBooking(
+  tx: TenantTransaction,
+  paymentId: string,
+  on: IsoDate,
+): Promise<string | null> {
+  const chart = await chosenChartOf(tx)
+
+  if (chart === null) {
+    return null
+  }
+
+  const [receipt] = await tx
+    .select({ bookedOn: journalEntries.bookedOn })
+    .from(journalEntries)
+    .where(
+      and(
+        eq(journalEntries.paymentId, paymentId as never),
+        isNull(journalEntries.allocationId),
+        eq(journalEntries.kind, 'regular'),
+      ),
+    )
+    .orderBy(asc(journalEntries.year), asc(journalEntries.number))
+    .limit(1)
+
+  if (!receipt || (await firstOpenDayFrom(tx, chart, on)) >= receipt.bookedOn) {
+    return null
+  }
+
+  const [year, month, day] = receipt.bookedOn.split('-')
+
+  return `Die Zahlung ist erst ab dem ${day ?? ''}.${month ?? ''}.${year ?? ''} gebucht; ihr Guthaben geht frühestens an diesem Tag weiter.`
+}
+
 async function bookReceipt(
   tx: TenantTransaction,
   tenantId: TenantId,
@@ -1612,7 +1653,9 @@ export async function setOffCredit(
     throw new PaymentRefused(restrictedCreditSentence)
   }
 
-  const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
+  const dayTrouble =
+    creditDayProblem(input.on, payment.receivedOn as IsoDate, today) ??
+    (await beforeItsBooking(tx, payment.id, input.on as IsoDate))
 
   if (dayTrouble !== null) {
     throw new PaymentRefused(dayTrouble)
@@ -1713,7 +1756,9 @@ export async function refundCredit(
     throw new PaymentRefused('Die Zahlung ist storniert.')
   }
 
-  const dayTrouble = creditDayProblem(input.on, payment.receivedOn as IsoDate, today)
+  const dayTrouble =
+    creditDayProblem(input.on, payment.receivedOn as IsoDate, today) ??
+    (await beforeItsBooking(tx, payment.id, input.on as IsoDate))
 
   if (dayTrouble !== null) {
     throw new PaymentRefused(dayTrouble)
