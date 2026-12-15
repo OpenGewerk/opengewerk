@@ -2,11 +2,12 @@ import type { TenantTransaction } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 
 /**
- * How long telling a finding may wait for the database, for its lock and for
- * any statement (#340): the refused file waits no longer for it, and a
- * telling past it ends instead of holding its connection and the lock. Every
- * transaction of the telling keeps to it, the task's and those of its mail
- * and its push (security review of #1302).
+ * How long one transaction of telling a finding may wait for the database,
+ * for its lock and for any statement (#340): a telling past it ends instead
+ * of holding its connection and the lock. Every transaction keeps to it, the
+ * task's and those of its mail and its push (security review of #1302), so
+ * under held locks the telling as a whole takes a few of these limits; the
+ * answer to the upload waits only as long as the foundation lets it.
  */
 export const infectedTellingLimits = { databaseMs: 10_000 }
 
