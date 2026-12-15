@@ -1,9 +1,9 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
-import { JobCashNotes } from './cash.js'
+import { forgetRemovedCashNotes, JobCashNotes } from './cash.js'
 
 /**
  * The card "Barzahlung" at a job on site (#336): the cash noted here with who
@@ -47,6 +47,7 @@ vi.mock('../../app/defects.js', () => ({
 let deleted: string[]
 
 beforeEach(() => {
+  forgetRemovedCashNotes()
   synchronised = 0
   mayWrite = true
   deleted = []
@@ -136,10 +137,15 @@ describe('the cash noted at a job', () => {
       expect(deleted).toEqual(['/cash-notes/n-own'])
     })
     expect(synchronised).toBe(1)
-    // Gone at once, before the copy on the device hears of it.
+    // Gone at once, before the copy on the device hears of it, and still
+    // gone when the job is opened again before a sync came through.
     await waitFor(() => {
       expect(screen.queryByText(/186,00\s€ bar erhalten/)).toBeNull()
     })
+    cleanup()
+    mount()
+    expect(await screen.findByText(/50,00\s€ bar erhalten/)).toBeTruthy()
+    expect(screen.queryByText(/186,00\s€ bar erhalten/)).toBeNull()
   })
 
   it('offers neither noting nor removing without the right to note at a job', async () => {

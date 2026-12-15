@@ -43,6 +43,19 @@ function momentOf(value: unknown): string {
   return Number.isNaN(at.getTime()) ? '' : berlinMoment(at)
 }
 
+/**
+ * The notes removed on the server while the app runs: gone from every card at
+ * once, also one opened again after a sync that did not come through. The
+ * next sync brings the copy on the device up to date, and a new start of the
+ * app syncs before it shows anything.
+ */
+const removedOnServer = new Set<string>()
+
+/** Forgets the notes removed while the app ran, as a new start of the app does. */
+export function forgetRemovedCashNotes(): void {
+  removedOnServer.clear()
+}
+
 /** The card "Barzahlung" at a job: the cash noted here, and the way to note it. */
 export function JobCashNotes({ job }: { readonly job: RecordState }) {
   const jobId = String(job['id'])
@@ -51,13 +64,12 @@ export function JobCashNotes({ job }: { readonly job: RecordState }) {
   const navigate = useNavigate()
   const author = useAuthorName()
   const { me } = usePeople()
-  // Removed on the server, and gone here at once: the copy on the device
-  // follows with the next sync, which may not come through right away.
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set())
+  // Counted only to draw the card again once a note is removed.
+  const [, setRemovedCount] = useState(0)
   const notes = useRelated('cash_notes', 'jobId', jobId).filter(
     (note) =>
       (note['deletedAt'] === null || note['deletedAt'] === undefined) &&
-      !removed.has(String(note['id'])),
+      !removedOnServer.has(String(note['id'])),
   )
   const [removing, setRemoving] = useState<string | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -85,7 +97,8 @@ export function JobCashNotes({ job }: { readonly job: RecordState }) {
 
     // Removed on the server: gone here too, whatever the sync after it does.
     // A sync that fails now brings the device up to date the next time.
-    setRemoved((before) => new Set(before).add(id))
+    removedOnServer.add(id)
+    setRemovedCount((count) => count + 1)
     setRemoving(null)
 
     try {
