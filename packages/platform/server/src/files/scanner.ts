@@ -33,7 +33,11 @@ export type ScanResult =
 export interface FileScanner {
   /** Whether files are checked at all, for a screen that says when they are not. */
   readonly switchedOn: boolean
-  scan(bytes: Uint8Array): Promise<ScanResult>
+  /**
+   * Checks the bytes, waiting at most `waitMs` for the answer when it is
+   * given and shorter than the scanner's own wait.
+   */
+  scan(bytes: Uint8Array, waitMs?: number): Promise<ScanResult>
   /** Whether the scanner answers now, for whoever waits for it to start. */
   available(): Promise<boolean>
 }
@@ -249,9 +253,15 @@ export const scannerWaitMs = 240_000
 export function clamdScanner(address: ScannerAddress, timeoutMs = scannerWaitMs): FileScanner {
   return {
     switchedOn: true,
-    async scan(bytes) {
+    async scan(bytes, waitMs) {
       try {
-        return scanAnswer(await ask(address, instream(bytes), timeoutMs))
+        return scanAnswer(
+          await ask(
+            address,
+            instream(bytes),
+            Math.max(0, Math.min(timeoutMs, waitMs ?? timeoutMs)),
+          ),
+        )
       } catch (error) {
         // Not reached, as while it starts, broken off or too slow: in every
         // case it is switched on and checked nothing.

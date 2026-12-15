@@ -115,8 +115,13 @@ export async function scanBeforeStoring(
   try {
     // A place on the scanner first, so that no sender takes all of it.
     result = scanner.switchedOn
-      ? await scanSlots.run({ tenant: identity.tenantId, account: identity.userId }, () =>
-          scanner.scan(bytes),
+      ? await scanSlots.run(
+          { tenant: identity.tenantId, account: identity.userId },
+          // The scan gets what is left of the time after the wait for a
+          // place, less what the room asked after it may take.
+          () => scanner.scan(bytes, until - afterScanMs - performance.now()),
+          // The wait for a place gets what is left after `admit`.
+          until - scannerWaitMs - afterScanMs - performance.now(),
         )
       : await scanner.scan(bytes)
   } catch (error) {

@@ -135,6 +135,20 @@ describe('the places on the virus scanner', () => {
     await running
   })
 
+  it('wait no longer than the time a file has left', async () => {
+    const first = held()
+    const running = scanSlots.run({ tenant: 'nord', account: 'mia' }, first.work)
+    const started = performance.now()
+
+    await expect(
+      scanSlots.run({ tenant: 'nord', account: 'max' }, () => Promise.resolve('geprüft'), 50),
+    ).rejects.toBeInstanceOf(NoScanSlot)
+    expect(performance.now() - started).toBeLessThan(scanSlotLimits.waitMs)
+
+    first.letGo()
+    await running
+  })
+
   it('free the place of a scan that failed', async () => {
     await expect(
       scanSlots.run({ tenant: 'nord', account: 'mia' }, () => Promise.reject(new Error('kaputt'))),

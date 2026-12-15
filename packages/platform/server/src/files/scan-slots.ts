@@ -40,11 +40,13 @@ class ScanSlots {
 
   /**
    * Runs `work` once a place is free for this holder, and frees it after.
+   * `waitMs` shortens the wait for a place, for a file whose time is partly
+   * spent already.
    *
    * @throws NoScanSlot when none was free within `waitMs`
    */
-  async run<T>(holder: ScanHolder, work: () => Promise<T>): Promise<T> {
-    const until = performance.now() + this.limits.waitMs
+  async run<T>(holder: ScanHolder, work: () => Promise<T>, waitMs?: number): Promise<T> {
+    const until = performance.now() + Math.min(this.limits.waitMs, waitMs ?? this.limits.waitMs)
     let waited = false
 
     while (!this.fits(holder)) {
