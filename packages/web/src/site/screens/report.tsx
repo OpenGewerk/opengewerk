@@ -682,8 +682,7 @@ function WritingStep({
           >
             {hoursLine ? 'Weitere Arbeitszeit eintragen' : 'Arbeitszeit eintragen'}
           </Button>
-          {/* For the photo beside the material, which takes no sentence of its own. */}
-          <UncheckedFiles asks site />
+          <ReportPhotoNote report={report} />
         </div>
       </Panel>
 
@@ -843,6 +842,16 @@ function ReportPhoto({ report }: { readonly report: RecordState }) {
       />
     </>
   )
+}
+
+/**
+ * The sentence for the photo beside the material, which has no room for one,
+ * where that photo is offered: with the job of the report on the device.
+ */
+function ReportPhotoNote({ report }: { readonly report: RecordState }) {
+  const job = useRecord('jobs', maybeText(report, 'jobId') ?? undefined)
+
+  return <UncheckedFiles asks={job !== undefined && job !== null} site />
 }
 
 function WorkDoneForm({

@@ -342,10 +342,6 @@ export function accountHeader(account?: string): Record<string, string> {
 }
 
 /**
- * Whether the server refused because another account is signed in on the
- * browser than the one the tab named (`otherAccountSignedIn`).
- */
-/**
  * A 503 about one file and not the server: the virus scanner had it and could
  * not check it (#1285). The files after it go on; this one waits.
  */
@@ -357,6 +353,10 @@ export function isFileNotChecked(error: unknown): boolean {
   )
 }
 
+/**
+ * Whether the server refused because another account is signed in on the
+ * browser than the one the tab named (`otherAccountSignedIn`).
+ */
 export function isOtherAccount(error: unknown): boolean {
   return (
     error instanceof RequestRefused &&
