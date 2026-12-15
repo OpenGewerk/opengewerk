@@ -45,7 +45,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   bei Fotos und Dateien, Mängeln, Protokoll und Bericht, beim Logo des Briefkopfs und beim Artikelimport, bisher nur
   auf der Karte „Dateien“ im Büro. `SCANNER_REPLICAS` liest die Anwendung dabei als Zahl, `00` schaltet den Scanner
   also ab wie bei Docker Compose. Warum: Wer auf der Baustelle ein Foto aufnimmt, soll genauso wissen, dass es niemand
-  prüft. Und bei `00` startete Compose keinen Scanner, während die Anwendung ihn erwartete und jede Datei ablehnte.
+  prüft. Bei `00` startete Compose keinen Scanner, die Anwendung erwartete aber einen und lehnte jede Datei ab.
 
 - Kann der Virenscanner eine einzelne Datei nicht prüfen, schickt ein Gerät die Dateien danach trotzdem (#1285), und
   die abgewiesene Datei geht als letzte, solange die Seite offen ist. Ist das Stundenkontingent erreicht, der Platz auf
