@@ -337,6 +337,23 @@ describe('the certificate of a qualification', () => {
     expect(within(licence).getByRole('button', { name: 'Führerschein ändern' })).toBeTruthy()
   })
 
+  it('says under the file what the application has to say about it (opengewerk#1284)', async () => {
+    render(
+      inQueries(
+        <PersonScreen
+          {...screenProps}
+          personId="anna"
+          mayWrite
+          fileNote={<span>Nichts prüft diese Datei.</span>}
+        />,
+      ),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Qualifikation hinzufügen' }))
+
+    expect(within(screen.getByRole('dialog')).getByText('Nichts prüft diese Datei.')).toBeTruthy()
+  })
+
   it('leaves the note in the table, under the kind', async () => {
     render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
 

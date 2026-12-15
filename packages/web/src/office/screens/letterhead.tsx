@@ -15,6 +15,7 @@ import { useRef, useState } from 'react'
 
 import { countryOptions } from '../../app/format.js'
 import { useMay } from '../../app/queries.js'
+import { UncheckedFiles } from '../../app/unchecked-files.js'
 import {
   type LetterheadView,
   letterhead,
@@ -487,6 +488,7 @@ function LogoSection({
             </div>
           ) : null}
           <p className="text-[13px] text-ink-muted">PNG oder JPEG, höchstens 1 MB.</p>
+          <UncheckedFiles asks={mayWrite} />
         </div>
       </div>
 

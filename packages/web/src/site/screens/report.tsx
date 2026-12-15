@@ -52,6 +52,7 @@ import { addAttachment } from '../../app/attachments.js'
 import { DeleteDraft } from '../../app/delete-draft.js'
 import { DocumentState } from '../../app/document-state.js'
 import { useMay } from '../../app/queries.js'
+import { UncheckedFiles } from '../../app/unchecked-files.js'
 import { ReportFieldsForm, ReportFieldsText } from '../../app/report-fields.js'
 import {
   documentKindOf,
@@ -681,6 +682,7 @@ function WritingStep({
           >
             {hoursLine ? 'Weitere Arbeitszeit eintragen' : 'Arbeitszeit eintragen'}
           </Button>
+          <ReportPhotoNote report={report} />
         </div>
       </Panel>
 
@@ -840,6 +842,16 @@ function ReportPhoto({ report }: { readonly report: RecordState }) {
       />
     </>
   )
+}
+
+/**
+ * The sentence for the photo beside the material, which has no room for one,
+ * where that photo is offered: with the job of the report on the device.
+ */
+function ReportPhotoNote({ report }: { readonly report: RecordState }) {
+  const job = useRecord('jobs', maybeText(report, 'jobId') ?? undefined)
+
+  return <UncheckedFiles asks={job !== undefined && job !== null} site />
 }
 
 function WorkDoneForm({

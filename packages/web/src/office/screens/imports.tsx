@@ -36,6 +36,7 @@ import { Check, Paperclip, Plus, RefreshCw, Upload } from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { UncheckedFiles } from '../../app/unchecked-files.js'
 import {
   applyImport,
   changeImport,
@@ -439,6 +440,7 @@ export function NewImportScreen() {
                 {String(importFileBytes / 1_000_000)} MB. Eine Datei, die nur Langtexte bringt, wird
                 nicht gebraucht.
               </p>
+              <UncheckedFiles asks={keeps} />
               {trouble ? (
                 <p role="alert" className="text-[13px] font-semibold text-conflict">
                   {trouble}

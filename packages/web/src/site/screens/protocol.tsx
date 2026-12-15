@@ -88,6 +88,7 @@ import {
   useApplianceTests,
 } from '../../app/appliances.js'
 import { useMay } from '../../app/queries.js'
+import { UncheckedFiles } from '../../app/unchecked-files.js'
 import { SiteHeader } from '../header.js'
 import { openTest } from './appliances.js'
 
@@ -1238,6 +1239,7 @@ function DefectPhoto({ record, jobId }: { readonly record: RecordState; readonly
           {said}
         </SiteText>
       ) : null}
+      <UncheckedFiles asks site />
     </div>
   )
 }

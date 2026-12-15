@@ -10,7 +10,12 @@ import { join } from 'node:path'
 import { type DynamicModule, type INestApplication, Module } from '@nestjs/common'
 import { APP_FILTER, APP_GUARD } from '@nestjs/core'
 import { Test } from '@nestjs/testing'
-import { largestFileBytes, type MemberIdentity, type TenantId } from '@opengewerk/platform-domain'
+import {
+  fileNotChecked,
+  largestFileBytes,
+  type MemberIdentity,
+  type TenantId,
+} from '@opengewerk/platform-domain'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -985,6 +990,26 @@ describe('a file the virus scanner looks at', () => {
       await small.close()
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it('names the file in the refusal when the scanner had it, and not when it never reached it (#1285)', async () => {
+    const had = await upload(Buffer.from('KEIN PLATZ beim Scan'), 'text/plain', 'mia', 503, scanned)
+    const unreached = await upload(
+      Buffer.from('ZU GROSS beim Scan'),
+      'text/plain',
+      'mia',
+      503,
+      scanned,
+    )
+
+    // A device goes on with the next file over the first, and stops its
+    // round over the second, which every file would get alike.
+    expect(had).toMatchObject({ code: fileNotChecked })
+    expect(had.message).toBe(
+      'Der Virenscanner konnte die Datei nicht prüfen. Der Virenscanner meldete einen Fehler bei der ' +
+        'Prüfung. Sie ist nicht gespeichert; ein neuer Versuch geht später.',
+    )
+    expect(unreached).not.toHaveProperty('code')
   })
 
   it('is stored when the scanner finds nothing', async () => {

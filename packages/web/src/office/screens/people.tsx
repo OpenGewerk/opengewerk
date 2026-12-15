@@ -8,6 +8,7 @@ import {
 import { useParams } from '@tanstack/react-router'
 
 import { useMay } from '../../app/queries.js'
+import { UncheckedFiles } from '../../app/unchecked-files.js'
 
 /**
  * The files of the people who work for the business (#287) on the screens of
@@ -44,7 +45,15 @@ export function PersonFileScreen() {
   const { personId } = useParams({ strict: false }) as { personId?: string }
   const mayWrite = useMay('person.write')
 
-  return <PersonScreen {...peopleScreen} mayWrite={mayWrite} personId={personId ?? ''} />
+  return (
+    <PersonScreen
+      {...peopleScreen}
+      mayWrite={mayWrite}
+      personId={personId ?? ''}
+      // The certificate of a qualification is a file from outside (#1284).
+      fileNote={<UncheckedFiles asks={mayWrite} />}
+    />
+  )
 }
 
 export function NewPersonFileScreen() {

@@ -36,6 +36,7 @@ import {
 } from './store.js'
 import {
   AnsweredForAnotherAccount,
+  isFileNotChecked,
   isForbidden,
   isOtherAccount,
   isRefusedForGood,
@@ -505,6 +506,14 @@ export class SyncClient {
   private wanted = false
   /** Whether the server said "not now" to a file in the round under way. */
   private filesDeferred = false
+  /**
+   * The files the virus scanner had and could not check (#1285), by hash:
+   * sent after the others in the rounds that follow, so that a file that is
+   * always refused takes neither their turn nor their share of the hour. In
+   * the order they were last refused, each refusal putting its file at the
+   * end, so that two refused every time cannot keep a third from its turn.
+   */
+  private readonly notCheckedFiles = new Set<string>()
   private stopListening: (() => void) | null = null
 
   private constructor(
@@ -1819,12 +1828,26 @@ export class SyncClient {
    * the device and the next exchange sends it, and so do the files after it,
    * which would get the same answer; the push and the pull go on, and hold
    * back what names a file still waiting;
-   * the answer comes back to be said once the round is through. Before
+   * the answer comes back to be said once the round is through. A 503 that
+   * says the scanner had this file and could not check it (`isFileNotChecked`)
+   * is about the file alone: the round goes on with the next, and the file
+   * is sent after the others from then on (#1285). Once in a round: a second
+   * file refused alike says the scanner fails on every file, and the round
+   * ends there. What names the file still waits behind it, and so does every
+   * operation after that (`ready`, opengewerk#939); the bytes of the others
+   * are on the server when it goes. Before
    * opengewerk#340 it stopped the whole exchange, and a device went without
    * the work of the next day for as long as one file waited (#120).
    */
   private async uploadFiles(): Promise<RequestRefused | null> {
-    const waiting = await this.store.waitingFiles()
+    const listed = await this.store.waitingFiles()
+    // In their order, and those the scanner could not check behind the rest,
+    // the one refused longest ago first.
+    const byHash = new Map(listed.map((file) => [file.sha256, file]))
+    const waiting = [
+      ...listed.filter((file) => !this.notCheckedFiles.has(file.sha256)),
+      ...[...this.notCheckedFiles].flatMap((sha256) => byHash.get(sha256) ?? []),
+    ]
     let notNow: RequestRefused | null = null
 
     if (waiting.length === 0) {
@@ -1837,6 +1860,10 @@ export class SyncClient {
       throw new Error('Dieser Abgleich kann keine Dateien hochladen.')
     }
 
+    // Whether one file has been let pass this round: a second the scanner
+    // cannot check says the scanner fails on every file, and the round ends.
+    let passedOne = false
+
     for (const file of waiting) {
       try {
         await this.transport.upload(file.sha256, file.bytes, file.mediaType, this.store.owner)
@@ -1846,11 +1873,28 @@ export class SyncClient {
         // untrusted address that the next attempt may no longer have. A 409
         // says another account is signed in than the one the file waits for:
         // it waits on, for its person.
-        // An answer for the whole server, not for this file: the others would
-        // get the same one, so the round of uploads ends here, and the push
-        // and the pull go on.
+        // "Not now" for the whole server: the others would get the same
+        // answer, so the round of uploads ends here, and the push and the
+        // pull go on. One about this file alone lets the next one go.
         if (error instanceof RequestRefused && !isRefusedForGood(error)) {
           notNow = error
+
+          // About this file alone: it waits, and the next one is sent; once
+          // in a round, as a scanner that fails on every file says so for
+          // each, and it would otherwise take all of them and their hour.
+          if (isFileNotChecked(error)) {
+            // Behind the others next time, the second as well, so that a
+            // file not tried yet comes ahead of both; and at the end of
+            // those refused before, taken out and put back in.
+            this.notCheckedFiles.delete(file.sha256)
+            this.notCheckedFiles.add(file.sha256)
+
+            if (!passedOne) {
+              passedOne = true
+
+              continue
+            }
+          }
 
           break
         }
@@ -1866,6 +1910,7 @@ export class SyncClient {
       }
 
       await this.store.fileSent(file.sha256)
+      this.notCheckedFiles.delete(file.sha256)
     }
 
     // Counted again rather than set to nothing: a photo taken while this ran

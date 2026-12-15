@@ -47,6 +47,7 @@ import {
 } from '../../app/defects.js'
 import { noteMoment } from '../../app/job-notes.js'
 import { useMay } from '../../app/queries.js'
+import { UncheckedFiles } from '../../app/unchecked-files.js'
 import { SiteHeader } from '../header.js'
 
 /**
@@ -348,6 +349,7 @@ export function SiteNewDefectScreen() {
           <SiteText muted size={15}>
             Die Fotos liegen danach bei den Dateien des Auftrags und gehören zu diesem Mangel.
           </SiteText>
+          <UncheckedFiles asks site />
         </div>
       </Panel>
 
@@ -513,6 +515,7 @@ export function SiteDefectScreen() {
               cameraTone="secondary"
               height={48}
               keepChoice={false}
+              site
             />
           ) : null}
         </div>

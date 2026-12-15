@@ -1,5 +1,6 @@
 import {
   type DeviceId,
+  fileNotChecked,
   type Operation,
   type OperationId,
   workingAsHeader,
@@ -12,6 +13,7 @@ import {
   AnsweredForAnotherAccount,
   directWrite,
   httpTransport,
+  isFileNotChecked,
   isOtherAccount,
   onOtherAccount,
   refusalOf,
@@ -282,6 +284,35 @@ describe('the account a request names', () => {
     stop()
     await expect(request('/staff')).rejects.toBeInstanceOf(RequestRefused)
     expect(heard).toBe(2)
+  })
+
+  it('knows the 503 of an upload the scanner had and could not check, as the server sends it (#1285)', async () => {
+    const answer = (status: number, body: unknown) => () =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+    const refusedBy = async (status: number, body: unknown) => {
+      vi.stubGlobal('fetch', answer(status, body))
+
+      return httpTransport.upload?.('a'.repeat(64), new ArrayBuffer(1), 'text/plain').then(
+        () => null,
+        (error: unknown) => error,
+      )
+    }
+
+    const message = 'Der Virenscanner konnte die Datei nicht prüfen.'
+
+    expect(
+      isFileNotChecked(await refusedBy(503, { statusCode: 503, code: fileNotChecked, message })),
+    ).toBe(true)
+    // Nest's own 503 and any other status with the code are about the server.
+    expect(isFileNotChecked(await refusedBy(503, { statusCode: 503, message }))).toBe(false)
+    expect(
+      isFileNotChecked(await refusedBy(429, { statusCode: 429, code: fileNotChecked, message })),
+    ).toBe(false)
   })
 
   it('heard as another account signed in past `request` tells whoever listens as well', () => {

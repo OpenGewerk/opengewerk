@@ -47,7 +47,7 @@ export function JobFiles({ job }: { readonly job: RecordState }) {
     <Panel title="Fotos und Dateien">
       <div className="flex flex-col gap-2">
         {writes ? (
-          <AddFiles camera cameraTone="secondary" keepChoice={false} home={homeOf(job)} />
+          <AddFiles camera cameraTone="secondary" keepChoice={false} site home={homeOf(job)} />
         ) : null}
         <AttachmentList
           attachments={attachments}
@@ -86,7 +86,7 @@ export function SiteFilesScreen() {
   return (
     <SiteScreen>
       <SiteHeader title="Fotos und Dateien" sub={text(job, 'designation')} />
-      {writes ? <AddFiles camera height={56} home={homeOf(job)} /> : null}
+      {writes ? <AddFiles camera height={56} site home={homeOf(job)} /> : null}
       {reads ? (
         <Panel>
           <AttachmentList
