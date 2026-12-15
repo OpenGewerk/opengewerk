@@ -286,6 +286,12 @@ describe('the task about refused files', () => {
     expect(findingLine('Max Monteur', file)).toContain('- Max Monteur: Probe-Signatur')
     // A name without a break keeps its spaces.
     expect(findingLine('Max  Monteur', file)).toContain('- Max  Monteur: Probe-Signatur')
+
+    // A name of many spaces costs one pass, not one for every space.
+    const started = performance.now()
+
+    findingLine(`A${' '.repeat(60_000)}B`, file)
+    expect(performance.now() - started).toBeLessThan(100)
   })
 
   it('leaves a task somebody made by hand with the same title as it is', async () => {

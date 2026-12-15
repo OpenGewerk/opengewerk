@@ -352,6 +352,8 @@ export class ArticleImportsController {
       )
     }
 
+    // The time of the scan starts before the first look at the room (#340).
+    const since = performance.now()
     const counted = await this.limits.admit(identity, bytes.byteLength)
 
     // Through the virus scanner like every file from outside (#340).
@@ -362,6 +364,7 @@ export class ArticleImportsController {
       bytes,
       this.infected.handle,
       counted,
+      since,
     )
 
     // Into the store first, then the row, as the foundation does.

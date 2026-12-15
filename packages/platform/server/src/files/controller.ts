@@ -103,11 +103,13 @@ export async function scanBeforeStoring(
   bytes: Uint8Array,
   infected: InfectedFileHandler | undefined,
   admission?: Admission,
+  since = performance.now(),
 ): Promise<void> {
-  // One time for the place, the scan and the room after it, so that the
-  // answer comes before the proxy gives up: a file stored after a 504 would
-  // be stored where the sender was told it was not.
-  const until = performance.now() + scanSlots.limits.waitMs + scannerWaitMs + afterScanMs
+  // One time for the place, the scan and the room after it, from `since`,
+  // which the route takes before `admit` asks the room the first time, so
+  // that the answer comes before the proxy gives up: a file stored after a
+  // 504 would be stored where the sender was told it was not.
+  const until = since + scanSlots.limits.waitMs + scannerWaitMs + afterScanMs
   let result: ScanResult
 
   try {
@@ -164,6 +166,17 @@ export async function scanBeforeStoring(
     // The scan took a while, and others may have stored meanwhile: the room
     // is asked again, and a file without room is the server's doing.
     if (scanner.switchedOn && admission) {
+      // Past the time already, after a slow first look at the room and a
+      // long scan: not stored, as the proxy may have answered for it.
+      if (performance.now() >= until) {
+        admission.release()
+
+        throw new ServiceUnavailableException(
+          'Die Prüfung der Datei hat länger gedauert, als eine Anfrage dauern darf. Sie ist ' +
+            'nicht gespeichert; ein neuer Versuch geht später.',
+        )
+      }
+
       let gaveUp: ReturnType<typeof setTimeout> | undefined
 
       try {
@@ -318,6 +331,8 @@ function filesController(right: string): Type<unknown> {
 
           const declared = request.header('x-media-type') ?? ''
 
+          // The time of the scan starts before the first look at the room (#340).
+          const since = performance.now()
           const counted = await this.limits.admit(identity, bytes.byteLength)
 
           // Checked before it is stored, and refused with a finding (#340). A
@@ -329,6 +344,7 @@ function filesController(right: string): Type<unknown> {
             bytes,
             this.infected.handle,
             counted,
+            since,
           )
 
           return { bytes, declared }

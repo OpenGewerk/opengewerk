@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { importFileBytes, largestFileBytes } from '@opengewerk/domain'
+import { importFileBytes } from '@opengewerk/domain'
 import {
   afterScanMs,
   largestUnpackedBytes,
@@ -52,9 +52,10 @@ describe('the limits of the virus scanner', () => {
     expect(size('MaxFileSize')).toBeGreaterThan(Math.max(largestPacked, largestUnpackedBytes))
     expect(size('MaxScanSize')).toBeGreaterThan(largestPacked + largestUnpackedBytes)
     expect(size('PCREMaxFileSize')).toBeGreaterThanOrEqual(size('MaxFileSize'))
-    // The normalised checks of HTML and scripts reach past every file but a delivery.
+    // The normalised checks of HTML and scripts reach as far as any file,
+    // unpacked ones included.
     for (const name of ['MaxHTMLNormalize', 'MaxHTMLNoTags', 'MaxScriptNormalize']) {
-      expect(size(name)).toBeGreaterThan(largestFileBytes)
+      expect(size(name)).toBeGreaterThanOrEqual(size('MaxFileSize'))
     }
     expect(configuration).toMatch(/^AlertExceedsMax yes$/m)
     // An archive behind a password is reported and refused, not passed as clean.
