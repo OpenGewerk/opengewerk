@@ -61,6 +61,8 @@ export * from './model/mail-signature.js'
 export * from './model/membership.js'
 export * from './model/number-range.js'
 export * from './model/payment.js'
+// The cash book of #336.
+export * from './model/cash-book.js'
 export * from './model/payment-term.js'
 export * from './model/person.js'
 export * from './model/installation-label.js'
@@ -118,6 +120,8 @@ export * from './journal/journal.js'
 export * from './journal/document-posting.js'
 // How the payments of #327 book.
 export * from './journal/payment-posting.js'
+// How the lines of the cash book of #336 book.
+export * from './journal/cash-posting.js'
 export * from './deadlines/core.js'
 export * from './deadlines/deadline.js'
 // The kind, the registry and its factory share their names with the general

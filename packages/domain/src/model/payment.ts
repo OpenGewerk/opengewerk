@@ -19,7 +19,12 @@ export interface Payment {
   /** Gross, in cents, and always more than nothing: a payment of nothing is no payment. */
   readonly amountCents: number
   readonly receivedOn: IsoDate
-  /** The account it came in on; only the bank until the cash book (#336). */
+  /**
+   * The account it came in on: the bank, the cash for an invoice paid in cash
+   * (#336), or money in transit for cash a technician took, until the office
+   * counts it into the cash. One on the cash or in transit is reversed in the
+   * cash book, with its line.
+   */
   readonly account: PaymentAccount
   /**
    * Whether it books into the journal: `outside` when it was recorded before
@@ -30,7 +35,7 @@ export interface Payment {
   readonly reversedOn: IsoDate | null
 }
 
-export const paymentAccounts = ['bank'] as const
+export const paymentAccounts = ['bank', 'cash', 'transit'] as const
 
 export type PaymentAccount = (typeof paymentAccounts)[number]
 

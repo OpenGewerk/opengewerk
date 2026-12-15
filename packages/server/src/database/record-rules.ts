@@ -13,6 +13,7 @@ import {
   gridOperatorReferenceProblem,
   inverterLinkProblem,
   jobNoteProblem,
+  cashNoteProblem,
   linePositionProblem,
   lineTextProblem,
   locationProblem,
@@ -278,6 +279,11 @@ const rules: RecordRules = {
           endLongitudeMicro: at('endLongitudeMicro'),
         }),
     },
+  ],
+  // A note of cash (#336): an amount above nothing, and the moment it was noted.
+  cash_notes: [
+    { fields: ['amountCents'], problem: (at) => cashNoteProblem(at('amountCents')) },
+    { fields: ['receivedAt'], problem: (at) => noteTimeProblem(at('receivedAt')) },
   ],
   job_notes: [
     { fields: ['text'], problem: (at) => jobNoteProblem(at('text')) },

@@ -33,8 +33,9 @@ import { documents } from './documents.js'
  *
  * On the server only, like the documents' snapshots: a payment is recorded in
  * the office with a connection, and nothing on site reads it. When the bank is
- * matched (#333), the matching records payments here as well. For now the
- * bank is the only account; cash comes with the cash book (#336).
+ * matched (#333), the matching records payments here as well. On the cash
+ * account or in transit, a payment comes from the cash book (#336) and is
+ * reversed there, with its line.
  */
 export const payments = pgTable(
   'payments',
@@ -59,7 +60,7 @@ export const payments = pgTable(
       name: 'payments_customer_in_tenant',
     }).onDelete('restrict'),
     check('payments_amount_positive', sql`${table.amountCents} > 0`),
-    check('payments_account_known', sql`${table.account} in ('bank')`),
+    check('payments_account_known', sql`${table.account} in ('bank', 'cash', 'transit')`),
     check('payments_journal_known', sql`${table.journal} in ('booked', 'outside', 'pending')`),
     check(
       'payments_reversed_together',

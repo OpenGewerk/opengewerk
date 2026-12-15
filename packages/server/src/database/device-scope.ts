@@ -130,6 +130,7 @@ function movingKeys(places: Places, userId: string): readonly MovingKey[] {
     key('jobs', 'installation_id', undefined, jobs),
     key('job_assignments', 'job_id', jobs),
     key('job_notes', 'job_id', jobs),
+    key('cash_notes', 'job_id', jobs),
     key('early_start_requests', 'job_id', jobs),
     key('appointments', 'job_id', jobs, appointments),
     key('appointment_people', 'appointment_id', appointments),
@@ -423,6 +424,7 @@ export const scopedEntities: readonly string[] = [
   'jobs',
   'job_assignments',
   'job_notes',
+  'cash_notes',
   'defects',
   'defect_steps',
   'early_start_requests',
@@ -495,6 +497,8 @@ export function narrowedTo(scope: DeviceScope, entity: string): SQL | undefined 
     appointments: sql`${column('job_id')} in ${jobs}`,
     appointment_people: sql`${column('appointment_id')} in ${appointments}`,
     job_notes: sql`${column('job_id')} in ${jobs}`,
+    // The cash noted at its jobs (#336), to say on site what is still to hand over.
+    cash_notes: sql`${column('job_id')} in ${jobs}`,
     // The defects of its jobs and of the installations it holds (#311), with
     // their steps: recorded and taken on site without a network.
     defects: sql`(${column('job_id')} in ${jobs} or ${column('installation_id')} in ${installations})`,
@@ -681,6 +685,7 @@ export function restrictedOut(restricted: RestrictedOnDevices, entity: string): 
     jobs: sql`${column('id')} in ${jobs}`,
     job_assignments: sql`${column('job_id')} in ${jobs}`,
     job_notes: sql`${column('job_id')} in ${jobs}`,
+    cash_notes: sql`${column('job_id')} in ${jobs}`,
     defects: sql`${column('id')} in ${defects}`,
     defect_steps: sql`${column('defect_id')} in ${defects}`,
     early_start_requests: sql`${column('job_id')} in ${jobs}`,

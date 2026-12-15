@@ -1000,6 +1000,7 @@ async function bookReceipt(
     bookedOn: await firstOpenDayFrom(tx, chart, payment.receivedOn as IsoDate),
     documentDate: payment.receivedOn as IsoDate,
     amountCents: payment.amountCents,
+    account: payment.account as PaymentAccount,
     text,
   })
 
@@ -1048,6 +1049,11 @@ export async function recordPayment(
   today: IsoDate,
   /** What else the key is the key of: the invoice at whose card it was sent. */
   keyScope = '',
+  /**
+   * The account the money came in on. The cash and money in transit only
+   * from the cash book (#336), which writes its line in the same transaction.
+   */
+  account: PaymentAccount = 'bank',
 ): Promise<RecordedPayment> {
   const key = requestKey(input.key, tenantId, keyScope)
   const problem = paymentProblem(input, today)
@@ -1206,7 +1212,7 @@ export async function recordPayment(
       customerId: customer.id,
       amountCents,
       receivedOn,
-      account: 'bank',
+      account,
       journal: chart === null ? 'outside' : 'booked',
     })
     .onConflictDoNothing({ target: payments.id })
@@ -1763,6 +1769,8 @@ export async function reversePayment(
   paymentId: string,
   today: IsoDate,
   confirmed: { readonly creditCents?: unknown; readonly releasedCents?: unknown } = {},
+  /** Whether the cash book reverses it, with its line (#336). */
+  fromCashBook = false,
 ): Promise<Payment> {
   // Refused before anything is locked when a final invoice keeps it already:
   // a cancellation of that final invoice holds it and would wait for the
@@ -1791,6 +1799,15 @@ export async function reversePayment(
 
   if (found.reversedAt !== null) {
     throw new PaymentRefused('Die Zahlung ist schon storniert.')
+  }
+
+  // Cash came into the cash book with a line, and goes out of it with one
+  // (#336): reversed here, the book would still count money no payment stands
+  // for.
+  if (found.account !== 'bank' && !fromCashBook) {
+    throw new PaymentRefused(
+      'Diese Zahlung kam bar und wird im Kassenbuch storniert, zusammen mit ihrer Zeile.',
+    )
   }
 
   // A credit set off between reading the invoices and locking the payment

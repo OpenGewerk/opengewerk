@@ -24,6 +24,9 @@ import { type RetentionKind, retentionOf } from './retention.js'
  * - `warranty`: the warranty of a job of it runs (#310), until its last day.
  * - `open_credit`: a payment of it left a credit that is neither set off nor
  *   paid back (#327): the business still owes it money.
+ * - `cash_with_technician`: a technician noted cash it paid at a job, and the
+ *   office has not taken it into the cash book yet (#336): money it paid that
+ *   is recorded nowhere else.
  *
  * The first two and the last hold it for as long as they last, which nobody
  * knows; the other two until a day.
@@ -34,6 +37,7 @@ export const customerHoldKinds = [
   'retention',
   'warranty',
   'open_credit',
+  'cash_with_technician',
 ] as const
 
 export type CustomerHoldKind = (typeof customerHoldKinds)[number]
@@ -57,6 +61,8 @@ export interface CustomerFacts {
   readonly runningContracts: number
   /** Payments of it, not reversed, with a credit left over (#327). */
   readonly openCredits: number
+  /** Notes of cash it paid at a job that the office has not taken (#336). */
+  readonly cashWithTechnician?: number
 }
 
 const invoices: ReadonlySet<DocumentKind> = new Set<DocumentKind>([
@@ -156,6 +162,10 @@ export function customerHolds(
     holds.push({ kind: 'open_credit', until: null })
   }
 
+  if ((facts.cashWithTechnician ?? 0) > 0) {
+    holds.push({ kind: 'cash_with_technician', until: null })
+  }
+
   return holds
 }
 
@@ -199,6 +209,8 @@ export function customerHoldSentence(hold: CustomerHold): string {
       return `Die Gewährleistung läuft bis ${germanDay(hold.until as IsoDate)}.`
     case 'open_credit':
       return 'Der Kunde hat noch ein Guthaben, das weder verrechnet noch zurückgezahlt ist.'
+    case 'cash_with_technician':
+      return 'Ein Monteur hat Bargeld des Kunden vermerkt, das noch nicht im Kassenbuch steht.'
   }
 }
 

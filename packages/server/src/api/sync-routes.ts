@@ -114,6 +114,12 @@ export function permissionFor(
     return 'job.progress'
   }
 
+  // Cash a customer paid at the job (#336), noted by the technician on it
+  // like a note. Removing it goes through its own route.
+  if (entity === 'cash_notes' && kind === 'create') {
+    return 'job.progress'
+  }
+
   // A defect and its steps (#311) are what turned up on site and what became
   // of it: the technician on the job records them, like a note. Correcting or
   // removing a defect asks for the right on the job itself, below.
@@ -188,6 +194,9 @@ export function permissionFor(
     // A note is never changed (#220); a change sent anyway asks for the
     // right on the job itself, and the policy answers it `online_only`.
     job_notes: 'job.write',
+    // A note of cash is never changed on site (#336); the policy answers a
+    // change sent anyway `online_only`.
+    cash_notes: 'job.write',
     // A defect is corrected or removed in the office (#311); a step is never
     // changed, and the policy answers a change sent anyway `online_only`.
     defects: 'job.write',

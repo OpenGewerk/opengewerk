@@ -31,6 +31,7 @@ import type {
   Appointment,
   AppointmentPerson,
   JobNote,
+  CashNote,
   Defect,
   DefectStepEntry,
   Letterhead,
@@ -100,6 +101,7 @@ import type {
   appointments,
   appointmentPeople,
   jobNotes,
+  cashNotes,
   defects,
   defectSteps,
   jobs,
@@ -229,6 +231,7 @@ export type SiteAccessRevealMatches = Assert<
   Exact<typeof siteAccessReveals.$inferSelect, SiteAccessReveal>
 >
 export type JobNoteMatches = Assert<Exact<typeof jobNotes.$inferSelect, JobNote>>
+export type CashNoteMatches = Assert<Exact<typeof cashNotes.$inferSelect, CashNote>>
 export type DefectMatches = Assert<Exact<typeof defects.$inferSelect, Defect>>
 export type DefectStepMatches = Assert<Exact<typeof defectSteps.$inferSelect, DefectStepEntry>>
 export type DocumentMatches = Assert<Exact<typeof documents.$inferSelect, Document>>

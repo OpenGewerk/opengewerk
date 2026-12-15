@@ -1317,6 +1317,13 @@
       "when": 1797278129964,
       "tag": "0187_bookkeeping_role",
       "breakpoints": true
+    },
+    {
+      "idx": 188,
+      "version": "7",
+      "when": 1797326099737,
+      "tag": "0188_cash_book",
+      "breakpoints": true
     }
   ]
 }

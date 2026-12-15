@@ -31,6 +31,7 @@ export const syncEntityNames: Readonly<Record<string, string>> = {
   attachment_versions: 'Fassung einer Datei',
   time_entries: 'Zeiteintrag',
   job_notes: 'Notiz',
+  cash_notes: 'Vermerk über Bargeld',
   defects: 'Mangel',
   defect_steps: 'Schritt eines Mangels',
   early_start_requests: 'Verlangen auf vorzeitigen Beginn',

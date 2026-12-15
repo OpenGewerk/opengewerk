@@ -755,6 +755,38 @@ const crossings: readonly {
                     '2026-09-01', '{"netCents":84,"taxCents":16,"grossCents":100,"byRate":[]}'::jsonb)`,
   },
   {
+    // The cash book (#336): a note of cash at a job of its own business, and
+    // a line naming a payment, a note, a line and a booking of its own.
+    key: 'cash_notes_job_in_tenant',
+    write: (own, other) =>
+      sql`insert into cash_notes (tenant_id, job_id, amount_cents, received_at)
+            values (${own.tenant}, ${other.job}, 100, now())`,
+  },
+  {
+    key: 'cash_entries_payment_in_tenant',
+    write: (own, other) =>
+      sql`insert into cash_entries (tenant_id, number, kind, "on", amount_cents, payment_id)
+            values (${own.tenant}, 90, 'invoice', '2026-09-01', 100, ${other.payment})`,
+  },
+  {
+    key: 'cash_entries_note_in_tenant',
+    write: (own, other) =>
+      sql`insert into cash_entries (tenant_id, number, kind, "on", amount_cents, payment_id, note_id)
+            values (${own.tenant}, 91, 'handover', '2026-09-01', 100, ${own.payment}, ${other.cashNote})`,
+  },
+  {
+    key: 'cash_entries_reverses_in_tenant',
+    write: (own, other) =>
+      sql`insert into cash_entries (tenant_id, number, kind, "on", amount_cents, reverses_id)
+            values (${own.tenant}, 92, 'reversal', '2026-09-01', -100, ${other.cashEntry})`,
+  },
+  {
+    key: 'cash_entries_booking_in_tenant',
+    write: (own, other) =>
+      sql`insert into cash_entries (tenant_id, number, kind, "on", amount_cents, journal_entry_id)
+            values (${own.tenant}, 93, 'contribution', '2026-09-01', 100, ${other.journalEntry})`,
+  },
+  {
     // The Mahnwesen (#328): a customer's way of dunning, an invoice held back
     // and what a reminder asks for, each of its own business.
     key: 'customer_dunning_customer_in_tenant',
@@ -1790,6 +1822,9 @@ interface Planted {
   /** A payment of the customer above, outside the journal, and its allocation to the document above (#327). */
   readonly payment: string
   readonly allocation: string
+  /** A note of cash at the job above and a line of the cash book (#336). */
+  readonly cashNote: string
+  readonly cashEntry: string
   readonly invitation: string
   readonly task: string
   readonly mail: string
@@ -1948,6 +1983,15 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
     "insert into jobs (tenant_id, customer_id, kind, designation) values ($1, $2, 'service', 'Sicherung Küche')",
     [tenant, consumer],
   )
+  const cashNote = await one(
+    'insert into cash_notes (tenant_id, job_id, amount_cents, received_at) values ($1, $2, 100, now())',
+    [tenant, serviceCall],
+  )
+  const cashEntry = await one(
+    `insert into cash_entries (tenant_id, number, kind, "on", amount_cents)
+       values ($1, 1, 'contribution', '2026-09-01', 100)`,
+    [tenant],
+  )
   const fileHash = hash(`logo-${slug}`)
   const file = await one(
     "insert into files (tenant_id, sha256, size_bytes, media_type) values ($1, $2, 1, 'image/png')",
@@ -2053,6 +2097,8 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
       slug === 'nord' ? '1200' : '1800',
     ),
     payment,
+    cashNote,
+    cashEntry,
     allocation: await one(
       `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
          values ($1, $2, 'invoice', $3, 100, '2026-09-01')`,

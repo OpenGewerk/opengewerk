@@ -119,6 +119,16 @@ describe('what holds a customer', () => {
     ])
   })
 
+  it('is cash a technician noted and the office has not taken, on no day (#336)', () => {
+    expect(customerHolds({ ...nothing, cashWithTechnician: 1 }, today, shippedRules)).toEqual([
+      { kind: 'cash_with_technician', until: null },
+    ])
+    expect(customerHolds({ ...nothing, cashWithTechnician: 0 }, today, shippedRules)).toEqual([])
+    expect(customerHoldSentence({ kind: 'cash_with_technician', until: null })).toBe(
+      'Ein Monteur hat Bargeld des Kunden vermerkt, das noch nicht im Kassenbuch steht.',
+    )
+  })
+
   it('is a credit the business still owes, on no day (#327)', () => {
     expect(customerHolds({ ...nothing, openCredits: 1 }, today, shippedRules)).toEqual([
       { kind: 'open_credit', until: null },

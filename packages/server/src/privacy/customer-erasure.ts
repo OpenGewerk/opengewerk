@@ -208,6 +208,17 @@ export async function customerStandings(
     () => 1,
   )
 
+  // Cash a technician noted at a job of it and the office has not taken (#336).
+  const { rows: noted } = await tx.execute<{ customer_id: string }>(sql`
+    select j.customer_id
+      from cash_notes n join jobs j on j.id = n.job_id
+     where j.customer_id = any(${keyList}) and n.deleted_at is null and n.taken_at is null`)
+  const notedOf = grouped(
+    noted,
+    (row) => row.customer_id,
+    () => 1,
+  )
+
   const { rows: contacts } = await tx.execute<{ id: string; last_contact_on: string }>(sql`
     select c.id, greatest(
       (c.created_at at time zone 'Europe/Berlin')::date,
@@ -257,6 +268,7 @@ export async function customerStandings(
               openJobs: openOf.get(person.id)?.length ?? 0,
               runningContracts: runningOf.get(person.id)?.length ?? 0,
               openCredits: creditsOf.get(person.id)?.length ?? 0,
+              cashWithTechnician: notedOf.get(person.id)?.length ?? 0,
             },
             today,
             shippedRules,

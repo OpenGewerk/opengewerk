@@ -1,0 +1,688 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import { addDays, type IsoDate, type TenantId } from '@opengewerk/domain'
+import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
+import { sql } from 'drizzle-orm'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { todayInGermany } from '../today.js'
+import { ApiModule } from './api.module.js'
+import { as, testIdentities as identities } from './test-identity.js'
+import { invoiceable, readyToInvoice } from './test-invoice.js'
+
+/**
+ * The cash book of #336 (decided by Moritz on 15.12.2026): every movement of
+ * cash on a numbered line, booked and locked at once, the balance below
+ * nothing on no day, an invoice paid in cash as a payment on the cash
+ * account, and cash a technician noted at a job taken by the office: a
+ * payment on money in transit on the day the customer paid and a line moving
+ * it into the cash on the day it was handed over.
+ */
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+let storageRoot: string
+
+const standIn: Renderer = () => Promise.resolve(new TextEncoder().encode('%PDF-1.7 Probedruck'))
+const today = todayInGermany()
+const yesterday = addDays(today, -1)
+const twoDaysAgo = addDays(today, -2)
+
+interface Business {
+  readonly id: TenantId
+  readonly office: string
+  readonly owner: string
+  readonly customerId: string
+  readonly jobId: string
+}
+
+interface Line {
+  readonly id: string
+  readonly number: number
+  readonly kind: string
+  readonly on: string
+  readonly amountCents: number
+  readonly reversedBy: string | null
+  readonly paymentId: string | null
+  readonly invoiceNumber: string | null
+  readonly balanceCents: number
+}
+
+function http() {
+  return request(app.getHttpServer())
+}
+
+/** Somebody of a business with a name of their own, for who noted what. */
+function person(tenantId: TenantId, userId: string, ...roles: string[]) {
+  return JSON.stringify({ userId, tenantId, roles })
+}
+
+async function business(name: string): Promise<Business> {
+  const id = newId<'tenant'>() as TenantId
+
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [id, name])
+  await readyToInvoice(admin, id)
+  await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [id, 'skr03'])
+
+  const office = as(id, 'office')
+  const created = await http()
+    .post('/customers')
+    .set('x-test-identity', office)
+    .send({ kind: 'private', name: 'Familie Weber', ...invoiceable })
+    .expect(201)
+  const customerId = (created.body as { id: string }).id
+  const job = await http()
+    .post('/jobs')
+    .set('x-test-identity', office)
+    .send({ customerId, kind: 'project', designation: 'Wallbox Garage montieren' })
+    .expect(201)
+
+  const jobId = (job.body as { id: string }).id
+
+  // Two technicians on the job, so that a note has an author and another one.
+  for (const technician of ['jonas', 'mia']) {
+    await admin.query(
+      `insert into memberships (tenant_id, user_id, roles) values ($1, $2, '{technician}')`,
+      [id, technician],
+    )
+    await admin.query(
+      'insert into job_assignments (tenant_id, job_id, user_id) values ($1, $2, $3)',
+      [id, jobId, technician],
+    )
+  }
+
+  return { id, office, owner: as(id, 'owner'), customerId, jobId }
+}
+
+/** An issued invoice of 186,00 € gross. */
+async function invoice(of: Business): Promise<{ id: string; number: string }> {
+  const created = await http()
+    .post('/documents')
+    .set('x-test-identity', of.office)
+    .send({
+      customerId: of.customerId,
+      jobId: of.jobId,
+      kind: 'final_invoice',
+      documentDate: twoDaysAgo,
+      serviceFrom: twoDaysAgo,
+      serviceUntil: twoDaysAgo,
+    })
+    .expect(201)
+  const id = (created.body as { id: string }).id
+
+  await http()
+    .post(`/documents/${id}/lines`)
+    .set('x-test-identity', of.office)
+    .send({
+      designation: 'Wallbox anschließen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 15_630,
+    })
+    .expect(201)
+
+  const issued = await http()
+    .post(`/documents/${id}/issue`)
+    .set('x-test-identity', of.office)
+    .send({})
+    .expect(201)
+
+  return { id, number: (issued.body as { number: string }).number }
+}
+
+function write(of: Business, body: Record<string, unknown>, expected = 201) {
+  return http().post('/cash-book').set('x-test-identity', of.office).send(body).expect(expected)
+}
+
+interface Month {
+  openingCents: number
+  todayCents: number
+  lines: Line[]
+  notes: { id: string; amountCents: number; createdBy: string | null }[]
+}
+
+/** The months of the days the tests write on, one after the other: two at the start of a month. */
+async function book(of: Business): Promise<Month> {
+  const months = [...new Set([twoDaysAgo, yesterday, today].map((day) => day.slice(0, 7)))]
+  const read: Month[] = []
+
+  for (const month of months) {
+    const answer = await http()
+      .get(`/cash-book?month=${month}`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    read.push(answer.body as Month)
+  }
+
+  const last = read[read.length - 1] as Month
+
+  return { ...last, lines: read.flatMap((month) => month.lines) }
+}
+
+/** Debit less credit of an account over every booking of a business, up to a day. */
+async function balanceOf(of: Business, account: string, upTo = today): Promise<number> {
+  const { rows } = await admin.query<{ balance: string }>(
+    `select coalesce(sum(case l.side when 'debit' then l.amount_cents else -l.amount_cents end), 0) as balance
+       from journal_lines l join journal_entries e on e.id = l.entry_id
+      where e.tenant_id = $1 and l.account = $2 and e.booked_on <= $3`,
+    [of.id, account, upTo],
+  )
+
+  return Number(rows[0]?.balance ?? 0)
+}
+
+async function openOf(of: Business, documentId: string): Promise<number> {
+  const answer = await http()
+    .get('/payments/open-items')
+    .set('x-test-identity', of.office)
+    .expect(200)
+  const found = (
+    answer.body as { invoices: { documentId: string; openCents: number }[] }
+  ).invoices.find((item) => item.documentId === documentId)
+
+  return found?.openCents ?? 0
+}
+
+/** A note of cash as a technician's device sends it. */
+async function note(
+  of: Business,
+  userId: string,
+  amountCents: number,
+  receivedAt = `${yesterday}T13:10:00.000Z`,
+) {
+  const id = newId<'cash-note'>()
+  const answer = await http()
+    .post('/sync')
+    .set('x-test-identity', person(of.id, userId, 'technician'))
+    .send({
+      deviceId: `telefon-${userId}`,
+      operations: [
+        {
+          id: newId<'operation'>(),
+          entity: 'cash_notes',
+          recordId: id,
+          kind: 'create',
+          baseVersion: null,
+          patches: [
+            { field: 'jobId', from: null, to: of.jobId },
+            { field: 'amountCents', from: null, to: amountCents },
+            { field: 'receivedAt', from: null, to: receivedAt },
+          ],
+          recordedAt: receivedAt,
+        },
+      ],
+    })
+    .expect(201)
+
+  return {
+    id,
+    receipt: (answer.body as { receipts: { outcome: string; reason?: string }[] }).receipts[0],
+  }
+}
+
+let north: Business
+let south: Business
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+
+  for (const technician of ['jonas', 'mia']) {
+    await admin.query('insert into auth_users (id, name, email) values ($1, $2, $3)', [
+      technician,
+      technician,
+      `${technician}@kasse.example.de`,
+    ])
+  }
+  storageRoot = mkdtempSync(join(tmpdir(), 'opengewerk-kasse-'))
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [
+      ApiModule.create(database, identities, {
+        files: new FileStore(storageRoot),
+        renderer: standIn,
+      }),
+    ],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+  north = await business('Elektro Nord GmbH')
+  south = await business('Elektro Süd GmbH')
+})
+
+afterAll(async () => {
+  await app.close()
+  await database.close()
+  await admin.end()
+  rmSync(storageRoot, { recursive: true, force: true })
+})
+
+describe('the cash book', () => {
+  it('numbers its lines, keeps the balance after each and books each kind', async () => {
+    const of = await business('Elektro Eins GmbH')
+
+    await write(of, {
+      kind: 'contribution',
+      on: twoDaysAgo,
+      amountCents: 20_000,
+      text: 'Wechselgeld',
+    })
+    await write(of, {
+      kind: 'to_bank',
+      on: yesterday,
+      amountCents: 5_000,
+      text: 'Einzahlung Sparkasse',
+    })
+    await write(of, {
+      kind: 'receipt',
+      on: today,
+      amountCents: 2_856,
+      text: 'Kabelbinder an Laufkunden',
+      tax: 'standard',
+    })
+
+    const { lines: all, todayCents } = await book(of)
+
+    expect(all.map((line) => [line.number, line.kind, line.amountCents])).toEqual([
+      [1, 'contribution', 20_000],
+      [2, 'to_bank', -5_000],
+      [3, 'receipt', 2_856],
+    ])
+    expect(all.map((line) => line.balanceCents)).toEqual([20_000, 15_000, 17_856])
+    expect(todayCents).toBe(17_856)
+    // The cash in the journal is the cash book, and the rest went where it belongs.
+    expect(await balanceOf(of, '1000')).toBe(17_856)
+    expect(await balanceOf(of, '1890')).toBe(-20_000)
+    expect(await balanceOf(of, '1360')).toBe(5_000)
+    expect(await balanceOf(of, '8400')).toBe(-2_400)
+    expect(await balanceOf(of, '1776')).toBe(-456)
+  })
+
+  it('refuses a line that leaves the cash below nothing on any day, also one written for an earlier day', async () => {
+    const of = await business('Elektro Zwei GmbH')
+
+    await write(of, { kind: 'contribution', on: twoDaysAgo, amountCents: 10_000, text: '' })
+    await write(of, { kind: 'withdrawal', on: today, amountCents: 8_000, text: 'Privat' })
+
+    // Too much out of what is there today.
+    const over = await write(
+      of,
+      { kind: 'withdrawal', on: today, amountCents: 2_001, text: '' },
+      422,
+    )
+
+    expect((over.body as { message: string }).message).toContain('unter null')
+
+    // Yesterday the cash bears 5,00 € out, but then today ends below nothing.
+    await write(of, { kind: 'to_bank', on: yesterday, amountCents: 2_001, text: '' }, 422)
+    await write(of, { kind: 'to_bank', on: yesterday, amountCents: 2_000, text: '' })
+
+    expect((await book(of)).todayCents).toBe(0)
+    expect(await balanceOf(of, '1000')).toBe(0)
+  })
+
+  it('takes cash without an invoice only with its tax as the business stands that day', async () => {
+    const of = await business('Elektro Drei GmbH')
+
+    await http()
+      .post('/settings/parameters')
+      .set('x-test-identity', of.owner)
+      .send({ key: 'small_business.claimed', from: '2026-01-01', value: 1 })
+      .expect(201)
+
+    const taxed = await write(
+      of,
+      { kind: 'receipt', on: today, amountCents: 5_000, text: 'Kleinteile', tax: 'standard' },
+      422,
+    )
+
+    expect((taxed.body as { message: string }).message).toContain('Kleinunternehmerregelung')
+
+    await write(of, {
+      kind: 'receipt',
+      on: today,
+      amountCents: 5_000,
+      text: 'Kleinteile',
+      tax: 'small_business',
+    })
+
+    expect(await balanceOf(of, '8192')).toBe(-5_000)
+    // In the north no small business: that choice is refused.
+    await write(
+      north,
+      { kind: 'receipt', on: today, amountCents: 5_000, text: 'Kleinteile', tax: 'small_business' },
+      422,
+    )
+  })
+
+  it('settles an invoice paid in cash as a payment on the cash account', async () => {
+    const of = await business('Elektro Vier GmbH')
+    const paidInCash = await invoice(of)
+
+    await write(of, {
+      kind: 'invoice',
+      on: yesterday,
+      amountCents: 18_600,
+      text: '',
+      documentId: paidInCash.id,
+    })
+
+    const [line] = (await book(of)).lines
+
+    expect(line).toMatchObject({
+      kind: 'invoice',
+      amountCents: 18_600,
+      invoiceNumber: paidInCash.number,
+    })
+    expect(await openOf(of, paidInCash.id)).toBe(0)
+
+    const { rows } = await admin.query<{ account: string }>(
+      'select account from payments where id = $1',
+      [line?.paymentId],
+    )
+
+    expect(rows[0]?.account).toBe('cash')
+    expect(await balanceOf(of, '1000')).toBe(18_600)
+    expect(await balanceOf(of, '1400')).toBe(0)
+
+    // More than the invoice still asks for is refused, as under "Offene Posten".
+    await write(
+      of,
+      { kind: 'invoice', on: today, amountCents: 100, text: '', documentId: paidInCash.id },
+      422,
+    )
+  })
+
+  it('reverses an invoice paid in cash only in the cash book, payment and line together', async () => {
+    const of = await business('Elektro Fünf GmbH')
+    const paidInCash = await invoice(of)
+
+    await write(of, {
+      kind: 'invoice',
+      on: yesterday,
+      amountCents: 18_600,
+      text: '',
+      documentId: paidInCash.id,
+    })
+
+    const [line] = (await book(of)).lines
+    const outside = await http()
+      .post(`/payments/${line?.paymentId ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .send({})
+      .expect(422)
+
+    expect((outside.body as { message: string }).message).toContain('im Kassenbuch storniert')
+
+    await http()
+      .post(`/cash-book/${line?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .send({})
+      .expect(201)
+
+    const after = (await book(of)).lines
+
+    expect(after.map((entry) => [entry.number, entry.kind, entry.amountCents])).toEqual([
+      [1, 'invoice', 18_600],
+      [2, 'reversal', -18_600],
+    ])
+    expect(after[0]?.reversedBy).toBe(after[1]?.id)
+    expect(await openOf(of, paidInCash.id)).toBe(18_600)
+    expect(await balanceOf(of, '1000')).toBe(0)
+
+    // Once is enough, and a reversal is no line to reverse.
+    await http()
+      .post(`/cash-book/${line?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(422)
+    await http()
+      .post(`/cash-book/${after[1]?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(422)
+  })
+
+  it('refuses a reversal that would leave the cash below nothing', async () => {
+    const of = await business('Elektro Sechs GmbH')
+
+    await write(of, { kind: 'contribution', on: yesterday, amountCents: 10_000, text: '' })
+    await write(of, { kind: 'withdrawal', on: today, amountCents: 10_000, text: '' })
+
+    const [contribution] = (await book(of)).lines.filter((line) => line.kind === 'contribution')
+
+    await http()
+      .post(`/cash-book/${contribution?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(422)
+    expect(await balanceOf(of, '1000')).toBe(0)
+  })
+
+  it('starts from a cash balance taken over in an opening booking, which goes back only while the cash bears it', async () => {
+    const of = await business('Elektro Sieben GmbH')
+    const opened = await http()
+      .post('/journal/opening')
+      .set('x-test-identity', of.owner)
+      .send({
+        bookedOn: twoDaysAgo,
+        text: 'Kassenbestand aus der alten Kasse',
+        chart: 'skr03',
+        lines: [
+          { account: '1000', side: 'debit', amountCents: 8_850, taxKey: null },
+          { account: '9000', side: 'credit', amountCents: 8_850, taxKey: null },
+        ],
+      })
+      .expect(201)
+
+    expect(opened.status).toBe(201)
+    expect((await book(of)).todayCents).toBe(8_850)
+
+    await write(of, { kind: 'withdrawal', on: today, amountCents: 8_000, text: '' })
+
+    const { rows } = await admin.query<{ id: string }>(
+      "select id from journal_entries where tenant_id = $1 and kind = 'opening'",
+      [of.id],
+    )
+
+    await http()
+      .post(`/journal/${rows[0]?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.owner)
+      .send({ bookedOn: today })
+      .expect(409)
+  })
+
+  it('keeps every line as it was written, also against whoever owns the table', async () => {
+    await write(north, { kind: 'contribution', on: today, amountCents: 1_000, text: '' })
+
+    const { rows } = await admin.query<{ id: string }>(
+      'select id from cash_entries where tenant_id = $1 limit 1',
+      [north.id],
+    )
+
+    await expect(
+      admin.query('update cash_entries set amount_cents = 1 where id = $1', [rows[0]?.id]),
+    ).rejects.toThrow('weder geändert noch gelöscht')
+    await expect(
+      admin.query('delete from cash_entries where id = $1', [rows[0]?.id]),
+    ).rejects.toThrow('weder geändert noch gelöscht')
+  })
+
+  it('is read and written by whoever has the rights of the payments, and not by a technician', async () => {
+    await http().get('/cash-book').set('x-test-identity', as(north.id, 'technician')).expect(403)
+    await http()
+      .post('/cash-book')
+      .set('x-test-identity', as(north.id, 'technician'))
+      .send({ kind: 'contribution', on: today, amountCents: 100, text: '' })
+      .expect(403)
+    await http().get('/cash-book').set('x-test-identity', as(north.id, 'bookkeeping')).expect(200)
+  })
+
+  it('shows each business its own lines and notes only', async () => {
+    await write(south, { kind: 'contribution', on: today, amountCents: 4_200, text: 'Süden' })
+
+    const ofNorth = await book(north)
+
+    expect(ofNorth.lines.some((line) => line.amountCents === 4_200)).toBe(false)
+    expect((await book(south)).lines.map((line) => line.number)).toEqual([1])
+  })
+})
+
+describe('cash noted at a job', () => {
+  it('stands as with the technician until the office takes it, onto an invoice', async () => {
+    const of = await business('Elektro Acht GmbH')
+    const open = await invoice(of)
+    const noted = await note(of, 'jonas', 18_600)
+
+    expect(noted.receipt).toMatchObject({ outcome: 'applied' })
+
+    const before = await book(of)
+
+    expect(before.notes).toEqual([
+      expect.objectContaining({ id: noted.id, amountCents: 18_600, createdBy: 'jonas' }),
+    ])
+    // A note books nothing.
+    expect(await balanceOf(of, '1000')).toBe(0)
+    expect(await openOf(of, open.id)).toBe(18_600)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: open.id, on: today })
+      .expect(201)
+
+    const after = await book(of)
+
+    expect(after.notes).toEqual([])
+    expect(
+      after.lines.map((line) => [line.kind, line.on, line.amountCents, line.invoiceNumber]),
+    ).toEqual([['handover', today, 18_600, open.number]])
+    expect(await openOf(of, open.id)).toBe(0)
+
+    // Paid on the day the customer paid, into the cash on the day it was handed over.
+    const { rows } = await admin.query<{ account: string; received_on: string }>(
+      'select account, received_on::text from payments where tenant_id = $1',
+      [of.id],
+    )
+
+    expect(rows).toEqual([{ account: 'transit', received_on: yesterday }])
+    expect(await balanceOf(of, '1360', yesterday)).toBe(18_600)
+    expect(await balanceOf(of, '1000', yesterday)).toBe(0)
+    expect(await balanceOf(of, '1360')).toBe(0)
+    expect(await balanceOf(of, '1000')).toBe(18_600)
+
+    // Taken once.
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: today })
+      .expect(422)
+  })
+
+  it('becomes the credit of the customer when no invoice takes it, handed over no earlier than paid', async () => {
+    const of = await business('Elektro Neun GmbH')
+    const noted = await note(of, 'jonas', 5_000)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: twoDaysAgo })
+      .expect(422)
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: yesterday })
+      .expect(201)
+
+    const answer = await http()
+      .get('/payments/open-items')
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    expect((answer.body as { credits: { creditCents: number }[] }).credits).toEqual([
+      expect.objectContaining({ creditCents: 5_000 }),
+    ])
+  })
+
+  it('goes back to the technician when the line that took it is reversed', async () => {
+    const of = await business('Elektro Zehn GmbH')
+    const open = await invoice(of)
+    const noted = await note(of, 'jonas', 18_600)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: open.id, on: today })
+      .expect(201)
+
+    const [line] = (await book(of)).lines
+
+    await http()
+      .post(`/cash-book/${line?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    const after = await book(of)
+
+    expect(after.notes.map((item) => item.id)).toEqual([noted.id])
+    expect(await openOf(of, open.id)).toBe(18_600)
+    expect(await balanceOf(of, '1000')).toBe(0)
+    expect(await balanceOf(of, '1360')).toBe(0)
+  })
+
+  it('is removed by its author only, and only until the office took the money', async () => {
+    const of = await business('Elektro Elf GmbH')
+    const first = await note(of, 'jonas', 1_000)
+    const second = await note(of, 'jonas', 2_000)
+
+    // Another technician may not.
+    const foreign = await http()
+      .delete(`/cash-notes/${first.id}`)
+      .set('x-test-identity', person(of.id, 'mia', 'technician'))
+      .expect(422)
+
+    expect((foreign.body as { message: string }).message).toContain('wer ihn geschrieben hat')
+
+    await http()
+      .delete(`/cash-notes/${first.id}`)
+      .set('x-test-identity', person(of.id, 'jonas', 'technician'))
+      .expect(204)
+    await http()
+      .post(`/cash-notes/${second.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: today })
+      .expect(201)
+    await http()
+      .delete(`/cash-notes/${second.id}`)
+      .set('x-test-identity', person(of.id, 'jonas', 'technician'))
+      .expect(422)
+
+    // The database says the same to whoever bypasses the route.
+    await expect(
+      database.forTenant(
+        { tenantId: of.id, userId: 'jonas', roles: [], rights: [] } as never,
+        (tx) => tx.execute(sql`update cash_notes set deleted_at = now() where id = ${second.id}`),
+      ),
+    ).rejects.toThrow()
+    expect((await book(of)).notes).toEqual([])
+  })
+
+  it('is not taken by another business', async () => {
+    const noted = await note(north, 'jonas', 3_000)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', south.office)
+      .send({ documentId: null, on: today })
+      .expect(422)
+    expect((await book(north)).notes.map((item) => item.id)).toContain(noted.id)
+  })
+})

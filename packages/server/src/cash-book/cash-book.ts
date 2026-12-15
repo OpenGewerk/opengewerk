@@ -1,0 +1,762 @@
+import {
+  accountFor,
+  berlinClock,
+  type CashEntry,
+  type CashEntryKind,
+  cashEntryKindLabels,
+  cashEntryProblem,
+  type CashMovement,
+  cashPosting,
+  type CashPosting,
+  type CashReceiptTax,
+  type Chart,
+  firstDayBelowNothing,
+  type IsoDate,
+  type JournalEntryId,
+  shippedRules,
+  type TenantId,
+  type WrittenCashEntryKind,
+} from '@opengewerk/domain'
+import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+
+import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
+import { book, bookingOf, reverse } from '../database/journal.js'
+import { parameterAt } from '../database/parameters.js'
+import {
+  cashEntries,
+  cashNotes,
+  documents,
+  jobs,
+  journalEntries,
+  journalLines,
+  paymentAllocations,
+} from '../database/schema/index.js'
+import { PaymentRefused, recordPayment, reversePayment } from '../payments/payments.js'
+
+/**
+ * The cash book of #336 (decided by Moritz on 15.12.2026): every movement of
+ * cash on a line of its own, numbered from 1 per business, booked and locked
+ * the moment it is written. A wrong line is cancelled by a reversal, and the
+ * balance falls below nothing on no day.
+ *
+ * Every write holds the cash book of the business for the rest of its
+ * transaction: the number, the balance and the line belong together, and two
+ * writes at the same moment would otherwise draw one number twice or judge the
+ * balance each without the other.
+ */
+
+/** A line or a note the cash book turned away, with the sentence for the office. */
+export class CashBookRefused extends Error {}
+
+async function holdCashBook(tx: TenantTransaction, tenantId: TenantId): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`cash:${tenantId}`}, 0))`)
+}
+
+async function chartOrRefuse(tx: TenantTransaction): Promise<Chart> {
+  const chart = await chosenChartOf(tx)
+
+  if (chart === null) {
+    throw new CashBookRefused(
+      'Das Kassenbuch bucht jede Zeile. Erst unter Einstellungen den Kontenrahmen wählen.',
+    )
+  }
+
+  return chart
+}
+
+/**
+ * The opening bookings on the cash account with their reversals: the balance
+ * the book starts from, a cash balance taken over from earlier books.
+ */
+async function openingsOf(tx: TenantTransaction, chart: Chart | null): Promise<CashMovement[]> {
+  if (chart === null) {
+    return []
+  }
+
+  const { rows } = await tx.execute<{
+    booked_on: string
+    account: string
+    side: string
+    amount_cents: number | string
+  }>(sql`
+    select e.booked_on::text as booked_on, l.account, l.side, l.amount_cents
+      from ${journalEntries} e
+      join ${journalLines} l on l.entry_id = e.id
+     where e.kind = 'opening'
+        or (e.kind = 'reversal'
+            and exists (select 1 from ${journalEntries} o where o.id = e.reverses_id and o.kind = 'opening'))`)
+
+  return rows.flatMap((row) => {
+    const day = row.booked_on as IsoDate
+
+    return row.account === accountFor(chart, 'cash', day).number
+      ? [{ on: day, amountCents: (row.side === 'debit' ? 1 : -1) * Number(row.amount_cents) }]
+      : []
+  })
+}
+
+/** Every movement of the cash: the lines of the book and the openings. */
+async function movementsOf(tx: TenantTransaction, chart: Chart | null): Promise<CashMovement[]> {
+  const lines = await tx
+    .select({ on: cashEntries.on, amountCents: cashEntries.amountCents })
+    .from(cashEntries)
+
+  return [
+    ...lines.map((line) => ({ on: line.on as IsoDate, amountCents: line.amountCents })),
+    ...(await openingsOf(tx, chart)),
+  ]
+}
+
+function dayInWords(day: IsoDate): string {
+  const [year, month, date] = day.split('-')
+
+  return `${date ?? ''}.${month ?? ''}.${year ?? ''}`
+}
+
+/** Refuses what would leave the cash below nothing at the end of some day. */
+async function balanceOrRefuse(
+  tx: TenantTransaction,
+  chart: Chart | null,
+  added: readonly CashMovement[],
+): Promise<void> {
+  const below = firstDayBelowNothing([...(await movementsOf(tx, chart)), ...added])
+
+  if (below !== null) {
+    throw new CashBookRefused(
+      `Der Bestand der Kasse fiele am ${dayInWords(below)} unter null. Eine Kasse mit Minusbestand gibt es nicht; ` +
+        'fehlt eine Einlage oder Abhebung, zuerst sie eintragen.',
+    )
+  }
+}
+
+/**
+ * Whether the cash would stay at or above nothing on every day with these
+ * movements added, for the reversal of an opening booking on the cash
+ * account in the journal (#336). Holds the cash book like every write.
+ */
+export async function cashBalanceProblem(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  chart: Chart,
+  added: readonly CashMovement[],
+): Promise<string | null> {
+  await holdCashBook(tx, tenantId)
+
+  try {
+    await balanceOrRefuse(tx, chart, added)
+
+    return null
+  } catch (error) {
+    if (error instanceof CashBookRefused) {
+      return error.message
+    }
+
+    throw error
+  }
+}
+
+async function nextNumber(tx: TenantTransaction): Promise<number> {
+  const [row] = await tx
+    .select({ last: sql<number | null>`max(${cashEntries.number})` })
+    .from(cashEntries)
+
+  return Number(row?.last ?? 0) + 1
+}
+
+type EntryRow = typeof cashEntries.$inferSelect
+
+function asEntry(row: EntryRow, reversedBy: string | null): CashEntry {
+  return {
+    id: row.id,
+    number: row.number,
+    kind: row.kind as CashEntryKind,
+    on: row.on as IsoDate,
+    amountCents: row.amountCents,
+    text: row.text,
+    tax: (row.tax as CashReceiptTax | null) ?? null,
+    paymentId: row.paymentId ?? null,
+    noteId: row.noteId ?? null,
+    reverses: row.reversesId ?? null,
+    reversedBy,
+  }
+}
+
+async function writeLine(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  line: {
+    readonly kind: CashEntryKind
+    readonly on: IsoDate
+    readonly amountCents: number
+    readonly text: string
+    readonly tax?: CashReceiptTax | null
+    readonly paymentId?: string | null
+    readonly noteId?: string | null
+    readonly reversesId?: string | null
+    readonly journalEntryId?: string | null
+    readonly number: number
+  },
+): Promise<EntryRow> {
+  const [row] = await tx
+    .insert(cashEntries)
+    .values({
+      tenantId,
+      number: line.number,
+      kind: line.kind,
+      on: line.on,
+      amountCents: line.amountCents,
+      text: line.text,
+      tax: line.tax ?? null,
+      paymentId: (line.paymentId ?? null) as never,
+      noteId: (line.noteId ?? null) as never,
+      reversesId: line.reversesId ?? null,
+      journalEntryId: line.journalEntryId ?? null,
+    })
+    .returning()
+
+  if (!row) {
+    throw new Error('A line of the cash book came back empty from its insert.')
+  }
+
+  return row
+}
+
+/** Books a line that books on its own, on the first open day from its own. */
+async function bookLine(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  chart: Chart,
+  line: {
+    readonly posting: CashPosting
+    readonly on: IsoDate
+    readonly number: number
+    readonly amountCents: number
+  },
+): Promise<string> {
+  const draft = cashPosting(chart, {
+    ...line,
+    bookedOn: await firstOpenDayFrom(tx, chart, line.on),
+  })
+  const entry = await book(tx, { tenantId, chart, draft })
+
+  return entry.id
+}
+
+/** The rate of a tax on a day, in basis points, from the shipped rules. */
+function basisPointsOn(tax: CashReceiptTax, on: IsoDate): number {
+  if (tax !== 'standard' && tax !== 'reduced') {
+    return 0
+  }
+
+  const value = shippedRules.valueAt(
+    tax === 'standard' ? 'vat.standard' : 'vat.reduced',
+    'basis_points',
+    on,
+  )
+
+  if (typeof value !== 'number') {
+    throw new CashBookRefused('Für diesen Tag ist kein Steuersatz hinterlegt.')
+  }
+
+  return value
+}
+
+/**
+ * Writes a line the office typed (`writtenCashEntryKinds`), with its booking.
+ * An invoice paid in cash is a payment on the cash account, spread on that
+ * invoice, recorded by the payments of #327 with everything they check.
+ */
+export async function writeCashEntry(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  input: {
+    readonly kind: unknown
+    readonly on: unknown
+    readonly amountCents: unknown
+    readonly text: unknown
+    readonly tax?: unknown
+    readonly documentId?: unknown
+  },
+  today: IsoDate,
+): Promise<CashEntry> {
+  const problem = cashEntryProblem(input, today)
+
+  if (problem !== null) {
+    throw new CashBookRefused(problem)
+  }
+
+  const kind = input.kind as WrittenCashEntryKind
+  const on = input.on as IsoDate
+  const magnitude = input.amountCents as number
+  const text = (input.text as string).trim()
+  const tax = kind === 'receipt' ? (input.tax as CashReceiptTax) : null
+  const chart = await chartOrRefuse(tx)
+
+  await holdCashBook(tx, tenantId)
+
+  const out = kind === 'withdrawal' || kind === 'to_bank'
+  const amountCents = out ? -magnitude : magnitude
+
+  await balanceOrRefuse(tx, chart, [{ on, amountCents }])
+
+  const number = await nextNumber(tx)
+
+  if (kind === 'invoice') {
+    const documentId = input.documentId
+
+    if (typeof documentId !== 'string' || !isUuid(documentId)) {
+      throw new CashBookRefused('Zu einer Rechnung, die bar bezahlt wurde, gehört die Rechnung.')
+    }
+
+    const [invoice] = await tx
+      .select({ customerId: documents.customerId })
+      .from(documents)
+      .where(and(eq(documents.id, documentId as never), isNull(documents.deletedAt)))
+
+    if (!invoice) {
+      throw new CashBookRefused('Diese Rechnung gibt es nicht.')
+    }
+
+    try {
+      const { payment } = await recordPayment(
+        tx,
+        tenantId,
+        {
+          customerId: invoice.customerId,
+          amountCents: magnitude,
+          receivedOn: on,
+          shares: [{ documentId, amountCents: magnitude }],
+        },
+        today,
+        '',
+        'cash',
+      )
+
+      return asEntry(
+        await writeLine(tx, tenantId, {
+          kind,
+          on,
+          amountCents,
+          text,
+          paymentId: payment.id,
+          number,
+        }),
+        null,
+      )
+    } catch (error) {
+      if (error instanceof PaymentRefused) {
+        throw new CashBookRefused(error.message)
+      }
+
+      throw error
+    }
+  }
+
+  if (tax !== null) {
+    const claimed = (await parameterAt(tx, 'small_business.claimed', on))?.value === 1
+
+    if (claimed && tax !== 'small_business') {
+      throw new CashBookRefused(
+        'An diesem Tag gilt die Kleinunternehmerregelung: eine Bareinnahme ist dann ohne Umsatzsteuer.',
+      )
+    }
+
+    if (!claimed && tax === 'small_business') {
+      throw new CashBookRefused('An diesem Tag gilt die Kleinunternehmerregelung nicht.')
+    }
+  }
+
+  const posting: CashPosting =
+    kind === 'receipt'
+      ? { kind, tax: tax as CashReceiptTax, basisPoints: basisPointsOn(tax as CashReceiptTax, on) }
+      : { kind }
+  const journalEntryId = await bookLine(tx, tenantId, chart, {
+    posting,
+    on,
+    number,
+    amountCents: magnitude,
+  })
+
+  return asEntry(
+    await writeLine(tx, tenantId, {
+      kind,
+      on,
+      amountCents,
+      text,
+      tax,
+      journalEntryId,
+      number,
+    }),
+    null,
+  )
+}
+
+/**
+ * Cancels a line with a line of its own, on a day, that names it, takes the
+ * opposite amount and reverses what it booked: the payment of an invoice paid
+ * in cash with all of its bookings, the booking of every other kind. Money
+ * from a technician goes back with its payment, and the note stands open
+ * again, as money the technician still holds.
+ */
+export async function reverseCashEntry(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  entryId: string,
+  today: IsoDate,
+): Promise<CashEntry> {
+  if (!isUuid(entryId)) {
+    throw new CashBookRefused('Diese Zeile gibt es nicht.')
+  }
+
+  const chart = await chartOrRefuse(tx)
+
+  await holdCashBook(tx, tenantId)
+
+  const [found] = await tx
+    .select()
+    .from(cashEntries)
+    .where(eq(cashEntries.id, entryId as never))
+
+  if (!found) {
+    throw new CashBookRefused('Diese Zeile gibt es nicht.')
+  }
+
+  if (found.kind === 'reversal') {
+    throw new CashBookRefused('Ein Storno wird nicht storniert. Die Zeile neu eintragen.')
+  }
+
+  const [already] = await tx
+    .select({ id: cashEntries.id })
+    .from(cashEntries)
+    .where(eq(cashEntries.reversesId, found.id))
+
+  if (already) {
+    throw new CashBookRefused('Diese Zeile ist schon storniert.')
+  }
+
+  if (today < found.on) {
+    throw new CashBookRefused('Ein Storno steht nicht vor der Zeile, die es aufhebt.')
+  }
+
+  await balanceOrRefuse(tx, chart, [{ on: today, amountCents: -found.amountCents }])
+
+  if (found.paymentId !== null) {
+    try {
+      await reversePayment(tx, tenantId, found.paymentId, today, {}, true)
+    } catch (error) {
+      if (error instanceof PaymentRefused) {
+        throw new CashBookRefused(error.message)
+      }
+
+      throw error
+    }
+  }
+
+  let journalEntryId: string | null = null
+
+  if (found.journalEntryId !== null) {
+    const original = await bookingOf(tx, found.journalEntryId as JournalEntryId)
+
+    if (original === null) {
+      throw new Error('The booking of a line of the cash book is gone.')
+    }
+
+    const reversal = await reverse(
+      tx,
+      tenantId,
+      original,
+      chart,
+      await firstOpenDayFrom(tx, chart, today),
+    )
+
+    journalEntryId = reversal.id
+  }
+
+  if (found.noteId !== null) {
+    await tx
+      .update(cashNotes)
+      .set({ takenAt: null })
+      .where(eq(cashNotes.id, found.noteId as never))
+  }
+
+  const row = await writeLine(tx, tenantId, {
+    kind: 'reversal',
+    on: today,
+    amountCents: -found.amountCents,
+    text: `Storno von Nr. ${String(found.number)}`,
+    reversesId: found.id,
+    journalEntryId,
+    number: await nextNumber(tx),
+  })
+
+  return asEntry(row, null)
+}
+
+/**
+ * The office takes the money a technician noted (#336): a payment on money in
+ * transit on the day the customer paid, on an invoice of the job's customer or
+ * as his credit, and a line on the day of handing over that moves it into the
+ * cash. The note is taken from then on.
+ */
+export async function takeCashNote(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  noteId: string,
+  input: { readonly documentId?: unknown; readonly on: unknown },
+  today: IsoDate,
+): Promise<CashEntry> {
+  if (!isUuid(noteId)) {
+    throw new CashBookRefused('Diesen Vermerk gibt es nicht.')
+  }
+
+  const chart = await chartOrRefuse(tx)
+
+  await holdCashBook(tx, tenantId)
+
+  const [note] = await tx
+    .select()
+    .from(cashNotes)
+    .where(eq(cashNotes.id, noteId as never))
+    .for('update')
+
+  if (!note || note.deletedAt !== null) {
+    throw new CashBookRefused('Diesen Vermerk gibt es nicht mehr; der Monteur hat ihn entfernt.')
+  }
+
+  if (note.takenAt !== null) {
+    throw new CashBookRefused('Dieses Geld hat das Büro schon entgegengenommen.')
+  }
+
+  const received = berlinClock(note.receivedAt).day
+  const on = input.on
+
+  if (
+    typeof on !== 'string' ||
+    cashEntryProblem({ kind: 'from_bank', on, amountCents: 1, text: '' }, today) !== null
+  ) {
+    throw new CashBookRefused('Der Tag der Übergabe ist ein Tag, der nicht in der Zukunft liegt.')
+  }
+
+  if (on < received) {
+    throw new CashBookRefused(
+      `Übergeben wird das Geld frühestens am Tag, an dem der Kunde gezahlt hat, dem ${dayInWords(received)}.`,
+    )
+  }
+
+  const [job] = await tx
+    .select({ customerId: jobs.customerId })
+    .from(jobs)
+    .where(eq(jobs.id, note.jobId))
+
+  if (!job) {
+    throw new CashBookRefused('Den Auftrag dieses Vermerks gibt es nicht mehr.')
+  }
+
+  const documentId = input.documentId ?? null
+
+  if (documentId !== null && (typeof documentId !== 'string' || !isUuid(documentId))) {
+    throw new CashBookRefused('Diese Rechnung gibt es nicht.')
+  }
+
+  await balanceOrRefuse(tx, chart, [{ on: on as IsoDate, amountCents: note.amountCents }])
+
+  let paymentId: string
+
+  try {
+    const { payment } = await recordPayment(
+      tx,
+      tenantId,
+      {
+        customerId: job.customerId,
+        amountCents: note.amountCents,
+        receivedOn: received,
+        shares: documentId === null ? [] : [{ documentId, amountCents: note.amountCents }],
+      },
+      today,
+      '',
+      'transit',
+    )
+
+    paymentId = payment.id
+  } catch (error) {
+    if (error instanceof PaymentRefused) {
+      throw new CashBookRefused(error.message)
+    }
+
+    throw error
+  }
+
+  const number = await nextNumber(tx)
+  const journalEntryId = await bookLine(tx, tenantId, chart, {
+    posting: { kind: 'handover' },
+    on: on as IsoDate,
+    number,
+    amountCents: note.amountCents,
+  })
+
+  await tx.update(cashNotes).set({ takenAt: new Date() }).where(eq(cashNotes.id, note.id))
+
+  return asEntry(
+    await writeLine(tx, tenantId, {
+      kind: 'handover',
+      on: on as IsoDate,
+      amountCents: note.amountCents,
+      text: '',
+      paymentId,
+      noteId: note.id,
+      journalEntryId,
+      number,
+    }),
+    null,
+  )
+}
+
+/**
+ * Removes a note its author wrote, while the office has not taken the money.
+ * The database answers both questions as well; asked here first for the
+ * sentence.
+ */
+export async function removeCashNote(
+  tx: TenantTransaction,
+  noteId: string,
+  userId: string,
+): Promise<void> {
+  if (!isUuid(noteId)) {
+    throw new CashBookRefused('Diesen Vermerk gibt es nicht.')
+  }
+
+  const [note] = await tx
+    .select()
+    .from(cashNotes)
+    .where(eq(cashNotes.id, noteId as never))
+    .for('update')
+
+  if (!note || note.deletedAt !== null) {
+    throw new CashBookRefused('Diesen Vermerk gibt es nicht mehr.')
+  }
+
+  if (note.takenAt !== null) {
+    throw new CashBookRefused(
+      'Das Büro hat dieses Geld schon entgegengenommen; der Vermerk bleibt.',
+    )
+  }
+
+  if (note.createdBy !== userId) {
+    throw new CashBookRefused('Einen Vermerk über Bargeld entfernt nur, wer ihn geschrieben hat.')
+  }
+
+  await tx.update(cashNotes).set({ deletedAt: new Date() }).where(eq(cashNotes.id, note.id))
+}
+
+/** A line as the office reads it, with what it was for. */
+export interface CashBookLine extends CashEntry {
+  readonly label: string
+  /** The number of the invoice a line paid, or null. */
+  readonly invoiceNumber: string | null
+  /** The balance after the line, counting every line and opening before it. */
+  readonly balanceCents: number
+}
+
+/** A note of cash still with a technician, as the office reads it. */
+export interface OpenCashNote {
+  readonly id: string
+  readonly jobId: string
+  readonly amountCents: number
+  readonly receivedAt: string
+  readonly createdBy: string | null
+  readonly customerId: string
+}
+
+/** What the screen shows of a month: the lines with their balances, where it started, and the notes still out. */
+export interface CashBookMonth {
+  readonly month: string
+  readonly openingCents: number
+  readonly lines: readonly CashBookLine[]
+  readonly todayCents: number
+  readonly notes: readonly OpenCashNote[]
+}
+
+/** The lines of a month (`YYYY-MM`), with the balance before it and after each line. */
+export async function cashBookOf(
+  tx: TenantTransaction,
+  month: string,
+  today: IsoDate,
+): Promise<CashBookMonth> {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    throw new CashBookRefused('Ein Monat ist Jahr und Monat, etwa 2026-10.')
+  }
+
+  const chart = await chosenChartOf(tx)
+  const openings = await openingsOf(tx, chart)
+  const rows = await tx
+    .select()
+    .from(cashEntries)
+    .orderBy(asc(cashEntries.on), asc(cashEntries.number))
+  const movements: CashMovement[] = [
+    ...rows.map((row) => ({ on: row.on as IsoDate, amountCents: row.amountCents })),
+    ...openings,
+  ]
+  const first = `${month}-01` as IsoDate
+  const reversedBy = new Map(
+    rows.flatMap((row) => (row.reversesId === null ? [] : [[row.reversesId, row.id] as const])),
+  )
+  const paymentIds = [
+    ...new Set(rows.flatMap((row) => (row.paymentId === null ? [] : [row.paymentId]))),
+  ]
+  const invoices =
+    paymentIds.length === 0
+      ? []
+      : await tx
+          .select({ paymentId: paymentAllocations.paymentId, number: documents.number })
+          .from(paymentAllocations)
+          .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
+          .where(
+            and(
+              inArray(paymentAllocations.paymentId, paymentIds as never[]),
+              eq(paymentAllocations.kind, 'invoice'),
+            ),
+          )
+  const invoiceOf = new Map(invoices.map((row) => [row.paymentId as string, row.number]))
+  const sum = (list: readonly CashMovement[]) =>
+    list.reduce((total, movement) => total + movement.amountCents, 0)
+  // A day counts its openings first and then its lines by number: the balance
+  // after a line is all before its day, the openings of the day, and the lines
+  // of the day up to it.
+  const lines: CashBookLine[] = rows
+    .filter((row) => row.on.startsWith(month))
+    .map((row) => ({
+      ...asEntry(row, reversedBy.get(row.id) ?? null),
+      label: cashEntryKindLabels[row.kind as CashEntryKind],
+      invoiceNumber: row.paymentId === null ? null : (invoiceOf.get(row.paymentId) ?? null),
+      balanceCents:
+        sum(movements.filter((movement) => movement.on < row.on)) +
+        sum(openings.filter((opening) => opening.on === row.on)) +
+        sum(
+          rows
+            .filter((other) => other.on === row.on && other.number <= row.number)
+            .map((other) => ({ on: other.on as IsoDate, amountCents: other.amountCents })),
+        ),
+    }))
+  const notes = await tx
+    .select({
+      id: cashNotes.id,
+      jobId: cashNotes.jobId,
+      amountCents: cashNotes.amountCents,
+      receivedAt: cashNotes.receivedAt,
+      createdBy: cashNotes.createdBy,
+      customerId: jobs.customerId,
+    })
+    .from(cashNotes)
+    .innerJoin(jobs, eq(jobs.id, cashNotes.jobId))
+    .where(and(isNull(cashNotes.deletedAt), isNull(cashNotes.takenAt)))
+    .orderBy(asc(cashNotes.receivedAt))
+
+  return {
+    month,
+    openingCents: sum(movements.filter((movement) => movement.on < first)),
+    lines,
+    todayCents: sum(movements.filter((movement) => movement.on <= today)),
+    notes: notes.map((note) => ({ ...note, receivedAt: note.receivedAt.toISOString() })),
+  }
+}
