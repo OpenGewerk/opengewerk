@@ -24,6 +24,14 @@ export interface StoredFile extends TenantOwned {
   readonly mediaType: string
 }
 
+/**
+ * The code of a 503 that concerns this one file and not the server: the
+ * virus scanner had it, and answered with an error for it or took longer
+ * than it may. A device sends the files after it all the same, which a
+ * full hour or a scanner out of reach would only refuse alike (#1285).
+ */
+export const fileNotChecked = 'file_not_checked'
+
 /** What a SHA-256 in hex looks like, and the only shape the store accepts. */
 export const sha256Pattern = /^[0-9a-f]{64}$/
 

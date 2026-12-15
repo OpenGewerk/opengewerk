@@ -36,6 +36,7 @@ import {
 } from './store.js'
 import {
   AnsweredForAnotherAccount,
+  isFileNotChecked,
   isForbidden,
   isOtherAccount,
   isRefusedForGood,
@@ -505,6 +506,12 @@ export class SyncClient {
   private wanted = false
   /** Whether the server said "not now" to a file in the round under way. */
   private filesDeferred = false
+  /**
+   * The files the virus scanner had and could not check (#1285), by hash:
+   * sent after the others in the rounds that follow, so that a file that is
+   * always refused takes neither their turn nor their share of the hour.
+   */
+  private readonly notCheckedFiles = new Set<string>()
   private stopListening: (() => void) | null = null
 
   private constructor(
@@ -1819,12 +1826,20 @@ export class SyncClient {
    * the device and the next exchange sends it, and so do the files after it,
    * which would get the same answer; the push and the pull go on, and hold
    * back what names a file still waiting;
-   * the answer comes back to be said once the round is through. Before
+   * the answer comes back to be said once the round is through. A 503 that
+   * says the scanner had this file and could not check it (`isFileNotChecked`)
+   * is about the file alone: the round goes on with the next, and the file
+   * is sent after the others from then on (#1285). Before
    * opengewerk#340 it stopped the whole exchange, and a device went without
    * the work of the next day for as long as one file waited (#120).
    */
   private async uploadFiles(): Promise<RequestRefused | null> {
-    const waiting = await this.store.waitingFiles()
+    const listed = await this.store.waitingFiles()
+    // In their order, and those the scanner could not check behind the rest.
+    const waiting = [
+      ...listed.filter((file) => !this.notCheckedFiles.has(file.sha256)),
+      ...listed.filter((file) => this.notCheckedFiles.has(file.sha256)),
+    ]
     let notNow: RequestRefused | null = null
 
     if (waiting.length === 0) {
@@ -1846,11 +1861,18 @@ export class SyncClient {
         // untrusted address that the next attempt may no longer have. A 409
         // says another account is signed in than the one the file waits for:
         // it waits on, for its person.
-        // An answer for the whole server, not for this file: the others would
-        // get the same one, so the round of uploads ends here, and the push
-        // and the pull go on.
+        // "Not now" for the whole server: the others would get the same
+        // answer, so the round of uploads ends here, and the push and the
+        // pull go on. One about this file alone lets the next one go.
         if (error instanceof RequestRefused && !isRefusedForGood(error)) {
           notNow = error
+
+          // About this file alone: it waits, and the next one is sent.
+          if (isFileNotChecked(error)) {
+            this.notCheckedFiles.add(file.sha256)
+
+            continue
+          }
 
           break
         }
@@ -1866,6 +1888,7 @@ export class SyncClient {
       }
 
       await this.store.fileSent(file.sha256)
+      this.notCheckedFiles.delete(file.sha256)
     }
 
     // Counted again rather than set to nothing: a photo taken while this ran

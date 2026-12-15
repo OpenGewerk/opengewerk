@@ -14,7 +14,12 @@ import {
   type Type,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import { fileHashProblem, fileSizeProblem, largestFileBytes } from '@opengewerk/platform-domain'
+import {
+  fileHashProblem,
+  fileNotChecked,
+  fileSizeProblem,
+  largestFileBytes,
+} from '@opengewerk/platform-domain'
 import { and, eq } from 'drizzle-orm'
 import type { Request } from 'express'
 
@@ -148,9 +153,14 @@ export async function scanBeforeStoring(
       admission?.release()
     }
 
-    throw new ServiceUnavailableException(
+    const message =
       `Der Virenscanner konnte die Datei nicht prüfen. ${result.reason} ` +
-        'Sie ist nicht gespeichert; ein neuer Versuch geht später.',
+      'Sie ist nicht gespeichert; ein neuer Versuch geht später.'
+
+    // One the scanner had is about this file, and a device goes on with the
+    // next (#1285); one it never reached would be the same for every file.
+    throw new ServiceUnavailableException(
+      result.reached ? { statusCode: 503, code: fileNotChecked, message } : message,
     )
   }
 

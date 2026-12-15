@@ -52,6 +52,7 @@ import { addAttachment } from '../../app/attachments.js'
 import { DeleteDraft } from '../../app/delete-draft.js'
 import { DocumentState } from '../../app/document-state.js'
 import { useMay } from '../../app/queries.js'
+import { UncheckedFiles } from '../../app/unchecked-files.js'
 import { ReportFieldsForm, ReportFieldsText } from '../../app/report-fields.js'
 import {
   documentKindOf,
@@ -681,6 +682,8 @@ function WritingStep({
           >
             {hoursLine ? 'Weitere Arbeitszeit eintragen' : 'Arbeitszeit eintragen'}
           </Button>
+          {/* For the photo beside the material, which takes no sentence of its own. */}
+          <UncheckedFiles asks site />
         </div>
       </Panel>
 

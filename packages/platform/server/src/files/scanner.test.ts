@@ -290,7 +290,7 @@ describe('the virus scan of a file (#340)', () => {
     }
   })
 
-  it('has none without SCANNER_URL and refuses an address of another form', async () => {
+  it('has none without SCANNER_URL or at no replicas', async () => {
     expect(fileScannerFrom({})).toBe(noFileScanner)
     expect(fileScannerFrom({ SCANNER_URL: 'tcp://scanner:3310', SCANNER_REPLICAS: '0' })).toBe(
       noFileScanner,
@@ -300,6 +300,23 @@ describe('the virus scan of a file (#340)', () => {
     ).toBe(true)
     expect(fileScannerFrom({ SCANNER_URL: 'tcp://scanner:3310' }).switchedOn).toBe(true)
     expect(await noFileScanner.scan(eicar)).toMatchObject({ state: 'unchecked' })
+  })
+
+  it('reads SCANNER_REPLICAS as the number Compose reads in it (#1284)', () => {
+    const at = (replicas: string) =>
+      fileScannerFrom({ SCANNER_URL: 'tcp://scanner:3310', SCANNER_REPLICAS: replicas }).switchedOn
+
+    // Zero however it is written, as Compose starts no scanner for it.
+    expect(at('00')).toBe(false)
+    expect(at(' 0 ')).toBe(false)
+    // Nothing is no number: Compose starts the one it defaults to.
+    expect(at('')).toBe(true)
+    expect(at('  ')).toBe(true)
+    expect(at('2')).toBe(true)
+    expect(at('10')).toBe(true)
+  })
+
+  it('reads an address of the form tcp://host:port', () => {
     expect(scannerAddressOf('tcp://scanner:3310')).toEqual({ host: 'scanner', port: 3310 })
     expect(() => scannerAddressOf('http://scanner:3310')).toThrow('SCANNER_URL')
   })

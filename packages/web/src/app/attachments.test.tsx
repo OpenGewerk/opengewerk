@@ -23,6 +23,7 @@ import { AttachmentsSection } from '../office/screens/attachments.js'
 import { JobFiles, SiteFilesScreen } from '../site/screens/files.js'
 import { SyncClient } from '../sync/client.js'
 import { aTenantChoice } from '../session/test-tenants.js'
+import { UncheckedFiles, uncheckedFiles } from './unchecked-files.js'
 
 /**
  * The files of #77 on screen: added in the office and on site, photos made
@@ -333,6 +334,76 @@ describe('a photo taken on site', () => {
     await userEvent.click(await list.findByRole('button', { name: 'Öffnen' }))
 
     expect(opened).toHaveBeenCalledWith('/attachments/versions/v-9/content', '_blank', 'noopener')
+  })
+})
+
+describe('the sentence where no virus scanner runs (#1284)', () => {
+  function scannerSays(available: boolean) {
+    answers.set(
+      '/files/scanner',
+      new Response(JSON.stringify({ available }), {
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+  }
+
+  it('stands under "Fotos und Dateien" on site, and only where nothing checks the files', async () => {
+    signedInAs('technician')
+    scannerSays(false)
+    await mount(onSite(null, '/auftraege/j-1/dateien'))
+
+    expect(await screen.findByText(uncheckedFiles)).toBeTruthy()
+  })
+
+  it('says nothing on site where a scanner runs', async () => {
+    signedInAs('technician')
+    scannerSays(true)
+    await mount(onSite(null, '/auftraege/j-1/dateien'))
+
+    await screen.findByLabelText('Foto aufnehmen')
+    expect(screen.queryByText(uncheckedFiles)).toBeNull()
+  })
+
+  it('is asked only of whoever may add the files there and store a file', async () => {
+    const asked: string[] = []
+
+    vi.stubGlobal('fetch', (path: string) => {
+      asked.push(path)
+
+      return Promise.resolve(answers.get(path)?.clone() ?? new Response('{}', { status: 404 }))
+    })
+    scannerSays(false)
+
+    // Bookkeeping stores no file: it is not asked, even where a screen would.
+    signedInAs('bookkeeping')
+    const { unmount } = render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <UncheckedFiles asks />
+        <span>bereit</span>
+      </QueryClientProvider>,
+    )
+
+    await screen.findByText('bereit')
+    await waitFor(() => {
+      expect(asked).toContain('/auth/tenants')
+    })
+    expect(asked).not.toContain('/files/scanner')
+    expect(screen.queryByText(uncheckedFiles)).toBeNull()
+    unmount()
+
+    // The office stores files, and is asked where the screen lets it add one.
+    signedInAs('office')
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <UncheckedFiles asks />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText(uncheckedFiles)).toBeTruthy()
   })
 })
 

@@ -15,7 +15,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   wird sie für diesmal abgelehnt, und ein Gerät schickt sie später noch einmal; lässt sie sich gar nicht ganz prüfen, etwa ein zu
   tief verschachteltes Archiv oder eines mit Passwort, wird sie abgelehnt. Er prüft höchstens zwei Dateien zugleich, je
   Betrieb und je Konto eine, damit kein Absender ihn den anderen Betrieben der Instanz wegnimmt. Der Dienst startet von Haus aus mit und braucht rund 1 GiB Speicher; mit
-  `SCANNER_REPLICAS=0` in `docker/.env` ist er aus, dann sagt die Karte „Dateien“, dass nichts geprüft wird. Warum:
+  `SCANNER_REPLICAS=0` in `docker/.env` ist er aus, dann steht überall, wo Dateien hereinkommen, dass nichts geprüft wird. Warum:
   Mit dem Empfang von E-Rechnungen kommen Dateien von außen in die Instanz, und ein Foto vom Telefon kann ebenso
   etwas mitbringen.
 
@@ -40,6 +40,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   stehen, ohne Weg hinaus.
 
 ### Geändert
+
+- Dass kein Virenscanner läuft, steht jetzt an jeder Stelle, an der Dateien hereinkommen (#1284): auf der Baustelle
+  bei Fotos und Dateien, Mängeln, Protokoll und Bericht, beim Logo des Briefkopfs und beim Artikelimport, bisher nur
+  auf der Karte „Dateien“ im Büro. `SCANNER_REPLICAS` liest die Anwendung dabei als Zahl, `00` schaltet den Scanner
+  also ab wie bei Docker Compose. Warum: Wer auf der Baustelle ein Foto aufnimmt, soll genauso wissen, dass es niemand
+  prüft. Und bei `00` startete Compose keinen Scanner, während die Anwendung ihn erwartete und jede Datei ablehnte.
+
+- Kann der Virenscanner eine einzelne Datei nicht prüfen, schickt ein Gerät die Dateien danach trotzdem (#1285), und
+  die abgewiesene Datei geht als letzte, solange die Seite offen ist. Ist das Stundenkontingent erreicht, der Platz auf
+  dem Server erschöpft oder der Scanner nicht zu erreichen, endet die Runde wie bisher. Warum: Eine Datei, an der clamd jedes Mal scheitert,
+  stand vorn und hielt alle anderen Dateien des Geräts fest.
 
 - Sagt der Server zu einer Datei „nicht jetzt“, etwa weil das Kontingent einer Stunde erreicht ist oder der
   Virenscanner gerade startet, läuft der Abgleich weiter (#340): Die Datei wartet auf dem Gerät, alles andere geht

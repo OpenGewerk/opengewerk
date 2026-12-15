@@ -570,8 +570,11 @@ SCANNER_REPLICAS=0
 Wie beim Renderer mit einem Wert und nicht durch Löschen der Zeile, die
 `setup.sh` sonst aus der Vorlage nachträgt; bei einer bestehenden Instanz
 kommt die Zeile so mit dem Update und schaltet den Scanner ein. Ohne Scanner
-wird jede Datei ungeprüft gespeichert, und die Karte „Dateien“ im Büro sagt
-das jedem, der Dateien hinzufügen darf.
+wird jede Datei ungeprüft gespeichert. Das steht dann überall, wo Dateien
+hereinkommen, für jeden, der dort welche hinzufügen darf: auf der Karte
+„Dateien“ im Büro, auf der Baustelle bei Fotos und Dateien, Mängeln, Protokoll
+und Bericht, beim Logo des Briefkopfs und beim Artikelimport. Der Wert wird als
+Zahl gelesen wie von Docker Compose, `00` schaltet den Scanner also ebenso ab.
 
 > Das Abbild `ghcr.io/browserless/chromium` bringt eine fertige PDF-Schnittstelle
 > mit, ist mit 3,9 GB aber deutlich größer als die 300 MB, mit denen ADR 0007

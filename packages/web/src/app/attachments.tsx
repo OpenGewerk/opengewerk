@@ -18,6 +18,7 @@ import { useMemo, useRef, useState } from 'react'
 
 import type { SyncClient } from '../sync/client.js'
 import { shrinkPicture } from './pictures.js'
+import { UncheckedFiles } from './unchecked-files.js'
 
 // What becomes of a chosen file, the versions of each file, their previews and
 // how one is opened are the foundation's (opengewerk-haustechnik#97) and reach
@@ -335,6 +336,7 @@ export function AddFiles({
   cameraTone = 'primary',
   height = 52,
   keepChoice = true,
+  site = false,
 }: {
   readonly home: AttachmentHome
   readonly camera?: boolean
@@ -346,6 +348,8 @@ export function AddFiles({
   readonly height?: SiteHeight
   /** Whether "Fotos in voller Größe behalten" stands under the buttons. */
   readonly keepChoice?: boolean
+  /** On the site, where its sentences are at the size of the boards. */
+  readonly site?: boolean
 }) {
   const client = useSync()
   const picker = useRef<HTMLInputElement>(null)
@@ -453,6 +457,8 @@ export function AddFiles({
           Fotos in voller Größe behalten
         </label>
       ) : null}
+
+      <UncheckedFiles asks site={site} />
 
       {problems.map((problem) => (
         <p key={problem} role="alert" className="text-[16px] font-semibold text-conflict">

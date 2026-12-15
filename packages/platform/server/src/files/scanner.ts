@@ -333,6 +333,17 @@ export function clamdScanner(address: ScannerAddress, timeoutMs = scannerWaitMs)
 }
 
 /**
+ * Whether SCANNER_REPLICAS says no scanner runs. Read as the number Compose
+ * reads in it, so that `00` is zero here as it is there (#1284); nothing, or
+ * only spaces, is no number, and Compose then starts the one it defaults to.
+ */
+function noReplicas(replicas: string | undefined): boolean {
+  const given = replicas?.trim() ?? ''
+
+  return given !== '' && Number(given) === 0
+}
+
+/**
  * The scanner SCANNER_URL names, or none. Compose sets the address whether
  * the scanner runs or not, and hands SCANNER_REPLICAS along with it: at 0 the
  * scanner is switched off, and anything else means it is to be there.
@@ -340,7 +351,7 @@ export function clamdScanner(address: ScannerAddress, timeoutMs = scannerWaitMs)
 export function fileScannerFrom(environment: NodeJS.ProcessEnv = process.env): FileScanner {
   const address = scannerAddressOf(environment['SCANNER_URL'])
 
-  if (!address || environment['SCANNER_REPLICAS']?.trim() === '0') {
+  if (!address || noReplicas(environment['SCANNER_REPLICAS'])) {
     return noFileScanner
   }
 

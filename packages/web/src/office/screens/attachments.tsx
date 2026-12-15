@@ -9,7 +9,6 @@ import {
   useRelated,
   useSync,
 } from '@opengewerk/platform-web/sync'
-import { useQuery } from '@tanstack/react-query'
 import { Image, Upload, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 
@@ -23,7 +22,7 @@ import {
   versionLine,
 } from '../../app/attachments.js'
 import { useMay } from '../../app/queries.js'
-import { scannerKey, scannerState } from '../../session/scanner.js'
+import { UncheckedFiles } from '../../app/unchecked-files.js'
 
 /**
  * The files at a customer, a site, an installation or a job, on its screen in
@@ -48,9 +47,6 @@ export function FilesPanel({
 }) {
   const reads = useMay('attachment.read')
   const writes = useMay('attachment.write')
-  // Asked whoever adds files, and said only when the answer is that nothing
-  // checks them (#340); no answer says nothing.
-  const scanner = useQuery({ queryKey: scannerKey, queryFn: scannerState, enabled: writes })
   const client = useSync()
   const attachments = useRelated('attachments', field, id)
   const versions = useVersions()
@@ -261,11 +257,7 @@ export function FilesPanel({
           </label>
         ) : null}
 
-        {writes && scanner.data?.available === false ? (
-          <p className="text-[13px] leading-[1.4] text-ink-muted">
-            Dateien werden nicht auf Viren geprüft: Auf dieser Instanz läuft kein Virenscanner.
-          </p>
-        ) : null}
+        <UncheckedFiles asks={writes} />
       </div>
 
       <input

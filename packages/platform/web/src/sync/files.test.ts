@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 
 import { createHash } from 'node:crypto'
 
-import { syncRules } from '@opengewerk/platform-domain'
+import { fileNotChecked, syncRules } from '@opengewerk/platform-domain'
 import type { OperationId, RecordState } from '@opengewerk/platform-domain'
 import { probePolicies } from '@opengewerk/platform-domain/testing'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1032,6 +1032,61 @@ describe('a file made on the device', () => {
     await client.synchronise()
 
     expect(server.uploaded.size).toBe(3)
+  })
+
+  it('goes on with the next file when the scanner could not check one, and sends that one last (#1285)', async () => {
+    const client = await start()
+    const files = ['eins', 'zwei', 'drei'].map(
+      (text) => new TextEncoder().encode(text).buffer as ArrayBuffer,
+    )
+
+    // Kept one after the other, so that the one the scanner fails on is
+    // first in the order the files go up in.
+    const clock = vi.spyOn(Date, 'now')
+
+    for (const [index, bytes] of files.entries()) {
+      clock.mockReturnValue(1_000 + index)
+      await client.keepFile(bytes, 'text/plain')
+    }
+
+    clock.mockRestore()
+
+    const [stuck, second, third] = files.map(hashOf) as [string, string, string]
+    const upload = server.upload.bind(server)
+    const tried: string[] = []
+    let refusing = true
+
+    server.upload = (...args: Parameters<typeof upload>) => {
+      tried.push(args[0])
+
+      // The first file is the one the scanner fails on, every time.
+      return refusing && args[0] === stuck
+        ? Promise.reject(
+            new RequestRefused(503, 'Der Virenscanner konnte die Datei nicht prüfen.', {
+              statusCode: 503,
+              code: fileNotChecked,
+            }),
+          )
+        : upload(...args)
+    }
+
+    await client.synchronise()
+
+    // The ones after it went up, and the one refused waits on the device.
+    expect(tried).toEqual([stuck, second, third])
+    expect([...server.uploaded.keys()].sort()).toEqual([second, third].sort())
+    expect(client.status().trouble).toBe('Der Virenscanner konnte die Datei nicht prüfen.')
+
+    // A file kept after it goes ahead of it in the next round.
+    const later = new TextEncoder().encode('vier').buffer as ArrayBuffer
+
+    await client.keepFile(later, 'text/plain')
+    tried.length = 0
+    refusing = false
+    await client.synchronise()
+
+    expect(tried).toEqual([hashOf(later), stuck])
+    expect(server.uploaded.size).toBe(4)
   })
 
   it('stays on the device over a 401 as well, and the session is asked for again', async () => {
