@@ -727,6 +727,45 @@ describe('a file the virus scanner looks at', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+  it('is not stored without a scanner either when the first look at the room took the time', async () => {
+    let looks = 0
+
+    class SlowFirstStore extends FileStore {
+      override async freeBytes(): Promise<number> {
+        looks += 1
+
+        // The look of `admit`, before the scan, is slow; the one after is not.
+        if (looks % 2 === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 400))
+        }
+
+        return Number.MAX_SAFE_INTEGER
+      }
+    }
+
+    const root = mkdtempSync(join(tmpdir(), 'file-route-unscanned-slow-first-'))
+    const slowFirst = await started(
+      new SlowFirstStore(root),
+      { ...smallAllowance, keptFreeBytes: 1 },
+      undefined,
+      undefined,
+    )
+
+    // As in the test before: the time is the wait for a place and two constants.
+    scanSlots.limits = { ...scanSlotLimits, waitMs: 200 - scannerWaitMs - afterScanMs }
+
+    try {
+      const bytes = Buffer.from('Langsamer erster Blick ohne Scanner')
+      const answer = await upload(bytes, 'text/plain', 'nina', 503, slowFirst)
+
+      expect(answer.message).toContain('länger gedauert, als eine Anfrage dauern darf')
+      expect(kept(root, bytes)).toBe(false)
+    } finally {
+      scanSlots.limits = { ...scanSlotLimits }
+      await slowFirst.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 
   it('is refused for now when the scanner that is there could not check it', async () => {
     const bytes = Buffer.from('Eine Datei, ZU GROSS für den Scanner')

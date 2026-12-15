@@ -205,6 +205,17 @@ export async function scanBeforeStoring(
       }
     }
 
+    // Past the time, with a scanner or without one, after a slow first look
+    // at the room: not stored, as the proxy may have answered for it.
+    if (performance.now() >= until) {
+      admission?.release()
+
+      throw new ServiceUnavailableException(
+        'Die Prüfung der Datei hat länger gedauert, als eine Anfrage dauern darf. Sie ist ' +
+          'nicht gespeichert; ein neuer Versuch geht später.',
+      )
+    }
+
     return
   }
 
