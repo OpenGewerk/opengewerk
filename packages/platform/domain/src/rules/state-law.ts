@@ -553,7 +553,14 @@ export const stateLawPackages = {
  */
 export const shippedStateLaw: StateLaw = /* @__PURE__ */ stateLawOf(stateLawPackages)
 
-/** The entries in force in a state on a day. */
+/**
+ * The entries in force in a state on a day.
+ *
+ * An entry holds from the version that was read, which is often later than
+ * the day the duty began; its note says so. Nothing for a day before an
+ * entry starts therefore means the older version is not in the package, not
+ * that the state had no such rule.
+ */
 export function inForce<Entry extends StateLawEntry>(
   entries: readonly Entry[],
   state: FederalState,

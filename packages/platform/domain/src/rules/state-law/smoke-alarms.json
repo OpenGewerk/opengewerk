@@ -1,6 +1,6 @@
 {
   "package": "state-smoke-alarms",
-  "note": "Die Rauchwarnmelder nach den Bauordnungen der Länder: in welchen Räumen, ob auch außerhalb von Wohnungen, wer die Betriebsbereitschaft sichert und bis wann bestehende Wohnungen nachzurüsten waren, wo der Text die Frist noch nennt. Die Melder müssen überall so eingebaut oder angebracht und betrieben werden, dass Brandrauch frühzeitig erkannt und gemeldet wird. Am 15.12.2026 an der amtlichen Quelle jedes Landes gelesen, Sachsen als Abschrift; fachlich abgenommen ist noch keines.",
+  "note": "Die Rauchwarnmelder nach den Bauordnungen der Länder: in welchen Räumen, ob auch außerhalb von Wohnungen, wer die Betriebsbereitschaft sichert und bis wann bestehende Wohnungen nachzurüsten waren, wo der Text die Frist noch nennt. Die Melder müssen überall so eingebaut oder angebracht und betrieben werden, dass Brandrauch frühzeitig erkannt und gemeldet wird. Am 15.12.2026 an der amtlichen Quelle jedes Landes gelesen, Sachsen als Abschrift; fachlich abgenommen ist noch keines. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
   "researched": "2026-12-15",
   "entries": [
     {
@@ -95,11 +95,11 @@
       "source": "§ 14 Abs. 2 HBO",
       "law": "Hessische Bauordnung (HBO) vom 28. Mai 2018 (GVBl. S. 198), zuletzt geändert durch Gesetz vom 9. Oktober 2025 (GVBl. 2025 Nr. 66)",
       "reviewed": false,
-      "note": "In Wohnungen Schlafräume und Kinderzimmer sowie Flure, über die Rettungswege von Aufenthaltsräumen führen; dazu in sonstigen Nutzungseinheiten, die keine Räume besonderer Art oder Nutzung sind, die Aufenthaltsräume, in denen bestimmungsgemäß Personen schlafen. Dort sichert die Betriebsbereitschaft, wer die Nutzungseinheit betreibt, in Wohnungen die unmittelbaren Besitzer, jeweils es sei denn, der Eigentümer hat sie übernommen. Die Frist bis 01.01.2020 galt für bestehende sonstige Nutzungseinheiten.",
+      "note": "In Wohnungen Schlafräume und Kinderzimmer sowie Flure, über die Rettungswege von Aufenthaltsräumen führen; dazu in sonstigen Nutzungseinheiten, die keine Räume besonderer Art oder Nutzung sind, die Aufenthaltsräume, in denen bestimmungsgemäß Personen schlafen. Dort sichert die Betriebsbereitschaft, wer die Nutzungseinheit betreibt, in Wohnungen die unmittelbaren Besitzer, jeweils es sei denn, der Eigentümer hat sie übernommen. Bestehende sonstige Nutzungseinheiten waren bis 01.01.2020 auszustatten; eine Frist für bestehende Wohnungen nennt der geltende Text nicht.",
       "rooms": "dwelling_sleeping",
       "beyondDwellings": true,
       "readiness": "occupant_unless_owner",
-      "retrofitUntil": "2020-01-01"
+      "retrofitUntil": null
     },
     {
       "key": "smoke_alarms",

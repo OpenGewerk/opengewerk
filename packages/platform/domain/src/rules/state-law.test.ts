@@ -160,6 +160,15 @@ describe('a package of state law is refused when an entry is wrong', () => {
         ]),
       ),
     ).toThrow(/gleichzeitig/)
+    // The likeliest slip: a new version entered, and the old one left without its end.
+    expect(() =>
+      stateLawOf(
+        withEntries('inspections', [
+          { ...earlier, validUntil: null },
+          { ...inspection, validFrom: '2025-01-01', validUntil: null },
+        ]),
+      ),
+    ).toThrow(/gleichzeitig/)
     expect(() =>
       stateLawOf(
         withEntries('inspections', [
