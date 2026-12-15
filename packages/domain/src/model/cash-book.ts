@@ -105,25 +105,22 @@ export interface CashMovement {
 }
 
 /**
- * The first day on which the cash would hold less than nothing at its end,
- * or null when there is none. The movements in any order; each day counts
- * with all of its movements, as the book shows the balance at the end of a
- * day.
+ * The first day on which the cash would hold less than nothing after one of
+ * its movements, or null when there is none. The days in any order; within a
+ * day the movements in the order the book counts them, the openings first and
+ * then the lines by number, a new line last. The book shows the balance after
+ * every line, and none of them is below nothing (#336).
  */
 export function firstDayBelowNothing(movements: readonly CashMovement[]): IsoDate | null {
-  const byDay = new Map<IsoDate, number>()
-
-  for (const movement of movements) {
-    byDay.set(movement.on, (byDay.get(movement.on) ?? 0) + movement.amountCents)
-  }
-
+  // Sorted by day only: a stable sort keeps the order within a day.
+  const ordered = [...movements].sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0))
   let balance = 0
 
-  for (const day of [...byDay.keys()].sort()) {
-    balance += byDay.get(day) ?? 0
+  for (const movement of ordered) {
+    balance += movement.amountCents
 
     if (balance < 0) {
-      return day
+      return movement.on
     }
   }
 

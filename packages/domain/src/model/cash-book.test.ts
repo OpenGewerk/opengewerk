@@ -29,12 +29,20 @@ describe('the balance of the cash book', () => {
     expect(firstDayBelowNothing(movements)).toBe('2026-10-05')
   })
 
-  it('counts every movement of a day before it judges the day', () => {
-    // Out and in on the same day, in that order: the day ends with 100,00 €.
+  it('judges every movement of a day in the order the book counts them', () => {
+    // Out and in on the same day, in that order: the book would show less
+    // than nothing after the first line, though the day ends with 100,00 €.
     expect(
       firstDayBelowNothing([
         { on: day('2026-10-08'), amountCents: -10_000 },
         { on: day('2026-10-08'), amountCents: 20_000 },
+      ]),
+    ).toBe('2026-10-08')
+    // In and out: never below nothing.
+    expect(
+      firstDayBelowNothing([
+        { on: day('2026-10-08'), amountCents: 20_000 },
+        { on: day('2026-10-08'), amountCents: -10_000 },
       ]),
     ).toBeNull()
   })
@@ -68,12 +76,14 @@ describe('the balance of the cash book', () => {
           expect(cashBalanceOn(movements, day('2026-10-03'))).toBe(total)
           expect(cashBalanceOn([...movements].reverse(), day('2026-10-03'))).toBe(total)
 
-          // Below nothing on some day exactly when a day ends below nothing.
-          const ends = [day('2026-10-01'), day('2026-10-02'), day('2026-10-03')].map((on) =>
-            cashBalanceOn(movements, on),
+          // Below nothing exactly when some movement, counted day by day and
+          // within a day in its order, leaves less than nothing.
+          const ordered = [...movements].sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0))
+          const after = ordered.map((_, index) =>
+            ordered.slice(0, index + 1).reduce((sum, movement) => sum + movement.amountCents, 0),
           )
 
-          expect(firstDayBelowNothing(movements) !== null).toBe(ends.some((end) => end < 0))
+          expect(firstDayBelowNothing(movements) !== null).toBe(after.some((each) => each < 0))
         },
       ),
     )

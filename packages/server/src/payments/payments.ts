@@ -67,7 +67,7 @@ export class PaymentRefused extends Error {}
  * once: the second request answers with what the first one wrote. Without a
  * key every request writes, as before.
  */
-function requestKey(value: unknown, tenantId: TenantId, scope = ''): string | null {
+export function requestKey(value: unknown, tenantId: TenantId, scope = ''): string | null {
   if (value === undefined || value === null) {
     return null
   }
@@ -104,6 +104,8 @@ async function earlierPayment(
     readonly customerId: string
     readonly amountCents: number
     readonly receivedOn: IsoDate
+    /** The account it came in on (#336), bank unless named. */
+    readonly account?: PaymentAccount
   },
   sameSpread: (first: readonly AllocationRow[]) => boolean,
 ): Promise<RecordedPayment | null> {
@@ -119,7 +121,8 @@ async function earlierPayment(
   if (
     earlier.customerId !== payment.customerId ||
     earlier.amountCents !== payment.amountCents ||
-    earlier.receivedOn !== payment.receivedOn
+    earlier.receivedOn !== payment.receivedOn ||
+    earlier.account !== (payment.account ?? 'bank')
   ) {
     throw new PaymentRefused(
       'Aus diesem Formular ist schon eine andere Zahlung erfasst worden. Bitte die Seite neu laden.',
@@ -1159,7 +1162,7 @@ export async function recordPayment(
       : await earlierPayment(
           tx,
           key,
-          { customerId: customer.id, amountCents, receivedOn },
+          { customerId: customer.id, amountCents, receivedOn, account },
           spreadAs(shares),
         )
 
@@ -1226,7 +1229,7 @@ export async function recordPayment(
         : await earlierPayment(
             tx,
             key,
-            { customerId: customer.id, amountCents, receivedOn },
+            { customerId: customer.id, amountCents, receivedOn, account },
             spreadAs(shares),
           )
 

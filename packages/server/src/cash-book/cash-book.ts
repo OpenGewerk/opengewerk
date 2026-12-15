@@ -32,7 +32,7 @@ import {
   journalLines,
   paymentAllocations,
 } from '../database/schema/index.js'
-import { PaymentRefused, recordPayment, reversePayment } from '../payments/payments.js'
+import { PaymentRefused, recordPayment, requestKey, reversePayment } from '../payments/payments.js'
 
 /**
  * The cash book of #336 (decided by Moritz on 15.12.2026): every movement of
@@ -49,7 +49,7 @@ import { PaymentRefused, recordPayment, reversePayment } from '../payments/payme
 /** A line or a note the cash book turned away, with the sentence for the office. */
 export class CashBookRefused extends Error {}
 
-async function holdCashBook(tx: TenantTransaction, tenantId: TenantId): Promise<void> {
+export async function holdCashBook(tx: TenantTransaction, tenantId: TenantId): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`cash:${tenantId}`}, 0))`)
 }
 
@@ -67,7 +67,9 @@ async function chartOrRefuse(tx: TenantTransaction): Promise<Chart> {
 
 /**
  * The opening bookings on the cash account with their reversals: the balance
- * the book starts from, a cash balance taken over from earlier books.
+ * the book starts from, a cash balance taken over from earlier books. In the
+ * order of the journal, so that the balance after each is the same at every
+ * reading.
  */
 async function openingsOf(tx: TenantTransaction, chart: Chart | null): Promise<CashMovement[]> {
   if (chart === null) {
@@ -85,7 +87,8 @@ async function openingsOf(tx: TenantTransaction, chart: Chart | null): Promise<C
       join ${journalLines} l on l.entry_id = e.id
      where e.kind = 'opening'
         or (e.kind = 'reversal'
-            and exists (select 1 from ${journalEntries} o where o.id = e.reverses_id and o.kind = 'opening'))`)
+            and exists (select 1 from ${journalEntries} o where o.id = e.reverses_id and o.kind = 'opening'))
+     order by e.booked_on, e.year, e.number, l.id`)
 
   return rows.flatMap((row) => {
     const day = row.booked_on as IsoDate
@@ -96,31 +99,35 @@ async function openingsOf(tx: TenantTransaction, chart: Chart | null): Promise<C
   })
 }
 
-/** Every movement of the cash: the lines of the book and the openings. */
-async function movementsOf(tx: TenantTransaction, chart: Chart | null): Promise<CashMovement[]> {
-  const lines = await tx
-    .select({ on: cashEntries.on, amountCents: cashEntries.amountCents })
-    .from(cashEntries)
-
-  return [
-    ...lines.map((line) => ({ on: line.on as IsoDate, amountCents: line.amountCents })),
-    ...(await openingsOf(tx, chart)),
-  ]
-}
-
 function dayInWords(day: IsoDate): string {
   const [year, month, date] = day.split('-')
 
   return `${date ?? ''}.${month ?? ''}.${year ?? ''}`
 }
 
-/** Refuses what would leave the cash below nothing at the end of some day. */
+/**
+ * Refuses what would leave the cash below nothing after some line or opening.
+ * Counted as the book counts: a day its openings first, then its lines by
+ * number. What is added is a new line, last on its day, or an opening, after
+ * the openings of its day and before its lines.
+ */
 async function balanceOrRefuse(
   tx: TenantTransaction,
   chart: Chart | null,
   added: readonly CashMovement[],
+  addedAs: 'line' | 'opening' = 'line',
 ): Promise<void> {
-  const below = firstDayBelowNothing([...(await movementsOf(tx, chart)), ...added])
+  const openings = await openingsOf(tx, chart)
+  const lines = await tx
+    .select({ on: cashEntries.on, amountCents: cashEntries.amountCents })
+    .from(cashEntries)
+    .orderBy(asc(cashEntries.number))
+  const written = lines.map((line) => ({ on: line.on as IsoDate, amountCents: line.amountCents }))
+  const below = firstDayBelowNothing(
+    addedAs === 'opening'
+      ? [...openings, ...added, ...written]
+      : [...openings, ...written, ...added],
+  )
 
   if (below !== null) {
     throw new CashBookRefused(
@@ -144,7 +151,7 @@ export async function cashBalanceProblem(
   await holdCashBook(tx, tenantId)
 
   try {
-    await balanceOrRefuse(tx, chart, added)
+    await balanceOrRefuse(tx, chart, added, 'opening')
 
     return null
   } catch (error) {
@@ -311,17 +318,43 @@ export async function writeCashEntry(
     throw new CashBookRefused('Der Schlüssel des Formulars ist keine Kennung.')
   }
 
+  // The line is drawn from the key and the business, as a payment is: the
+  // same key sent by another business names another line, so that a key says
+  // nothing about whether a line of another business has it.
+  const id = key === null ? null : requestKey(key, tenantId, 'cash-book-line')
+
   // Sent again after a lost answer: what the first request wrote. Asked with
   // the cash book held, so that the same request sent while the first still
   // ran waits for it and finds it.
-  if (key !== null) {
+  if (id !== null) {
     const [earlier] = await tx
       .select()
       .from(cashEntries)
-      .where(eq(cashEntries.id, key as never))
+      .where(eq(cashEntries.id, id as never))
 
     if (earlier) {
-      if (earlier.kind !== kind || earlier.on !== on || earlier.amountCents !== amountCents) {
+      const [paid] =
+        earlier.paymentId === null
+          ? []
+          : await tx
+              .select({ documentId: paymentAllocations.documentId })
+              .from(paymentAllocations)
+              .where(
+                and(
+                  eq(paymentAllocations.paymentId, earlier.paymentId),
+                  eq(paymentAllocations.kind, 'invoice'),
+                ),
+              )
+
+      if (
+        earlier.kind !== kind ||
+        earlier.on !== on ||
+        earlier.amountCents !== amountCents ||
+        earlier.text !== text ||
+        (earlier.tax ?? null) !== tax ||
+        (kind === 'invoice' &&
+          String(paid?.documentId ?? '').toLowerCase() !== String(input.documentId).toLowerCase())
+      ) {
         throw new CashBookRefused(
           'Aus diesem Formular ist schon ein anderer Eintrag gebucht. Bitte die Seite neu laden.',
         )
@@ -369,7 +402,7 @@ export async function writeCashEntry(
 
       return asEntry(
         await writeLine(tx, tenantId, {
-          id: key,
+          id,
           kind,
           on,
           amountCents,
@@ -415,7 +448,7 @@ export async function writeCashEntry(
 
   return asEntry(
     await writeLine(tx, tenantId, {
-      id: key,
+      id,
       kind,
       on,
       amountCents,
@@ -527,6 +560,30 @@ export async function reverseCashEntry(
   })
 
   return asEntry(row, null)
+}
+
+/**
+ * Reverses a payment in cash with its line (#336), for a cancelled final
+ * invoice that takes it along: the cash book writes the reversal, reverses the
+ * payment and opens a note again, as for any line. Refused, with the sentence
+ * of the book, when the cash would fall below nothing.
+ */
+export async function reverseCashPayment(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  paymentId: string,
+  today: IsoDate,
+): Promise<CashEntry> {
+  const [line] = await tx
+    .select({ id: cashEntries.id })
+    .from(cashEntries)
+    .where(eq(cashEntries.paymentId, paymentId as never))
+
+  if (!line) {
+    throw new Error('A payment in cash has no line in the cash book.')
+  }
+
+  return reverseCashEntry(tx, tenantId, line.id, today)
 }
 
 /**
@@ -750,8 +807,9 @@ export async function cashBookOf(
   const reversedBy = new Map(
     rows.flatMap((row) => (row.reversesId === null ? [] : [[row.reversesId, row.id] as const])),
   )
+  const ofMonth = rows.filter((row) => row.on.startsWith(month))
   const paymentIds = [
-    ...new Set(rows.flatMap((row) => (row.paymentId === null ? [] : [row.paymentId]))),
+    ...new Set(ofMonth.flatMap((row) => (row.paymentId === null ? [] : [row.paymentId]))),
   ]
   const invoices =
     paymentIds.length === 0
@@ -769,24 +827,36 @@ export async function cashBookOf(
   const invoiceOf = new Map(invoices.map((row) => [row.paymentId as string, row.number]))
   const sum = (list: readonly CashMovement[]) =>
     list.reduce((total, movement) => total + movement.amountCents, 0)
-  // A day counts its openings first and then its lines by number: the balance
-  // after a line is all before its day, the openings of the day, and the lines
-  // of the day up to it.
-  const lines: CashBookLine[] = rows
-    .filter((row) => row.on.startsWith(month))
-    .map((row) => ({
-      ...asEntry(row, reversedBy.get(row.id) ?? null),
-      label: cashEntryKindLabels[row.kind as CashEntryKind],
-      invoiceNumber: row.paymentId === null ? null : (invoiceOf.get(row.paymentId) ?? null),
-      balanceCents:
-        sum(movements.filter((movement) => movement.on < row.on)) +
-        sum(openings.filter((opening) => opening.on === row.on)) +
-        sum(
-          rows
-            .filter((other) => other.on === row.on && other.number <= row.number)
-            .map((other) => ({ on: other.on as IsoDate, amountCents: other.amountCents })),
-        ),
-    }))
+  // One pass in the order the balance counts: a day its openings first, in
+  // the order of the journal, then its lines by number. The balance after a
+  // line or an opening is everything before it in that order.
+  const openingsOfMonth = openings.filter((opening) => opening.on.startsWith(month))
+  const ordered = [
+    ...openings.map((opening, index) => ({ on: opening.on, rank: 0, order: index, opening })),
+    ...rows.map((row) => ({ on: row.on as IsoDate, rank: 1, order: row.number, row })),
+  ].sort((a, b) =>
+    a.on !== b.on
+      ? a.on < b.on
+        ? -1
+        : 1
+      : a.rank !== b.rank
+        ? a.rank - b.rank
+        : a.order - b.order,
+  )
+  const after = new Map<object, number>()
+  let running = 0
+
+  for (const item of ordered) {
+    running += 'row' in item ? item.row.amountCents : item.opening.amountCents
+    after.set('row' in item ? item.row : item.opening, running)
+  }
+
+  const lines: CashBookLine[] = ofMonth.map((row) => ({
+    ...asEntry(row, reversedBy.get(row.id) ?? null),
+    label: cashEntryKindLabels[row.kind as CashEntryKind],
+    invoiceNumber: row.paymentId === null ? null : (invoiceOf.get(row.paymentId) ?? null),
+    balanceCents: after.get(row) ?? 0,
+  }))
   const notes = await tx
     .select({
       id: cashNotes.id,
@@ -801,17 +871,13 @@ export async function cashBookOf(
     .where(and(isNull(cashNotes.deletedAt), isNull(cashNotes.takenAt)))
     .orderBy(asc(cashNotes.receivedAt))
 
-  const inMonth = openings.filter((opening) => opening.on.startsWith(month))
-
   return {
     month,
     openingCents: sum(movements.filter((movement) => movement.on < first)),
     lines,
-    openings: inMonth.map((opening, index) => ({
+    openings: openingsOfMonth.map((opening) => ({
       ...opening,
-      balanceCents:
-        sum(movements.filter((movement) => movement.on < opening.on)) +
-        sum(inMonth.slice(0, index + 1).filter((other) => other.on === opening.on)),
+      balanceCents: after.get(opening) ?? 0,
     })),
     todayCents: sum(movements.filter((movement) => movement.on <= today)),
     notes: notes.map((note) => ({ ...note, receivedAt: note.receivedAt.toISOString() })),

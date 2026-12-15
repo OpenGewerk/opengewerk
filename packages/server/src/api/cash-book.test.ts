@@ -104,14 +104,17 @@ async function business(name: string): Promise<Business> {
 }
 
 /** An issued invoice of 186,00 € gross. */
-async function invoice(of: Business): Promise<{ id: string; number: string }> {
+async function invoice(
+  of: Business,
+  kind = 'final_invoice',
+): Promise<{ id: string; number: string }> {
   const created = await http()
     .post('/documents')
     .set('x-test-identity', of.office)
     .send({
       customerId: of.customerId,
       jobId: of.jobId,
-      kind: 'final_invoice',
+      kind,
       documentDate: twoDaysAgo,
       serviceFrom: twoDaysAgo,
       serviceUntil: twoDaysAgo,
@@ -322,6 +325,16 @@ describe('the cash book', () => {
     expect(await balanceOf(of, '1000')).toBe(3_000)
 
     await write(of, { ...line, amountCents: 3_001 }, 422)
+    // Another text is another line as well.
+    await write(of, { ...line, text: 'Wechselgeld Kasse 2' }, 422)
+
+    // The key names a line of this business only: the same key, or the
+    // identifier of a line of another business, writes a line of its own.
+    const other = await business('Elektro Dreizehn GmbH')
+
+    await write(other, line)
+    await write(other, { ...line, key: (first.body as { id: string }).id })
+    expect((await book(other)).lines).toHaveLength(2)
   })
 
   it('refuses a line that leaves the cash below nothing on any day, also one written for an earlier day', async () => {
@@ -345,6 +358,25 @@ describe('the cash book', () => {
 
     expect((await book(of)).todayCents).toBe(0)
     expect(await balanceOf(of, '1000')).toBe(0)
+  })
+
+  it('refuses a line that leaves the balance after any line below nothing, also within a day', async () => {
+    const of = await business('Elektro Vierzehn GmbH')
+
+    await write(of, { kind: 'contribution', on: yesterday, amountCents: 10_000, text: '' })
+    await write(of, { kind: 'withdrawal', on: today, amountCents: 10_000, text: '' })
+    await write(of, { kind: 'contribution', on: today, amountCents: 5_000, text: '' })
+
+    // Yesterday bears it, and today ends at nothing; but after the
+    // withdrawal of today the book would show less than nothing.
+    await write(of, { kind: 'withdrawal', on: yesterday, amountCents: 5_000, text: '' }, 422)
+    // Out before in on the same day is refused as well: the line out comes first.
+    await write(of, { kind: 'withdrawal', on: today, amountCents: 5_001, text: '' }, 422)
+
+    const lines = (await book(of)).lines
+
+    expect(lines.every((line) => line.balanceCents >= 0)).toBe(true)
+    expect(lines.map((line) => line.balanceCents)).toEqual([10_000, 0, 5_000])
   })
 
   it('takes cash without an invoice only with its tax as the business stands that day', async () => {
@@ -678,6 +710,96 @@ describe('cash noted at a job', () => {
 
     expect(after.notes.map((item) => item.id)).toEqual([noted.id])
     expect(await openOf(of, open.id)).toBe(18_600)
+    expect(await balanceOf(of, '1000')).toBe(0)
+    expect(await balanceOf(of, '1360')).toBe(0)
+  })
+
+  it('goes back with its line when a final invoice that takes its credit off is cancelled', async () => {
+    const of = await business('Elektro Fünfzehn GmbH')
+    const progress = await invoice(of, 'progress_invoice')
+    const noted = await note(of, 'jonas', 30_000)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: today })
+      .expect(201)
+
+    const { rows } = await admin.query<{ payment_id: string }>(
+      'select payment_id from cash_entries where note_id = $1',
+      [noted.id],
+    )
+    const paymentId = rows[0]?.payment_id ?? ''
+
+    // The credit pays the progress invoice, the final invoice takes it off,
+    // and the rest of the credit goes to the final invoice.
+    await http()
+      .post(`/payments/${paymentId}/set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: progress.id, amountCents: 18_600, on: today })
+      .expect(201)
+
+    const final = (
+      await http()
+        .post(`/documents/${progress.id}/successors`)
+        .set('x-test-identity', of.office)
+        .send({ kind: 'final_invoice' })
+        .expect(201)
+    ).body as { id: string }
+
+    await http()
+      .patch(`/documents/${final.id}`)
+      .set('x-test-identity', of.office)
+      .send({ serviceFrom: twoDaysAgo, serviceUntil: twoDaysAgo })
+      .expect(200)
+    await http()
+      .post(`/documents/${final.id}/lines`)
+      .set('x-test-identity', of.office)
+      .send({
+        designation: 'Messung',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 10_000,
+      })
+      .expect(201)
+    await http()
+      .post(`/documents/${final.id}/issue`)
+      .set('x-test-identity', of.office)
+      .send({ received: { [progress.number]: 18_600 } })
+      .expect(201)
+    await http()
+      .post(`/payments/${paymentId}/set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: final.id, amountCents: 5_000, on: today })
+      .expect(201)
+
+    const asked = await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({})
+      .expect(409)
+    const { reversing, credits } = asked.body as {
+      reversing: string[]
+      credits: Record<string, number>
+    }
+
+    expect(reversing).toEqual([paymentId])
+
+    await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({ reversing, credits })
+      .expect(201)
+
+    const after = await book(of)
+
+    // The payment goes back with a reversal in the cash book, and the money
+    // stands with the technician again.
+    expect(after.lines.map((line) => [line.kind, line.amountCents])).toEqual([
+      ['handover', 30_000],
+      ['reversal', -30_000],
+    ])
+    expect(after.notes.map((item) => item.id)).toEqual([noted.id])
     expect(await balanceOf(of, '1000')).toBe(0)
     expect(await balanceOf(of, '1360')).toBe(0)
   })

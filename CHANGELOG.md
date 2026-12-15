@@ -14,10 +14,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Eingetragen werden eine Rechnung, die bar bezahlt wurde (eine Zahlung auf die Kasse, wie unter „Offene Posten“), eine
   Bareinnahme ohne Rechnung mit ihrer Umsatzsteuer und einer Notiz, Einlage und Entnahme sowie Abhebung und Einzahlung
   über Geldtransit. Jede Zeile wird sofort gebucht und festgeschrieben, eine falsche hebt ein Storno mit eigener Nummer
-  auf, und der Bestand fällt an keinem Tag unter null. Auf der Baustelle vermerkt der Monteur am Auftrag, was ein Kunde
+  auf, und der Bestand fällt nach keiner Zeile unter null. Auf der Baustelle vermerkt der Monteur am Auftrag, was ein Kunde
   bar bezahlt hat; im Büro steht es als „Beim Monteur“, bis das Büro das Geld entgegennimmt. Dann zählt die Zahlung ab
   dem Tag beim Kunden, in die Kasse kommt sie am Tag der Übergabe. Eine Barzahlung wird im Kassenbuch storniert, nicht
-  unter „Offene Posten“, und Bargeld beim Monteur hält die Löschung des Kunden auf. Warum: Bargeld kommt im Handwerk
+  unter „Offene Posten“; nimmt das Storno einer Schlussrechnung eine Barzahlung mit, schreibt es ihr Storno ins
+  Kassenbuch. Bargeld beim Monteur hält die Löschung des Kunden auf. Warum: Bargeld kommt im Handwerk
   vor, etwa bei der Abrechnung vor Ort, und musste bisher außerhalb von OpenGewerk aufgezeichnet werden. Eine
   Registrierkasse ist es nicht, es druckt keinen Bon und kassiert nicht. Einschränkungen: Barausgaben für Material
   kommen mit den Eingangsrechnungen; Einlage und Entnahme buchen auf die Privatkonten, auch in einer GmbH; Skonto

@@ -341,6 +341,36 @@ describe('the cash book', () => {
     })
   })
 
+  it('sends a line again as it was, with its key, after its answer was lost', async () => {
+    signedInAs()
+    serverSays('POST', '/cash-book', { message: '' }, 503)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/^Art/), 'contribution')
+    await person.type(within(dialog).getByLabelText(/^Betrag in Euro/), '50,00')
+    await person.click(within(dialog).getByRole('button', { name: 'Eintragen und buchen' }))
+
+    // Whether it arrived is open: the line goes again, unchanged, with its key.
+    const again = await within(dialog).findByRole('button', { name: 'Noch einmal senden' })
+
+    serverSays('POST', '/cash-book', {}, 201)
+    await person.click(again)
+
+    await waitFor(() => {
+      expect(writes()).toHaveLength(2)
+    })
+
+    const [first, second] = writes()
+
+    expect(second?.body).toEqual(first?.body)
+  })
+
   it('offers nothing to write to whoever may only read payments', async () => {
     signedInAs(['payment.read'])
     mount()

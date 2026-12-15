@@ -105,6 +105,7 @@ import {
   reshareAfterCorrection,
   reversePayment,
 } from '../payments/payments.js'
+import { CashBookRefused, holdCashBook, reverseCashPayment } from '../cash-book/cash-book.js'
 import { RequiresPermission } from './authorization.js'
 import { requireReferences } from './references.js'
 import { eInvoiceRefusals } from './e-invoice.controller.js'
@@ -1833,6 +1834,7 @@ export async function cancelInvoice(
       id: payments.id,
       receivedOn: payments.receivedOn,
       amountCents: payments.amountCents,
+      account: payments.account,
     })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
@@ -1867,6 +1869,13 @@ export async function cancelInvoice(
     // and its first write, a payment on one of them at the same moment
     // could close a circle. Held by another, the cancellation asks to be
     // tried again.
+    // A payment in cash goes back with a line of the cash book (#336), which
+    // holds the book before it locks invoices and payments: held here, first,
+    // in the same order.
+    if (bound.some((payment) => payment.account !== 'bank')) {
+      await holdCashBook(tx, identity.tenantId)
+    }
+
     await lockAlong(tx, original.id, bound)
 
     // Kept by another final invoice as well, a payment goes back only after
@@ -2056,11 +2065,17 @@ export async function cancelInvoice(
   )
 
   // Then the payments it took along, now that it takes nothing off any more.
+  // One in cash with its line in the cash book (#336): reversed alone, the
+  // book would still count money no payment stands for.
   for (const payment of takenAlong) {
     try {
-      await reversePayment(tx, identity.tenantId, payment.id, documentDate)
+      if (payment.account === 'bank') {
+        await reversePayment(tx, identity.tenantId, payment.id, documentDate)
+      } else {
+        await reverseCashPayment(tx, identity.tenantId, payment.id, documentDate)
+      }
     } catch (error) {
-      if (error instanceof PaymentRefused) {
+      if (error instanceof PaymentRefused || error instanceof CashBookRefused) {
         throw new UnprocessableEntityException(error.message)
       }
 

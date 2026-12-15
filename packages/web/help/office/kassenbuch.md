@@ -11,11 +11,11 @@ Hier steht jede Bewegung von Bargeld, je Zeile mit fortlaufender Nummer, Tag, Be
 ## Gut zu wissen
 
 - Jede Zeile wird sofort gebucht und festgeschrieben. Ändern lässt sie sich nicht, nur stornieren.
-- Der Bestand darf an keinem Tag unter null fallen, auch nicht durch eine Zeile für einen früheren Tag oder ein Storno. Fehlt Geld, zuerst die Einlage oder die Abhebung von der Bank eintragen.
+- Der Bestand darf nach keiner Zeile unter null fallen, auch nicht durch eine Zeile für einen früheren Tag oder ein Storno. Gezählt wird wie in der Liste: am Tag zuerst ein übernommener Bestand, dann die Zeilen nach ihrer Nummer. Kommt am selben Tag Geld herein und geht welches hinaus, wird das Hereinkommende zuerst eingetragen. Fehlt Geld, zuerst die Einlage oder die Abhebung von der Bank eintragen.
 - Gebucht wird auf das Konto Kasse: eine bar bezahlte Rechnung gegen die Forderungen, eine Bareinnahme gegen Erlöse und Umsatzsteuer, Einlage und Entnahme gegen die Privatkonten, Abhebung und Einzahlung über Geldtransit. Eine Einlage gilt als Privateinlage, auch in einer GmbH.
 - Bargeld vom Monteur zählt ab dem Tag beim Kunden: an diesem Tag ist die Rechnung bezahlt, und bei Ist-Versteuerung wird die Umsatzsteuer fällig. In die Kasse kommt es am Tag der Übergabe. Bis dahin steht es auf Geldtransit. Das Storno dieser Zeile nimmt auch die Zahlung zurück, und der Vermerk steht wieder unter „Beim Monteur“.
 - Eine Zahlung, die bar kam, wird hier storniert, nicht unter „Offene Posten“ oder an der Rechnung. Dort steht bei ihr „Bar, im Kassenbuch zu stornieren“.
-- Ein Kassenbestand, der aus einer früheren Kasse übernommen wird, kommt als Eröffnungsbuchung auf die Kasse unter [Buchungen](/buchungen). Sie ist der Anfangsbestand des Kassenbuchs und lässt sich nur stornieren, solange der Bestand danach an keinem Tag unter null fällt.
+- Ein Kassenbestand, der aus einer früheren Kasse übernommen wird, kommt als Eröffnungsbuchung auf die Kasse unter [Buchungen](/buchungen). Sie ist der Anfangsbestand des Kassenbuchs und lässt sich nur stornieren, solange der Bestand danach nach keiner Zeile unter null fällt.
 - Barausgaben für Material oder Werkzeug kommen mit den Eingangsrechnungen.
 - Skonto bietet das Kassenbuch nicht an. Zieht ein Kunde bei Barzahlung Skonto ab, bleibt der Rest der Rechnung offen.
 - OpenGewerk ist keine Registrierkasse: Hier wird aufgezeichnet, was bar eingenommen und ausgegeben wurde, nicht an der Kasse kassiert. Einen Bon druckt es nicht.

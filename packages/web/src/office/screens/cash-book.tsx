@@ -28,6 +28,7 @@ import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { uuidv7 } from 'uuidv7'
 
+import { berlinMoment } from '../../app/appointments.js'
 import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
 import {
@@ -95,7 +96,7 @@ function monthsUpTo(month: string): string[] {
 
 const rules =
   'Jeder Eintrag wird sofort gebucht und festgeschrieben. Ändern lässt er sich nicht; eine falsche Zeile hebt ein Storno ' +
-  'mit eigener Nummer auf. Der Bestand darf an keinem Tag unter null fallen. OpenGewerk ist keine Registrierkasse: Hier ' +
+  'mit eigener Nummer auf. Der Bestand darf nach keiner Zeile unter null fallen. OpenGewerk ist keine Registrierkasse: Hier ' +
   'wird aufgezeichnet, was bar eingenommen und ausgegeben wurde, nicht an der Kasse kassiert.'
 
 function problemOf(error: unknown): string {
@@ -202,7 +203,7 @@ export function CashBookScreen() {
             <Figure
               title="Bestand heute"
               value={euros(data.todayCents)}
-              sub={last ? `nach Eintrag Nr. ${String(last.number)}` : 'noch kein Eintrag'}
+              sub={`am ${date(today() as IsoDate)}`}
             />
             <Figure
               title={`Einnahmen im ${monthNames[Number(month.slice(5, 7)) - 1] ?? ''}`}
@@ -309,13 +310,7 @@ function WithTechnicians({
 }
 
 function noted(note: OpenCashNote): string {
-  const at = new Date(note.receivedAt)
-
-  return `${date(note.receivedAt.slice(0, 10) as IsoDate)}, ${at.toLocaleTimeString('de-DE', {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Europe/Berlin',
-  })}`
+  return berlinMoment(note.receivedAt)
 }
 
 function NoteRow({
@@ -679,7 +674,8 @@ function EntryDialog({
   const [tax, setTax] = useState<CashReceiptTax>('standard')
   const [note, setNote] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
-  const [unclear, setUnclear] = useState(false)
+  // The request whose answer was lost: sent again as it was, with its key.
+  const [unclear, setUnclear] = useState<Parameters<typeof writeCashEntry>[0] | null>(null)
   const [busy, setBusy] = useState(false)
   const open = useQuery({
     queryKey: [...openItemsKey, 'cash-book'],
@@ -690,8 +686,44 @@ function EntryDialog({
   })
   const invoices = open.data?.invoices ?? []
 
+  // Closed while it is open whether the last request arrived: the book loads
+  // again and shows whether it did.
+  function close() {
+    if (unclear !== null) {
+      cashChanged(queries)
+    }
+
+    onClose()
+  }
+
+  async function send(request: Parameters<typeof writeCashEntry>[0]) {
+    setBusy(true)
+
+    try {
+      await writeCashEntry(request)
+      cashChanged(queries)
+      onClose()
+    } catch (error) {
+      setBusy(false)
+
+      if (answeredNo(error)) {
+        setUnclear(null)
+        setProblem(problemOf(error))
+      } else {
+        setUnclear(request)
+        setProblem(unclearSentence(error))
+      }
+    }
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault()
+
+    if (unclear !== null) {
+      await send(unclear)
+
+      return
+    }
 
     const amountCents = parseEuros(amount)
     const found =
@@ -713,159 +745,145 @@ function EntryDialog({
       return
     }
 
-    setBusy(true)
-
-    try {
-      await writeCashEntry({
-        kind,
-        on: on as IsoDate,
-        amountCents,
-        text: note,
-        key,
-        ...(kind === 'receipt' ? { tax } : {}),
-        ...(kind === 'invoice' ? { documentId } : {}),
-      })
-      cashChanged(queries)
-      onClose()
-    } catch (error) {
-      setBusy(false)
-
-      if (answeredNo(error)) {
-        setUnclear(false)
-        setProblem(problemOf(error))
-      } else {
-        setUnclear(true)
-        setProblem(unclearSentence(error))
-      }
-    }
+    await send({
+      kind,
+      on: on as IsoDate,
+      amountCents,
+      text: note,
+      key,
+      ...(kind === 'receipt' ? { tax } : {}),
+      ...(kind === 'invoice' ? { documentId } : {}),
+    })
   }
 
   return (
-    <Dialog title="In das Kassenbuch eintragen" onClose={busy ? ignore : onClose} width={640}>
+    <Dialog title="In das Kassenbuch eintragen" onClose={busy ? ignore : close} width={640}>
       <form onSubmit={(event) => void save(event)} noValidate>
-        <fieldset
-          disabled={busy || unclear}
-          className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
-        >
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
-            <SelectField
-              label="Art"
-              required
-              starred
-              value={kind}
-              options={writtenCashEntryKinds.map((value) => ({
-                value,
-                label: cashEntryKindLabels[value],
-              }))}
-              onChange={(value) => {
-                setKind(value as WrittenCashEntryKind)
-                setProblem(null)
-              }}
-            />
-            <Field
-              label="Tag"
-              type="date"
-              required
-              starred
-              max={today()}
-              value={on}
-              onChange={(event) => {
-                setOn(event.target.value)
-                setProblem(null)
-              }}
-            />
-          </div>
-          {kind === 'invoice' ? (
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <fieldset
+            disabled={unclear !== null}
+            className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
+          >
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
               <SelectField
-                label="Rechnung"
+                label="Art"
                 required
                 starred
-                value={documentId}
-                options={[
-                  { value: '', label: open.isPending ? 'Wird geladen' : 'Bitte wählen' },
-                  ...invoices.map((invoice) => ({
-                    value: invoice.documentId,
-                    label: `${invoice.number ?? 'ohne Nummer'}, ${invoice.customerName}, offen ${euros(invoice.openCents)}`,
-                  })),
-                ]}
+                value={kind}
+                options={writtenCashEntryKinds.map((value) => ({
+                  value,
+                  label: cashEntryKindLabels[value],
+                }))}
                 onChange={(value) => {
-                  setDocumentId(value)
-                  const chosen = invoices.find((invoice) => invoice.documentId === value)
-
-                  if (chosen) {
-                    setAmount(euros(chosen.openCents).replace(' €', ''))
-                  }
-
+                  setKind(value as WrittenCashEntryKind)
                   setProblem(null)
                 }}
               />
               <Field
-                label="Betrag in Euro"
+                label="Tag"
+                type="date"
                 required
                 starred
-                numeric
-                inputMode="decimal"
-                value={amount}
+                max={today()}
+                value={on}
                 onChange={(event) => {
-                  setAmount(event.target.value)
+                  setOn(event.target.value)
                   setProblem(null)
                 }}
               />
             </div>
-          ) : (
-            <div
-              className={`grid gap-3 ${kind === 'receipt' ? 'sm:grid-cols-[170px_minmax(0,1fr)]' : 'sm:grid-cols-[170px]'}`}
-            >
-              <Field
-                label={kind === 'receipt' ? 'Betrag in Euro, brutto' : 'Betrag in Euro'}
-                required
-                starred
-                numeric
-                inputMode="decimal"
-                value={amount}
-                onChange={(event) => {
-                  setAmount(event.target.value)
-                  setProblem(null)
-                }}
-              />
-              {kind === 'receipt' ? (
+            {kind === 'invoice' ? (
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
                 <SelectField
-                  label="Umsatzsteuer"
+                  label="Rechnung"
                   required
                   starred
-                  value={tax}
-                  options={taxOptions}
+                  value={documentId}
+                  options={[
+                    { value: '', label: open.isPending ? 'Wird geladen' : 'Bitte wählen' },
+                    ...invoices.map((invoice) => ({
+                      value: invoice.documentId,
+                      label: `${invoice.number ?? 'ohne Nummer'}, ${invoice.customerName}, offen ${euros(invoice.openCents)}`,
+                    })),
+                  ]}
                   onChange={(value) => {
-                    setTax(value as CashReceiptTax)
+                    setDocumentId(value)
+                    const chosen = invoices.find((invoice) => invoice.documentId === value)
+
+                    if (chosen) {
+                      setAmount(euros(chosen.openCents).replace(' €', ''))
+                    }
+
                     setProblem(null)
                   }}
                 />
-              ) : null}
-            </div>
-          )}
-          <Field
-            label="Notiz"
-            required={kind === 'receipt'}
-            starred={kind === 'receipt'}
-            value={note}
-            hint={kind === 'receipt' ? receiptHint : undefined}
-            onChange={(event) => {
-              setNote(event.target.value)
-              setProblem(null)
-            }}
-          />
-          <p className="m-0 text-[13px] leading-normal text-ink-muted">{kindHint}</p>
-          <p className="m-0 text-[13px] leading-normal text-ink-muted">
-            {`Der Eintrag wird sofort gebucht und festgeschrieben, als Nr. ${String((lastNumber ?? 0) + 1)} oder die nächste freie. Ändern lässt er sich danach nicht, nur stornieren.`}
-          </p>
+                <Field
+                  label="Betrag in Euro"
+                  required
+                  starred
+                  numeric
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(event) => {
+                    setAmount(event.target.value)
+                    setProblem(null)
+                  }}
+                />
+              </div>
+            ) : (
+              <div
+                className={`grid gap-3 ${kind === 'receipt' ? 'sm:grid-cols-[170px_minmax(0,1fr)]' : 'sm:grid-cols-[170px]'}`}
+              >
+                <Field
+                  label={kind === 'receipt' ? 'Betrag in Euro, brutto' : 'Betrag in Euro'}
+                  required
+                  starred
+                  numeric
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(event) => {
+                    setAmount(event.target.value)
+                    setProblem(null)
+                  }}
+                />
+                {kind === 'receipt' ? (
+                  <SelectField
+                    label="Umsatzsteuer"
+                    required
+                    starred
+                    value={tax}
+                    options={taxOptions}
+                    onChange={(value) => {
+                      setTax(value as CashReceiptTax)
+                      setProblem(null)
+                    }}
+                  />
+                ) : null}
+              </div>
+            )}
+            <Field
+              label="Notiz"
+              required={kind === 'receipt'}
+              starred={kind === 'receipt'}
+              value={note}
+              hint={kind === 'receipt' ? receiptHint : undefined}
+              onChange={(event) => {
+                setNote(event.target.value)
+                setProblem(null)
+              }}
+            />
+            <p className="m-0 text-[13px] leading-normal text-ink-muted">{kindHint}</p>
+            <p className="m-0 text-[13px] leading-normal text-ink-muted">
+              {`Der Eintrag wird sofort gebucht und festgeschrieben, als Nr. ${String((lastNumber ?? 0) + 1)} oder die nächste freie. Ändern lässt er sich danach nicht, nur stornieren.`}
+            </p>
+          </fieldset>
           <Problem>{problem}</Problem>
           <DialogActions>
-            <Button onClick={onClose} disabled={busy}>
+            <Button onClick={close} disabled={busy}>
               Abbrechen
             </Button>
             <Button type="submit" tone="primary" icon={Check} disabled={busy}>
-              Eintragen und buchen
+              {unclear === null ? 'Eintragen und buchen' : 'Noch einmal senden'}
             </Button>
           </DialogActions>
         </fieldset>
@@ -1021,7 +1039,7 @@ function ReverseDialog({
       {problem ??
         `Eintrag Nr. ${String(line.number)} vom ${date(line.on)}, ${line.label} über ${euros(Math.abs(line.amountCents))}. ` +
           'Das Storno schreibt eine Gegenzeile mit der nächsten Nummer und dem heutigen Tag und bucht zurück. Die Zeile ' +
-          'bleibt stehen. Würde der Bestand dadurch an einem Tag unter null fallen, wird nicht storniert.'}
+          'bleibt stehen. Würde der Bestand dadurch nach einer Zeile unter null fallen, wird nicht storniert.'}
     </Confirm>
   )
 }

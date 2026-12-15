@@ -1,6 +1,6 @@
 import { cashNoteProblem, type RecordState } from '@opengewerk/domain'
 import { Button, Field, Panel } from '@opengewerk/platform-web'
-import { date, euros, parseEuros } from '@opengewerk/platform-web/format'
+import { euros, parseEuros } from '@opengewerk/platform-web/format'
 import { SiteActionBar, SiteScreen, SiteText, SiteTrouble } from '@opengewerk/platform-web/site'
 import {
   refusalFor,
@@ -14,6 +14,7 @@ import { useNavigate, useParams } from '@tanstack/react-router'
 import { Check, Euro, Trash2 } from 'lucide-react'
 import { type FormEvent, useId, useState } from 'react'
 
+import { berlinMoment } from '../../app/appointments.js'
 import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
 import { usePeople } from '../../app/tasks.js'
@@ -39,13 +40,7 @@ function cashPath(jobId: string): string {
 function momentOf(value: unknown): string {
   const at = new Date(String(value))
 
-  return Number.isNaN(at.getTime())
-    ? ''
-    : `${date(at.toISOString().slice(0, 10) as never)}, ${at.toLocaleTimeString('de-DE', {
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZone: 'Europe/Berlin',
-      })}`
+  return Number.isNaN(at.getTime()) ? '' : berlinMoment(at)
 }
 
 /** The card "Barzahlung" at a job: the cash noted here, and the way to note it. */
