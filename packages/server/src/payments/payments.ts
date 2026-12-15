@@ -1101,14 +1101,15 @@ export async function recordPayment(
    */
   account: PaymentAccount = 'bank',
   /**
-   * Money already received, recorded again by the cancellation of a final
-   * invoice that took its payment along (#336): no new money, so a customer
-   * restricted on a request for deletion or marked deleted gets the credit
-   * back that he had. It keeps the day it came in on, which a discount asks
-   * about later, and is booked from `bookedFrom`, the day of the
-   * cancellation, so that the journal moves nothing on any day before.
+   * Money already in hand (#336): cash a technician took at a job, or a
+   * payment the cancellation of a final invoice records again. It is no new
+   * money a customer could be refused, so a customer restricted on a request
+   * for deletion or marked deleted gets it as credit all the same, which is
+   * then only paid back to him. Recorded again, it keeps the day it came in
+   * on, which a discount asks about later, and is booked from `bookedFrom`,
+   * the day of the cancellation, so that the journal moves nothing before.
    */
-  recordedAgain: { readonly bookedFrom: IsoDate } | null = null,
+  recordedAgain: { readonly bookedFrom?: IsoDate } | null = null,
 ): Promise<RecordedPayment> {
   const key = requestKey(input.key, tenantId, keyScope)
   const problem = paymentProblem(input, today)

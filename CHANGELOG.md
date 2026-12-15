@@ -23,8 +23,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   der Abrechnung vor Ort, und das musste bisher außerhalb von OpenGewerk aufgezeichnet werden. Eine Registrierkasse ist
   das Kassenbuch nicht: Es druckt keinen Bon und kassiert nicht. Einschränkungen: Barausgaben für Material kommen mit
   den Eingangsrechnungen. Einlage und Entnahme buchen auf die Privatkonten, auch in einer GmbH. Skonto bietet das
-  Kassenbuch nicht an; zieht ein Kunde bei Barzahlung Skonto ab, bleibt der Rest der Rechnung offen. Bei einem Kunden,
-  der nach einer Löschanfrage gesperrt ist, lässt sich Bargeld beim Monteur noch nicht entgegennehmen (#1289).
+  Kassenbuch nicht an; zieht ein Kunde bei Barzahlung Skonto ab, bleibt der Rest der Rechnung offen. Bargeld beim
+  Monteur nimmt das Büro auch für einen Kunden entgegen, der inzwischen gelöscht oder nach einer Löschanfrage gesperrt
+  ist, dann als Guthaben, das ihm nur zurückgezahlt wird; die Rechnungen eines gesperrten Kunden stehen dabei noch
+  nicht zur Wahl (#1289).
 
 - Ein Virenscanner prüft jede Datei, bevor sie gespeichert wird (#340): Fotos und Dateien aus Baustelle und Büro, das
   Logo des Briefkopfs und die Dateien eines Artikelimports. Findet ClamAV etwas, wird die Datei nicht gespeichert, und

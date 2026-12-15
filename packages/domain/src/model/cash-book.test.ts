@@ -188,6 +188,7 @@ describe('the moment a note says the cash came', () => {
     expect(cashReceivedProblem('2026-10-09T22:30:00.000Z', now)).toBe(
       'Das Geld kam spätestens heute. Bitte die Uhr des Geräts prüfen.',
     )
+    expect(cashReceivedProblem('+010000-01-01T12:00:00.000Z', now)).not.toBeNull()
     expect(cashReceivedProblem('gestern', now)).not.toBeNull()
     expect(cashReceivedProblem(null, now)).not.toBeNull()
   })

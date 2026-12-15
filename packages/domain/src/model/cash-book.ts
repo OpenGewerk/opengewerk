@@ -264,7 +264,10 @@ export function cashReceivedProblem(receivedAt: unknown, now: Date): string | nu
     return 'Ein Vermerk über Bargeld braucht die Uhrzeit, zu der das Geld kam.'
   }
 
-  return berlinClock(moment).day > berlinClock(now).day
+  // Later than now and on another day in Germany: a day ahead. Compared as
+  // moments first, as a day written with more than four digits for its year
+  // would sort before today as text.
+  return moment.getTime() > now.getTime() && berlinClock(moment).day !== berlinClock(now).day
     ? 'Das Geld kam spätestens heute. Bitte die Uhr des Geräts prüfen.'
     : null
 }

@@ -816,6 +816,9 @@ export async function takeCashNote(
       today,
       '',
       'transit',
+      // Cash the technician has in hand: taken also for a customer marked
+      // deleted or restricted since, as credit that is only paid back.
+      {},
     )
 
     paymentId = payment.id

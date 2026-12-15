@@ -994,6 +994,58 @@ describe('cash noted at a job', () => {
     expect((await book(of)).notes).toEqual([])
   })
 
+  it.each([['marked deleted'], ['restricted on a request for deletion']] as const)(
+    'is taken without an invoice for a customer %s since, as credit',
+    async (state) => {
+      const of = await business(`Elektro Zwanzig ${state.slice(0, 6)} GmbH`)
+
+      if (state === 'marked deleted') {
+        // Deleted at the desk while no note was open; the note comes after.
+        const removed = await http()
+          .delete(`/customers/${of.customerId}`)
+          .set('x-test-identity', of.office)
+
+        expect(removed.status).toBeLessThan(300)
+      }
+
+      const noted = await note(of, 'jonas', 2_500)
+
+      expect(noted.receipt?.outcome).toBe('applied')
+
+      if (state === 'restricted on a request for deletion') {
+        const office = await admin.connect()
+
+        try {
+          await office.query('begin')
+          await office.query("select set_config('app.user_id', 'jonas', true)")
+          await office.query(
+            `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+             values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'jonas')`,
+            [of.id, of.customerId, today],
+          )
+          await office.query('commit')
+        } finally {
+          office.release()
+        }
+      }
+
+      // The money is in hand: it is booked, and the credit is only paid back.
+      await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: null, on: today })
+        .expect(201)
+
+      const { rows } = await admin.query<{ amount_cents: string }>(
+        'select amount_cents from payments where tenant_id = $1 and reversed_at is null',
+        [of.id],
+      )
+
+      expect(rows.map((row) => Number(row.amount_cents))).toEqual([2_500])
+      expect((await book(of)).notes).toEqual([])
+    },
+  )
+
   it('holds the deletion of the customer up while it is open', async () => {
     const of = await business('Elektro Neunzehn GmbH')
     const noted = await note(of, 'jonas', 1_000)
