@@ -72,16 +72,26 @@ export function JobCashNotes({ job }: { readonly job: RecordState }) {
 
     try {
       await removeCashNote(id)
-      setRemoved((before) => new Set(before).add(id))
-      await client.synchronise()
     } catch (error) {
       setTrouble(
         error instanceof RequestRefused && error.message !== ''
           ? error.message
           : 'Entfernen geht nur mit Verbindung. Bitte später noch einmal.',
       )
-    } finally {
       setRemoving(null)
+
+      return
+    }
+
+    // Removed on the server: gone here too, whatever the sync after it does.
+    // A sync that fails now brings the device up to date the next time.
+    setRemoved((before) => new Set(before).add(id))
+    setRemoving(null)
+
+    try {
+      await client.synchronise()
+    } catch {
+      // Nothing to say: the note is removed, and the next sync tells the device.
     }
   }
 

@@ -336,16 +336,17 @@ export class CustomersController {
     const [removed] = await this.database.forTenant(identity, async (tx) => {
       // Cash a technician noted at a job of the customer and the office has not
       // taken (#336) stays with the customer: taken without an invoice it is
-      // his credit, which a customer marked deleted cannot get. Asked with the
-      // customer held, which a note from a device holds as well.
+      // his credit, which a customer marked deleted cannot get. Asked once the
+      // customer is held, which a note from a device holds as well: in a
+      // statement of its own, which sees a note written before the lock.
+      await tx.execute(sql`
+        select id from customers where id = ${id}::uuid and deleted_at is null for update`)
+
       const { rows: held } = await tx.execute<{ noted: boolean }>(sql`
         select exists (
           select 1 from cash_notes n join jobs j on j.id = n.job_id
-           where j.customer_id = c.id and n.deleted_at is null and n.taken_at is null
-        ) as noted
-          from customers c
-         where c.id = ${id}::uuid and c.deleted_at is null
-           for update of c`)
+           where j.customer_id = ${id}::uuid and n.deleted_at is null and n.taken_at is null
+        ) as noted`)
 
       if (held[0]?.noted === true) {
         throw new ConflictException(
