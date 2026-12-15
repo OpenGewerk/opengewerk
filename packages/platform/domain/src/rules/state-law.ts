@@ -1,0 +1,568 @@
+import type { IsoDate } from '../model/identifier.js'
+import { type FederalState, federalStates, RuleError } from './rule.js'
+import educationLeave from './state-law/education-leave.json' with { type: 'json' }
+import inspections from './state-law/inspections.json' with { type: 'json' }
+import smokeAlarms from './state-law/smoke-alarms.json' with { type: 'json' }
+import solar from './state-law/solar.json' with { type: 'json' }
+import { type StateHolidayPackage, stateHolidays } from './state-holidays.js'
+import type { RuleRecord } from './rule.js'
+
+/**
+ * The law of the federal states that more than one application reads (ADR
+ * 0018): the public holidays, the inspections building law prescribes for
+ * technical installations, the smoke alarms in the building codes, the duty
+ * to put solar panels on a roof and the paid leave for further education.
+ *
+ * Every entry names the state it holds in, the day it holds from and, where
+ * the law ends, the last day it holds; and the paragraph it comes from. What
+ * an application makes of it is the application's business: which records it
+ * hangs an inspection on, whom it reminds and how it counts a day of leave.
+ * Nothing here knows a record of an application, and no sentence in the data
+ * names one.
+ *
+ * An entry that no expert has reviewed says so (`reviewed: false`): the
+ * sources are official, read on the day in `researched`, and the reading is
+ * ours until someone who practises the law has checked it.
+ */
+
+/** One state's package, as it sits in the repository. */
+interface StateLawFile<Entry> {
+  readonly package: string
+  readonly note: string
+  /** The day the entries were read at their official sources. */
+  readonly researched: IsoDate
+  readonly entries: readonly Entry[]
+}
+
+/** What every entry carries, whatever it is about. */
+export interface StateLawEntry {
+  readonly key: string
+  readonly state: FederalState
+  readonly validFrom: IsoDate
+  /** Inclusive, the way a law reads; empty while it is in force. */
+  readonly validUntil: IsoDate | null
+  /** The paragraphs, the way a person looks them up. */
+  readonly source: string
+  /** The law with its date and where it was announced. */
+  readonly law: string
+  /** False until someone who practises the law has checked the reading. */
+  readonly reviewed: boolean
+  /** German, because whoever reads it is deciding whether it is right. */
+  readonly note?: string
+}
+
+// --- Inspections of technical installations --------------------------------
+
+/**
+ * The kinds of building a state's inspection rules name. They follow the
+ * special buildings of the model building code; a state that does not limit
+ * its rules to special buildings names `any`, and one that leaves the rest to
+ * an order of the authority names `special`.
+ */
+export const stateLawBuildingKinds = [
+  'high_rise',
+  'retail',
+  'assembly',
+  'hospital',
+  'care',
+  'accommodation',
+  'school',
+  'garage',
+  'industrial_hall',
+  'exhibition',
+  'escape_stairway',
+  'special',
+  'any',
+] as const
+
+export type StateLawBuildingKind = (typeof stateLawBuildingKinds)[number]
+
+export const stateLawBuildingKindLabels: Readonly<Record<StateLawBuildingKind, string>> = {
+  high_rise: 'Hochhäuser',
+  retail: 'Verkaufsstätten',
+  assembly: 'Versammlungsstätten',
+  hospital: 'Krankenhäuser',
+  care: 'Einrichtungen zur Pflege, Betreuung oder Unterbringung',
+  accommodation: 'Beherbergungsstätten',
+  school: 'Schulen',
+  garage: 'Mittel- und Großgaragen',
+  industrial_hall: 'Hallenbauten für Gewerbe und Industrie',
+  exhibition: 'Messebauten und Abfertigungsgebäude',
+  escape_stairway: 'Gebäude mit Sicherheitstreppenräumen',
+  special: 'Sonstige Sonderbauten, wenn die Bauaufsicht die Prüfung anordnet',
+  any: 'Alle Gebäude, wenn die Anlage bauordnungsrechtlich gefordert ist',
+}
+
+/** The kinds of technical installation the inspection rules name. */
+export const stateLawInstallationKinds = [
+  'ventilation',
+  'garage_ventilation',
+  'co_warning',
+  'smoke_extraction',
+  'natural_smoke_extraction',
+  'pressurisation',
+  'automatic_extinguishing',
+  'manual_extinguishing',
+  'fire_alarm',
+  'alarm',
+  'safety_power_supply',
+  'safety_lighting',
+  'electrical_installation',
+  'lightning_protection',
+  'hold_open_device',
+  'door_locking',
+  'sliding_door',
+  'smoke_curtain',
+] as const
+
+export type StateLawInstallationKind = (typeof stateLawInstallationKinds)[number]
+
+export const stateLawInstallationKindLabels: Readonly<Record<StateLawInstallationKind, string>> = {
+  ventilation: 'Lüftungsanlagen',
+  garage_ventilation: 'Maschinelle Lüftung geschlossener Garagen',
+  co_warning: 'CO-Warnanlagen',
+  smoke_extraction: 'Maschinelle Rauchabzugsanlagen und Rauchfreihaltung',
+  natural_smoke_extraction: 'Natürliche Rauchabzugsanlagen',
+  pressurisation: 'Druckbelüftungsanlagen',
+  automatic_extinguishing: 'Selbsttätige Feuerlöschanlagen',
+  manual_extinguishing: 'Nichtselbsttätige Feuerlöschanlagen',
+  fire_alarm: 'Brandmeldeanlagen',
+  alarm: 'Alarmierungsanlagen',
+  safety_power_supply: 'Sicherheitsstromversorgung',
+  safety_lighting: 'Sicherheitsbeleuchtung',
+  electrical_installation: 'Elektrische Anlagen',
+  lightning_protection: 'Blitzschutzanlagen',
+  hold_open_device: 'Feststellanlagen von Feuer- und Rauchschutztüren',
+  door_locking: 'Elektrische Verriegelungen von Türen in Rettungswegen',
+  sliding_door: 'Automatische Schiebetüren in Rettungswegen',
+  smoke_curtain: 'Schutzvorhänge',
+}
+
+/**
+ * Who may inspect: a certified expert recognised by building law
+ * (Prüfsachverständiger), an expert recognised under an older ordinance
+ * (anerkannter Sachverständiger), or a skilled person (Sachkundiger), which in
+ * some states includes a craftsman with years of practice.
+ */
+export const stateLawInspectors = [
+  'certified_expert',
+  'recognised_expert',
+  'skilled_person',
+] as const
+
+export type StateLawInspector = (typeof stateLawInspectors)[number]
+
+export const stateLawInspectorLabels: Readonly<Record<StateLawInspector, string>> = {
+  certified_expert: 'Prüfsachverständige für technische Anlagen',
+  recognised_expert: 'Anerkannte Sachverständige',
+  skilled_person: 'Sachkundige',
+}
+
+/** One kind of installation in an inspection rule, with its own interval and inspector. */
+export interface StateLawInspectedSystem {
+  readonly kind: StateLawInstallationKind
+  /** The longest time between two recurring inspections. */
+  readonly intervalMonths: number
+  readonly inspector: StateLawInspector
+  /** Whether a skilled person may do the recurring inspection instead. */
+  readonly recurringBySkilledPerson?: boolean
+  readonly note?: string
+}
+
+/**
+ * An inspection rule of a state: which installations in which buildings are
+ * inspected before they are first used, after an essential change and again
+ * within an interval, and how long the reports of the recurring inspections
+ * are kept.
+ */
+export interface StateLawInspection extends StateLawEntry {
+  readonly buildingKinds: readonly StateLawBuildingKind[]
+  /** Thresholds below which a kind of building is left out, by kind. */
+  readonly thresholds?: Readonly<Partial<Record<StateLawBuildingKind, string>>>
+  readonly systems: readonly StateLawInspectedSystem[]
+  /** Years the reports of the recurring inspections are kept, none where the law names none. */
+  readonly retentionYears: number | null
+}
+
+// --- Smoke alarms ----------------------------------------------------------
+
+/**
+ * Which rooms a building code wants a smoke alarm in: in dwellings the
+ * bedrooms, children's rooms and the hallways that lead to rooms people stay
+ * in; in dwellings every room people stay in but the kitchen; or every room
+ * in any building in which people sleep as intended.
+ */
+export const smokeAlarmRooms = [
+  'dwelling_sleeping',
+  'dwelling_all_but_kitchen',
+  'sleeping_anywhere',
+] as const
+
+export type SmokeAlarmRooms = (typeof smokeAlarmRooms)[number]
+
+/**
+ * Who keeps the alarms working: whoever lives there, whoever lives there
+ * unless the owner takes it on, or the law does not say.
+ */
+export const smokeAlarmReadiness = ['occupant', 'occupant_unless_owner', 'unregulated'] as const
+
+export type SmokeAlarmReadiness = (typeof smokeAlarmReadiness)[number]
+
+export interface StateLawSmokeAlarms extends StateLawEntry {
+  readonly rooms: SmokeAlarmRooms
+  /** Rooms people sleep in outside dwellings, where a state reaches past them. */
+  readonly beyondDwellings: boolean
+  readonly readiness: SmokeAlarmReadiness
+  /** The last day existing dwellings had to be equipped, where the text still names it. */
+  readonly retrofitUntil: IsoDate | null
+}
+
+// --- Solar panels ----------------------------------------------------------
+
+/** What sets off a duty to put solar panels up. */
+export const solarTriggers = [
+  'new_building',
+  'roof_renovation',
+  'new_parking',
+  'parking_renovation',
+  'solar_ready',
+] as const
+
+export type SolarTrigger = (typeof solarTriggers)[number]
+
+/** Which buildings a duty is for. */
+export const solarUses = ['any', 'residential', 'non_residential', 'commercial', 'public'] as const
+
+export type SolarUse = (typeof solarUses)[number]
+
+export interface StateLawSolar extends StateLawEntry {
+  readonly trigger: SolarTrigger
+  readonly use: SolarUse
+  /** A duty, or what the law only says should happen. */
+  readonly binding: boolean
+  /** The least share of the area to cover, in basis points, where the law names one. */
+  readonly shareBasisPoints: number | null
+  /** The fewest parking spaces from which a parking duty holds (more than this many). */
+  readonly parkingSpacesOver: number | null
+  /** The roof or usable area a building duty holds above, in square metres (more than this). */
+  readonly areaOverSquareMetres: number | null
+  /** Months after completion by which the panels are to be proven, where the law asks for it. */
+  readonly proofMonths: number | null
+}
+
+// --- Leave for further education -------------------------------------------
+
+/**
+ * Where a period of leave starts: every calendar year, two years from an odd
+ * year, two years from the year of the first leave, two years from the year
+ * someone first works in the state, or two years from the year after someone
+ * was taken on.
+ */
+export const educationLeavePeriodStarts = [
+  'calendar_year',
+  'odd_year',
+  'first_leave',
+  'first_employment',
+  'year_after_entry',
+] as const
+
+export type EducationLeavePeriodStart = (typeof educationLeavePeriodStarts)[number]
+
+/**
+ * When a request counts as granted because the employer did not answer in
+ * time: a number of weeks after the request, a number of weeks before the
+ * course begins, or never.
+ */
+export const educationLeaveDeemedGranted = ['after_request', 'before_start', 'never'] as const
+
+export type EducationLeaveDeemedGranted = (typeof educationLeaveDeemedGranted)[number]
+
+export interface StateLawEducationLeave extends StateLawEntry {
+  /** Working days in a period, for someone who works five days a week. */
+  readonly days: number
+  readonly periodYears: 1 | 2
+  readonly periodStart: EducationLeavePeriodStart
+  /** Months of employment before the first leave. */
+  readonly waitingMonths: number
+  /** Weeks before the course by which the employer is told at the latest. */
+  readonly noticeWeeks: number
+  readonly deemedGranted: EducationLeaveDeemedGranted
+  /** The weeks of `deemedGranted`, none for `never`. */
+  readonly deemedGrantedWeeks: number | null
+  /** No claim at an employer with fewer people than this, where the law says so. */
+  readonly noClaimBelowEmployees: number | null
+}
+
+// --- Loading and checking --------------------------------------------------
+
+export interface StateLaw {
+  readonly holidays: readonly RuleRecord[]
+  readonly inspections: readonly StateLawInspection[]
+  readonly smokeAlarms: readonly StateLawSmokeAlarms[]
+  readonly solar: readonly StateLawSolar[]
+  readonly educationLeave: readonly StateLawEducationLeave[]
+}
+
+const isoDate = /^\d{4}-\d{2}-\d{2}$/
+
+function check(condition: boolean, message: string): void {
+  if (!condition) {
+    throw new RuleError(message)
+  }
+}
+
+function checkEntry(entry: StateLawEntry, where: string): void {
+  const name = `${where} ${entry.key}`
+
+  check(
+    entry.key.length > 0 && !entry.key.includes('.'),
+    `${name}: Der Schlüssel ist leer oder hat einen Punkt.`,
+  )
+  check(
+    (federalStates as readonly string[]).includes(entry.state),
+    `${name}: ${entry.state} ist kein Land.`,
+  )
+  check(isoDate.test(entry.validFrom), `${name}: validFrom ist kein Tag.`)
+  check(
+    entry.validUntil === null ||
+      (isoDate.test(entry.validUntil) && entry.validFrom <= entry.validUntil),
+    `${name}: validUntil ist kein Tag oder liegt vor validFrom.`,
+  )
+  check(entry.source.trim().length > 0, `${name}: Die Fundstelle fehlt.`)
+  check(entry.law.trim().length > 0, `${name}: Das Gesetz fehlt.`)
+}
+
+function overlapping<Entry extends StateLawEntry>(entries: readonly Entry[], where: string): void {
+  const byKey = new Map<string, Entry[]>()
+
+  for (const entry of entries) {
+    byKey.set(`${entry.state}:${entry.key}`, [
+      ...(byKey.get(`${entry.state}:${entry.key}`) ?? []),
+      entry,
+    ])
+  }
+
+  for (const [key, sharing] of byKey) {
+    const ordered = [...sharing].sort((left, right) => (left.validFrom < right.validFrom ? -1 : 1))
+
+    for (let index = 1; index < ordered.length; index += 1) {
+      const earlier = ordered[index - 1]
+      const later = ordered[index]
+
+      check(
+        !earlier || !later || (earlier.validUntil !== null && earlier.validUntil < later.validFrom),
+        `${where} ${key}: Zwei Fassungen gelten gleichzeitig.`,
+      )
+    }
+  }
+}
+
+function oneOf<Value extends string>(
+  value: string,
+  values: readonly Value[],
+  message: string,
+): void {
+  check((values as readonly string[]).includes(value), message)
+}
+
+function wholeOrNull(value: number | null, message: string): void {
+  check(value === null || (Number.isInteger(value) && value > 0), message)
+}
+
+/**
+ * The law of the states as shipped, checked. A mistake in a package stops
+ * whoever loads it at once, with the entry and what is wrong, instead of
+ * answering a question with it later.
+ */
+export function stateLawOf(files: {
+  readonly holidays: StateHolidayPackage
+  readonly inspections: StateLawFile<StateLawInspection>
+  readonly smokeAlarms: StateLawFile<StateLawSmokeAlarms>
+  readonly solar: StateLawFile<StateLawSolar>
+  readonly educationLeave: StateLawFile<StateLawEducationLeave>
+}): StateLaw {
+  for (const entry of files.inspections.entries) {
+    checkEntry(entry, 'Prüfpflicht')
+    check(entry.buildingKinds.length > 0, `Prüfpflicht ${entry.key}: Keine Gebäudeart.`)
+    check(entry.systems.length > 0, `Prüfpflicht ${entry.key}: Keine Anlage.`)
+
+    for (const kind of entry.buildingKinds) {
+      oneOf(kind, stateLawBuildingKinds, `Prüfpflicht ${entry.key}: ${kind} ist keine Gebäudeart.`)
+    }
+
+    for (const kind of Object.keys(entry.thresholds ?? {})) {
+      check(
+        (entry.buildingKinds as readonly string[]).includes(kind),
+        `Prüfpflicht ${entry.key}: Die Schwelle für ${kind} gehört zu keiner ihrer Gebäudearten.`,
+      )
+    }
+
+    const kinds = entry.systems.map((system) => system.kind)
+
+    check(
+      new Set(kinds).size === kinds.length,
+      `Prüfpflicht ${entry.key}: Eine Anlage steht zweimal.`,
+    )
+
+    for (const installation of entry.systems) {
+      oneOf(
+        installation.kind,
+        stateLawInstallationKinds,
+        `Prüfpflicht ${entry.key}: ${installation.kind} ist keine Anlage.`,
+      )
+      oneOf(
+        installation.inspector,
+        stateLawInspectors,
+        `Prüfpflicht ${entry.key}: ${installation.inspector} prüft nicht.`,
+      )
+      wholeOrNull(
+        installation.intervalMonths,
+        `Prüfpflicht ${entry.key}: Die Frist von ${installation.kind} ist keine Zahl von Monaten.`,
+      )
+    }
+
+    wholeOrNull(
+      entry.retentionYears,
+      `Prüfpflicht ${entry.key}: Die Aufbewahrung ist keine Zahl von Jahren.`,
+    )
+  }
+
+  for (const entry of files.smokeAlarms.entries) {
+    checkEntry(entry, 'Rauchwarnmelder')
+    oneOf(
+      entry.rooms,
+      smokeAlarmRooms,
+      `Rauchwarnmelder ${entry.key}: ${entry.rooms} sind keine Räume.`,
+    )
+    oneOf(
+      entry.readiness,
+      smokeAlarmReadiness,
+      `Rauchwarnmelder ${entry.key}: ${entry.readiness} ist keine Zuständigkeit.`,
+    )
+    check(
+      entry.retrofitUntil === null || isoDate.test(entry.retrofitUntil),
+      `Rauchwarnmelder ${entry.key}: retrofitUntil ist kein Tag.`,
+    )
+  }
+
+  for (const entry of files.solar.entries) {
+    checkEntry(entry, 'Solarpflicht')
+    oneOf(
+      entry.trigger,
+      solarTriggers,
+      `Solarpflicht ${entry.key}: ${entry.trigger} ist kein Anlass.`,
+    )
+    oneOf(entry.use, solarUses, `Solarpflicht ${entry.key}: ${entry.use} ist keine Nutzung.`)
+    check(
+      entry.shareBasisPoints === null ||
+        (Number.isInteger(entry.shareBasisPoints) &&
+          entry.shareBasisPoints > 0 &&
+          entry.shareBasisPoints <= 10000),
+      `Solarpflicht ${entry.key}: Der Anteil liegt nicht zwischen 0 und 100 Prozent.`,
+    )
+    wholeOrNull(
+      entry.parkingSpacesOver,
+      `Solarpflicht ${entry.key}: Die Zahl der Stellplätze ist keine Zahl.`,
+    )
+    wholeOrNull(entry.areaOverSquareMetres, `Solarpflicht ${entry.key}: Die Fläche ist keine Zahl.`)
+    wholeOrNull(
+      entry.proofMonths,
+      `Solarpflicht ${entry.key}: Die Frist des Nachweises ist keine Zahl von Monaten.`,
+    )
+    check(
+      (entry.trigger === 'new_parking' || entry.trigger === 'parking_renovation') ===
+        (entry.parkingSpacesOver !== null),
+      `Solarpflicht ${entry.key}: Nur eine Pflicht für Stellplätze nennt eine Zahl von Stellplätzen, und jede nennt eine.`,
+    )
+  }
+
+  for (const entry of files.educationLeave.entries) {
+    checkEntry(entry, 'Bildungsurlaub')
+    check(
+      Number.isInteger(entry.days) && entry.days > 0,
+      `Bildungsurlaub ${entry.key}: Die Tage sind keine Zahl.`,
+    )
+    check(
+      entry.periodYears === 1 || entry.periodYears === 2,
+      `Bildungsurlaub ${entry.key}: Der Zeitraum ist nicht ein oder zwei Jahre.`,
+    )
+    oneOf(
+      entry.periodStart,
+      educationLeavePeriodStarts,
+      `Bildungsurlaub ${entry.key}: ${entry.periodStart} ist kein Beginn.`,
+    )
+    check(
+      (entry.periodYears === 1) === (entry.periodStart === 'calendar_year'),
+      `Bildungsurlaub ${entry.key}: Ein Zeitraum von einem Jahr ist das Kalenderjahr, einer von zwei Jahren beginnt anders.`,
+    )
+    check(
+      Number.isInteger(entry.waitingMonths) && entry.waitingMonths >= 0,
+      `Bildungsurlaub ${entry.key}: Die Wartezeit ist keine Zahl.`,
+    )
+    check(
+      Number.isInteger(entry.noticeWeeks) && entry.noticeWeeks > 0,
+      `Bildungsurlaub ${entry.key}: Die Frist der Ankündigung ist keine Zahl.`,
+    )
+    oneOf(
+      entry.deemedGranted,
+      educationLeaveDeemedGranted,
+      `Bildungsurlaub ${entry.key}: ${entry.deemedGranted} ist keine Fiktion.`,
+    )
+    check(
+      (entry.deemedGranted === 'never') === (entry.deemedGrantedWeeks === null),
+      `Bildungsurlaub ${entry.key}: Nur eine Fiktion nennt Wochen, und jede nennt welche.`,
+    )
+    wholeOrNull(
+      entry.deemedGrantedWeeks,
+      `Bildungsurlaub ${entry.key}: Die Wochen der Fiktion sind keine Zahl.`,
+    )
+    wholeOrNull(
+      entry.noClaimBelowEmployees,
+      `Bildungsurlaub ${entry.key}: Die Zahl der Beschäftigten ist keine Zahl.`,
+    )
+  }
+
+  overlapping(files.inspections.entries, 'Prüfpflicht')
+  overlapping(files.smokeAlarms.entries, 'Rauchwarnmelder')
+  overlapping(files.solar.entries, 'Solarpflicht')
+  overlapping(files.educationLeave.entries, 'Bildungsurlaub')
+
+  return {
+    holidays: files.holidays.records,
+    inspections: files.inspections.entries,
+    smokeAlarms: files.smokeAlarms.entries,
+    solar: files.solar.entries,
+    educationLeave: files.educationLeave.entries,
+  }
+}
+
+/** The packages as they ship, for an application that loads them the way it loads its own. */
+export const stateLawPackages = {
+  holidays: stateHolidays,
+  inspections: inspections as StateLawFile<StateLawInspection>,
+  smokeAlarms: smokeAlarms as StateLawFile<StateLawSmokeAlarms>,
+  solar: solar as StateLawFile<StateLawSolar>,
+  educationLeave: educationLeave as StateLawFile<StateLawEducationLeave>,
+} as const
+
+/**
+ * The law of the states that shipped, checked once when the module loads. The
+ * call is marked pure so that a bundle that never reads the law of the states
+ * leaves it out, a page of an application that only counts holidays among
+ * them; the tests check the shipped packages on every run either way.
+ */
+export const shippedStateLaw: StateLaw = /* @__PURE__ */ stateLawOf(stateLawPackages)
+
+/** The entries in force in a state on a day. */
+export function inForce<Entry extends StateLawEntry>(
+  entries: readonly Entry[],
+  state: FederalState,
+  on: IsoDate,
+): readonly Entry[] {
+  return entries.filter(
+    (entry) =>
+      entry.state === state &&
+      entry.validFrom <= on &&
+      (entry.validUntil === null || on <= entry.validUntil),
+  )
+}

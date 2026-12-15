@@ -70,8 +70,11 @@ declare global {
   }
 }
 
-/** What the package hands to an application, its testing entry included, without the tests. */
-const shipped = import.meta.glob(['./**/*.ts', '!./**/*.test.ts'], {
+/**
+ * What the package hands to an application, its testing entry included, without the
+ * tests: the code and the data it ships, the law of the states among it (ADR 0018).
+ */
+const shipped = import.meta.glob(['./**/*.ts', './**/*.json', '!./**/*.test.ts'], {
   query: '?raw',
   eager: true,
   import: 'default',
