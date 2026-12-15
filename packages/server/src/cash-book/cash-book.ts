@@ -628,9 +628,11 @@ export async function reverseCashEntry(
  * today, that leave the cash as it was. A note the old line took stays taken
  * by the new one.
  *
- * Recorded again, the payment is received today, the day of its line and of
- * the reversal of the old one, so that the journal moves nothing on any day
- * before: the cash follows the book, and money in transit stays as it was.
+ * Recorded again, the payment keeps the day it came in on, which a discount
+ * asks about when its credit is set off later, and is booked today, the day
+ * of its line and of the reversal of the old one: the journal moves nothing
+ * on any day before, the cash follows the book, and money in transit stays as
+ * it was.
  */
 export async function rebookCashPayment(
   tx: TenantTransaction,
@@ -671,13 +673,13 @@ export async function rebookCashPayment(
       {
         customerId: old.customerId,
         amountCents: old.amountCents,
-        receivedOn: today,
+        receivedOn: old.receivedOn as IsoDate,
         shares: [],
       },
       today,
       '',
       account,
-      true,
+      { bookedFrom: today },
     )
 
     again = payment.id

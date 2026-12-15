@@ -911,6 +911,17 @@ describe('cash noted at a job', () => {
       )
 
       expect(Number(credit[0]?.cents)).toBe(kind === 'refunded' ? 23_600 : 30_000)
+
+      // The payment in its place came in when the customer paid, which a
+      // discount asks about later, and is booked today, with the reversal.
+      const { rows: again } = await admin.query<{ received_on: string; booked_on: string }>(
+        `select p.received_on::text, e.booked_on::text
+           from payments p join journal_entries e on e.payment_id = p.id and e.allocation_id is null
+          where p.tenant_id = $1 and p.reversed_at is null and e.kind = 'regular'`,
+        [of.id],
+      )
+
+      expect(again).toEqual([{ received_on: yesterday, booked_on: today }])
       expect(await balanceOf(of, '1200')).toBe(kind === 'refunded' ? -6_400 : 0)
 
       // The progress invoice asks again for what the payment had paid on it;

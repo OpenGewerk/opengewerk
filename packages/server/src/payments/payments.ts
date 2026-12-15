@@ -998,9 +998,11 @@ async function bookReceipt(
   chart: Chart,
   payment: PaymentRow,
   text: string,
+  /** Booked from this day instead of the day it came in on (#336). */
+  bookedFrom?: IsoDate,
 ): Promise<void> {
   const draft = receiptPosting(chart, {
-    bookedOn: await firstOpenDayFrom(tx, chart, payment.receivedOn as IsoDate),
+    bookedOn: await firstOpenDayFrom(tx, chart, bookedFrom ?? (payment.receivedOn as IsoDate)),
     documentDate: payment.receivedOn as IsoDate,
     amountCents: payment.amountCents,
     account: payment.account as PaymentAccount,
@@ -1060,9 +1062,12 @@ export async function recordPayment(
   /**
    * Money already received, recorded again by the cancellation of a final
    * invoice that took its payment along (#336): no new money, so a customer
-   * restricted on a request for deletion gets the credit back that he had.
+   * restricted on a request for deletion or marked deleted gets the credit
+   * back that he had. It keeps the day it came in on, which a discount asks
+   * about later, and is booked from `bookedFrom`, the day of the
+   * cancellation, so that the journal moves nothing on any day before.
    */
-  recordedAgain = false,
+  recordedAgain: { readonly bookedFrom: IsoDate } | null = null,
 ): Promise<RecordedPayment> {
   const key = requestKey(input.key, tenantId, keyScope)
   const problem = paymentProblem(input, today)
@@ -1108,11 +1113,11 @@ export async function recordPayment(
 
   // Money already received and recorded again (#336) is no new credit, for a
   // customer marked deleted no more than for a restricted one.
-  if (!customer || (customer.deletedAt !== null && spread === 0 && !recordedAgain)) {
+  if (!customer || (customer.deletedAt !== null && spread === 0 && recordedAgain === null)) {
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
   }
 
-  if (customer.deletedAt !== null && spread < amountCents && !recordedAgain) {
+  if (customer.deletedAt !== null && spread < amountCents && recordedAgain === null) {
     throw new PaymentRefused(
       'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
     )
@@ -1122,7 +1127,11 @@ export async function recordPayment(
   // is only paid back to him (#1169): a new one would be money taken only to
   // be sent back, and it would hold the customer until it is. What its
   // invoices ask for is paid.
-  if (spread < amountCents && !recordedAgain && (await customerRestricted(tx, customer.id))) {
+  if (
+    spread < amountCents &&
+    recordedAgain === null &&
+    (await customerRestricted(tx, customer.id))
+  ) {
     throw new PaymentRefused(
       'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
     )
@@ -1260,6 +1269,7 @@ export async function recordPayment(
         'Zahlung',
         invoices.map((invoice) => invoice.number),
       ),
+      recordedAgain?.bookedFrom,
     )
   }
 
