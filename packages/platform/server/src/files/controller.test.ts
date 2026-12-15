@@ -1107,6 +1107,13 @@ describe('a file the virus scanner looks at', () => {
       wobbly = true
       await upload(wobbling, 'text/plain', 'mia', 503, scanned)
 
+      // A file that never reached clamd is no failure of clamd with it, even
+      // with others checked between.
+      for (const _ of [1, 2, 3, 4]) {
+        await another()
+        await upload(Buffer.from('ZU GROSS nie erreicht'), 'text/plain', 'mia', 503, scanned)
+      }
+
       // Three failures that count, early in the hour.
       scanFailureLimits.overMs = 3_600_000
 

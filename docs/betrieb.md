@@ -538,7 +538,8 @@ für diesmal abgelehnt, und ein Gerät schickt sie später noch einmal. Scheiter
 er dreimal an derselben Datei, über mindestens eine Stunde, und hat er vor dem
 zweiten und dem dritten Mal jeweils eine andere Datei geprüft, gilt sie als
 nicht zu prüfen und wird abgelehnt (nach einem Tag ohne Versuch beginnt die
-Zählung neu); auf dem Gerät kommt sie dann als Konflikt zurück,
+Zählung neu). Scheitert er nur an großen Dateien und prüft kleine weiter, gilt
+das für die großen ebenso; auf dem Gerät kommt sie dann als Konflikt zurück,
 wo jemand sie loslassen kann. Ein Scanner, der an jeder Datei scheitert, lässt
 so keine Datei endgültig ablehnen. Gegen das
 Stundenkontingent zählt sie dann nur, wenn sie den Scanner erreicht hat; eine
