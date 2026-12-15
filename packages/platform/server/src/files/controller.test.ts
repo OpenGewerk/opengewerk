@@ -39,6 +39,7 @@ import {
   type InfectedFileHandler,
   infectedTelling,
 } from './controller.js'
+import { scanSlotLimits, scanSlots } from './scan-slots.js'
 import type { FileScanner } from './scanner.js'
 import { FileStore } from './store.js'
 import { testHeicPhoto } from './test-pictures.js'
@@ -607,6 +608,26 @@ describe('a file the virus scanner looks at', () => {
     }
   })
 
+  it('is refused for now when a scanner switched on says it checked nothing', async () => {
+    const lazy: FileScanner = {
+      switchedOn: true,
+      scan: () => Promise.resolve({ state: 'unchecked', reason: 'Nicht geprüft.' }),
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-lazy-'))
+    const lazyApp = await started(new FileStore(root), undefined, undefined, { scanner: lazy })
+
+    try {
+      const bytes = Buffer.from('Eine Datei, die niemand prüfte')
+
+      await upload(bytes, 'text/plain', 'mia', 503, lazyApp)
+      expect(kept(root, bytes)).toBe(false)
+    } finally {
+      await lazyApp.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('is refused for now when the scanner that is there could not check it', async () => {
     const bytes = Buffer.from('Eine Datei, ZU GROSS für den Scanner')
     const answer = await upload(bytes, 'text/plain', 'mia', 503, scanned)
@@ -648,6 +669,65 @@ describe('a file the virus scanner looks at', () => {
     }
   })
 
+  it('is refused for now, and counts nothing, when no place on the scanner frees in time', async () => {
+    let open = () => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    let scanning = () => {}
+    const inScan = new Promise<void>((resolve) => {
+      scanning = resolve
+    })
+    const slow: FileScanner = {
+      switchedOn: true,
+      async scan() {
+        scanning()
+        await gate
+
+        return { state: 'clean' }
+      },
+      available: () => Promise.resolve(true),
+    }
+    const root = mkdtempSync(join(tmpdir(), 'file-route-scanned-busy-'))
+    const busy = await started(new FileStore(root), smallAllowance, undefined, { scanner: slow })
+
+    scanSlots.limits = { ...scanSlotLimits, waitMs: 100 }
+
+    try {
+      const first = upload(Buffer.from('Die erste Datei'), 'text/plain', 'nina', 200, busy)
+
+      await Promise.race([
+        inScan,
+        first.then(() => {
+          throw new Error('The first upload ended before the scanner had it.')
+        }),
+      ])
+
+      // Three files fill the hour of an account here: the second, third and
+      // fourth find no place, and the hour is left as it was.
+      for (const index of [2, 3, 4]) {
+        const answer = await upload(
+          Buffer.from(`Datei ${String(index)}`),
+          'text/plain',
+          'nina',
+          503,
+          busy,
+        )
+
+        expect(answer.message).toContain('Der Virenscanner prüft gerade andere Dateien.')
+      }
+
+      open()
+      await first
+      await upload(Buffer.from('Die zweite Datei'), 'text/plain', 'nina', 200, busy)
+    } finally {
+      open()
+      scanSlots.limits = { ...scanSlotLimits }
+      await busy.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('keeps the place of a file in the limits of reading while it waits on the scanner', async () => {
     let open = () => {}
     const gate = new Promise<void>((resolve) => {
@@ -676,7 +756,13 @@ describe('a file the virus scanner looks at', () => {
     try {
       const first = upload(Buffer.from('W'.repeat(60)), 'text/plain', 'nina', 200, waiting)
 
-      await inScan
+      // A first upload that ends before its scan fails here, not by hanging.
+      await Promise.race([
+        inScan,
+        first.then(() => {
+          throw new Error('The first upload ended before the scanner had it.')
+        }),
+      ])
 
       // The first still waits on the scanner and holds its 60 bytes: a second
       // of 60 would be more than the account may hold at once.

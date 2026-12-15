@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { importFileBytes } from '@opengewerk/domain'
-import { largestUnpackedBytes, scannerWaitMs } from '@opengewerk/platform-server'
+import { largestUnpackedBytes, scannerWaitMs, scanSlotLimits } from '@opengewerk/platform-server'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -46,6 +46,7 @@ describe('the limits of the virus scanner', () => {
     expect(size('StreamMaxLength')).toBeGreaterThan(largestPacked)
     expect(size('MaxFileSize')).toBeGreaterThan(Math.max(largestPacked, largestUnpackedBytes))
     expect(size('MaxScanSize')).toBeGreaterThan(largestPacked + largestUnpackedBytes)
+    expect(size('PCREMaxFileSize')).toBeGreaterThanOrEqual(size('MaxFileSize'))
     expect(configuration).toMatch(/^AlertExceedsMax yes$/m)
     // An archive behind a password is reported and refused, not passed as clean.
     expect(configuration).toMatch(/^AlertEncryptedArchive yes$/m)
@@ -73,5 +74,23 @@ describe('the limits of the virus scanner', () => {
     // Room for sending the file to clamd after the last byte reached the
     // application, before the proxy answers for it.
     expect(scannerWaitMs).toBeLessThanOrEqual(Math.min(apache, nginx) - 30_000)
+  })
+
+  it('give clamd as many scans as the application lets in at once, with room in /tmp for them', () => {
+    const compose = readFileSync(
+      join(import.meta.dirname, '..', '..', '..', '..', 'docker', 'compose.yaml'),
+      'utf8',
+    )
+    const room = /- \/tmp:size=(\d+)m$/m.exec(compose)
+
+    if (!room?.[1]) {
+      throw new Error('compose.yaml gives the scanner no size of /tmp')
+    }
+
+    expect(number('MaxThreads')).toBe(scanSlotLimits.instance)
+    // Each scan holds its stream and what it unpacks there, at most.
+    expect(Number(room[1]) * 1024 * 1024).toBeGreaterThanOrEqual(
+      scanSlotLimits.instance * (size('StreamMaxLength') + size('MaxScanSize')),
+    )
   })
 })

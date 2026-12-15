@@ -177,6 +177,11 @@ class BodyReads {
     // An application that still reads the body in front of the route holds
     // it already: nothing is left to wait for, and it counts as long as it is.
     const buffered = Buffer.isBuffer(request.body) ? (request.body as Buffer) : null
+
+    // One longer than allowed is refused as too long, not as busy.
+    if (buffered !== null && buffered.byteLength > most) {
+      return use(null)
+    }
     const charge =
       buffered !== null
         ? Math.min(buffered.byteLength, most)

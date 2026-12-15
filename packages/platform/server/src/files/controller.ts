@@ -29,7 +29,8 @@ import { INSTANCE_SETTINGS } from '../instance/instance.controller.js'
 import type { InstanceSettingsCache } from '../instance/settings.js'
 import { storedMediaType } from './media-type.js'
 import { fileRowFor } from './rows.js'
-import { type FileScanner, noFileScanner } from './scanner.js'
+import { NoScanSlot, scanSlots } from './scan-slots.js'
+import { type FileScanner, noFileScanner, type ScanResult } from './scanner.js'
 import { type FileStorage, noFileStorage } from './store.js'
 import { tenantStorage } from './tenant-storage.js'
 import {
@@ -97,7 +98,27 @@ export async function scanBeforeStoring(
   infected: InfectedFileHandler | undefined,
   admission?: Admission,
 ): Promise<void> {
-  const result = await scanner.scan(bytes)
+  let result: ScanResult
+
+  try {
+    // A place on the scanner first, so that no sender takes all of it.
+    result = scanner.switchedOn
+      ? await scanSlots.run({ tenant: identity.tenantId, account: identity.userId }, () =>
+          scanner.scan(bytes),
+        )
+      : await scanner.scan(bytes)
+  } catch (error) {
+    if (!(error instanceof NoScanSlot)) {
+      throw error
+    }
+
+    // It never reached the scanner: not the sender's doing.
+    admission?.release()
+
+    throw new ServiceUnavailableException(
+      `${error.message} Die Datei ist nicht gespeichert; ein neuer Versuch geht gleich.`,
+    )
+  }
 
   if (result.state === 'failed') {
     // A scanner the file never reached is not the sender's doing: the file
@@ -108,6 +129,15 @@ export async function scanBeforeStoring(
       admission?.release()
     }
 
+    throw new ServiceUnavailableException(
+      `Der Virenscanner konnte die Datei nicht prüfen. ${result.reason} ` +
+        'Sie ist nicht gespeichert; ein neuer Versuch geht später.',
+    )
+  }
+
+  // Unchecked is for no scanner at all; one switched on that says it is a
+  // scanner that did not check.
+  if (result.state === 'unchecked' && scanner.switchedOn) {
     throw new ServiceUnavailableException(
       `Der Virenscanner konnte die Datei nicht prüfen. ${result.reason} ` +
         'Sie ist nicht gespeichert; ein neuer Versuch geht später.',

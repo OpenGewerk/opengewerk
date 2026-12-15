@@ -359,8 +359,9 @@ services:
   # Its entry script gives its folders to the user clamav and changes to it,
   # which takes the five capabilities below; the root file system stays
   # read-only, and what it writes lies in the volume and in tmpfs. Its memory
-  # has a limit: the signatures take around 1 GB, four scans at once unpack
-  # into /tmp, which is memory and has a size of its own. Past the limit Docker
+  # has a limit: the signatures take around 1 GB, and two scans at once hold
+  # their streams and what they unpack in /tmp, which is memory and has room
+  # for both at their largest. Past the limit Docker
   # ends the scanner alone, files are refused for now (503), and it starts
   # again; without one, a few large archives could take the memory of the
   # database and the application. The image's own start waits forever once
@@ -375,10 +376,10 @@ services:
     logging: *logging
     <<: *hardening
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
-    mem_limit: 2500m
+    mem_limit: 3200m
     read_only: true
     tmpfs:
-      - /tmp:size=1200m
+      - /tmp:size=1900m
       - /run
       - /var/lock
       - /var/log/clamav

@@ -85,6 +85,7 @@ function ask(
     const received: Buffer[] = []
     let settled = false
     let connected = false
+    let length = 0
 
     const finish = (error: Error | null, answer?: string) => {
       if (settled) {
@@ -113,12 +114,19 @@ function ask(
     })
     socket.on('data', (chunk: Buffer) => {
       received.push(chunk)
+      length += chunk.byteLength
 
-      const all = Buffer.concat(received)
-      const end = all.indexOf(0)
+      const end = chunk.indexOf(0)
 
       if (end >= 0) {
-        finish(null, all.subarray(0, end).toString('utf8'))
+        finish(
+          null,
+          Buffer.concat(received)
+            .subarray(0, length - chunk.byteLength + end)
+            .toString('utf8'),
+        )
+      } else if (length > longestAnswerBytes) {
+        finish(new Error('The scanner sent more than an answer holds.'))
       }
     })
     // clamd ends every answer to a z command with a zero byte; one that
@@ -135,6 +143,9 @@ function ask(
     })
   })
 }
+
+/** More than any answer of clamd, which names at most a signature. */
+const longestAnswerBytes = 4096
 
 /** A scanner that could not be connected to, as while it starts. */
 class ScannerUnreached extends Error {

@@ -13,11 +13,16 @@ init=$!
 trap 'kill "$init" 2>/dev/null; exit 0' TERM INT
 
 # clamd starts once freshclam has signatures, which on the first start takes
-# a while; /init ending before that is a start that failed.
+# a while; /init ending before that is a start that failed. Its socket stays
+# once it started, also when it ended before this looked: then it is over.
 while ! pidof clamd > /dev/null 2>&1; do
   if ! kill -0 "$init" 2>/dev/null; then
     wait "$init"
     exit 1
+  fi
+
+  if [ -S /tmp/clamd.sock ] || [ -S /run/clamav/clamd.sock ]; then
+    break
   fi
 
   sleep 1

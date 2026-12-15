@@ -158,6 +158,29 @@ describe('the virus scan of a file (#340)', () => {
     }
   })
 
+  it('breaks off on an answer longer than any of clamd', async () => {
+    const chatty = createServer((socket) => {
+      socket.once('data', () => {
+        socket.write('x'.repeat(10_000))
+      })
+    })
+
+    await new Promise<void>((resolve) => chatty.listen(0, '127.0.0.1', resolve))
+
+    try {
+      const bound = chatty.address()
+      const port = typeof bound === 'object' && bound ? bound.port : 0
+
+      expect(await clamdScanner({ host: '127.0.0.1', port }, 2_000).scan(eicar)).toEqual({
+        state: 'failed',
+        reason: 'Der Virenscanner brach die Prüfung ab.',
+        reached: true,
+      })
+    } finally {
+      chatty.close()
+    }
+  })
+
   it('takes no answer as clean that closes before its zero byte', async () => {
     const cut = createServer((socket) => {
       socket.once('data', () => {
