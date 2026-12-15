@@ -944,8 +944,26 @@ describe('cash noted at a job', () => {
           .set('x-test-identity', of.office)
           .send({ documentId: other.id, amountCents: 5_000, on: today })
           .expect(201)
+
+        // Paid back alike: not before the day it is booked from.
+        const refundEarly = await http()
+          .post(`/payments/${replacing[0]?.id ?? ''}/refunds`)
+          .set('x-test-identity', of.office)
+          .send({ amountCents: 1_000, on: yesterday })
+          .expect(422)
+
+        expect((refundEarly.body as { message: string }).message).toContain('erst ab dem')
+
+        await http()
+          .post(`/payments/${replacing[0]?.id ?? ''}/refunds`)
+          .set('x-test-identity', of.office)
+          .send({ amountCents: 1_000, on: today })
+          .expect(201)
       }
-      expect(await balanceOf(of, '1200')).toBe(kind === 'refunded' ? -6_400 : 0)
+      // The refund carried over, and for the plain case the 10,00 € paid back above.
+      expect(await balanceOf(of, '1200')).toBe(
+        kind === 'refunded' ? -6_400 : kind === 'plain' ? -1_000 : 0,
+      )
 
       // The progress invoice asks again for what the payment had paid on it;
       // the open items show no invoice of a restricted or deleted customer.
