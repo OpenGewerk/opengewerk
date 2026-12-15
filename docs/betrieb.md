@@ -532,7 +532,8 @@ gespeichert, wer sie geschickt hat, bekommt den Grund genannt, und jeder
 Inhaber eine Aufgabe am Tag, die jeden Fund mit Absender und Prüfsumme nennt,
 die ersten zwanzig einzeln und den Rest als Zahl. Ist der Scanner nicht zu
 erreichen, etwa in der Minute, in der er nach einem Neustart seine Signaturen
-lädt, oder antwortet er mit einem Fehler oder nicht rechtzeitig, wird die Datei
+lädt (beim ersten Start einige Minuten, ohne dass `docker/start.sh` darauf
+wartet), oder antwortet er mit einem Fehler oder nicht rechtzeitig, wird die Datei
 für diesmal abgelehnt, und ein Gerät schickt sie später noch einmal. Gegen das
 Stundenkontingent zählt sie dann nur, wenn sie den Scanner erreicht hat; eine
 Datei, die wartet, bis er sie geprüft hat, belegt so lange ihren Platz in den

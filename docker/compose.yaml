@@ -371,6 +371,12 @@ services:
     image: clamav/clamav:1.5.5-debian13-slim@sha256:e079692100c1c8b4d615dcecf9f198f192193cd384c66575680859823868676a
     restart: unless-stopped
     entrypoint: ['/bin/sh', '/usr/local/bin/opengewerk-scanner-start.sh']
+    # The image's own health check gives it six minutes to start, the time
+    # its first signatures can take, and "up --wait" in docker/start.sh would
+    # wait that long and report the instance as not started. The application
+    # asks the scanner itself (PING) and refuses files for now until it answers.
+    healthcheck:
+      disable: true
     deploy:
       replicas: ${SCANNER_REPLICAS:-1}
     logging: *logging
