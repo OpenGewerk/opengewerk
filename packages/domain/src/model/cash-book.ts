@@ -250,7 +250,8 @@ export interface CashNote extends Synced {
  * moment, on a day in Germany no later than today. A device whose clock runs
  * a day ahead would note a day the office could never take the money from,
  * as it is handed over no earlier than paid and no later than today. A day
- * gone by is fine: a device without a network sends its notes later.
+ * gone by is fine, up to a year: a device without a network sends its notes
+ * later.
  */
 export function cashReceivedProblem(receivedAt: unknown, now: Date): string | null {
   const moment =
@@ -262,6 +263,13 @@ export function cashReceivedProblem(receivedAt: unknown, now: Date): string | nu
 
   if (moment === null || Number.isNaN(moment.getTime())) {
     return 'Ein Vermerk über Bargeld braucht die Uhrzeit, zu der das Geld kam.'
+  }
+
+  // A device a long time without a network sends its notes late, but not a
+  // year late: an older moment is a clock gone wrong, which would note a day
+  // nobody meant.
+  if (now.getTime() - moment.getTime() > 366 * 24 * 60 * 60 * 1000) {
+    return 'Der Vermerk liegt mehr als ein Jahr zurück. Bitte die Uhr des Geräts prüfen.'
   }
 
   // Later than now and on another day in Germany: a day ahead. Compared as
