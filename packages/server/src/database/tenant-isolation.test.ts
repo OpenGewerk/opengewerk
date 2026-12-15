@@ -1364,6 +1364,13 @@ const crossings: readonly {
       sql`insert into calendar_feeds (tenant_id, user_id, token_hash)
             values (${own.tenant}, ${other.user}, repeat('a', 64))`,
   },
+  // That an owner was told of a refused file by push today (#1299).
+  {
+    key: 'infected_file_marks_of_somebody_who_works_here',
+    write: (own, other) =>
+      sql`insert into infected_file_marks (tenant_id, user_id, day)
+            values (${own.tenant}, ${other.user}, '2026-12-15')`,
+  },
   // Leave and sickness (#288): an absence and the days of a year of a person here.
   {
     key: 'absences_of_somebody_here',

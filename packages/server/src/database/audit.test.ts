@@ -39,7 +39,15 @@ let database: Database
  */
 const outsideTheLog = {
   prefixes: [...foundationOutsideTheLog.prefixes],
-  tables: [...foundationOutsideTheLog.tables, 'secrets', 'article_search', 'mail_subjects'],
+  // The mark of a day an owner was told of a refused file by push (#1299)
+  // goes after the day; a log of it would keep it for as long as the log is kept.
+  tables: [
+    ...foundationOutsideTheLog.tables,
+    'secrets',
+    'article_search',
+    'mail_subjects',
+    'infected_file_marks',
+  ],
 }
 
 /** The log's own error class. */

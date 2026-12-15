@@ -23,6 +23,7 @@ import {
   type Database,
   deadlineRemindsOn,
   deadlineSettingsOf,
+  leadsItsTenant,
   responsibleFor,
   stillOpen,
   stillWorks,
@@ -54,6 +55,7 @@ import {
   deadlineDueMessage,
   type DocumentAttachment,
   documentMessage,
+  infectedFileMessage,
   invitationMessage,
   signedDocumentMessage,
   taskDueMessage,
@@ -198,6 +200,18 @@ export type Notification =
       readonly kind: 'job_received'
       readonly jobId: JobId
     }
+  | {
+      /**
+       * A file the virus scanner refused (#1299), to one who leads the
+       * business, by mail and by push: once per person and day, so that a
+       * device that sends the same file again and again floods nobody.
+       */
+      readonly kind: 'infected_file'
+      readonly userId: string
+      readonly day: IsoDate
+      /** The line of the finding, as the task names it: sender, signature, checksum. */
+      readonly finding: string
+    }
 
 /** What every message needs besides its cause: where the instance is reached. */
 export interface NotifyContext {
@@ -264,6 +278,8 @@ export function causeOf(notification: Notification): string {
         : `appointment_confirmation:${notification.appointmentId}:${String(notification.revision)}`
     case 'job_received':
       return `job_received:${notification.jobId}`
+    case 'infected_file':
+      return `infected_file:${notification.day}:${notification.userId}`
   }
 }
 
@@ -1127,4 +1143,94 @@ export async function deadlineDue(
       )
     },
   )
+}
+
+/**
+ * Whether a person still leads the business on a day: an owner, not shut
+ * out, and not past the last day. Who gets the task of a refused file is who
+ * gets its mail and its push (#1299).
+ */
+export async function leadsOn(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  userId: string,
+  day: IsoDate,
+): Promise<boolean> {
+  const [lead] = await tx
+    .select({ userId: memberships.userId })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.tenantId, tenantId),
+        eq(memberships.userId, userId),
+        leadsItsTenant(),
+        isNull(memberships.blockedAt),
+        sql`(${memberships.lastDay} is null or ${memberships.lastDay} >= ${day})`,
+      ),
+    )
+    .limit(1)
+
+  return lead !== undefined
+}
+
+/**
+ * The mail of a refused file (#1299) to one who leads the business, or none
+ * where the person no longer does, or was told today already.
+ */
+export async function infectedFileByMail(
+  database: Database,
+  tenantId: TenantId,
+  notification: Extract<Notification, { kind: 'infected_file' }>,
+  context: NotifyContext,
+): Promise<readonly string[]> {
+  const actor = { tenantId, reason: 'notification' }
+
+  const found = await database.forTenant(actor, async (tx) => {
+    if (!(await leadsOn(tx, tenantId, notification.userId, notification.day))) {
+      return null
+    }
+
+    const issuer = await issuerOf(tx, tenantId)
+
+    // A refused file was sent by nobody in the name of the business.
+    return { issuer, signature: await signatureFor(tx, tenantId, issuer, null) }
+  })
+
+  if (!found) {
+    return []
+  }
+
+  const account = (await accountsOf(database, [notification.userId], '')).get(notification.userId)
+
+  if (!account) {
+    return []
+  }
+
+  const text = infectedFileMessage({
+    recipientName: account.name,
+    day: notification.day,
+    finding: notification.finding,
+    origin: context.origin,
+    signature: found.signature,
+  })
+
+  const written = await database.forTenant(actor, (tx) =>
+    tx
+      .insert(mailOutbox)
+      .values({
+        tenantId,
+        kind: 'infected_file',
+        cause: causeOf(notification),
+        senderName: found.issuer.name,
+        replyTo: found.issuer.email,
+        recipientAddress: account.email,
+        recipientName: account.name,
+        subject: text.subject,
+        body: text.body,
+      })
+      .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
+      .returning({ id: mailOutbox.id }),
+  )
+
+  return written.map((row) => row.id)
 }

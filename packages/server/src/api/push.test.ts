@@ -178,6 +178,13 @@ describe('"Konto"', () => {
           about: 'Wenn über deinen Urlaubsantrag entschieden ist.',
           on: true,
         },
+        {
+          key: 'infected_file',
+          label: 'Abgewiesene Dateien',
+          about:
+            'Wenn der Virenscanner in einer hochgeladenen Datei Schadsoftware findet; nur, wenn du den Betrieb führst.',
+          on: true,
+        },
       ],
       devices: [],
     })
@@ -277,6 +284,7 @@ describe('an occasion', () => {
       expect.objectContaining({ key: 'appointment', on: true }),
       expect.objectContaining({ key: 'leave_request', on: true }),
       expect.objectContaining({ key: 'leave_decision', on: true }),
+      expect.objectContaining({ key: 'infected_file', on: true }),
     ])
     expect((await overview('max')).occasions.every((occasion) => occasion.on)).toBe(true)
 

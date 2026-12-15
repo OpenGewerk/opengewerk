@@ -9,7 +9,7 @@ import type { RoleKey, TenantId } from '@opengewerk/domain'
 import { Database, type FileScanner, FileStore, newId } from '@opengewerk/platform-server'
 import type { Pool, PoolClient } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   applicationDatabaseUrl,
@@ -24,6 +24,9 @@ import {
   infectedTellingLimits,
 } from '../files/infected.js'
 import { tasks } from '../database/schema/tasks.js'
+import { runDeadlineCycle } from '../deadlines/engine.js'
+import { tellInfectedFile } from '../notifications/infected-file.js'
+import { pushes as pushStoreOf } from '../push/outbox.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { type Somebody, testIdentities as identities } from './test-identity.js'
@@ -328,7 +331,7 @@ describe('the task about refused files', () => {
   it('ends within its own time when the lock of the business is held, and holds nothing after', async () => {
     const before = infectedTellingLimits.databaseMs
     const key = `infected:${north.id}`
-    const tell = infectedFileTasks(database)
+    const tell = infectedFileTasks(database, '')
     const max = { userId: 'max', tenantId: north.id, roles: [...people.max.roles] } as never
     const finding = (sha256: string) => ({
       signature: 'Probe-Signatur',
@@ -368,5 +371,192 @@ describe('the task about refused files', () => {
       // A client whose lock is in doubt does not go back to the pool.
       holder?.release(broken)
     }
+  })
+})
+
+describe('a refused file told by mail and by push (#1299)', () => {
+  let count = 0
+  /** A new file with a finding each time, so that no two are the same bytes. */
+  const infected = () => Buffer.from(`VIRUS Probe ${String((count += 1))}`)
+
+  async function device(person: Person): Promise<void> {
+    await admin.query(
+      `insert into push_subscriptions (tenant_id, user_id, entry, label, endpoint, p256dh, auth)
+       values ($1, $2, 'office', 'Rechner', $3, 'p', 'a')`,
+      [north.id, person, `https://push.example.com/${person}/${newId()}`],
+    )
+  }
+
+  async function mails() {
+    const { rows } = await admin.query<{ to: string; subject: string; body: string }>(
+      `select recipient_address as to, subject, body from mail_outbox
+        where kind = 'infected_file' order by recipient_address`,
+    )
+
+    return rows
+  }
+
+  async function pushes() {
+    const { rows } = await admin.query<{ user: string; title: string; body: string }>(
+      `select s.user_id as user, o.title, o.body from push_outbox o
+         join push_subscriptions s on s.id = o.subscription_id
+        where o.kind = 'infected_file' order by s.user_id`,
+    )
+
+    return rows
+  }
+
+  beforeEach(async () => {
+    await admin.query('delete from infected_file_marks')
+    await admin.query('delete from push_outbox')
+    await admin.query('delete from push_opt_outs')
+    await admin.query('delete from push_subscriptions')
+    await admin.query(`delete from mail_outbox where kind = 'infected_file'`)
+
+    for (const person of Object.keys(people) as Person[]) {
+      await device(person)
+    }
+  })
+
+  it('goes once a day to every owner still at work, the mail with the finding, the push without', async () => {
+    const first = infected()
+
+    await upload(first).expect(422)
+    await upload(infected()).expect(422)
+
+    const written = await mails()
+
+    expect(written.map((mail) => mail.to)).toEqual(['chefin@example.de', 'zweite@example.de'])
+    expect(written[0]?.subject).toBe('Datei mit Schadsoftware abgewiesen')
+    // Who sent it, what was found and the checksum, as the task names it.
+    expect(written[0]?.body).toContain('Max Monteur: Probe-Signatur')
+    expect(written[0]?.body).toContain(`Prüfsumme ${hashOf(first)}`)
+
+    const rung = await pushes()
+
+    expect(rung.map((message) => message.user)).toEqual(['chefin', 'zweite'])
+    expect(rung[0]?.body).not.toContain('Max')
+  })
+
+  it('rings no device a second time the same day, though it was signed in again', async () => {
+    await upload(infected()).expect(422)
+    // The devices removed and taken on again: their messages go with them.
+    await admin.query('delete from push_subscriptions')
+    await device('chefin')
+    await upload(infected()).expect(422)
+
+    expect(await pushes()).toEqual([])
+  })
+
+  it('rings no device a second time where the mail of the day was not written', async () => {
+    await upload(infected()).expect(422)
+    await admin.query(`delete from mail_outbox where kind = 'infected_file'`)
+    await admin.query('delete from push_subscriptions')
+    await device('chefin')
+    await upload(infected()).expect(422)
+
+    expect((await mails()).map((mail) => mail.to)).toEqual([
+      'chefin@example.de',
+      'zweite@example.de',
+    ])
+    expect(await pushes()).toEqual([])
+  })
+
+  it('rings a device signed in later that day where none was before', async () => {
+    await admin.query(`delete from push_subscriptions where user_id = 'chefin'`)
+    await upload(infected()).expect(422)
+    await device('chefin')
+    await upload(infected()).expect(422)
+
+    expect((await pushes()).map((message) => message.user)).toEqual(['chefin', 'zweite'])
+  })
+
+  it('rings once the occasion is switched on again the same day', async () => {
+    await admin.query(
+      `insert into push_opt_outs (tenant_id, user_id, occasion) values ($1, 'chefin', 'infected_file')`,
+      [north.id],
+    )
+    await upload(infected()).expect(422)
+
+    expect((await pushes()).map((message) => message.user)).toEqual(['zweite'])
+
+    await admin.query('delete from push_opt_outs')
+    await upload(infected()).expect(422)
+
+    expect((await pushes()).map((message) => message.user)).toEqual(['chefin', 'zweite'])
+  })
+
+  it('tries the push again with the next finding where it could not be written', async () => {
+    const failing = vi
+      .spyOn(pushStoreOf, 'write')
+      .mockRejectedValueOnce(new Error('Die Datenbank antwortet nicht.'))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    try {
+      await upload(infected()).expect(422)
+      await upload(infected()).expect(422)
+    } finally {
+      failing.mockRestore()
+      logged.mockRestore()
+    }
+
+    expect((await pushes()).map((message) => message.user)).toEqual(['chefin', 'zweite'])
+  })
+
+  it('is told again with the first finding of the next day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+
+    try {
+      // A minute before and a minute after midnight in Germany.
+      vi.setSystemTime(new Date('2026-12-15T22:59:00Z'))
+      await upload(infected()).expect(422)
+      vi.setSystemTime(new Date('2026-12-15T23:01:00Z'))
+      await upload(infected()).expect(422)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    expect((await mails()).map((mail) => mail.to)).toEqual([
+      'chefin@example.de',
+      'chefin@example.de',
+      'zweite@example.de',
+      'zweite@example.de',
+    ])
+    expect((await pushes()).map((message) => message.user)).toEqual([
+      'chefin',
+      'chefin',
+      'zweite',
+      'zweite',
+    ])
+  })
+
+  it('tells nobody who no longer leads the business when the message is written', async () => {
+    // Shut out between the task and the message: told neither way.
+    await tellInfectedFile(
+      database,
+      north.id,
+      { userId: 'alt', day: todayInGermany(), finding: '- Max Monteur: Probe-Signatur' },
+      '',
+    )
+
+    expect(await mails()).toEqual([])
+    expect(await pushes()).toEqual([])
+  })
+
+  it('lets the marks of the days before go with the pass over every business', async () => {
+    const today = todayInGermany()
+
+    await admin.query(
+      `insert into infected_file_marks (tenant_id, user_id, day)
+       values ($1, 'chefin', '2026-01-02'), ($1, 'zweite', $2)`,
+      [north.id, today],
+    )
+    await runDeadlineCycle({ database })
+
+    const { rows } = await admin.query<{ user: string; day: string }>(
+      'select user_id as user, day::text as day from infected_file_marks',
+    )
+
+    expect(rows).toEqual([{ user: 'zweite', day: today }])
   })
 })

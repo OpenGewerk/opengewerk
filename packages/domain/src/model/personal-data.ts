@@ -231,6 +231,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     notPersonal: ['name'],
   },
   holiday_settings: none,
+  infected_file_marks: ofPerson('user_id'),
   installation_labels: none,
   installations: { about: ['customer'], columns: ['site_id', 'notes', 'grid_operator_reference'] },
   instance_changes: {

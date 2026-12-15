@@ -1324,6 +1324,13 @@
       "when": 1797326099737,
       "tag": "0188_cash_book",
       "breakpoints": true
+    },
+    {
+      "idx": 189,
+      "version": "7",
+      "when": 1797368623059,
+      "tag": "0189_infected_file_messages",
+      "breakpoints": true
     }
   ]
 }

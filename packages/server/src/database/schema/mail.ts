@@ -29,6 +29,8 @@ export const mailKinds = [
   'job_received',
   // The reminders of a due inspection or maintenance to a customer (#316).
   'customer_reminder',
+  // A file the virus scanner refused, to whoever leads the business (#1299).
+  'infected_file',
 ] as const
 
 /**

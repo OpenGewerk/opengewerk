@@ -1,5 +1,7 @@
 import {
+  addDays,
   berlinClock,
+  berlinInstant,
   type DeadlineRegistry,
   type PushEntry,
   pushEntries,
@@ -13,10 +15,11 @@ import { decisionNews, openRequest } from '../absences/leave-news.js'
 import { stillNews } from '../appointments/appointments.js'
 import { deadlineKinds } from '../deadlines/registry.js'
 import { pushes } from '../push/outbox.js'
-import { causeOf, deadlineStillDue, type Notification, taskStillDue } from './notify.js'
+import { causeOf, deadlineStillDue, leadsOn, type Notification, taskStillDue } from './notify.js'
 import {
   appointmentPush,
   deadlineDuePush,
+  infectedFilePush,
   leaveDecisionPush,
   leaveRequestPush,
   taskDuePush,
@@ -43,6 +46,8 @@ const links: Readonly<Record<PushOccasion | 'test', Readonly<Record<PushEntry, s
   // A request is decided in the office; whoever asked reads the decision where they asked.
   leave_request: { office: '/abwesenheiten', site: '/m/' },
   leave_decision: { office: '/m/urlaub', site: '/m/urlaub' },
+  // The task of a refused file is in the office, where whoever leads the business keeps it.
+  infected_file: { office: '/aufgaben', site: '/m/' },
   test: { office: '/konto', site: '/m/' },
 }
 
@@ -69,9 +74,9 @@ function hoursAfter(now: Date, hours: number): Date {
   return new Date(now.getTime() + hours * 3_600_000)
 }
 
-/** The end of the day in Berlin that `now` falls on, give or take the hour of a clock change. */
-function endOfDay(now: Date): Date {
-  return new Date(now.getTime() + (24 * 60 - berlinClock(now).minute) * 60_000)
+/** The end of the day in Berlin that `now` falls on, a day of a clock change included. */
+export function endOfDay(now: Date): Date {
+  return berlinInstant(addDays(berlinClock(now).day, 1), 0)
 }
 
 /** Writes the message of a draft, one per signed in device of its person. */
@@ -259,6 +264,40 @@ export async function pushLeaveDecision(
       text: leaveDecisionPush({ decision: notification.decision, span: decided.news }),
       urls: links.leave_decision,
       expiresAt: hoursAfter(context.now, 72),
+    },
+    context.now,
+  )
+}
+
+/**
+ * The push of a refused file (#1299), to one who leads the business, while
+ * the person does; it goes stale at the end of the day.
+ */
+export async function pushInfectedFile(
+  database: Database,
+  tenantId: TenantId,
+  notification: Of<'infected_file'>,
+  context: PushNotifyContext,
+): Promise<readonly string[]> {
+  const actor = { tenantId, reason: 'notification' }
+  const leads = await database.forTenant(actor, (tx) =>
+    leadsOn(tx, tenantId, notification.userId, notification.day),
+  )
+
+  if (!leads) {
+    return []
+  }
+
+  return writePush(
+    database,
+    tenantId,
+    {
+      kind: 'infected_file',
+      cause: causeOf(notification),
+      userId: notification.userId,
+      text: infectedFilePush(),
+      urls: links.infected_file,
+      expiresAt: endOfDay(context.now),
     },
     context.now,
   )

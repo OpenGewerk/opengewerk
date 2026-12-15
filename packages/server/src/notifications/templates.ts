@@ -208,6 +208,52 @@ export function leaveRequestPush(span: LeaveSpan): PushText {
   return { title: 'Urlaubsantrag', body: spanText(span) }
 }
 
+/** The title of the task the refused files of a day leave for whoever leads the business. */
+export const infectedFileTaskTitle = 'Dateien mit Schadsoftware abgewiesen'
+
+/**
+ * The mail of a file the virus scanner refused (#1299), to whoever leads the
+ * business, written for the first finding of a day: who sent it, what was
+ * found, and the checksum to know it by, like the line of the task, which
+ * takes the findings after it.
+ */
+export function infectedFileMessage(facts: {
+  readonly recipientName: string | null
+  readonly day: string
+  /** The line of the finding, as the task names it. */
+  readonly finding: string
+  /** Where the instance is reached, for the link to the list. */
+  readonly origin: string
+  readonly signature: string
+}): MessageText {
+  const body = [
+    facts.recipientName ? `Hallo ${facts.recipientName},` : 'Hallo,',
+    '',
+    `heute, am ${germanDate(facts.day)}, hat der Virenscanner in einer hochgeladenen Datei ` +
+      'Schadsoftware gefunden. Die Datei ist nicht gespeichert, und das Gerät, von dem sie ' +
+      'kam, gehört geprüft:',
+    '',
+    facts.finding,
+    '',
+    `Weitere Funde von heute kommen ohne neue E-Mail in die Aufgabe „${infectedFileTaskTitle}“.`,
+    '',
+    `Alle Aufgaben: ${facts.origin}/aufgaben`,
+    '',
+    '-- ',
+    facts.signature,
+  ].join('\n')
+
+  return { subject: 'Datei mit Schadsoftware abgewiesen', body }
+}
+
+/** A refused file (#1299): only that there is one; the task says which. */
+export function infectedFilePush(): PushText {
+  return {
+    title: 'Datei abgewiesen',
+    body: 'Der Virenscanner hat eine hochgeladene Datei mit Schadsoftware abgewiesen.',
+  }
+}
+
 /** The decision about a request (#806), to whoever asked: the days and how it went, not the answer. */
 export function leaveDecisionPush(facts: {
   readonly decision: 'approved' | 'rejected'
