@@ -17,7 +17,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und Rauchwarnmelder von Sachsen stehen aus einer Abschrift, das alte Bildungsfreistellungsgesetz von Rheinland-Pfalz
   aus der Übersicht des Landesamts. Ob jemand eine Angabe fachlich abgenommen hat, sagt sie selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
   mit festem Ende ausläuft, legt der Workflow „Regelpakete erneuern“ ein Issue an. Die Feiertage liest die
-  Handwerkersoftware jetzt von dort; was sie aus dem übrigen Recht macht, kommt mit #1293 bis #1295 in Phase 3.
+  Handwerkersoftware jetzt von dort; das übrige Recht hat einen eigenen Einstieg
+  (`@opengewerk/platform-domain/state-law`), und was sie daraus macht, kommt mit #1293 bis #1295 in Phase 3.
 - Ein Kassenbuch ohne Kassenfunktion unter „Buchhaltung“ (#336). Jede Bewegung von Bargeld steht auf einer eigenen
   Zeile mit fortlaufender Nummer, Tag, Betrag und dem Bestand danach; am Ende jedes Tages steht der Bestand der Kasse.
   Eingetragen werden eine Rechnung, die bar bezahlt wurde (eine Zahlung auf die Kasse, wie unter „Offene Posten“), eine

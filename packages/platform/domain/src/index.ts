@@ -69,10 +69,11 @@ export * from './tables/wire.js'
 // The rule engine: records with a period of validity and the paragraph they
 // come from. Which rules there are is the application's business, with one
 // exception: the law of the federal states that more than one application
-// reads ships here, the holidays among it (ADR 0018).
+// reads ships here (ADR 0018). The holidays come with this entry; the rest of
+// that law has its own, `@opengewerk/platform-domain/state-law`, so that
+// whoever only counts days off does not load and check it.
 export * from './rules/rule.js'
 export * from './rules/state-holidays.js'
-export * from './rules/state-law.js'
 
 // What travels between a device and the server, what the server keeps of it,
 // and what a rule about it means. Which records travel, and under which

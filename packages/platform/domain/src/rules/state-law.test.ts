@@ -70,9 +70,9 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
 
   it('names a duty for solar panels in the states that have one and in no other', () => {
     const states = new Set(
-      shippedStateLaw.solar
-        .filter((entry) => entry.validUntil === null || entry.validUntil >= today)
-        .map((entry) => entry.state),
+      federalStates.filter((state) =>
+        inForce(shippedStateLaw.solar, state, today).some((entry) => entry.binding),
+      ),
     )
 
     expect([...states].sort()).toEqual(
@@ -245,6 +245,20 @@ describe('a package of state law is refused when an entry is wrong', () => {
         ]),
       ),
     ).toThrow(/kein Text/)
+  })
+
+  it('refuses a holiday on a day the calendar does not have', () => {
+    const holiday = firstOf(stateLawPackages.holidays.records)
+
+    expect(() =>
+      stateLawOf({
+        ...stateLawPackages,
+        holidays: {
+          ...stateLawPackages.holidays,
+          records: [{ ...holiday, validFrom: '2026-02-30' }],
+        },
+      }),
+    ).toThrow(/Feiertag/)
   })
 
   it('refuses an inspection without an interval unless a skilled person does it', () => {

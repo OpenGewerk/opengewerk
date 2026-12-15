@@ -6,6 +6,19 @@ import type { IsoDate } from './identifier.js'
  * ever moved forward or back.
  */
 
+const isoDate = /^\d{4}-\d{2}-\d{2}$/
+
+/** Whether a text is a day the calendar has: 2028-02-29 is, 2027-02-29 is not. */
+export function isCalendarDay(value: unknown): value is IsoDate {
+  if (typeof value !== 'string' || !isoDate.test(value)) {
+    return false
+  }
+
+  const day = new Date(`${value}T00:00:00Z`)
+
+  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value
+}
+
 /** Adds whole days to an ISO date; a negative number goes back. */
 export function addDays(on: IsoDate, days: number): IsoDate {
   const at = new Date(`${on}T00:00:00Z`)

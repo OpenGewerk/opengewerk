@@ -1,6 +1,6 @@
 {
   "package": "state-inspections",
-  "note": "Die Prüfung technischer Anlagen nach dem Bauordnungsrecht der Länder: welche Anlagen in welchen Gebäuden vor der ersten Nutzung, nach einer wesentlichen Änderung und danach wiederkehrend geprüft werden, von wem, in welcher Frist und wie lange die Berichte der wiederkehrenden Prüfungen aufzuheben sind. Wo das steht, ist verschieden: Baden-Württemberg regelt es in den Sonderbauverordnungen, Niedersachsen bis zum 31.08.2026 in der Durchführungsverordnung zur Bauordnung und seitdem in der NBauPrüfVO, Berlin in der BetrVO, die übrigen Länder in einer eigenen Prüfverordnung nach dem Muster der ARGEBAU. Baden-Württemberg ist am 14.10.2026 gelesen und am 16.10.2026 fachlich abgenommen (reviewed: true); die übrigen Länder sind am 15.12.2026 an der amtlichen Quelle gelesen und gegengeprüft, Sachsen als Abschrift, fachlich abgenommen ist noch keines (reviewed: false). Schwellen, unter denen eine Gebäudeart herausfällt, stehen als Text: Ob ein Gebäude sie erreicht, weiß nur, wer es kennt. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
+  "note": "Die Prüfung technischer Anlagen nach dem Bauordnungsrecht der Länder: welche Anlagen in welchen Gebäuden vor der ersten Nutzung, nach einer wesentlichen Änderung und danach wiederkehrend geprüft werden, von wem, in welcher Frist und wie lange die Berichte der wiederkehrenden Prüfungen aufzuheben sind. Wo das steht, ist verschieden: Baden-Württemberg regelt es in den Sonderbauverordnungen, Niedersachsen die Prüfpflicht in § 30 der Durchführungsverordnung zur Bauordnung und seit dem 01.09.2026 die Anerkennung der Prüfsachverständigen, die dort prüfen, in der NBauPrüfVO, Berlin in der BetrVO, die übrigen Länder in einer eigenen Prüfverordnung nach dem Muster der ARGEBAU. Baden-Württemberg ist am 14.10.2026 gelesen und am 16.10.2026 fachlich abgenommen (reviewed: true); die übrigen Länder sind am 15.12.2026 an der amtlichen Quelle gelesen und gegengeprüft, Sachsen als Abschrift, fachlich abgenommen ist noch keines (reviewed: false). Schwellen, unter denen eine Gebäudeart herausfällt, stehen als Text: Ob ein Gebäude sie erreicht, weiß nur, wer es kennt. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
   "researched": "2026-12-15",
   "entries": [
     {
@@ -300,6 +300,11 @@
           "recurringBySkilledPerson": true
         },
         {
+          "kind": "fire_door",
+          "intervalMonths": null,
+          "inspector": "skilled_person"
+        },
+        {
           "kind": "sliding_door",
           "intervalMonths": null,
           "inspector": "skilled_person"
@@ -318,10 +323,20 @@
           "kind": "lightning_protection",
           "intervalMonths": null,
           "inspector": "skilled_person"
+        },
+        {
+          "kind": "fire_damper",
+          "intervalMonths": null,
+          "inspector": "skilled_person"
+        },
+        {
+          "kind": "portable_extinguisher",
+          "intervalMonths": null,
+          "inspector": "skilled_person"
         }
       ],
       "retentionYears": 5,
-      "note": "Sonderbauten nach Art. 2 Abs. 4 BayBO und Mittel- und Großgaragen, wenn eine Sonderbauverordnung, eine Anordnung oder ein geprüfter Brandschutznachweis die Anlage verlangt; bei Industriebauten soll die Bauaufsicht verzichten, wenn die Sicherheit anders gewahrt ist. Die wiederkehrende Prüfung der nichtselbsttätigen Feuerlöschanlagen, der Brandmelde- und Alarmierungsanlagen und der Sicherheitsstromversorgung dürfen auch Sachkundige übernehmen, darunter Handwerker mit abgeschlossener Ausbildung und fünf Jahren Erfahrung in der Fachrichtung (§ 2 Abs. 3). Feuerschutzabschlüsse, automatische Schiebetüren und elektrisch verriegelte Türen in Rettungswegen, Schutzvorhänge, Blitzschutzanlagen, Brandschutzklappen und tragbare Feuerlöscher prüfen Sachkundige vor der ersten Inbetriebnahme und wiederkehrend, ohne Frist in der Verordnung (§ 2 Abs. 4); in der Liste stehen davon die Schiebetüren, die verriegelten Türen, die Schutzvorhänge und der Blitzschutz ohne Frist, Feuerschutzabschlüsse, Brandschutzklappen und Feuerlöscher haben keine eigene Art. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Sonderbauten nach Art. 2 Abs. 4 BayBO und Mittel- und Großgaragen, wenn eine Sonderbauverordnung, eine Anordnung oder ein geprüfter Brandschutznachweis die Anlage verlangt; bei Industriebauten soll die Bauaufsicht verzichten, wenn die Sicherheit anders gewahrt ist. Die wiederkehrende Prüfung der nichtselbsttätigen Feuerlöschanlagen, der Brandmelde- und Alarmierungsanlagen und der Sicherheitsstromversorgung dürfen auch Sachkundige übernehmen, darunter Handwerker mit abgeschlossener Ausbildung und fünf Jahren Erfahrung in der Fachrichtung (§ 2 Abs. 3). Feuerschutzabschlüsse, automatische Schiebetüren und elektrisch verriegelte Türen in Rettungswegen, Schutzvorhänge, Blitzschutzanlagen, Brandschutzklappen und tragbare Feuerlöscher prüfen Sachkundige vor der ersten Inbetriebnahme und wiederkehrend, ohne Frist in der Verordnung (§ 2 Abs. 4); sie stehen ohne Frist in der Liste. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
     },
     {
       "key": "technical_installations",
@@ -415,7 +430,7 @@
       "thresholds": {
         "care": "Pflegeheime",
         "garage": "nur geschlossene Großgaragen",
-        "industrial_hall": "Geschossfläche über 2000 m², genehmigt vor dem 31.12.2025; entfällt mit der Genehmigung einer wesentlichen Änderung ab dem 01.01.2026"
+        "industrial_hall": "Geschossfläche über 2000 m², genehmigt vor dem 31.12.2025; entfällt, wenn eine wesentliche Änderung nach dem 01.01.2026 genehmigt wird"
       },
       "systems": [
         {
@@ -470,7 +485,7 @@
         }
       ],
       "retentionYears": null,
-      "note": "Elektrische Anlagen einschließlich der Sicherheitsstromversorgung; Teilprüfungen sind unzulässig, der Bericht geht mit Mängelbericht auch an die Bauaufsicht. Eine Frist für die Aufbewahrung nennt § 2 nicht. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Elektrische Anlagen einschließlich der Sicherheitsstromversorgung; Teilprüfungen sind unzulässig, der Bericht geht mit Mängelbericht auch an die Bauaufsicht. Eine Frist für die Aufbewahrung nennt § 2 nicht. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3)."
     },
     {
       "key": "school_safety_power",
@@ -489,7 +504,7 @@
         }
       ],
       "retentionYears": null,
-      "note": "In allgemein- und berufsbildenden Schulen nur die Sicherheitsstromversorgung. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "In allgemein- und berufsbildenden Schulen nur die Sicherheitsstromversorgung. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3)."
     },
     {
       "key": "technical_installations",

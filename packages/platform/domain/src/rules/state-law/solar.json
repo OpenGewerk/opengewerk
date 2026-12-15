@@ -169,6 +169,23 @@
       "proofMonths": 12
     },
     {
+      "key": "state_owned",
+      "state": "DE-BY",
+      "validFrom": "2026-05-01",
+      "validUntil": null,
+      "source": "Art. 44a Abs. 1 BayBO",
+      "law": "Bayerische Bauordnung (BayBO), Art. 44a, Text gültig ab 1. Mai 2026",
+      "reviewed": false,
+      "note": "Geeignete Dachflächen von Gebäuden im Eigentum des Freistaates Bayern, ohne Anlass: im Rahmen verfügbarer Haushaltsmittel Photovoltaik mit einer Modulfläche von mindestens einem Drittel der geeigneten Dachfläche; nicht geeignet sind Flächen, die der Belichtung oder Lüftung dienen; auf geneigten Dächern dachparallel oder integriert. Gelesen in der Fassung ab dem 01.05.2026.",
+      "trigger": "existing_building",
+      "use": "state_owned",
+      "binding": true,
+      "shareBasisPoints": 3333,
+      "parkingSpacesOver": null,
+      "area": null,
+      "proofMonths": null
+    },
+    {
       "key": "new_commercial",
       "state": "DE-BY",
       "validFrom": "2023-03-01",
@@ -549,7 +566,7 @@
       "source": "§ 48 Abs. 1a BauO NRW",
       "law": "Bauordnung für das Land Nordrhein-Westfalen (BauO NRW 2018), in der Fassung ab 1. September 2026",
       "reviewed": false,
-      "note": "Errichtung einer geeigneten Stellplatzfläche mit mehr als 35 notwendigen Stellplätzen, die einem Nichtwohngebäude dient; nicht für Stellplätze unmittelbar entlang der Fahrbahnen öffentlicher Straßen (§ 48 Abs. 1a Satz 2 Nr. 1). Den Tag, ab dem § 48 Abs. 1a gilt, beim Gegenlesen bestätigen.",
+      "note": "Errichtung einer geeigneten Stellplatzfläche mit mehr als 35 notwendigen Stellplätzen, die einem Nichtwohngebäude dient; nicht für Stellplätze unmittelbar entlang der Fahrbahnen öffentlicher Straßen (§ 48 Abs. 1a Satz 2 Nr. 1). Statt Photovoltaik kann je fünf Stellplätze mindestens ein geeigneter Laubbaum gepflanzt und unterhalten werden (§ 48 Abs. 1a Satz 3); entfällt die Pflicht nach Satz 2, wird diese Pflanzung im Baugenehmigungsverfahren auferlegt. Den Tag, ab dem § 48 Abs. 1a gilt, beim Gegenlesen bestätigen.",
       "trigger": "new_parking",
       "use": "non_residential",
       "binding": true,

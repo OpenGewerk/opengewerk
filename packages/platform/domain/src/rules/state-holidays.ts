@@ -1,5 +1,6 @@
+import { isCalendarDay } from '../model/calendar.js'
+import { type RuleRecord, RuleError } from './rule.js'
 import holidays from './state-law/holidays.json' with { type: 'json' }
-import type { RuleRecord } from './rule.js'
 
 /**
  * The public holidays of the federal states, a package of rule records like
@@ -14,4 +15,22 @@ export interface StateHolidayPackage {
   readonly records: readonly RuleRecord[]
 }
 
-export const stateHolidays = holidays as StateHolidayPackage
+/**
+ * The holidays, with every day checked against the calendar. The rule
+ * engine checks scope and overlap when an application loads them; a day
+ * like 2026-02-30 it would take, so it is refused here first.
+ */
+export function checkedHolidays(source: StateHolidayPackage): StateHolidayPackage {
+  for (const record of source.records) {
+    if (
+      !isCalendarDay(record.validFrom) ||
+      (record.validUntil !== null && !isCalendarDay(record.validUntil))
+    ) {
+      throw new RuleError(`Feiertag ${record.key}: validFrom oder validUntil ist kein Tag.`)
+    }
+  }
+
+  return source
+}
+
+export const stateHolidays = /* @__PURE__ */ checkedHolidays(holidays as StateHolidayPackage)

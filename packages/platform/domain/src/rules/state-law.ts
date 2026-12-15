@@ -1,10 +1,11 @@
+import { isCalendarDay } from '../model/calendar.js'
 import type { IsoDate } from '../model/identifier.js'
 import { type FederalState, federalStates, RuleError } from './rule.js'
 import educationLeave from './state-law/education-leave.json' with { type: 'json' }
 import inspections from './state-law/inspections.json' with { type: 'json' }
 import smokeAlarms from './state-law/smoke-alarms.json' with { type: 'json' }
 import solar from './state-law/solar.json' with { type: 'json' }
-import { type StateHolidayPackage, stateHolidays } from './state-holidays.js'
+import { checkedHolidays, type StateHolidayPackage, stateHolidays } from './state-holidays.js'
 import type { RuleRecord } from './rule.js'
 
 /**
@@ -115,6 +116,9 @@ export const stateLawInstallationKinds = [
   'door_locking',
   'sliding_door',
   'smoke_curtain',
+  'fire_door',
+  'fire_damper',
+  'portable_extinguisher',
 ] as const
 
 export type StateLawInstallationKind = (typeof stateLawInstallationKinds)[number]
@@ -140,6 +144,9 @@ export const stateLawInstallationKindLabels: Readonly<Record<StateLawInstallatio
   door_locking: 'Elektrische Verriegelungen von Türen in Rettungswegen',
   sliding_door: 'Automatische Schiebetüren in Rettungswegen',
   smoke_curtain: 'Schutzvorhänge',
+  fire_door: 'Feuerschutzabschlüsse',
+  fire_damper: 'Brandschutzklappen in Lüftungsanlagen',
+  portable_extinguisher: 'Tragbare Feuerlöscher',
 }
 
 /**
@@ -235,7 +242,10 @@ export interface StateLawSmokeAlarms extends StateLawEntry {
 
 // --- Solar panels ----------------------------------------------------------
 
-/** What sets off a duty to put solar panels up. */
+/**
+ * What sets off a duty to put solar panels up; `existing_building` is a duty
+ * without any building work, such as the one a state lays on its own roofs.
+ */
 export const solarTriggers = [
   'new_building',
   'roof_renovation',
@@ -243,11 +253,12 @@ export const solarTriggers = [
   'parking_renovation',
   'parking_extension',
   'solar_ready',
+  'existing_building',
 ] as const
 
 export type SolarTrigger = (typeof solarTriggers)[number]
 
-/** Which buildings a duty is for. */
+/** Which buildings a duty is for; `state_owned` are those the state itself owns. */
 export const solarUses = [
   'any',
   'residential',
@@ -255,6 +266,7 @@ export const solarUses = [
   'commercial',
   'public',
   'non_public',
+  'state_owned',
 ] as const
 
 export type SolarUse = (typeof solarUses)[number]
@@ -353,18 +365,7 @@ export interface StateLaw {
   readonly educationLeave: readonly StateLawEducationLeave[]
 }
 
-const isoDate = /^\d{4}-\d{2}-\d{2}$/
-
-/** Whether a text is a day the calendar has: 2028-02-29 is, 2027-02-29 is not. */
-function isDay(value: unknown): boolean {
-  if (typeof value !== 'string' || !isoDate.test(value)) {
-    return false
-  }
-
-  const day = new Date(`${value}T00:00:00Z`)
-
-  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value
-}
+const isDay = isCalendarDay
 
 /** Whether a value read from JSON is a boolean, which a string "false" is not. */
 function isBoolean(value: unknown): boolean {
@@ -659,7 +660,7 @@ export function stateLawOf(files: {
   overlapping(files.educationLeave.entries, 'Bildungsurlaub')
 
   return {
-    holidays: files.holidays.records,
+    holidays: checkedHolidays(files.holidays).records,
     inspections: files.inspections.entries,
     smokeAlarms: files.smokeAlarms.entries,
     solar: files.solar.entries,
