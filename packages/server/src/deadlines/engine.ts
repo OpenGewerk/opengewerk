@@ -36,6 +36,8 @@ import { deadlines, jobs, maintenanceContracts, sites, tasks } from '../database
 import { remindCustomer } from '../notifications/customer-reminder.js'
 import { eraseByItself, lockErasureTarget } from '../privacy/erasure.js'
 import { finishErasedAccounts } from '../privacy/staff-erasure.js'
+import { forgetEarlierMarks } from '../notifications/infected-file.js'
+import { todayInGermany } from '../today.js'
 import { deadlineKinds } from './registry.js'
 import { deadlineSourceQueries, type DeadlineValues } from './sources.js'
 
@@ -510,6 +512,20 @@ export async function runDeadlineCycle(job: DeadlineJob): Promise<DeadlineReport
     } catch (error) {
       console.error(
         `Die Konten gelöschter Akten des Betriebs ${tenantId} sind nicht bereinigt.`,
+        error,
+      )
+    }
+
+    // The marks of the days before that somebody was told of a refused file by push (#1299).
+    try {
+      await forgetEarlierMarks(
+        job.database,
+        tenantId,
+        todayInGermany(job.now ? job.now() : new Date()),
+      )
+    } catch (error) {
+      console.error(
+        `Die Marken abgewiesener Dateien des Betriebs ${tenantId} sind nicht bereinigt.`,
         error,
       )
     }

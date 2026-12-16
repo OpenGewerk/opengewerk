@@ -320,6 +320,9 @@ describe('the tables', () => {
       name === 'push_subscriptions' ||
       name === 'push_opt_outs' ||
       name === 'push_outbox' ||
+      // That an owner was told of a refused file by push today (#1299): the
+      // server writes it, and it goes with the day.
+      name === 'infected_file_marks' ||
       name === 'member_passkeys' ||
       name === 'account_corrections' ||
       // A new password and a new mail server of the instance, as a business

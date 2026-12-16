@@ -5,6 +5,7 @@ import {
   causeOf,
   deadlineDue,
   documentToCustomer,
+  infectedFileByMail,
   dueDeadlines,
   dueTasks,
   invitationByMail,
@@ -25,6 +26,7 @@ import {
 import {
   pushAppointment,
   pushDeadlineDue,
+  pushInfectedFile,
   pushLeaveDecision,
   pushLeaveRequest,
   type PushNotifyContext,
@@ -123,6 +125,12 @@ export const occasions = occasionsOf<Notification, NotificationExtra>({
     causeOf,
     raise: { mail: (database, tenantId, now) => receivedServiceCalls(database, tenantId, now) },
     mail: (database, tenantId, notification) => jobReceivedMail(database, tenantId, notification),
+  },
+  // Raised by the virus scan of a file (#1299), beside the task.
+  infected_file: {
+    causeOf,
+    mail: infectedFileByMail,
+    push: pushInfectedFile,
   },
 })
 

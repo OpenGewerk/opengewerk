@@ -1,5 +1,5 @@
 import type { TenantId } from '@opengewerk/platform-domain'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -213,6 +213,274 @@ describe('writing a message', () => {
     await aDevice('lena', { session: null })
 
     expect(await store.write(database, north.id, aDraft(), new Date())).toHaveLength(1)
+  })
+
+  it('asks the application in the writing transaction, and writes nothing when it says no', async () => {
+    await aDevice('lena')
+    const asked: string[] = []
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          within: (tx) => {
+            asked.push(typeof tx.execute)
+
+            return Promise.resolve(false)
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+    expect(asked).toHaveLength(1)
+    expect(await messages()).toEqual([])
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({ within: () => Promise.resolve(true) }),
+        new Date(),
+      ),
+    ).toHaveLength(1)
+  })
+
+  it('takes back what the application wrote when it says no', async () => {
+    await aDevice('lena')
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          within: async (tx) => {
+            await tx
+              .insert(pushOptOuts)
+              .values({ tenantId: north.id, userId: 'lena', occasion: 'visit_announced' })
+
+            return false
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+
+    const kept = await database.forTenant({ tenantId: north.id }, (tx) =>
+      tx.select().from(pushOptOuts),
+    )
+
+    expect(kept).toEqual([])
+  })
+
+  it('asks the application before the write locks of the tenant, and writes nothing when it says no', async () => {
+    await aDevice('lena')
+    const order: string[] = []
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          before: () => {
+            order.push('before')
+
+            return Promise.resolve(false)
+          },
+          within: () => {
+            order.push('within')
+
+            return Promise.resolve(true)
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+    expect(order).toEqual(['before'])
+    expect(await messages()).toEqual([])
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          before: () => {
+            order.push('before')
+
+            return Promise.resolve(true)
+          },
+          within: () => {
+            order.push('within')
+
+            return Promise.resolve(true)
+          },
+        }),
+        new Date(),
+      ),
+    ).toHaveLength(1)
+    expect(order).toEqual(['before', 'before', 'within'])
+  })
+
+  it('takes the write locks of the tenant only once the application was asked first', async () => {
+    await aDevice('lena')
+
+    // Another transaction takes the write locks of the tenant while `before`
+    // runs, with a short wait: held by the writer already, they would make it
+    // fail rather than pass.
+    const written = await store.write(
+      database,
+      north.id,
+      aDraft({
+        before: async () => {
+          await database.forTenant({ tenantId: north.id }, async (other) => {
+            await other.execute(sql`select set_config('lock_timeout', '2000', true)`)
+            await holdTenantWrites(other)
+          })
+
+          return true
+        },
+      }),
+      new Date(),
+    )
+
+    expect(written).toHaveLength(1)
+  })
+
+  it('asks the application nothing where the device is taken off while it is written', async () => {
+    const device = await aDevice('lena')
+    let asked = 0
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          // Taken off after the first read, before the write locks.
+          before: async () => {
+            await admin.query('delete from push_subscriptions where id = $1', [device.id])
+
+            return true
+          },
+          within: () => {
+            asked += 1
+
+            return Promise.resolve(true)
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+    expect(asked).toBe(0)
+    expect(await messages()).toEqual([])
+  })
+
+  it('takes back what the application wrote where every device had the message already', async () => {
+    await aDevice('lena')
+    const draft = aDraft()
+
+    expect(await store.write(database, north.id, draft, new Date())).toHaveLength(1)
+    expect(
+      await store.write(
+        database,
+        north.id,
+        {
+          ...draft,
+          within: async (tx) => {
+            await tx
+              .insert(pushOptOuts)
+              .values({ tenantId: north.id, userId: 'lena', occasion: 'visit_announced' })
+
+            return true
+          },
+        },
+        new Date(),
+      ),
+    ).toEqual([])
+
+    const kept = await database.forTenant({ tenantId: north.id }, (tx) =>
+      tx.select().from(pushOptOuts),
+    )
+
+    expect(kept).toEqual([])
+  })
+
+  it('writes nothing for an occasion switched off after the first read, and asks nothing', async () => {
+    await aDevice('lena')
+    let asked = 0
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          before: async () => {
+            await admin.query(
+              `insert into push_opt_outs (tenant_id, user_id, occasion) values ($1, 'lena', 'parcel_waiting')`,
+              [north.id],
+            )
+
+            return true
+          },
+          within: () => {
+            asked += 1
+
+            return Promise.resolve(true)
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+    expect(asked).toBe(0)
+    expect(await messages()).toEqual([])
+  })
+
+  it('asks the application nothing where no device is reached', async () => {
+    let asked = 0
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          within: () => {
+            asked += 1
+
+            return Promise.resolve(true)
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+    expect(asked).toBe(0)
+  })
+
+  it('takes back what the application wrote when the messages cannot be written', async () => {
+    await aDevice('lena')
+
+    await expect(
+      store.write(
+        database,
+        north.id,
+        aDraft({
+          expiresAt: new Date(Number.NaN),
+          within: async (tx) => {
+            await tx
+              .insert(pushOptOuts)
+              .values({ tenantId: north.id, userId: 'lena', occasion: 'visit_announced' })
+
+            return true
+          },
+        }),
+        new Date(),
+      ),
+    ).rejects.toThrow()
+
+    const kept = await database.forTenant({ tenantId: north.id }, (tx) =>
+      tx.select().from(pushOptOuts),
+    )
+
+    expect(kept).toEqual([])
+    expect(await messages()).toEqual([])
   })
 
   it('writes once per cause and device, however often it is asked', async () => {

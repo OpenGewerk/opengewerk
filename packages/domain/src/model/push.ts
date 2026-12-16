@@ -14,6 +14,7 @@ export const pushOccasions = [
   'appointment',
   'leave_request',
   'leave_decision',
+  'infected_file',
 ] as const
 
 export type PushOccasion = (typeof pushOccasions)[number]
@@ -46,6 +47,12 @@ export const pushOccasionWords: Readonly<
   leave_decision: {
     label: 'Entscheidung über Urlaub',
     about: 'Wenn über deinen Urlaubsantrag entschieden ist.',
+  },
+  // A file the virus scanner refused, to whoever leads the business (#1299).
+  infected_file: {
+    label: 'Abgewiesene Dateien',
+    about:
+      'Wenn der Virenscanner in einer hochgeladenen Datei Schadsoftware findet; nur, wenn du den Betrieb führst.',
   },
 }
 

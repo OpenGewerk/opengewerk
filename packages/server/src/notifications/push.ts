@@ -1,6 +1,9 @@
 import {
+  addDays,
   berlinClock,
+  berlinInstant,
   type DeadlineRegistry,
+  type IsoDate,
   type PushEntry,
   pushEntries,
   type PushOccasion,
@@ -8,15 +11,26 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import type { Database, PushDraft, PushRules } from '@opengewerk/platform-server'
+import { and, eq } from 'drizzle-orm'
 
 import { decisionNews, openRequest } from '../absences/leave-news.js'
 import { stillNews } from '../appointments/appointments.js'
 import { deadlineKinds } from '../deadlines/registry.js'
+import { infectedFileMarks } from '../database/schema/index.js'
 import { pushes } from '../push/outbox.js'
-import { causeOf, deadlineStillDue, type Notification, taskStillDue } from './notify.js'
+import { tellingDeadline, withinTellingLimits } from './telling-limits.js'
+import {
+  atWorkToday,
+  causeOf,
+  deadlineStillDue,
+  leadOf,
+  type Notification,
+  taskStillDue,
+} from './notify.js'
 import {
   appointmentPush,
   deadlineDuePush,
+  infectedFilePush,
   leaveDecisionPush,
   leaveRequestPush,
   taskDuePush,
@@ -43,6 +57,8 @@ const links: Readonly<Record<PushOccasion | 'test', Readonly<Record<PushEntry, s
   // A request is decided in the office; whoever asked reads the decision where they asked.
   leave_request: { office: '/abwesenheiten', site: '/m/' },
   leave_decision: { office: '/m/urlaub', site: '/m/urlaub' },
+  // The task of a refused file is in the office, where whoever leads the business keeps it.
+  infected_file: { office: '/aufgaben', site: '/m/' },
   test: { office: '/konto', site: '/m/' },
 }
 
@@ -69,9 +85,14 @@ function hoursAfter(now: Date, hours: number): Date {
   return new Date(now.getTime() + hours * 3_600_000)
 }
 
-/** The end of the day in Berlin that `now` falls on, give or take the hour of a clock change. */
-function endOfDay(now: Date): Date {
-  return new Date(now.getTime() + (24 * 60 - berlinClock(now).minute) * 60_000)
+/** The end of the day in Berlin that `now` falls on, a day of a clock change included. */
+export function endOfDay(now: Date): Date {
+  return endOfBerlinDay(berlinClock(now).day)
+}
+
+/** The end of a day in Berlin, a day of a clock change included. */
+export function endOfBerlinDay(day: IsoDate): Date {
+  return berlinInstant(addDays(day, 1), 0)
 }
 
 /** Writes the message of a draft, one per signed in device of its person. */
@@ -259,6 +280,105 @@ export async function pushLeaveDecision(
       text: leaveDecisionPush({ decision: notification.decision, span: decided.news }),
       urls: links.leave_decision,
       expiresAt: hoursAfter(context.now, 72),
+    },
+    context.now,
+  )
+}
+
+/**
+ * The push of a refused file (#1299), to one who leads the business, while
+ * the person does; it goes stale at the end of the day. Once per person and
+ * day, whatever devices come and go: a mark of the day is written in the
+ * transaction that writes the messages, and a mark already there writes
+ * none. That transaction asks first whether the person still leads, with
+ * the membership held, as the mail does (CodeRabbit on #1302).
+ */
+export async function pushInfectedFile(
+  database: Database,
+  tenantId: TenantId,
+  notification: Of<'infected_file'>,
+  context: PushNotifyContext,
+): Promise<readonly string[]> {
+  // It holds for the day of the finding it names, as its cause and its mark
+  // do, and a finding of a day that is over rings no device (CodeRabbit).
+  const expiresAt = endOfBerlinDay(notification.day)
+
+  if (expiresAt.getTime() <= context.now.getTime()) {
+    return []
+  }
+
+  // One deadline over every wait of the push, the membership and the write
+  // locks of the business (CodeRabbit on #1302).
+  const deadline = tellingDeadline()
+  let lastDay: string | null = null
+
+  return writePush(
+    database,
+    tenantId,
+    {
+      kind: 'infected_file',
+      cause: causeOf(notification),
+      userId: notification.userId,
+      text: infectedFilePush(),
+      urls: links.infected_file,
+      expiresAt,
+      // A mark of the day already there writes nothing, read before any lock;
+      // then the membership held ahead of the write locks of the tenant, in
+      // the order shutting somebody out takes them (security review of #1302).
+      before: async (tx) => {
+        // First in the transaction that writes, so that its locks and the
+        // messages keep to the limits of telling a finding.
+        await withinTellingLimits(tx, deadline)
+
+        const [told] = await tx
+          .select({ id: infectedFileMarks.id })
+          .from(infectedFileMarks)
+          .where(
+            and(
+              eq(infectedFileMarks.userId, notification.userId),
+              eq(infectedFileMarks.day, notification.day),
+            ),
+          )
+          .limit(1)
+
+        if (told !== undefined) {
+          return false
+        }
+
+        // What is left for the membership, after the read of the mark.
+        await withinTellingLimits(tx, deadline)
+        const lead = await leadOf(tx, tenantId, notification.userId)
+
+        if (lead === null || !atWorkToday(lead.lastDay)) {
+          return false
+        }
+
+        lastDay = lead.lastDay
+        // What is left for the write locks of the business that come next.
+        await withinTellingLimits(tx, deadline)
+
+        return true
+      },
+      within: async (tx) => {
+        await withinTellingLimits(tx, deadline)
+
+        // The write locks may have been waited for past midnight: the last
+        // day, and the day of the finding, are asked again behind them.
+        if (!atWorkToday(lastDay) || Date.now() >= expiresAt.getTime()) {
+          return false
+        }
+
+        const marked = await tx
+          .insert(infectedFileMarks)
+          .values({ tenantId, userId: notification.userId, day: notification.day })
+          .onConflictDoNothing()
+          .returning({ id: infectedFileMarks.id })
+
+        // What is left for the messages the foundation writes next.
+        await withinTellingLimits(tx, deadline)
+
+        return marked.length > 0
+      },
     },
     context.now,
   )

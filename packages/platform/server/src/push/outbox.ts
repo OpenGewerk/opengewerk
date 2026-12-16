@@ -54,12 +54,31 @@ export interface PushDraft<Entry extends string, Occasion extends string> {
   readonly urls: Readonly<Record<Entry, string>>
   readonly expiresAt: Date
   /**
-   * Whether the message comes whatever its person switched off
-   * (opengewerk-haustechnik#126): for what an application decides nobody
-   * may miss. Left out, the occasion is asked of the person's choices. It
-   * still goes to no device that is signed out.
+   * Whether the message comes whatever its person switched off: for what an
+   * application decides nobody may miss. Left out, the occasion is asked of
+   * the person's choices. It still goes to no device that is signed out.
    */
   readonly always?: boolean
+  /**
+   * Asked first in the transaction that writes the messages, before it takes
+   * the write locks of the tenant (`holdTenantWrites`): the place for a row
+   * held with a share lock that another transaction locks for update before
+   * its first logged change, as the membership of a person is when somebody
+   * is shut out. Taken after the write locks, the two would wait for each
+   * other the other way round. False writes none.
+   */
+  readonly before?: (tx: TenantTransaction) => Promise<boolean>
+  /**
+   * Asked in the transaction that writes the messages, once a device is
+   * reached and before anything is written: false writes none and takes
+   * back what it wrote itself. What it writes stands or falls with the
+   * messages, and where every device had the message already it is taken
+   * back as well, so an application can keep a mark of its own that holds
+   * exactly when a message was written. It runs behind the write locks of
+   * the tenant, so it locks no row another transaction may lock first
+   * (`before` is for that).
+   */
+  readonly within?: (tx: TenantTransaction) => Promise<boolean>
 }
 
 /** Why a message did not go out, and whether waiting can help. */
@@ -177,7 +196,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
     // The device first, as the deletion of a person holds it before its first
     // logged change (`holdPerson`). Then the write locks of the tenant: the
     // messages of the device go with it, through the key, before the deletion
-    // is logged, and a pass over them holds the locks first (opengewerk#1176).
+    // is logged, and a pass over them holds the locks first.
     const [held] = await tx
       .select({ id: pushSubscriptions.id })
       .from(pushSubscriptions)
@@ -219,50 +238,91 @@ export function pushStore<const Entry extends string, const Occasion extends str
       }
 
       const urls = draft.urls as Readonly<Record<string, string>>
-      const written = await database.forTenant(actor, async (tx) => {
-        // The write locks of the tenant first: the key of each message waits
-        // for a device being taken off, and taking one off holds the locks
-        // before it (opengewerk#1176). A device taken off since it was read
-        // gets nothing.
-        await holdTenantWrites(tx)
+      // Thrown when the application says no, so that its own writes go too.
+      const declined = new Error('declined')
+      const written = await database
+        .forTenant(actor, async (tx) => {
+          if (draft.before !== undefined && !(await draft.before(tx))) {
+            throw declined
+          }
 
-        // With the entry each has now: signed up again meanwhile, a device
-        // may open the application elsewhere.
-        const still = await tx
-          .select({ id: pushSubscriptions.id, entry: pushSubscriptions.entry })
-          .from(pushSubscriptions)
-          .where(
-            inArray(
-              pushSubscriptions.id,
-              live.map((device) => device.id),
-            ),
-          )
-        const entries = new Map(still.map((device) => [device.id, device.entry]))
-        const reached = live.filter((device) => entries.has(device.id))
+          // The write locks of the tenant next: the key of each message waits
+          // for a device being taken off, and taking one off holds the locks
+          // before it. A device taken off since it was read
+          // gets nothing.
+          await holdTenantWrites(tx)
 
-        if (reached.length === 0) {
-          return []
-        }
+          // With the entry each has now: signed up again meanwhile, a device
+          // may open the application elsewhere.
+          const still = await tx
+            .select({ id: pushSubscriptions.id, entry: pushSubscriptions.entry })
+            .from(pushSubscriptions)
+            .where(
+              inArray(
+                pushSubscriptions.id,
+                live.map((device) => device.id),
+              ),
+            )
+          const entries = new Map(still.map((device) => [device.id, device.entry]))
+          const reached = live.filter((device) => entries.has(device.id))
 
-        return tx
-          .insert(pushOutbox)
-          .values(
-            reached.map((device) => ({
-              tenantId,
-              kind: draft.kind,
-              cause: draft.cause,
-              subscriptionId: device.id,
-              title: draft.text.title,
-              body: draft.text.body,
-              url: urls[entries.get(device.id) ?? device.entry] ?? '/',
-              expiresAt: draft.expiresAt,
-            })),
-          )
-          .onConflictDoNothing({
-            target: [pushOutbox.tenantId, pushOutbox.cause, pushOutbox.subscriptionId],
-          })
-          .returning({ id: pushOutbox.id })
-      })
+          if (reached.length === 0) {
+            return []
+          }
+
+          // Asked again behind the write locks: switched off since the first
+          // read, the occasion writes nothing.
+          if (draft.kind !== pushTestKind && draft.always !== true) {
+            const [off] = await tx
+              .select({ id: pushOptOuts.id })
+              .from(pushOptOuts)
+              .where(
+                and(eq(pushOptOuts.userId, draft.userId), eq(pushOptOuts.occasion, draft.kind)),
+              )
+
+            if (off) {
+              return []
+            }
+          }
+
+          if (draft.within !== undefined && !(await draft.within(tx))) {
+            throw declined
+          }
+
+          const rows = await tx
+            .insert(pushOutbox)
+            .values(
+              reached.map((device) => ({
+                tenantId,
+                kind: draft.kind,
+                cause: draft.cause,
+                subscriptionId: device.id,
+                title: draft.text.title,
+                body: draft.text.body,
+                url: urls[entries.get(device.id) ?? device.entry] ?? '/',
+                expiresAt: draft.expiresAt,
+              })),
+            )
+            .onConflictDoNothing({
+              target: [pushOutbox.tenantId, pushOutbox.cause, pushOutbox.subscriptionId],
+            })
+            .returning({ id: pushOutbox.id })
+
+          // Every device had the message already: what `within` wrote goes
+          // too, so that it holds exactly when a message was written.
+          if (draft.within !== undefined && rows.length === 0) {
+            throw declined
+          }
+
+          return rows
+        })
+        .catch((error: unknown) => {
+          if (error === declined) {
+            return []
+          }
+
+          throw error
+        })
 
       return written.map((row) => row.id)
     },
@@ -328,7 +388,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
             : lte(pushOutbox.nextAttemptAt, at),
         )
       // Nothing due waits for nothing; else the write locks of the tenant
-      // come before the rows, as with every logged change (opengewerk#1176).
+      // come before the rows, as with every logged change.
       const [anyDue] = await tx
         .select({ id: pushOutbox.id })
         .from(pushOutbox)

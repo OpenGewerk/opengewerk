@@ -278,7 +278,7 @@ export class ApiModule {
       store: files,
       limits,
       ...(options.scanner ? { scanner: options.scanner } : {}),
-      infected: infectedFileTasks(database),
+      infected: infectedFileTasks(database, trustedOrigins[0] ?? ''),
     })
     // And come out again by version, on the routes of the foundation
     // (opengewerk-haustechnik#97), for whoever may read the records.

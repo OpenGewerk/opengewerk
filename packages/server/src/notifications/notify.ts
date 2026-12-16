@@ -23,6 +23,7 @@ import {
   type Database,
   deadlineRemindsOn,
   deadlineSettingsOf,
+  leadsItsTenant,
   responsibleFor,
   stillOpen,
   stillWorks,
@@ -54,11 +55,14 @@ import {
   deadlineDueMessage,
   type DocumentAttachment,
   documentMessage,
+  infectedFileMessage,
   invitationMessage,
   signedDocumentMessage,
   taskDueMessage,
 } from './templates.js'
 import { customerDeleted, customerErased, customerRestricted } from '../privacy/customer-erasure.js'
+import { todayInGermany } from '../today.js'
+import { beforeDeadline, tellingDeadline, withinTellingLimits } from './telling-limits.js'
 import { Overtaken, unlessOvertaken } from './overtaken.js'
 
 /**
@@ -198,6 +202,18 @@ export type Notification =
       readonly kind: 'job_received'
       readonly jobId: JobId
     }
+  | {
+      /**
+       * A file the virus scanner refused (#1299), to one who leads the
+       * business, by mail and by push: once per person and day, so that a
+       * device that sends the same file again and again floods nobody.
+       */
+      readonly kind: 'infected_file'
+      readonly userId: string
+      readonly day: IsoDate
+      /** The line of the finding, as the task names it: sender, signature, checksum. */
+      readonly finding: string
+    }
 
 /** What every message needs besides its cause: where the instance is reached. */
 export interface NotifyContext {
@@ -264,6 +280,8 @@ export function causeOf(notification: Notification): string {
         : `appointment_confirmation:${notification.appointmentId}:${String(notification.revision)}`
     case 'job_received':
       return `job_received:${notification.jobId}`
+    case 'infected_file':
+      return `infected_file:${notification.day}:${notification.userId}`
   }
 }
 
@@ -1127,4 +1145,129 @@ export async function deadlineDue(
       )
     },
   )
+}
+
+/**
+ * The membership of one who leads the business, held (`for share`), with
+ * the last day it holds; none where the person is no owner or shut out.
+ */
+export async function leadOf(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  userId: string,
+): Promise<{ readonly lastDay: string | null } | null> {
+  const [lead] = await tx
+    .select({ lastDay: memberships.lastDay })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.tenantId, tenantId),
+        eq(memberships.userId, userId),
+        leadsItsTenant(),
+        isNull(memberships.blockedAt),
+      ),
+    )
+    .limit(1)
+    .for('share')
+
+  return lead ?? null
+}
+
+/**
+ * Whether a last day lets a person work today, read when it is asked: again
+ * after a wait for a lock, which may cross midnight (CodeRabbit on #1302).
+ */
+export function atWorkToday(lastDay: string | null): boolean {
+  return lastDay === null || lastDay >= todayInGermany()
+}
+
+/**
+ * The mail of a refused file (#1299) to one who leads the business, or none
+ * where the person no longer does, or was told today already.
+ */
+export async function infectedFileByMail(
+  database: Database,
+  tenantId: TenantId,
+  notification: Extract<Notification, { kind: 'infected_file' }>,
+  context: NotifyContext,
+): Promise<readonly string[]> {
+  const actor = { tenantId, reason: 'notification' }
+  // One deadline over both transactions and every wait of the mail.
+  const deadline = tellingDeadline()
+
+  const found = await database.forTenant(actor, async (tx) => {
+    await withinTellingLimits(tx, deadline)
+    const issuer = await issuerOf(tx, tenantId)
+
+    await withinTellingLimits(tx, deadline)
+
+    // A refused file was sent by nobody in the name of the business.
+    return { issuer, signature: await signatureFor(tx, tenantId, issuer, null) }
+  })
+
+  const account = (
+    await beforeDeadline(deadline, accountsOf(database, [notification.userId], ''))
+  ).get(notification.userId)
+
+  if (!account) {
+    return []
+  }
+
+  const text = infectedFileMessage({
+    recipientName: account.name,
+    day: notification.day,
+    finding: notification.finding,
+    origin: context.origin,
+    signature: found.signature,
+  })
+
+  // Thrown where the last day ended while the mail waited, to take it back.
+  const outOfDay = new Error('out of day')
+  const written = await database
+    .forTenant(actor, async (tx) => {
+      await withinTellingLimits(tx, deadline)
+
+      // Asked where the mail is written, with the membership held: one shut
+      // out meanwhile gets nothing (CodeRabbit on #1302).
+      const lead = await leadOf(tx, tenantId, notification.userId)
+
+      if (lead === null || !atWorkToday(lead.lastDay)) {
+        return []
+      }
+
+      await withinTellingLimits(tx, deadline)
+
+      const rows = await tx
+        .insert(mailOutbox)
+        .values({
+          tenantId,
+          kind: 'infected_file',
+          cause: causeOf(notification),
+          senderName: found.issuer.name,
+          replyTo: found.issuer.email,
+          recipientAddress: account.email,
+          recipientName: account.name,
+          subject: text.subject,
+          body: text.body,
+        })
+        .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
+        .returning({ id: mailOutbox.id })
+
+      // The insert may have waited for the write locks of the business past
+      // midnight; the last day is asked again behind them.
+      if (!atWorkToday(lead.lastDay)) {
+        throw outOfDay
+      }
+
+      return rows
+    })
+    .catch((error: unknown) => {
+      if (error === outOfDay) {
+        return []
+      }
+
+      throw error
+    })
+
+  return written.map((row) => row.id)
 }

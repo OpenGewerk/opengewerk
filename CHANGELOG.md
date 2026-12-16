@@ -67,6 +67,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Warum: Eine Zahlung, die schon vor
   der Mahnung da war und erst danach erfasst wurde, oder ein Verzicht auf Gebühr und Zinsen ließ die Forderung bisher
   stehen, ohne Weg hinaus.
+- Ein Fund des Virenscanners kommt jetzt auch per E-Mail und Push an jeden Inhaber, der noch im Betrieb arbeitet (#1299),
+  einmal je Person und Tag, neben der Aufgabe. Die E-Mail nennt wie die Aufgabe Absender, Fund und Prüfsumme, die
+  Push-Nachricht nur, dass eine Datei abgewiesen wurde; unter „Konto“ lässt sie sich abschalten. Ob jemand heute schon
+  per Push davon erfahren hat, hält die neue Tabelle `infected_file_marks` bis zum nächsten Tag fest, unabhängig von der
+  E-Mail und von den Geräten (Migration `0189_infected_file_messages`). Warum: Wer gerade nicht in OpenGewerk schaut,
+  erfuhr von einem Fund bisher erst später.
 
 ### Geändert
 
