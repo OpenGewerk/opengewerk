@@ -4965,6 +4965,37 @@ describe('the solar duty beside a quote for a PV system (#1295)', () => {
     expect(await screen.findByText('Solarpflicht in Baden-Württemberg')).toBeTruthy()
   })
 
+  it('has none beside a quote for a storage whose installation was removed', async () => {
+    server.put('sites', site)
+    server.put('installations', {
+      id: 'i-1',
+      customerId: 'c-1',
+      siteId: 's-1',
+      kind: 'battery',
+      designation: 'Speicher Keller',
+      version: 2,
+      deletedAt: '2026-09-21T08:00:00.000Z',
+    })
+    await mount('/belege/d-1', {
+      documents: [document({ siteId: 's-1', installationId: 'i-1' })],
+      document_lines: [line('l-1', 1, { designation: 'Speicher 10 kWh', vatRate: 'zero' })],
+    })
+
+    await screen.findByText('Speicher 10 kWh')
+    expect(screen.queryByText(/Solarpflicht/)).toBeNull()
+  })
+
+  it('has none while the installation of the quote is not on this device', async () => {
+    server.put('sites', site)
+    await mount('/belege/d-1', {
+      documents: [document({ siteId: 's-1', installationId: 'i-unknown' })],
+      document_lines: [line('l-1', 1, { designation: 'Speicher 10 kWh', vatRate: 'zero' })],
+    })
+
+    await screen.findByText('Speicher 10 kWh')
+    expect(screen.queryByText(/Solarpflicht/)).toBeNull()
+  })
+
   it('has none beside an order confirmation, though it is for a PV system', async () => {
     server.put('sites', site)
     await mount('/belege/d-1', {
