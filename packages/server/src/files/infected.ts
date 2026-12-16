@@ -1,5 +1,6 @@
 import {
   type Database,
+  holdToTimeLeft,
   type InfectedFileHandler,
   leadsItsTenant,
   type TenantTransaction,
@@ -89,17 +90,20 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
     // The name of an account is the instance's, read where the foundation
     // reads it. One that cannot be read in time, or not at all, is told as
     // nobody's name ("Jemand"): the finding is told all the same.
+    // The read itself keeps to the time as well, so that it holds no
+    // connection past it (CodeRabbit).
+    const naming = tellingDeadline()
     const sender = await beforeDeadline(
-      tellingDeadline(),
-      database.forInstance(
-        (tx) =>
-          tx
-            .select({ name: authUsers.name })
-            .from(authUsers)
-            .where(eq(authUsers.id, identity.userId))
-            .limit(1),
-        identity.userId,
-      ),
+      naming,
+      database.forInstance(async (tx) => {
+        await holdToTimeLeft(tx, new Date(naming.at))
+
+        return tx
+          .select({ name: authUsers.name })
+          .from(authUsers)
+          .where(eq(authUsers.id, identity.userId))
+          .limit(1)
+      }, identity.userId),
     ).then(
       ([found]) => found,
       (error: unknown) => {

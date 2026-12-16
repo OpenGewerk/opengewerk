@@ -8,14 +8,9 @@ import { Database, type TenantTransaction } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { probePush } from '../database/probe-schema.js'
 import { standingInLine } from '../database/test-database.js'
+import { TimeUp } from '../database/time-left.js'
 import { holdTenantWrites } from '../database/write-order.js'
-import {
-  type PushDraft,
-  pushMaximumAttempts,
-  type PushRow,
-  pushStore,
-  PushTimeUp,
-} from './outbox.js'
+import { type PushDraft, pushMaximumAttempts, type PushRow, pushStore } from './outbox.js'
 import { aBrowser } from './test-browser.js'
 
 /**
@@ -257,7 +252,67 @@ describe('writing a message', () => {
     // writing would answer with no messages rather than give up.
     await expect(
       store.write(database, north.id, aDraft({ until: new Date(Date.now() - 1) }), new Date()),
-    ).rejects.toBeInstanceOf(PushTimeUp)
+    ).rejects.toBeInstanceOf(TimeUp)
+  })
+
+  it('gives up by its until where two waits, each shorter, add up past it', async () => {
+    await aDevice('lena')
+
+    // The opt-outs held, then the devices: each wait shorter than the time
+    // the message has, both together longer. Asked before each statement,
+    // the second wait gets only what is left.
+    // The second one says `always`, which asks no opt-out before it writes.
+    for (const [first, second, always] of [
+      ['push_opt_outs', 'push_subscriptions', false],
+      ['push_subscriptions', 'push_outbox', true],
+    ] as const) {
+      const one = await admin.connect()
+      const two = await admin.connect()
+
+      try {
+        await one.query('begin')
+        await one.query(`lock table ${first} in access exclusive mode`)
+        await two.query('begin')
+        await two.query(`lock table ${second} in access exclusive mode`)
+
+        const started = performance.now()
+        const writing = store
+          .write(
+            database,
+            north.id,
+            aDraft({
+              until: new Date(Date.now() + 1_000),
+              always,
+              // Time spent in the hook: the insert after it gets only what is left.
+              ...(always
+                ? {
+                    within: async () => {
+                      await new Promise((resolve) => setTimeout(resolve, 500))
+
+                      return true
+                    },
+                  }
+                : {}),
+            }),
+            new Date(),
+          )
+          .then(
+            () => 'written',
+            () => 'given up',
+          )
+
+        await new Promise((resolve) => setTimeout(resolve, 700))
+        await one.query('rollback')
+
+        expect(await writing, first).toBe('given up')
+        expect(performance.now() - started, first).toBeLessThan(1_400)
+      } finally {
+        await one.query('rollback').catch(() => undefined)
+        await two.query('rollback').catch(() => undefined)
+        one.release()
+        two.release()
+      }
+    }
   })
 
   it('takes back what the application wrote when it says no', async () => {

@@ -1241,7 +1241,10 @@ export async function infectedFileByMail(
   }
 
   const account = (
-    await beforeDeadline(deadline, accountsOf(database, [notification.userId], ''))
+    await beforeDeadline(
+      deadline,
+      accountsOf(database, [notification.userId], '', new Date(deadline.at)),
+    )
   ).get(notification.userId)
 
   if (!account) {

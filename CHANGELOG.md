@@ -97,8 +97,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   des Absenders nicht lesen, steht in Aufgabe und Mail „Jemand“, statt dass die Meldung ganz ausfällt. Ein Betrieb ohne
   eingerichteten Mailserver bekommt keine Mail eines Funds mehr; sie hätte ohne Ende gewartet und wäre nach dem
   Einrichten an die damaligen Inhaber gegangen. Aufgabe und Push melden den Fund weiter. Die Frist einer Meldung gilt
-  jetzt auch für jedes Lesen des Briefkopfs und im Fundament für das erste Lesen der Geräte und die Prüfung ihrer
-  Anmeldung (`until` an einer Push-Nachricht). Ist die Mail des Tages schon geschrieben, liest eine spätere Meldung
+  jetzt auch für jedes Lesen des Briefkopfs und des Kontos und im Fundament für jede Anweisung beim Schreiben eines
+  Push, die warten kann, das erste Lesen der Geräte und die Prüfung ihrer Anmeldung eingeschlossen (`until` an einer
+  Push-Nachricht, `holdToTimeLeft`). Ist die Mail des Tages schon geschrieben, liest eine spätere Meldung
   Briefkopf und Konto nicht mehr. Warum: Das Review von #1302 hatte diese Restpunkte gefunden.
 
 - Eine Datei, an der der Virenscanner immer wieder scheitert, wird abgelehnt (#1286): nach dem dritten Mal über
