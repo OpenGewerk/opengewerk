@@ -88,7 +88,8 @@ export interface EducationLeaveFacts {
 
 /** The terms of one request: by when it was to be announced, and until when it can be turned down. */
 export interface EducationLeaveTerms {
-  readonly announceBy: IsoDate
+  /** Nothing where the person works in a state without such a law by now. */
+  readonly announceBy: IsoDate | null
   /** Asked for after `announceBy`. */
   readonly late: boolean
   /** The last day it can be turned down; nothing where the law knows no such day. */

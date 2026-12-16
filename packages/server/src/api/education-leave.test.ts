@@ -393,15 +393,19 @@ describe('a request the office did not answer in time', () => {
     // Bayern knows no such leave; the fiction begun under the law of Baden-Württemberg stays.
     await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-BY' }, office)
 
-    expect(await answerByOf(asked.id)).toBe('2026-10-29')
+    try {
+      expect(await answerByOf(asked.id)).toBe('2026-10-29')
 
-    const listed = (
-      (await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]
-    ).find((one) => one['id'] === asked.id)
+      const listed = (
+        (await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]
+      ).find((one) => one['id'] === asked.id)
 
-    expect(listed).toMatchObject({ terms: { answerBy: '2026-10-29' } })
-    await send('post', `/absences/${asked.id}/reject`, { answer: 'Zu viel los.' }, office, 400)
-    await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+      expect(listed).toMatchObject({ terms: { answerBy: '2026-10-29', announceBy: null } })
+      await send('post', `/absences/${asked.id}/reject`, { answer: 'Zu viel los.' }, office, 400)
+    } finally {
+      // Back to the state of the business, also when an expectation failed, for the tests after it.
+      await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+    }
     await takeOut(asked.id)
   })
 

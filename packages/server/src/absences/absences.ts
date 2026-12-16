@@ -282,7 +282,7 @@ async function withTerms<View extends AbsenceView>(
       out.push({
         ...view,
         terms: {
-          announceBy: view.firstDay,
+          announceBy: null,
           late: false,
           answerBy: row.answerBy,
           early: false,

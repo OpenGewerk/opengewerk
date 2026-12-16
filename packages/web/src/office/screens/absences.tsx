@@ -182,7 +182,7 @@ function TermsHints({ terms }: { readonly terms: EducationLeaveTerms }) {
             'text-waiting',
           )
         : null}
-      {terms.late
+      {terms.late && terms.announceBy !== null
         ? hint(
             'late',
             `Spät angekündigt: anzukündigen war bis ${date(terms.announceBy)}.`,

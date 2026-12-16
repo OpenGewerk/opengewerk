@@ -37,7 +37,8 @@ export interface AbsenceView {
 
 /** The terms of a request for leave for further education (#1294). */
 export interface EducationLeaveTerms {
-  readonly announceBy: IsoDate
+  /** Nothing where the person works in a state without such a law by now. */
+  readonly announceBy: IsoDate | null
   readonly late: boolean
   /** The last day the office can turn it down; after it, it counts as granted. */
   readonly answerBy: IsoDate | null

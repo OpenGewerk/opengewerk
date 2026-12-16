@@ -38,9 +38,10 @@ function serverSays(method: string, path: string, body: unknown, status = 200): 
   answers.set(`${method} ${path}`, { status, body })
 }
 
-function inQueries(node: ReactNode) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-
+function inQueries(
+  node: ReactNode,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return (
     <QueryClientProvider client={client}>
       <InRouter>{node}</InRouter>
@@ -333,13 +334,14 @@ describe('a request on site', () => {
       education: { ...education, state: 'DE-BY', stateName: 'Bayern', law: null },
     })
     serverSays('POST', '/absences/mine', course('a-3', null), 201)
-    render(inQueries(<LeaveRequest />))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
+    render(inQueries(<LeaveRequest />, client))
+
+    // The year is loaded and rendered, so that the absence below is the loaded one.
     await waitFor(() => {
-      expect(calls.some((call) => call.path === '/absences/mine?year=2026')).toBe(true)
+      expect(client.getQueryState(['absences', 'mine', 2026])?.status).toBe('success')
     })
-    // Past the answer and the render after it, so that the absence below is the loaded one.
-    await new Promise((resolve) => setTimeout(resolve, 100))
     expect(await screen.findByRole('button', { name: 'Beantragen' })).toBeTruthy()
     expect(screen.queryByRole('radio', { name: /Bildungsurlaub/ })).toBeNull()
 

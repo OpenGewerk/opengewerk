@@ -332,9 +332,11 @@ function EducationTerms({
   return (
     <Panel>
       <div className="flex flex-col gap-1">
-        <SiteText size={15}>
-          {`${String(law.noticeWeeks)} Wochen vorher anzukündigen, für diesen Kurs bis ${date(terms.announceBy)}.`}
-        </SiteText>
+        {terms.announceBy === null ? null : (
+          <SiteText size={15}>
+            {`${String(law.noticeWeeks)} Wochen vorher anzukündigen, für diesen Kurs bis ${date(terms.announceBy)}.`}
+          </SiteText>
+        )}
         <SiteText muted size={15}>
           {terms.answerBy === null
             ? 'Ob der Kurs freigegeben wird, entscheidet das Büro.'
