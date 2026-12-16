@@ -337,6 +337,8 @@ async function mount(
       'document_signatures',
       'document_sources',
       'stores',
+      'sites',
+      'installations',
     ],
     onSignedOut: () => {},
   })
@@ -4868,5 +4870,119 @@ describe('the cash discount of an issued invoice (#329)', () => {
           ?.body,
       ).toMatchObject({ amountCents: 116_620, discountCents: 2_380 })
     })
+  })
+})
+
+describe('the solar duty beside a quote for a PV system (#1295)', () => {
+  const site = {
+    id: 's-1',
+    customerId: 'c-1',
+    designation: 'Wohnhaus Krüger',
+    street: 'Schillerstraße 14',
+    postalCode: '68526',
+    city: 'Ladenburg',
+    country: 'DE',
+    federalState: null,
+    buildingKind: null,
+    version: 1,
+    deletedAt: null,
+  }
+
+  it('names what the law of the site’s state asks for the occasion the office picks', async () => {
+    server.put('sites', site)
+    await mount('/belege/d-1', {
+      documents: [document({ siteId: 's-1' })],
+      document_lines: [line('l-1', 1, { designation: 'PV-Modul 450 Wp', vatRate: 'zero' })],
+    })
+
+    expect(await screen.findByText('Solarpflicht in Baden-Württemberg')).toBeTruthy()
+    expect(screen.queryByText('Alle Gebäude')).toBeNull()
+
+    await userEvent.selectOptions(screen.getByLabelText(/Anlass/), 'roof_renovation')
+
+    expect(await screen.findByText('Alle Gebäude')).toBeTruthy()
+    expect(screen.getByText('Pflicht')).toBeTruthy()
+    expect(screen.getByText('Gilt ab dem 01.01.2023.')).toBeTruthy()
+    expect(screen.getByText('Nachweis spätestens 12 Monate nach Fertigstellung.')).toBeTruthy()
+    expect(screen.getByText('§§ 23 und 35 Abs. 1 KlimaG BW')).toBeTruthy()
+  })
+
+  it('stands beside an issued quote as well', async () => {
+    server.put('sites', site)
+    await mount('/belege/d-1', {
+      documents: [document({ siteId: 's-1', status: 'issued', number: 'AN-2026-0512' })],
+      document_lines: [line('l-1', 1, { designation: 'PV-Modul 450 Wp', vatRate: 'zero' })],
+    })
+
+    expect(await screen.findByText('Solarpflicht in Baden-Württemberg')).toBeTruthy()
+  })
+
+  it('has none beside a quote that is not for a PV system', async () => {
+    server.put('sites', site)
+    await mount('/belege/d-1', {
+      documents: [document({ siteId: 's-1' })],
+      document_lines: [line('l-1', 1)],
+    })
+
+    await screen.findByText('Zählerschrank setzen')
+    expect(screen.queryByText(/Solarpflicht/)).toBeNull()
+  })
+
+  it('reads the rate of the lines that are still there, not of a removed one', async () => {
+    server.put('sites', site)
+    await mount('/belege/d-1', {
+      documents: [document({ siteId: 's-1' })],
+      document_lines: [
+        line('l-1', 1),
+        line('l-2', 2, {
+          designation: 'PV-Modul',
+          vatRate: 'zero',
+          deletedAt: '2026-09-21T08:00:00.000Z',
+        }),
+      ],
+    })
+
+    await screen.findByText('Zählerschrank setzen')
+    expect(screen.queryByText(/Solarpflicht/)).toBeNull()
+  })
+
+  it('finds the site through the installation, whose kind says it is a PV system', async () => {
+    server.put('sites', site)
+    server.put('installations', {
+      id: 'i-1',
+      customerId: 'c-1',
+      siteId: 's-1',
+      kind: 'pv_system',
+      designation: 'PV-Anlage Dach',
+      version: 1,
+      deletedAt: null,
+    })
+    await mount('/belege/d-1', {
+      documents: [document({ installationId: 'i-1' })],
+      document_lines: [line('l-1', 1)],
+    })
+
+    expect(await screen.findByText('Solarpflicht in Baden-Württemberg')).toBeTruthy()
+  })
+
+  it('has none beside an order confirmation, though it is for a PV system', async () => {
+    server.put('sites', site)
+    await mount('/belege/d-1', {
+      documents: [document({ siteId: 's-1', kind: 'order_confirmation' })],
+      document_lines: [line('l-1', 1, { designation: 'PV-Modul 450 Wp', vatRate: 'zero' })],
+    })
+
+    await screen.findByText('PV-Modul 450 Wp')
+    expect(screen.queryByText(/Solarpflicht/)).toBeNull()
+  })
+
+  it('says so where the postal code of the site does not tell the state', async () => {
+    server.put('sites', { ...site, postalCode: null })
+    await mount('/belege/d-1', {
+      documents: [document({ siteId: 's-1' })],
+      document_lines: [line('l-1', 1, { designation: 'PV-Modul 450 Wp', vatRate: 'zero' })],
+    })
+
+    expect(await screen.findByText(/das sagt seine Postleitzahl\s+nicht/)).toBeTruthy()
   })
 })

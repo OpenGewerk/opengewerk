@@ -163,6 +163,7 @@ interface Line {
   readonly unitPriceCents?: number
   readonly priceBase?: number
   readonly articleId?: string
+  readonly vatRate?: 'standard' | 'reduced' | 'zero'
 }
 
 const title = (designation: string, description?: string): Line => ({
@@ -811,6 +812,26 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
   )
 
   await post(`/documents/${pvOffer.id}/issue`, {})
+
+  // A draft quote for a new PV system at the zero rate (#1295): beside it the
+  // card "Solarpflicht" names what the law of Hamburg asks for the occasion
+  // the office picks.
+  await document(
+    {
+      customerId: berg,
+      siteId: house,
+      kind: 'quote',
+      subject: 'PV-Anlage auf dem neu gedeckten Dach',
+    },
+    [
+      { ...item('PV-Modul 450 Wp, Glas-Glas', 22_000, 'piece', 19_000), vatRate: 'zero' },
+      { ...item('Wechselrichter 10 kW, hybrid', 1000, 'piece', 239_000), vatRate: 'zero' },
+      {
+        ...item('Montage auf dem neu gedeckten Dach', 1000, 'flat_rate', 265_000),
+        vatRate: 'zero',
+      },
+    ],
+  )
 
   // A contract paid by the month (#295), beginning today: its first invoice
   // is made as a draft once the deadlines have run, and the next month waits.
