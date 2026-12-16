@@ -275,6 +275,39 @@ describe('a request for leave for further education', () => {
     await takeOut(entered.id)
   })
 
+  it('counts the period of a course the office moves without the course itself', async () => {
+    // Brandenburg counts two years from the year of the first leave.
+    await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-BB' }, office)
+
+    const first = await send(
+      'post',
+      '/absences',
+      { ...course('2027-03-08', '2027-03-09'), personId: annasFile },
+      office,
+    )
+    const later = await send(
+      'post',
+      '/absences',
+      { ...course('2029-03-05', '2029-03-06'), personId: annasFile },
+      office,
+    )
+
+    try {
+      const moved = await get(
+        `/absences/people/${annasFile}/days?kind=education_leave&firstDay=2028-03-06&lastDay=2028-03-07&startsAtNoon=false&endsAtNoon=false&except=${first.id}`,
+        office,
+      )
+
+      expect(moved).toMatchObject({
+        education: { facts: { period: { from: '2028-01-01', to: '2029-12-31' } } },
+      })
+    } finally {
+      await takeOut(first.id)
+      await takeOut(later.id)
+      await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+    }
+  })
+
   it('counts leave the office changes once as well, as its new days', async () => {
     const entered = await send(
       'post',

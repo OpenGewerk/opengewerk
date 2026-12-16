@@ -1,4 +1,5 @@
 import {
+  type AbsenceId,
   addDays,
   berlinClock,
   countAbsence,
@@ -140,7 +141,11 @@ export async function stateOfPerson(
 }
 
 /** The year of the first leave for further education of a person not turned down. */
-async function firstLeaveYear(tx: TenantTransaction, personId: string): Promise<number | null> {
+async function firstLeaveYear(
+  tx: TenantTransaction,
+  personId: string,
+  except?: string,
+): Promise<number | null> {
   const [row] = await tx
     .select({ first: min(absences.firstDay) })
     .from(absences)
@@ -150,6 +155,7 @@ async function firstLeaveYear(tx: TenantTransaction, personId: string): Promise<
         eq(absences.kind, 'education_leave'),
         ne(absences.state, 'rejected'),
         isNull(absences.deletedAt),
+        except === undefined ? undefined : ne(absences.id, except as AbsenceId),
       ),
     )
 
@@ -213,7 +219,7 @@ export async function educationFacts(
 
   const period = educationLeavePeriod(rule, on, {
     joinedOn: person.joinedOn,
-    firstLeaveYear: await firstLeaveYear(tx, person.id),
+    firstLeaveYear: await firstLeaveYear(tx, person.id, except),
   })
   const waitedOn = educationLeaveWaitedOn(rule, person.joinedOn)
 

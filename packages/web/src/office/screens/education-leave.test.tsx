@@ -386,7 +386,15 @@ describe('a request on site', () => {
     expect(
       await screen.findByText(/Gilt als bewilligt: Das Büro hat nicht rechtzeitig geantwortet/),
     ).toBeTruthy()
-    expect(screen.getAllByRole('button', { name: 'Zurückziehen' })).toHaveLength(1)
+    const open = screen.getByText(/07\.12\. bis 11\.12\.2026/).closest('li')
+    const over = screen.getByText(/14\.12\. bis 18\.12\.2026/).closest('li')
+
+    expect(open && within(open).queryByRole('button', { name: 'Zurückziehen' })).toBeTruthy()
+    expect(over && within(over).queryByRole('button', { name: 'Zurückziehen' })).toBeNull()
+    expect(
+      over &&
+        within(over).getByText(/Gilt als bewilligt: Das Büro hat nicht rechtzeitig geantwortet/),
+    ).toBeTruthy()
   })
 
   it('asks for leave only where the state has no such law', async () => {
