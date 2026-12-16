@@ -10,8 +10,8 @@ import type { VatRate } from '../rules/tax.js'
 import type { DocumentKind } from './document.js'
 
 /**
- * The solar duty of a state in a quote for a PV system (#1295, Feature-
- * Gliederung 5.1): information for the talk with the customer. Whether the
+ * The solar duty of a state in a quote for a PV system (#1295, section 5.1
+ * of the feature outline): information for the talk with the customer. Whether the
  * duty holds for the building, the business decides; the hint only says what
  * the law of the state asks for each occasion.
  */
