@@ -54,10 +54,9 @@ export interface PushDraft<Entry extends string, Occasion extends string> {
   readonly urls: Readonly<Record<Entry, string>>
   readonly expiresAt: Date
   /**
-   * Whether the message comes whatever its person switched off
-   *: for what an application decides nobody
-   * may miss. Left out, the occasion is asked of the person's choices. It
-   * still goes to no device that is signed out.
+   * Whether the message comes whatever its person switched off: for what an
+   * application decides nobody may miss. Left out, the occasion is asked of
+   * the person's choices. It still goes to no device that is signed out.
    */
   readonly always?: boolean
   /**
