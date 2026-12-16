@@ -394,7 +394,9 @@ export function LeaveRequest() {
   const [trouble, setTrouble] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const span = { firstDay, lastDay, startsAtNoon, endsAtNoon }
-  const asked = law === null ? 'vacation' : kind
+  // The kind the person chose, even if the law went away since they chose it:
+  // the server then says why, instead of a leave nobody asked for (#1294).
+  const asked = kind
   const count = useQuery({
     queryKey: [...absencesKey, 'my-days', asked, span],
     queryFn: () => daysForMe(span, asked),

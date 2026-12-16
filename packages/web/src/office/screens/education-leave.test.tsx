@@ -409,6 +409,40 @@ describe('a request on site', () => {
     expect(screen.queryByText('Die Liste des eigenen Urlaubs')).toBeNull()
   })
 
+  it('sends the course it was asked for even when the law went away since', async () => {
+    serverSays('GET', '/absences/mine?year=2026', year)
+    serverSays(
+      'POST',
+      '/absences/mine',
+      { message: 'In Bayern gibt es keinen Bildungsurlaub.' },
+      400,
+    )
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(inQueries(<LeaveRequest />, client))
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('radio', { name: /Bildungsurlaub/ }))
+    // The state of the person changed meanwhile, and the year comes again without a law.
+    serverSays('GET', '/absences/mine?year=2026', {
+      ...year,
+      education: { ...education, state: 'DE-BY', stateName: 'Bayern', law: null },
+    })
+    await client.invalidateQueries()
+    await waitFor(() => {
+      expect(screen.queryByRole('radio', { name: /Bildungsurlaub/ })).toBeNull()
+    })
+    await user.click(screen.getByRole('button', { name: 'Beantragen' }))
+
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/absences/mine')?.body,
+      ).toMatchObject({ kind: 'education_leave' })
+    })
+  })
+
   it('asks for leave from a server of the version before, which sends no education', async () => {
     const { education: _left, ...before } = year
 
