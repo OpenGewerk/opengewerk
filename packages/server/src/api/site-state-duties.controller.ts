@@ -267,6 +267,24 @@ export class SiteStateDutiesController {
           )
         }
 
+        // What the dialog showed, which every taking over names: a state or a
+        // kind changed at the site in the meantime, or another version of the
+        // package, makes it another duty than the one the office looked at. A
+        // changed state or kind says so before the package is asked, which
+        // might know no such entry there any more.
+        const shown = ['state', 'ruleValidFrom', 'buildingKind'] as const
+
+        if (shown.some((field) => typeof sent[field] !== 'string')) {
+          throw new UnprocessableEntityException(unshown)
+        }
+
+        if (
+          sent['state'] !== state.state ||
+          (sent['buildingKind'] !== 'any' && sent['buildingKind'] !== site.buildingKind)
+        ) {
+          throw new ConflictException(changedSince)
+        }
+
         const judged = stateDutyFrom(
           shippedStateLaw.inspections,
           {
@@ -281,15 +299,6 @@ export class SiteStateDutiesController {
 
         if ('problem' in judged) {
           throw new UnprocessableEntityException(judged.problem)
-        }
-
-        // What the dialog showed, which every taking over names: a state or a
-        // kind changed at the site in the meantime, or another version of the
-        // package, makes it another duty than the one the office looked at.
-        const shown = ['state', 'ruleValidFrom', 'buildingKind'] as const
-
-        if (shown.some((field) => typeof sent[field] !== 'string')) {
-          throw new UnprocessableEntityException(unshown)
         }
 
         if (shown.some((field) => sent[field] !== judged.duty[field])) {

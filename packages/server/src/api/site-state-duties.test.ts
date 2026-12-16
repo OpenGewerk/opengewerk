@@ -167,10 +167,19 @@ describe('taking an inspection of a state over at a site', () => {
       .send({ federalState: 'DE-BY' })
       .expect(200)
 
-    const answer = await http()
+    // A dialog still showing North Rhine-Westphalia is told the site changed.
+    const stale = await http()
       .post(`/sites/${market}/state-duties`)
       .set('x-test-identity', office())
       .send(fireAlarm)
+      .expect(409)
+
+    expect(refusal(stale)).toContain('Lade die Seite neu')
+
+    const answer = await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...fireAlarm, ...shownInBavaria('retail') })
       .expect(422)
 
     expect(refusal(answer)).toBe('Diese Verordnung gilt in diesem Land heute nicht.')
@@ -218,7 +227,7 @@ describe('taking an inspection of a state over at a site', () => {
     const kind = await http()
       .post(`/sites/${stairway}/state-duties`)
       .set('x-test-identity', office())
-      .send(fireAlarm)
+      .send({ ...fireAlarm, buildingKind: 'escape_stairway' })
       .expect(422)
     expect(refusal(kind)).toBe('Die Verordnung nennt diese Gebäudeart nicht.')
 
@@ -357,6 +366,18 @@ describe('taking an inspection of a state over at a site', () => {
       .set('x-test-identity', office())
       .send(shown)
       .expect(409)
+    // A kind the entry does not name at all: still a changed site, not a wrong request.
+    await http()
+      .patch(`/sites/${market}`)
+      .set('x-test-identity', office())
+      .send({ buildingKind: 'escape_stairway' })
+      .expect(200)
+    const unnamed = await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send(shown)
+      .expect(409)
+    expect(refusal(unnamed)).toContain('Lade die Seite neu')
     // And a version that is not the one in force.
     await http()
       .patch(`/sites/${market}`)
@@ -375,13 +396,13 @@ describe('taking an inspection of a state over at a site', () => {
       .expect(201)
   })
 
-  it('waits for a change of the site under way before it judges the duty', async () => {
-    // Like a change of the site's state that has not committed yet.
+  it('waits for a change of the site under way, and judges the site after it', async () => {
+    // Like a change of the site's kind that has not committed yet.
     const holder = await admin.connect()
 
     try {
       await holder.query('begin')
-      await holder.query('select 1 from sites where id = $1 for no key update', [market])
+      await holder.query(`update sites set building_kind = 'assembly' where id = $1`, [market])
       const { rows } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
       const answer = http()
         .post(`/sites/${market}/state-duties`)
@@ -405,8 +426,13 @@ describe('taking an inspection of a state over at a site', () => {
       }
 
       expect(waiting).toBe(true)
-      await holder.query('rollback')
-      expect((await answer).status).toBe(201)
+      await holder.query('commit')
+      // It judges the site as it is after the change, not the shop it read before.
+      expect((await answer).status).toBe(409)
+      const stored = await admin.query('select 1 from site_state_duties where site_id = $1', [
+        market,
+      ])
+      expect(stored.rowCount).toBe(0)
     } finally {
       holder.release()
     }
