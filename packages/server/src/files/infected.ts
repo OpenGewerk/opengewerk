@@ -9,7 +9,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { tasks } from '../database/schema/tasks.js'
 import { tellInfectedFile } from '../notifications/infected-file.js'
-import { withinTellingLimits } from '../notifications/telling-limits.js'
+import { tellingDeadline, withinTellingLimits } from '../notifications/telling-limits.js'
 import { infectedFileTaskTitle } from '../notifications/templates.js'
 import { todayInGermany } from '../today.js'
 
@@ -109,7 +109,11 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       told = await database.forTenant(
         { tenantId: identity.tenantId, reason: 'virus-scan' },
         async (tx) => {
-          await withinTellingLimits(tx)
+          // One deadline over every wait of the task, asked again before each
+          // statement that may wait (CodeRabbit on #1302).
+          const deadline = tellingDeadline()
+
+          await withinTellingLimits(tx, deadline)
           // One at a time per business, so that two files at once land in the
           // same task and not in two.
           await tx.execute(
@@ -120,8 +124,10 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
           // on it (CodeRabbit on #1302).
           const today = todayInGermany()
           toldOn = today
+          await withinTellingLimits(tx, deadline)
           const leads = await leadsOn(tx, identity.tenantId, today)
           for (const lead of leads) {
+            await withinTellingLimits(tx, deadline)
             // Today's task, done or not: a finding after it was ticked off goes
             // into it and opens it again, so that a day keeps one task.
             const [open] = await tx
@@ -138,6 +144,8 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
                 ),
               )
               .limit(1)
+
+            await withinTellingLimits(tx, deadline)
 
             if (!open) {
               await tx.insert(tasks).values({

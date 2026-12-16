@@ -1221,6 +1221,8 @@ export async function infectedFileByMail(
     await withinTellingLimits(tx, deadline)
     const issuer = await issuerOf(tx, tenantId)
 
+    await withinTellingLimits(tx, deadline)
+
     // A refused file was sent by nobody in the name of the business.
     return { issuer, signature: await signatureFor(tx, tenantId, issuer, null) }
   })

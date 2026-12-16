@@ -372,6 +372,9 @@ export async function pushInfectedFile(
           .onConflictDoNothing()
           .returning({ id: infectedFileMarks.id })
 
+        // What is left for the messages the foundation writes next.
+        await withinTellingLimits(tx, deadline)
+
         return marked.length > 0
       },
     },

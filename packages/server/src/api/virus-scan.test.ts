@@ -854,6 +854,86 @@ describe('a refused file told by mail and by push (#1299)', () => {
     expect([...log].sort()).toEqual(['blocked', 'push 1'])
   })
 
+  it('lets the task give up where its two waits, each within the limit, add up past it', async () => {
+    // The lock of the findings, then the row of today's task: each wait
+    // shorter than the limit, both together longer (CodeRabbit).
+    const before = infectedTellingLimits.databaseMs
+    const tell = infectedFileTasks(database, '')
+    const max = { userId: 'max', tenantId: north.id, roles: [...people.max.roles] } as never
+    const finding = (sha256: string) => ({
+      signature: 'Probe-Signatur',
+      mediaType: 'image/jpeg',
+      sizeBytes: 2_000,
+      sha256,
+    })
+
+    // Today's task of the owner, to be held below.
+    await tell(max, finding('d1'.repeat(32)))
+
+    const findings = await admin.connect()
+    const task = await admin.connect()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    let result = 'pending'
+
+    try {
+      infectedTellingLimits.databaseMs = 1_000
+      await findings.query('select pg_advisory_lock(hashtextextended($1, 0))', [
+        `infected:${north.id}`,
+      ])
+      await task.query('begin')
+      await task.query(
+        `select 1 from tasks where title = $1 and assignee_user_id = 'chefin' for update`,
+        [infectedFileTaskTitle],
+      )
+
+      const telling = tell(max, finding('d2'.repeat(32))).then(
+        () => (result = 'written'),
+        () => (result = 'gave up'),
+      )
+
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      await findings.query('select pg_advisory_unlock(hashtextextended($1, 0))', [
+        `infected:${north.id}`,
+      ])
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      await task.query('rollback')
+      await telling
+    } finally {
+      infectedTellingLimits.databaseMs = before
+      await task.query('rollback').catch(() => undefined)
+      await findings.query('select pg_advisory_unlock_all()').catch(() => undefined)
+      findings.release()
+      task.release()
+      logged.mockRestore()
+    }
+
+    expect(result).toBe('gave up')
+    expect(await tasksAbout(Buffer.alloc(0), 'd2'.repeat(32))).toEqual([])
+  })
+
+  it('rings no device of an owner whose last day was yesterday, for a finding of today', async () => {
+    // A finding of today, so that only the last day keeps the push from
+    // going out, not the day of the finding (CodeRabbit).
+    const yesterday = addDays(todayInGermany(), -1)
+
+    await admin.query(`update memberships set last_day = $1 where user_id = 'chefin'`, [yesterday])
+
+    try {
+      await tellInfectedFile(
+        database,
+        north.id,
+        { userId: 'chefin', day: todayInGermany(), finding: '- Max Monteur: Probe-Signatur' },
+        '',
+      )
+
+      expect(await mails()).toEqual([])
+      expect(await pushes()).toEqual([])
+      expect((await admin.query('select 1 from infected_file_marks')).rows).toEqual([])
+    } finally {
+      await admin.query(`update memberships set last_day = null where user_id = 'chefin'`)
+    }
+  })
+
   it('lets the marks of the days before go with the pass over every business', async () => {
     const today = todayInGermany()
 
