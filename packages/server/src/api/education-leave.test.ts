@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { grantDeemedEducationLeave } from '../absences/education-leave.js'
 import { runDeadlineCycle } from '../deadlines/engine.js'
@@ -38,7 +38,7 @@ function http() {
 }
 
 async function send(
-  method: 'post' | 'put' | 'delete',
+  method: 'post' | 'put' | 'patch' | 'delete',
   path: string,
   body: Record<string, unknown> = {},
   who = owner,
@@ -98,6 +98,15 @@ async function waitingForALock(statement: string) {
   }
 
   throw new Error(`Nothing came to wait: ${statement}`)
+}
+
+async function answerByOf(id: string) {
+  const { rows } = await admin.query<{ day: string | null }>(
+    'select answer_by::text as day from absences where id = $1',
+    [id],
+  )
+
+  return rows[0]?.day ?? null
 }
 
 async function stateOf(id: string) {
@@ -167,6 +176,12 @@ describe('a request for leave for further education', () => {
     const asked = await send('post', '/absences/mine', course('2027-03-08', '2027-03-12'), anna)
 
     expect([asked['kind'], asked['state']]).toEqual(['education_leave', 'requested'])
+
+    // Four weeks from today in Baden-Württemberg, counted here on its own.
+    const fourWeeks = new Date(`${todayInGermany()}T12:00:00Z`)
+
+    fourWeeks.setUTCDate(fourWeeks.getUTCDate() + 28)
+    expect(await answerByOf(asked.id)).toBe(fourWeeks.toISOString().slice(0, 10))
 
     const listed = (
       (await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]
@@ -413,6 +428,7 @@ describe('a request the office did not answer in time', () => {
     await askedOn(asked.id, '2026-10-01')
 
     const withdrawal = await admin.connect()
+    let committed = false
 
     try {
       await withdrawal.query('begin')
@@ -422,9 +438,15 @@ describe('a request the office did not answer in time', () => {
 
       await waitingForALock('update "absences"')
       await withdrawal.query('commit')
+      committed = true
 
       expect(await pass).not.toContain(asked.id)
     } finally {
+      // A test that failed before the commit leaves no lock behind on the pool.
+      if (!committed) {
+        await withdrawal.query('rollback').catch(() => undefined)
+      }
+
       withdrawal.release()
     }
 
@@ -452,7 +474,35 @@ describe('a request the office did not answer in time', () => {
       [north.id, annasFile],
     )
 
-    expect(await grantDeemedEducationLeave(database, north.id, new Date())).toEqual([])
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    try {
+      expect(await grantDeemedEducationLeave(database, north.id, new Date())).toEqual([])
+      // Nothing in the log: the pass would say it again each minute.
+      expect(logged).not.toHaveBeenCalled()
+    } finally {
+      logged.mockRestore()
+    }
+
     expect((await stateOf(asked.id))?.state).toBe('requested')
+  })
+
+  it('follows changed days where the law counts back from the first day', async () => {
+    // Saarland: the office turns a course down two weeks before its first day at the latest.
+    await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-SL' }, office)
+
+    const asked = await send('post', '/absences/mine', course('2027-03-08', '2027-03-09'), anna)
+
+    expect(await answerByOf(asked.id)).toBe('2027-02-22')
+    await send(
+      'patch',
+      `/absences/${asked.id}`,
+      { firstDay: '2027-05-03', lastDay: '2027-05-04' },
+      office,
+    )
+    expect(await answerByOf(asked.id)).toBe('2027-04-19')
+
+    await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+    await send('delete', `/absences/mine/${asked.id}`, {}, anna)
   })
 })

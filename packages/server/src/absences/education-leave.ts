@@ -24,7 +24,7 @@ import {
   educationLeaveWaitedOn,
 } from '@opengewerk/domain/education-leave'
 import type { Database, TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, isNull, min, ne } from 'drizzle-orm'
+import { and, asc, eq, isNull, lt, min, ne } from 'drizzle-orm'
 
 import { absences, people, personWorkStates } from '../database/schema/index.js'
 import {
@@ -425,6 +425,7 @@ export async function grantDeemedEducationLeave(
           eq(absences.kind, 'education_leave'),
           eq(absences.state, 'requested'),
           isNull(absences.deletedAt),
+          lt(absences.answerBy, today),
         ),
       )
       .orderBy(asc(absences.createdAt)),

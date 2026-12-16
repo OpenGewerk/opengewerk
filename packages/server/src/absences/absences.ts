@@ -715,8 +715,16 @@ export async function change(tx: TenantTransaction, id: string, input: AbsenceIn
     row.kind,
   )
 
+  // A course still asked for gets its last day for an answer again: where the
+  // law counts it back from the first day, it follows the days (#1294).
+  let answerBy = row.answerBy
+
   if (row.kind === 'education_leave') {
-    await refuseWithoutLaw(tx, row.personId, values.firstDay)
+    const rule = await refuseWithoutLaw(tx, row.personId, values.firstDay)
+
+    if (row.state === 'requested') {
+      answerBy = educationLeaveAnswerBy(rule, askedOn(row), values.firstDay)
+    }
   }
 
   if (row.state !== 'rejected') {
@@ -729,6 +737,7 @@ export async function change(tx: TenantTransaction, id: string, input: AbsenceIn
     startsAtNoon: values.startsAtNoon,
     endsAtNoon: values.endsAtNoon,
     note: values.note,
+    answerBy,
   }
   const [changed] = await tx
     .update(absences)
