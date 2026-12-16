@@ -277,6 +277,9 @@ describe('the state a person works in', () => {
       .set('x-test-identity', technician)
       .send({ state: 'DE-NW' })
       .expect(403)
+    expect(
+      (await get(`/absences/people/${annasFile}?year=2027`, office))['education'],
+    ).toMatchObject({ state: 'DE-BW', own: false })
     await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-XX' }, office, 400)
     await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-NW' }, office)
 
@@ -506,6 +509,14 @@ describe('a request the office did not answer in time', () => {
       'Ein offener Antrag auf Bildungsurlaub lässt sich nicht ändern.',
     )
     expect(await answerByOf(asked.id)).toBe(before)
+    expect(
+      (
+        await admin.query<{ first: string; last: string }>(
+          'select first_day::text as first, last_day::text as last from absences where id = $1',
+          [asked.id],
+        )
+      ).rows[0],
+    ).toEqual({ first: '2027-03-08', last: '2027-03-09' })
     await send('delete', `/absences/mine/${asked.id}`, {}, anna)
   })
 })

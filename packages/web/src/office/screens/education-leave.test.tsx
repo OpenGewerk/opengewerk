@@ -248,10 +248,14 @@ describe('the leave for further education of a person', () => {
     )
     await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
+      // The state of the person and nothing else: no other write goes out with it.
       expect(
-        calls.find((call) => call.method === 'PUT' && call.path === '/absences/people/p-anna/state')
-          ?.body,
-      ).toEqual({ state: 'DE-HE' })
+        calls
+          .filter((call) => call.method !== 'GET')
+          .map((call) => ({ method: call.method, path: call.path, body: call.body })),
+      ).toEqual([
+        { method: 'PUT', path: '/absences/people/p-anna/state', body: { state: 'DE-HE' } },
+      ])
     })
 
     calls = []
@@ -263,10 +267,12 @@ describe('the leave for further education of a person', () => {
     )
     await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
+      // The state of the person and nothing else: no other write goes out with it.
       expect(
-        calls.find((call) => call.method === 'PUT' && call.path === '/absences/people/p-anna/state')
-          ?.body,
-      ).toEqual({ state: null })
+        calls
+          .filter((call) => call.method !== 'GET')
+          .map((call) => ({ method: call.method, path: call.path, body: call.body })),
+      ).toEqual([{ method: 'PUT', path: '/absences/people/p-anna/state', body: { state: null } }])
     })
   })
 })
