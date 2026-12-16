@@ -106,7 +106,7 @@ export interface PushFailure {
  * The devices among these whose session still exists. A device is signed in
  * with a session, and a device signed out, by itself, from another one or by a
  * new password, gets nothing more; a device without a session at all keeps
- * its messages.
+ * its messages. With `until`, the read keeps to the time left before it.
  */
 export async function signedIn<Device extends Pick<PushDevice, 'sessionId'>>(
   database: Database,

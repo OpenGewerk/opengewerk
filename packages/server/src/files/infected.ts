@@ -253,10 +253,15 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
     }
 
     // After the task, outside its transaction and its lock: a mail or a push
-    // that cannot be written keeps nobody's task from being written.
-    for (const { userId, finding } of told) {
-      await tellInfectedFile(database, identity.tenantId, { userId, day: toldOn, finding }, origin)
-    }
+    // that cannot be written keeps nobody's task from being written. Every
+    // owner at once, so that no push waits behind the mail of another owner
+    // (security review); a telling never rejects, it logs what it could not
+    // write.
+    await Promise.all(
+      told.map(({ userId, finding }) =>
+        tellInfectedFile(database, identity.tenantId, { userId, day: toldOn, finding }, origin),
+      ),
+    )
 
     if (failed) {
       throw failed.error

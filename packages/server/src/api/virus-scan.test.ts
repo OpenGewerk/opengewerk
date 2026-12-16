@@ -527,10 +527,11 @@ describe('a refused file told by mail and by push (#1299)', () => {
 
       await upload(infected()).expect(422)
 
-      // Written well before the mail gives up: a push that waited for the mail
-      // would be written only once its time ran out.
+      // Every push written well before the mails give up, the second owner's
+      // too: a push that waited for a mail, its own or another owner's, would
+      // be written only once that one's time ran out.
       const { rows } = await admin.query<{ after: number }>(
-        `select extract(epoch from min(created_at) - $1::timestamptz)::float as after
+        `select extract(epoch from max(created_at) - $1::timestamptz)::float as after
            from push_outbox where kind = 'infected_file'`,
         [locked],
       )
@@ -789,9 +790,9 @@ describe('a refused file told by mail and by push (#1299)', () => {
 
       await tell(max, finding('ab'.repeat(32))).catch(() => undefined)
 
-      // The task within its limit, then the mail and the push side by side,
-      // each within its own: two limits one after the other, and a second for
-      // the work around them.
+      // The task within its limit, then the mails and pushes of every owner
+      // side by side, each within its own: two limits one after the other,
+      // and a second for the work around them.
       expect(performance.now() - started).toBeLessThan(2 * infectedTellingLimits.databaseMs + 1_000)
       expect(await mails()).toEqual([])
       expect(await pushes()).toEqual([])
