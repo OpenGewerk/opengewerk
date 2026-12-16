@@ -73,7 +73,8 @@ export interface PushDraft<Entry extends string, Occasion extends string> {
    * Asked in the transaction that writes the messages, once a device is
    * reached and before anything is written: false writes none and takes
    * back what it wrote itself. What it writes stands or falls with the
-   * messages, so an application can keep a mark of its own that holds
+   * messages, and where every device had the message already it is taken
+   * back as well, so an application can keep a mark of its own that holds
    * exactly when a message was written. It runs behind the write locks of
    * the tenant, so it locks no row another transaction may lock first
    * (`before` is for that).
@@ -270,11 +271,26 @@ export function pushStore<const Entry extends string, const Occasion extends str
             return []
           }
 
+          // Asked again behind the write locks: switched off since the first
+          // read, the occasion writes nothing (CodeRabbit on #1302).
+          if (draft.kind !== pushTestKind && draft.always !== true) {
+            const [off] = await tx
+              .select({ id: pushOptOuts.id })
+              .from(pushOptOuts)
+              .where(
+                and(eq(pushOptOuts.userId, draft.userId), eq(pushOptOuts.occasion, draft.kind)),
+              )
+
+            if (off) {
+              return []
+            }
+          }
+
           if (draft.within !== undefined && !(await draft.within(tx))) {
             throw declined
           }
 
-          return tx
+          const rows = await tx
             .insert(pushOutbox)
             .values(
               reached.map((device) => ({
@@ -292,6 +308,14 @@ export function pushStore<const Entry extends string, const Occasion extends str
               target: [pushOutbox.tenantId, pushOutbox.cause, pushOutbox.subscriptionId],
             })
             .returning({ id: pushOutbox.id })
+
+          // Every device had the message already: what `within` wrote goes
+          // too, so that it holds exactly when a message was written.
+          if (draft.within !== undefined && rows.length === 0) {
+            throw declined
+          }
+
+          return rows
         })
         .catch((error: unknown) => {
           if (error === declined) {

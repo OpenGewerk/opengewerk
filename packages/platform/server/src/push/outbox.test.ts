@@ -346,6 +346,94 @@ describe('writing a message', () => {
     expect(written).toHaveLength(1)
   })
 
+  it('asks the application nothing where the device is taken off while it is written', async () => {
+    const device = await aDevice('lena')
+    let asked = 0
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          // Taken off after the first read, before the write locks.
+          before: async () => {
+            await admin.query('delete from push_subscriptions where id = $1', [device.id])
+
+            return true
+          },
+          within: () => {
+            asked += 1
+
+            return Promise.resolve(true)
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+    expect(asked).toBe(0)
+    expect(await messages()).toEqual([])
+  })
+
+  it('takes back what the application wrote where every device had the message already', async () => {
+    await aDevice('lena')
+    const draft = aDraft()
+
+    expect(await store.write(database, north.id, draft, new Date())).toHaveLength(1)
+    expect(
+      await store.write(
+        database,
+        north.id,
+        {
+          ...draft,
+          within: async (tx) => {
+            await tx
+              .insert(pushOptOuts)
+              .values({ tenantId: north.id, userId: 'lena', occasion: 'visit_announced' })
+
+            return true
+          },
+        },
+        new Date(),
+      ),
+    ).toEqual([])
+
+    const kept = await database.forTenant({ tenantId: north.id }, (tx) =>
+      tx.select().from(pushOptOuts),
+    )
+
+    expect(kept).toEqual([])
+  })
+
+  it('writes nothing for an occasion switched off after the first read, and asks nothing', async () => {
+    await aDevice('lena')
+    let asked = 0
+
+    expect(
+      await store.write(
+        database,
+        north.id,
+        aDraft({
+          before: async () => {
+            await admin.query(
+              `insert into push_opt_outs (tenant_id, user_id, occasion) values ($1, 'lena', 'parcel_waiting')`,
+              [north.id],
+            )
+
+            return true
+          },
+          within: () => {
+            asked += 1
+
+            return Promise.resolve(true)
+          },
+        }),
+        new Date(),
+      ),
+    ).toEqual([])
+    expect(asked).toBe(0)
+    expect(await messages()).toEqual([])
+  })
+
   it('asks the application nothing where no device is reached', async () => {
     let asked = 0
 

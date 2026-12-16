@@ -3,6 +3,7 @@ import {
   berlinClock,
   berlinInstant,
   type DeadlineRegistry,
+  type IsoDate,
   type PushEntry,
   pushEntries,
   type PushOccasion,
@@ -17,8 +18,15 @@ import { stillNews } from '../appointments/appointments.js'
 import { deadlineKinds } from '../deadlines/registry.js'
 import { infectedFileMarks } from '../database/schema/index.js'
 import { pushes } from '../push/outbox.js'
-import { withinTellingLimits } from './telling-limits.js'
-import { causeOf, deadlineStillDue, leadsOn, type Notification, taskStillDue } from './notify.js'
+import { tellingDeadline, withinTellingLimits } from './telling-limits.js'
+import {
+  atWorkToday,
+  causeOf,
+  deadlineStillDue,
+  leadOf,
+  type Notification,
+  taskStillDue,
+} from './notify.js'
 import {
   appointmentPush,
   deadlineDuePush,
@@ -79,7 +87,12 @@ function hoursAfter(now: Date, hours: number): Date {
 
 /** The end of the day in Berlin that `now` falls on, a day of a clock change included. */
 export function endOfDay(now: Date): Date {
-  return berlinInstant(addDays(berlinClock(now).day, 1), 0)
+  return endOfBerlinDay(berlinClock(now).day)
+}
+
+/** The end of a day in Berlin, a day of a clock change included. */
+export function endOfBerlinDay(day: IsoDate): Date {
+  return berlinInstant(addDays(day, 1), 0)
 }
 
 /** Writes the message of a draft, one per signed in device of its person. */
@@ -286,6 +299,19 @@ export async function pushInfectedFile(
   notification: Of<'infected_file'>,
   context: PushNotifyContext,
 ): Promise<readonly string[]> {
+  // It holds for the day of the finding it names, as its cause and its mark
+  // do, and a finding of a day that is over rings no device (CodeRabbit).
+  const expiresAt = endOfBerlinDay(notification.day)
+
+  if (expiresAt.getTime() <= context.now.getTime()) {
+    return []
+  }
+
+  // One deadline over every wait of the push, the membership and the write
+  // locks of the business (CodeRabbit on #1302).
+  const deadline = tellingDeadline()
+  let lastDay: string | null = null
+
   return writePush(
     database,
     tenantId,
@@ -295,14 +321,14 @@ export async function pushInfectedFile(
       userId: notification.userId,
       text: infectedFilePush(),
       urls: links.infected_file,
-      expiresAt: endOfDay(context.now),
+      expiresAt,
       // A mark of the day already there writes nothing, read before any lock;
       // then the membership held ahead of the write locks of the tenant, in
       // the order shutting somebody out takes them (security review of #1302).
       before: async (tx) => {
         // First in the transaction that writes, so that its locks and the
         // messages keep to the limits of telling a finding.
-        await withinTellingLimits(tx)
+        await withinTellingLimits(tx, deadline)
 
         const [told] = await tx
           .select({ id: infectedFileMarks.id })
@@ -315,9 +341,31 @@ export async function pushInfectedFile(
           )
           .limit(1)
 
-        return told === undefined && (await leadsOn(tx, tenantId, notification.userId))
+        if (told !== undefined) {
+          return false
+        }
+
+        const lead = await leadOf(tx, tenantId, notification.userId)
+
+        if (lead === null || !atWorkToday(lead.lastDay)) {
+          return false
+        }
+
+        lastDay = lead.lastDay
+        // What is left for the write locks of the business that come next.
+        await withinTellingLimits(tx, deadline)
+
+        return true
       },
       within: async (tx) => {
+        await withinTellingLimits(tx, deadline)
+
+        // The write locks may have been waited for past midnight: the last
+        // day, and the day of the finding, are asked again behind them.
+        if (!atWorkToday(lastDay) || Date.now() >= expiresAt.getTime()) {
+          return false
+        }
+
         const marked = await tx
           .insert(infectedFileMarks)
           .values({ tenantId, userId: notification.userId, day: notification.day })

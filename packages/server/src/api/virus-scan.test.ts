@@ -26,7 +26,7 @@ import {
 import { tasks } from '../database/schema/tasks.js'
 import { runDeadlineCycle } from '../deadlines/engine.js'
 import { tellInfectedFile } from '../notifications/infected-file.js'
-import { pushInfectedFile } from '../notifications/push.js'
+import { endOfBerlinDay, pushInfectedFile } from '../notifications/push.js'
 import { infectedFilePush } from '../notifications/templates.js'
 import { pushes as pushStoreOf } from '../push/outbox.js'
 import { todayInGermany } from '../today.js'
@@ -676,6 +676,133 @@ describe('a refused file told by mail and by push (#1299)', () => {
     expect((await pushes()).map((message) => message.user)).toEqual(['chefin', 'zweite'])
   })
 
+  it('is told by mail and by push while the lock of the findings is held past its time', async () => {
+    // The real timeout of the database, not an error of a test: the task
+    // gives up, the mail and the push go out all the same (CodeRabbit).
+    const before = infectedTellingLimits.databaseMs
+    const key = `infected:${north.id}`
+    const tell = infectedFileTasks(database, '')
+    const max = { userId: 'max', tenantId: north.id, roles: [...people.max.roles] } as never
+    const hash = 'c7'.repeat(32)
+    const holder = await admin.connect()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    try {
+      infectedTellingLimits.databaseMs = 300
+      await holder.query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+
+      const refusal = await tell(max, {
+        signature: 'Probe-Signatur',
+        mediaType: 'image/jpeg',
+        sizeBytes: 2_000,
+        sha256: hash,
+      }).then(
+        () => null,
+        (error: unknown) => error as { cause?: unknown },
+      )
+
+      expect(String(refusal?.cause)).toMatch(/lock timeout|statement timeout/)
+      // Still held: no task, but both owners told both ways.
+      expect(await tasksAbout(Buffer.alloc(0), hash)).toEqual([])
+      expect((await mails()).map((mail) => mail.to)).toEqual([
+        'chefin@example.de',
+        'zweite@example.de',
+      ])
+      expect((await pushes()).map((message) => message.user)).toEqual(['chefin', 'zweite'])
+    } finally {
+      infectedTellingLimits.databaseMs = before
+      try {
+        await holder.query('select pg_advisory_unlock(hashtextextended($1, 0))', [key])
+      } finally {
+        holder.release()
+        logged.mockRestore()
+      }
+    }
+  })
+
+  it('rings no device for a finding of a day that is over, and leaves no mark', async () => {
+    const yesterday = addDays(todayInGermany(), -1)
+
+    expect(
+      await pushInfectedFile(
+        database,
+        north.id,
+        { kind: 'infected_file', userId: 'chefin', day: yesterday, finding: '- x' },
+        { now: new Date() },
+      ),
+    ).toEqual([])
+    expect(await pushes()).toEqual([])
+    expect((await admin.query('select 1 from infected_file_marks')).rows).toEqual([])
+  })
+
+  it('lets the push go stale at the end of the day of the finding', async () => {
+    const today = todayInGermany()
+
+    await pushInfectedFile(
+      database,
+      north.id,
+      { kind: 'infected_file', userId: 'chefin', day: today, finding: '- x' },
+      { now: new Date() },
+    )
+
+    const { rows } = await admin.query<{ expires: Date }>(
+      `select expires_at as expires from push_outbox where kind = 'infected_file'`,
+    )
+
+    expect(rows.map((row) => row.expires.toISOString())).toEqual([
+      endOfBerlinDay(today).toISOString(),
+    ])
+  })
+
+  it('gives up where two waits, each within the limit, add up past it', async () => {
+    // The membership held for a while, then the write locks of the business:
+    // each wait shorter than the limit, both together longer (CodeRabbit).
+    const before = infectedTellingLimits.databaseMs
+    const member = await admin.connect()
+    const writes = await admin.connect()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    let result = 'pending'
+
+    try {
+      infectedTellingLimits.databaseMs = 1_000
+      await member.query('begin')
+      await member.query(
+        `select 1 from memberships where tenant_id = $1 and user_id = 'chefin' for update`,
+        [north.id],
+      )
+      await writes.query('begin')
+      await writes.query(`select set_config('app.tenant_id', $1, true)`, [north.id])
+      await writes.query('select public.file_naming_lock($1::uuid)', [north.id])
+
+      const pushing = pushInfectedFile(
+        database,
+        north.id,
+        { kind: 'infected_file', userId: 'chefin', day: todayInGermany(), finding: '- x' },
+        { now: new Date() },
+      ).then(
+        (ids) => (result = `push ${String(ids.length)}`),
+        () => (result = 'gave up'),
+      )
+
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      await member.query('rollback')
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      await writes.query('rollback')
+      await pushing
+    } finally {
+      infectedTellingLimits.databaseMs = before
+      await member.query('rollback').catch(() => undefined)
+      await writes.query('rollback').catch(() => undefined)
+      member.release()
+      writes.release()
+      logged.mockRestore()
+    }
+
+    expect(result).toBe('gave up')
+    expect(await pushes()).toEqual([])
+    expect((await admin.query('select 1 from infected_file_marks')).rows).toEqual([])
+  })
+
   it('takes its locks in the order of shutting an owner out, and waits rather than deadlocks', async () => {
     // As `setBlocked` does it: every lead held for update, then one changed,
     // which takes the write locks of the business behind it (security review
@@ -723,7 +850,8 @@ describe('a refused file told by mail and by push (#1299)', () => {
       await pushing
     }
 
-    expect(log).toEqual(['blocked', 'push 1'])
+    // Both through, in whichever order their answers come back.
+    expect([...log].sort()).toEqual(['blocked', 'push 1'])
   })
 
   it('lets the marks of the days before go with the pass over every business', async () => {

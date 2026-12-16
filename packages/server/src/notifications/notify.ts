@@ -62,7 +62,7 @@ import {
 } from './templates.js'
 import { customerDeleted, customerErased, customerRestricted } from '../privacy/customer-erasure.js'
 import { todayInGermany } from '../today.js'
-import { withinTellingLimits } from './telling-limits.js'
+import { tellingDeadline, withinTellingLimits } from './telling-limits.js'
 import { Overtaken, unlessOvertaken } from './overtaken.js'
 
 /**
@@ -1164,6 +1164,20 @@ export async function leadsOn(
   tenantId: TenantId,
   userId: string,
 ): Promise<boolean> {
+  const lead = await leadOf(tx, tenantId, userId)
+
+  return lead !== null && atWorkToday(lead.lastDay)
+}
+
+/**
+ * The membership of one who leads the business, held (`for share`), with
+ * the last day it holds; none where the person is no owner or shut out.
+ */
+export async function leadOf(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  userId: string,
+): Promise<{ readonly lastDay: string | null } | null> {
   const [lead] = await tx
     .select({ lastDay: memberships.lastDay })
     .from(memberships)
@@ -1178,7 +1192,15 @@ export async function leadsOn(
     .limit(1)
     .for('share')
 
-  return lead !== undefined && (lead.lastDay === null || lead.lastDay >= todayInGermany())
+  return lead ?? null
+}
+
+/**
+ * Whether a last day lets a person work today, read when it is asked: again
+ * after a wait for a lock, which may cross midnight (CodeRabbit on #1302).
+ */
+export function atWorkToday(lastDay: string | null): boolean {
+  return lastDay === null || lastDay >= todayInGermany()
 }
 
 /**
@@ -1192,9 +1214,11 @@ export async function infectedFileByMail(
   context: NotifyContext,
 ): Promise<readonly string[]> {
   const actor = { tenantId, reason: 'notification' }
+  // One deadline over both transactions and every wait of the mail.
+  const deadline = tellingDeadline()
 
   const found = await database.forTenant(actor, async (tx) => {
-    await withinTellingLimits(tx)
+    await withinTellingLimits(tx, deadline)
     const issuer = await issuerOf(tx, tenantId)
 
     // A refused file was sent by nobody in the name of the business.
@@ -1215,31 +1239,53 @@ export async function infectedFileByMail(
     signature: found.signature,
   })
 
-  const written = await database.forTenant(actor, async (tx) => {
-    await withinTellingLimits(tx)
+  // Thrown where the last day ended while the mail waited, to take it back.
+  const outOfDay = new Error('out of day')
+  const written = await database
+    .forTenant(actor, async (tx) => {
+      await withinTellingLimits(tx, deadline)
 
-    // Asked where the mail is written, with the membership held: one shut
-    // out meanwhile gets nothing (CodeRabbit on #1302).
-    if (!(await leadsOn(tx, tenantId, notification.userId))) {
-      return []
-    }
+      // Asked where the mail is written, with the membership held: one shut
+      // out meanwhile gets nothing (CodeRabbit on #1302).
+      const lead = await leadOf(tx, tenantId, notification.userId)
 
-    return tx
-      .insert(mailOutbox)
-      .values({
-        tenantId,
-        kind: 'infected_file',
-        cause: causeOf(notification),
-        senderName: found.issuer.name,
-        replyTo: found.issuer.email,
-        recipientAddress: account.email,
-        recipientName: account.name,
-        subject: text.subject,
-        body: text.body,
-      })
-      .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
-      .returning({ id: mailOutbox.id })
-  })
+      if (lead === null || !atWorkToday(lead.lastDay)) {
+        return []
+      }
+
+      await withinTellingLimits(tx, deadline)
+
+      const rows = await tx
+        .insert(mailOutbox)
+        .values({
+          tenantId,
+          kind: 'infected_file',
+          cause: causeOf(notification),
+          senderName: found.issuer.name,
+          replyTo: found.issuer.email,
+          recipientAddress: account.email,
+          recipientName: account.name,
+          subject: text.subject,
+          body: text.body,
+        })
+        .onConflictDoNothing({ target: [mailOutbox.tenantId, mailOutbox.cause] })
+        .returning({ id: mailOutbox.id })
+
+      // The insert may have waited for the write locks of the business past
+      // midnight; the last day is asked again behind them.
+      if (!atWorkToday(lead.lastDay)) {
+        throw outOfDay
+      }
+
+      return rows
+    })
+    .catch((error: unknown) => {
+      if (error === outOfDay) {
+        return []
+      }
+
+      throw error
+    })
 
   return written.map((row) => row.id)
 }
