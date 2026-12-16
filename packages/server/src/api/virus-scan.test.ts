@@ -26,6 +26,8 @@ import {
 import { tasks } from '../database/schema/tasks.js'
 import { runDeadlineCycle } from '../deadlines/engine.js'
 import { tellInfectedFile } from '../notifications/infected-file.js'
+import { removeMailServer } from '../mail/server-settings.js'
+import { infectedFileByMail } from '../notifications/notify.js'
 import { pushInfectedFile } from '../notifications/push.js'
 import { infectedFilePush } from '../notifications/templates.js'
 import { pushes as pushStoreOf } from '../push/outbox.js'
@@ -537,6 +539,8 @@ describe('a refused file told by mail and by push (#1299)', () => {
       )
 
       expect(rows[0]?.after).toBeLessThan(infectedTellingLimits.databaseMs / 2_000)
+      // And both owners rung, not only the first.
+      expect((await pushes()).map((message) => message.user)).toEqual(['chefin', 'zweite'])
     } finally {
       await holder.query('rollback')
       holder.release()
@@ -544,6 +548,55 @@ describe('a refused file told by mail and by push (#1299)', () => {
       // given up, so that none lands in the next test.
       await new Promise((resolve) => setTimeout(resolve, 3_500))
       infectedTellingLimits.databaseMs = before
+    }
+  })
+
+  it('sends no mail of a finding whose mail server is removed while it is written', async () => {
+    // The mail read the settings and waits for the membership where it is
+    // written; the removal starts meanwhile. Behind the lock of the settings
+    // one of the two comes first: the mail, and the removal gives it up, or
+    // the removal, and the mail asks again and writes none.
+    const member = await admin.connect()
+    const pid = Number((await member.query('select pg_backend_pid() as pid')).rows[0]?.pid)
+
+    try {
+      await member.query('begin')
+      await member.query(
+        `select 1 from memberships where tenant_id = $1 and user_id = 'chefin' for update`,
+        [north.id],
+      )
+
+      const mailing = infectedFileByMail(
+        database,
+        north.id,
+        { kind: 'infected_file', userId: 'chefin', day: todayInGermany(), finding: '- x' },
+        { origin: '' },
+      )
+
+      await waitingBehind(pid)
+      const removing = removeMailServer(database, { tenantId: north.id, userId: 'chefin' })
+
+      // The removal waits for the mail, which holds the lock of the settings.
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      await member.query('rollback')
+      await mailing
+      await removing
+
+      const { rows } = await admin.query<{ status: string }>(
+        `select status from mail_outbox where kind = 'infected_file'`,
+      )
+
+      // Here the mail came first, and the removal gave it up: none waits to go out.
+      expect(rows).toEqual([{ status: 'failed' }])
+    } finally {
+      await member.query('rollback').catch(() => undefined)
+      member.release()
+      await admin.query(
+        `insert into mail_settings (tenant_id, host, port, security, from_address)
+         values ($1, 'mail.example.de', 587, 'starttls', 'buero@nord.example')
+         on conflict do nothing`,
+        [north.id],
+      )
     }
   })
 

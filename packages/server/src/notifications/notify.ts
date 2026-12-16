@@ -24,6 +24,7 @@ import {
   deadlineRemindsOn,
   deadlineSettingsOf,
   leadsItsTenant,
+  mailSettingsLock,
   responsibleFor,
   stillOpen,
   stillWorks,
@@ -1263,6 +1264,22 @@ export async function infectedFileByMail(
   const outOfDay = new Error('out of day')
   const written = await database
     .forTenant(actor, async (tx) => {
+      await withinTellingLimits(tx, deadline)
+
+      // The mail server asked again where the mail is written, behind the lock
+      // its removal takes first: one removed meanwhile writes no mail.
+      await tx.execute(mailSettingsLock(tenantId))
+      await withinTellingLimits(tx, deadline)
+      const [server] = await tx
+        .select({ id: mailSettings.id })
+        .from(mailSettings)
+        .where(eq(mailSettings.tenantId, tenantId))
+        .limit(1)
+
+      if (!server) {
+        return []
+      }
+
       await withinTellingLimits(tx, deadline)
 
       // Asked where the mail is written, with the membership held: one shut

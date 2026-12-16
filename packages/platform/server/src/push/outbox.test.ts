@@ -255,6 +255,20 @@ describe('writing a message', () => {
     ).rejects.toBeInstanceOf(TimeUp)
   })
 
+  it('gives up past its until before it reads the opt-outs', async () => {
+    // The occasion switched off: read past the time, it would answer with no
+    // messages rather than give up.
+    await database.forTenant({ tenantId: north.id }, (tx) =>
+      tx
+        .insert(pushOptOuts)
+        .values({ tenantId: north.id, userId: 'lena', occasion: 'parcel_waiting' }),
+    )
+
+    await expect(
+      store.write(database, north.id, aDraft({ until: new Date(Date.now() - 1) }), new Date()),
+    ).rejects.toBeInstanceOf(TimeUp)
+  })
+
   it('gives up by its until where two waits, each shorter, add up past it', async () => {
     await aDevice('lena')
 
