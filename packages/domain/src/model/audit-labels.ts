@@ -781,6 +781,13 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       carried_half_days: 'Übertrag in halben Tagen',
     },
   },
+  person_work_states: {
+    label: 'Land der Arbeit',
+    fields: {
+      person_id: 'Person',
+      state: 'Bundesland',
+    },
+  },
   holiday_settings: {
     label: 'Feiertage',
     fields: {

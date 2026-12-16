@@ -165,3 +165,35 @@ export const holidaySettings = pgTable(
     ),
   ],
 )
+
+/**
+ * The state a person works in, where it is not the state of the business
+ * (#1294, Feature-Gliederung 4.9): their leave for further education follows
+ * its law. No row means the state of the business, from its holidays; the
+ * holidays themselves stay the business's. One row for a person, written by
+ * whoever keeps absences, and gone with the file.
+ */
+export const personWorkStates = pgTable(
+  'person_work_states',
+  {
+    id: primaryId<'person-work-state'>(),
+    ...tenantColumn,
+    personId: reference<'person'>('person_id').notNull(),
+    state: text('state').notNull(),
+    ...timestamps,
+    ...syncColumns,
+  },
+  (table) => [
+    tenantIsolation(table.tenantId),
+    unique('person_work_states_tenant_id_key').on(table.tenantId, table.id),
+    foreignKey({
+      columns: [table.tenantId, table.personId],
+      foreignColumns: [people.tenantId, people.id],
+      name: 'person_work_states_of_somebody_here',
+    }),
+    uniqueIndex('person_work_states_one_a_person')
+      .on(table.tenantId, table.personId)
+      .where(sql`${table.deletedAt} is null`),
+    check('person_work_states_state_known', sql`${table.state} in (${known(federalStates)})`),
+  ],
+)

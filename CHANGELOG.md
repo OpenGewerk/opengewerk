@@ -9,6 +9,23 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Bildungsurlaub als Art einer Abwesenheit (#1294). Neben Urlaub und Krankheit gibt es jetzt Bildungsurlaub in den
+  Ländern mit einem Gesetz; Bayern hat keines, Sachsen folgt, sobald sein Gesetz von 2027 amtlich gelesen ist. Was gilt,
+  kommt aus dem Recht der Länder im Fundament: die Tage je Zeitraum, ob der Zeitraum ein oder zwei Jahre dauert und wo er
+  beginnt, die Wartezeit, wie lange vorher anzukündigen ist und bis wann das Büro ablehnen kann. Maßgeblich ist das Land,
+  in dem die Person arbeitet; vorgegeben ist das Land des Betriebs, und an den Abwesenheiten einer Person lässt sich ein
+  anderes einstellen. Beantragt wird wie Urlaub, auf der Baustelle mit der Wahl der Art, und das Büro sieht bei jedem
+  Antrag den letzten Tag für eine Ablehnung. Danach lässt sich der Antrag nicht mehr ablehnen, und der Lauf jede Minute
+  trägt ihn als freigegeben ein, weil das Gesetz ihn dann als bewilligt ansieht. Bildungsurlaub zählt nicht auf den
+  Jahresurlaub, im Zeitkonto zählt er wie Urlaub, und ein Tag, an dem jemand krank ist, zählt auch hier nicht. Wer
+  weniger als fünf Tage in der Woche arbeitet, hat anteilig weniger Tage, gerundet auf halbe. Wartezeit, späte
+  Ankündigung und mehr Tage als der Anspruch sind Hinweise, keine Sperre, weil ein Betrieb freiwillig mehr geben darf.
+  Ob ein Kleinbetrieb ablehnen darf, nennt die Seite als Hinweis mit Fundstelle; die Beschäftigten zählt OpenGewerk
+  nicht. Bisher musste ein Betrieb Bildungsurlaub als Urlaub oder gar nicht eintragen. Einschränkungen: Die Wartezeit
+  zählt ab dem Eintritt in diesen Betrieb, nicht ab der ersten Arbeit in dem Land. Wo der Zeitraum mit dem ersten
+  Bildungsurlaub beginnt (Brandenburg), folgen die Zeiträume danach ohne Lücke aufeinander. Ein Antrag, der erst nach
+  dem Tag gestellt wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Fachlich abgenommen ist
+  das Recht der Länder noch nicht, und die Seite sagt das.
 - Prüfpflichten des Landes und Rauchwarnmelder am Objekt (#1293). Ein Objekt kennt jetzt sein Bundesland, das die
   Postleitzahl setzt und das Büro ändern kann, und wahlweise die Gebäudeart eines Sonderbaus. Am Objekt stehen dann die
   Prüfungen, die die Prüfverordnung des Landes für diese Gebäudeart verlangt, je Anlage mit Frist, Prüfer und

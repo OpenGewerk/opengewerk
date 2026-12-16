@@ -187,6 +187,7 @@ describe('the tables', () => {
       'absences',
       'leave_entitlements',
       'holiday_settings',
+      'person_work_states',
     ])
     const prepared = new Set(
       rows
@@ -368,6 +369,8 @@ describe('the tables', () => {
       name === 'absences' ||
       name === 'leave_entitlements' ||
       name === 'holiday_settings' ||
+      // The state a person works in (#1294), read and set online with the absences.
+      name === 'person_work_states' ||
       // The address of a calendar (#291): a hash a device has no use for, and
       // the address itself comes from the route that makes it.
       name === 'calendar_feeds' ||

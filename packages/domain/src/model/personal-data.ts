@@ -327,6 +327,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   },
   payments: { about: ['customer'], columns: ['customer_id', 'amount_cents', 'received_on'] },
   people: ofPerson('name', 'user_id', 'joined_on', 'left_on'),
+  person_work_states: ofPerson('person_id', 'state'),
   // What the record of the processing says (#319): the business, its data
   // protection officer and its own words on the activities, no subject.
   processing_record_activities: none,

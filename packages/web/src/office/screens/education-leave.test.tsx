@@ -1,0 +1,320 @@
+import type { RoleKey } from '@opengewerk/domain'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
+import type { ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { InApplication } from '../../app/in-application.js'
+import { InRouter } from '../../app/in-router.js'
+import { aTenantChoice } from '../../session/test-tenants.js'
+import { LeaveRequest } from '../../site/screens/leave.js'
+import { AbsencePersonScreen, AbsencesScreen } from './absences.js'
+
+/**
+ * Leave for further education on the screens (#1294): a request the office
+ * can turn down until the last day the law gives, and not after; the state a
+ * person works in, set in a dialog of its own; and the request on site, which
+ * asks for the kind only where the law of the state gives such leave.
+ */
+
+interface Call {
+  readonly path: string
+  readonly method: string
+  readonly body: unknown
+}
+
+let calls: Call[]
+let answers: Map<string, { status: number; body: unknown }>
+
+function serverSays(method: string, path: string, body: unknown, status = 200): void {
+  answers.set(`${method} ${path}`, { status, body })
+}
+
+function inQueries(node: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  return (
+    <QueryClientProvider client={client}>
+      <InRouter>{node}</InRouter>
+    </QueryClientProvider>
+  )
+}
+
+function signedInAs(...roles: RoleKey[]) {
+  serverSays('GET', '/api/auth/get-session', {
+    user: { id: 'u-1', email: 'chefin@nord.example.de', name: 'Christa Chefin' },
+    session: { activeTenantId: 't-1' },
+  })
+  serverSays('GET', '/auth/tenants', [aTenantChoice(roles)])
+}
+
+const leave = {
+  year: 2026,
+  entitledHalfDays: 60,
+  carriedHalfDays: 0,
+  approvedHalfDays: 0,
+  requestedHalfDays: 0,
+  restHalfDays: 60,
+  sickHalfDays: 0,
+}
+
+const terms = (answerBy: string | null) => ({
+  announceBy: '2026-10-05',
+  late: true,
+  answerBy,
+  early: false,
+  source: '§§ 3, 4 und 7 BzG BW',
+})
+
+const course = (id: string, answerBy: string | null) => ({
+  id,
+  personId: 'p-anna',
+  name: 'Anna Weber',
+  kind: 'education_leave',
+  state: 'requested',
+  firstDay: '2026-12-07',
+  lastDay: '2026-12-11',
+  startsAtNoon: false,
+  endsAtNoon: false,
+  note: null,
+  answer: null,
+  decidedAt: null,
+  workingHalfDays: 10,
+  leaveHalfDays: 10,
+  sickHalfDays: 0,
+  holidays: 0,
+  terms: terms(answerBy),
+  restAfterHalfDays: 0,
+  entitledHalfDays: 10,
+  period: { from: '2026-01-01', to: '2026-12-31' },
+  alsoAway: [],
+})
+
+const law = {
+  source: '§§ 3 bis 5 AWbG',
+  reviewed: false,
+  days: 5,
+  periodYears: 1,
+  waitingMonths: 6,
+  noticeWeeks: 6,
+  deemedGranted: 'after_request',
+  deemedGrantedWeeks: 3,
+  smallEmployer:
+    'Ein Betrieb mit weniger als 10 Beschäftigten muss keinen Bildungsurlaub geben (§§ 3 bis 5 AWbG). Teilzeitkräfte zählen anteilig; ob das hier zutrifft, entscheidet der Betrieb.',
+}
+
+const education = {
+  state: 'DE-NW',
+  stateName: 'Nordrhein-Westfalen',
+  own: true,
+  law,
+  period: { from: '2026-01-01', to: '2026-12-31' },
+  entitledHalfDays: 10,
+  approvedHalfDays: 0,
+  requestedHalfDays: 10,
+  restHalfDays: 10,
+  waitedOn: '2023-09-01',
+}
+
+const year = {
+  person: { id: 'p-anna', name: 'Anna Weber', joinedOn: '2023-03-01', leftOn: null },
+  year: 2026,
+  state: 'DE-BW',
+  leave,
+  restBefore: 0,
+  education,
+  absences: [course('a-1', '2026-11-30')],
+}
+
+beforeEach(() => {
+  calls = []
+  answers = new Map()
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-16T10:00:00Z') })
+
+  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+
+    calls.push({
+      path,
+      method,
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
+    })
+
+    const answer = answers.get(`${method} ${path}`) ?? { status: 200, body: {} }
+
+    return Promise.resolve(
+      new Response(JSON.stringify(answer.body), {
+        status: answer.status,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+  })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('a request for leave for further education in the office', () => {
+  it('can be turned down until the last day for an answer, and not after it', async () => {
+    signedInAs('office')
+    serverSays('GET', '/absences?year=2026', {
+      year: 2026,
+      state: 'DE-BW',
+      people: [{ id: 'p-anna', name: 'Anna Weber', leave, awayToday: null }],
+      requests: [course('a-open', '2026-11-30'), course('a-over', '2026-11-13')],
+    })
+    render(inQueries(<AbsencesScreen />))
+
+    const open = (await screen.findByText(/Ablehnen bis 30\.11\.2026/)).closest('li')
+    const over = screen.getByText(/bis 13\.11\.2026 kam keine Ablehnung/).closest('li')
+
+    expect(open && within(open).queryByRole('button', { name: 'Ablehnen' })).toBeTruthy()
+    expect(over && within(over).queryByRole('button', { name: 'Ablehnen' })).toBeNull()
+    expect(over && within(over).getByRole('button', { name: 'Freigeben' })).toBeTruthy()
+    expect(screen.getAllByText('5 Arbeitstage · Bildungsurlaub 2026 danach 0 von 5')).toHaveLength(
+      2,
+    )
+  })
+})
+
+describe('the leave for further education of a person', () => {
+  async function personScreen() {
+    const root = createRootRoute()
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({
+          getParentRoute: () => root,
+          path: '/abwesenheiten/$personId',
+          component: AbsencePersonScreen,
+        }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ['/abwesenheiten/p-anna'] }),
+    })
+
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <InApplication>
+          <RouterProvider router={router} />
+        </InApplication>
+      </QueryClientProvider>,
+    )
+
+    return screen.findAllByText('Bildungsurlaub')
+  }
+
+  it('shows the law of the state set for the person, with the hint of a small employer', async () => {
+    signedInAs('office')
+    serverSays('GET', '/absences/people/p-anna?year=2026', year)
+    await personScreen()
+
+    expect(await screen.findByText(/weniger als 10 Beschäftigten/)).toBeTruthy()
+    expect(screen.getByText('Nordrhein-Westfalen')).toBeTruthy()
+    expect(screen.getByText('6 Monate, erfüllt seit 01.09.2023')).toBeTruthy()
+  })
+
+  it('sends the state chosen for the person, and nothing for the state of the business', async () => {
+    signedInAs('office')
+    serverSays('GET', '/absences/people/p-anna?year=2026', year)
+    await personScreen()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Land ändern' }))
+
+    let dialog = await screen.findByRole('dialog', { name: 'Land der Arbeit' })
+
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Land, in dem Anna Weber arbeitet/),
+      'DE-HE',
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'PUT' && call.path === '/absences/people/p-anna/state')
+          ?.body,
+      ).toEqual({ state: 'DE-HE' })
+    })
+
+    calls = []
+    await user.click(await screen.findByRole('button', { name: 'Land ändern' }))
+    dialog = await screen.findByRole('dialog', { name: 'Land der Arbeit' })
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Land, in dem Anna Weber arbeitet/),
+      'Wie der Betrieb: Baden-Württemberg',
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'PUT' && call.path === '/absences/people/p-anna/state')
+          ?.body,
+      ).toEqual({ state: null })
+    })
+  })
+})
+
+describe('a request on site', () => {
+  const count = {
+    workingHalfDays: 10,
+    leaveHalfDays: 10,
+    holidays: 0,
+    restAfterHalfDays: 0,
+    education: { facts: education, terms: terms('2026-12-07') },
+  }
+
+  it('asks for the kind where the law gives leave for further education, and sends it', async () => {
+    serverSays('GET', '/absences/mine?year=2026', year)
+    serverSays(
+      'GET',
+      '/absences/mine/days?firstDay=2026-11-16&lastDay=2026-11-16&startsAtNoon=false&endsAtNoon=false&kind=education_leave',
+      count,
+    )
+    serverSays('POST', '/absences/mine', course('a-2', null), 201)
+    render(inQueries(<LeaveRequest />))
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('radio', { name: /Bildungsurlaub/ }))
+    expect(await screen.findByText(/6 Wochen vorher anzukündigen/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Beantragen' }))
+
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/absences/mine')?.body,
+      ).toMatchObject({ kind: 'education_leave' })
+    })
+  })
+
+  it('asks for leave only where the state has no such law', async () => {
+    serverSays('GET', '/absences/mine?year=2026', {
+      ...year,
+      education: { ...education, state: 'DE-BY', stateName: 'Bayern', law: null },
+    })
+    serverSays('POST', '/absences/mine', course('a-3', null), 201)
+    render(inQueries(<LeaveRequest />))
+
+    await waitFor(() => {
+      expect(calls.some((call) => call.path === '/absences/mine?year=2026')).toBe(true)
+    })
+    expect(await screen.findByRole('button', { name: 'Beantragen' })).toBeTruthy()
+    expect(screen.queryByRole('radio', { name: /Bildungsurlaub/ })).toBeNull()
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Beantragen' }))
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/absences/mine')?.body,
+      ).toMatchObject({ kind: 'vacation' })
+    })
+  })
+})

@@ -31,11 +31,53 @@ export interface AbsenceView {
   readonly leaveHalfDays: number | null
   readonly sickHalfDays: number
   readonly holidays: number
+  /** For leave for further education, its terms by the law of the person's state (#1294). */
+  readonly terms: EducationLeaveTerms | null
+}
+
+/** The terms of a request for leave for further education (#1294). */
+export interface EducationLeaveTerms {
+  readonly announceBy: IsoDate
+  readonly late: boolean
+  /** The last day the office can turn it down; after it, it counts as granted. */
+  readonly answerBy: IsoDate | null
+  readonly early: boolean
+  readonly source: string
+}
+
+/** The law of a state for leave for further education, as the server reads it (#1294). */
+export interface EducationLeaveLaw {
+  readonly source: string
+  readonly reviewed: boolean
+  readonly days: number
+  readonly periodYears: 1 | 2
+  readonly waitingMonths: number
+  readonly noticeWeeks: number
+  readonly deemedGranted: 'after_request' | 'before_start' | 'never'
+  readonly deemedGrantedWeeks: number | null
+  readonly smallEmployer: string | null
+}
+
+/** The leave for further education of a person in the period of a day (#1294). */
+export interface EducationLeaveFacts {
+  readonly state: FederalState | null
+  readonly stateName: string | null
+  readonly own: boolean
+  readonly law: EducationLeaveLaw | null
+  readonly period: { readonly from: IsoDate; readonly to: IsoDate } | null
+  readonly entitledHalfDays: number
+  readonly approvedHalfDays: number
+  readonly requestedHalfDays: number
+  readonly restHalfDays: number
+  readonly waitedOn: IsoDate | null
 }
 
 export interface RequestView extends AbsenceView {
   readonly name: string
   readonly restAfterHalfDays: number
+  /** For leave for further education, the days of its period. */
+  readonly entitledHalfDays: number | null
+  readonly period: { readonly from: IsoDate; readonly to: IsoDate } | null
   readonly alsoAway: readonly {
     readonly name: string
     readonly firstDay: IsoDate
@@ -66,6 +108,7 @@ export interface PersonYear {
   readonly state: FederalState | null
   readonly leave: LeaveYear
   readonly restBefore: number
+  readonly education: EducationLeaveFacts
   readonly absences: readonly AbsenceView[]
 }
 
@@ -149,8 +192,19 @@ export function setEntitlement(
   )
 }
 
-export function askForLeave(days: AbsenceDays): Promise<AbsenceView> {
-  return request<AbsenceView>('/absences/mine', { method: 'POST', ...json(days) })
+export function askForLeave(
+  days: AbsenceDays,
+  kind: 'vacation' | 'education_leave' = 'vacation',
+): Promise<AbsenceView> {
+  return request<AbsenceView>('/absences/mine', { method: 'POST', ...json({ kind, ...days }) })
+}
+
+/** The state a person works in, for their leave for further education; null is the business's (#1294). */
+export function setWorkState(personId: string, state: FederalState | null): Promise<unknown> {
+  return request<unknown>(`/absences/people/${encodeURIComponent(personId)}/state`, {
+    method: 'PUT',
+    ...json({ state }),
+  })
 }
 
 export function takeBackRequest(id: string): Promise<void> {
@@ -176,6 +230,11 @@ export interface DayCount {
   readonly leaveHalfDays: number | null
   readonly holidays: number
   readonly restAfterHalfDays: number
+  /** For leave for further education, the law and the terms if it were asked for today. */
+  readonly education: {
+    readonly facts: EducationLeaveFacts
+    readonly terms: EducationLeaveTerms | null
+  } | null
 }
 
 function spanQuery(days: Omit<AbsenceDays, 'note'>): string {
@@ -197,6 +256,9 @@ export function daysForPerson(
   )
 }
 
-export function daysForMe(days: Omit<AbsenceDays, 'note'>): Promise<DayCount> {
-  return request<DayCount>(`/absences/mine/days?${spanQuery(days)}`)
+export function daysForMe(
+  days: Omit<AbsenceDays, 'note'>,
+  kind: 'vacation' | 'education_leave' = 'vacation',
+): Promise<DayCount> {
+  return request<DayCount>(`/absences/mine/days?${spanQuery(days)}&kind=${kind}`)
 }

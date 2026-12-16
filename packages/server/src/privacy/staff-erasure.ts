@@ -636,6 +636,7 @@ export async function holdPerson(
   for (const rows of [
     sql`select 1 from working_times where person_id = ${person.personId}`,
     sql`select 1 from qualifications where person_id = ${person.personId}`,
+    sql`select 1 from person_work_states where person_id = ${person.personId}`,
     ...(person.userId === null
       ? []
       : [
@@ -777,6 +778,12 @@ export async function takePerson(
       tx,
       'qualifications',
       sql`delete from qualifications where person_id = ${person.personId} returning id`,
+    ),
+    // The state the person worked in, where it was not the business's (#1294).
+    await taken(
+      tx,
+      'person_work_states',
+      sql`delete from person_work_states where person_id = ${person.personId} returning id`,
     ),
   ]
 

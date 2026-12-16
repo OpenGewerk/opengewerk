@@ -1,0 +1,352 @@
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import { Database, newId } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { grantDeemedEducationLeave } from '../absences/education-leave.js'
+import { runDeadlineCycle } from '../deadlines/engine.js'
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { todayInGermany } from '../today.js'
+import { ApiModule } from './api.module.js'
+import { as, testIdentities as identities } from './test-identity.js'
+
+/**
+ * Leave for further education as a kind of absence (#1294): asked for like
+ * leave, counted against the law of the state the person works in and not
+ * against the leave of the year, refused where the state has no such law,
+ * and no longer turned down once the law counts it as granted, which the
+ * pass over every business then writes down.
+ */
+
+const north = { id: newId<'tenant'>(), name: 'Elektro Kohm GmbH' }
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+
+const owner = as(north.id, 'owner')
+const office = as(north.id, 'office')
+const technician = as(north.id, 'technician')
+const anna = JSON.stringify({ userId: 'anna', tenantId: north.id, roles: ['technician'] })
+
+let annasFile = ''
+
+function http() {
+  return request(app.getHttpServer())
+}
+
+async function send(
+  method: 'post' | 'put' | 'delete',
+  path: string,
+  body: Record<string, unknown> = {},
+  who = owner,
+  status = method === 'post' ? 201 : method === 'delete' ? 204 : 200,
+) {
+  const answer = await http()[method](path).set('x-test-identity', who).send(body)
+
+  expect([answer.status, path, answer.body]).toEqual([status, path, expect.anything()])
+
+  return answer.body as Record<string, unknown> & { id: string; message?: string }
+}
+
+async function get(path: string, who = owner) {
+  const answer = await http().get(path).set('x-test-identity', who).expect(200)
+
+  return answer.body as Record<string, unknown>
+}
+
+const course = (firstDay: string, lastDay: string) => ({
+  kind: 'education_leave',
+  firstDay,
+  lastDay,
+  startsAtNoon: false,
+  endsAtNoon: false,
+})
+
+/** Moves the day a request was made, as if it had been asked for then. */
+async function askedOn(id: string, day: string) {
+  await admin.query(
+    `update absences set created_at = ($2::date + time '09:00') at time zone 'Europe/Berlin' where id = $1`,
+    [id, day],
+  )
+}
+
+async function stateOf(id: string) {
+  const { rows } = await admin.query<{ state: string; decided_by: string | null }>(
+    'select state, decided_by from absences where id = $1',
+    [id],
+  )
+
+  return rows[0]
+}
+
+async function takeOut(id: string) {
+  await send('delete', `/absences/${id}`, {}, office)
+}
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [north.id, north.name])
+  await admin.query(
+    `insert into auth_users (id, name, email) values
+       ('test', 'Moritz Kohm', 'info@example.de'),
+       ('anna', 'Anna Weber', 'a.weber@example.de')`,
+  )
+  await admin.query(
+    `insert into memberships (tenant_id, user_id, roles) values ($1, 'test', '{owner}'), ($1, 'anna', '{technician}')`,
+    [north.id],
+  )
+
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [ApiModule.create(database, identities)],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+
+  annasFile = (
+    await send('post', '/people', {
+      name: 'Anna Weber',
+      userId: 'anna',
+      joinedOn: '2023-03-01',
+      workingTime: {
+        validFrom: '2023-03-01',
+        mondayMinutes: 480,
+        tuesdayMinutes: 480,
+        wednesdayMinutes: 480,
+        thursdayMinutes: 480,
+        fridayMinutes: 480,
+        saturdayMinutes: 0,
+        sundayMinutes: 0,
+      },
+    })
+  ).id
+  await send('put', '/holidays', { state: 'DE-BW', local: [] })
+})
+
+afterAll(async () => {
+  await app.close()
+  await database.close()
+  await admin.end()
+})
+
+describe('a request for leave for further education', () => {
+  it('is asked for by the person and listed with its terms and what is left of the period', async () => {
+    const asked = await send('post', '/absences/mine', course('2027-03-08', '2027-03-12'), anna)
+
+    expect([asked['kind'], asked['state']]).toEqual(['education_leave', 'requested'])
+
+    const listed = (
+      (await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]
+    ).find((one) => one['id'] === asked.id)
+    const today = todayInGermany()
+
+    expect(listed).toMatchObject({
+      kind: 'education_leave',
+      leaveHalfDays: 10,
+      entitledHalfDays: 10,
+      restAfterHalfDays: 0,
+      terms: {
+        announceBy: '2027-01-04',
+        late: today > '2027-01-04',
+        early: false,
+        source: '§§ 3, 4 und 7 BzG BW',
+      },
+    })
+
+    await send('delete', `/absences/mine/${asked.id}`, {}, anna)
+  })
+
+  it('counts against its period and not against the leave of the year', async () => {
+    const entered = await send(
+      'post',
+      '/absences',
+      { ...course('2027-03-08', '2027-03-12'), personId: annasFile },
+      office,
+    )
+    const year = await get(`/absences/people/${annasFile}?year=2027`, office)
+
+    expect((year['leave'] as Record<string, number>)['approvedHalfDays']).toBe(0)
+    expect(year['education']).toMatchObject({
+      state: 'DE-BW',
+      own: false,
+      period: { from: '2027-01-01', to: '2027-12-31' },
+      entitledHalfDays: 10,
+      approvedHalfDays: 10,
+      restHalfDays: 0,
+      waitedOn: '2024-03-01',
+    })
+
+    await takeOut(entered.id)
+  })
+
+  it('shares no day with leave', async () => {
+    const leave = await send(
+      'post',
+      '/absences/mine',
+      { ...course('2027-04-12', '2027-04-14'), kind: 'vacation' },
+      anna,
+    )
+    const refused = await send(
+      'post',
+      '/absences/mine',
+      course('2027-04-14', '2027-04-16'),
+      anna,
+      409,
+    )
+
+    expect(refused.message).toBe('An diesen Tagen ist schon Urlaub eingetragen oder beantragt.')
+    await send('delete', `/absences/mine/${leave.id}`, {}, anna)
+  })
+
+  it('counts a span before it is asked for, with the terms and what is left after it', async () => {
+    const counted = await get(
+      '/absences/mine/days?kind=education_leave&firstDay=2027-03-08&lastDay=2027-03-09',
+      anna,
+    )
+
+    expect(counted).toMatchObject({
+      leaveHalfDays: 4,
+      restAfterHalfDays: 6,
+      education: { facts: { state: 'DE-BW' }, terms: { announceBy: '2027-01-04' } },
+    })
+  })
+})
+
+describe('the state a person works in', () => {
+  it('is set for the person by whoever keeps absences, and its law holds', async () => {
+    await http()
+      .put(`/absences/people/${annasFile}/state`)
+      .set('x-test-identity', technician)
+      .send({ state: 'DE-NW' })
+      .expect(403)
+    await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-XX' }, office, 400)
+    await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-NW' }, office)
+
+    const year = await get(`/absences/people/${annasFile}?year=2027`, office)
+
+    expect(year['education']).toMatchObject({ state: 'DE-NW', own: true })
+    expect(
+      ((year['education'] as Record<string, unknown>)['law'] as Record<string, unknown>)[
+        'smallEmployer'
+      ],
+    ).toContain('§§ 3 bis 5 AWbG')
+
+    await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+    expect(
+      (await get(`/absences/people/${annasFile}?year=2027`, office))['education'],
+    ).toMatchObject({ state: 'DE-BW', own: false })
+  })
+
+  it('without a law gives no leave for further education, asked for or entered', async () => {
+    await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-BY' }, office)
+
+    const asked = await send(
+      'post',
+      '/absences/mine',
+      course('2027-05-03', '2027-05-04'),
+      anna,
+      400,
+    )
+    const entered = await send(
+      'post',
+      '/absences',
+      { ...course('2027-05-03', '2027-05-04'), personId: annasFile },
+      office,
+      400,
+    )
+
+    expect([asked.message, entered.message]).toEqual([
+      'In Bayern gibt es keinen Bildungsurlaub nach einem Gesetz, das OpenGewerk kennt.',
+      'In Bayern gibt es keinen Bildungsurlaub nach einem Gesetz, das OpenGewerk kennt.',
+    ])
+    await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+  })
+})
+
+describe('a request the office did not answer in time', () => {
+  it('can no longer be turned down, but still be approved', async () => {
+    const asked = await send('post', '/absences/mine', course('2027-06-07', '2027-06-08'), anna)
+
+    // Four weeks for an answer in Baden-Württemberg: asked on 01.10.2026, the last day was 29.10.2026.
+    await askedOn(asked.id, '2026-10-01')
+
+    const refused = await send(
+      'post',
+      `/absences/${asked.id}/reject`,
+      { answer: 'Zu viel los.' },
+      office,
+      400,
+    )
+
+    expect(refused.message).toBe(
+      'Dieser Bildungsurlaub gilt seit 30.10.2026 als bewilligt, weil bis dahin keine Ablehnung kam. Ablehnen lässt er sich nicht mehr.',
+    )
+    expect((await stateOf(asked.id))?.state).toBe('requested')
+
+    await send('post', `/absences/${asked.id}/approve`, {}, office)
+    await takeOut(asked.id)
+  })
+
+  it('can be turned down on the last day for an answer', async () => {
+    const asked = await send('post', '/absences/mine', course('2027-06-21', '2027-06-22'), anna)
+    const fourWeeksAgo = new Date(`${todayInGermany()}T12:00:00Z`)
+
+    fourWeeksAgo.setUTCDate(fourWeeksAgo.getUTCDate() - 28)
+    await askedOn(asked.id, fourWeeksAgo.toISOString().slice(0, 10))
+
+    await send('post', `/absences/${asked.id}/reject`, { answer: 'Zu viel los.' }, office)
+    expect((await stateOf(asked.id))?.state).toBe('rejected')
+  })
+
+  it('can be turned down while the last day for an answer is still to come', async () => {
+    const asked = await send('post', '/absences/mine', course('2027-06-14', '2027-06-15'), anna)
+
+    await send('post', `/absences/${asked.id}/reject`, { answer: 'Zu viel los.' }, office)
+    expect((await stateOf(asked.id))?.state).toBe('rejected')
+  })
+
+  it('is approved by the pass over the business once that day is over, and only then', async () => {
+    const late = await send('post', '/absences/mine', course('2027-07-05', '2027-07-06'), anna)
+    const inTime = await send('post', '/absences/mine', course('2027-07-12', '2027-07-13'), anna)
+
+    await askedOn(late.id, '2026-10-01')
+
+    expect(await grantDeemedEducationLeave(database, north.id, new Date())).toEqual([late.id])
+    expect(await stateOf(late.id)).toEqual({ state: 'approved', decided_by: null })
+    expect((await stateOf(inTime.id))?.state).toBe('requested')
+
+    await takeOut(late.id)
+    await send('delete', `/absences/mine/${inTime.id}`, {}, anna)
+  })
+
+  it('is approved by the cycle over every business, as the server runs it', async () => {
+    const late = await send('post', '/absences/mine', course('2027-07-19', '2027-07-20'), anna)
+
+    await askedOn(late.id, '2026-10-01')
+    await runDeadlineCycle({ database })
+
+    expect((await stateOf(late.id))?.state).toBe('approved')
+    await takeOut(late.id)
+  })
+
+  it('is left to the office where its days meet leave approved meanwhile', async () => {
+    const asked = await send('post', '/absences/mine', course('2027-08-02', '2027-08-03'), anna)
+
+    await askedOn(asked.id, '2026-10-01')
+    // Leave entered on the same days, as an import or an older version could have left it.
+    await admin.query(
+      `insert into absences (tenant_id, person_id, kind, state, first_day, last_day)
+       values ($1, $2, 'vacation', 'approved', '2027-08-03', '2027-08-03')`,
+      [north.id, annasFile],
+    )
+
+    expect(await grantDeemedEducationLeave(database, north.id, new Date())).toEqual([])
+    expect((await stateOf(asked.id))?.state).toBe('requested')
+  })
+})

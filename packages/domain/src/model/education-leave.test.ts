@@ -1,0 +1,143 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  educationLeaveAnnounceBy,
+  educationLeaveAnswerBy,
+  educationLeaveHalfDays,
+  educationLeavePeriod,
+  type EducationLeaveRule,
+  educationLeaveRule,
+  educationLeaveSmallEmployer,
+  educationLeaveWaitedOn,
+} from './education-leave.js'
+
+function rule(
+  state: Parameters<typeof educationLeaveRule>[0],
+  on = '2026-06-01',
+): EducationLeaveRule {
+  const found = educationLeaveRule(state, on)
+
+  if (found === null) {
+    throw new Error(`No law in ${state}`)
+  }
+
+  return found
+}
+
+const none = { joinedOn: null, firstLeaveYear: null }
+
+describe('the law of a state', () => {
+  it('is none in Bayern, and in Sachsen before its law is read', () => {
+    expect(educationLeaveRule('DE-BY', '2026-06-01')).toBeNull()
+    expect(educationLeaveRule('DE-SN', '2027-06-01')).toBeNull()
+  })
+
+  it('is the one in force on the day, the old law of Niedersachsen until its end', () => {
+    expect(rule('DE-NI', '2026-12-31').noticeWeeks).toBe(4)
+    expect(rule('DE-NI', '2027-01-01').noticeWeeks).toBe(8)
+  })
+})
+
+describe('the period of a day', () => {
+  it('is the calendar year where the law counts by the year', () => {
+    expect(educationLeavePeriod(rule('DE-BW'), '2026-03-09', none)).toEqual({
+      from: '2026-01-01',
+      to: '2026-12-31',
+    })
+  })
+
+  it('is two years from an odd year', () => {
+    expect(educationLeavePeriod(rule('DE-MV'), '2026-03-09', none)).toEqual({
+      from: '2025-01-01',
+      to: '2026-12-31',
+    })
+    expect(educationLeavePeriod(rule('DE-MV'), '2027-03-09', none)).toEqual({
+      from: '2027-01-01',
+      to: '2028-12-31',
+    })
+  })
+
+  it('is two years from the year of the first leave, and from the day itself before there is one', () => {
+    const brandenburg = rule('DE-BB')
+
+    expect(
+      educationLeavePeriod(brandenburg, '2027-05-01', { joinedOn: null, firstLeaveYear: 2024 }),
+    ).toEqual({ from: '2026-01-01', to: '2027-12-31' })
+    expect(educationLeavePeriod(brandenburg, '2027-05-01', none)).toEqual({
+      from: '2027-01-01',
+      to: '2028-12-31',
+    })
+  })
+
+  it('is two years from the year of entry in Bremen', () => {
+    expect(
+      educationLeavePeriod(rule('DE-HB'), '2026-05-01', {
+        joinedOn: '2023-08-01',
+        firstLeaveYear: null,
+      }),
+    ).toEqual({ from: '2025-01-01', to: '2026-12-31' })
+  })
+
+  it('has none in the year of entry in Hamburg, and two years from the year after', () => {
+    const hamburg = rule('DE-HH')
+    const joined = { joinedOn: '2026-02-01', firstLeaveYear: null }
+
+    expect(educationLeavePeriod(hamburg, '2026-11-01', joined)).toBeNull()
+    expect(educationLeavePeriod(hamburg, '2028-11-01', joined)).toEqual({
+      from: '2027-01-01',
+      to: '2028-12-31',
+    })
+  })
+})
+
+describe('the days of a period', () => {
+  it('are the days of the law for five working days, and fewer for fewer', () => {
+    expect(educationLeaveHalfDays(rule('DE-BW'), 5)).toBe(10)
+    expect(educationLeaveHalfDays(rule('DE-BW'), 4)).toBe(8)
+    expect(educationLeaveHalfDays(rule('DE-BW'), 3)).toBe(6)
+    expect(educationLeaveHalfDays(rule('DE-HB'), 3)).toBe(12)
+    expect(educationLeaveHalfDays(rule('DE-BW'), 0)).toBe(0)
+  })
+})
+
+describe('the terms of a request', () => {
+  it('end the waiting time so many months after entry', () => {
+    expect(educationLeaveWaitedOn(rule('DE-BW'), '2025-04-01')).toBe('2026-04-01')
+    expect(educationLeaveWaitedOn(rule('DE-BW'), null)).toBeNull()
+  })
+
+  it('ask for the notice so many weeks before the first day', () => {
+    expect(educationLeaveAnnounceBy(rule('DE-BW'), '2026-12-07')).toBe('2026-10-05')
+  })
+
+  it('count the weeks for an answer from the request', () => {
+    expect(educationLeaveAnswerBy(rule('DE-BW'), '2026-11-02', '2026-12-07')).toBe('2026-11-30')
+  })
+
+  it('count the weeks for an answer back from the first day', () => {
+    expect(educationLeaveAnswerBy(rule('DE-SL'), '2026-10-01', '2026-12-07')).toBe('2026-11-23')
+  })
+
+  it('start no fiction for a request made after the day for the answer', () => {
+    expect(educationLeaveAnswerBy(rule('DE-SL'), '2026-11-24', '2026-12-07')).toBeNull()
+    expect(educationLeaveAnswerBy(rule('DE-SL'), '2026-11-23', '2026-12-07')).toBe('2026-11-23')
+  })
+
+  it('know no fiction where the law has none', () => {
+    expect(educationLeaveAnswerBy(rule('DE-HB'), '2026-11-02', '2026-12-07')).toBeNull()
+  })
+})
+
+describe('the hint of a small employer', () => {
+  it('names the size and the paragraph where the law has one', () => {
+    expect(educationLeaveSmallEmployer(rule('DE-NW'))).toBe(
+      'Ein Betrieb mit weniger als 10 Beschäftigten muss keinen Bildungsurlaub geben (§§ 3 bis 5 AWbG). ' +
+        'Teilzeitkräfte zählen anteilig; ob das hier zutrifft, entscheidet der Betrieb.',
+    )
+    expect(educationLeaveSmallEmployer(rule('DE-RP'))).toContain('höchstens 5 Beschäftigten')
+  })
+
+  it('is none where the law has none', () => {
+    expect(educationLeaveSmallEmployer(rule('DE-BW'))).toBeNull()
+  })
+})

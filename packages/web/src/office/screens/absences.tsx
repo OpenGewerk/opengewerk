@@ -3,6 +3,8 @@ import {
   absenceKindLabel,
   absenceStateLabel,
   dayCount,
+  type FederalState,
+  federalStates,
   type IsoDate,
   ruleScopeNames,
 } from '@opengewerk/domain'
@@ -44,8 +46,11 @@ import {
   personYear,
   rejectRequest,
   removeAbsence,
+  type EducationLeaveTerms,
+  type PersonYear,
   type RequestView,
   setEntitlement,
+  setWorkState,
 } from '../../session/absences.js'
 
 /**
@@ -54,7 +59,10 @@ import {
  * absence, and the dialogs to enter one, to keep the days of a year and to
  * turn a request down. Boards "Abwesenheiten", "Abwesenheiten einer Person",
  * "Krankheit eintragen", "Anspruch und Übertrag" and "Antrag ablehnen" of the
- * canvas, version 95.
+ * canvas, version 95; leave for further education (#1294) after the boards
+ * "Abwesenheiten mit einem Antrag auf Bildungsurlaub", "Bildungsurlaub einer
+ * Person", "Bildungsurlaub, anderes Land und Kleinbetrieb", "Land der Arbeit"
+ * and "Bildungsurlaub eintragen" of the generator.
  */
 
 const base = '/abwesenheiten'
@@ -139,6 +147,53 @@ type Asking =
   | { readonly kind: 'reject'; readonly absence: AbsenceView; readonly name: string }
   | { readonly kind: 'entitlement' }
   | { readonly kind: 'remove'; readonly absence: AbsenceView }
+  | { readonly kind: 'state' }
+
+/** A period of leave for further education: "2027", or "2027/2028" for two years. */
+function periodText(period: { readonly from: IsoDate; readonly to: IsoDate }): string {
+  const from = period.from.slice(0, 4)
+  const to = period.to.slice(0, 4)
+
+  return from === to ? from : `${from}/${to}`
+}
+
+/** Whether a request for leave for further education can still be turned down today. */
+function stillRefusable(terms: EducationLeaveTerms | null): boolean {
+  return terms?.answerBy === null || terms?.answerBy === undefined || today() <= terms.answerBy
+}
+
+/** The terms of a request for leave for further education, as hints under it. */
+function TermsHints({ terms }: { readonly terms: EducationLeaveTerms }) {
+  const hint = (key: string, text: string, tone: string) => (
+    <div key={key} className={`mt-0.5 flex items-start gap-1.5 text-[13px] ${tone}`}>
+      <Info size={13} aria-hidden="true" className="mt-[3px] shrink-0" />
+      <span>{text}</span>
+    </div>
+  )
+
+  return (
+    <>
+      {terms.answerBy !== null
+        ? hint(
+            'answer',
+            today() <= terms.answerBy
+              ? `Ablehnen bis ${date(terms.answerBy)}; danach gilt der Antrag als bewilligt.`
+              : `Gilt als bewilligt: bis ${date(terms.answerBy)} kam keine Ablehnung.`,
+            'text-waiting',
+          )
+        : null}
+      {terms.late
+        ? hint(
+            'late',
+            `Spät angekündigt: anzukündigen war bis ${date(terms.announceBy)}.`,
+            'text-ink-muted',
+          )
+        : null}
+      {terms.early ? hint('early', 'Beginnt vor dem Ende der Wartezeit.', 'text-ink-muted') : null}
+      <div className="mt-0.5 text-[12px] text-ink-faint">{terms.source}</div>
+    </>
+  )
+}
 
 /** The absences of the business for a year: the open requests first, then everybody's year. */
 export function AbsencesScreen() {
@@ -237,13 +292,19 @@ function RequestsPanel({
               </Link>
             </div>
             <div className="min-w-0 grow">
-              <div>{spanText(request)}</div>
+              <div>
+                <b>{absenceKindLabel[request.kind]}</b>
+                {`, ${spanText(request)}`}
+              </div>
               <div className="text-[13px] text-ink-muted">
-                {`${dayCount(request.leaveHalfDays ?? 0)} Arbeitstage · Rest danach ${dayCount(request.restAfterHalfDays)}`}
+                {request.kind === 'education_leave'
+                  ? `${dayCount(request.leaveHalfDays ?? 0)} Arbeitstage · Bildungsurlaub${request.period ? ` ${periodText(request.period)}` : ''} danach ${dayCount(request.restAfterHalfDays)} von ${dayCount(request.entitledHalfDays ?? 0)}`
+                  : `${dayCount(request.leaveHalfDays ?? 0)} Arbeitstage · Rest danach ${dayCount(request.restAfterHalfDays)}`}
               </div>
               {request.note ? (
                 <div className="mt-0.5 text-[13px] text-ink-muted">{`„${request.note}“`}</div>
               ) : null}
+              {request.terms ? <TermsHints terms={request.terms} /> : null}
               {request.alsoAway.map((away) => (
                 <div
                   key={`${away.name}${away.firstDay}`}
@@ -257,14 +318,16 @@ function RequestsPanel({
               ))}
             </div>
             <div className="flex shrink-0 gap-2">
-              <Button
-                icon={X}
-                onClick={() => {
-                  onReject(request)
-                }}
-              >
-                Ablehnen
-              </Button>
+              {stillRefusable(request.terms) ? (
+                <Button
+                  icon={X}
+                  onClick={() => {
+                    onReject(request)
+                  }}
+                >
+                  Ablehnen
+                </Button>
+              ) : null}
               <Button tone="primary" icon={Check} onClick={() => void approve(request)}>
                 Freigeben
               </Button>
@@ -275,7 +338,8 @@ function RequestsPanel({
       <Problem>{problem}</Problem>
       <p className="m-0 mt-2 text-[13px] leading-[1.45] text-ink-muted">
         Wer beantragt, sieht unter „Zeiten“, „Urlaub“, wie entschieden ist, und liest dort die
-        Antwort.
+        Antwort. Nach dem Tag, bis zu dem ein Bildungsurlaub abzulehnen war, lässt er sich nicht
+        mehr ablehnen und steht von selbst als freigegeben da.
       </p>
     </Panel>
   )
@@ -377,7 +441,12 @@ function AwayToday({
 }: {
   readonly away: NonNullable<AbsenceOverview['people'][number]['awayToday']>
 }) {
-  const word = away.kind === 'sickness' ? 'Krank' : 'Urlaub'
+  const word =
+    away.kind === 'sickness'
+      ? 'Krank'
+      : away.kind === 'education_leave'
+        ? 'Bildungsurlaub'
+        : 'Urlaub'
 
   return (
     <span className="ml-2 inline-block align-middle">
@@ -454,12 +523,20 @@ export function AbsencePersonScreen() {
             </>
           }
           side={
-            <YearFacts
-              data={current}
-              onEntitlement={() => {
-                setAsking({ kind: 'entitlement' })
-              }}
-            />
+            <div className="flex flex-col gap-3">
+              <YearFacts
+                data={current}
+                onEntitlement={() => {
+                  setAsking({ kind: 'entitlement' })
+                }}
+              />
+              <EducationFacts
+                data={current}
+                onState={() => {
+                  setAsking({ kind: 'state' })
+                }}
+              />
+            </div>
           }
         />
       ) : null}
@@ -486,6 +563,9 @@ export function AbsencePersonScreen() {
           year={year}
           onClose={close}
         />
+      ) : null}
+      {current && asking?.kind === 'state' ? (
+        <WorkStateDialog data={current} onClose={close} />
       ) : null}
       {asking?.kind === 'remove' ? <RemoveDialog absence={asking.absence} onClose={close} /> : null}
       {asking?.kind === 'reject' ? (
@@ -519,7 +599,7 @@ function AbsencesTable({
   }
 
   const counted = (absence: AbsenceView): ReactNode => {
-    if (absence.leaveHalfDays === null) {
+    if (absence.leaveHalfDays === null || absence.kind === 'education_leave') {
       return <span className="text-ink-faint">Kein Urlaub</span>
     }
 
@@ -539,15 +619,17 @@ function AbsencesTable({
 
   const tools = (absence: AbsenceView): ReactNode =>
     absence.state === 'requested' ? (
-      <span className="mt-1.5 flex gap-1.5">
-        <Button
-          size="small"
-          onClick={() => {
-            onReject(absence)
-          }}
-        >
-          Ablehnen
-        </Button>
+      <span className="mt-1.5 flex flex-wrap gap-1.5">
+        {stillRefusable(absence.terms) ? (
+          <Button
+            size="small"
+            onClick={() => {
+              onReject(absence)
+            }}
+          >
+            Ablehnen
+          </Button>
+        ) : null}
         <Button size="small" onClick={() => void approve(absence)}>
           Freigeben
         </Button>
@@ -595,11 +677,15 @@ function AbsencesTable({
             </>
           ),
         }))}
-        note={countingNote(data.state)}
+        note={
+          data.education.law === null
+            ? countingNote(data.state)
+            : `${countingNote(data.state)} Bildungsurlaub zählt nicht auf den Jahresurlaub, sondern auf den Anspruch nach dem Gesetz des Landes; ein Tag, an dem jemand krank ist, zählt auch dort nicht.`
+        }
       >
         <thead>
           <tr>
-            <Column className="w-[86px]">Art</Column>
+            <Column className="w-[112px]">Art</Column>
             <Column className="w-[102px]">Erster Tag</Column>
             <Column className="w-[102px]">Letzter Tag</Column>
             <Column className="w-[116px]">Arbeitstage</Column>
@@ -631,6 +717,13 @@ function AbsencesTable({
                 </Status>
                 {absence.answer ? (
                   <span className="mt-1 block text-[12px] text-ink-muted">{`„${absence.answer}“`}</span>
+                ) : null}
+                {absence.state === 'requested' && absence.terms?.answerBy ? (
+                  <span className="mt-1 block text-[12px] text-ink-muted">
+                    {today() <= absence.terms.answerBy
+                      ? `Ablehnen bis ${date(absence.terms.answerBy)}`
+                      : 'Gilt als bewilligt'}
+                  </span>
                 ) : null}
                 {tools(absence)}
               </Cell>
@@ -682,6 +775,150 @@ function YearFacts({
   )
 }
 
+/**
+ * The leave for further education of a person (#1294): the state whose law
+ * holds, the period, what is left, the waiting time and the notice, and the
+ * hint of a small employer where the law has one.
+ */
+function EducationFacts({
+  data,
+  onState,
+}: {
+  readonly data: PersonYear
+  readonly onState: () => void
+}) {
+  const education = data.education
+  const days = (halves: number) => `${dayCount(halves)} ${halves === 2 ? 'Tag' : 'Tage'}`
+  const land =
+    education.stateName === null ? (
+      'Noch keines'
+    ) : (
+      <>
+        {education.stateName}
+        {education.own ? null : <span className="text-ink-muted"> (wie der Betrieb)</span>}
+      </>
+    )
+  const law = education.law
+  const facts: [string, ReactNode][] =
+    law === null
+      ? [['Land', land]]
+      : [
+          ['Land', land],
+          [
+            'Zeitraum',
+            education.period === null
+              ? 'Noch keiner, er beginnt im Jahr nach dem Eintritt'
+              : law.periodYears === 1
+                ? `Kalenderjahr ${periodText(education.period)}`
+                : `${periodText(education.period)}`,
+          ],
+          ['Anspruch', days(education.entitledHalfDays)],
+          ['Freigegeben', days(education.approvedHalfDays)],
+          ['Beantragt', days(education.requestedHalfDays)],
+          ['Rest', <b key="rest">{days(education.restHalfDays)}</b>],
+          [
+            'Wartezeit',
+            `${String(law.waitingMonths)} Monate${
+              education.waitedOn === null
+                ? ''
+                : today() >= education.waitedOn
+                  ? `, erfüllt seit ${date(education.waitedOn)}`
+                  : `, erfüllt ab ${date(education.waitedOn)}`
+            }`,
+          ],
+          ['Ankündigen', `${String(law.noticeWeeks)} Wochen vorher`],
+        ]
+
+  return (
+    <Panel>
+      <PanelLabel>Bildungsurlaub</PanelLabel>
+      <dl className="m-0 mt-2 grid grid-cols-[96px_1fr] gap-x-2 gap-y-[5px] text-[13px]">
+        {facts.map(([key, value]) => (
+          <div key={key} className="contents">
+            <dt className="text-ink-faint">{key}</dt>
+            <dd className="m-0 min-w-0 break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mt-2.5">
+        <Button icon={Pencil} onClick={onState}>
+          Land ändern
+        </Button>
+      </div>
+      {law?.smallEmployer ? (
+        <p className="m-0 mt-2.5 rounded-[4px] bg-surface-sunken px-2.5 py-2 text-[13px] leading-[1.45]">
+          {law.smallEmployer}
+        </p>
+      ) : null}
+      <p className="m-0 mt-2.5 text-[12px] leading-[1.45] text-ink-faint">
+        {law === null
+          ? education.stateName === null
+            ? 'Bildungsurlaub richtet sich nach dem Land. Wo der Betrieb ist, steht unter Einstellungen, Feiertage.'
+            : `In ${education.stateName} gibt es keinen Bildungsurlaub nach einem Gesetz, das OpenGewerk kennt.`
+          : `${law.source}, an der amtlichen Quelle gelesen${law.reviewed ? ' und fachlich abgenommen' : ', fachlich noch nicht abgenommen'}. Die Tage gelten für fünf Arbeitstage in der Woche und folgen der vereinbarten Arbeitszeit.`}
+      </p>
+    </Panel>
+  )
+}
+
+/** The state a person works in, apart from the business (#1294). */
+function WorkStateDialog({
+  data,
+  onClose,
+}: {
+  readonly data: PersonYear
+  readonly onClose: () => void
+}) {
+  const queries = useQueryClient()
+  const [state, setState] = useState<string>(data.education.own ? (data.education.state ?? '') : '')
+  const [problem, setProblem] = useState<string | null>(null)
+  const business =
+    data.state === null ? 'Wie der Betrieb' : `Wie der Betrieb: ${ruleScopeNames[data.state]}`
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+
+    try {
+      await setWorkState(data.person.id, state === '' ? null : (state as FederalState))
+      await queries.invalidateQueries({ queryKey: absencesKey })
+      onClose()
+    } catch (error) {
+      setProblem(problemOf(error))
+    }
+  }
+
+  return (
+    <Dialog title="Land der Arbeit" onClose={onClose} width={520}>
+      <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>
+        <SelectField
+          label={`Land, in dem ${data.person.name} arbeitet`}
+          starred
+          value={state}
+          options={[
+            { value: '', label: business },
+            ...[...federalStates]
+              .sort((one, other) => ruleScopeNames[one].localeCompare(ruleScopeNames[other], 'de'))
+              .map((one) => ({ value: one, label: ruleScopeNames[one] })),
+          ]}
+          hint="Nach diesem Land richtet sich der Bildungsurlaub. Die Feiertage bleiben die des Betriebs."
+          onChange={setState}
+        />
+        <p className="m-0 text-[13px] leading-[1.45] text-ink-muted">
+          Bayern hat kein Gesetz über Bildungsurlaub; wer dort arbeitet, bekommt keinen. Sachsen
+          folgt ab 2027.
+        </p>
+        <Problem>{problem}</Problem>
+        <DialogActions>
+          <Button onClick={onClose}>Abbrechen</Button>
+          <Button type="submit" tone="primary" icon={Check}>
+            Speichern
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  )
+}
+
 /** Half days from what a days field holds: "30", "27,5"; nothing for anything else. */
 export function halvesFrom(typed: string): number | null {
   const text = typed.trim().replace(',', '.')
@@ -730,7 +967,7 @@ function AbsenceDialog({
   async function save(event: FormEvent) {
     event.preventDefault()
 
-    const days = { ...span, note: kind === 'vacation' && note.trim() !== '' ? note.trim() : null }
+    const days = { ...span, note: kind !== 'sickness' && note.trim() !== '' ? note.trim() : null }
 
     try {
       await (absence === null ? enterAbsence(person, kind, days) : changeAbsence(absence.id, days))
@@ -788,6 +1025,13 @@ function AbsenceDialog({
                 label: 'Krankheit',
                 note: 'Nur dass und wie lange. Kein Grund, keine Bescheinigung.',
               },
+              {
+                value: 'education_leave',
+                label: 'Bildungsurlaub',
+                note: count.data?.education?.facts.stateName
+                  ? `Nach dem Gesetz von ${count.data.education.facts.stateName}, freigegeben, sobald er eingetragen ist.`
+                  : 'Nach dem Gesetz des Landes, freigegeben, sobald er eingetragen ist.',
+              },
             ]}
             onChange={setKind}
           />
@@ -824,14 +1068,16 @@ function AbsenceDialog({
           <p className="m-0 rounded-[4px] bg-surface-sunken px-3 py-[9px] text-[14px]">
             <b>{`${dayCount(count.data.workingHalfDays)} Arbeitstage`}</b>
             <span className="text-ink-muted">
-              {` nach der Arbeitszeit von ${name}.`}
+              {kind === 'education_leave' && count.data.education
+                ? ` Bildungsurlaub, danach bleiben ${dayCount(count.data.restAfterHalfDays)} von ${dayCount(count.data.education.facts.entitledHalfDays)}${count.data.education.facts.period ? ` in ${periodText(count.data.education.facts.period)}` : ''}.`
+                : ` nach der Arbeitszeit von ${name}.`}
               {count.data.holidays > 0
                 ? ` ${String(count.data.holidays)} ${count.data.holidays === 1 ? 'Feiertag zählt' : 'Feiertage zählen'} nicht.`
                 : ''}
             </span>
           </p>
         ) : null}
-        {kind === 'vacation' ? (
+        {kind !== 'sickness' ? (
           <TextArea
             label="Notiz"
             rows={2}

@@ -1,4 +1,4 @@
-import type { AbsenceId } from '@opengewerk/domain'
+import { type AbsenceId, type AbsenceKind, isLeave } from '@opengewerk/domain'
 import { stillWorks, type TenantTransaction } from '@opengewerk/platform-server'
 import { memberships, tenantRoles } from '@opengewerk/platform-server/schema'
 import { and, eq, isNull, sql } from 'drizzle-orm'
@@ -18,6 +18,8 @@ import { absences, people } from '../database/schema/index.js'
 
 /** The days of a request, as the message names them. */
 export interface LeaveNews {
+  /** Leave, or leave for further education (#1294); a sickness is never news. */
+  readonly kind: AbsenceKind
   readonly firstDay: string
   readonly lastDay: string
   readonly startsAtNoon: boolean
@@ -47,6 +49,7 @@ async function requestOf(tx: TenantTransaction, absenceId: string) {
 
 function newsOf(row: NonNullable<Awaited<ReturnType<typeof requestOf>>>): LeaveNews {
   return {
+    kind: row.kind,
     firstDay: row.firstDay,
     lastDay: row.lastDay,
     startsAtNoon: row.startsAtNoon,
@@ -66,7 +69,7 @@ export async function openRequest(
 ): Promise<{ readonly news: LeaveNews; readonly recipients: readonly string[] } | null> {
   const row = await requestOf(tx, absenceId)
 
-  if (!row || row.state !== 'requested' || row.kind !== 'vacation') {
+  if (!row || row.state !== 'requested' || !isLeave(row.kind)) {
     return null
   }
 

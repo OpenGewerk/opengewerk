@@ -157,6 +157,37 @@ describe('the year of a person', () => {
   })
 })
 
+describe('leave for further education (#1294)', () => {
+  it('does not take a day the person is sick, like leave', () => {
+    const course = absence('education_leave', 'approved', '2026-12-07', '2026-12-11')
+    const counted = countAbsence(course, {
+      others: [course, absence('sickness', 'approved', '2026-12-09', '2026-12-09')],
+      times,
+      isHoliday,
+    })
+
+    expect(counted).toEqual({ workingHalfDays: 10, leaveHalfDays: 8, sickHalfDays: 2 })
+  })
+
+  it('counts against the law of its state, not against the leave of the year', () => {
+    const year = leaveYear({
+      year: 2026,
+      entitlement: { entitledHalfDays: 60, carriedHalfDays: 0 },
+      absences: [
+        absence('education_leave', 'approved', '2026-12-07', '2026-12-11'),
+        absence('education_leave', 'requested', '2026-11-02', '2026-11-03'),
+        absence('vacation', 'approved', '2026-02-23', '2026-02-23'),
+      ],
+      times,
+      isHoliday,
+    })
+
+    expect(year.approvedHalfDays).toBe(2)
+    expect(year.requestedHalfDays).toBe(0)
+    expect(year.restHalfDays).toBe(58)
+  })
+})
+
 describe('the days of an absence', () => {
   it('overlap where they share a half day, and not where morning meets afternoon', () => {
     const morning = absence('vacation', 'approved', '2026-12-28', '2026-12-31', {

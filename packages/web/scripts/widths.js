@@ -46,7 +46,8 @@ await checkWidths({
    * its newest documents, so that the walk meets them among the first of
    * their kind: the quote with a price per 100 (#456), the report on site.
    * Leave and sickness (#288) are entered and kept in dialogs, and a request
-   * for leave on site has its own address behind a button.
+   * for leave on site has its own address behind a button. The state a person
+   * works in, for leave for further education (#1294), is a dialog as well.
    */
   openers: [
     'Bearbeiten',
@@ -59,6 +60,7 @@ await checkWidths({
     'Dateien einlesen',
     'Abwesenheit eintragen',
     'Anspruch und Übertrag',
+    'Land ändern',
     'Urlaub beantragen',
     // A defect and a complaint (#311): a form in the card in the office, a
     // screen of its own on site.

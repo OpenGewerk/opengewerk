@@ -36,7 +36,9 @@ import { deadlines, jobs, maintenanceContracts, sites, tasks } from '../database
 import { remindCustomer } from '../notifications/customer-reminder.js'
 import { eraseByItself, lockErasureTarget } from '../privacy/erasure.js'
 import { finishErasedAccounts } from '../privacy/staff-erasure.js'
+import { grantDeemedEducationLeave } from '../absences/education-leave.js'
 import { forgetEarlierMarks } from '../notifications/infected-file.js'
+import { notifyPush } from '../notifications/occasions.js'
 import { todayInGermany } from '../today.js'
 import { deadlineKinds } from './registry.js'
 import { deadlineSourceQueries, type DeadlineValues } from './sources.js'
@@ -526,6 +528,31 @@ export async function runDeadlineCycle(job: DeadlineJob): Promise<DeadlineReport
     } catch (error) {
       console.error(
         `Die Marken abgewiesener Dateien des Betriebs ${tenantId} sind nicht bereinigt.`,
+        error,
+      )
+    }
+
+    // Leave for further education that counts as granted by law, since the
+    // office did not turn it down in time (#1294), and the message of it to
+    // whoever asked, as if the office had approved it.
+    try {
+      const now = job.now ? job.now() : new Date()
+
+      for (const absenceId of await grantDeemedEducationLeave(job.database, tenantId, now)) {
+        try {
+          await notifyPush(
+            job.database,
+            tenantId,
+            { kind: 'leave_decision', absenceId, decision: 'approved' },
+            { now },
+          )
+        } catch (error) {
+          console.error('Die Nachricht zu einem bewilligten Bildungsurlaub fehlt.', error)
+        }
+      }
+    } catch (error) {
+      console.error(
+        `Der Bildungsurlaub des Betriebs ${tenantId} ist nicht als bewilligt eingetragen.`,
         error,
       )
     }

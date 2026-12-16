@@ -841,7 +841,9 @@ function PersonRow({
             ? 'Urlaub'
             : absence.kind === 'sickness'
               ? 'Krank'
-              : 'abwesend'
+              : absence.kind === 'education_leave'
+                ? 'Bildungsurlaub'
+                : 'abwesend'
 
         return (
           <div

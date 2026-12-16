@@ -1405,6 +1405,11 @@ const crossings: readonly {
       sql`insert into leave_entitlements (tenant_id, person_id, year) values (${own.tenant}, ${other.person}, 2026)`,
   },
   {
+    key: 'person_work_states_of_somebody_here',
+    write: (own, other) =>
+      sql`insert into person_work_states (tenant_id, person_id, state) values (${own.tenant}, ${other.person}, 'DE-NW')`,
+  },
+  {
     key: 'stock_movements_by_somebody_here',
     write: (own, other) =>
       sql`insert into stock_movements (tenant_id, store_id, article_id, kind, quantity_milli, booked_by)
