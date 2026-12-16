@@ -66,11 +66,38 @@ const course = (firstDay: string, lastDay: string) => ({
 })
 
 /** Moves the day a request was made, as if it had been asked for then. */
+/**
+ * Moves the day a request was made, as if it had been asked for then, with
+ * the last day for an answer it would have been given in Baden-Württemberg:
+ * four weeks after.
+ */
 async function askedOn(id: string, day: string) {
   await admin.query(
-    `update absences set created_at = ($2::date + time '09:00') at time zone 'Europe/Berlin' where id = $1`,
+    `update absences set created_at = ($2::date + time '09:00') at time zone 'Europe/Berlin',
+                         answer_by = $2::date + 28
+      where id = $1`,
     [id, day],
   )
+}
+
+/** Until a statement starting like that waits for a lock another connection holds. */
+async function waitingForALock(statement: string) {
+  for (let tries = 0; tries < 250; tries += 1) {
+    const { rows } = await admin.query<{ waiting: string }>(
+      `select count(*) as waiting from pg_stat_activity
+        where wait_event_type = 'Lock' and datname = current_database()
+          and pid <> pg_backend_pid() and query like $1`,
+      [`${statement}%`],
+    )
+
+    if (Number(rows[0]?.waiting) > 0) {
+      return
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+
+  throw new Error(`Nothing came to wait: ${statement}`)
 }
 
 async function stateOf(id: string) {
@@ -159,6 +186,17 @@ describe('a request for leave for further education', () => {
       },
     })
 
+    await send('delete', `/absences/mine/${asked.id}`, {}, anna)
+  })
+
+  it('takes from its period only the days within it', async () => {
+    // Thursday 30.12.2027 to Tuesday 04.01.2028: two working days in 2027, two in 2028.
+    const asked = await send('post', '/absences/mine', course('2027-12-30', '2028-01-04'), anna)
+    const listed = (
+      (await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]
+    ).find((one) => one['id'] === asked.id)
+
+    expect(listed).toMatchObject({ leaveHalfDays: 8, entitledHalfDays: 10, restAfterHalfDays: 6 })
     await send('delete', `/absences/mine/${asked.id}`, {}, anna)
   })
 
@@ -299,6 +337,14 @@ describe('a request the office did not answer in time', () => {
 
     fourWeeksAgo.setUTCDate(fourWeeksAgo.getUTCDate() - 28)
     await askedOn(asked.id, fourWeeksAgo.toISOString().slice(0, 10))
+    expect(
+      (
+        await admin.query<{ day: string }>(
+          'select answer_by::text as day from absences where id = $1',
+          [asked.id],
+        )
+      ).rows[0]?.day,
+    ).toBe(todayInGermany())
 
     await send('post', `/absences/${asked.id}/reject`, { answer: 'Zu viel los.' }, office)
     expect((await stateOf(asked.id))?.state).toBe('rejected')
@@ -323,6 +369,66 @@ describe('a request the office did not answer in time', () => {
 
     await takeOut(late.id)
     await send('delete', `/absences/mine/${inTime.id}`, {}, anna)
+  })
+
+  it('keeps its last day for an answer when the state of the person changes afterwards', async () => {
+    const asked = await send('post', '/absences/mine', course('2027-06-28', '2027-06-29'), anna)
+
+    expect(
+      (
+        await admin.query<{ day: string }>(
+          'select answer_by::text as day from absences where id = $1',
+          [asked.id],
+        )
+      ).rows[0]?.day,
+    ).not.toBeNull()
+    await askedOn(asked.id, '2026-10-01')
+    // Bayern knows no such leave; the fiction begun under the law of Baden-Württemberg stays.
+    await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-BY' }, office)
+    await send('post', `/absences/${asked.id}/reject`, { answer: 'Zu viel los.' }, office, 400)
+    await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+    await takeOut(asked.id)
+  })
+
+  it('stays requested through its last day for an answer and is approved on the day after', async () => {
+    const asked = await send('post', '/absences/mine', course('2027-07-26', '2027-07-27'), anna)
+
+    // Asked on 16.12.2026: the last day for an answer is 13.01.2027.
+    await askedOn(asked.id, '2026-12-16')
+
+    expect(
+      await grantDeemedEducationLeave(database, north.id, new Date('2027-01-13T22:30:00Z')),
+    ).not.toContain(asked.id)
+    expect((await stateOf(asked.id))?.state).toBe('requested')
+    expect(
+      await grantDeemedEducationLeave(database, north.id, new Date('2027-01-13T23:30:00Z')),
+    ).toContain(asked.id)
+    expect((await stateOf(asked.id))?.state).toBe('approved')
+    await takeOut(asked.id)
+  })
+
+  it('does not approve a request taken back while the pass writes it', async () => {
+    const asked = await send('post', '/absences/mine', course('2027-09-06', '2027-09-07'), anna)
+
+    await askedOn(asked.id, '2026-10-01')
+
+    const withdrawal = await admin.connect()
+
+    try {
+      await withdrawal.query('begin')
+      await withdrawal.query('update absences set deleted_at = now() where id = $1', [asked.id])
+
+      const pass = grantDeemedEducationLeave(database, north.id, new Date())
+
+      await waitingForALock('update "absences"')
+      await withdrawal.query('commit')
+
+      expect(await pass).not.toContain(asked.id)
+    } finally {
+      withdrawal.release()
+    }
+
+    expect((await stateOf(asked.id))?.state).toBe('requested')
   })
 
   it('is approved by the cycle over every business, as the server runs it', async () => {

@@ -905,7 +905,7 @@ function WorkStateDialog({
         />
         <p className="m-0 text-[13px] leading-[1.45] text-ink-muted">
           Bayern hat kein Gesetz über Bildungsurlaub; wer dort arbeitet, bekommt keinen. Sachsen
-          folgt ab 2027.
+          folgt, sobald sein Gesetz von 2027 amtlich gelesen ist.
         </p>
         <Problem>{problem}</Problem>
         <DialogActions>

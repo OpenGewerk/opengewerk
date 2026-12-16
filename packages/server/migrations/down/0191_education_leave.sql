@@ -6,8 +6,9 @@
 --
 --   select id, person_id, first_day from absences where kind = 'education_leave';
 --
--- The states of the people go with their table; the version before counts
--- everybody by the state of the business. Everything is one block, so that
+-- The states of the people go with their table, the last day for an answer
+-- with its column; the version before counts everybody by the state of the
+-- business. Everything is one block, so that
 -- nothing changes when the check fails. Run as the superuser, like every
 -- rollback.
 DO $$
@@ -26,6 +27,7 @@ BEGIN
 		ALTER TABLE absences FORCE ROW LEVEL SECURITY;
 	END IF;
 
+	ALTER TABLE absences DROP COLUMN answer_by;
 	DROP TABLE person_work_states;
 END
 $$;

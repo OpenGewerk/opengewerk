@@ -171,18 +171,24 @@ describe('a request for leave for further education in the office', () => {
       year: 2026,
       state: 'DE-BW',
       people: [{ id: 'p-anna', name: 'Anna Weber', leave, awayToday: null }],
-      requests: [course('a-open', '2026-11-30'), course('a-over', '2026-11-13')],
+      requests: [
+        course('a-open', '2026-11-30'),
+        course('a-today', '2026-11-16'),
+        course('a-over', '2026-11-13'),
+      ],
     })
     render(inQueries(<AbsencesScreen />))
 
     const open = (await screen.findByText(/Ablehnen bis 30\.11\.2026/)).closest('li')
+    const lastDay = screen.getByText(/Ablehnen bis 16\.11\.2026/).closest('li')
     const over = screen.getByText(/bis 13\.11\.2026 kam keine Ablehnung/).closest('li')
 
     expect(open && within(open).queryByRole('button', { name: 'Ablehnen' })).toBeTruthy()
+    expect(lastDay && within(lastDay).queryByRole('button', { name: 'Ablehnen' })).toBeTruthy()
     expect(over && within(over).queryByRole('button', { name: 'Ablehnen' })).toBeNull()
     expect(over && within(over).getByRole('button', { name: 'Freigeben' })).toBeTruthy()
     expect(screen.getAllByText('5 Arbeitstage · Bildungsurlaub 2026 danach 0 von 5')).toHaveLength(
-      2,
+      3,
     )
   })
 })
@@ -287,6 +293,9 @@ describe('a request on site', () => {
 
     await user.click(await screen.findByRole('radio', { name: /Bildungsurlaub/ }))
     expect(await screen.findByText(/6 Wochen vorher anzukündigen/)).toBeTruthy()
+    expect(
+      screen.getByText('Lehnt das Büro nicht bis 07.12.2026 ab, gilt der Antrag als bewilligt.'),
+    ).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Beantragen' }))
 
     await waitFor(() => {
@@ -294,6 +303,28 @@ describe('a request on site', () => {
         calls.find((call) => call.method === 'POST' && call.path === '/absences/mine')?.body,
       ).toMatchObject({ kind: 'education_leave' })
     })
+  })
+
+  it('promises no fiction where the request starts none, and names the weeks of the law on the first day', async () => {
+    serverSays('GET', '/absences/mine?year=2026', year)
+    serverSays(
+      'GET',
+      '/absences/mine/days?firstDay=2026-11-16&lastDay=2026-11-16&startsAtNoon=false&endsAtNoon=false&kind=education_leave',
+      {
+        ...count,
+        education: {
+          facts: { ...education, law: { ...law, noticeWeeks: 8 } },
+          terms: terms(null),
+        },
+      },
+    )
+    render(inQueries(<LeaveRequest />))
+
+    await userEvent.setup().click(await screen.findByRole('radio', { name: /Bildungsurlaub/ }))
+
+    expect(await screen.findByText(/8 Wochen vorher anzukündigen/)).toBeTruthy()
+    expect(screen.getByText('Ob der Kurs freigegeben wird, entscheidet das Büro.')).toBeTruthy()
+    expect(screen.queryByText(/als bewilligt/)).toBeNull()
   })
 
   it('asks for leave only where the state has no such law', async () => {

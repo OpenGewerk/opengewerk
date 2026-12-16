@@ -22,6 +22,7 @@ import {
   shippedRules,
   type TenantId,
 } from '@opengewerk/domain'
+import { educationLeaveAnswerBy } from '@opengewerk/domain/education-leave'
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 
@@ -271,7 +272,15 @@ async function withTerms<View extends AbsenceView>(
     const { rule } = await ruleOfPerson(tx, person.id, view.firstDay)
 
     out.push(
-      rule === null ? view : { ...view, terms: termsOf(rule, view, askedOn(row), person.joinedOn) },
+      rule === null
+        ? view
+        : {
+            ...view,
+            terms: {
+              ...termsOf(rule, view, askedOn(row), person.joinedOn),
+              answerBy: row.answerBy,
+            },
+          },
     )
   }
 
@@ -516,11 +525,23 @@ export async function overview(
     if (row.kind === 'education_leave' && person !== undefined) {
       const facts = await educationFacts(tx, person, row.firstDay)
       const [withTerm] = await withTerms(tx, person, [view], [row])
+      // Only the days within the period of its first day; a course over the
+      // turn of a period takes the rest from the next one.
+      const inPeriod =
+        facts.period === null
+          ? 0
+          : (countAbsence(spanOf(row), {
+              others: own,
+              times: personTimes,
+              isHoliday,
+              from: facts.period.from,
+              to: facts.period.to,
+            }).leaveHalfDays ?? 0)
 
       requests.push({
         ...(withTerm ?? view),
         name: names.get(row.personId) ?? '',
-        restAfterHalfDays: facts.restHalfDays - (view.leaveHalfDays ?? 0),
+        restAfterHalfDays: facts.restHalfDays - inPeriod,
         entitledHalfDays: facts.entitledHalfDays,
         period: facts.period,
         alsoAway,
@@ -760,7 +781,8 @@ export async function decide(
   if (decision === 'approve') {
     await refuseOverlap(tx, row.personId, { ...spanOf(row), state: 'approved' }, row.id)
   } else {
-    await refuseLateRejection(tx, row, now)
+    // The day of the check is the one after the lock, which may have waited past midnight.
+    refuseLateRejection(row, new Date(Math.max(now.getTime(), Date.now())))
   }
 
   // Still requested at the moment of the write: taken back or decided by
@@ -846,16 +868,22 @@ export async function requestLeave(
   }
 
   const values = checked(input, requestedKind(input.kind))
-
-  if (values.kind === 'education_leave') {
-    await refuseWithoutLaw(tx, person.id, values.firstDay)
-  }
+  // The last day the office can turn a course down, by the law of the state
+  // the person works in now (#1294), kept with the request.
+  const answerBy =
+    values.kind === 'education_leave'
+      ? educationLeaveAnswerBy(
+          await refuseWithoutLaw(tx, person.id, values.firstDay),
+          todayInGermany(),
+          values.firstDay,
+        )
+      : null
 
   await refuseOverlap(tx, person.id, { ...values, state: 'requested' })
 
   const [created] = await tx
     .insert(absences)
-    .values({ ...values, tenantId, personId: person.id, state: 'requested' })
+    .values({ ...values, tenantId, personId: person.id, state: 'requested', answerBy })
     .returning()
 
   if (!created) {
@@ -1079,12 +1107,19 @@ async function countFor(
   if (kind === 'education_leave') {
     const facts = await educationFacts(tx, person, values.firstDay)
     const { rule } = await ruleOfPerson(tx, person.id, values.firstDay)
+    const inPeriod =
+      facts.period === null
+        ? 0
+        : (countAbsence(
+            { ...values, state: 'requested' },
+            { others: spans, times, isHoliday, from: facts.period.from, to: facts.period.to },
+          ).leaveHalfDays ?? 0)
 
     return {
       workingHalfDays: count.workingHalfDays,
       leaveHalfDays: count.leaveHalfDays,
       holidays,
-      restAfterHalfDays: facts.restHalfDays - facts.requestedHalfDays - (count.leaveHalfDays ?? 0),
+      restAfterHalfDays: facts.restHalfDays - facts.requestedHalfDays - inPeriod,
       education: {
         facts,
         terms: rule === null ? null : termsOf(rule, values, todayInGermany(), person.joinedOn),

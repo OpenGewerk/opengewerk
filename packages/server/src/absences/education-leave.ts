@@ -29,6 +29,7 @@ import { and, asc, eq, isNull, min, ne } from 'drizzle-orm'
 import { absences, people, personWorkStates } from '../database/schema/index.js'
 import {
   AbsenceNotFound,
+  AbsenceOverlaps,
   AbsenceRefused,
   absencesBetween,
   holdAbsencesOf,
@@ -314,16 +315,12 @@ export async function refuseWithoutLaw(
  * Refuses to turn down a request for leave for further education after the
  * last day the law gives for that: from the day after, it counts as granted.
  */
-export async function refuseLateRejection(
-  tx: TenantTransaction,
-  row: Row,
-  now: Date,
-): Promise<void> {
+export function refuseLateRejection(row: Row, now: Date): void {
   if (row.kind !== 'education_leave') {
     return
   }
 
-  const answerBy = await answerByOf(tx, row)
+  const answerBy = answerByOf(row)
   const today = berlinClock(now).day
 
   if (answerBy !== null && today > answerBy) {
@@ -334,11 +331,13 @@ export async function refuseLateRejection(
   }
 }
 
-/** The last day a request can be turned down, by the law of the person's state on its first day. */
-export async function answerByOf(tx: TenantTransaction, row: Row): Promise<IsoDate | null> {
-  const { rule } = await ruleOfPerson(tx, row.personId, row.firstDay)
-
-  return rule === null ? null : educationLeaveAnswerBy(rule, askedOn(row), row.firstDay)
+/**
+ * The last day a request can be turned down, as it was set when it was asked
+ * for: a state set for the person or the business later does not move it, nor
+ * take away a fiction that has begun.
+ */
+export function answerByOf(row: Pick<Row, 'answerBy'>): IsoDate | null {
+  return row.answerBy
 }
 
 function germanDay(on: IsoDate): string {
@@ -452,19 +451,39 @@ export async function grantDeemedEducationLeave(
           return false
         }
 
-        const answerBy = await answerByOf(tx, row)
+        const answerBy = answerByOf(row)
 
         if (answerBy === null || today <= answerBy) {
           return false
         }
 
-        await refuseOverlap(tx, row.personId, { ...row, state: 'approved' }, row.id)
-        await tx
+        try {
+          await refuseOverlap(tx, row.personId, { ...row, state: 'approved' }, row.id)
+        } catch (error) {
+          // Leave approved meanwhile on the same days: the office has to sort
+          // that out, and the pass says nothing about it each minute.
+          if (error instanceof AbsenceOverlaps) {
+            return false
+          }
+
+          throw error
+        }
+
+        // Still requested and not taken back at the moment of the write: a
+        // withdrawal takes no lock of the person and may come in between.
+        const written = await tx
           .update(absences)
           .set({ state: 'approved', answer: null, decidedBy: null, decidedAt: now })
-          .where(and(eq(absences.id, row.id), eq(absences.state, 'requested')))
+          .where(
+            and(
+              eq(absences.id, row.id),
+              eq(absences.state, 'requested'),
+              isNull(absences.deletedAt),
+            ),
+          )
+          .returning({ id: absences.id })
 
-        return true
+        return written.length > 0
       })
 
       if (done) {

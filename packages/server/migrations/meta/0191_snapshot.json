@@ -1,5 +1,5 @@
 {
-  "id": "8d1b5ddc-02c3-4f30-96ef-bc4796453701",
+  "id": "1d021762-f6b7-4dfb-b771-b8f2bfe01f17",
   "prevId": "3656f529-505e-471b-a0a2-8a0fb469eccc",
   "version": "7",
   "dialect": "postgresql",
@@ -4517,6 +4517,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "answer_by": {
+          "name": "answer_by",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4658,6 +4664,10 @@
         "absences_sickness_entered": {
           "name": "absences_sickness_entered",
           "value": "\"absences\".\"kind\" <> 'sickness' or (\"absences\".\"state\" = 'approved' and \"absences\".\"note\" is null)"
+        },
+        "absences_answer_by_of_a_course": {
+          "name": "absences_answer_by_of_a_course",
+          "value": "\"absences\".\"answer_by\" is null or \"absences\".\"kind\"::text = 'education_leave'"
         },
         "absences_note_fits": {
           "name": "absences_note_fits",

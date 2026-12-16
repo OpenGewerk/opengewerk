@@ -293,16 +293,38 @@ export interface AbsenceCount {
 
 type Counted = Pick<Absence, 'kind' | 'state'> & AbsenceSpan
 
-function sickHalvesOn(absences: readonly Counted[], on: IsoDate): number {
-  let halves = 0
+/** Which halves of a day a span covers: the morning, the afternoon, both or none. */
+function halvesCovered(span: AbsenceSpan, on: IsoDate): { morning: boolean; afternoon: boolean } {
+  if (on < span.firstDay || on > span.lastDay) {
+    return { morning: false, afternoon: false }
+  }
+
+  return {
+    morning: !(on === span.firstDay && span.startsAtNoon),
+    afternoon: !(on === span.lastDay && span.endsAtNoon),
+  }
+}
+
+/**
+ * The halves of a day that leave and an approved sickness share. Only the same
+ * half counts: leave from noon and a sickness until noon share none, as
+ * `overlaps` has it, and a whole day of sickness takes both (#1312).
+ */
+function sickHalvesOn(leave: AbsenceSpan, absences: readonly Counted[], on: IsoDate): number {
+  const own = halvesCovered(leave, on)
+  let morning = false
+  let afternoon = false
 
   for (const absence of absences) {
     if (absence.kind === 'sickness' && absence.state === 'approved') {
-      halves = Math.max(halves, halvesOn(absence, on))
+      const sick = halvesCovered(absence, on)
+
+      morning ||= own.morning && sick.morning
+      afternoon ||= own.afternoon && sick.afternoon
     }
   }
 
-  return halves
+  return (morning ? 1 : 0) + (afternoon ? 1 : 0)
 }
 
 /**
@@ -337,7 +359,7 @@ export function countAbsence(
     working += halves
 
     if (isLeave(absence.kind)) {
-      sick += Math.min(halves, sickHalvesOn(context.others, on))
+      sick += sickHalvesOn(absence, context.others, on)
     }
   }
 

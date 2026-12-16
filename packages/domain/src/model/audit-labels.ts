@@ -770,6 +770,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       answer: 'Antwort',
       decided_by: 'Entschieden von',
       decided_at: 'Entschieden am',
+      answer_by: 'Ablehnen bis',
     },
   },
   leave_entitlements: {

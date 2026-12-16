@@ -14,9 +14,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   kommt aus dem Recht der Länder im Fundament: die Tage je Zeitraum, ob der Zeitraum ein oder zwei Jahre dauert und wo er
   beginnt, die Wartezeit, wie lange vorher anzukündigen ist und bis wann das Büro ablehnen kann. Maßgeblich ist das Land,
   in dem die Person arbeitet; vorgegeben ist das Land des Betriebs, und an den Abwesenheiten einer Person lässt sich ein
-  anderes einstellen. Beantragt wird wie Urlaub, auf der Baustelle mit der Wahl der Art, und das Büro sieht bei jedem
-  Antrag den letzten Tag für eine Ablehnung. Danach lässt sich der Antrag nicht mehr ablehnen, und der Lauf jede Minute
-  trägt ihn als freigegeben ein, weil das Gesetz ihn dann als bewilligt ansieht. Bildungsurlaub zählt nicht auf den
+  anderes einstellen. Beantragt wird wie Urlaub, auf der Baustelle mit der Wahl der Art. Wo das Gesetz eine Bewilligung
+  ohne Antwort kennt (nicht in Bremen, Hamburg, Mecklenburg-Vorpommern, Rheinland-Pfalz, Sachsen-Anhalt und
+  Schleswig-Holstein), sieht das Büro bei jedem Antrag den letzten Tag für eine Ablehnung. Er wird beim Antrag
+  festgehalten, ein später geändertes Land verschiebt ihn nicht. Danach lässt sich der Antrag nicht mehr ablehnen, und
+  der Lauf jede Minute trägt ihn als freigegeben ein, weil das Gesetz ihn dann als bewilligt ansieht. Bildungsurlaub zählt nicht auf den
   Jahresurlaub, im Zeitkonto zählt er wie Urlaub, und ein Tag, an dem jemand krank ist, zählt auch hier nicht. Wer
   weniger als fünf Tage in der Woche arbeitet, hat anteilig weniger Tage, gerundet auf halbe. Wartezeit, späte
   Ankündigung und mehr Tage als der Anspruch sind Hinweise, keine Sperre, weil ein Betrieb freiwillig mehr geben darf.
@@ -189,6 +191,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab
+  Mittag Urlaub und bis Mittag krank teilen keinen halben Tag, gezählt wurde aber, wie viele Hälften jede belegt, nicht
+  welche. Jetzt zählt nur dieselbe Hälfte, beim Urlaub wie beim Bildungsurlaub.
 - Der Dienst für Aktualisierungen entfernt die letzte Ablehnung, sobald ein Update beginnt (#1266). Warum: Sie nennt,
   wer den abgelehnten Auftrag gab, und blieb bisher liegen, bis der nächste Auftrag abgelehnt wurde, nach lauter
   gelungenen Läufen also ohne Ende. Jetzt liegt der Name dort höchstens bis zum nächsten Auftrag, wie im Auftrag selbst.

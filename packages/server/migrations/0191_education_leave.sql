@@ -4,6 +4,10 @@
 -- rollback stops while an absence of the kind is there, and IF NOT EXISTS
 -- lets this migration run again after it.
 --
+-- **The last day for an answer**, `absences.answer_by`: set when somebody
+-- asks for leave for further education, by the law of their state then, so
+-- that a state changed later does not move it; null for every other absence.
+--
 -- **The state of a person**, `person_work_states`: one row for a person, no
 -- row is the state of the business. Written by whoever keeps absences; the
 -- deletion of the file of somebody who left takes it (DELETE), like the
@@ -29,9 +33,11 @@ CREATE TABLE "person_work_states" (
 );
 --> statement-breakpoint
 ALTER TABLE "person_work_states" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "absences" ADD COLUMN "answer_by" date;--> statement-breakpoint
 ALTER TABLE "person_work_states" ADD CONSTRAINT "person_work_states_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "person_work_states" ADD CONSTRAINT "person_work_states_of_somebody_here" FOREIGN KEY ("tenant_id","person_id") REFERENCES "public"."people"("tenant_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "person_work_states_one_a_person" ON "person_work_states" USING btree ("tenant_id","person_id") WHERE "person_work_states"."deleted_at" is null;--> statement-breakpoint
+ALTER TABLE "absences" ADD CONSTRAINT "absences_answer_by_of_a_course" CHECK ("absences"."answer_by" is null or "absences"."kind"::text = 'education_leave');--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "person_work_states" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("person_work_states"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("person_work_states"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
 ALTER TABLE "person_work_states" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON "person_work_states" TO "opengewerk_app";--> statement-breakpoint

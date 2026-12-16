@@ -18,6 +18,8 @@ import {
   absencesKey,
   type AbsenceView,
   askForLeave,
+  type EducationLeaveLaw,
+  type EducationLeaveTerms,
   daysForMe,
   ownYear,
   takeBackRequest,
@@ -314,6 +316,38 @@ function KindChoice({
   )
 }
 
+/**
+ * The terms of a course by the law on its first day, which may not be the law
+ * of today: by when to announce it, and until when the office can turn it
+ * down, which the screen only promises where the law and the day of the
+ * request start such a fiction.
+ */
+function EducationTerms({
+  law,
+  terms,
+}: {
+  readonly law: EducationLeaveLaw
+  readonly terms: EducationLeaveTerms
+}) {
+  return (
+    <Panel>
+      <div className="flex flex-col gap-1">
+        <SiteText size={15}>
+          {`${String(law.noticeWeeks)} Wochen vorher anzukündigen, für diesen Kurs bis ${date(terms.announceBy)}.`}
+        </SiteText>
+        <SiteText muted size={15}>
+          {terms.answerBy === null
+            ? 'Ob der Kurs freigegeben wird, entscheidet das Büro.'
+            : `Lehnt das Büro nicht bis ${date(terms.answerBy)} ab, gilt der Antrag als bewilligt.`}
+        </SiteText>
+        <SiteText muted size={15}>
+          {terms.source}
+        </SiteText>
+      </div>
+    </Panel>
+  )
+}
+
 export function SiteLeaveRequestScreen() {
   const year = Number(today().slice(0, 4))
   const own = useQuery({ queryKey: ownKey(year), queryFn: () => ownYear(year), retry: false })
@@ -444,24 +478,10 @@ export function LeaveRequest() {
           </div>
         </Panel>
       ) : null}
-      {asked === 'education_leave' && law !== null && count.data?.education?.terms ? (
-        <Panel>
-          <div className="flex flex-col gap-1">
-            <SiteText size={15}>
-              {`${String(law.noticeWeeks)} Wochen vorher anzukündigen, für diesen Kurs bis ${date(count.data.education.terms.announceBy)}.`}
-            </SiteText>
-            {law.deemedGranted === 'never' ? null : (
-              <SiteText muted size={15}>
-                {law.deemedGranted === 'after_request'
-                  ? `Antwortet das Büro nicht binnen ${String(law.deemedGrantedWeeks)} Wochen, gilt der Antrag als bewilligt.`
-                  : `Lehnt das Büro nicht spätestens ${String(law.deemedGrantedWeeks)} Wochen vor dem ersten Tag ab, gilt der Antrag als bewilligt.`}
-              </SiteText>
-            )}
-            <SiteText muted size={15}>
-              {law.source}
-            </SiteText>
-          </div>
-        </Panel>
+      {asked === 'education_leave' &&
+      count.data?.education?.facts.law &&
+      count.data.education.terms ? (
+        <EducationTerms law={count.data.education.facts.law} terms={count.data.education.terms} />
       ) : null}
       <TextArea
         label="Notiz an das Büro"

@@ -157,6 +157,31 @@ describe('the year of a person', () => {
   })
 })
 
+describe('a day of leave a sickness touches only at noon (#1312)', () => {
+  it('is not taken off where they share no half, and taken off where they share one', () => {
+    const fromNoon = absence('vacation', 'approved', '2026-12-07', '2026-12-08', {
+      startsAtNoon: true,
+    })
+    const sickMorning = absence('sickness', 'approved', '2026-12-04', '2026-12-07', {
+      endsAtNoon: true,
+    })
+    const sickAfternoon = absence('sickness', 'approved', '2026-12-07', '2026-12-07', {
+      startsAtNoon: true,
+    })
+
+    expect(countAbsence(fromNoon, { others: [sickMorning], times, isHoliday })).toEqual({
+      workingHalfDays: 3,
+      leaveHalfDays: 3,
+      sickHalfDays: 0,
+    })
+    expect(countAbsence(fromNoon, { others: [sickAfternoon], times, isHoliday })).toEqual({
+      workingHalfDays: 3,
+      leaveHalfDays: 2,
+      sickHalfDays: 1,
+    })
+  })
+})
+
 describe('leave for further education (#1294)', () => {
   it('does not take a day the person is sick, like leave', () => {
     const course = absence('education_leave', 'approved', '2026-12-07', '2026-12-11')

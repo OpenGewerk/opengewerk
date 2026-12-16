@@ -61,6 +61,12 @@ export const absences = pgTable(
     answer: text('answer'),
     decidedBy: text('decided_by'),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
+    /**
+     * For a request for leave for further education (#1294), the last day the
+     * office can turn it down, by the law of the person's state when it was
+     * asked for. Kept, so that a state changed later does not move it.
+     */
+    answerBy: date('answer_by'),
     ...timestamps,
     ...syncColumns,
   },
@@ -81,6 +87,11 @@ export const absences = pgTable(
     check(
       'absences_sickness_entered',
       sql`${table.kind} <> 'sickness' or (${table.state} = 'approved' and ${table.note} is null)`,
+    ),
+    check(
+      'absences_answer_by_of_a_course',
+      // As text: the migration that adds the kind cannot use it as a value of the enum yet.
+      sql`${table.answerBy} is null or ${table.kind}::text = 'education_leave'`,
     ),
     check(
       'absences_note_fits',

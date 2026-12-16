@@ -46,7 +46,11 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     about: ['customer', 'contact', 'prospect', 'person'],
     columns: ['customer_id', 'contact_id', 'prospect_id', 'person_id', 'created_by', 'produced_by'],
   },
-  absences: ofPerson('person_id', 'kind', 'first_day', 'last_day', 'note', 'answer', 'decided_by'),
+  // The last day for an answer to a course (#1294) is a day, not somebody.
+  absences: {
+    ...ofPerson('person_id', 'kind', 'first_day', 'last_day', 'note', 'answer', 'decided_by'),
+    notPersonal: ['answer_by'],
+  },
   account_corrections: ofPerson(
     'user_id',
     'name_before',
