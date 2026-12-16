@@ -1,7 +1,6 @@
 import 'fake-indexeddb/auto'
 
 import type { RecordState, RoleKey } from '@opengewerk/domain'
-import { today } from '@opengewerk/platform-web/format'
 import { SyncProvider, openLocalStore } from '@opengewerk/platform-web/sync'
 import { TestServer } from '@opengewerk/platform-web/testing'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -421,14 +420,14 @@ describe('the inspections of the state at a site', () => {
     const last = within(dialog).getByLabelText('Letzte Prüfung')
 
     await user.clear(last)
-    await user.type(last, today())
+    await user.type(last, '2024-06-18')
     await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
 
     expect(
       calls
         .filter((call) => call.key === 'PATCH /sites/s-1/state-duties/d-1')
         .map((call) => call.body),
-    ).toEqual([{ lastInspectedOn: today() }])
+    ).toEqual([{ lastInspectedOn: '2024-06-18' }])
     // The dialog closes, and the card shows the next day the server answered.
     expect(
       await within(await dutiesCard()).findByText((content) => content.includes('16.12.2032')),

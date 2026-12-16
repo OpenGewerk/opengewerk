@@ -18,7 +18,9 @@ unter Hessen. Und wo ein Ort eines Stadtstaats unter einem anderen Land steht, l
 beiden; 22113 umfasst Billstedt und Oststeinbek, GeoNames führt ihn ganz unter Schleswig-Holstein.
 Dazu kommen Codes, deren Teil in einem anderen Land GeoNames gar nicht führt, weil es je Code nur
 die Hauptgemeinde nennt: 69412 (Eberbach, mit Igelsbach in Hessen) und 97896 (Freudenberg, mit
-Kirschfurt in Bayern) bleiben offen. Weitere solche Fälle sind möglich. Das Land aus der
+Kirschfurt in Bayern) bleiben offen. Einzeln genannt wird nur ein Code, den GeoNames irgendwo
+verortet; einer ohne jede verortete Zeile gehört in der Regel einem Großempfänger oder einem
+Postfach und bleibt in einem gemischten Bereich offen. Weitere solche Fälle sind möglich. Das Land aus der
 Postleitzahl ist deshalb nur ein Vorschlag, und das Land, das jemand am Objekt wählt, geht ihm vor.
 
 Daten: GeoNames (geonames.org), lizenziert unter CC BY 4.0

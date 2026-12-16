@@ -40,6 +40,14 @@ describe('the state a postal code lies in', () => {
     expect(federalStateOfPostalCode('12678')).toBe('DE-BE')
   })
 
+  it('names no code on its own that GeoNames places nowhere', () => {
+    // A chamber in North Rhine-Westphalia under 03075 Cottbus, a service centre
+    // in Berlin under 60647 Frankfurt am Main: both have no located row.
+    expect(federalStateOfPostalCode('03075')).toBeNull()
+    expect(federalStateOfPostalCode('60647')).toBeNull()
+    expect(federalStateOfPostalCode('03046')).toBe('DE-BB')
+  })
+
   it('answers nothing for a code that reaches over the border of a city state', () => {
     // GeoNames files 22113 wholly under Schleswig-Holstein, Billstedt included.
     expect(federalStateOfPostalCode('22113')).toBeNull()
