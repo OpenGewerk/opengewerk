@@ -1,4 +1,9 @@
-import { type IsoDate, type RecordState, ruleScopeNames } from '@opengewerk/domain'
+import {
+  type FederalState,
+  type IsoDate,
+  type RecordState,
+  ruleScopeNames,
+} from '@opengewerk/domain'
 import {
   inForce,
   monthsText,
@@ -11,6 +16,7 @@ import {
   stateDutyLongestInterval,
   type StateDutySuggestion,
   stateDutySuggestions,
+  type StateLawInspector,
   stateLawInspectorLabels,
   stateLawInstallationKindLabels,
 } from '@opengewerk/domain/state-duty'
@@ -192,6 +198,9 @@ export function StateDutiesPanel({
       suggestion.conditional ? `Ist die Anlage bauordnungsrechtlich gefordert?` : null,
       inspectors.length > 1 || suggestion.conditional
         ? `Prüfen dürfen ${stateLawInspectorLabels[suggestion.system.inspector]}`
+        : null,
+      suggestion.system.recurringBySkilledPerson === true
+        ? 'Die wiederkehrende Prüfung dürfen auch Sachkundige machen'
         : null,
       suggestion.system.note ?? null,
     ].filter((part): part is string => part !== null)
@@ -423,6 +432,8 @@ export function StateDutiesPanel({
       {taking !== null ? (
         <TakeOverDialog
           siteId={siteId}
+          state={state?.state ?? null}
+          buildingKind={buildingKind}
           suggestion={taking.suggestion}
           installations={installations}
           onClose={() => {
@@ -458,6 +469,18 @@ const yearWords: Readonly<Record<number, string>> = {
 
 function yearsText(years: number): string {
   return yearWords[years] ?? `${String(years)} Jahre`
+}
+
+/** How long the reports are kept, as the ordinance says, or that it says nothing. */
+function retentionText(years: number | null): string {
+  return years === null ? 'Nennt die Verordnung nicht' : `Berichte ${yearsText(years)}`
+}
+
+/** Who may inspect, and that skilled persons may do the recurring inspection where they may. */
+function inspectorText(inspector: StateLawInspector, skilled: boolean): string {
+  const who = stateLawInspectorLabels[inspector]
+
+  return skilled && inspector !== 'skilled_person' ? `${who}; wiederkehrend auch Sachkundige` : who
 }
 
 function installationOptions(installations: readonly RecordState[]) {
@@ -513,11 +536,15 @@ function nextText(last: string, months: number | null): string {
  */
 function TakeOverDialog({
   siteId,
+  state,
+  buildingKind,
   suggestion,
   installations,
   onClose,
 }: {
   readonly siteId: string
+  readonly state: FederalState | null
+  readonly buildingKind: SiteBuildingKind | null
   readonly suggestion: StateDutySuggestion
   readonly installations: readonly RecordState[]
   readonly onClose: () => void
@@ -546,6 +573,10 @@ function TakeOverDialog({
       await takeOverDuty(siteId, {
         ruleKey: suggestion.entry.key,
         systemKind: suggestion.system.kind,
+        // What this dialog shows; the server refuses it once the site says otherwise.
+        state: state ?? suggestion.entry.state,
+        ruleValidFrom: suggestion.entry.validFrom,
+        buildingKind: suggestion.conditional || buildingKind === null ? 'any' : buildingKind,
         installationId: installation === '' ? null : installation,
         lastInspectedOn: last === '' ? null : (last as IsoDate),
         intervalMonths: own ? interval : null,
@@ -572,8 +603,12 @@ function TakeOverDialog({
             },
             {
               label: 'Prüfen dürfen',
-              value: stateLawInspectorLabels[suggestion.system.inspector],
+              value: inspectorText(
+                suggestion.system.inspector,
+                suggestion.system.recurringBySkilledPerson === true,
+              ),
             },
+            { label: 'Aufbewahrung', value: retentionText(suggestion.entry.retentionYears) },
             { label: 'Fundstelle', value: suggestion.entry.source },
           ]}
         />
@@ -688,10 +723,18 @@ function ChangeDialog({
     setBusy(true)
 
     try {
+      // Only what changed in this dialog, so that it writes nothing back that
+      // somebody else changed since it opened.
       await changeDuty(siteId, duty.id, {
-        installationId: installation === '' ? null : installation,
-        lastInspectedOn: last === '' ? null : (last as IsoDate),
-        ...(duty.intervalFromOrdinance ? {} : { intervalMonths: interval }),
+        ...(installation === (duty.installationId ?? '')
+          ? {}
+          : { installationId: installation === '' ? null : installation }),
+        ...(last === (duty.lastInspectedOn ?? '')
+          ? {}
+          : { lastInspectedOn: last === '' ? null : (last as IsoDate) }),
+        ...(duty.intervalFromOrdinance || interval === duty.intervalMonths
+          ? {}
+          : { intervalMonths: interval }),
       })
       await queries.invalidateQueries({ queryKey: dutiesKey(siteId) })
       onClose()
@@ -731,7 +774,11 @@ function ChangeDialog({
                 ? monthsText(duty.intervalMonths)
                 : 'Nennt die Verordnung nicht',
             },
-            { label: 'Prüfen dürfen', value: stateLawInspectorLabels[duty.inspector] },
+            {
+              label: 'Prüfen dürfen',
+              value: inspectorText(duty.inspector, duty.recurringBySkilledPerson),
+            },
+            { label: 'Aufbewahrung', value: retentionText(duty.retentionYears) },
             { label: 'Fundstelle', value: duty.source },
             { label: 'Übernommen am', value: date(duty.takenOverOn) },
           ]}

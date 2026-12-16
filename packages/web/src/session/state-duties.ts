@@ -16,6 +16,10 @@ export interface SiteStateDutyEntry extends SiteStateDuty {
 export interface TakeOver {
   readonly ruleKey: string
   readonly systemKind: string
+  /** The state, the version and the kind of building the dialog showed it for. */
+  readonly state: string
+  readonly ruleValidFrom: string
+  readonly buildingKind: string
   readonly installationId: string | null
   readonly lastInspectedOn: IsoDate | null
   /** Only where the ordinance names no interval. */

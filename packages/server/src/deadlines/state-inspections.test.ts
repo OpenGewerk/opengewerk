@@ -132,6 +132,21 @@ describe('an inspection of a state taken over at a site', () => {
     expect(await kept(south)).toEqual([])
   })
 
+  it('reminds ninety days ahead, and not a day before', async () => {
+    await aDuty({})
+    await runDeadlinesOf({ database }, north, early)
+
+    // Due on the 20th of February 2028; ninety days before is the 22nd of November.
+    expect(
+      await runDeadlinesOf({ database }, north, new Date('2027-11-21T08:00:00Z')),
+    ).toMatchObject({ reminded: 0 })
+    expect(await kept()).toEqual([expect.objectContaining({ remindedFor: null })])
+    expect(
+      await runDeadlinesOf({ database }, north, new Date('2027-11-22T08:00:00Z')),
+    ).toMatchObject({ reminded: 1 })
+    expect(await kept()).toEqual([expect.objectContaining({ remindedFor: '2028-02-20' })])
+  })
+
   it('is due on the day it was taken over without a last inspection', async () => {
     await aDuty({ last: null })
     await runDeadlinesOf({ database }, north, early)

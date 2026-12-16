@@ -285,6 +285,38 @@ describe('taking an inspection of a state over at a site', () => {
       .expect(422)
   })
 
+  it('refuses what the dialog showed once the site has changed since', async () => {
+    const shown = {
+      ...fireAlarm,
+      state: 'DE-NW',
+      ruleValidFrom: '2009-12-28',
+      buildingKind: 'retail',
+    }
+
+    await http()
+      .patch(`/sites/${market}`)
+      .set('x-test-identity', office())
+      .send({ federalState: 'DE-HH' })
+      .expect(200)
+    const answer = await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send(shown)
+      .expect(409)
+    expect(refusal(answer)).toContain('seit der Vorschlag angezeigt wurde')
+
+    await http()
+      .patch(`/sites/${market}`)
+      .set('x-test-identity', office())
+      .send({ federalState: null })
+      .expect(200)
+    await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send(shown)
+      .expect(201)
+  })
+
   it('refuses a last inspection in the future', async () => {
     await http()
       .post(`/sites/${market}/state-duties`)

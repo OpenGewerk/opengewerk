@@ -257,6 +257,8 @@ describe('the state and the kind of building at a site', () => {
 
     expect(screen.queryByRole('region', { name: 'Prüfpflichten des Landes' })).toBeNull()
     expect(screen.queryByText(/Rauchwarnmelder/)).toBeNull()
+    // The kind stays stored, and neither the header nor the facts name it.
+    expect(screen.queryByText('Verkaufsstätte')).toBeNull()
   })
 
   it('still shows a duty taken over before the site moved abroad, to change or remove', async () => {
@@ -329,6 +331,9 @@ describe('the inspections of the state at a site', () => {
       {
         ruleKey: 'technical_installations',
         systemKind: 'fire_alarm',
+        state: 'DE-NW',
+        ruleValidFrom: '2009-12-28',
+        buildingKind: 'retail',
         installationId: 'i-1',
         lastInspectedOn: '2024-06-18',
         intervalMonths: null,
@@ -367,6 +372,9 @@ describe('the inspections of the state at a site', () => {
       {
         ruleKey: 'safety_installations',
         systemKind: 'lightning_protection',
+        state: 'DE-BY',
+        ruleValidFrom: '2018-09-01',
+        buildingKind: 'school',
         installationId: 'i-1',
         lastInspectedOn: null,
         intervalMonths: 48,
@@ -420,7 +428,7 @@ describe('the inspections of the state at a site', () => {
       calls
         .filter((call) => call.key === 'PATCH /sites/s-1/state-duties/d-1')
         .map((call) => call.body),
-    ).toEqual([{ installationId: 'i-1', lastInspectedOn: today() }])
+    ).toEqual([{ lastInspectedOn: today() }])
     // The dialog closes, and the card shows the next day the server answered.
     expect(
       await within(await dutiesCard()).findByText((content) => content.includes('16.12.2032')),

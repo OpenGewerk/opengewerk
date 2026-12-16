@@ -430,6 +430,9 @@ export function SiteScreen() {
 
   const customerId = String(site['customerId'])
   const law = siteLaw(site)
+  // The kind of a special building is one the German states name; abroad the
+  // form leaves it out, and so does the page.
+  const shownKind = (maybeText(site, 'country') ?? 'DE') === 'DE' ? law.buildingKind : null
   const offline = client.needsConnection('sites') && !status.online
   const held = tagged.get(siteId)?.ids ?? []
   const names = tagged.get(siteId)?.names ?? []
@@ -485,8 +488,8 @@ export function SiteScreen() {
           ...(customer ? [{ to: `/kunden/${customerId}`, label: text(customer, 'name') }] : []),
         ]}
         badges={
-          law.buildingKind === null ? undefined : (
-            <Status tone="neutral">{siteBuildingKindLabels[law.buildingKind]}</Status>
+          shownKind === null ? undefined : (
+            <Status tone="neutral">{siteBuildingKindLabels[shownKind]}</Status>
           )
         }
         tags={
@@ -750,9 +753,9 @@ export function SiteScreen() {
                     ...(stateFact(site) === null
                       ? []
                       : [{ label: 'Bundesland', value: stateFact(site) }]),
-                    ...(law.buildingKind === null
+                    ...(shownKind === null
                       ? []
-                      : [{ label: 'Gebäudeart', value: siteBuildingKindLabels[law.buildingKind] }]),
+                      : [{ label: 'Gebäudeart', value: siteBuildingKindLabels[shownKind] }]),
                     { label: 'Notizen', value: maybeText(site, 'notes') },
                   ]}
                 />

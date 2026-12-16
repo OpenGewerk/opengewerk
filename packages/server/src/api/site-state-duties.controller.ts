@@ -42,6 +42,8 @@ export interface SiteStateDutyEntry extends Omit<DutyRow, 'tenantId' | 'deletedA
 }
 
 const taken = 'Diese Prüfpflicht ist am Objekt schon übernommen.'
+const changedSince =
+  'Am Objekt hat sich Bundesland oder Gebäudeart geändert, seit der Vorschlag angezeigt wurde. Sieh ihn dir noch einmal an.'
 
 /**
  * The installation a duty hangs on counts while it lives and stands at the
@@ -268,6 +270,15 @@ export class SiteStateDutiesController {
 
         if ('problem' in judged) {
           throw new UnprocessableEntityException(judged.problem)
+        }
+
+        // What the dialog showed, where it says so: a state or a kind changed
+        // at the site in the meantime, or another version of the package, makes
+        // it another duty than the one the office looked at.
+        for (const field of ['state', 'ruleValidFrom', 'buildingKind'] as const) {
+          if (field in sent && sent[field] !== judged.duty[field]) {
+            throw new ConflictException(changedSince)
+          }
         }
 
         const installation = await installationOf(tx, site.id, sent['installationId'])

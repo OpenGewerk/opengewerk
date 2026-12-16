@@ -22,7 +22,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   zählen dabei nicht, und ein Code, der über die Grenze eines Stadtstaats reicht, bleibt ebenfalls offen. Eine Pflicht
   hängt wahlweise an einer Anlage des Objekts; wird die Anlage gelöscht oder an ein anderes Objekt verschoben, erinnert
   die Pflicht ohne sie weiter. Je Objekt, Eintrag der Verordnung und Anlagenart gibt es vorerst eine Pflicht, mehrere
-  Anlagen derselben Art mit eigenem Prüftermin kommen mit #1304. Fachlich abgenommen ist das Landesrecht noch nicht, und
+  Anlagen derselben Art mit eigenem Prüftermin kommen mit #1304. Erledigt das Büro eine solche Frist, erinnert die nächste
+  erst, wenn es am Objekt die neue letzte Prüfung einträgt; dass das Erledigen danach fragt, kommt mit #1307. Fachlich abgenommen ist das Landesrecht noch nicht, und
   die Karte sagt das.
 - Das Recht der Länder für alle 16 Länder im Fundament (#1292, ADR 0018): die gesetzlichen Feiertage, die Prüfung technischer
   Anlagen nach dem Bauordnungsrecht, die Rauchwarnmelder der Landesbauordnungen, die Solarpflicht und der
