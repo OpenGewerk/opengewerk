@@ -338,6 +338,8 @@ describe('a request on site', () => {
     await waitFor(() => {
       expect(calls.some((call) => call.path === '/absences/mine?year=2026')).toBe(true)
     })
+    // Past the answer and the render after it, so that the absence below is the loaded one.
+    await new Promise((resolve) => setTimeout(resolve, 100))
     expect(await screen.findByRole('button', { name: 'Beantragen' })).toBeTruthy()
     expect(screen.queryByRole('radio', { name: /Bildungsurlaub/ })).toBeNull()
 

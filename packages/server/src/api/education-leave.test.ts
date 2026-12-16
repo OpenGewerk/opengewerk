@@ -388,17 +388,18 @@ describe('a request the office did not answer in time', () => {
   it('keeps its last day for an answer when the state of the person changes afterwards', async () => {
     const asked = await send('post', '/absences/mine', course('2027-06-28', '2027-06-29'), anna)
 
-    expect(
-      (
-        await admin.query<{ day: string }>(
-          'select answer_by::text as day from absences where id = $1',
-          [asked.id],
-        )
-      ).rows[0]?.day,
-    ).not.toBeNull()
+    expect(await answerByOf(asked.id)).not.toBeNull()
     await askedOn(asked.id, '2026-10-01')
     // Bayern knows no such leave; the fiction begun under the law of Baden-Württemberg stays.
     await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-BY' }, office)
+
+    expect(await answerByOf(asked.id)).toBe('2026-10-29')
+
+    const listed = (
+      (await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]
+    ).find((one) => one['id'] === asked.id)
+
+    expect(listed).toMatchObject({ terms: { answerBy: '2026-10-29' } })
     await send('post', `/absences/${asked.id}/reject`, { answer: 'Zu viel los.' }, office, 400)
     await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
     await takeOut(asked.id)

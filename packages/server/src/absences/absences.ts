@@ -271,17 +271,27 @@ async function withTerms<View extends AbsenceView>(
 
     const { rule } = await ruleOfPerson(tx, person.id, view.firstDay)
 
-    out.push(
-      rule === null
-        ? view
-        : {
-            ...view,
-            terms: {
-              ...termsOf(rule, view, askedOn(row), person.joinedOn),
-              answerBy: row.answerBy,
-            },
-          },
-    )
+    if (rule !== null) {
+      out.push({
+        ...view,
+        terms: { ...termsOf(rule, view, askedOn(row), person.joinedOn), answerBy: row.answerBy },
+      })
+    } else if (row.answerBy !== null) {
+      // The person works in a state without such a law by now; the day kept
+      // with the request still holds, and the screens are to know it.
+      out.push({
+        ...view,
+        terms: {
+          announceBy: view.firstDay,
+          late: false,
+          answerBy: row.answerBy,
+          early: false,
+          source: 'Gesetz des Landes beim Antrag',
+        },
+      })
+    } else {
+      out.push(view)
+    }
   }
 
   return out
@@ -657,6 +667,8 @@ export async function enter(
   const person = await personOf(tx, typeof input.personId === 'string' ? input.personId : '')
 
   if (values.kind === 'education_leave') {
+    // Under the lock of the person, which setting the state takes as well.
+    await holdAbsencesOf(tx, person.id)
     await refuseWithoutLaw(tx, person.id, values.firstDay)
   }
 
@@ -721,7 +733,7 @@ export async function change(tx: TenantTransaction, id: string, input: AbsenceIn
     // decides it, and the person asks again for other days.
     if (row.state === 'requested') {
       throw new AbsenceRefused(
-        'Ein offener Antrag auf Bildungsurlaub lässt sich nicht ändern. Gib ihn frei oder lehne ihn ab; für andere Tage beantragt die Person neu.',
+        'Ein offener Antrag auf Bildungsurlaub lässt sich nicht ändern. Geben Sie ihn frei oder lehnen Sie ihn ab; für andere Tage beantragt die Person neu.',
       )
     }
 
@@ -877,6 +889,10 @@ export async function requestLeave(
   }
 
   const values = checked(input, requestedKind(input.kind))
+
+  // The state is read under the lock of the person, which setting it takes as well.
+  await holdAbsencesOf(tx, person.id)
+
   // The last day the office can turn a course down, by the law of the state
   // the person works in now (#1294), kept with the request.
   const answerBy =
