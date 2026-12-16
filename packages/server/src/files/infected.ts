@@ -108,90 +108,95 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
     let told: readonly { readonly userId: string; readonly finding: string }[]
     let failed: { readonly error: unknown } | null = null
 
-    try {
-      told = await database.forTenant(
-        { tenantId: identity.tenantId, reason: 'virus-scan' },
-        async (tx) => {
-          // One deadline over every wait of the task, asked again before each
-          // statement that may wait (CodeRabbit on #1302).
-          const deadline = tellingDeadline()
+    // One deadline over every wait of the task, asked again before each
+    // statement that may wait, a second try after midnight included
+    // (CodeRabbit on #1302).
+    const deadline = tellingDeadline()
+    // Thrown where midnight passed while the task was written: it is taken
+    // back and written again for the new day.
+    const dayTurned = new Error('day turned')
 
+    const writeTasks = () =>
+      database.forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) => {
+        await withinTellingLimits(tx, deadline)
+        // One at a time per business, so that two files at once land in the
+        // same task and not in two.
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`infected:${identity.tenantId}`}, 0))`,
+        )
+        // After the lock, which may have waited past midnight: the task is
+        // the one of the day it is written on, for who leads the business
+        // on it (CodeRabbit on #1302).
+        const today = todayInGermany()
+        toldOn = today
+        await withinTellingLimits(tx, deadline)
+        const leads = await leadsOn(tx, identity.tenantId, today)
+        const firsts = new Map<string, string>()
+
+        for (const lead of leads) {
           await withinTellingLimits(tx, deadline)
-          // One at a time per business, so that two files at once land in the
-          // same task and not in two.
-          await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtextextended(${`infected:${identity.tenantId}`}, 0))`,
-          )
-          // After the lock, which may have waited past midnight: the task is
-          // the one of the day it is written on, for who leads the business
-          // on it (CodeRabbit on #1302).
-          const today = todayInGermany()
-          toldOn = today
-          await withinTellingLimits(tx, deadline)
-          const leads = await leadsOn(tx, identity.tenantId, today)
-          const firsts = new Map<string, string>()
-
-          for (const lead of leads) {
-            await withinTellingLimits(tx, deadline)
-            // Today's task, done or not: a finding after it was ticked off goes
-            // into it and opens it again, so that a day keeps one task.
-            const [open] = await tx
-              .select({ id: tasks.id, notes: tasks.notes, status: tasks.status })
-              .from(tasks)
-              .where(
-                and(
-                  eq(tasks.tenantId, identity.tenantId),
-                  eq(tasks.assigneeUserId, lead.userId),
-                  eq(tasks.title, infectedFileTaskTitle),
-                  eq(tasks.dueOn, today),
-                  isNull(tasks.createdBy),
-                  isNull(tasks.deletedAt),
-                ),
-              )
-              .limit(1)
-
-            await withinTellingLimits(tx, deadline)
-
-            firsts.set(
-              lead.userId,
-              (open?.notes ?? '').split('\n').find((entry) => entry.startsWith('- ')) ?? line,
+          // Today's task, done or not: a finding after it was ticked off goes
+          // into it and opens it again, so that a day keeps one task.
+          const [open] = await tx
+            .select({ id: tasks.id, notes: tasks.notes, status: tasks.status })
+            .from(tasks)
+            .where(
+              and(
+                eq(tasks.tenantId, identity.tenantId),
+                eq(tasks.assigneeUserId, lead.userId),
+                eq(tasks.title, infectedFileTaskTitle),
+                eq(tasks.dueOn, today),
+                isNull(tasks.createdBy),
+                isNull(tasks.deletedAt),
+              ),
             )
+            .limit(1)
 
-            if (!open) {
-              await tx.insert(tasks).values({
-                tenantId: identity.tenantId,
-                title: infectedFileTaskTitle,
-                notes: `${infectedFileIntro}\n\n${line}`,
-                dueOn: today,
-                assigneeUserId: lead.userId,
-              })
-            } else {
-              // Named already: a line that ends in its checksum.
-              const known = (open.notes ?? '')
-                .split('\n')
-                .some(
-                  (entry) => entry.startsWith('- ') && entry.endsWith(`Prüfsumme ${file.sha256}`),
-                )
+          await withinTellingLimits(tx, deadline)
 
-              // A file already named opens a ticked-off task again all the same,
-              // since it came again; one still open is left as it is.
-              if (!known || open.status === 'done') {
-                await tx
-                  .update(tasks)
-                  .set({
-                    notes: known ? open.notes : withFinding(open.notes ?? infectedFileIntro, line),
-                    status: 'open',
-                  })
-                  .where(eq(tasks.id, open.id))
-              }
+          firsts.set(lead.userId, firstFindingIn(open?.notes) ?? line)
+
+          if (!open) {
+            await tx.insert(tasks).values({
+              tenantId: identity.tenantId,
+              title: infectedFileTaskTitle,
+              notes: `${infectedFileIntro}\n\n${line}`,
+              dueOn: today,
+              assigneeUserId: lead.userId,
+            })
+          } else {
+            // Named already: a line that ends in its checksum.
+            const known = (open.notes ?? '')
+              .split('\n')
+              .some((entry) => entry.startsWith('- ') && entry.endsWith(`Prüfsumme ${file.sha256}`))
+
+            // A file already named opens a ticked-off task again all the same,
+            // since it came again; one still open is left as it is.
+            if (!known || open.status === 'done') {
+              await tx
+                .update(tasks)
+                .set({
+                  notes: known ? open.notes : withFinding(open.notes ?? infectedFileIntro, line),
+                  status: 'open',
+                })
+                .where(eq(tasks.id, open.id))
             }
           }
+        }
 
-          return leads.map((lead) => ({
-            userId: lead.userId,
-            finding: firsts.get(lead.userId) ?? line,
-          }))
-        },
+        if (todayInGermany() !== today) {
+          throw dayTurned
+        }
+
+        return leads.map((lead) => ({
+          userId: lead.userId,
+          finding: firsts.get(lead.userId) ?? line,
+        }))
+      })
+
+    try {
+      told = await writeTasks().catch((error: unknown) =>
+        error === dayTurned ? writeTasks() : Promise.reject(error),
       )
     } catch (error) {
       // The task could not be written, its lock held too long perhaps: the
@@ -203,10 +208,32 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
         .forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) => {
           await withinTellingLimits(tx)
 
-          return (await leadsOn(tx, identity.tenantId, toldOn)).map((lead) => ({
-            userId: lead.userId,
-            finding: line,
-          }))
+          const leads = await leadsOn(tx, identity.tenantId, toldOn)
+          const named: { userId: string; finding: string }[] = []
+
+          // The first finding of a task of the day there is, as the mail
+          // names it on the way the task was written (CodeRabbit on #1302).
+          for (const lead of leads) {
+            await withinTellingLimits(tx)
+            const [open] = await tx
+              .select({ notes: tasks.notes })
+              .from(tasks)
+              .where(
+                and(
+                  eq(tasks.tenantId, identity.tenantId),
+                  eq(tasks.assigneeUserId, lead.userId),
+                  eq(tasks.title, infectedFileTaskTitle),
+                  eq(tasks.dueOn, toldOn),
+                  isNull(tasks.createdBy),
+                  isNull(tasks.deletedAt),
+                ),
+              )
+              .limit(1)
+
+            named.push({ userId: lead.userId, finding: firstFindingIn(open?.notes) ?? line })
+          }
+
+          return named
         })
         .catch((reading: unknown) => {
           console.error('Wer den Betrieb führt, ließ sich für die Meldung nicht lesen.', reading)
@@ -225,6 +252,11 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       throw failed.error
     }
   }
+}
+
+/** The first finding a task names, its first line that starts as a finding does. */
+function firstFindingIn(notes: string | null | undefined): string | null {
+  return (notes ?? '').split('\n').find((entry) => entry.startsWith('- ')) ?? null
 }
 
 /** Who leads the business on a day: the owners not shut out and not past their last day. */
