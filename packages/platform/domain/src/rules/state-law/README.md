@@ -11,6 +11,14 @@ geladen am 15.12.2026. Übernommen sind nur die dreistelligen Bereiche, die ganz
 liegen, und in den übrigen Bereichen die fünfstelligen Codes mit genau einem Land. Ein Code, der in
 zwei Ländern liegt, fehlt.
 
+Zwei Arten von Zeilen aus GeoNames zählen dabei nicht so, wie sie dort stehen. Die eigenen Codes
+von Großempfängern (eine Firma oder ein Amt als Ort, ohne Angabe der Genauigkeit) bleiben weg: An
+ihnen steht kein Gebäude, und GeoNames führt sie oft unter dem Land des Firmensitzes, 12678 etwa
+unter Hessen. Und wo ein Ort eines Stadtstaats unter einem anderen Land steht, liegt der Code in
+beiden; 22113 umfasst Billstedt und Oststeinbek, GeoNames führt ihn ganz unter Schleswig-Holstein.
+Weitere Fehler der Quelle sind möglich. Das Land aus der Postleitzahl ist deshalb nur ein
+Vorschlag, und das Land, das jemand am Objekt wählt, geht ihm vor.
+
 Daten: GeoNames (geonames.org), lizenziert unter CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/). Die Tabelle ist gegenüber dem Original verkürzt und
 umgeformt. Sie steht unter dieser Lizenz, nicht unter der AGPL-3.0 des übrigen Repositorys.

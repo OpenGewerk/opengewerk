@@ -82,8 +82,20 @@ describe('the state of a site (#1293)', () => {
   })
 
   it('offers every kind of building but the rule for all of them', () => {
-    expect(siteBuildingKinds).not.toContain('any')
-    expect(siteBuildingKinds).toContain('retail')
+    expect([...siteBuildingKinds]).toEqual([
+      'high_rise',
+      'retail',
+      'assembly',
+      'hospital',
+      'care',
+      'accommodation',
+      'school',
+      'garage',
+      'industrial_hall',
+      'exhibition',
+      'escape_stairway',
+      'special',
+    ])
   })
 })
 
@@ -111,7 +123,7 @@ describe('the inspections a state suggests at a site (#1293)', () => {
 
   it('leaves out what is taken over, and nothing else', () => {
     const suggested = stateDutySuggestions(own, 'DE-NW', 'garage', day, [
-      { ruleKey: 'sonderbau', systemKind: 'fire_alarm' },
+      { state: 'DE-NW', ruleKey: 'sonderbau', systemKind: 'fire_alarm' },
     ])
 
     expect(suggested.map((one) => one.system.kind)).toEqual([
@@ -120,9 +132,19 @@ describe('the inspections a state suggests at a site (#1293)', () => {
     ])
   })
 
+  it('counts nothing taken over under another state', () => {
+    const before = stateDutySuggestions(own, 'DE-NW', 'garage', day, [])
+    const suggested = stateDutySuggestions(own, 'DE-NW', 'garage', day, [
+      { state: 'DE-HH', ruleKey: 'sonderbau', systemKind: 'fire_alarm' },
+    ])
+
+    expect(suggested).toEqual(before)
+    expect(suggested.map((one) => one.system.kind)).toContain('fire_alarm')
+  })
+
   it('does not ask under the rule for all buildings what the site already has a duty for', () => {
     const suggested = stateDutySuggestions(own, 'DE-NW', null, day, [
-      { ruleKey: 'sonderbau', systemKind: 'fire_alarm' },
+      { state: 'DE-NW', ruleKey: 'sonderbau', systemKind: 'fire_alarm' },
     ])
 
     expect(suggested.map((one) => one.system.kind)).toEqual(['ventilation'])

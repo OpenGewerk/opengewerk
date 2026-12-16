@@ -16,8 +16,8 @@ import { type DeadlineRow, runDeadlinesOf } from './engine.js'
  * The inspections of a state's ordinance taken over at a site as deadlines
  * (#1293), run against a database: due an interval after the last
  * inspection, or on the day taken over without one, the owner's, ninety days
- * ahead. A new last inspection moves it; the duty removed or its site,
- * customer or installation deleted lets it drop.
+ * ahead. A new last inspection moves it; the duty removed or its site or
+ * customer deleted lets it drop, its installation deleted or moved does not.
  */
 
 const north = newId<'tenant'>() as TenantId
@@ -127,7 +127,8 @@ describe('an inspection of a state taken over at a site', () => {
         status: 'open',
       }),
     ])
-    // Only in its own business.
+    // Only in its own business, also when the other one runs.
+    expect(await runDeadlinesOf({ database }, south, early)).toMatchObject({ created: 0 })
     expect(await kept(south)).toEqual([])
   })
 
@@ -138,6 +139,8 @@ describe('an inspection of a state taken over at a site', () => {
     expect(await kept()).toEqual([
       expect.objectContaining({ anchorOn: '2026-12-15', dueOn: '2026-12-15' }),
     ])
+    // Its reminder day lies ninety days back, and it is reminded of all the same.
+    expect(await kept()).toEqual([expect.objectContaining({ remindedFor: '2026-12-15' })])
   })
 
   it('names the installation it hangs on', async () => {
@@ -177,17 +180,15 @@ describe('an inspection of a state taken over at a site', () => {
     expect((await kept()).filter((row) => row.status === 'open')).toEqual([])
   })
 
-  it('drops with its site, with its customer and with the installation it hangs on', async () => {
+  it('drops with its site, with its customer', async () => {
     for (const [table, id] of [
       ['sites', place.site],
       ['customers', place.customer],
-      ['installations', place.installation],
     ] as const) {
       await admin.query(
         `begin; set local session_replication_role = replica;
          delete from deadlines; delete from site_state_duties;
-         update sites set deleted_at = null; update customers set deleted_at = null;
-         update installations set deleted_at = null; commit;`,
+         update sites set deleted_at = null; update customers set deleted_at = null; commit;`,
       )
       await aDuty({ installation: place.installation })
       await runDeadlinesOf({ database }, north, early)
@@ -200,6 +201,46 @@ describe('an inspection of a state taken over at a site', () => {
         (await kept()).filter((row) => row.status === 'open'),
         table,
       ).toEqual([])
+    }
+  })
+
+  it('goes on reminding without its installation, deleted or moved to another site', async () => {
+    const other = newId<'site'>()
+
+    await admin.query(
+      `insert into sites (id, tenant_id, customer_id, designation) values ($1, $2, $3, 'Lager Ehrenfeld')`,
+      [other, north, place.customer],
+    )
+
+    for (const change of [
+      `update installations set deleted_at = now() where id = $1`,
+      `update installations set site_id = '${other}' where id = $1`,
+    ]) {
+      await admin.query(
+        `begin; set local session_replication_role = replica;
+         delete from deadlines; delete from site_state_duties;
+         update installations set deleted_at = null, site_id = '${place.site}'; commit;`,
+      )
+      const duty = await aDuty({ installation: place.installation })
+      await runDeadlinesOf({ database }, north, early)
+      expect(await kept()).toEqual([
+        expect.objectContaining({ installationId: place.installation }),
+      ])
+
+      await admin.query(change, [place.installation])
+      await runDeadlinesOf({ database }, north, early)
+
+      expect(
+        (await kept()).filter((row) => row.status === 'open'),
+        change,
+      ).toEqual([
+        expect.objectContaining({
+          sourceId: duty,
+          siteId: place.site,
+          installationId: null,
+          sourceLabel: 'Brandmeldeanlagen am Objekt Markt Lindenthal',
+        }),
+      ])
     }
   })
 })

@@ -630,7 +630,12 @@ export function SiteScreen() {
               </TablePanel>
             )}
 
-            <StateDutiesPanel siteId={siteId} site={site} installations={installations} />
+            <StateDutiesPanel
+              key={siteId}
+              siteId={siteId}
+              site={site}
+              installations={installations}
+            />
 
             <AppliancesPanel siteId={siteId} />
 

@@ -34,6 +34,8 @@ let counter = 0
 let roles: RoleKey[]
 let calls: { key: string; body: unknown }[]
 let duties: unknown[]
+let failDuties: boolean
+let holdPosts: boolean
 
 const market: RecordState = {
   id: 's-1',
@@ -136,6 +138,8 @@ beforeEach(() => {
   roles = ['office']
   calls = []
   duties = [electrical]
+  failDuties = false
+  holdPosts = false
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: /min-width:\s*(37\.5|64)rem/.test(query),
     media: query,
@@ -162,11 +166,11 @@ beforeEach(() => {
     }
 
     if (key === 'GET /sites/s-1/state-duties') {
-      return answer(duties)
+      return failDuties ? answer({ message: 'Der Server antwortet nicht.' }, 500) : answer(duties)
     }
 
     if (key === 'POST /sites/s-1/state-duties') {
-      return answer({ ...electrical, id: 'd-2' }, 201)
+      return holdPosts ? new Promise<Response>(() => {}) : answer({ ...electrical, id: 'd-2' }, 201)
     }
 
     if (key.startsWith('PATCH /sites/s-1/state-duties/')) {
@@ -243,6 +247,24 @@ describe('the state and the kind of building at a site', () => {
 
     expect(screen.queryByRole('region', { name: 'Prüfpflichten des Landes' })).toBeNull()
     expect(screen.queryByText(/Rauchwarnmelder/)).toBeNull()
+  })
+
+  it('still shows a duty taken over before the site moved abroad, to change or remove', async () => {
+    await mount({ ...market, country: 'AT', postalCode: '1010' })
+    const card = await dutiesCard()
+
+    expect(await within(card).findByText('Elektrische Anlagen')).toBeTruthy()
+    expect(
+      within(card).getByRole('button', { name: 'Elektrische Anlagen bearbeiten' }),
+    ).toBeTruthy()
+  })
+
+  it('says the duties failed to load rather than that the state is open', async () => {
+    failDuties = true
+    await mount({ ...market, postalCode: null })
+
+    expect(await screen.findByText(/lassen sich gerade nicht laden/)).toBeTruthy()
+    expect(screen.queryByText(/Die Postleitzahl sagt nicht/)).toBeNull()
   })
 })
 
@@ -327,17 +349,43 @@ describe('the inspections of the state at a site', () => {
     expect((take as HTMLButtonElement).disabled).toBe(true)
 
     await user.type(within(dialog).getByLabelText(/^Frist/), '48')
+    await user.selectOptions(within(dialog).getByLabelText('Anlage'), 'i-1')
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Nächste Prüfung').value).toBe('Sofort')
     await user.click(take)
 
     expect(posted().map((call) => call.body)).toEqual([
       {
         ruleKey: 'safety_installations',
         systemKind: 'lightning_protection',
-        installationId: null,
+        installationId: 'i-1',
         lastInspectedOn: null,
         intervalMonths: 48,
       },
     ])
+  })
+
+  it('sends a duty once while its answer is outstanding', async () => {
+    holdPosts = true
+    await mount()
+    const card = await dutiesCard()
+    const user = userEvent.setup()
+
+    await user.click(
+      await within(card).findByRole('button', { name: /weitere Anlagen der Verordnung anzeigen/ }),
+    )
+    const row = within(card).getByText('Brandmeldeanlagen').closest('li')
+    await user.click(within(row as HTMLElement).getByRole('button', { name: 'Übernehmen' }))
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Prüfpflicht übernehmen: Brandmeldeanlagen',
+    })
+    const take = within(dialog).getByRole('button', { name: 'Übernehmen' })
+
+    await user.click(take)
+    await user.click(take)
+
+    expect(posted()).toHaveLength(1)
+    expect(take.getAttribute('aria-disabled')).toBe('true')
   })
 
   it('moves a duty taken over with a new last inspection', async () => {

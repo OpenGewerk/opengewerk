@@ -1106,9 +1106,10 @@ export const openReceivables: SourceQuery<DeadlineValues> = async (tx) => {
  * "Brandmeldeanlagen am Objekt Markt Lindenthal", or by the installation it
  * hangs on where it hangs on one. Due an interval after the last inspection,
  * or on the day it was taken over where none is known (`stateDutyDueOn`); a
- * new last inspection moves it, and the duty removed or its site, customer or
- * installation deleted lets it drop. The duty names nobody, so the kind gives
- * it to the owner.
+ * new last inspection moves it, and the duty removed or its site or customer
+ * deleted lets it drop. The installation counts while it lives at the duty's
+ * site; deleted or moved, the duty goes on reminding without it. The duty
+ * names nobody, so the kind gives it to the owner.
  */
 export const stateInspectionsDue: SourceQuery<DeadlineValues> = async (tx) => {
   const { rows } = await tx.execute<{
@@ -1129,9 +1130,9 @@ export const stateInspectionsDue: SourceQuery<DeadlineValues> = async (tx) => {
       from site_state_duties d
       join sites s on s.id = d.site_id and s.deleted_at is null
       join customers c on c.id = s.customer_id and c.deleted_at is null
-      left join installations i on i.id = d.installation_id
-     where d.deleted_at is null
-       and (d.installation_id is null or i.deleted_at is null)`)
+      left join installations i
+        on i.id = d.installation_id and i.site_id = d.site_id and i.deleted_at is null
+     where d.deleted_at is null`)
 
   return rows.map((row) => {
     const lastInspectedOn = row.last_inspected_on as IsoDate | null

@@ -43,12 +43,24 @@ export interface SiteStateDutyEntry extends Omit<DutyRow, 'tenantId' | 'deletedA
 
 const taken = 'Diese Prüfpflicht ist am Objekt schon übernommen.'
 
-function entry(row: DutyRow, installation: string | null): SiteStateDutyEntry {
+/**
+ * The installation a duty hangs on counts while it lives and stands at the
+ * duty's site. Deleted, or moved to another site (its site can change, on a
+ * device too), the duty stays at its own site without it and goes on
+ * reminding, here and as a deadline.
+ */
+interface HungOn {
+  readonly id: InstallationId
+  readonly designation: string
+}
+
+function entry(row: DutyRow, installation: HungOn | null): SiteStateDutyEntry {
   const { tenantId: _tenant, deletedAt: _deleted, ...rest } = row
 
   return {
     ...rest,
-    installation,
+    installationId: installation?.id ?? null,
+    installation: installation?.designation ?? null,
     dueOn: stateDutyDueOn({
       intervalMonths: row.intervalMonths,
       lastInspectedOn: row.lastInspectedOn as IsoDate | null,
@@ -162,20 +174,23 @@ async function livingDuty(tx: TenantTransaction, siteId: SiteId, id: string): Pr
   return row
 }
 
-async function designationOf(
-  tx: TenantTransaction,
-  installationId: string | null,
-): Promise<string | null> {
-  if (installationId === null) {
+async function hungOn(tx: TenantTransaction, duty: DutyRow): Promise<HungOn | null> {
+  if (duty.installationId === null) {
     return null
   }
 
   const [row] = await tx
-    .select({ designation: installations.designation })
+    .select({ id: installations.id, designation: installations.designation })
     .from(installations)
-    .where(eq(installations.id, installationId as InstallationId))
+    .where(
+      and(
+        eq(installations.id, duty.installationId as InstallationId),
+        eq(installations.siteId, duty.siteId),
+        isNull(installations.deletedAt),
+      ),
+    )
 
-  return row?.designation ?? null
+  return row ?? null
 }
 
 /**
@@ -198,9 +213,19 @@ export class SiteStateDutiesController {
     return this.database.forTenant(identity, async (tx) => {
       const site = await livingSite(tx, siteId)
       const rows = await tx
-        .select({ duty: siteStateDuties, installation: installations.designation })
+        .select({
+          duty: siteStateDuties,
+          installation: { id: installations.id, designation: installations.designation },
+        })
         .from(siteStateDuties)
-        .leftJoin(installations, eq(installations.id, siteStateDuties.installationId))
+        .leftJoin(
+          installations,
+          and(
+            eq(installations.id, siteStateDuties.installationId),
+            eq(installations.siteId, siteStateDuties.siteId),
+            isNull(installations.deletedAt),
+          ),
+        )
         .where(and(eq(siteStateDuties.siteId, site.id), isNull(siteStateDuties.deletedAt)))
         .orderBy(asc(siteStateDuties.createdAt), asc(siteStateDuties.id))
 
@@ -262,7 +287,7 @@ export class SiteStateDutiesController {
           throw new NotFoundException()
         }
 
-        return entry(created, installation?.designation ?? null)
+        return entry(created, installation ?? null)
       })
     } catch (error) {
       throw isUniqueViolation(error, 'site_state_duties_one_living')
@@ -296,9 +321,16 @@ export class SiteStateDutiesController {
         changes.lastInspectedOn = lastInspection(sent['lastInspectedOn'], today)
       }
 
+      // Judged only where it changes: a duty whose installation went away is
+      // saved with its other fields as it is, whether the installation is sent
+      // back as it was stored or as it is shown, which is none.
       if ('installationId' in sent) {
-        changes.installationId =
-          (await installationOf(tx, site.id, sent['installationId']))?.id ?? null
+        const now = (await hungOn(tx, duty))?.id ?? null
+        const wanted = sent['installationId'] === '' ? null : sent['installationId']
+
+        if (wanted !== now && wanted !== duty.installationId) {
+          changes.installationId = (await installationOf(tx, site.id, wanted))?.id ?? null
+        }
       }
 
       if ('intervalMonths' in sent) {
@@ -320,7 +352,7 @@ export class SiteStateDutiesController {
       }
 
       if (Object.keys(changes).length === 0) {
-        return entry(duty, await designationOf(tx, duty.installationId))
+        return entry(duty, await hungOn(tx, duty))
       }
 
       const [updated] = await tx
@@ -333,7 +365,7 @@ export class SiteStateDutiesController {
         throw new NotFoundException()
       }
 
-      return entry(updated, await designationOf(tx, updated.installationId))
+      return entry(updated, await hungOn(tx, updated))
     })
   }
 

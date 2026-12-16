@@ -124,12 +124,14 @@ export function StateDutiesPanel({
   // On a phone the duties taken over are cards, as the other tables are.
   const asCards = useBand() === 'S'
 
-  if ((maybeText(site, 'country') ?? 'DE') !== 'DE') {
-    return null
-  }
-
   const day = today() as IsoDate
   const taken = duties.data ?? []
+
+  // Abroad the states ask nothing; a duty taken over before the address
+  // changed still shows, with its deadline, until the office removes it.
+  if ((maybeText(site, 'country') ?? 'DE') !== 'DE' && taken.length === 0 && !duties.isError) {
+    return null
+  }
   const suggestions =
     state === null
       ? []
@@ -159,7 +161,9 @@ export function StateDutiesPanel({
     ),
   ]
 
-  if (state === null && taken.length === 0) {
+  // Only once an empty list has come: a failure shows itself below, and
+  // nothing shows while the list is on its way.
+  if (state === null && taken.length === 0 && duties.isSuccess) {
     return (
       <Panel title="Prüfpflichten des Landes">
         <p className="m-0 text-[13px] leading-[1.45] text-ink-muted">
@@ -413,13 +417,15 @@ export function StateDutiesPanel({
         }Eine übernommene Prüfung wird zur Frist und erinnert wie jede andere.`}
       </div>
 
+      {/* A dialog closes only itself: an answer that comes late leaves the next one open. */}
       {taking !== null ? (
         <TakeOverDialog
           siteId={siteId}
           suggestion={taking}
           installations={installations}
           onClose={() => {
-            setTaking(null)
+            const open = taking
+            setTaking((now) => (now === open ? null : now))
           }}
         />
       ) : null}
@@ -429,7 +435,8 @@ export function StateDutiesPanel({
           duty={changing}
           installations={installations}
           onClose={() => {
-            setChanging(null)
+            const open = changing
+            setChanging((now) => (now === open ? null : now))
           }}
         />
       ) : null}
@@ -484,11 +491,15 @@ function nextText(last: string, months: number | null): string {
   const counted = year * 12 + (month - 1) + months
   const targetYear = Math.floor(counted / 12)
   const targetMonth = counted - targetYear * 12
-  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate()
+  // Set through setUTCFullYear: Date.UTC reads the years 0 to 99 as 1900 to 1999.
+  const at = (inMonth: number, dayOfMonth: number) => {
+    const moment = new Date(0)
+    moment.setUTCFullYear(targetYear, inMonth, dayOfMonth)
+    return moment
+  }
+  const lastDay = at(targetMonth + 1, 0).getUTCDate()
 
-  return date(
-    new Date(Date.UTC(targetYear, targetMonth, Math.min(day, lastDay))).toISOString().slice(0, 10),
-  )
+  return date(at(targetMonth, Math.min(day, lastDay)).toISOString().slice(0, 10))
 }
 
 /**
@@ -515,11 +526,19 @@ function TakeOverDialog({
   const [last, setLast] = useState('')
   const [months, setMonths] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
+  // While a request runs, nothing else is sent; a failure frees it again.
+  const [busy, setBusy] = useState(false)
   const interval = own ? typedMonths(months) : suggestion.system.intervalMonths
   const label = stateLawInstallationKindLabels[suggestion.system.kind]
 
   async function save(event: FormEvent) {
     event.preventDefault()
+
+    if (busy) {
+      return
+    }
+
+    setBusy(true)
 
     try {
       await takeOverDuty(siteId, {
@@ -532,6 +551,7 @@ function TakeOverDialog({
       await queries.invalidateQueries({ queryKey: dutiesKey(siteId) })
       onClose()
     } catch (error) {
+      setBusy(false)
       setProblem(problemOf(error))
     }
   }
@@ -561,8 +581,15 @@ function TakeOverDialog({
             Übernimm sie, wenn das hier so ist.
           </p>
         ) : null}
-        {own ? (
-          <div className="flex flex-wrap gap-3">
+        <SelectField
+          label="Anlage"
+          value={installation}
+          options={installationOptions(installations)}
+          hint="Wahlweise eine Anlage des Objekts, an der die Prüfung hängt."
+          onChange={setInstallation}
+        />
+        <div className="flex flex-wrap gap-3">
+          {own ? (
             <div className="w-[120px]">
               <Field
                 label="Frist"
@@ -578,52 +605,28 @@ function TakeOverDialog({
                 }}
               />
             </div>
-            <div className="w-[170px]">
-              <Field
-                label="Letzte Prüfung"
-                type="date"
-                max={today()}
-                value={last}
-                hint="Ohne Datum ist die Prüfung sofort fällig."
-                onChange={(event) => {
-                  setLast(event.target.value)
-                }}
-              />
-            </div>
-          </div>
-        ) : (
-          <>
-            <SelectField
-              label="Anlage"
-              value={installation}
-              options={installationOptions(installations)}
-              hint="Wahlweise eine Anlage des Objekts, an der die Prüfung hängt."
-              onChange={setInstallation}
+          ) : null}
+          <div className="w-[170px]">
+            <Field
+              label="Letzte Prüfung"
+              type="date"
+              max={today()}
+              value={last}
+              hint="Ohne Datum ist die Prüfung sofort fällig."
+              onChange={(event) => {
+                setLast(event.target.value)
+              }}
             />
-            <div className="flex flex-wrap gap-3">
-              <div className="w-[170px]">
-                <Field
-                  label="Letzte Prüfung"
-                  type="date"
-                  max={today()}
-                  value={last}
-                  hint="Ohne Datum ist die Prüfung sofort fällig."
-                  onChange={(event) => {
-                    setLast(event.target.value)
-                  }}
-                />
-              </div>
-              <div className="w-[170px]">
-                <Field
-                  label="Nächste Prüfung"
-                  readOnly
-                  value={nextText(last, interval)}
-                  hint="Letzte Prüfung und Frist."
-                />
-              </div>
-            </div>
-          </>
-        )}
+          </div>
+          <div className="w-[170px]">
+            <Field
+              label="Nächste Prüfung"
+              readOnly
+              value={nextText(last, interval)}
+              hint="Letzte Prüfung und Frist."
+            />
+          </div>
+        </div>
         <Problem>{problem}</Problem>
         <DialogActions>
           <Button onClick={onClose}>Abbrechen</Button>
@@ -632,7 +635,8 @@ function TakeOverDialog({
             tone="primary"
             icon={Check}
             disabled={
-              own && (interval === null || interval < 1 || interval > stateDutyLongestInterval)
+              busy ||
+              (own && (interval === null || interval < 1 || interval > stateDutyLongestInterval))
             }
           >
             Übernehmen
@@ -665,6 +669,8 @@ function ChangeDialog({
   const [months, setMonths] = useState(String(duty.intervalMonths))
   const [problem, setProblem] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
+  // While a change or the removal runs, neither is sent again; a failure frees it.
+  const [busy, setBusy] = useState(false)
   const interval = duty.intervalFromOrdinance ? duty.intervalMonths : typedMonths(months)
   const label = stateLawInstallationKindLabels[duty.systemKind]
   const options = installationOptions(installations)
@@ -672,6 +678,12 @@ function ChangeDialog({
 
   async function save(event: FormEvent) {
     event.preventDefault()
+
+    if (busy) {
+      return
+    }
+
+    setBusy(true)
 
     try {
       await changeDuty(siteId, duty.id, {
@@ -682,16 +694,24 @@ function ChangeDialog({
       await queries.invalidateQueries({ queryKey: dutiesKey(siteId) })
       onClose()
     } catch (error) {
+      setBusy(false)
       setProblem(problemOf(error))
     }
   }
 
   async function remove() {
+    if (busy) {
+      return
+    }
+
+    setBusy(true)
+
     try {
       await removeDuty(siteId, duty.id)
       await queries.invalidateQueries({ queryKey: dutiesKey(siteId) })
       onClose()
     } catch (error) {
+      setBusy(false)
       setRemoving(false)
       setProblem(problemOf(error))
     }
@@ -764,6 +784,7 @@ function ChangeDialog({
         <DialogActions>
           <Button
             icon={Trash2}
+            disabled={busy}
             onClick={() => {
               setRemoving(true)
             }}
@@ -776,7 +797,9 @@ function ChangeDialog({
             type="submit"
             tone="primary"
             icon={Check}
-            disabled={interval === null || interval < 1 || interval > stateDutyLongestInterval}
+            disabled={
+              busy || interval === null || interval < 1 || interval > stateDutyLongestInterval
+            }
           >
             Speichern
           </Button>

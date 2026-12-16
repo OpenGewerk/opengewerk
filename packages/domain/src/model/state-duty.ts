@@ -141,12 +141,15 @@ export function stateDutySuggestions(
   state: FederalState,
   buildingKind: SiteBuildingKind | null,
   on: IsoDate,
-  taken: readonly Pick<SiteStateDuty, 'ruleKey' | 'systemKind'>[],
+  taken: readonly Pick<SiteStateDuty, 'state' | 'ruleKey' | 'systemKind'>[],
 ): readonly StateDutySuggestion[] {
-  const takenKeys = new Set(taken.map((duty) => `${duty.ruleKey}:${duty.systemKind}`))
+  // A duty taken over under another state, before the office corrected the
+  // site's state, settles nothing here: the keys of two states can be alike.
+  const ofState = taken.filter((duty) => duty.state === state)
+  const takenKeys = new Set(ofState.map((duty) => `${duty.ruleKey}:${duty.systemKind}`))
   // What the site already has a duty for, or a rule for its kind names, is
   // not asked again under the rule for every building.
-  const settled = new Set<string>(taken.map((duty) => duty.systemKind))
+  const settled = new Set<string>(ofState.map((duty) => duty.systemKind))
   const direct: StateDutySuggestion[] = []
   const conditional: StateDutySuggestion[] = []
 

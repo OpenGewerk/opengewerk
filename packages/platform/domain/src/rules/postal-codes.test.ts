@@ -4,7 +4,7 @@ import postalCodes from './state-law/postal-codes.json' with { type: 'json' }
 import { RuleError } from './rule.js'
 import { federalStateOfPostalCode, postalCodeTablesOf } from './state-law.js'
 
-describe('the state a postal code lies in (opengewerk#1293)', () => {
+describe('the state a postal code lies in', () => {
   it('answers by the area where the whole area lies in one state', () => {
     expect(federalStateOfPostalCode('50931')).toBe('DE-NW')
     expect(federalStateOfPostalCode('68535')).toBe('DE-BW')
@@ -33,6 +33,17 @@ describe('the state a postal code lies in (opengewerk#1293)', () => {
 
     expect(unnamed).toBeDefined()
     expect(federalStateOfPostalCode(unnamed)).toBeNull()
+  })
+
+  it('reads no state from the code of a large recipient filed elsewhere', () => {
+    // GeoNames files 12678, a Berlin code, under a firm in Hesse.
+    expect(federalStateOfPostalCode('12678')).toBe('DE-BE')
+  })
+
+  it('answers nothing for a code that reaches over the border of a city state', () => {
+    // GeoNames files 22113 wholly under Schleswig-Holstein, Billstedt included.
+    expect(federalStateOfPostalCode('22113')).toBeNull()
+    expect(federalStateOfPostalCode('22111')).toBe('DE-HH')
   })
 
   it('answers nothing for what is not five digits, and reads past spaces', () => {

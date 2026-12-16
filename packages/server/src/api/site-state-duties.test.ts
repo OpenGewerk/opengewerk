@@ -290,6 +290,48 @@ describe('taking an inspection of a state over at a site', () => {
 })
 
 describe('changing a duty taken over', () => {
+  it('is saved as it stands once its installation is deleted or moved, and leaves it behind', async () => {
+    for (const away of [
+      () => http().delete(`/installations/${cabinet}`).set('x-test-identity', office()),
+      () =>
+        http()
+          .patch(`/installations/${cabinet}`)
+          .set('x-test-identity', office())
+          .send({ siteId: elsewhere }),
+    ]) {
+      await admin.query(
+        `begin; set local session_replication_role = replica; delete from site_state_duties; commit;`,
+      )
+      cabinet = await post('/installations', {
+        siteId: market,
+        kind: 'meter_cabinet',
+        designation: 'Hauptverteilung, Keller',
+      })
+      const id = await post(`/sites/${market}/state-duties`, {
+        ...fireAlarm,
+        installationId: cabinet,
+      })
+
+      expect((await away()).status).toBeLessThan(300)
+
+      const listed = await http()
+        .get(`/sites/${market}/state-duties`)
+        .set('x-test-identity', office())
+        .expect(200)
+      expect(listed.body).toEqual([
+        expect.objectContaining({ id, installationId: null, installation: null }),
+      ])
+
+      // What the dialog sends back unchanged, the old installation included.
+      const changed = await http()
+        .patch(`/sites/${market}/state-duties/${id}`)
+        .set('x-test-identity', office())
+        .send({ installationId: cabinet, lastInspectedOn: '2025-01-10' })
+        .expect(200)
+      expect(changed.body).toMatchObject({ lastInspectedOn: '2025-01-10', installationId: null })
+    }
+  })
+
   it('moves its next day with the last inspection', async () => {
     const id = await post(`/sites/${market}/state-duties`, fireAlarm)
     const answer = await http()

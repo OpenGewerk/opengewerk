@@ -18,8 +18,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   die das Bauordnungsrecht fordert, fragt der Vorschlag danach, statt eine Pflicht zu behaupten. Bisher lag das
   Landesrecht nur im Fundament bereit; jetzt erinnert die Fristen-Engine an die Prüfungen, die ein Elektrobetrieb für
   seine Kunden veranlassen oder selbst machen darf. Die Zuordnung der Postleitzahlen stammt von GeoNames (CC BY 4.0);
-  wo eine Postleitzahl in zwei Ländern liegt, bleibt das Land offen, bis das Büro es wählt. Fachlich abgenommen ist das
-  Landesrecht noch nicht, und die Karte sagt das.
+  wo eine Postleitzahl in zwei Ländern liegt, bleibt das Land offen, bis das Büro es wählt. Codes von Großempfängern
+  zählen dabei nicht, und ein Code, der über die Grenze eines Stadtstaats reicht, bleibt ebenfalls offen. Eine Pflicht
+  hängt wahlweise an einer Anlage des Objekts; wird die Anlage gelöscht oder an ein anderes Objekt verschoben, erinnert
+  die Pflicht ohne sie weiter. Je Objekt, Eintrag der Verordnung und Anlagenart gibt es vorerst eine Pflicht, mehrere
+  Anlagen derselben Art mit eigenem Prüftermin kommen mit #1304. Fachlich abgenommen ist das Landesrecht noch nicht, und
+  die Karte sagt das.
 - Das Recht der Länder für alle 16 Länder im Fundament (#1292, ADR 0018): die gesetzlichen Feiertage, die Prüfung technischer
   Anlagen nach dem Bauordnungsrecht, die Rauchwarnmelder der Landesbauordnungen, die Solarpflicht und der
   Bildungsurlaub, je Land mit Fundstelle, Gesetz und dem Tag, ab dem und bis zu dem es gilt. Bisher stand nur das
