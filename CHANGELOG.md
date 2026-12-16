@@ -9,6 +9,31 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Bildungsurlaub als Art einer Abwesenheit (#1294). Neben Urlaub und Krankheit gibt es jetzt Bildungsurlaub in den
+  Ländern mit einem Gesetz; Bayern hat keines, Sachsen folgt, sobald sein Gesetz von 2027 amtlich gelesen ist. Was gilt,
+  kommt aus dem Recht der Länder im Fundament: die Tage je Zeitraum, ob der Zeitraum ein oder zwei Jahre dauert und wo er
+  beginnt, die Wartezeit, wie lange vorher anzukündigen ist und bis wann das Büro ablehnen kann. Maßgeblich ist das Land,
+  in dem die Person arbeitet; vorgegeben ist das Land des Betriebs, und an den Abwesenheiten einer Person lässt sich ein
+  anderes einstellen. Beantragt wird wie Urlaub, auf der Baustelle mit der Wahl der Art. Wo das Gesetz eine Bewilligung
+  ohne Antwort kennt (nicht in Bremen, Hamburg, Mecklenburg-Vorpommern, Rheinland-Pfalz, Sachsen-Anhalt und
+  Schleswig-Holstein), sieht das Büro bei jedem Antrag den letzten Tag für eine Ablehnung. Er wird beim Antrag
+  festgehalten, ein später geändertes Land verschiebt ihn nicht, und ein offener Antrag lässt sich deshalb nicht
+  ändern. Danach lässt sich der Antrag nicht mehr ablehnen, und
+  der Lauf jede Minute trägt ihn als freigegeben ein, weil das Gesetz ihn dann als bewilligt ansieht. Bildungsurlaub zählt nicht auf den
+  Jahresurlaub, im Zeitkonto zählt er wie Urlaub, und ein Tag, an dem jemand krank ist, zählt auch hier nicht. Wer
+  weniger als fünf Tage in der Woche arbeitet, hat anteilig weniger Tage, gerundet auf halbe. Wer in Mecklenburg-Vorpommern
+  oder Rheinland-Pfalz in einem geraden Jahr eintritt, hat in diesem Jahr die Hälfte. Wartezeit, späte
+  Ankündigung und mehr Tage als der Anspruch sind Hinweise, keine Sperre, weil ein Betrieb freiwillig mehr geben darf.
+  Ob ein Kleinbetrieb ablehnen darf, nennt die Seite als Hinweis mit Fundstelle; die Beschäftigten zählt OpenGewerk
+  nicht. Bisher musste ein Betrieb Bildungsurlaub als Urlaub oder gar nicht eintragen. Einschränkungen: Die Wartezeit
+  zählt ab dem Eintritt in diesen Betrieb, nicht ab der ersten Arbeit in dem Land. Wo der Zeitraum mit dem ersten
+  Bildungsurlaub beginnt (Brandenburg), folgen die Zeiträume danach ohne Lücke aufeinander. Ein Antrag, der erst nach
+  dem Tag gestellt wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Baden-Württemberg nennt den
+  Kleinbetrieb als Grund für eine Ablehnung, nicht als Ausschluss; das steht im Regelpaket nur als Text, den die Seite
+  unter „Was das Gesetz noch sagt“ zeigt (#1314). Dass dort die Bewilligung ohne Antwort entfällt, wenn die Schiedsstelle
+  angerufen ist, trägt das Büro am offenen Antrag ein, solange der letzte Tag für eine Antwort noch kommt: Danach gibt der
+  Lauf ihn nicht von selbst frei, und ablehnen bleibt möglich. Welche Länder das kennen, steht bis #1314 im Code. Fachlich abgenommen ist
+  das Recht der Länder noch nicht, und die Seite sagt das.
 - Prüfpflichten des Landes und Rauchwarnmelder am Objekt (#1293). Ein Objekt kennt jetzt sein Bundesland, das die
   Postleitzahl setzt und das Büro ändern kann, und wahlweise die Gebäudeart eines Sonderbaus. Am Objekt stehen dann die
   Prüfungen, die die Prüfverordnung des Landes für diese Gebäudeart verlangt, je Anlage mit Frist, Prüfer und
@@ -172,6 +197,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab
+  Mittag Urlaub und bis Mittag krank teilen keinen halben Tag, gezählt wurde aber, wie viele Hälften jede belegt, nicht
+  welche. Jetzt zählt nur dieselbe Hälfte, beim Urlaub wie beim Bildungsurlaub.
 - Der Dienst für Aktualisierungen entfernt die letzte Ablehnung, sobald ein Update beginnt (#1266). Warum: Sie nennt,
   wer den abgelehnten Auftrag gab, und blieb bisher liegen, bis der nächste Auftrag abgelehnt wurde, nach lauter
   gelungenen Läufen also ohne Ende. Jetzt liegt der Name dort höchstens bis zum nächsten Auftrag, wie im Auftrag selbst.

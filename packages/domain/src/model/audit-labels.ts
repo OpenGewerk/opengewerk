@@ -770,6 +770,9 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       answer: 'Antwort',
       decided_by: 'Entschieden von',
       decided_at: 'Entschieden am',
+      answer_by: 'Ablehnen bis',
+      arbitration_at: 'Schiedsstelle angerufen am',
+      law_state: 'Land des Gesetzes beim Antrag',
     },
   },
   leave_entitlements: {
@@ -779,6 +782,13 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       year: 'Jahr',
       entitled_half_days: 'Anspruch in halben Tagen',
       carried_half_days: 'Übertrag in halben Tagen',
+    },
+  },
+  person_work_states: {
+    label: 'Land der Arbeit',
+    fields: {
+      person_id: 'Person',
+      state: 'Bundesland',
     },
   },
   holiday_settings: {

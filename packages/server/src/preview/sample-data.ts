@@ -2076,6 +2076,9 @@ async function plantTime(base: string, today: IsoDate): Promise<void> {
  * summer with two days sick in it, a request turned down with an answer and
  * one still open, which another is away during, and Max Becker sick today.
  * Only the preview's own account asks for leave; the others have no access.
+ * Leave for further education (#1294): a course of Anna Weber in autumn, Lena
+ * Hoffmann working in Nordrhein-Westfalen apart from the business, and a
+ * request of the preview's own account for a course next spring, open.
  */
 async function plantAbsences(
   base: string,
@@ -2087,7 +2090,12 @@ async function plantAbsences(
   const year = today.slice(0, 4)
   const on = (monthDay: string) => `${year}-${monthDay}`
   const id = (name: string) => ids.get(name) ?? ''
-  const enter = (name: string, kind: 'vacation' | 'sickness', firstDay: string, lastDay: string) =>
+  const enter = (
+    name: string,
+    kind: 'vacation' | 'sickness' | 'education_leave',
+    firstDay: string,
+    lastDay: string,
+  ) =>
     post('/absences', {
       personId: id(name),
       kind,
@@ -2127,6 +2135,8 @@ async function plantAbsences(
   await enter('Max Becker', 'vacation', on('07-27'), on('08-21'))
   await enter('Max Becker', 'sickness', addDays(today, -3), addDays(today, 5))
   await enter('Moritz Kohm', 'vacation', on('08-24'), on('09-04'))
+  await enter('Anna Weber', 'education_leave', on('10-12'), on('10-16'))
+  await put(`/absences/people/${id('Lena Hoffmann')}/state`, { state: 'DE-NW' })
 
   const turnedDown = (await post('/absences/mine', {
     firstDay: on('07-13'),
@@ -2145,6 +2155,17 @@ async function plantAbsences(
     startsAtNoon: false,
     endsAtNoon: false,
     note: null,
+  })
+
+  const next = String(Number(year) + 1)
+
+  await post('/absences/mine', {
+    kind: 'education_leave',
+    firstDay: `${next}-03-08`,
+    lastDay: `${next}-03-12`,
+    startsAtNoon: false,
+    endsAtNoon: false,
+    note: 'Kurs Wärmepumpen, Handwerkskammer Mannheim',
   })
 }
 

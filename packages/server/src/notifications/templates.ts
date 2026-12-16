@@ -183,6 +183,8 @@ export function appointmentPush(facts: {
 
 /** The days of an absence as the site names them: "10.11. bis 14.11.2031", or one day with its half. */
 export interface LeaveSpan {
+  /** Leave for further education is named so (#1294); without a kind it is leave. */
+  readonly kind?: 'vacation' | 'sickness' | 'education_leave'
   readonly firstDay: string
   readonly lastDay: string
   readonly startsAtNoon: boolean
@@ -202,10 +204,13 @@ function spanText(span: LeaveSpan): string {
 /**
  * Leave somebody asked for (#806), to whoever keeps absences: the days and
  * nothing else. Not the name, because the message stands on a locked screen;
- * a request is always for leave, never for sickness.
+ * a request is always for leave, of either kind, never for sickness.
  */
 export function leaveRequestPush(span: LeaveSpan): PushText {
-  return { title: 'Urlaubsantrag', body: spanText(span) }
+  return {
+    title: span.kind === 'education_leave' ? 'Antrag auf Bildungsurlaub' : 'Urlaubsantrag',
+    body: spanText(span),
+  }
 }
 
 /** The title of the task the refused files of a day leave for whoever leads the business. */
@@ -260,7 +265,9 @@ export function leaveDecisionPush(facts: {
   readonly span: LeaveSpan
 }): PushText {
   return {
-    title: facts.decision === 'approved' ? 'Urlaub freigegeben' : 'Urlaub abgelehnt',
+    title: `${facts.span.kind === 'education_leave' ? 'Bildungsurlaub' : 'Urlaub'} ${
+      facts.decision === 'approved' ? 'freigegeben' : 'abgelehnt'
+    }`,
     body: spanText(facts.span),
   }
 }

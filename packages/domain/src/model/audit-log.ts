@@ -70,12 +70,14 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
     { table: 'supplier_articles', column: 'article_id' },
   ],
   // The file of a person with their working times and qualifications (#287),
-  // their absences and the days of leave of each year (#288).
+  // their absences and the days of leave of each year (#288), and the state
+  // they work in where it is not the business's (#1294).
   people: [
     { table: 'working_times', column: 'person_id' },
     { table: 'qualifications', column: 'person_id' },
     { table: 'absences', column: 'person_id' },
     { table: 'leave_entitlements', column: 'person_id' },
+    { table: 'person_work_states', column: 'person_id' },
   ],
   // A store with what it keeps and its bookings (#298).
   stores: [
@@ -258,6 +260,7 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   absences: ['first_day'],
   leave_entitlements: ['year'],
   holiday_settings: ['state'],
+  person_work_states: ['state'],
   // A store by its name, what it keeps by the article, a booking by its kind (#298).
   stores: ['name'],
   store_articles: ['article_id'],

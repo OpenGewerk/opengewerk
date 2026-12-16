@@ -46,7 +46,11 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     about: ['customer', 'contact', 'prospect', 'person'],
     columns: ['customer_id', 'contact_id', 'prospect_id', 'person_id', 'created_by', 'produced_by'],
   },
-  absences: ofPerson('person_id', 'kind', 'first_day', 'last_day', 'note', 'answer', 'decided_by'),
+  // The last day for an answer to a course (#1294) is a day, not somebody.
+  absences: {
+    ...ofPerson('person_id', 'kind', 'first_day', 'last_day', 'note', 'answer', 'decided_by'),
+    notPersonal: ['answer_by'],
+  },
   account_corrections: ofPerson(
     'user_id',
     'name_before',
@@ -327,6 +331,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   },
   payments: { about: ['customer'], columns: ['customer_id', 'amount_cents', 'received_on'] },
   people: ofPerson('name', 'user_id', 'joined_on', 'left_on'),
+  person_work_states: ofPerson('person_id', 'state'),
   // What the record of the processing says (#319): the business, its data
   // protection officer and its own words on the activities, no subject.
   processing_record_activities: none,

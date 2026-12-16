@@ -15,6 +15,10 @@
     "./state-duty": {
       "types": "./dist/state-duty.d.ts",
       "default": "./dist/state-duty.js"
+    },
+    "./education-leave": {
+      "types": "./dist/education-leave.d.ts",
+      "default": "./dist/education-leave.js"
     }
   },
   "scripts": {

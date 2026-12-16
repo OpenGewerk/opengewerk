@@ -61,6 +61,24 @@ export const absences = pgTable(
     answer: text('answer'),
     decidedBy: text('decided_by'),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
+    /**
+     * For a request for leave for further education (#1294), the last day the
+     * office can turn it down, by the law of the person's state when it was
+     * asked for. Kept, so that a state changed later does not move it.
+     */
+    answerBy: date('answer_by'),
+    /**
+     * When the office recorded that the arbitration board has been called for
+     * a course (#1294), in a state whose law then lets no fiction begin; its
+     * last day for an answer is gone with it.
+     */
+    arbitrationAt: timestamp('arbitration_at', { withTimezone: true }),
+    /**
+     * For a request for leave for further education (#1294), the state whose
+     * law held when it was asked for, which `answer_by` and the arbitration
+     * board follow, whatever state is set for the person later.
+     */
+    lawState: text('law_state'),
     ...timestamps,
     ...syncColumns,
   },
@@ -81,6 +99,19 @@ export const absences = pgTable(
     check(
       'absences_sickness_entered',
       sql`${table.kind} <> 'sickness' or (${table.state} = 'approved' and ${table.note} is null)`,
+    ),
+    check(
+      'absences_answer_by_of_a_course',
+      // As text: the migration that adds the kind cannot use it as a value of the enum yet.
+      sql`${table.answerBy} is null or ${table.kind}::text = 'education_leave'`,
+    ),
+    check(
+      'absences_arbitration_of_a_course',
+      sql`${table.arbitrationAt} is null or ${table.kind}::text = 'education_leave'`,
+    ),
+    check(
+      'absences_law_state_of_a_course',
+      sql`${table.lawState} is null or (${table.kind}::text = 'education_leave' and ${table.lawState} in (${known(federalStates)}))`,
     ),
     check(
       'absences_note_fits',
@@ -163,5 +194,37 @@ export const holidaySettings = pgTable(
       'holiday_settings_local_are_local',
       sql`array_position(${table.localHolidays}, null) is null and coalesce(array_length(${table.localHolidays}, 1), 0) <= 20`,
     ),
+  ],
+)
+
+/**
+ * The state a person works in, where it is not the state of the business
+ * (#1294, Feature-Gliederung 4.9): their leave for further education follows
+ * its law. No row means the state of the business, from its holidays; the
+ * holidays themselves stay the business's. One row for a person, written by
+ * whoever keeps absences, and gone with the file.
+ */
+export const personWorkStates = pgTable(
+  'person_work_states',
+  {
+    id: primaryId<'person-work-state'>(),
+    ...tenantColumn,
+    personId: reference<'person'>('person_id').notNull(),
+    state: text('state').notNull(),
+    ...timestamps,
+    ...syncColumns,
+  },
+  (table) => [
+    tenantIsolation(table.tenantId),
+    unique('person_work_states_tenant_id_key').on(table.tenantId, table.id),
+    foreignKey({
+      columns: [table.tenantId, table.personId],
+      foreignColumns: [people.tenantId, people.id],
+      name: 'person_work_states_of_somebody_here',
+    }),
+    uniqueIndex('person_work_states_one_a_person')
+      .on(table.tenantId, table.personId)
+      .where(sql`${table.deletedAt} is null`),
+    check('person_work_states_state_known', sql`${table.state} in (${known(federalStates)})`),
   ],
 )

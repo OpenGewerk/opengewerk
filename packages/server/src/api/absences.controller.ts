@@ -38,6 +38,7 @@ import {
   setHolidays,
   withdraw,
 } from '../absences/absences.js'
+import { recordArbitration, setWorkState } from '../absences/education-leave.js'
 import type { Notification } from '../notifications/notify.js'
 import { notifyPush } from '../notifications/occasions.js'
 import { lockSurchargeDrafts, refreshSurchargeLines } from '../service-calls/on-call.js'
@@ -162,7 +163,7 @@ export class AbsencesController {
   @Get('mine/days')
   @RequiresMembership()
   myDays(@CurrentIdentity() identity: RequestIdentity, @Query() query: Record<string, unknown>) {
-    const values = spanQuery(query)
+    const values = { ...spanQuery(query), kind: query['kind'] }
 
     return answering(() =>
       this.database.forTenant(identity, (tx) => countForMe(tx, identity.userId, values)),
@@ -210,9 +211,11 @@ export class AbsencesController {
     @Query() query: Record<string, unknown>,
   ) {
     const values = { ...spanQuery(query), kind: query['kind'] }
+    // The absence being changed, which counts once, as its new days.
+    const except = typeof query['except'] === 'string' ? query['except'] : undefined
 
     return answering(() =>
-      this.database.forTenant(identity, (tx) => countForPerson(tx, personId, values)),
+      this.database.forTenant(identity, (tx) => countForPerson(tx, personId, values, except)),
     )
   }
 
@@ -227,6 +230,26 @@ export class AbsencesController {
 
     return answering(() =>
       this.database.forTenant(identity, (tx) => personYear(tx, personId, asked)),
+    )
+  }
+
+  /**
+   * The state a person works in, for their leave for further education
+   * (#1294); without one it is the state of the business again.
+   */
+  @Put('people/:personId/state')
+  @RequiresPermission('absence.write')
+  workState(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('personId') personId: string,
+    @Body() body: unknown,
+  ) {
+    const values = pick(body, ['state'] as const)
+
+    return answering(() =>
+      this.database.forTenant(identity, (tx) =>
+        setWorkState(tx, identity.tenantId, personId, values, new Date()),
+      ),
     )
   }
 
@@ -283,6 +306,19 @@ export class AbsencesController {
   @RequiresPermission('absence.write')
   async remove(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
     await answering(() => this.database.forTenant(identity, (tx) => remove(tx, id, new Date())))
+  }
+
+  /**
+   * The arbitration board is called for a course (#1294): in a state whose
+   * law then lets no fiction begin, the request no longer counts as granted
+   * by itself, and turning it down stays open.
+   */
+  @Post(':id/arbitration')
+  @RequiresPermission('absence.write')
+  arbitration(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
+    return answering(() =>
+      this.database.forTenant(identity, (tx) => recordArbitration(tx, id, new Date())),
+    )
   }
 
   @Post(':id/approve')

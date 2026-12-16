@@ -30,13 +30,24 @@ import { daysFrom } from './holiday.js'
 export type AbsenceId = Id<'absence'>
 export type LeaveEntitlementId = Id<'leave-entitlement'>
 
-export const absenceKinds = ['vacation', 'sickness'] as const
+export const absenceKinds = ['vacation', 'sickness', 'education_leave'] as const
 
 export type AbsenceKind = (typeof absenceKinds)[number]
 
 export const absenceKindLabel: Readonly<Record<AbsenceKind, string>> = {
   vacation: 'Urlaub',
   sickness: 'Krankheit',
+  education_leave: 'Bildungsurlaub',
+}
+
+/**
+ * Whether an absence is time off with pay that a person asks for: leave, or
+ * leave for further education by the law of the state (#1294). Both are
+ * asked for and decided the same way, and a day somebody is sick does not
+ * count in either.
+ */
+export function isLeave(kind: AbsenceKind): boolean {
+  return kind !== 'sickness'
 }
 
 /** What somebody who only plans reads in place of the kind. */
@@ -139,7 +150,7 @@ export function absenceProblems(absence: Readonly<Record<string, unknown>>): Rea
   const lastDay = absence['lastDay']
 
   if (kind !== undefined && !(absenceKinds as readonly unknown[]).includes(kind)) {
-    problems['kind'] = 'Wählen Sie Urlaub oder Krankheit.'
+    problems['kind'] = 'Wählen Sie Urlaub, Krankheit oder Bildungsurlaub.'
   }
 
   if (!calendarDay(firstDay)) {
@@ -282,16 +293,38 @@ export interface AbsenceCount {
 
 type Counted = Pick<Absence, 'kind' | 'state'> & AbsenceSpan
 
-function sickHalvesOn(absences: readonly Counted[], on: IsoDate): number {
-  let halves = 0
+/** Which halves of a day a span covers: the morning, the afternoon, both or none. */
+function halvesCovered(span: AbsenceSpan, on: IsoDate): { morning: boolean; afternoon: boolean } {
+  if (on < span.firstDay || on > span.lastDay) {
+    return { morning: false, afternoon: false }
+  }
+
+  return {
+    morning: !(on === span.firstDay && span.startsAtNoon),
+    afternoon: !(on === span.lastDay && span.endsAtNoon),
+  }
+}
+
+/**
+ * The halves of a day that leave and an approved sickness share. Only the same
+ * half counts: leave from noon and a sickness until noon share none, as
+ * `overlaps` has it, and a whole day of sickness takes both (#1312).
+ */
+function sickHalvesOn(leave: AbsenceSpan, absences: readonly Counted[], on: IsoDate): number {
+  const own = halvesCovered(leave, on)
+  let morning = false
+  let afternoon = false
 
   for (const absence of absences) {
     if (absence.kind === 'sickness' && absence.state === 'approved') {
-      halves = Math.max(halves, halvesOn(absence, on))
+      const sick = halvesCovered(absence, on)
+
+      morning ||= own.morning && sick.morning
+      afternoon ||= own.afternoon && sick.afternoon
     }
   }
 
-  return halves
+  return (morning ? 1 : 0) + (afternoon ? 1 : 0)
 }
 
 /**
@@ -325,14 +358,14 @@ export function countAbsence(
 
     working += halves
 
-    if (absence.kind === 'vacation') {
-      sick += Math.min(halves, sickHalvesOn(context.others, on))
+    if (isLeave(absence.kind)) {
+      sick += sickHalvesOn(absence, context.others, on)
     }
   }
 
   return {
     workingHalfDays: working,
-    leaveHalfDays: absence.kind === 'vacation' ? working - sick : null,
+    leaveHalfDays: isLeave(absence.kind) ? working - sick : null,
     sickHalfDays: sick,
   }
 }
@@ -341,7 +374,8 @@ export function countAbsence(
  * The year of one person: what they are entitled to and carried over, the
  * leave approved and asked for in it, what is left, and how long they were
  * sick. Leave across the turn of a year counts in each year with its days.
- * A rejected request counts nothing.
+ * A rejected request counts nothing, and leave for further education counts
+ * against the law of its state, not against the leave of the year.
  */
 export function leaveYear(input: {
   readonly year: number
@@ -364,7 +398,12 @@ export function leaveYear(input: {
   let sick = 0
 
   for (const absence of input.absences) {
-    if (absence.lastDay < from || absence.firstDay > to || absence.state === 'rejected') {
+    if (
+      absence.lastDay < from ||
+      absence.firstDay > to ||
+      absence.state === 'rejected' ||
+      absence.kind === 'education_leave'
+    ) {
       continue
     }
 

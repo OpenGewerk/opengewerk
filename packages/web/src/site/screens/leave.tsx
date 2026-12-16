@@ -1,4 +1,4 @@
-import { absenceStateLabel, dayCount, type IsoDate } from '@opengewerk/domain'
+import { absenceKindLabel, absenceStateLabel, dayCount, type IsoDate } from '@opengewerk/domain'
 import { Button, Field, Panel, Status, type StatusTone, TextArea } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
 import {
@@ -18,8 +18,11 @@ import {
   absencesKey,
   type AbsenceView,
   askForLeave,
+  type EducationLeaveLaw,
+  type EducationLeaveTerms,
   daysForMe,
   ownYear,
+  periodText,
   takeBackRequest,
 } from '../../session/absences.js'
 import { SiteHeader } from '../header.js'
@@ -28,7 +31,10 @@ import { SiteHeader } from '../header.js'
  * One's own leave on site (#288): the year in four numbers, every absence of
  * one's own with its kind, asking for leave and taking a request back while
  * the office has not decided. Boards "Urlaub", "Urlaub beantragen", "Urlaub,
- * ohne Netz" and "Zeiten mit der Karte Urlaub" of the canvas, version 95.
+ * ohne Netz" and "Zeiten mit der Karte Urlaub" of the canvas, version 95, and
+ * "Bildungsurlaub beantragen" of the generator (#1294): where the law of the
+ * state one works in gives leave for further education, the request asks for
+ * its kind and names its terms.
  *
  * Leave is not on the device: the files of the people travel to none, and a
  * request has to reach the office to mean anything. Without a network the
@@ -66,6 +72,13 @@ function countOf(absence: AbsenceView): string {
 
   if (absence.state === 'rejected') {
     return 'Zählt nicht'
+  }
+
+  if (absence.kind === 'education_leave') {
+    const sickDays =
+      absence.sickHalfDays > 0 ? `, an ${dayCount(absence.sickHalfDays)} Tagen warst du krank` : ''
+
+    return `${dayCount(absence.leaveHalfDays)} Tage Bildungsurlaub${sickDays}`
   }
 
   const holidays =
@@ -246,7 +259,7 @@ function OwnAbsences({
             <li key={absence.id} className="border-b border-row py-2.5 last:border-b-0">
               <div className="flex items-center gap-2">
                 <div className="grow text-[17px]">
-                  <b>{absence.kind === 'sickness' ? 'Krank' : 'Urlaub'}</b>
+                  <b>{absence.kind === 'sickness' ? 'Krank' : absenceKindLabel[absence.kind]}</b>
                   {`, ${spanOf(absence)}`}
                 </div>
                 <Status tone={stateTone[absence.state]}>
@@ -257,7 +270,14 @@ function OwnAbsences({
               {absence.answer ? (
                 <div className="mt-1 text-[15px] text-ink-muted">{`Antwort: „${absence.answer}“`}</div>
               ) : null}
-              {absence.state === 'requested' ? (
+              {absence.state === 'requested' &&
+              absence.terms?.answerBy !== undefined &&
+              absence.terms.answerBy !== null &&
+              today() > absence.terms.answerBy ? (
+                <div className="mt-1 text-[15px] text-ink-muted">
+                  Gilt als bewilligt: Das Büro hat nicht rechtzeitig geantwortet.
+                </div>
+              ) : absence.state === 'requested' ? (
                 <div className="mt-2">
                   <Button onClick={() => void takeBack(absence)}>Zurückziehen</Button>
                 </div>
@@ -271,9 +291,101 @@ function OwnAbsences({
   )
 }
 
+/** One kind to ask for, as a row to tap: the name and a line under it. */
+function KindChoice({
+  label,
+  sub,
+  checked,
+  onChange,
+}: {
+  readonly label: string
+  readonly sub: string
+  readonly checked: boolean
+  readonly onChange: () => void
+}) {
+  return (
+    <label
+      className={`flex min-h-12 items-start gap-3 rounded-[6px] border bg-surface px-3 py-2.5 ${
+        checked ? 'border-ink' : 'border-control'
+      }`}
+    >
+      <input
+        type="radio"
+        name="kind"
+        className="mt-px size-[22px] shrink-0 accent-copper-solid"
+        checked={checked}
+        onChange={onChange}
+      />
+      <span className="text-[17px]">
+        {label}
+        <span className="block text-[15px] text-ink-muted">{sub}</span>
+      </span>
+    </label>
+  )
+}
+
+/**
+ * The terms of a course by the law on its first day, which may not be the law
+ * of today: by when to announce it, and until when the office can turn it
+ * down, which the screen only promises where the law and the day of the
+ * request start such a fiction.
+ */
+function EducationTerms({
+  law,
+  terms,
+}: {
+  readonly law: EducationLeaveLaw
+  readonly terms: EducationLeaveTerms
+}) {
+  return (
+    <Panel>
+      <div className="flex flex-col gap-1">
+        {terms.announceBy === null ? null : (
+          <SiteText size={15}>
+            {`${String(law.noticeWeeks)} Wochen vorher anzukündigen, für diesen Kurs bis ${date(terms.announceBy)}.`}
+          </SiteText>
+        )}
+        <SiteText muted size={15}>
+          {terms.answerBy === null
+            ? 'Ob der Kurs freigegeben wird, entscheidet das Büro.'
+            : `Lehnt das Büro nicht bis ${date(terms.answerBy)} ab, gilt der Antrag als bewilligt.`}
+        </SiteText>
+        <SiteText muted size={15}>
+          {terms.source}
+        </SiteText>
+      </div>
+    </Panel>
+  )
+}
+
 export function SiteLeaveRequestScreen() {
+  const year = Number(today().slice(0, 4))
+  const own = useQuery({ queryKey: ownKey(year), queryFn: () => ownYear(year), retry: false })
+
+  return (
+    <SiteScreen gap={12}>
+      <SiteHeader
+        title={own.data?.education?.law ? 'Abwesenheit beantragen' : 'Urlaub beantragen'}
+        sub="Urlaub"
+      />
+      <LeaveRequest />
+    </SiteScreen>
+  )
+}
+
+/**
+ * What the screen "Urlaub beantragen" holds below its header: the kind where
+ * the law of one's state gives leave for further education, the days, what is
+ * left after them, the terms of the law and the note.
+ */
+export function LeaveRequest() {
   const navigate = useNavigate()
   const queries = useQueryClient()
+  const year = Number(today().slice(0, 4))
+  const own = useQuery({ queryKey: ownKey(year), queryFn: () => ownYear(year), retry: false })
+  // A server of the version before sends no `education`: then leave is all there is.
+  const law = own.data?.education?.law ?? null
+  const [kind, setKind] = useState<'vacation' | 'education_leave'>('vacation')
   const [firstDay, setFirstDay] = useState<IsoDate>(today())
   const [lastDay, setLastDay] = useState<IsoDate>(today())
   const [startsAtNoon, setStartsAtNoon] = useState(false)
@@ -282,9 +394,12 @@ export function SiteLeaveRequestScreen() {
   const [trouble, setTrouble] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const span = { firstDay, lastDay, startsAtNoon, endsAtNoon }
+  // The kind the person chose, even if the law went away since they chose it:
+  // the server then says why, instead of a leave nobody asked for (#1294).
+  const asked = kind
   const count = useQuery({
-    queryKey: [...absencesKey, 'my-days', span],
-    queryFn: () => daysForMe(span),
+    queryKey: [...absencesKey, 'my-days', asked, span],
+    queryFn: () => daysForMe(span, asked),
     enabled: firstDay !== '' && lastDay !== '' && lastDay >= firstDay,
     retry: false,
   })
@@ -293,8 +408,23 @@ export function SiteLeaveRequestScreen() {
     setSending(true)
 
     try {
-      await askForLeave({ ...span, note: note.trim() === '' ? null : note.trim() })
+      const written = await askForLeave(
+        { ...span, note: note.trim() === '' ? null : note.trim() },
+        asked,
+      )
+
       await queries.invalidateQueries({ queryKey: absencesKey })
+
+      // A server of the version before knows no leave for further education
+      // and writes leave instead; that is not what was asked for.
+      if (written.kind !== asked) {
+        setTrouble(
+          'Der Antrag steht als Urlaub da, weil der Server Bildungsurlaub noch nicht kennt. Zieh ihn unter „Urlaub“ zurück und sag dem Büro Bescheid.',
+        )
+
+        return
+      }
+
       void navigate({ to: '/urlaub' })
     } catch (error) {
       setTrouble(
@@ -322,8 +452,45 @@ export function SiteLeaveRequestScreen() {
   )
 
   return (
-    <SiteScreen gap={12}>
-      <SiteHeader title="Urlaub beantragen" sub="Urlaub" />
+    <>
+      {law === null && kind === 'education_leave' ? (
+        <Panel>
+          <div className="flex flex-col gap-2">
+            <SiteText size={15}>
+              Für dein Land gibt es gerade keinen Bildungsurlaub nach einem Gesetz. Als
+              Bildungsurlaub geht der Antrag nicht durch; beim Absenden steht hier, warum.
+            </SiteText>
+            <Button
+              onClick={() => {
+                setKind('vacation')
+              }}
+            >
+              Stattdessen Urlaub beantragen
+            </Button>
+          </div>
+        </Panel>
+      ) : null}
+      {law !== null && own.data ? (
+        <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+          <legend className="mb-2 p-0 text-[15px] font-semibold">Art</legend>
+          <KindChoice
+            label="Urlaub"
+            sub={`${dayCount(own.data.leave.restHalfDays)} Tage übrig in ${String(year)}`}
+            checked={kind === 'vacation'}
+            onChange={() => {
+              setKind('vacation')
+            }}
+          />
+          <KindChoice
+            label="Bildungsurlaub"
+            sub={`${String(law.days)} Tage ${law.periodYears === 1 ? 'im Jahr' : 'in zwei Jahren'} nach dem Gesetz von ${own.data.education?.stateName ?? ''}`}
+            checked={kind === 'education_leave'}
+            onChange={() => {
+              setKind('education_leave')
+            }}
+          />
+        </fieldset>
+      ) : null}
       <Field
         label="Erster Tag"
         type="date"
@@ -349,10 +516,17 @@ export function SiteLeaveRequestScreen() {
               <b>{`${dayCount(count.data.leaveHalfDays ?? count.data.workingHalfDays)} Arbeitstage`}</b>
             </SiteText>
             <SiteText muted size={15}>
-              {`Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} Tage.`}
+              {asked === 'education_leave' && count.data.education
+                ? `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} von ${dayCount(count.data.education.facts.entitledHalfDays)} Tagen Bildungsurlaub${count.data.education.facts.period ? ` in ${periodText(count.data.education.facts.period)}` : ''}.`
+                : `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} Tage.`}
             </SiteText>
           </div>
         </Panel>
+      ) : null}
+      {asked === 'education_leave' &&
+      count.data?.education?.facts.law &&
+      count.data.education.terms ? (
+        <EducationTerms law={count.data.education.facts.law} terms={count.data.education.terms} />
       ) : null}
       <TextArea
         label="Notiz an das Büro"
@@ -389,6 +563,6 @@ export function SiteLeaveRequestScreen() {
           Beantragen
         </Button>
       </SiteActionBar>
-    </SiteScreen>
+    </>
   )
 }

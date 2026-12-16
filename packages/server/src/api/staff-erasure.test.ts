@@ -140,6 +140,7 @@ async function kraft(withLaterYears = true): Promise<Fixture> {
        values ('${id}', '${north}', 'Dennis ${family}', 'kurt', '${String(oldYear - 3)}-03-01', '${leftOn}');
      insert into working_times (tenant_id, person_id, valid_from, monday_minutes, tuesday_minutes)
        values ('${north}', '${id}', '${String(oldYear - 3)}-03-01', 480, 480);
+     insert into person_work_states (tenant_id, person_id, state) values ('${north}', '${id}', 'DE-NW');
      insert into files (tenant_id, sha256, size_bytes, media_type)
        values ('${north}', '${certificate}', 12, 'application/pdf'),
               ('${north}', '${earlierCertificate}', 12, 'application/pdf');
@@ -405,7 +406,7 @@ beforeEach(async () => {
      delete from deadlines; delete from tasks; delete from time_entries; delete from on_call_shifts;
      delete from absences; delete from leave_entitlements; delete from location_consents;
      delete from replaced_certificates; delete from qualifications; delete from working_times;
-     delete from people; delete from files;
+     delete from person_work_states; delete from people; delete from files;
      delete from document_snapshots; delete from documents; delete from customers;
      delete from article_imports; delete from suppliers;
      commit;`,
@@ -2400,6 +2401,12 @@ describe('the file of somebody who left', () => {
 
     expect(
       await count(`select count(*) as n from working_times where person_id = $1`, [dennis.person]),
+    ).toBe(0)
+    // The state the person worked in, where it was not the business's (#1294).
+    expect(
+      await count(`select count(*) as n from person_work_states where person_id = $1`, [
+        dennis.person,
+      ]),
     ).toBe(0)
     expect(
       await count(`select count(*) as n from qualifications where person_id = $1`, [dennis.person]),
