@@ -10,7 +10,11 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { tasks } from '../database/schema/tasks.js'
 import { tellInfectedFile } from '../notifications/infected-file.js'
-import { tellingDeadline, withinTellingLimits } from '../notifications/telling-limits.js'
+import {
+  beforeDeadline,
+  tellingDeadline,
+  withinTellingLimits,
+} from '../notifications/telling-limits.js'
 import { infectedFileTaskTitle } from '../notifications/templates.js'
 import { todayInGermany } from '../today.js'
 
@@ -83,15 +87,25 @@ function sizeInWords(bytes: number): string {
 export function infectedFileTasks(database: Database, origin: string): InfectedFileHandler {
   return async (identity, file) => {
     // The name of an account is the instance's, read where the foundation
-    // reads it.
-    const [sender] = await database.forInstance(
-      (tx) =>
-        tx
-          .select({ name: authUsers.name })
-          .from(authUsers)
-          .where(eq(authUsers.id, identity.userId))
-          .limit(1),
-      identity.userId,
+    // reads it. One that cannot be read in time, or not at all, is told as
+    // nobody's name ("Jemand"): the finding is told all the same.
+    const sender = await beforeDeadline(
+      tellingDeadline(),
+      database.forInstance(
+        (tx) =>
+          tx
+            .select({ name: authUsers.name })
+            .from(authUsers)
+            .where(eq(authUsers.id, identity.userId))
+            .limit(1),
+        identity.userId,
+      ),
+    ).then(
+      ([found]) => found,
+      (error: unknown) => {
+        console.error('Der Name des Absenders eines Funds ließ sich nicht lesen.', error)
+        return undefined
+      },
     )
 
     // The day the mail and the push name and are told once by: the day of the

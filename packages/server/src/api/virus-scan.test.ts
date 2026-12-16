@@ -9,7 +9,7 @@ import { addDays, type RoleKey, type TenantId } from '@opengewerk/domain'
 import { Database, type FileScanner, FileStore, newId } from '@opengewerk/platform-server'
 import type { Pool, PoolClient } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   applicationDatabaseUrl,
@@ -92,6 +92,16 @@ function upload(bytes: Buffer, who: Person = 'max') {
     .send(bytes)
 }
 
+/**
+ * Noon of today in Berlin, the clock running on from there: a test that asks
+ * for the day twice cannot have midnight fall between (CodeRabbit on #1302).
+ * Real time goes on, so that deadlines and waits are what they are.
+ */
+function fromNoon() {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true })
+  vi.setSystemTime(new Date(`${todayInGermany()}T11:00:00Z`))
+}
+
 async function tasksAbout(bytes: Buffer, hash = hashOf(bytes)) {
   const { rows } = await admin.query<{ assignee_user_id: string; notes: string }>(
     `select assignee_user_id, notes from tasks
@@ -115,6 +125,12 @@ beforeAll(async () => {
   await resetToMigrated()
   await admin.query('insert into tenants (id, name) values ($1, $2)', [north.id, north.name])
   await shipRoles(admin, north.id)
+  // A mail server set up: without one, no mail of a finding is written.
+  await admin.query(
+    `insert into mail_settings (tenant_id, host, port, security, from_address)
+     values ($1, 'mail.example.de', 587, 'starttls', 'buero@nord.example')`,
+    [north.id],
+  )
 
   for (const [userId, person] of Object.entries(people)) {
     await admin.query('insert into auth_users (id, name, email) values ($1, $2, $3)', [
@@ -227,6 +243,11 @@ describe('a file the virus scanner passes', () => {
 })
 
 describe('the refused files of a day', () => {
+  beforeEach(fromNoon)
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('land in one task per owner, the first twenty named and the rest counted', async () => {
     for (let index = 0; index < 25; index += 1) {
       await upload(Buffer.from(`Variante ${String(index)} mit VIRUS`)).expect(422)
@@ -278,6 +299,11 @@ describe('the refused files of a day', () => {
 })
 
 describe('the task about refused files', () => {
+  beforeEach(fromNoon)
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('names each finding on one line, whatever the name of its sender holds', () => {
     const file = {
       signature: 'Probe-Signatur',
@@ -330,6 +356,37 @@ describe('the task about refused files', () => {
     })
   })
 
+  it('names the sender "Jemand" where the name cannot be read in time, and tells it all the same', async () => {
+    const before = infectedTellingLimits.databaseMs
+    const tell = infectedFileTasks(database, '')
+    const max = { userId: 'max', tenantId: north.id, roles: [...people.max.roles] } as never
+    const sha256 = '12'.repeat(32)
+    const holder = await admin.connect()
+
+    try {
+      infectedTellingLimits.databaseMs = 300
+      await holder.query('begin')
+      await holder.query('lock table auth_users in access exclusive mode')
+      await tell(max, {
+        signature: 'Probe-Signatur',
+        mediaType: 'image/jpeg',
+        sizeBytes: 2_000,
+        sha256,
+      })
+    } finally {
+      await holder.query('rollback')
+      holder.release()
+      infectedTellingLimits.databaseMs = before
+    }
+
+    const told = await tasksAbout(Buffer.alloc(0), sha256)
+
+    expect(told).toHaveLength(2)
+    expect(told.map((task) => (task as { notes: string }).notes).join('\n')).toContain(
+      '- Jemand: Probe-Signatur',
+    )
+  })
+
   it('ends within its own time when the lock of the business is held, and holds nothing after', async () => {
     const before = infectedTellingLimits.databaseMs
     const key = `infected:${north.id}`
@@ -377,6 +434,11 @@ describe('the task about refused files', () => {
 })
 
 describe('a refused file told by mail and by push (#1299)', () => {
+  beforeEach(fromNoon)
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   let count = 0
   /** A new file with a finding each time, so that no two are the same bytes. */
   const infected = () => Buffer.from(`VIRUS Probe ${String((count += 1))}`)
@@ -450,6 +512,57 @@ describe('a refused file told by mail and by push (#1299)', () => {
     )
   })
 
+  it('rings the devices while the mail of the same finding still waits for a lock', async () => {
+    // What only the mail reads, held by a transaction that has not committed:
+    // the mail waits for it, the push must not.
+    const holder = await admin.connect()
+    const before = infectedTellingLimits.databaseMs
+
+    try {
+      infectedTellingLimits.databaseMs = 3_000
+      await holder.query('begin')
+      await holder.query('lock table mail_settings in access exclusive mode')
+      const locked = (await holder.query<{ at: Date }>('select clock_timestamp() as at')).rows[0]
+        ?.at
+
+      await upload(infected()).expect(422)
+
+      // Written well before the mail gives up: a push that waited for the mail
+      // would be written only once its time ran out.
+      const { rows } = await admin.query<{ after: number }>(
+        `select extract(epoch from min(created_at) - $1::timestamptz)::float as after
+           from push_outbox where kind = 'infected_file'`,
+        [locked],
+      )
+
+      expect(rows[0]?.after).toBeLessThan(infectedTellingLimits.databaseMs / 2_000)
+    } finally {
+      await holder.query('rollback')
+      holder.release()
+      // Past its deadline every telling of the finding has ended, written or
+      // given up, so that none lands in the next test.
+      await new Promise((resolve) => setTimeout(resolve, 3_500))
+      infectedTellingLimits.databaseMs = before
+    }
+  })
+
+  it('writes no mail where the business has no mail server, and still rings the devices', async () => {
+    await admin.query('delete from mail_settings where tenant_id = $1', [north.id])
+
+    try {
+      await upload(infected()).expect(422)
+
+      expect(await mails()).toEqual([])
+      expect((await pushes()).map((message) => message.user)).toEqual(['chefin', 'zweite'])
+    } finally {
+      await admin.query(
+        `insert into mail_settings (tenant_id, host, port, security, from_address)
+         values ($1, 'mail.example.de', 587, 'starttls', 'buero@nord.example')`,
+        [north.id],
+      )
+    }
+  })
+
   it('rings no device a second time the same day, though it was signed in again', async () => {
     await upload(infected()).expect(422)
     // The devices removed and taken on again: their messages go with them.
@@ -506,12 +619,15 @@ describe('a refused file told by mail and by push (#1299)', () => {
 
     try {
       await upload(infected()).expect(422)
+      // One of the two could not be written, and has no message yet.
+      expect(await pushes()).toHaveLength(1)
       await upload(infected()).expect(422)
     } finally {
       failing.mockRestore()
       logged.mockRestore()
     }
 
+    // The next finding wrote it, and the other one was not rung twice.
     expect((await pushes()).map((message) => message.user)).toEqual(['chefin', 'zweite'])
   })
 
@@ -673,7 +789,10 @@ describe('a refused file told by mail and by push (#1299)', () => {
 
       await tell(max, finding('ab'.repeat(32))).catch(() => undefined)
 
-      expect(performance.now() - started).toBeLessThan(3_000)
+      // The task within its limit, then the mail and the push side by side,
+      // each within its own: two limits one after the other, and a second for
+      // the work around them.
+      expect(performance.now() - started).toBeLessThan(2 * infectedTellingLimits.databaseMs + 1_000)
       expect(await mails()).toEqual([])
       expect(await pushes()).toEqual([])
     } finally {
@@ -814,8 +933,19 @@ describe('a refused file told by mail and by push (#1299)', () => {
         () => (result = 'gave up'),
       )
 
+      const [memberPid, writesPid] = await Promise.all(
+        [member, writes].map(async (client) =>
+          Number((await client.query('select pg_backend_pid() as pid')).rows[0].pid),
+        ),
+      )
+
+      // Behind the membership first, then, once it is free and still within
+      // the limit, behind the write locks: the second wait is what runs out.
+      await waitingBehind(memberPid ?? 0)
       await new Promise((resolve) => setTimeout(resolve, 700))
       await member.query('rollback')
+      await waitingBehind(writesPid ?? 0)
+      expect(result).toBe('pending')
       await new Promise((resolve) => setTimeout(resolve, 700))
       await writes.query('rollback')
       await pushing
@@ -921,10 +1051,22 @@ describe('a refused file told by mail and by push (#1299)', () => {
         () => (result = 'gave up'),
       )
 
+      const [findingsPid, taskPid] = await Promise.all(
+        [findings, task].map(async (client) =>
+          Number((await client.query('select pg_backend_pid() as pid')).rows[0].pid),
+        ),
+      )
+
+      // Behind the lock of the findings first, then, once it is free and
+      // still within the limit, behind the row of the task: the second wait
+      // is what runs out.
+      await waitingBehind(findingsPid ?? 0)
       await new Promise((resolve) => setTimeout(resolve, 700))
       await findings.query('select pg_advisory_unlock(hashtextextended($1, 0))', [
         `infected:${north.id}`,
       ])
+      await waitingBehind(taskPid ?? 0)
+      expect(result).toBe('pending')
       await new Promise((resolve) => setTimeout(resolve, 700))
       await task.query('rollback')
       await telling

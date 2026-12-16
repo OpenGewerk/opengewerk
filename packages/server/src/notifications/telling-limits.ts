@@ -8,6 +8,9 @@ import { sql } from 'drizzle-orm'
  * transaction, and the mail and the push each keep to one deadline over all
  * their transactions and waits (security review and CodeRabbit on #1302).
  * The answer to the upload waits only as long as the foundation lets it.
+ * Waiting for a free connection of the pool is not held to it: that wait
+ * holds no lock and no connection, and a transaction that gets one with no
+ * time left gives up at its first statement (`withinTellingLimits`).
  */
 export const infectedTellingLimits = { databaseMs: 10_000 }
 

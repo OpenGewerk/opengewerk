@@ -9,7 +9,13 @@ import { newId } from '../database/identifier.js'
 import { probePush } from '../database/probe-schema.js'
 import { standingInLine } from '../database/test-database.js'
 import { holdTenantWrites } from '../database/write-order.js'
-import { type PushDraft, pushMaximumAttempts, type PushRow, pushStore } from './outbox.js'
+import {
+  type PushDraft,
+  pushMaximumAttempts,
+  type PushRow,
+  pushStore,
+  PushTimeUp,
+} from './outbox.js'
 import { aBrowser } from './test-browser.js'
 
 /**
@@ -246,8 +252,17 @@ describe('writing a message', () => {
     ).toHaveLength(1)
   })
 
+  it('writes nothing past its until, not even the first read of the devices', async () => {
+    // A person with no device: without the first read held to the time, the
+    // writing would answer with no messages rather than give up.
+    await expect(
+      store.write(database, north.id, aDraft({ until: new Date(Date.now() - 1) }), new Date()),
+    ).rejects.toBeInstanceOf(PushTimeUp)
+  })
+
   it('takes back what the application wrote when it says no', async () => {
     await aDevice('lena')
+    let wrote = 0
 
     expect(
       await store.write(
@@ -258,6 +273,8 @@ describe('writing a message', () => {
             await tx
               .insert(pushOptOuts)
               .values({ tenantId: north.id, userId: 'lena', occasion: 'visit_announced' })
+            // Written indeed, before the answer takes it back.
+            wrote = (await tx.select().from(pushOptOuts)).length
 
             return false
           },
@@ -270,6 +287,7 @@ describe('writing a message', () => {
       tx.select().from(pushOptOuts),
     )
 
+    expect(wrote).toBe(1)
     expect(kept).toEqual([])
   })
 
@@ -377,6 +395,7 @@ describe('writing a message', () => {
   it('takes back what the application wrote where every device had the message already', async () => {
     await aDevice('lena')
     const draft = aDraft()
+    let wrote = 0
 
     expect(await store.write(database, north.id, draft, new Date())).toHaveLength(1)
     expect(
@@ -389,6 +408,7 @@ describe('writing a message', () => {
             await tx
               .insert(pushOptOuts)
               .values({ tenantId: north.id, userId: 'lena', occasion: 'visit_announced' })
+            wrote = (await tx.select().from(pushOptOuts)).length
 
             return true
           },
@@ -401,6 +421,7 @@ describe('writing a message', () => {
       tx.select().from(pushOptOuts),
     )
 
+    expect(wrote).toBe(1)
     expect(kept).toEqual([])
   })
 

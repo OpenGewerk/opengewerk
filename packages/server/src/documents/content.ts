@@ -128,16 +128,24 @@ export async function withStoredLogo<Content extends { readonly issuer: IssuerCo
  * enough for the document at hand is not decided here but by
  * `missingDetails`, which says what is missing and why.
  */
-export async function issuerOf(tx: TenantTransaction, tenantId: TenantId): Promise<IssuerContent> {
+export async function issuerOf(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  // Asked before each read, for a caller that holds its waits to a deadline.
+  beforeRead: () => Promise<void> = async () => {},
+): Promise<IssuerContent> {
+  await beforeRead()
   const [tenant] = await tx
     .select({ name: tenants.name })
     .from(tenants)
     .where(eq(tenants.id, tenantId))
+  await beforeRead()
   const [letterhead] = await tx.select().from(letterheads).where(eq(letterheads.tenantId, tenantId))
 
   let logo: LogoContent | null = null
 
   if (letterhead?.logoFileId) {
+    await beforeRead()
     const [file] = await tx
       .select({ id: files.id, sha256: files.sha256, mediaType: files.mediaType })
       .from(files)

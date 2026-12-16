@@ -1197,13 +1197,48 @@ export async function infectedFileByMail(
 
   const found = await database.forTenant(actor, async (tx) => {
     await withinTellingLimits(tx, deadline)
-    const issuer = await issuerOf(tx, tenantId)
+
+    // A business with no mail server set up gets no mail of a finding: it
+    // would wait with no end, and once a server is set up, go out to whoever
+    // led the business back then. The task and the push tell it all the same.
+    const [server] = await tx
+      .select({ id: mailSettings.id })
+      .from(mailSettings)
+      .where(eq(mailSettings.tenantId, tenantId))
+      .limit(1)
+
+    if (!server) {
+      return null
+    }
+
+    // A later finding of the same day finds its mail written already: it
+    // reads neither letterhead nor account for a mail the cause refuses
+    // anyway (CodeRabbit on #1302). The insert below stays the guard.
+    await withinTellingLimits(tx, deadline)
+    const [told] = await tx
+      .select({ id: mailOutbox.id })
+      .from(mailOutbox)
+      .where(and(eq(mailOutbox.tenantId, tenantId), eq(mailOutbox.cause, causeOf(notification))))
+      .limit(1)
+
+    if (told) {
+      return null
+    }
+
+    await withinTellingLimits(tx, deadline)
+    // Each read of the letterhead asked again, so that the waits add up to
+    // no more than the deadline.
+    const issuer = await issuerOf(tx, tenantId, () => withinTellingLimits(tx, deadline))
 
     await withinTellingLimits(tx, deadline)
 
     // A refused file was sent by nobody in the name of the business.
     return { issuer, signature: await signatureFor(tx, tenantId, issuer, null) }
   })
+
+  if (found === null) {
+    return []
+  }
 
   const account = (
     await beforeDeadline(deadline, accountsOf(database, [notification.userId], ''))
