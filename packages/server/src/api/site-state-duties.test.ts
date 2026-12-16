@@ -329,6 +329,18 @@ describe('changing a duty taken over', () => {
         .send({ installationId: cabinet, lastInspectedOn: '2025-01-10' })
         .expect(200)
       expect(changed.body).toMatchObject({ lastInspectedOn: '2025-01-10', installationId: null })
+
+      // None chosen is stored as none: the installation coming back hangs nothing on it.
+      await http()
+        .patch(`/sites/${market}/state-duties/${id}`)
+        .set('x-test-identity', office())
+        .send({ installationId: null })
+        .expect(200)
+      const stored = await admin.query<{ installation_id: string | null }>(
+        'select installation_id from site_state_duties where id = $1',
+        [id],
+      )
+      expect(stored.rows).toEqual([{ installation_id: null }])
     }
   })
 

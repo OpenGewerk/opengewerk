@@ -117,8 +117,10 @@ export function StateDutiesPanel({
     queryFn: () => stateDuties(siteId),
     retry: false,
   })
-  const [taking, setTaking] = useState<StateDutySuggestion | null>(null)
-  const [changing, setChanging] = useState<SiteStateDutyEntry | null>(null)
+  // Each opening is its own object, so that a dialog closes only the opening
+  // that sent its request, even where the same duty is opened again.
+  const [taking, setTaking] = useState<{ readonly suggestion: StateDutySuggestion } | null>(null)
+  const [changing, setChanging] = useState<{ readonly duty: SiteStateDutyEntry } | null>(null)
   const [all, setAll] = useState(false)
   const heading = useId()
   // On a phone the duties taken over are cards, as the other tables are.
@@ -223,7 +225,7 @@ export function StateDutiesPanel({
             size="small"
             icon={Plus}
             onClick={() => {
-              setTaking(suggestion)
+              setTaking({ suggestion })
             }}
           >
             Übernehmen
@@ -291,7 +293,7 @@ export function StateDutiesPanel({
                 <IconButton
                   label={`${stateLawInstallationKindLabels[duty.systemKind]} bearbeiten`}
                   onClick={() => {
-                    setChanging(duty)
+                    setChanging({ duty })
                   }}
                 >
                   <Pencil size={15} aria-hidden="true" />
@@ -337,7 +339,7 @@ export function StateDutiesPanel({
                       <IconButton
                         label={`${stateLawInstallationKindLabels[duty.systemKind]} bearbeiten`}
                         onClick={() => {
-                          setChanging(duty)
+                          setChanging({ duty })
                         }}
                       >
                         <Pencil size={15} aria-hidden="true" />
@@ -421,7 +423,7 @@ export function StateDutiesPanel({
       {taking !== null ? (
         <TakeOverDialog
           siteId={siteId}
-          suggestion={taking}
+          suggestion={taking.suggestion}
           installations={installations}
           onClose={() => {
             const open = taking
@@ -432,7 +434,7 @@ export function StateDutiesPanel({
       {changing !== null ? (
         <ChangeDialog
           siteId={siteId}
-          duty={changing}
+          duty={changing.duty}
           installations={installations}
           onClose={() => {
             const open = changing

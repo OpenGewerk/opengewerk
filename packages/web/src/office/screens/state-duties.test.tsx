@@ -174,7 +174,12 @@ beforeEach(() => {
     }
 
     if (key.startsWith('PATCH /sites/s-1/state-duties/')) {
-      return answer(electrical)
+      const sent = JSON.parse(String(init?.body)) as { lastInspectedOn?: string }
+      const changed = { ...electrical, lastInspectedOn: sent.lastInspectedOn, dueOn: '2032-12-16' }
+
+      duties = [changed]
+
+      return answer(changed)
     }
 
     return answer({}, 404)
@@ -411,6 +416,13 @@ describe('the inspections of the state at a site', () => {
         .filter((call) => call.key === 'PATCH /sites/s-1/state-duties/d-1')
         .map((call) => call.body),
     ).toEqual([{ installationId: 'i-1', lastInspectedOn: today() }])
+    // The dialog closes, and the card shows the next day the server answered.
+    expect(
+      await within(await dutiesCard()).findByText((content) => content.includes('16.12.2032')),
+    ).toBeTruthy()
+    expect(
+      screen.queryByRole('dialog', { name: 'Prüfpflicht bearbeiten: Elektrische Anlagen' }),
+    ).toBeNull()
   })
 
   it('offers the technician neither taking over nor changing, only what is there', async () => {

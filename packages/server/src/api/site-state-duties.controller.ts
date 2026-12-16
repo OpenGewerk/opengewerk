@@ -321,14 +321,16 @@ export class SiteStateDutiesController {
         changes.lastInspectedOn = lastInspection(sent['lastInspectedOn'], today)
       }
 
-      // Judged only where it changes: a duty whose installation went away is
-      // saved with its other fields as it is, whether the installation is sent
-      // back as it was stored or as it is shown, which is none.
+      // None chosen is none, also of an installation that went away. Another
+      // one is judged only where it changes: a duty whose installation went
+      // away is saved with its other fields as it is, sent back as stored.
       if ('installationId' in sent) {
         const now = (await hungOn(tx, duty))?.id ?? null
         const wanted = sent['installationId'] === '' ? null : sent['installationId']
 
-        if (wanted !== now && wanted !== duty.installationId) {
+        if (wanted === null) {
+          changes.installationId = null
+        } else if (wanted !== now && wanted !== duty.installationId) {
           changes.installationId = (await installationOf(tx, site.id, wanted))?.id ?? null
         }
       }
