@@ -103,9 +103,9 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
     // Written by the server, not by the sender: the task has no author
     // (`createdBy` stays empty, as for a deadline), which tells it from one
     // somebody made by hand with the same title.
-    // Who is told, each with the finding the mail names: the first of the
-    // day, as the task starts with it, whichever finding writes the mail
-    // first (CodeRabbit on #1302).
+    // Who is told, each with the finding the mail names: this one, as the
+    // server read it. Not a line out of the notes of today's task, which a
+    // device may change (CodeRabbit on #1302).
     let told: readonly { readonly userId: string; readonly finding: string }[]
     let failed: { readonly error: unknown } | null = null
 
@@ -132,7 +132,6 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
         toldOn = today
         await withinTellingLimits(tx, deadline)
         const leads = await leadsOn(tx, identity.tenantId, today)
-        const firsts = new Map<string, string>()
 
         for (const lead of leads) {
           await withinTellingLimits(tx, deadline)
@@ -154,8 +153,6 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
             .limit(1)
 
           await withinTellingLimits(tx, deadline)
-
-          firsts.set(lead.userId, firstFindingIn(open?.notes) ?? line)
 
           if (!open) {
             await tx.insert(tasks).values({
@@ -191,7 +188,7 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
 
         return leads.map((lead) => ({
           userId: lead.userId,
-          finding: firsts.get(lead.userId) ?? line,
+          finding: line,
         }))
       })
 
@@ -211,31 +208,8 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
           await withinTellingLimits(tx, reading)
 
           const leads = await leadsOn(tx, identity.tenantId, day)
-          const named: { userId: string; finding: string }[] = []
 
-          // The first finding of a task of the day there is, as the mail
-          // names it on the way the task was written (CodeRabbit on #1302).
-          for (const lead of leads) {
-            await withinTellingLimits(tx, reading)
-            const [open] = await tx
-              .select({ notes: tasks.notes })
-              .from(tasks)
-              .where(
-                and(
-                  eq(tasks.tenantId, identity.tenantId),
-                  eq(tasks.assigneeUserId, lead.userId),
-                  eq(tasks.title, infectedFileTaskTitle),
-                  eq(tasks.dueOn, day),
-                  isNull(tasks.createdBy),
-                  isNull(tasks.deletedAt),
-                ),
-              )
-              .limit(1)
-
-            named.push({ userId: lead.userId, finding: firstFindingIn(open?.notes) ?? line })
-          }
-
-          return named
+          return leads.map((lead) => ({ userId: lead.userId, finding: line }))
         })
 
       toldOn = todayInGermany()
@@ -270,11 +244,6 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       throw failed.error
     }
   }
-}
-
-/** The first finding a task names, its first line that starts as a finding does. */
-function firstFindingIn(notes: string | null | undefined): string | null {
-  return (notes ?? '').split('\n').find((entry) => entry.startsWith('- ')) ?? null
 }
 
 /** Who leads the business on a day: the owners not shut out and not past their last day. */

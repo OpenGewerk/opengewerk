@@ -941,9 +941,10 @@ describe('a refused file told by mail and by push (#1299)', () => {
     expect(await tasksAbout(Buffer.alloc(0), 'd2'.repeat(32))).toEqual([])
   })
 
-  it('names the first finding of the day in the mail, whichever finding writes it', async () => {
-    // Today's task holds a first finding whose mail is not written yet; the
-    // next finding writes the mail, and it names the first (CodeRabbit).
+  it('names the finding the server read in the mail, not a line of the notes of the task of the day', async () => {
+    // Today's task holds a line a device may have written into its notes; the
+    // next finding writes the mail, and it names what the server read
+    // (CodeRabbit on #1302).
     const first =
       '- Erika Erste: Erste-Signatur in einer Datei (image/jpeg, 2 kB), Prüfsumme ' +
       'e1'.repeat(32)
@@ -967,14 +968,15 @@ describe('a refused file told by mail and by push (#1299)', () => {
 
       const toChefin = (await mails()).find((mail) => mail.to === 'chefin@example.de')
 
-      expect(toChefin?.body).toContain('Erste-Signatur')
-      expect(toChefin?.body).not.toContain('Zweite-Signatur')
+      // The notes are what a device may change: their line goes into no mail.
+      expect(toChefin?.body).toContain('Zweite-Signatur')
+      expect(toChefin?.body).not.toContain('Erste-Signatur')
     } finally {
       await admin.query(`delete from tasks where title = $1`, [infectedFileTaskTitle])
     }
   })
 
-  it('names the first finding of the day in the mail also where the task could not be written', async () => {
+  it('names the finding the server read also where the task could not be written', async () => {
     const first =
       '- Erika Erste: Erste-Signatur in einer Datei (image/jpeg, 2 kB), Prüfsumme ' +
       'f1'.repeat(32)
@@ -1007,8 +1009,8 @@ describe('a refused file told by mail and by push (#1299)', () => {
 
     const toChefin = (await mails()).find((mail) => mail.to === 'chefin@example.de')
 
-    expect(toChefin?.body).toContain('Erste-Signatur')
-    expect(toChefin?.body).not.toContain('Zweite-Signatur')
+    expect(toChefin?.body).toContain('Zweite-Signatur')
+    expect(toChefin?.body).not.toContain('Erste-Signatur')
   })
 
   it('rings no device of an owner whose last day was yesterday, for a finding of today', async () => {
