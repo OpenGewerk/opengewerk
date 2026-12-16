@@ -99,6 +99,9 @@ export const syncFieldNames: Readonly<Record<string, string>> = {
   gridOperatorId: 'Netzbetreiber',
   gridOperatorReference: 'Kennung beim Netzbetreiber',
   usableCapacityWh: 'Nutzbare Speicherkapazität',
+  // The state and the kind of building of a site (#1293).
+  federalState: 'Bundesland',
+  buildingKind: 'Gebäudeart',
   customerId: 'Kunde',
   siteId: 'Objekt',
   supplierId: 'Lieferant',

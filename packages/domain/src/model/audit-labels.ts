@@ -691,7 +691,30 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
     fields: { hint: 'Hinweis', value_set_at: 'Wert gesetzt am' },
   },
   site_tags: { label: 'Tag an einem Objekt', fields: { tag_id: 'Tag' } },
-  sites: { label: 'Objekt' },
+  sites: {
+    label: 'Objekt',
+    fields: { federal_state: 'Bundesland', building_kind: 'Gebäudeart' },
+  },
+  // The inspections of a state's ordinance taken over at a site (#1293).
+  site_state_duties: {
+    label: 'Prüfpflicht des Landes',
+    fields: {
+      state: 'Bundesland',
+      rule_key: 'Verordnung',
+      rule_valid_from: 'Fassung vom',
+      building_kind: 'Gebäudeart',
+      system_kind: 'Anlagenart',
+      interval_months: 'Frist in Monaten',
+      interval_from_ordinance: 'Frist aus der Verordnung',
+      inspector: 'Prüfen dürfen',
+      recurring_by_skilled_person: 'Wiederkehrend durch Sachkundige',
+      retention_years: 'Aufbewahrung in Jahren',
+      source: 'Fundstelle',
+      law: 'Rechtsgrundlage',
+      last_inspected_on: 'Letzte Prüfung',
+      taken_over_on: 'Übernommen am',
+    },
+  },
   supplier_articles: {
     label: 'Artikel eines Lieferanten',
     fields: {

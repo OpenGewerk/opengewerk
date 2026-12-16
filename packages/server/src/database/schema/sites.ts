@@ -6,6 +6,8 @@ import {
   timestamps,
 } from '@opengewerk/platform-server'
 import { tenantColumn } from '@opengewerk/platform-server/schema'
+import { siteBuildingKinds, type SiteBuildingKind } from '@opengewerk/domain/state-duty'
+import { type FederalState, federalStates } from '@opengewerk/domain'
 import { sql } from 'drizzle-orm'
 import { check, foreignKey, index, pgTable, text, unique } from 'drizzle-orm/pg-core'
 
@@ -31,6 +33,13 @@ export const sites = pgTable(
     country: text('country').notNull().default('DE'),
 
     notes: text('notes'),
+    /**
+     * The state the office chose (#1293), empty while the postal code says it;
+     * and the kind of special building it is, which the inspection rules of
+     * the states name.
+     */
+    federalState: text('federal_state').$type<FederalState>(),
+    buildingKind: text('building_kind').$type<SiteBuildingKind>(),
     ...timestamps,
     ...syncColumns,
   },
@@ -45,5 +54,13 @@ export const sites = pgTable(
     index('sites_customer_idx').on(table.tenantId, table.customerId),
     // The same code as a customer's (#144).
     check('sites_country_code', sql`${table.country} ~ '^[A-Z]{2}$'`),
+    check(
+      'sites_federal_state',
+      sql`${table.federalState} is null or ${table.federalState} in (${sql.raw(federalStates.map((state) => `'${state}'`).join(', '))})`,
+    ),
+    check(
+      'sites_building_kind',
+      sql`${table.buildingKind} is null or ${table.buildingKind} in (${sql.raw(siteBuildingKinds.map((kind) => `'${kind}'`).join(', '))})`,
+    ),
   ],
 )

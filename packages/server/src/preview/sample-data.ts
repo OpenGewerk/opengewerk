@@ -10,6 +10,7 @@ import {
   weekdayMinutes,
   weekdays,
 } from '@opengewerk/domain'
+import { inForce, shippedStateLaw } from '@opengewerk/domain/state-duty'
 import { newId } from '@opengewerk/platform-server'
 
 import { previewColleagues, previewUser } from './preview-database.js'
@@ -341,6 +342,48 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
     tagIds: [],
     newTags: ['Zufahrt Hubsteiger nur über den Innenhof'],
   })
+  // A retail store under the inspection ordinance of Hamburg (#1293): the
+  // electrical installation taken over with its last inspection, the safety
+  // power supply too, and the rest of the ordinance suggested beside them.
+  const arcade = idOf(
+    await post('/sites', {
+      customerId: nordblick,
+      designation: 'Ladenzeile Elbchaussee',
+      street: 'Elbchaussee',
+      houseNumber: '144',
+      postalCode: '22763',
+      city: 'Hamburg',
+      buildingKind: 'retail',
+    }),
+  )
+  const distribution = idOf(
+    await post('/installations', {
+      siteId: arcade,
+      kind: 'meter_cabinet',
+      designation: 'Hauptverteilung, Keller',
+      commissionedOn: addDays(today, -3200),
+    }),
+  )
+  // What the dialog shows for a shop in Hamburg: the version of the entry in
+  // force today, so that a newer package changes nothing here.
+  const hamburg = inForce(shippedStateLaw.inspections, 'DE-HH', today).find(
+    (entry) => entry.key === 'technical_installations',
+  )
+  const shown = { state: 'DE-HH', ruleValidFrom: hamburg?.validFrom, buildingKind: 'retail' }
+  await post(`/sites/${arcade}/state-duties`, {
+    ruleKey: 'technical_installations',
+    systemKind: 'electrical_installation',
+    ...shown,
+    installationId: distribution,
+    lastInspectedOn: addDays(today, -640),
+  })
+  await post(`/sites/${arcade}/state-duties`, {
+    ruleKey: 'technical_installations',
+    systemKind: 'safety_power_supply',
+    ...shown,
+    lastInspectedOn: addDays(today, -300),
+  })
+
   // A contact at each customer and an access at each site, with long names,
   // so that the check of widths opens their forms behind "<Name> bearbeiten"
   // on the first customer and site it finds (#448). The accesses carry a hint

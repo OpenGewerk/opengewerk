@@ -323,6 +323,9 @@ describe('the tables', () => {
       // That an owner was told of a refused file by push today (#1299): the
       // server writes it, and it goes with the day.
       name === 'infected_file_marks' ||
+      // The inspections of a state taken over at a site (#1293): kept at a
+      // desk, at their own route, and a deadline is what reaches the rest.
+      name === 'site_state_duties' ||
       name === 'member_passkeys' ||
       name === 'account_corrections' ||
       // A new password and a new mail server of the instance, as a business

@@ -95,6 +95,8 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
     { table: 'appliances', column: 'site_id' },
     { table: 'site_tags', column: 'site_id' },
     { table: 'site_accesses', column: 'site_id' },
+    // The inspections of the state taken over there (#1293).
+    { table: 'site_state_duties', column: 'site_id' },
   ],
   site_accesses: [
     { table: 'site_access_reveals', column: 'site_access_id' },
@@ -222,6 +224,8 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   erasure_requests: ['received_on'],
   // A request for access, by the day it came in (#318).
   access_requests: ['received_on'],
+  // An inspection of a state taken over at a site, by its place in the law (#1293).
+  site_state_duties: ['source'],
   // The record of the processing by whom it names as responsible, and an
   // activity of it by its title (#319).
   processing_record_settings: ['controller', 'officer'],

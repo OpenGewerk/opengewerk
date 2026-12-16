@@ -324,6 +324,14 @@ export async function emptySite(tx: TenantTransaction, siteId: string): Promise<
            rated_power_w = null, mpp_inputs = null, deleted_at = coalesce(deleted_at, now())
      where id in ${invertersOf} returning id`,
   )
+  // The inspections of the state taken over there (#1293): marked, and the
+  // day of the last inspection goes with them.
+  await take(
+    'site_state_duties',
+    sql`update site_state_duties set last_inspected_on = null,
+           deleted_at = coalesce(deleted_at, now())
+     where site_id = ${k} returning id`,
+  )
   await take(
     'installation_labels',
     sql`update installation_labels set deleted_at = coalesce(deleted_at, now())
@@ -374,7 +382,8 @@ export async function emptySite(tx: TenantTransaction, siteId: string): Promise<
   await take(
     'sites',
     sql`update sites set designation = 'Gelöschtes Objekt', street = null, house_number = null,
-           postal_code = null, city = null, notes = null, deleted_at = coalesce(deleted_at, now())
+           postal_code = null, city = null, notes = null, federal_state = null, building_kind = null,
+           deleted_at = coalesce(deleted_at, now())
      where id = ${k} returning id`,
   )
 

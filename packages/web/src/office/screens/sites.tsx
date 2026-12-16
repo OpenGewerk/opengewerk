@@ -1,5 +1,16 @@
-import { installationKinds, type RecordState, yieldForecastProblem } from '@opengewerk/domain'
-import { Button, Cell, Column, Panel, TablePanel, cardLink } from '@opengewerk/platform-web'
+import {
+  federalStates,
+  installationKinds,
+  type RecordState,
+  ruleScopeNames,
+  yieldForecastProblem,
+} from '@opengewerk/domain'
+import {
+  federalStateOfPostalCode,
+  siteBuildingKindLabels,
+  siteBuildingKinds,
+} from '@opengewerk/domain/state-duty'
+import { Button, Cell, Column, Panel, Status, TablePanel, cardLink } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
 import {
   ChangesButton,
@@ -47,6 +58,7 @@ import { AccessPanel } from './site-access.js'
 import { TasksSection } from './tasks.js'
 import { asGridOperatorLink, useGridOperatorFields } from './grid-documents.js'
 import { useCompanionFields } from './pv-system.js'
+import { siteLaw, SmokeAlarmsPanel, StateDutiesPanel, stateFact } from './state-duties.js'
 import { asCompanion } from '../../app/photovoltaic.js'
 
 const siteFields: readonly FormField[] = [
@@ -61,6 +73,38 @@ const siteFields: readonly FormField[] = [
   { name: 'postalCode', label: 'PLZ', numeric: true },
   { name: 'city', label: 'Ort' },
   { name: 'country', label: 'Land', options: countryOptions },
+  // The state, set from the postal code and changed by the office, and the
+  // kind of special building the inspection rules of the states name (#1293).
+  {
+    name: 'federalState',
+    label: 'Bundesland',
+    hint: 'Aus der Postleitzahl gesetzt. Liegt das Objekt in einem anderen Land, wähle es hier.',
+    optionsFor: (values) => {
+      const fromCode = federalStateOfPostalCode(values['postalCode'])
+
+      return [
+        {
+          value: '',
+          label:
+            fromCode === null
+              ? 'Offen, die Postleitzahl sagt es nicht'
+              : `Aus der Postleitzahl: ${ruleScopeNames[fromCode]}`,
+        },
+        ...federalStates.map((state) => ({ value: state, label: ruleScopeNames[state] })),
+      ]
+    },
+    shownWhen: (values) => (values['country'] ?? 'DE') === 'DE',
+  },
+  {
+    name: 'buildingKind',
+    label: 'Gebäudeart',
+    hint: 'Nur bei einem Sonderbau. Ob eine Schwelle der Verordnung erreicht ist, entscheidest du.',
+    options: [
+      { value: '', label: 'Kein Sonderbau' },
+      ...siteBuildingKinds.map((kind) => ({ value: kind, label: siteBuildingKindLabels[kind] })),
+    ],
+    shownWhen: (values) => (values['country'] ?? 'DE') === 'DE',
+  },
   { name: 'notes', label: 'Notizen' },
 ]
 
@@ -126,6 +170,9 @@ function asSite(values: Readonly<Record<string, string>>) {
     city: asTextOrNull(values['city']),
     country: values['country'] ?? 'DE',
     notes: asTextOrNull(values['notes']),
+    // Abroad neither holds (#1293): the form leaves them out there.
+    federalState: asTextOrNull(values['federalState']),
+    buildingKind: asTextOrNull(values['buildingKind']),
   }
 }
 /**
@@ -382,6 +429,10 @@ export function SiteScreen() {
   }
 
   const customerId = String(site['customerId'])
+  const law = siteLaw(site)
+  // The kind of a special building is one the German states name; abroad the
+  // form leaves it out, and so does the page.
+  const shownKind = (maybeText(site, 'country') ?? 'DE') === 'DE' ? law.buildingKind : null
   const offline = client.needsConnection('sites') && !status.online
   const held = tagged.get(siteId)?.ids ?? []
   const names = tagged.get(siteId)?.names ?? []
@@ -436,6 +487,11 @@ export function SiteScreen() {
           { to: '/', label: 'Kunden' },
           ...(customer ? [{ to: `/kunden/${customerId}`, label: text(customer, 'name') }] : []),
         ]}
+        badges={
+          shownKind === null ? undefined : (
+            <Status tone="neutral">{siteBuildingKindLabels[shownKind]}</Status>
+          )
+        }
         tags={
           names.length > 0 ? names.map((name) => <TagPill key={name} name={name} />) : undefined
         }
@@ -577,6 +633,13 @@ export function SiteScreen() {
               </TablePanel>
             )}
 
+            <StateDutiesPanel
+              key={siteId}
+              siteId={siteId}
+              site={site}
+              installations={installations}
+            />
+
             <AppliancesPanel siteId={siteId} />
 
             <JobsPanel
@@ -687,11 +750,18 @@ export function SiteScreen() {
                       ) : null,
                     },
                     { label: 'Anschrift', value: addressLine(site) },
+                    ...(stateFact(site) === null
+                      ? []
+                      : [{ label: 'Bundesland', value: stateFact(site) }]),
+                    ...(shownKind === null
+                      ? []
+                      : [{ label: 'Gebäudeart', value: siteBuildingKindLabels[shownKind] }]),
                     { label: 'Notizen', value: maybeText(site, 'notes') },
                   ]}
                 />
               )}
             </Panel>
+            <SmokeAlarmsPanel site={site} />
             <AccessPanel siteId={siteId} />
             <ContactsSection
               parent={{ siteId }}

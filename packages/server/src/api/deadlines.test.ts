@@ -562,6 +562,16 @@ describe('the settings of each kind', () => {
         responsible: 'lead',
         actions: ['task'],
       }),
+      // An inspection of the state taken over at a site (#1293), 90 days ahead, for the lead.
+      expect.objectContaining({
+        key: 'state_inspection.recurring',
+        title: 'Prüfung nach Landesrecht',
+        source: 'state_inspection',
+        intervalDays: null,
+        leadDays: 90,
+        responsible: 'lead',
+        actions: ['task', 'reminder'],
+      }),
       // The recurring inspection of the package Elektro (#301), for whoever signed the last protocol.
       expect.objectContaining({
         key: 'elektro.recurring_inspection',

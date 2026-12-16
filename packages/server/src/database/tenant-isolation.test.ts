@@ -629,6 +629,27 @@ const crossings: readonly {
             values (${own.tenant}, ${own.site}, ${other.tag})`,
   },
   {
+    // An inspection of the state taken over at a site (#1293), never at a site
+    // or an installation of another business.
+    key: 'site_state_duties_site_in_tenant',
+    write: (own, other) =>
+      sql`insert into site_state_duties
+            (tenant_id, site_id, state, rule_key, rule_valid_from, building_kind, system_kind,
+             interval_months, interval_from_ordinance, inspector, source, law, taken_over_on)
+            values (${own.tenant}, ${other.site}, 'DE-NW', 'technical_installations', '2009-12-28',
+                    'retail', 'fire_alarm', 36, true, 'certified_expert', '§ 1', 'PrüfVO NRW', current_date)`,
+  },
+  {
+    key: 'site_state_duties_installation_in_tenant',
+    write: (own, other) =>
+      sql`insert into site_state_duties
+            (tenant_id, site_id, installation_id, state, rule_key, rule_valid_from, building_kind,
+             system_kind, interval_months, interval_from_ordinance, inspector, source, law, taken_over_on)
+            values (${own.tenant}, ${own.site}, ${other.installation}, 'DE-NW', 'technical_installations',
+                    '2009-12-28', 'retail', 'fire_alarm', 36, true, 'certified_expert', '§ 1', 'PrüfVO NRW',
+                    current_date)`,
+  },
+  {
     // The ways into a site (#286). Inserts: the application may not move an
     // access to another site, and a showing is written once, its person from
     // the request as it would be for a device.

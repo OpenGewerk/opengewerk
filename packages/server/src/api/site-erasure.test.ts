@@ -195,6 +195,12 @@ async function hollberg(): Promise<Fixture> {
      insert into site_tags (tenant_id, site_id, tag_id) values ('${north}', '${site}', '${tag}');
      insert into site_accesses (id, tenant_id, site_id, designation, hint)
        values ('${access}', '${north}', '${site}', 'Schlüssel ${family}', 'beim Nachbarn');
+     update sites set federal_state = 'DE-NW', building_kind = 'retail' where id = '${site}';
+     insert into site_state_duties (tenant_id, site_id, installation_id, state, rule_key, rule_valid_from,
+         building_kind, system_kind, interval_months, interval_from_ordinance, inspector, source, law,
+         last_inspected_on, taken_over_on)
+       values ('${north}', '${site}', '${cabinet}', 'DE-NW', 'technical_installations', '2009-12-28', 'retail',
+         'electrical_installation', 72, true, 'certified_expert', '§ 1', 'PrüfVO NRW', '1994-03-10', '1994-03-10');
      insert into secrets (tenant_id, purpose, sealed, record_id) values ('${north}', 'site_access', 'versiegelt', '${access}');
      insert into site_access_reveals (tenant_id, site_access_id, user_id, revealed_at, device_id)
        values ('${north}', '${access}', 'tom', '1996-02-01', 'tablet-tom');
@@ -384,6 +390,7 @@ beforeEach(async () => {
      delete from erasure_automations; delete from deadlines; delete from tasks; delete from maintenance_contracts;
      delete from site_access_reveals; delete from site_access_deliveries; delete from secrets;
      delete from site_accesses; delete from site_tags; delete from tags; delete from pv_handovers;
+     delete from site_state_duties;
      delete from attachment_versions; delete from attachments; delete from files;
      delete from defect_steps; delete from defects; delete from form_records; delete from installation_labels;
      delete from pv_modules; delete from pv_strings; delete from inverters; delete from equipment;
@@ -732,6 +739,8 @@ describe('deleting a site (#848)', () => {
       'attachments',
       'site_tags',
       'site_accesses',
+      // The inspections of the state taken over there (#1293).
+      'site_state_duties',
     ]) {
       const { rows } = await admin.query<{ open: number; all: number }>(
         `select count(*) filter (where deleted_at is null)::int as open, count(*)::int as all from ${table}`,
@@ -747,6 +756,15 @@ describe('deleting a site (#848)', () => {
         ])
       ).rows,
     ).toEqual([{ designation: 'Gelöschtes Objekt', street: null, city: null, notes: null }])
+    expect(
+      (
+        await admin.query(
+          `select s.federal_state, s.building_kind, d.last_inspected_on
+             from sites s join site_state_duties d on d.site_id = s.id where s.id = $1`,
+          [site],
+        )
+      ).rows,
+    ).toEqual([{ federal_state: null, building_kind: null, last_inspected_on: null }])
     expect(
       (
         await admin.query(

@@ -9,6 +9,22 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Prüfpflichten des Landes und Rauchwarnmelder am Objekt (#1293). Ein Objekt kennt jetzt sein Bundesland, das die
+  Postleitzahl setzt und das Büro ändern kann, und wahlweise die Gebäudeart eines Sonderbaus. Am Objekt stehen dann die
+  Prüfungen, die die Prüfverordnung des Landes für diese Gebäudeart verlangt, je Anlage mit Frist, Prüfer und
+  Fundstelle, und die Pflicht zu Rauchwarnmeldern aus der Landesbauordnung. Ein Vorschlag wird erst zur Frist, wenn das
+  Büro ihn übernimmt: fällig eine Frist nach der letzten Prüfung, ohne bekanntes Datum sofort, und wo die Verordnung
+  keine Frist nennt (Bayern), legt das Büro sie fest. Gilt eine Verordnung für jedes Gebäude, aber nur für Anlagen,
+  die das Bauordnungsrecht fordert, fragt der Vorschlag danach, statt eine Pflicht zu behaupten. Bisher lag das
+  Landesrecht nur im Fundament bereit; jetzt erinnert die Fristen-Engine an die Prüfungen, die ein Elektrobetrieb für
+  seine Kunden veranlassen oder selbst machen darf. Die Zuordnung der Postleitzahlen stammt von GeoNames (CC BY 4.0);
+  wo eine Postleitzahl in zwei Ländern liegt, bleibt das Land offen, bis das Büro es wählt. Codes von Großempfängern
+  zählen dabei nicht, und ein Code, der über die Grenze eines Stadtstaats reicht, bleibt ebenfalls offen. Eine Pflicht
+  hängt wahlweise an einer Anlage des Objekts; wird die Anlage gelöscht oder an ein anderes Objekt verschoben, erinnert
+  die Pflicht ohne sie weiter. Je Objekt, Eintrag der Verordnung und Anlagenart gibt es vorerst eine Pflicht, mehrere
+  Anlagen derselben Art mit eigenem Prüftermin kommen mit #1304. Erledigt das Büro eine solche Frist, erinnert die nächste
+  erst, wenn es am Objekt die neue letzte Prüfung einträgt; dass das Erledigen danach fragt, kommt mit #1307. Fachlich abgenommen ist das Landesrecht noch nicht, und
+  die Karte sagt das.
 - Das Recht der Länder für alle 16 Länder im Fundament (#1292, ADR 0018): die gesetzlichen Feiertage, die Prüfung technischer
   Anlagen nach dem Bauordnungsrecht, die Rauchwarnmelder der Landesbauordnungen, die Solarpflicht und der
   Bildungsurlaub, je Land mit Fundstelle, Gesetz und dem Tag, ab dem und bis zu dem es gilt. Bisher stand nur das
