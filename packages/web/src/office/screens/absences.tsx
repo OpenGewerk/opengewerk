@@ -678,7 +678,7 @@ function AbsencesTable({
           ),
         }))}
         note={
-          data.education.law === null
+          data.education?.law === null || data.education === undefined
             ? countingNote(data.state)
             : `${countingNote(data.state)} Bildungsurlaub zählt nicht auf den Jahresurlaub, sondern auf den Anspruch nach dem Gesetz des Landes; ein Tag, an dem jemand krank ist, zählt auch dort nicht.`
         }
@@ -788,6 +788,12 @@ function EducationFacts({
   readonly onState: () => void
 }) {
   const education = data.education
+
+  // A server of the version before knows no leave for further education.
+  if (education === undefined) {
+    return null
+  }
+
   const days = (halves: number) => `${dayCount(halves)} ${halves === 2 ? 'Tag' : 'Tage'}`
   const land =
     education.stateName === null ? (
@@ -876,7 +882,9 @@ function WorkStateDialog({
   readonly onClose: () => void
 }) {
   const queries = useQueryClient()
-  const [state, setState] = useState<string>(data.education.own ? (data.education.state ?? '') : '')
+  const [state, setState] = useState<string>(
+    data.education?.own === true ? (data.education.state ?? '') : '',
+  )
   const [problem, setProblem] = useState<string | null>(null)
   const business =
     data.state === null ? 'Wie der Betrieb' : `Wie der Betrieb: ${ruleScopeNames[data.state]}`

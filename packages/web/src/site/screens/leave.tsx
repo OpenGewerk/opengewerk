@@ -365,7 +365,7 @@ export function SiteLeaveRequestScreen() {
   return (
     <SiteScreen gap={12}>
       <SiteHeader
-        title={own.data?.education.law ? 'Abwesenheit beantragen' : 'Urlaub beantragen'}
+        title={own.data?.education?.law ? 'Abwesenheit beantragen' : 'Urlaub beantragen'}
         sub="Urlaub"
       />
       <LeaveRequest />
@@ -383,7 +383,8 @@ export function LeaveRequest() {
   const queries = useQueryClient()
   const year = Number(today().slice(0, 4))
   const own = useQuery({ queryKey: ownKey(year), queryFn: () => ownYear(year), retry: false })
-  const law = own.data?.education.law ?? null
+  // A server of the version before sends no `education`: then leave is all there is.
+  const law = own.data?.education?.law ?? null
   const [kind, setKind] = useState<'vacation' | 'education_leave'>('vacation')
   const [firstDay, setFirstDay] = useState<IsoDate>(today())
   const [lastDay, setLastDay] = useState<IsoDate>(today())
@@ -463,7 +464,7 @@ export function LeaveRequest() {
           />
           <KindChoice
             label="Bildungsurlaub"
-            sub={`${String(law.days)} Tage ${law.periodYears === 1 ? 'im Jahr' : 'in zwei Jahren'} nach dem Gesetz von ${own.data.education.stateName ?? ''}`}
+            sub={`${String(law.days)} Tage ${law.periodYears === 1 ? 'im Jahr' : 'in zwei Jahren'} nach dem Gesetz von ${own.data.education?.stateName ?? ''}`}
             checked={kind === 'education_leave'}
             onChange={() => {
               setKind('education_leave')

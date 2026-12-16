@@ -49,6 +49,36 @@ function inQueries(
   )
 }
 
+/** The request on site at its own address, beside the list of one's leave it goes back to. */
+function onSite() {
+  const root = createRootRoute()
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({
+        getParentRoute: () => root,
+        path: '/urlaub/beantragen',
+        component: LeaveRequest,
+      }),
+      createRoute({
+        getParentRoute: () => root,
+        path: '/urlaub',
+        component: () => <p>Die Liste des eigenen Urlaubs</p>,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ['/urlaub/beantragen'] }),
+  })
+
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <InApplication>
+        <RouterProvider router={router} />
+      </InApplication>
+    </QueryClientProvider>,
+  )
+}
+
 function signedInAs(...roles: RoleKey[]) {
   serverSays('GET', '/api/auth/get-session', {
     user: { id: 'u-1', email: 'chefin@nord.example.de', name: 'Christa Chefin' },
@@ -366,7 +396,7 @@ describe('a request on site', () => {
       count,
     )
     serverSays('POST', '/absences/mine', { ...course('a-4', null), kind: 'vacation' }, 201)
-    render(inQueries(<LeaveRequest />))
+    onSite()
 
     const user = userEvent.setup()
 
@@ -374,6 +404,25 @@ describe('a request on site', () => {
     await user.click(screen.getByRole('button', { name: 'Beantragen' }))
 
     expect(await screen.findByText(/steht als Urlaub da/)).toBeTruthy()
+    // Still the form, not the list of one's leave it would have gone back to.
+    expect(screen.getByRole('button', { name: 'Beantragen' })).toBeTruthy()
+    expect(screen.queryByText('Die Liste des eigenen Urlaubs')).toBeNull()
+  })
+
+  it('asks for leave from a server of the version before, which sends no education', async () => {
+    const { education: _left, ...before } = year
+
+    serverSays('GET', '/absences/mine?year=2026', before)
+    serverSays('POST', '/absences/mine', { ...course('a-5', null), kind: 'vacation' }, 201)
+    onSite()
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Beantragen' }))
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/absences/mine')?.body,
+      ).toMatchObject({ kind: 'vacation' })
+    })
+    expect(screen.queryByRole('radio', { name: /Bildungsurlaub/ })).toBeNull()
   })
 
   it('offers no taking back of a course that counts as granted', async () => {

@@ -111,7 +111,8 @@ export interface PersonYear {
   readonly state: FederalState | null
   readonly leave: LeaveYear
   readonly restBefore: number
-  readonly education: EducationLeaveFacts
+  /** Missing from a server of the version before, which knows no leave for further education. */
+  readonly education?: EducationLeaveFacts
   readonly absences: readonly AbsenceView[]
 }
 
