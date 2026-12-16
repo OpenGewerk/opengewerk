@@ -250,7 +250,7 @@ describe('the leave for further education of a person', () => {
 
     expect(await screen.findByText(/weniger als 10 Beschäftigten/)).toBeTruthy()
     expect(screen.getByText('Was das Gesetz noch sagt')).toBeTruthy()
-    expect(screen.getByText(/Unter zehn Beschäftigten kann der Arbeitgeber ablehnen/)).toBeTruthy()
+    expect(screen.getByText(law.note)).toBeTruthy()
     expect(screen.getByText('Nordrhein-Westfalen')).toBeTruthy()
     expect(screen.getByText('6 Monate, erfüllt seit 01.09.2023')).toBeTruthy()
   })

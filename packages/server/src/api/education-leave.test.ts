@@ -5,6 +5,8 @@ import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { educationLeaveRule } from '@opengewerk/domain/education-leave'
+
 import { grantDeemedEducationLeave } from '../absences/education-leave.js'
 import { runDeadlineCycle } from '../deadlines/engine.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
@@ -233,10 +235,16 @@ describe('a request for leave for further education', () => {
       restHalfDays: 0,
       waitedOn: '2024-03-01',
     })
-    // What the law says beyond its numbers, in Baden-Württemberg the small employer as a reason to turn a course down.
+    // What the law says beyond its numbers, whole, as the package ships it: in
+    // Baden-Württemberg the small employer as a reason to turn a course down,
+    // and the exception of the arbitration board.
+    const note = educationLeaveRule('DE-BW', '2027-03-08')?.note
+
+    expect(note).toContain('weniger als zehn Personen')
+    expect(note).toContain('Schiedsstelle')
     expect(
       ((year['education'] as Record<string, unknown>)['law'] as Record<string, unknown>)['note'],
-    ).toContain('weniger als zehn Personen')
+    ).toBe(note)
 
     await takeOut(entered.id)
   })
