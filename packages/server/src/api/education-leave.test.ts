@@ -560,6 +560,73 @@ describe('a request the office did not answer in time', () => {
     expect((await stateOf(asked.id))?.state).toBe('requested')
   })
 
+  it('can have the arbitration board recorded in Baden-Württemberg, and then counts as granted by nothing', async () => {
+    const asked = await send('post', '/absences/mine', course('2027-10-04', '2027-10-05'), anna)
+
+    await http()
+      .post(`/absences/${asked.id}/arbitration`)
+      .set('x-test-identity', technician)
+      .expect(403)
+    const offered = async () =>
+      (
+        ((await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]).find(
+          (one) => one['id'] === asked.id,
+        )?.['terms'] as Record<string, unknown>
+      )['arbitration']
+
+    expect(await offered()).toBe(true)
+    await send('post', `/absences/${asked.id}/arbitration`, {}, office)
+    expect(await offered()).toBe(false)
+
+    const { rows } = await admin.query<{ answer: string | null; called: Date | null }>(
+      'select answer_by::text as answer, arbitration_at as called from absences where id = $1',
+      [asked.id],
+    )
+
+    expect(rows[0]?.answer).toBeNull()
+    expect(rows[0]?.called).not.toBeNull()
+
+    // Weeks later, past what was the last day for an answer: nothing counts as granted.
+    await admin.query(
+      `update absences set created_at = timestamptz '2026-10-01 09:00+02' where id = $1`,
+      [asked.id],
+    )
+    expect(await grantDeemedEducationLeave(database, north.id, new Date())).not.toContain(asked.id)
+    await send(
+      'post',
+      `/absences/${asked.id}/reject`,
+      { answer: 'Schiedsstelle sagt nein.' },
+      office,
+    )
+    expect((await stateOf(asked.id))?.state).toBe('rejected')
+  })
+
+  it('records no arbitration board where the law knows none, or once the last day for an answer is over', async () => {
+    const inTime = await send('post', '/absences/mine', course('2027-10-11', '2027-10-12'), anna)
+    const over = await send('post', '/absences/mine', course('2027-10-18', '2027-10-19'), anna)
+
+    await askedOn(over.id, '2026-10-01')
+
+    const late = await send('post', `/absences/${over.id}/arbitration`, {}, office, 400)
+
+    expect(late.message).toContain('Frist für eine Antwort ist schon vorbei')
+    expect(await answerByOf(over.id)).toBe('2026-10-29')
+
+    await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-NW' }, office)
+
+    try {
+      const elsewhere = await send('post', `/absences/${inTime.id}/arbitration`, {}, office, 400)
+
+      expect(elsewhere.message).toContain('dessen Gesetz sie kennt')
+      expect(await answerByOf(inTime.id)).not.toBeNull()
+    } finally {
+      await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+    }
+
+    await takeOut(over.id)
+    await send('delete', `/absences/mine/${inTime.id}`, {}, anna)
+  })
+
   it('is approved by the cycle over every business, as the server runs it', async () => {
     const late = await send('post', '/absences/mine', course('2027-07-19', '2027-07-20'), anna)
 

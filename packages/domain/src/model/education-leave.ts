@@ -163,6 +163,20 @@ export function educationLeaveSmallEmployer(rule: EducationLeaveRule): string | 
   )
 }
 
+/**
+ * The states whose law lets no request count as granted while the
+ * arbitration board is called (Baden-Württemberg, § 7 BzG BW). The package of
+ * the state law says so only in its text so far; a field for it comes with
+ * #1314, and this list goes then. Decided by Moritz on 16.12.2026: the office
+ * records it at the request, while the last day for an answer is to come.
+ */
+export const educationLeaveArbitrationStates: readonly FederalState[] = ['DE-BW']
+
+/** Whether the office can record the arbitration board for a request in a state. */
+export function educationLeaveKnowsArbitration(state: FederalState | null): boolean {
+  return state !== null && educationLeaveArbitrationStates.includes(state)
+}
+
 /** The name of the state, as a sentence reads it after "in". */
 export function educationLeaveStateName(state: FederalState): string {
   return ruleScopeNames[state]

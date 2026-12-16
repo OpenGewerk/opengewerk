@@ -38,7 +38,7 @@ import {
   setHolidays,
   withdraw,
 } from '../absences/absences.js'
-import { setWorkState } from '../absences/education-leave.js'
+import { recordArbitration, setWorkState } from '../absences/education-leave.js'
 import type { Notification } from '../notifications/notify.js'
 import { notifyPush } from '../notifications/occasions.js'
 import { lockSurchargeDrafts, refreshSurchargeLines } from '../service-calls/on-call.js'
@@ -306,6 +306,19 @@ export class AbsencesController {
   @RequiresPermission('absence.write')
   async remove(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
     await answering(() => this.database.forTenant(identity, (tx) => remove(tx, id, new Date())))
+  }
+
+  /**
+   * The arbitration board is called for a course (#1294): in a state whose
+   * law then lets no fiction begin, the request no longer counts as granted
+   * by itself, and turning it down stays open.
+   */
+  @Post(':id/arbitration')
+  @RequiresPermission('absence.write')
+  arbitration(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
+    return answering(() =>
+      this.database.forTenant(identity, (tx) => recordArbitration(tx, id, new Date())),
+    )
   }
 
   @Post(':id/approve')

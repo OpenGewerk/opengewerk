@@ -4523,6 +4523,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "arbitration_at": {
+          "name": "arbitration_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4668,6 +4674,10 @@
         "absences_answer_by_of_a_course": {
           "name": "absences_answer_by_of_a_course",
           "value": "\"absences\".\"answer_by\" is null or \"absences\".\"kind\"::text = 'education_leave'"
+        },
+        "absences_arbitration_of_a_course": {
+          "name": "absences_arbitration_of_a_course",
+          "value": "\"absences\".\"arbitration_at\" is null or \"absences\".\"kind\"::text = 'education_leave'"
         },
         "absences_note_fits": {
           "name": "absences_note_fits",

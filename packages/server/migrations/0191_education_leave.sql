@@ -8,6 +8,10 @@
 -- asks for leave for further education, by the law of their state then, so
 -- that a state changed later does not move it; null for every other absence.
 --
+-- **The arbitration board**, `absences.arbitration_at`: when the office
+-- recorded that it was called for a course, in a state whose law then lets
+-- no fiction begin (Baden-Württemberg); null for every other absence.
+--
 -- **The state of a person**, `person_work_states`: one row for a person, no
 -- row is the state of the business. Written by whoever keeps absences; the
 -- deletion of the file of somebody who left takes it (DELETE), like the
@@ -38,6 +42,8 @@ ALTER TABLE "person_work_states" ADD CONSTRAINT "person_work_states_tenant_id_te
 ALTER TABLE "person_work_states" ADD CONSTRAINT "person_work_states_of_somebody_here" FOREIGN KEY ("tenant_id","person_id") REFERENCES "public"."people"("tenant_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "person_work_states_one_a_person" ON "person_work_states" USING btree ("tenant_id","person_id") WHERE "person_work_states"."deleted_at" is null;--> statement-breakpoint
 ALTER TABLE "absences" ADD CONSTRAINT "absences_answer_by_of_a_course" CHECK ("absences"."answer_by" is null or "absences"."kind"::text = 'education_leave');--> statement-breakpoint
+ALTER TABLE "absences" ADD COLUMN "arbitration_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "absences" ADD CONSTRAINT "absences_arbitration_of_a_course" CHECK ("absences"."arbitration_at" is null or "absences"."kind"::text = 'education_leave');--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "person_work_states" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("person_work_states"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("person_work_states"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
 ALTER TABLE "person_work_states" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON "person_work_states" TO "opengewerk_app";--> statement-breakpoint

@@ -49,6 +49,7 @@ import {
   type EducationLeaveTerms,
   periodText,
   type PersonYear,
+  recordArbitration,
   type RequestView,
   setEntitlement,
   setWorkState,
@@ -149,6 +150,7 @@ type Asking =
   | { readonly kind: 'entitlement' }
   | { readonly kind: 'remove'; readonly absence: AbsenceView }
   | { readonly kind: 'state' }
+  | { readonly kind: 'arbitration'; readonly absence: AbsenceView; readonly name: string }
 
 /** Whether a request for leave for further education can still be turned down today. */
 function stillRefusable(terms: EducationLeaveTerms | null): boolean {
@@ -156,7 +158,13 @@ function stillRefusable(terms: EducationLeaveTerms | null): boolean {
 }
 
 /** The terms of a request for leave for further education, as hints under it. */
-function TermsHints({ terms }: { readonly terms: EducationLeaveTerms }) {
+function TermsHints({
+  terms,
+  arbitrationAt,
+}: {
+  readonly terms: EducationLeaveTerms
+  readonly arbitrationAt: string | null
+}) {
   const hint = (key: string, text: string, tone: string) => (
     <div key={key} className={`mt-0.5 flex items-start gap-1.5 text-[13px] ${tone}`}>
       <Info size={13} aria-hidden="true" className="mt-[3px] shrink-0" />
@@ -166,6 +174,13 @@ function TermsHints({ terms }: { readonly terms: EducationLeaveTerms }) {
 
   return (
     <>
+      {arbitrationAt !== null
+        ? hint(
+            'arbitration',
+            `Schiedsstelle angerufen am ${date(arbitrationAt.slice(0, 10))}: Der Antrag gilt nicht von selbst als bewilligt.`,
+            'text-waiting',
+          )
+        : null}
       {terms.answerBy !== null
         ? hint(
             'answer',
@@ -227,6 +242,9 @@ export function AbsencesScreen() {
               onReject={(request) => {
                 setAsking({ kind: 'reject', absence: request, name: request.name })
               }}
+              onArbitration={(request) => {
+                setAsking({ kind: 'arbitration', absence: request, name: request.name })
+              }}
             />
           ) : null}
           <OverviewTable overview={overview.data} />
@@ -243,6 +261,9 @@ export function AbsencesScreen() {
       {asking?.kind === 'reject' ? (
         <RejectDialog absence={asking.absence} name={asking.name} onClose={close} />
       ) : null}
+      {asking?.kind === 'arbitration' ? (
+        <ArbitrationDialog absence={asking.absence} name={asking.name} onClose={close} />
+      ) : null}
     </Screen>
   )
 }
@@ -250,9 +271,11 @@ export function AbsencesScreen() {
 function RequestsPanel({
   requests,
   onReject,
+  onArbitration,
 }: {
   readonly requests: readonly RequestView[]
   readonly onReject: (request: RequestView) => void
+  readonly onArbitration: (request: RequestView) => void
 }) {
   const queries = useQueryClient()
   const [problem, setProblem] = useState<string | null>(null)
@@ -297,7 +320,21 @@ function RequestsPanel({
               {request.note ? (
                 <div className="mt-0.5 text-[13px] text-ink-muted">{`„${request.note}“`}</div>
               ) : null}
-              {request.terms ? <TermsHints terms={request.terms} /> : null}
+              {request.terms ? (
+                <TermsHints terms={request.terms} arbitrationAt={request.arbitrationAt} />
+              ) : null}
+              {request.terms?.arbitration ? (
+                <div className="mt-1.5">
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      onArbitration(request)
+                    }}
+                  >
+                    Schiedsstelle angerufen
+                  </Button>
+                </div>
+              ) : null}
               {request.alsoAway.map((away) => (
                 <div
                   key={`${away.name}${away.firstDay}`}
@@ -512,6 +549,9 @@ export function AbsencePersonScreen() {
                 onReject={(absence) => {
                   setAsking({ kind: 'reject', absence, name: current.person.name })
                 }}
+                onArbitration={(absence) => {
+                  setAsking({ kind: 'arbitration', absence, name: current.person.name })
+                }}
               />
             </>
           }
@@ -564,6 +604,9 @@ export function AbsencePersonScreen() {
       {asking?.kind === 'reject' ? (
         <RejectDialog absence={asking.absence} name={asking.name} onClose={close} />
       ) : null}
+      {asking?.kind === 'arbitration' ? (
+        <ArbitrationDialog absence={asking.absence} name={asking.name} onClose={close} />
+      ) : null}
     </Screen>
   )
 }
@@ -573,11 +616,13 @@ function AbsencesTable({
   onChange,
   onRemove,
   onReject,
+  onArbitration,
 }: {
   readonly data: NonNullable<Awaited<ReturnType<typeof personYear>>>
   readonly onChange: (absence: AbsenceView) => void
   readonly onRemove: (absence: AbsenceView) => void
   readonly onReject: (absence: AbsenceView) => void
+  readonly onArbitration: (absence: AbsenceView) => void
 }) {
   const queries = useQueryClient()
   const [problem, setProblem] = useState<string | null>(null)
@@ -626,6 +671,16 @@ function AbsencesTable({
         <Button size="small" onClick={() => void approve(absence)}>
           Freigeben
         </Button>
+        {absence.terms?.arbitration ? (
+          <Button
+            size="small"
+            onClick={() => {
+              onArbitration(absence)
+            }}
+          >
+            Schiedsstelle angerufen
+          </Button>
+        ) : null}
       </span>
     ) : (
       <span className="ml-2.5 inline-flex gap-1 align-middle">
@@ -667,6 +722,11 @@ function AbsencesTable({
                   {absenceStateLabel(absence.kind, absence.state)}
                 </Status>
               </span>
+              {absence.state === 'requested' && absence.arbitrationAt !== null ? (
+                <span className="mt-1 block text-[12px] text-ink-muted">
+                  Schiedsstelle angerufen
+                </span>
+              ) : null}
               {absence.state === 'requested' && absence.terms?.answerBy ? (
                 <span className="mt-1 block text-[12px] text-ink-muted">
                   {today() <= absence.terms.answerBy
@@ -717,6 +777,11 @@ function AbsencesTable({
                 </Status>
                 {absence.answer ? (
                   <span className="mt-1 block text-[12px] text-ink-muted">{`„${absence.answer}“`}</span>
+                ) : null}
+                {absence.state === 'requested' && absence.arbitrationAt !== null ? (
+                  <span className="mt-1 block text-[12px] text-ink-muted">
+                    Schiedsstelle angerufen
+                  </span>
                 ) : null}
                 {absence.state === 'requested' && absence.terms?.answerBy ? (
                   <span className="mt-1 block text-[12px] text-ink-muted">
@@ -1286,6 +1351,57 @@ function EntitlementDialog({
         </DialogActions>
       </form>
     </Dialog>
+  )
+}
+
+/**
+ * The arbitration board is called for a course (#1294), after the board
+ * "Schiedsstelle angerufen": the request no longer counts as granted by
+ * itself, and turning it down or approving it stays open.
+ */
+function ArbitrationDialog({
+  absence,
+  name,
+  onClose,
+}: {
+  readonly absence: AbsenceView
+  readonly name: string
+  readonly onClose: () => void
+}) {
+  const queries = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  async function record() {
+    setBusy(true)
+
+    try {
+      await recordArbitration(absence.id)
+      await queries.invalidateQueries({ queryKey: absencesKey })
+      onClose()
+    } catch (error) {
+      setProblem(problemOf(error))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Confirm
+      open
+      title="Schiedsstelle angerufen"
+      confirm="Eintragen"
+      tone="primary"
+      busy={busy}
+      onCancel={onClose}
+      onConfirm={() => void record()}
+    >
+      {`${name}, ${absenceKindLabel[absence.kind]} ${spanText(absence)}. Ist die Schiedsstelle angerufen, gilt der Antrag nicht von selbst als bewilligt${
+        absence.terms?.answerBy
+          ? `, wenn bis ${date(absence.terms.answerBy)} keine Antwort kommt`
+          : ''
+      } (${absence.terms?.source ?? ''}). OpenGewerk setzt die Frist aus; ablehnen und freigeben bleiben möglich. Das Änderungsprotokoll hält fest, wer es eingetragen hat.`}
+      {problem ? <Problem>{problem}</Problem> : null}
+    </Confirm>
   )
 }
 

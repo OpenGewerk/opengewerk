@@ -17,6 +17,7 @@ import {
   educationLeaveAnnounceBy,
   educationLeaveAnswerBy,
   educationLeaveHalfDays,
+  educationLeaveKnowsArbitration,
   educationLeavePeriod,
   type EducationLeaveRule,
   educationLeaveRule,
@@ -104,6 +105,11 @@ export interface EducationLeaveTerms {
   /** Its first day lies before the end of the waiting time. */
   readonly early: boolean
   readonly source: string
+  /**
+   * Whether the office can record now that the arbitration board is called:
+   * a request in a state whose law knows it, before its last day for an answer.
+   */
+  readonly arbitration: boolean
 }
 
 function lawOf(rule: EducationLeaveRule): EducationLeaveLaw {
@@ -310,7 +316,78 @@ export function termsOf(
     answerBy: educationLeaveAnswerBy(rule, asked, span.firstDay),
     early: waitedOn !== null && span.firstDay < waitedOn,
     source: rule.source,
+    arbitration: false,
   }
+}
+
+/**
+ * The office records that the arbitration board is called for a request
+ * (#1294, decided by Moritz on 16.12.2026): in a state whose law then lets no
+ * fiction begin, and only while its last day for an answer is to come. The
+ * day goes, the moment stays; turning it down or approving it stays open, and
+ * the change log keeps who recorded it.
+ */
+export async function recordArbitration(
+  tx: TenantTransaction,
+  id: string,
+  now: Date,
+): Promise<Row> {
+  const [first] = await tx
+    .select({ personId: absences.personId })
+    .from(absences)
+    .where(and(eq(absences.id, id as AbsenceId), isNull(absences.deletedAt)))
+
+  if (!first) {
+    throw new AbsenceNotFound()
+  }
+
+  await holdAbsencesOf(tx, first.personId)
+
+  const [row] = await tx
+    .select()
+    .from(absences)
+    .where(and(eq(absences.id, id as AbsenceId), isNull(absences.deletedAt)))
+
+  if (!row) {
+    throw new AbsenceNotFound()
+  }
+
+  const { state } = await ruleOfPerson(tx, row.personId, row.firstDay)
+
+  if (
+    row.kind !== 'education_leave' ||
+    row.state !== 'requested' ||
+    !educationLeaveKnowsArbitration(state)
+  ) {
+    throw new AbsenceRefused(
+      'Eine Schiedsstelle lässt sich nur für einen offenen Antrag auf Bildungsurlaub in einem Land eintragen, dessen Gesetz sie kennt.',
+    )
+  }
+
+  if (row.answerBy === null || berlinClock(now).day > row.answerBy) {
+    throw new AbsenceRefused(
+      'Die Frist für eine Antwort ist schon vorbei oder läuft nicht; eine Schiedsstelle lässt sich nicht mehr eintragen.',
+    )
+  }
+
+  const [written] = await tx
+    .update(absences)
+    .set({ answerBy: null, arbitrationAt: now })
+    .where(
+      and(
+        eq(absences.id, row.id),
+        eq(absences.state, 'requested'),
+        eq(absences.answerBy, row.answerBy),
+        isNull(absences.deletedAt),
+      ),
+    )
+    .returning()
+
+  if (!written) {
+    throw new AbsenceRefused('Dieser Antrag hat sich inzwischen geändert. Bitte neu öffnen.')
+  }
+
+  return written
 }
 
 /** Refuses leave for further education where the state of the person has no such law. */

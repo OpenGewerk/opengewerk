@@ -27,6 +27,8 @@ export interface AbsenceView {
   readonly note: string | null
   readonly answer: string | null
   readonly decidedAt: string | null
+  /** When the office recorded that the arbitration board is called for a course (#1294). */
+  readonly arbitrationAt: string | null
   readonly workingHalfDays: number
   readonly leaveHalfDays: number | null
   readonly sickHalfDays: number
@@ -44,6 +46,8 @@ export interface EducationLeaveTerms {
   readonly answerBy: IsoDate | null
   readonly early: boolean
   readonly source: string
+  /** Whether the office can record now that the arbitration board is called. */
+  readonly arbitration: boolean
 }
 
 /** The law of a state for leave for further education, as the server reads it (#1294). */
@@ -181,6 +185,13 @@ export function removeAbsence(id: string): Promise<void> {
 
 export function approveRequest(id: string): Promise<AbsenceView> {
   return request<AbsenceView>(`/absences/${encodeURIComponent(id)}/approve`, { method: 'POST' })
+}
+
+/** The arbitration board is called for a course (#1294): it no longer counts as granted by itself. */
+export function recordArbitration(id: string): Promise<AbsenceView> {
+  return request<AbsenceView>(`/absences/${encodeURIComponent(id)}/arbitration`, {
+    method: 'POST',
+  })
 }
 
 export function rejectRequest(id: string, answer: string): Promise<AbsenceView> {

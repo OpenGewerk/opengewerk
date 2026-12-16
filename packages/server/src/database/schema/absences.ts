@@ -67,6 +67,12 @@ export const absences = pgTable(
      * asked for. Kept, so that a state changed later does not move it.
      */
     answerBy: date('answer_by'),
+    /**
+     * When the office recorded that the arbitration board has been called for
+     * a course (#1294), in a state whose law then lets no fiction begin; its
+     * last day for an answer is gone with it.
+     */
+    arbitrationAt: timestamp('arbitration_at', { withTimezone: true }),
     ...timestamps,
     ...syncColumns,
   },
@@ -92,6 +98,10 @@ export const absences = pgTable(
       'absences_answer_by_of_a_course',
       // As text: the migration that adds the kind cannot use it as a value of the enum yet.
       sql`${table.answerBy} is null or ${table.kind}::text = 'education_leave'`,
+    ),
+    check(
+      'absences_arbitration_of_a_course',
+      sql`${table.arbitrationAt} is null or ${table.kind}::text = 'education_leave'`,
     ),
     check(
       'absences_note_fits',

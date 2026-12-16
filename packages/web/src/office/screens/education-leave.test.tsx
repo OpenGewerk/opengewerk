@@ -103,6 +103,7 @@ const terms = (answerBy: string | null) => ({
   answerBy,
   early: false,
   source: '§§ 3, 4 und 7 BzG BW',
+  arbitration: false,
 })
 
 const course = (id: string, answerBy: string | null) => ({
@@ -123,6 +124,7 @@ const course = (id: string, answerBy: string | null) => ({
   sickHalfDays: 0,
   holidays: 0,
   terms: terms(answerBy),
+  arbitrationAt: null,
   restAfterHalfDays: 0,
   entitledHalfDays: 10,
   period: { from: '2026-01-01', to: '2026-12-31' },
@@ -223,6 +225,50 @@ describe('a request for leave for further education in the office', () => {
     expect(screen.getAllByText('5 Arbeitstage · Bildungsurlaub 2026 danach 0 von 5')).toHaveLength(
       3,
     )
+  })
+})
+
+describe('the arbitration board for a course', () => {
+  it('is offered where the server allows it, sent to its route, and shown once recorded', async () => {
+    signedInAs('office')
+    serverSays('GET', '/absences?year=2026', {
+      year: 2026,
+      state: 'DE-BW',
+      people: [{ id: 'p-anna', name: 'Anna Weber', leave, awayToday: null }],
+      requests: [
+        { ...course('a-open', '2026-11-30'), terms: { ...terms('2026-11-30'), arbitration: true } },
+        {
+          ...course('a-called', null),
+          firstDay: '2026-12-14',
+          lastDay: '2026-12-18',
+          arbitrationAt: '2026-11-10T09:00:00.000Z',
+        },
+      ],
+    })
+    serverSays('POST', '/absences/a-open/arbitration', course('a-open', null))
+    render(inQueries(<AbsencesScreen />))
+
+    const called = (await screen.findByText(/Schiedsstelle angerufen am 10\.11\.2026/)).closest(
+      'li',
+    )
+    const open = screen.getByText(/Ablehnen bis 30\.11\.2026/).closest('li')
+
+    expect(
+      called && within(called).queryByRole('button', { name: 'Schiedsstelle angerufen' }),
+    ).toBeNull()
+
+    const user = userEvent.setup()
+
+    await user.click(
+      open ? within(open).getByRole('button', { name: 'Schiedsstelle angerufen' }) : document.body,
+    )
+    await user.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+    await waitFor(() => {
+      expect(
+        calls.filter((call) => call.method !== 'GET').map((call) => `${call.method} ${call.path}`),
+      ).toEqual(['POST /absences/a-open/arbitration'])
+    })
   })
 })
 

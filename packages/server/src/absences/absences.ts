@@ -22,7 +22,10 @@ import {
   shippedRules,
   type TenantId,
 } from '@opengewerk/domain'
-import { educationLeaveAnswerBy } from '@opengewerk/domain/education-leave'
+import {
+  educationLeaveAnswerBy,
+  educationLeaveKnowsArbitration,
+} from '@opengewerk/domain/education-leave'
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 
@@ -212,6 +215,8 @@ export interface AbsenceView {
   readonly note: string | null
   readonly answer: string | null
   readonly decidedAt: Date | null
+  /** When the office recorded that the arbitration board is called for a course (#1294). */
+  readonly arbitrationAt: Date | null
   readonly workingHalfDays: number
   readonly leaveHalfDays: number | null
   readonly sickHalfDays: number
@@ -243,6 +248,7 @@ function viewOf(
     note: row.note,
     answer: row.answer,
     decidedAt: row.decidedAt,
+    arbitrationAt: row.arbitrationAt,
     ...count,
     holidays: holidays.filter((on) => on >= row.firstDay && on <= row.lastDay).length,
     terms: null,
@@ -269,12 +275,20 @@ async function withTerms<View extends AbsenceView>(
       continue
     }
 
-    const { rule } = await ruleOfPerson(tx, person.id, view.firstDay)
+    const { rule, state } = await ruleOfPerson(tx, person.id, view.firstDay)
 
     if (rule !== null) {
       out.push({
         ...view,
-        terms: { ...termsOf(rule, view, askedOn(row), person.joinedOn), answerBy: row.answerBy },
+        terms: {
+          ...termsOf(rule, view, askedOn(row), person.joinedOn),
+          answerBy: row.answerBy,
+          arbitration:
+            row.state === 'requested' &&
+            row.answerBy !== null &&
+            todayInGermany() <= row.answerBy &&
+            educationLeaveKnowsArbitration(state),
+        },
       })
     } else if (row.answerBy !== null) {
       // The person works in a state without such a law by now; the day kept
@@ -287,6 +301,7 @@ async function withTerms<View extends AbsenceView>(
           answerBy: row.answerBy,
           early: false,
           source: 'Gesetz des Landes beim Antrag',
+          arbitration: false,
         },
       })
     } else {

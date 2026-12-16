@@ -29,9 +29,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   zählt ab dem Eintritt in diesen Betrieb, nicht ab der ersten Arbeit in dem Land. Wo der Zeitraum mit dem ersten
   Bildungsurlaub beginnt (Brandenburg), folgen die Zeiträume danach ohne Lücke aufeinander. Ein Antrag, der erst nach
   dem Tag gestellt wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Baden-Württemberg nennt den
-  Kleinbetrieb als Grund für eine Ablehnung, nicht als Ausschluss, und lässt die Bewilligung ohne Antwort entfallen, wenn
-  die Schiedsstelle angerufen ist; beides steht im Regelpaket nur als Text, den die Seite unter „Was das Gesetz noch sagt“
-  zeigt, und der Lauf gibt einen solchen Antrag trotzdem frei (#1314). Fachlich abgenommen ist
+  Kleinbetrieb als Grund für eine Ablehnung, nicht als Ausschluss; das steht im Regelpaket nur als Text, den die Seite
+  unter „Was das Gesetz noch sagt“ zeigt (#1314). Dass dort die Bewilligung ohne Antwort entfällt, wenn die Schiedsstelle
+  angerufen ist, trägt das Büro am offenen Antrag ein, solange der letzte Tag für eine Antwort noch kommt: Danach gibt der
+  Lauf ihn nicht von selbst frei, und ablehnen bleibt möglich. Welche Länder das kennen, steht bis #1314 im Code. Fachlich abgenommen ist
   das Recht der Länder noch nicht, und die Seite sagt das.
 - Prüfpflichten des Landes und Rauchwarnmelder am Objekt (#1293). Ein Objekt kennt jetzt sein Bundesland, das die
   Postleitzahl setzt und das Büro ändern kann, und wahlweise die Gebäudeart eines Sonderbaus. Am Objekt stehen dann die
