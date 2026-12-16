@@ -45,7 +45,8 @@ describe('solarDutiesOf', () => {
   })
 
   it('leaves out a duty that ended before the day', () => {
-    expect(solarDutiesOf('DE-BB', '2026-06-01').length).toBeGreaterThan(0)
+    expect(solarDutiesOf('DE-BB', '2026-06-29').length).toBeGreaterThan(0)
+    expect(solarDutiesOf('DE-BB', '2026-06-30')).toEqual([])
     expect(solarDutiesOf('DE-BB', '2026-12-16')).toEqual([])
   })
 
