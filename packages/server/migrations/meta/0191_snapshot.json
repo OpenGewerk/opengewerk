@@ -4529,6 +4529,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "law_state": {
+          "name": "law_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4678,6 +4684,10 @@
         "absences_arbitration_of_a_course": {
           "name": "absences_arbitration_of_a_course",
           "value": "\"absences\".\"arbitration_at\" is null or \"absences\".\"kind\"::text = 'education_leave'"
+        },
+        "absences_law_state_of_a_course": {
+          "name": "absences_law_state_of_a_course",
+          "value": "\"absences\".\"law_state\" is null or (\"absences\".\"kind\"::text = 'education_leave' and \"absences\".\"law_state\" in ('DE-SH', 'DE-HH', 'DE-NI', 'DE-HB', 'DE-NW', 'DE-HE', 'DE-RP', 'DE-BW', 'DE-BY', 'DE-SL', 'DE-BE', 'DE-BB', 'DE-MV', 'DE-SN', 'DE-ST', 'DE-TH'))"
         },
         "absences_note_fits": {
           "name": "absences_note_fits",

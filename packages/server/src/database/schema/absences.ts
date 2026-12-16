@@ -73,6 +73,12 @@ export const absences = pgTable(
      * last day for an answer is gone with it.
      */
     arbitrationAt: timestamp('arbitration_at', { withTimezone: true }),
+    /**
+     * For a request for leave for further education (#1294), the state whose
+     * law held when it was asked for, which `answer_by` and the arbitration
+     * board follow, whatever state is set for the person later.
+     */
+    lawState: text('law_state'),
     ...timestamps,
     ...syncColumns,
   },
@@ -102,6 +108,10 @@ export const absences = pgTable(
     check(
       'absences_arbitration_of_a_course',
       sql`${table.arbitrationAt} is null or ${table.kind}::text = 'education_leave'`,
+    ),
+    check(
+      'absences_law_state_of_a_course',
+      sql`${table.lawState} is null or (${table.kind}::text = 'education_leave' and ${table.lawState} in (${known(federalStates)}))`,
     ),
     check(
       'absences_note_fits',

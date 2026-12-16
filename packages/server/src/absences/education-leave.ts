@@ -352,12 +352,14 @@ export async function recordArbitration(
     throw new AbsenceNotFound()
   }
 
-  const { state } = await ruleOfPerson(tx, row.personId, row.firstDay)
+  // The law the request was asked for under decides, not the state set for
+  // the person today: a state changed in between moves nothing (#1294).
+  const lawState = isFederalState(row.lawState) ? row.lawState : null
 
   if (
     row.kind !== 'education_leave' ||
     row.state !== 'requested' ||
-    !educationLeaveKnowsArbitration(state)
+    !educationLeaveKnowsArbitration(lawState)
   ) {
     throw new AbsenceRefused(
       'Eine Schiedsstelle lässt sich nur für einen offenen Antrag auf Bildungsurlaub in einem Land eintragen, dessen Gesetz sie kennt.',
@@ -368,7 +370,10 @@ export async function recordArbitration(
     throw new AbsenceRefused('Die Schiedsstelle ist für diesen Antrag schon eingetragen.')
   }
 
-  if (row.answerBy === null || berlinClock(now).day > row.answerBy) {
+  // The day of the check is the one after the lock, as for turning a request down.
+  const today = berlinClock(new Date(Math.max(now.getTime(), Date.now()))).day
+
+  if (row.answerBy === null || today > row.answerBy) {
     throw new AbsenceRefused(
       'Die Frist für eine Antwort ist schon vorbei oder läuft nicht; eine Schiedsstelle lässt sich nicht mehr eintragen.',
     )

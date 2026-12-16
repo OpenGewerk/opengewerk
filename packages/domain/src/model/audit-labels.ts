@@ -772,6 +772,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       decided_at: 'Entschieden am',
       answer_by: 'Ablehnen bis',
       arbitration_at: 'Schiedsstelle angerufen am',
+      law_state: 'Land des Gesetzes beim Antrag',
     },
   },
   leave_entitlements: {

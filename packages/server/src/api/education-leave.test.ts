@@ -605,8 +605,7 @@ describe('a request the office did not answer in time', () => {
     expect((await stateOf(asked.id))?.state).toBe('rejected')
   })
 
-  it('records no arbitration board where the law knows none, or once the last day for an answer is over', async () => {
-    const inTime = await send('post', '/absences/mine', course('2027-10-11', '2027-10-12'), anna)
+  it('records no arbitration board once the last day for an answer is over', async () => {
     const over = await send('post', '/absences/mine', course('2027-10-18', '2027-10-19'), anna)
 
     await askedOn(over.id, '2026-10-01')
@@ -615,20 +614,50 @@ describe('a request the office did not answer in time', () => {
 
     expect(late.message).toContain('Frist für eine Antwort ist schon vorbei')
     expect(await answerByOf(over.id)).toBe('2026-10-29')
+    await takeOut(over.id)
+  })
+
+  it('follows the law the request was asked for under, not the state set for the person since', async () => {
+    // Asked for in Baden-Württemberg: the board stays open after the state changed to Nordrhein-Westfalen.
+    const fromBadenWuerttemberg = await send(
+      'post',
+      '/absences/mine',
+      course('2027-10-11', '2027-10-12'),
+      anna,
+    )
 
     await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-NW' }, office)
 
+    // Asked for in Nordrhein-Westfalen: no board, also after the state changed to Baden-Württemberg.
+    const fromNordrheinWestfalen = await send(
+      'post',
+      '/absences/mine',
+      course('2027-11-08', '2027-11-09'),
+      anna,
+    )
+
     try {
-      const elsewhere = await send('post', `/absences/${inTime.id}/arbitration`, {}, office, 400)
+      await send('post', `/absences/${fromBadenWuerttemberg.id}/arbitration`, {}, office)
+      expect(await answerByOf(fromBadenWuerttemberg.id)).toBeNull()
+
+      await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-BW' }, office)
+
+      const elsewhere = await send(
+        'post',
+        `/absences/${fromNordrheinWestfalen.id}/arbitration`,
+        {},
+        office,
+        400,
+      )
 
       expect(elsewhere.message).toContain('dessen Gesetz sie kennt')
-      expect(await answerByOf(inTime.id)).not.toBeNull()
+      expect(await answerByOf(fromNordrheinWestfalen.id)).not.toBeNull()
     } finally {
       await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
     }
 
-    await takeOut(over.id)
-    await send('delete', `/absences/mine/${inTime.id}`, {}, anna)
+    await send('delete', `/absences/mine/${fromBadenWuerttemberg.id}`, {}, anna)
+    await send('delete', `/absences/mine/${fromNordrheinWestfalen.id}`, {}, anna)
   })
 
   it('is approved by the cycle over every business, as the server runs it', async () => {

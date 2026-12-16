@@ -275,7 +275,7 @@ async function withTerms<View extends AbsenceView>(
       continue
     }
 
-    const { rule, state } = await ruleOfPerson(tx, person.id, view.firstDay)
+    const { rule } = await ruleOfPerson(tx, person.id, view.firstDay)
 
     if (rule !== null) {
       out.push({
@@ -287,7 +287,8 @@ async function withTerms<View extends AbsenceView>(
             row.state === 'requested' &&
             row.answerBy !== null &&
             todayInGermany() <= row.answerBy &&
-            educationLeaveKnowsArbitration(state),
+            // By the law the request was asked for under, not the state of today.
+            educationLeaveKnowsArbitration(isFederalState(row.lawState) ? row.lawState : null),
         },
       })
     } else if (row.answerBy !== null) {
@@ -908,22 +909,23 @@ export async function requestLeave(
   // The state is read under the lock of the person, which setting it takes as well.
   await holdAbsencesOf(tx, person.id)
 
-  // The last day the office can turn a course down, by the law of the state
-  // the person works in now (#1294), kept with the request.
-  const answerBy =
-    values.kind === 'education_leave'
-      ? educationLeaveAnswerBy(
-          await refuseWithoutLaw(tx, person.id, values.firstDay),
-          todayInGermany(),
-          values.firstDay,
-        )
-      : null
+  // The last day the office can turn a course down, and the state whose law
+  // set it, the one the person works in now (#1294), kept with the request.
+  let answerBy: IsoDate | null = null
+  let lawState: string | null = null
+
+  if (values.kind === 'education_leave') {
+    const rule = await refuseWithoutLaw(tx, person.id, values.firstDay)
+
+    answerBy = educationLeaveAnswerBy(rule, todayInGermany(), values.firstDay)
+    lawState = rule.state
+  }
 
   await refuseOverlap(tx, person.id, { ...values, state: 'requested' })
 
   const [created] = await tx
     .insert(absences)
-    .values({ ...values, tenantId, personId: person.id, state: 'requested', answerBy })
+    .values({ ...values, tenantId, personId: person.id, state: 'requested', answerBy, lawState })
     .returning()
 
   if (!created) {
