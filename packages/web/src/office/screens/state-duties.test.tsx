@@ -22,8 +22,8 @@ import { SiteScreen } from './sites.js'
 
 /**
  * The inspections of a state's ordinance at a site in the office (#1293),
- * the boards "Buero-Objekt-Landesrecht", "-Pruefpflicht-Uebernehmen",
- * "-Pruefpflicht-Ohne-Frist" and "-Bearbeiten-Land": the state from the
+ * after the boards of the site with the law of its state, taking a duty
+ * over, with and without an interval, and choosing the state: the state from the
  * postal code, the kind of building, the smoke alarms of the state, what is
  * taken over with its next day and what the ordinance suggests, which only
  * the office takes over.

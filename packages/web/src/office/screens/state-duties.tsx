@@ -94,8 +94,8 @@ export function stateFact(site: RecordState): string | null {
 }
 
 /**
- * The inspections the ordinance of the site's state asks for (#1293, board
- * "Buero-Objekt-Landesrecht"): what the office took over, with its next day,
+ * The inspections the ordinance of the site's state asks for (#1293, after the
+ * board of the site with the law of its state): what the office took over, with its next day,
  * and below it what the ordinance suggests for the kind of building, which
  * becomes a deadline only once the office takes it over. Whether an
  * installation is there and a threshold reached, the office decides; the
@@ -505,8 +505,8 @@ function nextText(last: string, months: number | null): string {
 }
 
 /**
- * Taking a suggestion over (boards "Buero-Objekt-Pruefpflicht-Uebernehmen" and
- * "-Ohne-Frist"): the interval, who may inspect and the source as the
+ * Taking a suggestion over (after the two boards of taking a duty over, with
+ * and without an interval): the interval, who may inspect and the source as the
  * ordinance says them, optionally an installation of the site, and the day of
  * the last inspection, from which the next follows; without one it is due at
  * once. Where the ordinance names no interval, the office sets it.
