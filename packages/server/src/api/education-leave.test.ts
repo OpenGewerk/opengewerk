@@ -626,6 +626,16 @@ describe('a request the office did not answer in time', () => {
       anna,
     )
 
+    await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-BY' }, office)
+
+    // Bayern knows no such leave by now; the board is still offered for the request from Baden-Württemberg.
+    expect(
+      (
+        ((await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]).find(
+          (one) => one['id'] === fromBadenWuerttemberg.id,
+        )?.['terms'] as Record<string, unknown>
+      )['arbitration'],
+    ).toBe(true)
     await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-NW' }, office)
 
     // Asked for in Nordrhein-Westfalen: no board, also after the state changed to Baden-Württemberg.

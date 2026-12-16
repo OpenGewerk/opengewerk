@@ -276,6 +276,12 @@ async function withTerms<View extends AbsenceView>(
     }
 
     const { rule } = await ruleOfPerson(tx, person.id, view.firstDay)
+    // By the law the request was asked for under, not the state of today.
+    const arbitration =
+      row.state === 'requested' &&
+      row.answerBy !== null &&
+      todayInGermany() <= row.answerBy &&
+      educationLeaveKnowsArbitration(isFederalState(row.lawState) ? row.lawState : null)
 
     if (rule !== null) {
       out.push({
@@ -283,12 +289,7 @@ async function withTerms<View extends AbsenceView>(
         terms: {
           ...termsOf(rule, view, askedOn(row), person.joinedOn),
           answerBy: row.answerBy,
-          arbitration:
-            row.state === 'requested' &&
-            row.answerBy !== null &&
-            todayInGermany() <= row.answerBy &&
-            // By the law the request was asked for under, not the state of today.
-            educationLeaveKnowsArbitration(isFederalState(row.lawState) ? row.lawState : null),
+          arbitration,
         },
       })
     } else if (row.answerBy !== null) {
@@ -302,7 +303,7 @@ async function withTerms<View extends AbsenceView>(
           answerBy: row.answerBy,
           early: false,
           source: 'Gesetz des Landes beim Antrag',
-          arbitration: false,
+          arbitration,
         },
       })
     } else {
