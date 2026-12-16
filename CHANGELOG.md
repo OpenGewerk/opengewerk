@@ -17,7 +17,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   anderes einstellen. Beantragt wird wie Urlaub, auf der Baustelle mit der Wahl der Art. Wo das Gesetz eine Bewilligung
   ohne Antwort kennt (nicht in Bremen, Hamburg, Mecklenburg-Vorpommern, Rheinland-Pfalz, Sachsen-Anhalt und
   Schleswig-Holstein), sieht das Büro bei jedem Antrag den letzten Tag für eine Ablehnung. Er wird beim Antrag
-  festgehalten, ein später geändertes Land verschiebt ihn nicht. Danach lässt sich der Antrag nicht mehr ablehnen, und
+  festgehalten, ein später geändertes Land verschiebt ihn nicht, und ein offener Antrag lässt sich deshalb nicht
+  ändern. Danach lässt sich der Antrag nicht mehr ablehnen, und
   der Lauf jede Minute trägt ihn als freigegeben ein, weil das Gesetz ihn dann als bewilligt ansieht. Bildungsurlaub zählt nicht auf den
   Jahresurlaub, im Zeitkonto zählt er wie Urlaub, und ein Tag, an dem jemand krank ist, zählt auch hier nicht. Wer
   weniger als fünf Tage in der Woche arbeitet, hat anteilig weniger Tage, gerundet auf halbe. Wartezeit, späte
