@@ -55,7 +55,7 @@ export interface PushDraft<Entry extends string, Occasion extends string> {
   readonly expiresAt: Date
   /**
    * Whether the message comes whatever its person switched off
-   * (opengewerk-haustechnik#126): for what an application decides nobody
+   *: for what an application decides nobody
    * may miss. Left out, the occasion is asked of the person's choices. It
    * still goes to no device that is signed out.
    */
@@ -197,7 +197,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
     // The device first, as the deletion of a person holds it before its first
     // logged change (`holdPerson`). Then the write locks of the tenant: the
     // messages of the device go with it, through the key, before the deletion
-    // is logged, and a pass over them holds the locks first (opengewerk#1176).
+    // is logged, and a pass over them holds the locks first.
     const [held] = await tx
       .select({ id: pushSubscriptions.id })
       .from(pushSubscriptions)
@@ -249,7 +249,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
 
           // The write locks of the tenant next: the key of each message waits
           // for a device being taken off, and taking one off holds the locks
-          // before it (opengewerk#1176). A device taken off since it was read
+          // before it. A device taken off since it was read
           // gets nothing.
           await holdTenantWrites(tx)
 
@@ -272,7 +272,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
           }
 
           // Asked again behind the write locks: switched off since the first
-          // read, the occasion writes nothing (CodeRabbit on #1302).
+          // read, the occasion writes nothing.
           if (draft.kind !== pushTestKind && draft.always !== true) {
             const [off] = await tx
               .select({ id: pushOptOuts.id })
@@ -389,7 +389,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
             : lte(pushOutbox.nextAttemptAt, at),
         )
       // Nothing due waits for nothing; else the write locks of the tenant
-      // come before the rows, as with every logged change (opengewerk#1176).
+      // come before the rows, as with every logged change.
       const [anyDue] = await tx
         .select({ id: pushOutbox.id })
         .from(pushOutbox)

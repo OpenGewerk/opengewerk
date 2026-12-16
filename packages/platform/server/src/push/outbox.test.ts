@@ -326,7 +326,7 @@ describe('writing a message', () => {
 
     // Another transaction takes the write locks of the tenant while `before`
     // runs, with a short wait: held by the writer already, they would make it
-    // fail rather than pass (CodeRabbit on #1302).
+    // fail rather than pass.
     const written = await store.write(
       database,
       north.id,
