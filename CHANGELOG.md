@@ -99,7 +99,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Einrichten an die damaligen Inhaber gegangen. Aufgabe und Push melden den Fund weiter. Die Frist einer Meldung gilt
   jetzt auch für jedes Lesen des Briefkopfs und des Kontos und im Fundament für jede Anweisung beim Schreiben eines
   Push, die warten kann, das erste Lesen der Geräte und die Prüfung ihrer Anmeldung eingeschlossen (`until` an einer
-  Push-Nachricht, `holdToTimeLeft`). Ist die Mail des Tages schon geschrieben, liest eine spätere Meldung
+  Push-Nachricht, `holdToTimeLeft`, nie über der Grenze des Pools). Ist die Mail des Tages schon geschrieben, liest eine spätere Meldung
   Briefkopf und Konto nicht mehr. Warum: Das Review von #1302 hatte diese Restpunkte gefunden.
 
 - Eine Datei, an der der Virenscanner immer wieder scheitert, wird abgelehnt (#1286): nach dem dritten Mal über

@@ -8,7 +8,7 @@ import { Database, type TenantTransaction } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { probePush } from '../database/probe-schema.js'
 import { standingInLine } from '../database/test-database.js'
-import { TimeUp } from '../database/time-left.js'
+import { holdToTimeLeft, TimeUp } from '../database/time-left.js'
 import { holdTenantWrites } from '../database/write-order.js'
 import { type PushDraft, pushMaximumAttempts, type PushRow, pushStore } from './outbox.js'
 import { aBrowser } from './test-browser.js'
@@ -253,6 +253,22 @@ describe('writing a message', () => {
     await expect(
       store.write(database, north.id, aDraft({ until: new Date(Date.now() - 1) }), new Date()),
     ).rejects.toBeInstanceOf(TimeUp)
+  })
+
+  it('holds a statement to its until, never above the limit of the pool', async () => {
+    const [soon, late] = await Promise.all(
+      [5_000, 600_000].map((ms) =>
+        database.forTenant({ tenantId: north.id }, async (tx) => {
+          await holdToTimeLeft(tx, new Date(Date.now() + ms))
+
+          return (await tx.execute(sql`select current_setting('statement_timeout') as limit`))
+            .rows[0]
+        }),
+      ),
+    )
+
+    expect(soon?.limit).toMatch(/^(5s|4\d{3}ms)$/)
+    expect(late).toEqual({ limit: '2min' })
   })
 
   it('gives up past its until before it reads the opt-outs', async () => {
