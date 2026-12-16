@@ -46,6 +46,13 @@ describe('the state a postal code lies in', () => {
     expect(federalStateOfPostalCode('22111')).toBe('DE-HH')
   })
 
+  it('answers nothing for a code with a part in another state that the source does not list', () => {
+    // Igelsbach in Hesse under 69412 Eberbach, Kirschfurt in Bavaria under 97896 Freudenberg.
+    expect(federalStateOfPostalCode('69412')).toBeNull()
+    expect(federalStateOfPostalCode('97896')).toBeNull()
+    expect(federalStateOfPostalCode('97877')).toBe('DE-BW')
+  })
+
   it('answers nothing for what is not five digits, and reads past spaces', () => {
     expect(federalStateOfPostalCode(null)).toBeNull()
     expect(federalStateOfPostalCode('')).toBeNull()

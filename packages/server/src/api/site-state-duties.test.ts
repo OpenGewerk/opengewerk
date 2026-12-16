@@ -191,22 +191,27 @@ describe('taking an inspection of a state over at a site', () => {
   })
 
   it('refuses a kind of building the ordinance does not name, and an installation it does not list', async () => {
-    const shop = await post('/sites', {
+    // The ordinance of North Rhine-Westphalia names no escape stairway.
+    const stairway = await post('/sites', {
       customerId: customer,
-      designation: 'Wohnhaus',
+      designation: 'Treppenhaus Lindenthal',
       postalCode: '50931',
+      buildingKind: 'escape_stairway',
     })
 
-    await http()
-      .post(`/sites/${shop}/state-duties`)
+    const kind = await http()
+      .post(`/sites/${stairway}/state-duties`)
       .set('x-test-identity', office())
       .send(fireAlarm)
       .expect(422)
-    await http()
+    expect(refusal(kind)).toBe('Die Verordnung nennt diese Gebäudeart nicht.')
+
+    const system = await http()
       .post(`/sites/${market}/state-duties`)
       .set('x-test-identity', office())
       .send({ ...fireAlarm, systemKind: 'portable_extinguisher' })
       .expect(422)
+    expect(refusal(system)).toBe('Die Verordnung nennt diese Anlage nicht.')
   })
 
   it('wants the interval in Bavaria, where the ordinance names none, and refuses another one elsewhere', async () => {
