@@ -211,9 +211,11 @@ export class AbsencesController {
     @Query() query: Record<string, unknown>,
   ) {
     const values = { ...spanQuery(query), kind: query['kind'] }
+    // The absence being changed, which counts once, as its new days.
+    const except = typeof query['except'] === 'string' ? query['except'] : undefined
 
     return answering(() =>
-      this.database.forTenant(identity, (tx) => countForPerson(tx, personId, values)),
+      this.database.forTenant(identity, (tx) => countForPerson(tx, personId, values, except)),
     )
   }
 

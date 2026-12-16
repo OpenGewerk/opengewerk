@@ -87,10 +87,28 @@ export function educationLeavePeriod(
 /**
  * The days of a period in half days, for somebody who works on so many days
  * of the week. The law names them for five; whoever works fewer days has
- * fewer, rounded to the nearest half day.
+ * fewer, rounded to the nearest half day. Where the period is two years from
+ * an odd year, whoever joins in the even year has half of it in that year
+ * (Mecklenburg-Vorpommern, Rheinland-Pfalz).
  */
-export function educationLeaveHalfDays(rule: EducationLeaveRule, workingDays: number): number {
-  return Math.round((rule.days * 2 * workingDays) / 5)
+export function educationLeaveHalfDays(
+  rule: EducationLeaveRule,
+  workingDays: number,
+  facts: {
+    readonly period?: EducationLeavePeriod | null
+    readonly joinedOn?: IsoDate | null
+  } = {},
+): number {
+  const joined = facts.joinedOn ? Number(facts.joinedOn.slice(0, 4)) : null
+  const joinedInSecondYear =
+    rule.periodStart === 'odd_year' &&
+    facts.period !== null &&
+    facts.period !== undefined &&
+    joined !== null &&
+    joined === Number(facts.period.to.slice(0, 4))
+  const days = joinedInSecondYear ? rule.days / 2 : rule.days
+
+  return Math.round((days * 2 * workingDays) / 5)
 }
 
 /** The first day after the waiting time, or nothing for a file without a day of entry. */
@@ -141,7 +159,7 @@ export function educationLeaveSmallEmployer(rule: EducationLeaveRule): string | 
 
   return (
     `Ein Betrieb mit ${size} Beschäftigten muss keinen Bildungsurlaub geben (${rule.source}). ` +
-    'Teilzeitkräfte zählen anteilig; ob das hier zutrifft, entscheidet der Betrieb.'
+    'Wie Beschäftigte in Teilzeit zählen, sagt das Gesetz des Landes; ob das hier zutrifft, entscheidet der Betrieb.'
   )
 }
 

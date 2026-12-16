@@ -21,13 +21,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   ändern. Danach lässt sich der Antrag nicht mehr ablehnen, und
   der Lauf jede Minute trägt ihn als freigegeben ein, weil das Gesetz ihn dann als bewilligt ansieht. Bildungsurlaub zählt nicht auf den
   Jahresurlaub, im Zeitkonto zählt er wie Urlaub, und ein Tag, an dem jemand krank ist, zählt auch hier nicht. Wer
-  weniger als fünf Tage in der Woche arbeitet, hat anteilig weniger Tage, gerundet auf halbe. Wartezeit, späte
+  weniger als fünf Tage in der Woche arbeitet, hat anteilig weniger Tage, gerundet auf halbe. Wer in Mecklenburg-Vorpommern
+  oder Rheinland-Pfalz in einem geraden Jahr eintritt, hat in diesem Jahr die Hälfte. Wartezeit, späte
   Ankündigung und mehr Tage als der Anspruch sind Hinweise, keine Sperre, weil ein Betrieb freiwillig mehr geben darf.
   Ob ein Kleinbetrieb ablehnen darf, nennt die Seite als Hinweis mit Fundstelle; die Beschäftigten zählt OpenGewerk
   nicht. Bisher musste ein Betrieb Bildungsurlaub als Urlaub oder gar nicht eintragen. Einschränkungen: Die Wartezeit
   zählt ab dem Eintritt in diesen Betrieb, nicht ab der ersten Arbeit in dem Land. Wo der Zeitraum mit dem ersten
   Bildungsurlaub beginnt (Brandenburg), folgen die Zeiträume danach ohne Lücke aufeinander. Ein Antrag, der erst nach
-  dem Tag gestellt wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Fachlich abgenommen ist
+  dem Tag gestellt wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Baden-Württemberg nennt den
+  Kleinbetrieb als Grund für eine Ablehnung, nicht als Ausschluss, und lässt die Bewilligung ohne Antwort entfallen, wenn
+  die Schiedsstelle angerufen ist; beides steht im Regelpaket nur als Text, die Seite zeigt den Hinweis dort nicht, und
+  der Lauf gibt einen solchen Antrag trotzdem frei (#1314). Fachlich abgenommen ist
   das Recht der Länder noch nicht, und die Seite sagt das.
 - Prüfpflichten des Landes und Rauchwarnmelder am Objekt (#1293). Ein Objekt kennt jetzt sein Bundesland, das die
   Postleitzahl setzt und das Büro ändern kann, und wahlweise die Gebäudeart eines Sonderbaus. Am Objekt stehen dann die

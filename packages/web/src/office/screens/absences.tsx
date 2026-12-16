@@ -667,6 +667,13 @@ function AbsencesTable({
                   {absenceStateLabel(absence.kind, absence.state)}
                 </Status>
               </span>
+              {absence.state === 'requested' && absence.terms?.answerBy ? (
+                <span className="mt-1 block text-[12px] text-ink-muted">
+                  {today() <= absence.terms.answerBy
+                    ? `Ablehnen bis ${date(absence.terms.answerBy)}`
+                    : 'Gilt als bewilligt'}
+                </span>
+              ) : null}
             </>
           ),
         }))}
@@ -951,8 +958,8 @@ function AbsenceDialog({
   const span = { firstDay, lastDay, startsAtNoon, endsAtNoon }
   const name = people.find((candidate) => candidate.id === person)?.name ?? ''
   const count = useQuery({
-    queryKey: [...absencesKey, 'days', person, kind, span],
-    queryFn: () => daysForPerson(person, kind, span),
+    queryKey: [...absencesKey, 'days', person, kind, span, absence?.id],
+    queryFn: () => daysForPerson(person, kind, span, absence?.id),
     enabled: person !== '' && firstDay !== '' && lastDay !== '' && lastDay >= firstDay,
     retry: false,
   })

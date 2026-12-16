@@ -256,6 +256,47 @@ describe('a request for leave for further education', () => {
     await send('delete', `/absences/mine/${leave.id}`, {}, anna)
   })
 
+  it('counts a course the office changes once, as its new days', async () => {
+    const entered = await send(
+      'post',
+      '/absences',
+      { ...course('2027-03-08', '2027-03-12'), personId: annasFile },
+      office,
+    )
+    const span =
+      'kind=education_leave&firstDay=2027-03-08&lastDay=2027-03-12&startsAtNoon=false&endsAtNoon=false'
+
+    expect(
+      await get(`/absences/people/${annasFile}/days?${span}&except=${entered.id}`, office),
+    ).toMatchObject({ leaveHalfDays: 10, restAfterHalfDays: 0 })
+    expect(await get(`/absences/people/${annasFile}/days?${span}`, office)).toMatchObject({
+      restAfterHalfDays: -10,
+    })
+    await takeOut(entered.id)
+  })
+
+  it('counts leave the office changes once as well, as its new days', async () => {
+    const entered = await send(
+      'post',
+      '/absences',
+      { ...course('2027-04-05', '2027-04-09'), kind: 'vacation', personId: annasFile },
+      office,
+    )
+    const span =
+      'kind=vacation&firstDay=2027-04-05&lastDay=2027-04-09&startsAtNoon=false&endsAtNoon=false'
+    // No entitlement for 2027: what is left is what goes below nothing.
+    const once = await get(
+      `/absences/people/${annasFile}/days?${span}&except=${entered.id}`,
+      office,
+    )
+    const twice = await get(`/absences/people/${annasFile}/days?${span}`, office)
+
+    expect(Number(twice['restAfterHalfDays']) - Number(once['restAfterHalfDays'])).toBe(
+      -Number(once['leaveHalfDays']),
+    )
+    await takeOut(entered.id)
+  })
+
   it('counts a span before it is asked for, with the terms and what is left after it', async () => {
     const counted = await get(
       '/absences/mine/days?kind=education_leave&firstDay=2027-03-08&lastDay=2027-03-09',
@@ -370,6 +411,15 @@ describe('a request the office did not answer in time', () => {
 
     await send('post', `/absences/${asked.id}/reject`, { answer: 'Zu viel los.' }, office)
     expect((await stateOf(asked.id))?.state).toBe('rejected')
+  })
+
+  it('cannot be taken back by the person once it counts as granted', async () => {
+    const asked = await send('post', '/absences/mine', course('2027-06-07', '2027-06-08'), anna)
+
+    await askedOn(asked.id, '2026-10-01')
+    await send('delete', `/absences/mine/${asked.id}`, {}, anna, 400)
+    expect((await stateOf(asked.id))?.state).toBe('requested')
+    await takeOut(asked.id)
   })
 
   it('can be turned down while the last day for an answer is still to come', async () => {

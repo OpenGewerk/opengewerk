@@ -945,6 +945,16 @@ export async function withdraw(
     throw new AbsenceRefused(withdrawnTooLate)
   }
 
+  // A course past its last day for an answer counts as granted by the law
+  // (#1294), as if the office had approved it, even before the pass writes so.
+  if (
+    row.kind === 'education_leave' &&
+    row.answerBy !== null &&
+    todayInGermany(now) > row.answerBy
+  ) {
+    throw new AbsenceRefused(withdrawnTooLate)
+  }
+
   // Still requested at the moment of the write, not only when it was read: a
   // decision of the office in between would otherwise be taken out with it.
   const [taken] = await tx
@@ -1103,6 +1113,8 @@ async function countFor(
   person: { id: string; joinedOn: IsoDate | null },
   input: AbsenceInput,
   kind: AbsenceKind,
+  /** The absence the office is changing: its days count once, as the new ones. */
+  except?: string,
 ): Promise<DayCount> {
   const values = checked(input, kind)
   const year = Number(values.firstDay.slice(0, 4))
@@ -1110,12 +1122,14 @@ async function countFor(
   const setting = await holidaySettingOf(tx)
   const isHoliday = holidaysOf(setting)
   const times = (await timesOf(tx, [person.id])).get(person.id) ?? []
-  const rows = await absencesBetween(
-    tx,
-    [person.id],
-    from < values.firstDay ? from : values.firstDay,
-    to > values.lastDay ? to : values.lastDay,
-  )
+  const rows = (
+    await absencesBetween(
+      tx,
+      [person.id],
+      from < values.firstDay ? from : values.firstDay,
+      to > values.lastDay ? to : values.lastDay,
+    )
+  ).filter((row) => row.id !== except)
   const spans = rows.map(spanOf)
   const count = countAbsence({ ...values, state: 'requested' }, { others: spans, times, isHoliday })
   const leave = leaveYear({
@@ -1130,7 +1144,7 @@ async function countFor(
   ).length
 
   if (kind === 'education_leave') {
-    const facts = await educationFacts(tx, person, values.firstDay)
+    const facts = await educationFacts(tx, person, values.firstDay, except)
     const { rule } = await ruleOfPerson(tx, person.id, values.firstDay)
     const inPeriod =
       facts.period === null
@@ -1166,12 +1180,13 @@ export async function countForPerson(
   tx: TenantTransaction,
   personId: string,
   input: AbsenceInput,
+  except?: string,
 ): Promise<DayCount> {
   const kind = (absenceKinds as readonly unknown[]).includes(input.kind)
     ? (input.kind as AbsenceKind)
     : 'vacation'
 
-  return countFor(tx, await personOf(tx, personId), input, kind)
+  return countFor(tx, await personOf(tx, personId), input, kind, except)
 }
 
 /** The count of a span of leave for whoever asks, for their request. */

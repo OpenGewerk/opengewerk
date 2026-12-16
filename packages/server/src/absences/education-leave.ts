@@ -188,6 +188,8 @@ export async function educationFacts(
   tx: TenantTransaction,
   person: { readonly id: string; readonly joinedOn: IsoDate | null },
   on: IsoDate,
+  /** An absence left out of the count, the one the office is changing. */
+  except?: string,
 ): Promise<EducationLeaveFacts> {
   const setting = await holidaySettingOf(tx)
   const { state, own } = await stateOfPerson(tx, person.id, setting)
@@ -221,7 +223,9 @@ export async function educationFacts(
 
   const isHoliday = holidaysOf(setting)
   const times = (await timesOf(tx, [person.id])).get(person.id) ?? []
-  const rows = await absencesBetween(tx, [person.id], period.from, period.to)
+  const rows = (await absencesBetween(tx, [person.id], period.from, period.to)).filter(
+    (row) => row.id !== except,
+  )
   const spans = rows.map((row) => ({
     kind: row.kind,
     state: row.state,
@@ -253,7 +257,10 @@ export async function educationFacts(
     }
   }
 
-  const entitled = educationLeaveHalfDays(rule, workingDaysOn(times, on))
+  const entitled = educationLeaveHalfDays(rule, workingDaysOn(times, on), {
+    period,
+    joinedOn: person.joinedOn,
+  })
 
   return {
     state,

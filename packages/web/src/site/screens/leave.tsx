@@ -270,7 +270,14 @@ function OwnAbsences({
               {absence.answer ? (
                 <div className="mt-1 text-[15px] text-ink-muted">{`Antwort: „${absence.answer}“`}</div>
               ) : null}
-              {absence.state === 'requested' ? (
+              {absence.state === 'requested' &&
+              absence.terms?.answerBy !== undefined &&
+              absence.terms.answerBy !== null &&
+              today() > absence.terms.answerBy ? (
+                <div className="mt-1 text-[15px] text-ink-muted">
+                  Gilt als bewilligt: Das Büro hat nicht rechtzeitig geantwortet.
+                </div>
+              ) : absence.state === 'requested' ? (
                 <div className="mt-2">
                   <Button onClick={() => void takeBack(absence)}>Zurückziehen</Button>
                 </div>
@@ -398,8 +405,23 @@ export function LeaveRequest() {
     setSending(true)
 
     try {
-      await askForLeave({ ...span, note: note.trim() === '' ? null : note.trim() }, asked)
+      const written = await askForLeave(
+        { ...span, note: note.trim() === '' ? null : note.trim() },
+        asked,
+      )
+
       await queries.invalidateQueries({ queryKey: absencesKey })
+
+      // A server of the version before knows no leave for further education
+      // and writes leave instead; that is not what was asked for.
+      if (written.kind !== asked) {
+        setTrouble(
+          'Der Antrag steht als Urlaub da, weil der Server Bildungsurlaub noch nicht kennt. Zieh ihn unter „Urlaub“ zurück und sag dem Büro Bescheid.',
+        )
+
+        return
+      }
+
       void navigate({ to: '/urlaub' })
     } catch (error) {
       setTrouble(

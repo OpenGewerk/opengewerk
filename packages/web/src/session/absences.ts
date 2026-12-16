@@ -259,9 +259,13 @@ export function daysForPerson(
   personId: string,
   kind: AbsenceKind,
   days: Omit<AbsenceDays, 'note'>,
+  /** The absence being changed, which counts once, as its new days. */
+  except?: string,
 ): Promise<DayCount> {
   return request<DayCount>(
-    `/absences/people/${encodeURIComponent(personId)}/days?${spanQuery(days)}&kind=${kind}`,
+    `/absences/people/${encodeURIComponent(personId)}/days?${spanQuery(days)}&kind=${kind}${
+      except === undefined ? '' : `&except=${encodeURIComponent(except)}`
+    }`,
   )
 }
 

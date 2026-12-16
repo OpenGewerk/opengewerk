@@ -101,6 +101,17 @@ describe('the days of a period', () => {
     expect(educationLeaveHalfDays(rule('DE-HB'), 3)).toBe(12)
     expect(educationLeaveHalfDays(rule('DE-BW'), 0)).toBe(0)
   })
+
+  it('are half in the year of entry where that is the second year of a period from an odd year', () => {
+    const period = { from: '2025-01-01', to: '2026-12-31' } as const
+
+    expect(educationLeaveHalfDays(rule('DE-MV'), 5, { period, joinedOn: '2026-01-01' })).toBe(10)
+    expect(
+      educationLeaveHalfDays(rule('DE-RP', '2026-06-01'), 5, { period, joinedOn: '2026-01-01' }),
+    ).toBe(10)
+    expect(educationLeaveHalfDays(rule('DE-MV'), 5, { period, joinedOn: '2025-01-01' })).toBe(20)
+    expect(educationLeaveHalfDays(rule('DE-HB'), 5, { period, joinedOn: '2026-01-01' })).toBe(20)
+  })
 })
 
 describe('the terms of a request', () => {
@@ -135,7 +146,7 @@ describe('the hint of a small employer', () => {
   it('names the size and the paragraph where the law has one', () => {
     expect(educationLeaveSmallEmployer(rule('DE-NW'))).toBe(
       'Ein Betrieb mit weniger als 10 Beschäftigten muss keinen Bildungsurlaub geben (§§ 3 bis 5 AWbG). ' +
-        'Teilzeitkräfte zählen anteilig; ob das hier zutrifft, entscheidet der Betrieb.',
+        'Wie Beschäftigte in Teilzeit zählen, sagt das Gesetz des Landes; ob das hier zutrifft, entscheidet der Betrieb.',
     )
     expect(educationLeaveSmallEmployer(rule('DE-RP'))).toContain('höchstens 5 Beschäftigten')
   })

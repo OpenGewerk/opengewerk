@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InApplication } from '../../app/in-application.js'
 import { InRouter } from '../../app/in-router.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
-import { LeaveRequest } from '../../site/screens/leave.js'
+import { LeaveRequest, OwnLeave } from '../../site/screens/leave.js'
 import { AbsencePersonScreen, AbsencesScreen } from './absences.js'
 
 /**
@@ -109,7 +109,7 @@ const law = {
   deemedGranted: 'after_request',
   deemedGrantedWeeks: 3,
   smallEmployer:
-    'Ein Betrieb mit weniger als 10 Beschäftigten muss keinen Bildungsurlaub geben (§§ 3 bis 5 AWbG). Teilzeitkräfte zählen anteilig; ob das hier zutrifft, entscheidet der Betrieb.',
+    'Ein Betrieb mit weniger als 10 Beschäftigten muss keinen Bildungsurlaub geben (§§ 3 bis 5 AWbG). Wie Beschäftigte in Teilzeit zählen, sagt das Gesetz des Landes; ob das hier zutrifft, entscheidet der Betrieb.',
 }
 
 const education = {
@@ -353,6 +353,40 @@ describe('a request on site', () => {
     expect(await screen.findByText(/8 Wochen vorher anzukündigen/)).toBeTruthy()
     expect(screen.getByText('Ob der Kurs freigegeben wird, entscheidet das Büro.')).toBeTruthy()
     expect(screen.queryByText(/als bewilligt/)).toBeNull()
+  })
+
+  it('says so and stays where the server wrote leave instead of a course', async () => {
+    serverSays('GET', '/absences/mine?year=2026', year)
+    serverSays(
+      'GET',
+      '/absences/mine/days?firstDay=2026-11-16&lastDay=2026-11-16&startsAtNoon=false&endsAtNoon=false&kind=education_leave',
+      count,
+    )
+    serverSays('POST', '/absences/mine', { ...course('a-4', null), kind: 'vacation' }, 201)
+    render(inQueries(<LeaveRequest />))
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('radio', { name: /Bildungsurlaub/ }))
+    await user.click(screen.getByRole('button', { name: 'Beantragen' }))
+
+    expect(await screen.findByText(/steht als Urlaub da/)).toBeTruthy()
+  })
+
+  it('offers no taking back of a course that counts as granted', async () => {
+    serverSays('GET', '/absences/mine?year=2026', {
+      ...year,
+      absences: [
+        course('a-open', '2026-11-30'),
+        { ...course('a-over', '2026-11-15'), firstDay: '2026-12-14', lastDay: '2026-12-18' },
+      ],
+    })
+    render(inQueries(<OwnLeave />))
+
+    expect(
+      await screen.findByText(/Gilt als bewilligt: Das Büro hat nicht rechtzeitig geantwortet/),
+    ).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Zurückziehen' })).toHaveLength(1)
   })
 
   it('asks for leave only where the state has no such law', async () => {
