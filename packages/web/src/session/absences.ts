@@ -57,6 +57,8 @@ export interface EducationLeaveLaw {
   readonly deemedGranted: 'after_request' | 'before_start' | 'never'
   readonly deemedGrantedWeeks: number | null
   readonly smallEmployer: string | null
+  /** What the package says of the law beyond its numbers, shown as it is. */
+  readonly note: string | null
 }
 
 /** The leave for further education of a person in the period of a day (#1294). */

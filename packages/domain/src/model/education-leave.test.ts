@@ -146,7 +146,7 @@ describe('the hint of a small employer', () => {
   it('names the size and the paragraph where the law has one', () => {
     expect(educationLeaveSmallEmployer(rule('DE-NW'))).toBe(
       'Ein Betrieb mit weniger als 10 Beschäftigten muss keinen Bildungsurlaub geben (§§ 3 bis 5 AWbG). ' +
-        'Wie Beschäftigte in Teilzeit zählen, sagt das Gesetz des Landes; ob das hier zutrifft, entscheidet der Betrieb.',
+        'Ob das hier zutrifft, entscheidet der Betrieb.',
     )
     expect(educationLeaveSmallEmployer(rule('DE-RP'))).toContain('höchstens 5 Beschäftigten')
   })

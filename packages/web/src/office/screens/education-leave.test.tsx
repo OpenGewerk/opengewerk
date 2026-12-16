@@ -108,8 +108,9 @@ const law = {
   noticeWeeks: 6,
   deemedGranted: 'after_request',
   deemedGrantedWeeks: 3,
+  note: 'Fünf Arbeitstage im Kalenderjahr. Unter zehn Beschäftigten kann der Arbeitgeber ablehnen.',
   smallEmployer:
-    'Ein Betrieb mit weniger als 10 Beschäftigten muss keinen Bildungsurlaub geben (§§ 3 bis 5 AWbG). Wie Beschäftigte in Teilzeit zählen, sagt das Gesetz des Landes; ob das hier zutrifft, entscheidet der Betrieb.',
+    'Ein Betrieb mit weniger als 10 Beschäftigten muss keinen Bildungsurlaub geben (§§ 3 bis 5 AWbG). Ob das hier zutrifft, entscheidet der Betrieb.',
 }
 
 const education = {
@@ -248,6 +249,8 @@ describe('the leave for further education of a person', () => {
     await personScreen()
 
     expect(await screen.findByText(/weniger als 10 Beschäftigten/)).toBeTruthy()
+    expect(screen.getByText('Was das Gesetz noch sagt')).toBeTruthy()
+    expect(screen.getByText(/Unter zehn Beschäftigten kann der Arbeitgeber ablehnen/)).toBeTruthy()
     expect(screen.getByText('Nordrhein-Westfalen')).toBeTruthy()
     expect(screen.getByText('6 Monate, erfüllt seit 01.09.2023')).toBeTruthy()
   })

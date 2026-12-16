@@ -159,7 +159,7 @@ export function educationLeaveSmallEmployer(rule: EducationLeaveRule): string | 
 
   return (
     `Ein Betrieb mit ${size} Beschäftigten muss keinen Bildungsurlaub geben (${rule.source}). ` +
-    'Wie Beschäftigte in Teilzeit zählen, sagt das Gesetz des Landes; ob das hier zutrifft, entscheidet der Betrieb.'
+    'Ob das hier zutrifft, entscheidet der Betrieb.'
   )
 }
 

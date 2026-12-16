@@ -66,6 +66,12 @@ export interface EducationLeaveLaw {
   readonly deemedGrantedWeeks: number | null
   /** The hint of a small employer with its paragraph, or nothing where the law has none. */
   readonly smallEmployer: string | null
+  /**
+   * What the package says of the law beyond its numbers, as read at the
+   * official source: reasons the employer may turn a course down, what holds
+   * for apprentices, exceptions to the fiction. Shown as it is, not acted on.
+   */
+  readonly note: string | null
 }
 
 /** The leave for further education of a person around a day. */
@@ -111,6 +117,7 @@ function lawOf(rule: EducationLeaveRule): EducationLeaveLaw {
     deemedGranted: rule.deemedGranted,
     deemedGrantedWeeks: rule.deemedGrantedWeeks,
     smallEmployer: educationLeaveSmallEmployer(rule),
+    note: rule.note ?? null,
   }
 }
 

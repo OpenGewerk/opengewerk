@@ -850,6 +850,12 @@ function EducationFacts({
           {law.smallEmployer}
         </p>
       ) : null}
+      {law?.note ? (
+        <details className="mt-2.5 text-[13px] leading-[1.45]">
+          <summary className="cursor-pointer text-ink-muted">Was das Gesetz noch sagt</summary>
+          <p className="m-0 mt-1.5">{law.note}</p>
+        </details>
+      ) : null}
       <p className="m-0 mt-2.5 text-[12px] leading-[1.45] text-ink-faint">
         {law === null
           ? education.stateName === null

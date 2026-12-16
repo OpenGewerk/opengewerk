@@ -233,6 +233,10 @@ describe('a request for leave for further education', () => {
       restHalfDays: 0,
       waitedOn: '2024-03-01',
     })
+    // What the law says beyond its numbers, in Baden-Württemberg the small employer as a reason to turn a course down.
+    expect(
+      ((year['education'] as Record<string, unknown>)['law'] as Record<string, unknown>)['note'],
+    ).toContain('weniger als zehn Personen')
 
     await takeOut(entered.id)
   })

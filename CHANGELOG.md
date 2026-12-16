@@ -30,8 +30,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Bildungsurlaub beginnt (Brandenburg), folgen die Zeiträume danach ohne Lücke aufeinander. Ein Antrag, der erst nach
   dem Tag gestellt wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Baden-Württemberg nennt den
   Kleinbetrieb als Grund für eine Ablehnung, nicht als Ausschluss, und lässt die Bewilligung ohne Antwort entfallen, wenn
-  die Schiedsstelle angerufen ist; beides steht im Regelpaket nur als Text, die Seite zeigt den Hinweis dort nicht, und
-  der Lauf gibt einen solchen Antrag trotzdem frei (#1314). Fachlich abgenommen ist
+  die Schiedsstelle angerufen ist; beides steht im Regelpaket nur als Text, den die Seite unter „Was das Gesetz noch sagt“
+  zeigt, und der Lauf gibt einen solchen Antrag trotzdem frei (#1314). Fachlich abgenommen ist
   das Recht der Länder noch nicht, und die Seite sagt das.
 - Prüfpflichten des Landes und Rauchwarnmelder am Objekt (#1293). Ein Objekt kennt jetzt sein Bundesland, das die
   Postleitzahl setzt und das Büro ändern kann, und wahlweise die Gebäudeart eines Sonderbaus. Am Objekt stehen dann die
