@@ -939,6 +939,13 @@ function DocumentView({ document }: { readonly document: RecordState }) {
               source={corrected}
             />
             <InstructionsCard document={document} />
+            {solar ? (
+              // Under the lines and not beside the draft: the form of its
+              // head needs the whole width (#1315).
+              <div className="max-w-[560px]">
+                <SolarDutyCard duty={solar} />
+              </div>
+            ) : null}
           </>
         )}
         {eInvoice}
@@ -963,8 +970,6 @@ function DocumentView({ document }: { readonly document: RecordState }) {
           }
         />
       )
-    } else if (solar) {
-      body = <RecordColumns sideWidth={340} main={body} side={<SolarDutyCard duty={solar} />} />
     }
   } else {
     body = (

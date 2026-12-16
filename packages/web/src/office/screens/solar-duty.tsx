@@ -42,7 +42,7 @@ function living(record: RecordState | null): RecordState | null {
 
 /**
  * What the card of a document needs, or null where it has none: a quote for
- * a PV system at a site. The site is the quote's own, else the one of its
+ * a PV system at a site in Germany. The site is the quote's own, else the one of its
  * installation or its job.
  */
 export function useSolarDuty(document: RecordState): SolarDuty | null {
@@ -62,13 +62,15 @@ export function useSolarDuty(document: RecordState): SolarDuty | null {
   // The lines of the document, without the removed ones, which no list hands out.
   const rates = useRelated('document_lines', 'documentId', String(document['id'])).map(vatRateOf)
 
+  // The law of the German states holds for a site in Germany alone.
   if (
+    site === null ||
+    (maybeText(site, 'country') ?? 'DE') !== 'DE' ||
     !quoteIsForPv(
       text(document, 'kind') as Parameters<typeof quoteIsForPv>[0],
       installation ? maybeText(installation, 'kind') : null,
       rates,
-    ) ||
-    site === null
+    )
   ) {
     return null
   }
@@ -93,7 +95,11 @@ function DutyEntry({ duty }: { readonly duty: StateLawSolar }) {
           <Status tone="neutral">Soll</Status>
         )}
       </div>
-      <div>Gilt ab dem {date(duty.validFrom)}.</div>
+      <div>
+        {duty.validUntil === null
+          ? `Gilt ab dem ${date(duty.validFrom)}.`
+          : `Gilt vom ${date(duty.validFrom)} bis zum ${date(duty.validUntil)}.`}
+      </div>
       {solarDutyFacts(duty).map((fact) => (
         <div key={fact}>{fact}</div>
       ))}
@@ -149,7 +155,9 @@ export function SolarDutyCard({ duty }: { readonly duty: SolarDuty }) {
               Wählt das Büro einen Anlass, steht hier, was das Gesetz dafür verlangt.
             </p>
           ) : (
-            shown.map((one) => <DutyEntry key={one.key} duty={one} />)
+            // A state can have two versions of one duty, one after the other,
+            // and the key of an entry is only unique within a version.
+            shown.map((one) => <DutyEntry key={`${one.key}:${one.validFrom}`} duty={one} />)
           )}
           <p className="m-0 text-[12px] leading-[1.45] text-ink-faint">
             Ein Hinweis fürs Gespräch mit dem Kunden. Ob die Pflicht greift, entscheidet der

@@ -4976,6 +4976,40 @@ describe('the solar duty beside a quote for a PV system (#1295)', () => {
     expect(screen.queryByText(/Solarpflicht/)).toBeNull()
   })
 
+  it('names both versions of a duty with the end of the older one (#1315)', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    try {
+      server.put('sites', { ...site, postalCode: '24103', city: 'Kiel' })
+      await mount('/belege/d-1', {
+        documents: [document({ siteId: 's-1', documentDate: '2026-03-01' })],
+        document_lines: [line('l-1', 1, { designation: 'PV-Modul 450 Wp', vatRate: 'zero' })],
+      })
+
+      await screen.findByText('Solarpflicht in Schleswig-Holstein')
+      await userEvent.selectOptions(screen.getByLabelText(/Anlass/), 'new_parking')
+
+      expect(await screen.findByText('Gilt vom 29.03.2025 bis zum 28.03.2026.')).toBeTruthy()
+      expect(screen.getByText('Bei mehr als 100 Stellplätzen.')).toBeTruthy()
+      expect(screen.getByText('Gilt ab dem 29.03.2026.')).toBeTruthy()
+      expect(screen.getByText('Bei mehr als 70 Stellplätzen.')).toBeTruthy()
+      expect(errors.mock.calls.some((call) => String(call[0]).includes('same key'))).toBe(false)
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
+  it('has none beside a quote for a site abroad, where the law of the states does not hold', async () => {
+    server.put('sites', { ...site, country: 'AT', postalCode: '6020', city: 'Innsbruck' })
+    await mount('/belege/d-1', {
+      documents: [document({ siteId: 's-1' })],
+      document_lines: [line('l-1', 1, { designation: 'PV-Modul 450 Wp', vatRate: 'zero' })],
+    })
+
+    await screen.findByText('PV-Modul 450 Wp')
+    expect(screen.queryByText(/Solarpflicht/)).toBeNull()
+  })
+
   it('says so where the postal code of the site does not tell the state', async () => {
     server.put('sites', { ...site, postalCode: null })
     await mount('/belege/d-1', {
