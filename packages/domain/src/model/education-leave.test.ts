@@ -69,23 +69,23 @@ describe('the period of a day', () => {
     })
   })
 
-  it('is two years from the year of entry in Bremen', () => {
+  it('is two years from the year of entry in Bremen, not from an odd year', () => {
     expect(
       educationLeavePeriod(rule('DE-HB'), '2026-05-01', {
-        joinedOn: '2023-08-01',
+        joinedOn: '2024-08-01',
         firstLeaveYear: null,
       }),
-    ).toEqual({ from: '2025-01-01', to: '2026-12-31' })
+    ).toEqual({ from: '2026-01-01', to: '2027-12-31' })
   })
 
   it('has none in the year of entry in Hamburg, and two years from the year after', () => {
     const hamburg = rule('DE-HH')
-    const joined = { joinedOn: '2026-02-01', firstLeaveYear: null }
+    const joined = { joinedOn: '2025-02-01', firstLeaveYear: null }
 
-    expect(educationLeavePeriod(hamburg, '2026-11-01', joined)).toBeNull()
-    expect(educationLeavePeriod(hamburg, '2028-11-01', joined)).toEqual({
-      from: '2027-01-01',
-      to: '2028-12-31',
+    expect(educationLeavePeriod(hamburg, '2025-11-01', joined)).toBeNull()
+    expect(educationLeavePeriod(hamburg, '2026-11-01', joined)).toEqual({
+      from: '2026-01-01',
+      to: '2027-12-31',
     })
   })
 })

@@ -65,7 +65,6 @@ const course = (firstDay: string, lastDay: string) => ({
   endsAtNoon: false,
 })
 
-/** Moves the day a request was made, as if it had been asked for then. */
 /**
  * Moves the day a request was made, as if it had been asked for then, with
  * the last day for an answer it would have been given in Baden-Württemberg:
@@ -487,22 +486,21 @@ describe('a request the office did not answer in time', () => {
     expect((await stateOf(asked.id))?.state).toBe('requested')
   })
 
-  it('follows changed days where the law counts back from the first day', async () => {
-    // Saarland: the office turns a course down two weeks before its first day at the latest.
-    await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-SL' }, office)
-
+  it('cannot be changed while it is open, so that its last day for an answer stays', async () => {
     const asked = await send('post', '/absences/mine', course('2027-03-08', '2027-03-09'), anna)
-
-    expect(await answerByOf(asked.id)).toBe('2027-02-22')
-    await send(
+    const before = await answerByOf(asked.id)
+    const refused = await send(
       'patch',
       `/absences/${asked.id}`,
       { firstDay: '2027-05-03', lastDay: '2027-05-04' },
       office,
+      400,
     )
-    expect(await answerByOf(asked.id)).toBe('2027-04-19')
 
-    await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+    expect(refused.message).toContain(
+      'Ein offener Antrag auf Bildungsurlaub lässt sich nicht ändern.',
+    )
+    expect(await answerByOf(asked.id)).toBe(before)
     await send('delete', `/absences/mine/${asked.id}`, {}, anna)
   })
 })

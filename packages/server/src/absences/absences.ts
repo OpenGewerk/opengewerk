@@ -715,16 +715,17 @@ export async function change(tx: TenantTransaction, id: string, input: AbsenceIn
     row.kind,
   )
 
-  // A course still asked for gets its last day for an answer again: where the
-  // law counts it back from the first day, it follows the days (#1294).
-  let answerBy = row.answerBy
-
   if (row.kind === 'education_leave') {
-    const rule = await refuseWithoutLaw(tx, row.personId, values.firstDay)
-
+    // A course still asked for keeps its days and its last day for an answer,
+    // which the law of the state at the request fixed (#1294); the office
+    // decides it, and the person asks again for other days.
     if (row.state === 'requested') {
-      answerBy = educationLeaveAnswerBy(rule, askedOn(row), values.firstDay)
+      throw new AbsenceRefused(
+        'Ein offener Antrag auf Bildungsurlaub lässt sich nicht ändern. Gib ihn frei oder lehne ihn ab; für andere Tage beantragt die Person neu.',
+      )
     }
+
+    await refuseWithoutLaw(tx, row.personId, values.firstDay)
   }
 
   if (row.state !== 'rejected') {
@@ -737,7 +738,6 @@ export async function change(tx: TenantTransaction, id: string, input: AbsenceIn
     startsAtNoon: values.startsAtNoon,
     endsAtNoon: values.endsAtNoon,
     note: values.note,
-    answerBy,
   }
   const [changed] = await tx
     .update(absences)
