@@ -298,10 +298,33 @@ describe('writing a message', () => {
           )
           .then(
             () => 'written',
-            () => 'given up',
+            (error: unknown) =>
+              // Its time, as the database or the check before a statement says it.
+              error instanceof TimeUp ||
+              /lock timeout|statement timeout/.test(String((error as { cause?: unknown }).cause))
+                ? 'given up'
+                : `failed: ${String(error)}`,
           )
 
-        await new Promise((resolve) => setTimeout(resolve, 700))
+        // It does wait behind the first lock before that one is let go.
+        const pid = Number((await one.query('select pg_backend_pid() as pid')).rows[0]?.pid)
+        let behind = false
+
+        for (let tries = 0; tries < 50 && !behind; tries += 1) {
+          const waiting = await admin.query(
+            `select 1 from pg_stat_activity
+              where wait_event_type = 'Lock' and $1 = any(pg_blocking_pids(pid))`,
+            [pid],
+          )
+          behind = (waiting.rowCount ?? 0) > 0
+
+          if (!behind) {
+            await new Promise((resolve) => setTimeout(resolve, 20))
+          }
+        }
+
+        expect(behind, first).toBe(true)
+        await new Promise((resolve) => setTimeout(resolve, 700 - (performance.now() - started)))
         await one.query('rollback')
 
         expect(await writing, first).toBe('given up')
