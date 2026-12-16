@@ -364,6 +364,10 @@ export async function recordArbitration(
     )
   }
 
+  if (row.arbitrationAt !== null) {
+    throw new AbsenceRefused('Die Schiedsstelle ist für diesen Antrag schon eingetragen.')
+  }
+
   if (row.answerBy === null || berlinClock(now).day > row.answerBy) {
     throw new AbsenceRefused(
       'Die Frist für eine Antwort ist schon vorbei oder läuft nicht; eine Schiedsstelle lässt sich nicht mehr eintragen.',

@@ -578,6 +578,10 @@ describe('a request the office did not answer in time', () => {
     await send('post', `/absences/${asked.id}/arbitration`, {}, office)
     expect(await offered()).toBe(false)
 
+    const again = await send('post', `/absences/${asked.id}/arbitration`, {}, office, 400)
+
+    expect(again.message).toBe('Die Schiedsstelle ist für diesen Antrag schon eingetragen.')
+
     const { rows } = await admin.query<{ answer: string | null; called: Date | null }>(
       'select answer_by::text as answer, arbitration_at as called from absences where id = $1',
       [asked.id],

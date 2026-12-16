@@ -453,6 +453,23 @@ export function LeaveRequest() {
 
   return (
     <>
+      {law === null && kind === 'education_leave' ? (
+        <Panel>
+          <div className="flex flex-col gap-2">
+            <SiteText size={15}>
+              Für dein Land gibt es gerade keinen Bildungsurlaub nach einem Gesetz. Der Antrag geht
+              als Bildungsurlaub hinaus, und das Büro sagt dir, warum er nicht geht.
+            </SiteText>
+            <Button
+              onClick={() => {
+                setKind('vacation')
+              }}
+            >
+              Stattdessen Urlaub beantragen
+            </Button>
+          </div>
+        </Panel>
+      ) : null}
       {law !== null && own.data ? (
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
           <legend className="mb-2 p-0 text-[15px] font-semibold">Art</legend>

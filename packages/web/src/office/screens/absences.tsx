@@ -163,7 +163,8 @@ function TermsHints({
   arbitrationAt,
 }: {
   readonly terms: EducationLeaveTerms
-  readonly arbitrationAt: string | null
+  /** Missing from a server of the version before. */
+  readonly arbitrationAt?: string | null
 }) {
   const hint = (key: string, text: string, tone: string) => (
     <div key={key} className={`mt-0.5 flex items-start gap-1.5 text-[13px] ${tone}`}>
@@ -174,10 +175,10 @@ function TermsHints({
 
   return (
     <>
-      {arbitrationAt !== null
+      {arbitrationAt
         ? hint(
             'arbitration',
-            `Schiedsstelle angerufen am ${date(arbitrationAt.slice(0, 10))}: Der Antrag gilt nicht von selbst als bewilligt.`,
+            `Schiedsstelle angerufen am ${date(arbitrationAt)}: Der Antrag gilt nicht von selbst als bewilligt.`,
             'text-waiting',
           )
         : null}
@@ -722,7 +723,7 @@ function AbsencesTable({
                   {absenceStateLabel(absence.kind, absence.state)}
                 </Status>
               </span>
-              {absence.state === 'requested' && absence.arbitrationAt !== null ? (
+              {absence.state === 'requested' && absence.arbitrationAt ? (
                 <span className="mt-1 block text-[12px] text-ink-muted">
                   Schiedsstelle angerufen
                 </span>
@@ -778,7 +779,7 @@ function AbsencesTable({
                 {absence.answer ? (
                   <span className="mt-1 block text-[12px] text-ink-muted">{`„${absence.answer}“`}</span>
                 ) : null}
-                {absence.state === 'requested' && absence.arbitrationAt !== null ? (
+                {absence.state === 'requested' && absence.arbitrationAt ? (
                   <span className="mt-1 block text-[12px] text-ink-muted">
                     Schiedsstelle angerufen
                   </span>

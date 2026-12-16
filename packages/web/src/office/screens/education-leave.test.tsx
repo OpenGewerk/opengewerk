@@ -489,6 +489,32 @@ describe('a request on site', () => {
     })
   })
 
+  it('lets the person turn a course into leave by their own choice once the law went away', async () => {
+    serverSays('GET', '/absences/mine?year=2026', year)
+    serverSays('POST', '/absences/mine', { ...course('a-6', null), kind: 'vacation' }, 201)
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(inQueries(<LeaveRequest />, client))
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('radio', { name: /Bildungsurlaub/ }))
+    serverSays('GET', '/absences/mine?year=2026', {
+      ...year,
+      education: { ...education, state: 'DE-BY', stateName: 'Bayern', law: null },
+    })
+    await client.invalidateQueries()
+    await user.click(await screen.findByRole('button', { name: 'Stattdessen Urlaub beantragen' }))
+    await user.click(screen.getByRole('button', { name: 'Beantragen' }))
+
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/absences/mine')?.body,
+      ).toMatchObject({ kind: 'vacation' })
+    })
+  })
+
   it('asks for leave from a server of the version before, which sends no education', async () => {
     const { education: _left, ...before } = year
 

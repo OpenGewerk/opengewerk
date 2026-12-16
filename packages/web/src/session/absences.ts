@@ -28,7 +28,8 @@ export interface AbsenceView {
   readonly answer: string | null
   readonly decidedAt: string | null
   /** When the office recorded that the arbitration board is called for a course (#1294). */
-  readonly arbitrationAt: string | null
+  /** Missing from a server of the version before. */
+  readonly arbitrationAt?: string | null
   readonly workingHalfDays: number
   readonly leaveHalfDays: number | null
   readonly sickHalfDays: number
