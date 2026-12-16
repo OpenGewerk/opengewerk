@@ -125,7 +125,13 @@ export function StateDutiesPanel({
   })
   // Each opening is its own object, so that a dialog closes only the opening
   // that sent its request, even where the same duty is opened again.
-  const [taking, setTaking] = useState<{ readonly suggestion: StateDutySuggestion } | null>(null)
+  // A taking over keeps the state and the kind it was opened for, so that it
+  // sends what it showed even when the site changes while it is open.
+  const [taking, setTaking] = useState<{
+    readonly suggestion: StateDutySuggestion
+    readonly state: FederalState | null
+    readonly buildingKind: SiteBuildingKind | null
+  } | null>(null)
   const [changing, setChanging] = useState<{ readonly duty: SiteStateDutyEntry } | null>(null)
   const [all, setAll] = useState(false)
   const heading = useId()
@@ -234,7 +240,7 @@ export function StateDutiesPanel({
             size="small"
             icon={Plus}
             onClick={() => {
-              setTaking({ suggestion })
+              setTaking({ suggestion, state: state?.state ?? null, buildingKind })
             }}
           >
             Übernehmen
@@ -432,8 +438,8 @@ export function StateDutiesPanel({
       {taking !== null ? (
         <TakeOverDialog
           siteId={siteId}
-          state={state?.state ?? null}
-          buildingKind={buildingKind}
+          state={taking.state}
+          buildingKind={taking.buildingKind}
           suggestion={taking.suggestion}
           installations={installations}
           onClose={() => {
