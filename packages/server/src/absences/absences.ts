@@ -25,6 +25,7 @@ import {
 import {
   educationLeaveAnswerBy,
   educationLeaveKnowsArbitration,
+  educationLeaveRule,
 } from '@opengewerk/domain/education-leave'
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
@@ -275,7 +276,11 @@ async function withTerms<View extends AbsenceView>(
       continue
     }
 
-    const { rule } = await ruleOfPerson(tx, person.id, view.firstDay)
+    // A request carries the state whose law it was asked for under; its terms
+    // follow that law, and only an absence without one the state of today.
+    const rule = isFederalState(row.lawState)
+      ? educationLeaveRule(row.lawState, view.firstDay)
+      : (await ruleOfPerson(tx, person.id, view.firstDay)).rule
     // By the law the request was asked for under, not the state of today.
     const arbitration =
       row.state === 'requested' &&

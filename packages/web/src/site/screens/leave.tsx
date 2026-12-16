@@ -457,8 +457,8 @@ export function LeaveRequest() {
         <Panel>
           <div className="flex flex-col gap-2">
             <SiteText size={15}>
-              Für dein Land gibt es gerade keinen Bildungsurlaub nach einem Gesetz. Der Antrag geht
-              als Bildungsurlaub hinaus, und das Büro sagt dir, warum er nicht geht.
+              Für dein Land gibt es gerade keinen Bildungsurlaub nach einem Gesetz. Als
+              Bildungsurlaub geht der Antrag nicht durch; beim Absenden steht hier, warum.
             </SiteText>
             <Button
               onClick={() => {

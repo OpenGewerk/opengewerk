@@ -503,7 +503,19 @@ describe('a request the office did not answer in time', () => {
         (await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]
       ).find((one) => one['id'] === asked.id)
 
-      expect(listed).toMatchObject({ terms: { answerBy: '2026-10-29', announceBy: null } })
+      // The terms follow the law the request was asked for under.
+      expect(listed).toMatchObject({
+        terms: { answerBy: '2026-10-29', source: '§§ 3, 4 und 7 BzG BW' },
+      })
+
+      // A request without that state, from before it was kept, still shows its day.
+      await admin.query('update absences set law_state = null where id = $1', [asked.id])
+
+      const withoutState = (
+        (await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]
+      ).find((one) => one['id'] === asked.id)
+
+      expect(withoutState).toMatchObject({ terms: { answerBy: '2026-10-29', announceBy: null } })
       await send('post', `/absences/${asked.id}/reject`, { answer: 'Zu viel los.' }, office, 400)
     } finally {
       // Back to the state of the business, also when an expectation failed, for the tests after it.
