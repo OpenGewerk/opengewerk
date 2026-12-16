@@ -197,6 +197,15 @@ export function mailSettingsLock(tenantId: TenantId): SQL {
   return sql`select pg_advisory_xact_lock(hashtextextended(${`mail-settings:${tenantId}`}, 0))`
 }
 
+/**
+ * The same lock shared, for whoever writes a message as long as the settings
+ * are there: it waits for a save or a removal under way, and a save or a
+ * removal waits for it, but two of them do not wait for each other.
+ */
+export function mailSettingsSharedLock(tenantId: TenantId): SQL {
+  return sql`select pg_advisory_xact_lock_shared(hashtextextended(${`mail-settings:${tenantId}`}, 0))`
+}
+
 async function settingsOf(tx: TenantTransaction, tenantId: TenantId) {
   const [row] = await tx.select().from(mailSettings).where(eq(mailSettings.tenantId, tenantId))
 

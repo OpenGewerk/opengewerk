@@ -600,6 +600,45 @@ describe('a refused file told by mail and by push (#1299)', () => {
     }
   })
 
+  it('writes no mail where its mail server was removed first, and asks again behind the lock', async () => {
+    // The removal holds the lock of the settings and has deleted them; the
+    // mail read them before and waits behind the lock where it writes.
+    const holder = await admin.connect()
+    const pid = Number((await holder.query('select pg_backend_pid() as pid')).rows[0]?.pid)
+
+    try {
+      await holder.query('begin')
+      await holder.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `mail-settings:${north.id}`,
+      ])
+      await holder.query('delete from mail_settings where tenant_id = $1', [north.id])
+
+      const mailing = infectedFileByMail(
+        database,
+        north.id,
+        { kind: 'infected_file', userId: 'chefin', day: todayInGermany(), finding: '- x' },
+        { origin: '' },
+      )
+
+      await waitingBehind(pid)
+      await holder.query('commit')
+
+      expect(await mailing).toEqual([])
+      expect(
+        (await admin.query(`select 1 from mail_outbox where kind = 'infected_file'`)).rows,
+      ).toEqual([])
+    } finally {
+      await holder.query('rollback').catch(() => undefined)
+      holder.release()
+      await admin.query(
+        `insert into mail_settings (tenant_id, host, port, security, from_address)
+         values ($1, 'mail.example.de', 587, 'starttls', 'buero@nord.example')
+         on conflict do nothing`,
+        [north.id],
+      )
+    }
+  })
+
   it('writes no mail where the business has no mail server, and still rings the devices', async () => {
     await admin.query('delete from mail_settings where tenant_id = $1', [north.id])
 

@@ -24,7 +24,7 @@ import {
   deadlineRemindsOn,
   deadlineSettingsOf,
   leadsItsTenant,
-  mailSettingsLock,
+  mailSettingsSharedLock,
   responsibleFor,
   stillOpen,
   stillWorks,
@@ -1267,8 +1267,9 @@ export async function infectedFileByMail(
       await withinTellingLimits(tx, deadline)
 
       // The mail server asked again where the mail is written, behind the lock
-      // its removal takes first: one removed meanwhile writes no mail.
-      await tx.execute(mailSettingsLock(tenantId))
+      // its removal takes first, shared so that the mails of two owners do not
+      // wait for each other: one removed meanwhile writes no mail.
+      await tx.execute(mailSettingsSharedLock(tenantId))
       await withinTellingLimits(tx, deadline)
       const [server] = await tx
         .select({ id: mailSettings.id })
