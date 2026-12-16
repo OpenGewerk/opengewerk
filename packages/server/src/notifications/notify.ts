@@ -1148,28 +1148,6 @@ export async function deadlineDue(
 }
 
 /**
- * Whether a person still leads the business: an owner, not shut out, and not
- * past the last day, which counts as a day at work. Who gets the task of a
- * refused file is who gets its mail and its push (#1299).
- *
- * Asked in the transaction that writes the message, before it takes the
- * write locks of the tenant: the row of the membership is held (`for share`),
- * so that shutting the person out waits for the message, or the message for
- * it, in the order of `write-order.ts`, and never both pass. The last day is
- * compared with the day it is once the row is held, not with the day of the
- * finding nor the one before a wait on the lock, which may cross midnight.
- */
-export async function leadsOn(
-  tx: TenantTransaction,
-  tenantId: TenantId,
-  userId: string,
-): Promise<boolean> {
-  const lead = await leadOf(tx, tenantId, userId)
-
-  return lead !== null && atWorkToday(lead.lastDay)
-}
-
-/**
  * The membership of one who leads the business, held (`for share`), with
  * the last day it holds; none where the person is no owner or shut out.
  */
