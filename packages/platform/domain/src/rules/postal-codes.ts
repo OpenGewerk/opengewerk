@@ -6,9 +6,9 @@ import postalCodes from './state-law/postal-codes.json' with { type: 'json' }
  *
  * Most three digit areas lie in one state, and for them the area answers. An
  * area that reaches over a border is listed code by code, each code that lies
- * in one state with that state; a code that lies in two (31 of them, such as
- * the ones a village on the border shares with its neighbour) is in neither
- * list and gets no answer. Neither does a code that is not five digits. Who
+ * in one state with that state; a code that lies in two, such as one a
+ * village on the border shares with its neighbour, is in neither list and
+ * gets no answer. Neither does a code that is not five digits. Who
  * keeps the address then chooses the state, and the choice stands over the
  * code.
  *
