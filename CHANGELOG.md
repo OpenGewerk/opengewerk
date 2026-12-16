@@ -92,8 +92,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
-- Die Meldung eines Funds des Virenscanners per Mail und Push ist robuster (#1303). Mail und Push starten
-  nebeneinander, damit ein Push nicht hinter einer wartenden Mail kurz vor Mitternacht verfällt. Lässt sich der Name
+- Die Meldung eines Funds des Virenscanners per Mail und Push ist robuster (#1303). Mail und Push aller Inhaber
+  starten nebeneinander, damit kein Push hinter einer wartenden Mail kurz vor Mitternacht verfällt. Lässt sich der Name
   des Absenders nicht lesen, steht in Aufgabe und Mail „Jemand“, statt dass die Meldung ganz ausfällt. Ein Betrieb ohne
   eingerichteten Mailserver bekommt keine Mail eines Funds mehr; sie hätte ohne Ende gewartet und wäre nach dem
   Einrichten an die damaligen Inhaber gegangen. Aufgabe und Push melden den Fund weiter. Die Frist einer Meldung gilt
