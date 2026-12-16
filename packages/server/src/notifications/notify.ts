@@ -62,7 +62,7 @@ import {
 } from './templates.js'
 import { customerDeleted, customerErased, customerRestricted } from '../privacy/customer-erasure.js'
 import { todayInGermany } from '../today.js'
-import { tellingDeadline, withinTellingLimits } from './telling-limits.js'
+import { beforeDeadline, tellingDeadline, withinTellingLimits } from './telling-limits.js'
 import { Overtaken, unlessOvertaken } from './overtaken.js'
 
 /**
@@ -1205,7 +1205,9 @@ export async function infectedFileByMail(
     return { issuer, signature: await signatureFor(tx, tenantId, issuer, null) }
   })
 
-  const account = (await accountsOf(database, [notification.userId], '')).get(notification.userId)
+  const account = (
+    await beforeDeadline(deadline, accountsOf(database, [notification.userId], ''))
+  ).get(notification.userId)
 
   if (!account) {
     return []

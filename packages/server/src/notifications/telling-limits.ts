@@ -48,3 +48,32 @@ export async function withinTellingLimits(
            set_config('statement_timeout', ${String(left)}, true)`,
   )
 }
+
+/**
+ * Waits for work outside a transaction of the tenant, such as reading an
+ * account of the instance, no longer than the deadline lets it: past it the
+ * telling goes on without it (CodeRabbit on #1302). The work itself is not
+ * stopped; a read of the instance holds no lock of the business.
+ */
+export async function beforeDeadline<Result>(
+  deadline: TellingDeadline,
+  work: Promise<Result>,
+): Promise<Result> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => {
+            reject(new TellingTimeUp())
+          },
+          Math.max(0, deadline.at - Date.now()),
+        )
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}

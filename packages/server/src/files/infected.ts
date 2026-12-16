@@ -5,6 +5,7 @@ import {
   type TenantTransaction,
 } from '@opengewerk/platform-server'
 import { authUsers, memberships } from '@opengewerk/platform-server/schema'
+import type { IsoDate } from '@opengewerk/domain'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { tasks } from '../database/schema/tasks.js'
@@ -203,18 +204,19 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
       // mail and the push are then all that tells of the finding.
       failed = { error }
       console.error('Die Aufgabe zu einem Fund ließ sich nicht schreiben.', error)
-      toldOn = todayInGermany()
-      told = await database
-        .forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) => {
-          await withinTellingLimits(tx)
+      // One deadline of its own: the task's may be used up by now.
+      const reading = tellingDeadline()
+      const readLeads = (day: IsoDate) =>
+        database.forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) => {
+          await withinTellingLimits(tx, reading)
 
-          const leads = await leadsOn(tx, identity.tenantId, toldOn)
+          const leads = await leadsOn(tx, identity.tenantId, day)
           const named: { userId: string; finding: string }[] = []
 
           // The first finding of a task of the day there is, as the mail
           // names it on the way the task was written (CodeRabbit on #1302).
           for (const lead of leads) {
-            await withinTellingLimits(tx)
+            await withinTellingLimits(tx, reading)
             const [open] = await tx
               .select({ notes: tasks.notes })
               .from(tasks)
@@ -223,7 +225,7 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
                   eq(tasks.tenantId, identity.tenantId),
                   eq(tasks.assigneeUserId, lead.userId),
                   eq(tasks.title, infectedFileTaskTitle),
-                  eq(tasks.dueOn, toldOn),
+                  eq(tasks.dueOn, day),
                   isNull(tasks.createdBy),
                   isNull(tasks.deletedAt),
                 ),
@@ -235,8 +237,24 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
 
           return named
         })
-        .catch((reading: unknown) => {
-          console.error('Wer den Betrieb führt, ließ sich für die Meldung nicht lesen.', reading)
+
+      toldOn = todayInGermany()
+      told = await readLeads(toldOn)
+        .then(async (named) => {
+          // Past midnight meanwhile: read again for the new day, whose push
+          // still goes out (CodeRabbit on #1302).
+          const now = todayInGermany()
+
+          if (now === toldOn) {
+            return named
+          }
+
+          toldOn = now
+
+          return readLeads(now)
+        })
+        .catch((error: unknown) => {
+          console.error('Wer den Betrieb führt, ließ sich für die Meldung nicht lesen.', error)
 
           return []
         })

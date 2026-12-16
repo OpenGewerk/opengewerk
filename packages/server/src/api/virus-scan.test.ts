@@ -26,7 +26,7 @@ import {
 import { tasks } from '../database/schema/tasks.js'
 import { runDeadlineCycle } from '../deadlines/engine.js'
 import { tellInfectedFile } from '../notifications/infected-file.js'
-import { endOfBerlinDay, pushInfectedFile } from '../notifications/push.js'
+import { pushInfectedFile } from '../notifications/push.js'
 import { infectedFilePush } from '../notifications/templates.js'
 import { pushes as pushStoreOf } from '../push/outbox.js'
 import { todayInGermany } from '../today.js'
@@ -516,24 +516,40 @@ describe('a refused file told by mail and by push (#1299)', () => {
   })
 
   it('is told again with the first finding of the next day', async () => {
+    const before = infected()
+    const after = infected()
+
     vi.useFakeTimers({ toFake: ['Date'] })
 
     try {
       // A minute before and a minute after midnight in Germany.
       vi.setSystemTime(new Date('2026-12-15T22:59:00Z'))
-      await upload(infected()).expect(422)
+      await upload(before).expect(422)
       vi.setSystemTime(new Date('2026-12-15T23:01:00Z'))
-      await upload(infected()).expect(422)
+      await upload(after).expect(422)
     } finally {
       vi.useRealTimers()
     }
 
-    expect((await mails()).map((mail) => mail.to)).toEqual([
+    const written = await mails()
+
+    expect(written.map((mail) => mail.to)).toEqual([
       'chefin@example.de',
       'chefin@example.de',
       'zweite@example.de',
       'zweite@example.de',
     ])
+    // Each day's mail names that day's finding and not the other's (CodeRabbit).
+    for (const [day, mine, other] of [
+      ['15.12.2026', before, after],
+      ['16.12.2026', after, before],
+    ] as const) {
+      const ofDay = written.filter((mail) => mail.body.includes(day))
+
+      expect(ofDay).toHaveLength(2)
+      expect(ofDay.every((mail) => mail.body.includes(hashOf(mine)))).toBe(true)
+      expect(ofDay.some((mail) => mail.body.includes(hashOf(other)))).toBe(false)
+    }
     expect((await pushes()).map((message) => message.user)).toEqual([
       'chefin',
       'chefin',
@@ -752,9 +768,20 @@ describe('a refused file told by mail and by push (#1299)', () => {
       `select expires_at as expires from push_outbox where kind = 'infected_file'`,
     )
 
-    expect(rows.map((row) => row.expires.toISOString())).toEqual([
-      endOfBerlinDay(today).toISOString(),
-    ])
+    // Midnight in Berlin after the day, worked out from the offset the
+    // clock of Berlin has then, not from the code under test (CodeRabbit).
+    const next = addDays(today, 1)
+    const offset = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Europe/Berlin',
+      timeZoneName: 'shortOffset',
+    })
+      .formatToParts(new Date(`${next}T00:00:00Z`))
+      .find((part) => part.type === 'timeZoneName')
+      ?.value.replace('GMT', '')
+    const hours = Number(offset ?? '0')
+    const expected = new Date(Date.parse(`${next}T00:00:00Z`) - hours * 3_600_000)
+
+    expect(rows.map((row) => row.expires.toISOString())).toEqual([expected.toISOString()])
   })
 
   it('gives up where two waits, each within the limit, add up past it', async () => {
