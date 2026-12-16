@@ -43,7 +43,7 @@ export interface SiteStateDutyEntry extends Omit<DutyRow, 'tenantId' | 'deletedA
 
 const taken = 'Diese Prüfpflicht ist am Objekt schon übernommen.'
 const changedSince =
-  'Am Objekt hat sich Bundesland oder Gebäudeart geändert, seit der Vorschlag angezeigt wurde. Sieh ihn dir noch einmal an.'
+  'Am Objekt hat sich Bundesland oder Gebäudeart geändert, oder das Landesrecht hat eine neue Fassung, seit der Vorschlag angezeigt wurde. Lade die Seite neu und sieh ihn dir noch einmal an.'
 
 /**
  * The installation a duty hangs on counts while it lives and stands at the
