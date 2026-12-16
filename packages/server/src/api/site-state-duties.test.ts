@@ -316,6 +316,14 @@ describe('taking an inspection of a state over at a site', () => {
 
       expect(refusal(answer), field).toContain('angezeigt wurde')
     }
+
+    // Missing comes before changed.
+    const { buildingKind: _kind, ...partly } = fireAlarm
+    await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...partly, state: 'DE-HH' })
+      .expect(422)
   })
 
   it('refuses what the dialog showed once the site has changed since', async () => {
@@ -341,13 +349,67 @@ describe('taking an inspection of a state over at a site', () => {
     await http()
       .patch(`/sites/${market}`)
       .set('x-test-identity', office())
-      .send({ federalState: null })
+      .send({ federalState: null, buildingKind: 'assembly' })
       .expect(200)
+    // The kind changed too: a place of assembly is not the shop it showed.
+    await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send(shown)
+      .expect(409)
+    // And a version that is not the one in force.
+    await http()
+      .patch(`/sites/${market}`)
+      .set('x-test-identity', office())
+      .send({ buildingKind: 'retail' })
+      .expect(200)
+    await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...shown, ruleValidFrom: '2001-01-01' })
+      .expect(409)
     await http()
       .post(`/sites/${market}/state-duties`)
       .set('x-test-identity', office())
       .send(shown)
       .expect(201)
+  })
+
+  it('waits for a change of the site under way before it judges the duty', async () => {
+    // Like a change of the site's state that has not committed yet.
+    const holder = await admin.connect()
+
+    try {
+      await holder.query('begin')
+      await holder.query('select 1 from sites where id = $1 for no key update', [market])
+      const { rows } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
+      const answer = http()
+        .post(`/sites/${market}/state-duties`)
+        .set('x-test-identity', office())
+        .send(fireAlarm)
+        .then((response) => response)
+
+      let waiting = false
+
+      for (let tries = 0; tries < 100 && !waiting; tries += 1) {
+        const behind = await admin.query(
+          `select 1 from pg_stat_activity
+            where wait_event_type = 'Lock' and $1 = any(pg_blocking_pids(pid))`,
+          [rows[0]?.pid ?? 0],
+        )
+        waiting = (behind.rowCount ?? 0) > 0
+
+        if (!waiting) {
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+      }
+
+      expect(waiting).toBe(true)
+      await holder.query('rollback')
+      expect((await answer).status).toBe(201)
+    } finally {
+      holder.release()
+    }
   })
 
   it('refuses a last inspection in the future', async () => {

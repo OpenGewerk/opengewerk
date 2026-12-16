@@ -35,6 +35,7 @@ let calls: { key: string; body: unknown }[]
 let duties: unknown[]
 let failDuties: boolean
 let holdPosts: boolean
+let refusePosts: boolean
 
 const market: RecordState = {
   id: 's-1',
@@ -139,6 +140,7 @@ beforeEach(() => {
   duties = [electrical]
   failDuties = false
   holdPosts = false
+  refusePosts = false
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: /min-width:\s*(37\.5|64)rem/.test(query),
     media: query,
@@ -169,7 +171,17 @@ beforeEach(() => {
     }
 
     if (key === 'POST /sites/s-1/state-duties') {
+      if (refusePosts) {
+        return answer({ message: 'Diese Prüfpflicht ist am Objekt schon übernommen.' }, 409)
+      }
+
       return holdPosts ? new Promise<Response>(() => {}) : answer({ ...electrical, id: 'd-2' }, 201)
+    }
+
+    if (key.startsWith('DELETE /sites/s-1/state-duties/')) {
+      duties = []
+
+      return Promise.resolve(new Response(null, { status: 204 }))
     }
 
     if (key.startsWith('PATCH /sites/s-1/state-duties/')) {
@@ -403,6 +415,57 @@ describe('the inspections of the state at a site', () => {
 
     expect(posted()).toHaveLength(1)
     expect(take.getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('says why a taking over failed, and lets the office try again', async () => {
+    refusePosts = true
+    await mount()
+    const card = await dutiesCard()
+    const user = userEvent.setup()
+
+    await user.click(
+      await within(card).findByRole('button', { name: /weitere Anlagen der Verordnung anzeigen/ }),
+    )
+    const row = within(card).getByText('Brandmeldeanlagen').closest('li')
+    await user.click(within(row as HTMLElement).getByRole('button', { name: 'Übernehmen' }))
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Prüfpflicht übernehmen: Brandmeldeanlagen',
+    })
+    const take = within(dialog).getByRole('button', { name: 'Übernehmen' })
+
+    await user.click(take)
+
+    expect(await within(dialog).findByText(/schon übernommen/)).toBeTruthy()
+    expect(take.getAttribute('aria-disabled')).not.toBe('true')
+    await user.click(take)
+    expect(posted()).toHaveLength(2)
+  })
+
+  it('removes a duty taken over once the office confirms it', async () => {
+    await mount()
+    const card = await dutiesCard()
+    const user = userEvent.setup()
+
+    await user.click(
+      await within(card).findByRole('button', { name: 'Elektrische Anlagen bearbeiten' }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Prüfpflicht bearbeiten: Elektrische Anlagen',
+    })
+
+    await user.click(within(dialog).getByRole('button', { name: 'Entfernen' }))
+    expect(calls.filter((call) => call.key.startsWith('DELETE'))).toEqual([])
+
+    const confirm = await screen.findByRole('alertdialog', { name: 'Prüfpflicht entfernen?' })
+    await user.click(within(confirm).getByRole('button', { name: 'Entfernen' }))
+
+    await vi.waitFor(() => {
+      expect(calls.filter((call) => call.key.startsWith('DELETE')).map((call) => call.key)).toEqual(
+        ['DELETE /sites/s-1/state-duties/d-1'],
+      )
+      expect(screen.queryByRole('button', { name: 'Elektrische Anlagen bearbeiten' })).toBeNull()
+    })
   })
 
   it('moves a duty taken over with a new last inspection', async () => {

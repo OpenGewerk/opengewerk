@@ -106,7 +106,16 @@ function interval(value: unknown): number | null {
   return value
 }
 
-async function livingSite(tx: TenantTransaction, siteId: string) {
+/**
+ * The site of the address, held against its deletion. A taking over holds it
+ * against any change (`share`): its state and kind decide the duty, and a
+ * change of either in the meantime waits until the duty is written.
+ */
+async function livingSite(
+  tx: TenantTransaction,
+  siteId: string,
+  hold: 'key share' | 'share' = 'key share',
+) {
   if (!isUuid(siteId)) {
     throw new NotFoundException()
   }
@@ -115,7 +124,7 @@ async function livingSite(tx: TenantTransaction, siteId: string) {
     .select()
     .from(sites)
     .where(and(eq(sites.id, siteId as SiteId), isNull(sites.deletedAt)))
-    .for('key share')
+    .for(hold)
 
   if (!site) {
     throw new NotFoundException()
@@ -249,7 +258,7 @@ export class SiteStateDutiesController {
 
     try {
       return await this.database.forTenant(identity, async (tx) => {
-        const site = await livingSite(tx, siteId)
+        const site = await livingSite(tx, siteId, 'share')
         const state = siteFederalState(site)
 
         if (state === null) {
@@ -277,14 +286,14 @@ export class SiteStateDutiesController {
         // What the dialog showed, which every taking over names: a state or a
         // kind changed at the site in the meantime, or another version of the
         // package, makes it another duty than the one the office looked at.
-        for (const field of ['state', 'ruleValidFrom', 'buildingKind'] as const) {
-          if (typeof sent[field] !== 'string') {
-            throw new UnprocessableEntityException(unshown)
-          }
+        const shown = ['state', 'ruleValidFrom', 'buildingKind'] as const
 
-          if (sent[field] !== judged.duty[field]) {
-            throw new ConflictException(changedSince)
-          }
+        if (shown.some((field) => typeof sent[field] !== 'string')) {
+          throw new UnprocessableEntityException(unshown)
+        }
+
+        if (shown.some((field) => sent[field] !== judged.duty[field])) {
+          throw new ConflictException(changedSince)
         }
 
         const installation = await installationOf(tx, site.id, sent['installationId'])
