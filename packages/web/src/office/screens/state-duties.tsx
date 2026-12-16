@@ -210,7 +210,8 @@ export function StateDutiesPanel({
         : null,
       // The line under the card sums up the direct ones; one asked under the
       // rule for every building says it here, for whoever may only read.
-      suggestion.conditional && suggestion.entry.retentionYears !== null
+      // and so does a direct one where the direct ones keep them differently long.
+      (suggestion.conditional || retention.length > 1) && suggestion.entry.retentionYears !== null
         ? `Berichte ${yearsText(suggestion.entry.retentionYears)} aufbewahren`
         : null,
       suggestion.system.note ?? null,
