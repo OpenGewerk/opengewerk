@@ -35,7 +35,7 @@ describe('the state a postal code lies in', () => {
     expect(federalStateOfPostalCode(unnamed)).toBeNull()
   })
 
-  it('reads no state from the code of a large recipient filed elsewhere', () => {
+  it('answers by the area for a code GeoNames files under a large recipient elsewhere', () => {
     // GeoNames files 12678, a Berlin code, under a firm in Hesse.
     expect(federalStateOfPostalCode('12678')).toBe('DE-BE')
   })

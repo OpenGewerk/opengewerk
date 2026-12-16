@@ -248,7 +248,12 @@ describe('the state and the kind of building at a site', () => {
 
   it('shows nothing of the law of the states for a site abroad', async () => {
     duties = []
-    await mount({ ...market, country: 'AT', postalCode: '1010' })
+    // A German postal code, so that only the country keeps the law away.
+    await mount({ ...market, country: 'AT', postalCode: '50931' })
+    await vi.waitFor(() => {
+      expect(calls.some((call) => call.key === 'GET /sites/s-1/state-duties')).toBe(true)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
 
     expect(screen.queryByRole('region', { name: 'Prüfpflichten des Landes' })).toBeNull()
     expect(screen.queryByText(/Rauchwarnmelder/)).toBeNull()
@@ -269,7 +274,7 @@ describe('the state and the kind of building at a site', () => {
     await mount({ ...market, postalCode: null })
 
     expect(await screen.findByText(/lassen sich gerade nicht laden/)).toBeTruthy()
-    expect(screen.queryByText(/Die Postleitzahl sagt nicht/)).toBeNull()
+    expect(screen.queryByText(/Wähle das Bundesland beim Objekt/)).toBeNull()
   })
 })
 
