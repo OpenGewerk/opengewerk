@@ -208,6 +208,11 @@ export function StateDutiesPanel({
       suggestion.system.recurringBySkilledPerson === true
         ? 'Die wiederkehrende Prüfung dürfen auch Sachkundige machen'
         : null,
+      // The line under the card sums up the direct ones; one asked under the
+      // rule for every building says it here, for whoever may only read.
+      suggestion.conditional && suggestion.entry.retentionYears !== null
+        ? `Berichte ${yearsText(suggestion.entry.retentionYears)} aufbewahren`
+        : null,
       suggestion.system.note ?? null,
     ].filter((part): part is string => part !== null)
 

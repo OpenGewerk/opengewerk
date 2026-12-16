@@ -42,6 +42,8 @@ export interface SiteStateDutyEntry extends Omit<DutyRow, 'tenantId' | 'deletedA
 }
 
 const taken = 'Diese Prüfpflicht ist am Objekt schon übernommen.'
+const unshown =
+  'Die Übernahme nennt nicht, für welches Bundesland, welche Fassung und welche Gebäudeart der Vorschlag angezeigt wurde.'
 const changedSince =
   'Am Objekt hat sich Bundesland oder Gebäudeart geändert, oder das Landesrecht hat eine neue Fassung, seit der Vorschlag angezeigt wurde. Lade die Seite neu und sieh ihn dir noch einmal an.'
 
@@ -272,11 +274,15 @@ export class SiteStateDutiesController {
           throw new UnprocessableEntityException(judged.problem)
         }
 
-        // What the dialog showed, where it says so: a state or a kind changed
-        // at the site in the meantime, or another version of the package, makes
-        // it another duty than the one the office looked at.
+        // What the dialog showed, which every taking over names: a state or a
+        // kind changed at the site in the meantime, or another version of the
+        // package, makes it another duty than the one the office looked at.
         for (const field of ['state', 'ruleValidFrom', 'buildingKind'] as const) {
-          if (field in sent && sent[field] !== judged.duty[field]) {
+          if (typeof sent[field] !== 'string') {
+            throw new UnprocessableEntityException(unshown)
+          }
+
+          if (sent[field] !== judged.duty[field]) {
             throw new ConflictException(changedSince)
           }
         }

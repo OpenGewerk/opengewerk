@@ -42,7 +42,19 @@ function refusal(answer: { body: unknown }): string {
   return String((answer.body as { message?: string }).message)
 }
 
-const fireAlarm = { ruleKey: 'technical_installations', systemKind: 'fire_alarm' }
+/** What the dialog shows for the market in Cologne, a shop in North Rhine-Westphalia. */
+const shownInCologne = { state: 'DE-NW', ruleValidFrom: '2009-12-28', buildingKind: 'retail' }
+/** What the dialog shows for a site in Bavaria of a kind the ordinance names. */
+const shownInBavaria = (buildingKind: string) => ({
+  state: 'DE-BY',
+  ruleValidFrom: '2018-09-01',
+  buildingKind,
+})
+const fireAlarm = {
+  ruleKey: 'technical_installations',
+  systemKind: 'fire_alarm',
+  ...shownInCologne,
+}
 
 let customer = ''
 let market = ''
@@ -166,7 +178,11 @@ describe('taking an inspection of a state over at a site', () => {
     await http()
       .post(`/sites/${market}/state-duties`)
       .set('x-test-identity', office())
-      .send({ ruleKey: 'safety_installations', systemKind: 'fire_alarm' })
+      .send({
+        ruleKey: 'safety_installations',
+        systemKind: 'fire_alarm',
+        ...shownInBavaria('retail'),
+      })
       .expect(201)
     await http()
       .patch(`/sites/${market}`)
@@ -221,7 +237,11 @@ describe('taking an inspection of a state over at a site', () => {
       postalCode: '80331',
       buildingKind: 'school',
     })
-    const lightning = { ruleKey: 'safety_installations', systemKind: 'lightning_protection' }
+    const lightning = {
+      ruleKey: 'safety_installations',
+      systemKind: 'lightning_protection',
+      ...shownInBavaria('school'),
+    }
 
     await http()
       .post(`/sites/${munich}/state-duties`)
@@ -283,6 +303,19 @@ describe('taking an inspection of a state over at a site', () => {
       .set('x-test-identity', office())
       .send({ installationId: foreignCabinet })
       .expect(422)
+  })
+
+  it('refuses a taking over that does not say what the dialog showed', async () => {
+    for (const field of ['state', 'ruleValidFrom', 'buildingKind'] as const) {
+      const { [field]: _left, ...without } = fireAlarm
+      const answer = await http()
+        .post(`/sites/${market}/state-duties`)
+        .set('x-test-identity', office())
+        .send(without)
+        .expect(422)
+
+      expect(refusal(answer), field).toContain('angezeigt wurde')
+    }
   })
 
   it('refuses what the dialog showed once the site has changed since', async () => {
@@ -415,6 +448,7 @@ describe('changing a duty taken over', () => {
       ruleKey: 'safety_installations',
       systemKind: 'fire_door',
       intervalMonths: 12,
+      ...shownInBavaria('school'),
     })
     const answer = await http()
       .patch(`/sites/${munich}/state-duties/${own}`)

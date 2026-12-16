@@ -437,6 +437,18 @@ describe('the inspections of the state at a site', () => {
     ).toBeNull()
   })
 
+  it('says how long the reports are kept at a suggestion asked under the rule for every building', async () => {
+    roles = ['technician']
+    duties = []
+    // Berlin asks every building, for the installations building law requires.
+    await mount({ ...market, postalCode: '10115', buildingKind: null })
+    const card = await dutiesCard()
+
+    expect(
+      (await within(card).findAllByText('Berichte fünf Jahre aufbewahren')).length,
+    ).toBeGreaterThan(0)
+  })
+
   it('offers the technician neither taking over nor changing, only what is there', async () => {
     roles = ['technician']
     await mount()
