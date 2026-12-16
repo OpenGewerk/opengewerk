@@ -47,6 +47,7 @@ import {
   rejectRequest,
   removeAbsence,
   type EducationLeaveTerms,
+  periodText,
   type PersonYear,
   type RequestView,
   setEntitlement,
@@ -148,14 +149,6 @@ type Asking =
   | { readonly kind: 'entitlement' }
   | { readonly kind: 'remove'; readonly absence: AbsenceView }
   | { readonly kind: 'state' }
-
-/** A period of leave for further education: "2027", or "2027/2028" for two years. */
-function periodText(period: { readonly from: IsoDate; readonly to: IsoDate }): string {
-  const from = period.from.slice(0, 4)
-  const to = period.to.slice(0, 4)
-
-  return from === to ? from : `${from}/${to}`
-}
 
 /** Whether a request for leave for further education can still be turned down today. */
 function stillRefusable(terms: EducationLeaveTerms | null): boolean {

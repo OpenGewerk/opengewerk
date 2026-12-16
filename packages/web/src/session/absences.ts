@@ -130,6 +130,14 @@ export interface HolidayView {
   readonly holidays: readonly Holiday[]
 }
 
+/** A period of leave for further education: "2027", or "2027/2028" for two years. */
+export function periodText(period: { readonly from: IsoDate; readonly to: IsoDate }): string {
+  const from = period.from.slice(0, 4)
+  const to = period.to.slice(0, 4)
+
+  return from === to ? from : `${from}/${to}`
+}
+
 /** Everything the screens of absences read, so that a change makes all of them read again. */
 export const absencesKey = ['absences'] as const
 

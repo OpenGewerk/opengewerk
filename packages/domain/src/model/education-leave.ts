@@ -60,7 +60,8 @@ export function educationLeavePeriod(
       anchor = year % 2 === 0 ? year - 1 : year
       break
     case 'first_leave':
-      anchor = facts.firstLeaveYear ?? year
+      // A day before the first leave there is would itself be the first.
+      anchor = Math.min(facts.firstLeaveYear ?? year, year)
       break
     case 'first_employment':
       anchor = joined ?? year

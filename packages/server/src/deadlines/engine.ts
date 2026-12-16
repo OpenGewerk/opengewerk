@@ -547,7 +547,10 @@ export async function runDeadlineCycle(job: DeadlineJob): Promise<DeadlineReport
             { now },
           )
         } catch (error) {
-          console.error('Die Nachricht zu einem bewilligten Bildungsurlaub fehlt.', error)
+          console.error(
+            `Die Nachricht zum bewilligten Bildungsurlaub ${absenceId} des Betriebs ${tenantId} fehlt.`,
+            error,
+          )
         }
       }
     } catch (error) {

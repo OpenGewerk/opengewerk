@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { grantDeemedEducationLeave } from '../absences/education-leave.js'
 import { runDeadlineCycle } from '../deadlines/engine.js'
@@ -271,6 +271,11 @@ describe('a request for leave for further education', () => {
 })
 
 describe('the state a person works in', () => {
+  // Back to the state of the business after each, also when an expectation failed.
+  afterEach(async () => {
+    await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+  })
+
   it('is set for the person by whoever keeps absences, and its law holds', async () => {
     await http()
       .put(`/absences/people/${annasFile}/state`)

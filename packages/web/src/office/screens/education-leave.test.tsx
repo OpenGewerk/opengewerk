@@ -175,14 +175,15 @@ describe('a request for leave for further education in the office', () => {
       requests: [
         course('a-open', '2026-11-30'),
         course('a-today', '2026-11-16'),
-        course('a-over', '2026-11-13'),
+        // The day after the last day for an answer: 16.11.2026 is today.
+        course('a-over', '2026-11-15'),
       ],
     })
     render(inQueries(<AbsencesScreen />))
 
     const open = (await screen.findByText(/Ablehnen bis 30\.11\.2026/)).closest('li')
     const lastDay = screen.getByText(/Ablehnen bis 16\.11\.2026/).closest('li')
-    const over = screen.getByText(/bis 13\.11\.2026 kam keine Ablehnung/).closest('li')
+    const over = screen.getByText(/bis 15\.11\.2026 kam keine Ablehnung/).closest('li')
 
     expect(open && within(open).queryByRole('button', { name: 'Ablehnen' })).toBeTruthy()
     expect(lastDay && within(lastDay).queryByRole('button', { name: 'Ablehnen' })).toBeTruthy()
@@ -220,6 +221,26 @@ describe('the leave for further education of a person', () => {
 
     return screen.findAllByText('Bildungsurlaub')
   }
+
+  it('offers to turn a course down in the table until its last day for an answer, and not after', async () => {
+    signedInAs('office')
+    serverSays('GET', '/absences/people/p-anna?year=2026', {
+      ...year,
+      absences: [
+        course('a-open', '2026-11-30'),
+        { ...course('a-over', '2026-11-15'), firstDay: '2026-12-14', lastDay: '2026-12-18' },
+      ],
+    })
+    await personScreen()
+
+    const table = await screen.findByRole('table', { name: 'Abwesenheiten 2026' })
+    const open = within(table).getByText('Ablehnen bis 30.11.2026').closest('tr')
+    const over = within(table).getByText('Gilt als bewilligt').closest('tr')
+
+    expect(open && within(open).queryByRole('button', { name: 'Ablehnen' })).toBeTruthy()
+    expect(over && within(over).queryByRole('button', { name: 'Ablehnen' })).toBeNull()
+    expect(over && within(over).getByRole('button', { name: 'Freigeben' })).toBeTruthy()
+  })
 
   it('shows the law of the state set for the person, with the hint of a small employer', async () => {
     signedInAs('office')

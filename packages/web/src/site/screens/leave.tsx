@@ -22,6 +22,7 @@ import {
   type EducationLeaveTerms,
   daysForMe,
   ownYear,
+  periodText,
   takeBackRequest,
 } from '../../session/absences.js'
 import { SiteHeader } from '../header.js'
@@ -474,7 +475,7 @@ export function LeaveRequest() {
             </SiteText>
             <SiteText muted size={15}>
               {asked === 'education_leave' && count.data.education
-                ? `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} von ${dayCount(count.data.education.facts.entitledHalfDays)} Tagen Bildungsurlaub${count.data.education.facts.period ? ` in ${count.data.education.facts.period.from.slice(0, 4)}${count.data.education.facts.period.to.slice(0, 4) === count.data.education.facts.period.from.slice(0, 4) ? '' : `/${count.data.education.facts.period.to.slice(0, 4)}`}` : ''}.`
+                ? `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} von ${dayCount(count.data.education.facts.entitledHalfDays)} Tagen Bildungsurlaub${count.data.education.facts.period ? ` in ${periodText(count.data.education.facts.period)}` : ''}.`
                 : `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} Tage.`}
             </SiteText>
           </div>

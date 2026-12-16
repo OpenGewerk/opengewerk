@@ -63,6 +63,9 @@ describe('the period of a day', () => {
     expect(
       educationLeavePeriod(brandenburg, '2027-05-01', { joinedOn: null, firstLeaveYear: 2024 }),
     ).toEqual({ from: '2026-01-01', to: '2027-12-31' })
+    expect(
+      educationLeavePeriod(brandenburg, '2025-05-01', { joinedOn: null, firstLeaveYear: 2026 }),
+    ).toEqual({ from: '2025-01-01', to: '2026-12-31' })
     expect(educationLeavePeriod(brandenburg, '2027-05-01', none)).toEqual({
       from: '2027-01-01',
       to: '2028-12-31',
