@@ -102,7 +102,10 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
     // Written by the server, not by the sender: the task has no author
     // (`createdBy` stays empty, as for a deadline), which tells it from one
     // somebody made by hand with the same title.
-    let told: readonly string[]
+    // Who is told, each with the finding the mail names: the first of the
+    // day, as the task starts with it, whichever finding writes the mail
+    // first (CodeRabbit on #1302).
+    let told: readonly { readonly userId: string; readonly finding: string }[]
     let failed: { readonly error: unknown } | null = null
 
     try {
@@ -126,6 +129,8 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
           toldOn = today
           await withinTellingLimits(tx, deadline)
           const leads = await leadsOn(tx, identity.tenantId, today)
+          const firsts = new Map<string, string>()
+
           for (const lead of leads) {
             await withinTellingLimits(tx, deadline)
             // Today's task, done or not: a finding after it was ticked off goes
@@ -146,6 +151,11 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
               .limit(1)
 
             await withinTellingLimits(tx, deadline)
+
+            firsts.set(
+              lead.userId,
+              (open?.notes ?? '').split('\n').find((entry) => entry.startsWith('- ')) ?? line,
+            )
 
             if (!open) {
               await tx.insert(tasks).values({
@@ -177,7 +187,10 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
             }
           }
 
-          return leads.map((lead) => lead.userId)
+          return leads.map((lead) => ({
+            userId: lead.userId,
+            finding: firsts.get(lead.userId) ?? line,
+          }))
         },
       )
     } catch (error) {
@@ -190,7 +203,10 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
         .forTenant({ tenantId: identity.tenantId, reason: 'virus-scan' }, async (tx) => {
           await withinTellingLimits(tx)
 
-          return (await leadsOn(tx, identity.tenantId, toldOn)).map((lead) => lead.userId)
+          return (await leadsOn(tx, identity.tenantId, toldOn)).map((lead) => ({
+            userId: lead.userId,
+            finding: line,
+          }))
         })
         .catch((reading: unknown) => {
           console.error('Wer den Betrieb führt, ließ sich für die Meldung nicht lesen.', reading)
@@ -201,13 +217,8 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
 
     // After the task, outside its transaction and its lock: a mail or a push
     // that cannot be written keeps nobody's task from being written.
-    for (const userId of told) {
-      await tellInfectedFile(
-        database,
-        identity.tenantId,
-        { userId, day: toldOn, finding: line },
-        origin,
-      )
+    for (const { userId, finding } of told) {
+      await tellInfectedFile(database, identity.tenantId, { userId, day: toldOn, finding }, origin)
     }
 
     if (failed) {

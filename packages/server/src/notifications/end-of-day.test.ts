@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { endOfDay } from './push.js'
+import type { IsoDate } from '@opengewerk/domain'
+
+import { endOfBerlinDay, endOfDay } from './push.js'
 
 /**
  * The end of the day in Berlin a push message holds until, by the calendar:
@@ -19,6 +21,12 @@ describe('the end of a day in Berlin', () => {
     expect(endOfDay(new Date('2027-10-30T23:30:00Z')).toISOString()).toBe(
       '2027-10-31T23:00:00.000Z',
     )
+  })
+
+  it('is midnight of a day named by its date, in summer and in winter (CodeRabbit on #1302)', () => {
+    expect(endOfBerlinDay('2026-07-15' as IsoDate).toISOString()).toBe('2026-07-15T22:00:00.000Z')
+    expect(endOfBerlinDay('2026-12-15' as IsoDate).toISOString()).toBe('2026-12-15T23:00:00.000Z')
+    expect(endOfBerlinDay('2027-10-31' as IsoDate).toISOString()).toBe('2027-10-31T23:00:00.000Z')
   })
 
   it('is midnight on the day the clocks go forward', () => {

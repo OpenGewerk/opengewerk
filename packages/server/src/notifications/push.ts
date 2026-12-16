@@ -345,6 +345,8 @@ export async function pushInfectedFile(
           return false
         }
 
+        // What is left for the membership, after the read of the mark.
+        await withinTellingLimits(tx, deadline)
         const lead = await leadOf(tx, tenantId, notification.userId)
 
         if (lead === null || !atWorkToday(lead.lastDay)) {

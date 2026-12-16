@@ -326,18 +326,25 @@ export async function scanBeforeStoring(
   // The finding is told within a time of its own: a database that does not
   // answer holds the refusal no longer than that.
   let gaveUp: ReturnType<typeof setTimeout> | undefined
+  // The refusal stops waiting, the telling goes on and may still be written.
+  const tooLong = new Error('Telling the finding took longer than it may.')
 
   try {
     await Promise.race([
       infected?.(identity, { ...file, signature: result.signature }),
       new Promise<never>((_, reject) => {
         gaveUp = setTimeout(() => {
-          reject(new Error('Telling the finding took longer than it may.'))
+          reject(tooLong)
         }, infectedTelling.ms)
       }),
     ])
   } catch (error) {
-    console.error('Ein Fund des Virenscanners ließ sich nicht melden:', error)
+    console.error(
+      error === tooLong
+        ? 'Ein Fund des Virenscanners wird noch gemeldet; die Ablehnung wartet nicht länger darauf.'
+        : 'Ein Fund des Virenscanners ließ sich nicht melden:',
+      error,
+    )
   } finally {
     clearTimeout(gaveUp)
   }

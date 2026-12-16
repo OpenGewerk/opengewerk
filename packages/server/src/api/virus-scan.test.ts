@@ -414,6 +414,9 @@ describe('a refused file told by mail and by push (#1299)', () => {
     await admin.query('delete from push_opt_outs')
     await admin.query('delete from push_subscriptions')
     await admin.query(`delete from mail_outbox where kind = 'infected_file'`)
+    // The mail names the first finding of today's task: one of an earlier
+    // test would stand in for the finding of this one.
+    await admin.query('delete from tasks where title = $1', [infectedFileTaskTitle])
 
     for (const person of Object.keys(people) as Person[]) {
       await device(person)
@@ -909,6 +912,39 @@ describe('a refused file told by mail and by push (#1299)', () => {
 
     expect(result).toBe('gave up')
     expect(await tasksAbout(Buffer.alloc(0), 'd2'.repeat(32))).toEqual([])
+  })
+
+  it('names the first finding of the day in the mail, whichever finding writes it', async () => {
+    // Today's task holds a first finding whose mail is not written yet; the
+    // next finding writes the mail, and it names the first (CodeRabbit).
+    const first =
+      '- Erika Erste: Erste-Signatur in einer Datei (image/jpeg, 2 kB), Prüfsumme ' +
+      'e1'.repeat(32)
+
+    await admin.query(
+      `insert into tasks (tenant_id, title, notes, due_on, assignee_user_id)
+       values ($1, $2, $3, $4, 'chefin')`,
+      [north.id, infectedFileTaskTitle, `Intro\n\n${first}`, todayInGermany()],
+    )
+
+    try {
+      await infectedFileTasks(database, '')(
+        { userId: 'max', tenantId: north.id, roles: [...people.max.roles] } as never,
+        {
+          signature: 'Zweite-Signatur',
+          mediaType: 'image/jpeg',
+          sizeBytes: 2_000,
+          sha256: 'e2'.repeat(32),
+        },
+      )
+
+      const toChefin = (await mails()).find((mail) => mail.to === 'chefin@example.de')
+
+      expect(toChefin?.body).toContain('Erste-Signatur')
+      expect(toChefin?.body).not.toContain('Zweite-Signatur')
+    } finally {
+      await admin.query(`delete from tasks where title = $1`, [infectedFileTaskTitle])
+    }
   })
 
   it('rings no device of an owner whose last day was yesterday, for a finding of today', async () => {
