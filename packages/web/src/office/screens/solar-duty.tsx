@@ -47,8 +47,9 @@ function living(record: RecordState | null): RecordState | null {
  */
 export function useSolarDuty(document: RecordState): SolarDuty | null {
   const installationId = maybeText(document, 'installationId')
-  // A removed installation still says what it was, so it is read as it is:
-  // a quote for a storage stays one when the storage goes.
+  // Null for one this device does not know and for a removed one, which the
+  // client hands out no more: either way nobody can tell what the quote is
+  // for, and it gets no card (below).
   const installation = useRecord('installations', installationId ?? undefined)
   const job = living(useRecord('jobs', maybeText(document, 'jobId') ?? undefined))
   const site = living(
@@ -64,7 +65,7 @@ export function useSolarDuty(document: RecordState): SolarDuty | null {
   const rates = useRelated('document_lines', 'documentId', String(document['id'])).map(vatRateOf)
 
   // The law of the German states holds for a site in Germany alone. A quote
-  // whose installation this device does not know yet is not one without an
+  // whose installation is unknown or removed is not one without an
   // installation, so its lines at the zero rate do not stand in for it.
   if (
     (installationId !== null && installation === null) ||
