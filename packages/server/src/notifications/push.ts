@@ -322,6 +322,8 @@ export async function pushInfectedFile(
       text: infectedFilePush(),
       urls: links.infected_file,
       expiresAt,
+      // The foundation holds its own reads and its writing to the deadline too.
+      until: new Date(deadline.at),
       // A mark of the day already there writes nothing, read before any lock;
       // then the membership held ahead of the write locks of the tenant, in
       // the order shutting somebody out takes them (security review of #1302).

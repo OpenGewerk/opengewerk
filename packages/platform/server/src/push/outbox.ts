@@ -4,6 +4,7 @@ import { and, asc, eq, gt, inArray, isNotNull, lte, sql } from 'drizzle-orm'
 import type { Database, TenantTransaction } from '../database/database.js'
 import { authSessions } from '../database/schema/authentication.js'
 import { type PushTables, pushTestKind } from '../database/schema/push.js'
+import { holdToTimeLeft } from '../database/time-left.js'
 import { holdTenantWrites } from '../database/write-order.js'
 
 /**
@@ -65,7 +66,11 @@ export interface PushDraft<Entry extends string, Occasion extends string> {
    * held with a share lock that another transaction locks for update before
    * its first logged change, as the membership of a person is when somebody
    * is shut out. Taken after the write locks, the two would wait for each
-   * other the other way round. False writes none.
+   * other the other way round. False writes none. It reads and locks, and
+   * writes nothing of its own: where it says yes and no device is reached
+   * afterwards, or the occasion was switched off meanwhile, the transaction
+   * ends without messages and keeps what it did. What has to stand or fall
+   * with the messages belongs in `within`.
    */
   readonly before?: (tx: TenantTransaction) => Promise<boolean>
   /**
@@ -79,6 +84,14 @@ export interface PushDraft<Entry extends string, Occasion extends string> {
    * (`before` is for that).
    */
   readonly within?: (tx: TenantTransaction) => Promise<boolean>
+  /**
+   * The moment by which the writing gives up, where the message has one:
+   * each statement of it that may wait, in the first read of the devices,
+   * the check of their sessions and the transaction that writes, is held to
+   * the time left, and with no time left it ends with `TimeUp` and writes
+   * nothing. Its hooks keep to it themselves.
+   */
+  readonly until?: Date
 }
 
 /** Why a message did not go out, and whether waiting can help. */
@@ -93,12 +106,13 @@ export interface PushFailure {
  * The devices among these whose session still exists. A device is signed in
  * with a session, and a device signed out, by itself, from another one or by a
  * new password, gets nothing more; a device without a session at all keeps
- * its messages.
+ * its messages. With `until`, the read keeps to the time left before it.
  */
 export async function signedIn<Device extends Pick<PushDevice, 'sessionId'>>(
   database: Database,
   devices: readonly Device[],
   now: Date,
+  until?: Date,
 ): Promise<readonly Device[]> {
   const sessionIds = devices.flatMap((device) => (device.sessionId ? [device.sessionId] : []))
   const alive =
@@ -106,12 +120,14 @@ export async function signedIn<Device extends Pick<PushDevice, 'sessionId'>>(
       ? new Set<string>()
       : new Set(
           (
-            await database.forInstance((tx) =>
-              tx
+            await database.forInstance(async (tx) => {
+              await holdToTimeLeft(tx, until)
+
+              return tx
                 .select({ id: authSessions.id })
                 .from(authSessions)
-                .where(and(inArray(authSessions.id, sessionIds), gt(authSessions.expiresAt, now))),
-            )
+                .where(and(inArray(authSessions.id, sessionIds), gt(authSessions.expiresAt, now)))
+            })
           ).map((row) => row.id),
         )
 
@@ -218,6 +234,8 @@ export function pushStore<const Entry extends string, const Occasion extends str
     async write(database, tenantId, draft, now) {
       const actor = { tenantId, reason: 'notification' }
       const devices = await database.forTenant(actor, async (tx) => {
+        await holdToTimeLeft(tx, draft.until)
+
         if (draft.kind !== pushTestKind && draft.always !== true) {
           const [off] = await tx
             .select({ id: pushOptOuts.id })
@@ -229,9 +247,11 @@ export function pushStore<const Entry extends string, const Occasion extends str
           }
         }
 
+        await holdToTimeLeft(tx, draft.until)
+
         return tx.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, draft.userId))
       })
-      const live = await signedIn(database, devices, now)
+      const live = await signedIn(database, devices, now, draft.until)
 
       if (live.length === 0) {
         return []
@@ -242,6 +262,8 @@ export function pushStore<const Entry extends string, const Occasion extends str
       const declined = new Error('declined')
       const written = await database
         .forTenant(actor, async (tx) => {
+          await holdToTimeLeft(tx, draft.until)
+
           if (draft.before !== undefined && !(await draft.before(tx))) {
             throw declined
           }
@@ -250,10 +272,12 @@ export function pushStore<const Entry extends string, const Occasion extends str
           // for a device being taken off, and taking one off holds the locks
           // before it. A device taken off since it was read
           // gets nothing.
+          await holdToTimeLeft(tx, draft.until)
           await holdTenantWrites(tx)
 
           // With the entry each has now: signed up again meanwhile, a device
           // may open the application elsewhere.
+          await holdToTimeLeft(tx, draft.until)
           const still = await tx
             .select({ id: pushSubscriptions.id, entry: pushSubscriptions.entry })
             .from(pushSubscriptions)
@@ -273,6 +297,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
           // Asked again behind the write locks: switched off since the first
           // read, the occasion writes nothing.
           if (draft.kind !== pushTestKind && draft.always !== true) {
+            await holdToTimeLeft(tx, draft.until)
             const [off] = await tx
               .select({ id: pushOptOuts.id })
               .from(pushOptOuts)
@@ -289,6 +314,7 @@ export function pushStore<const Entry extends string, const Occasion extends str
             throw declined
           }
 
+          await holdToTimeLeft(tx, draft.until)
           const rows = await tx
             .insert(pushOutbox)
             .values(

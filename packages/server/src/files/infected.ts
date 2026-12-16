@@ -1,5 +1,6 @@
 import {
   type Database,
+  holdToTimeLeft,
   type InfectedFileHandler,
   leadsItsTenant,
   type TenantTransaction,
@@ -10,7 +11,11 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { tasks } from '../database/schema/tasks.js'
 import { tellInfectedFile } from '../notifications/infected-file.js'
-import { tellingDeadline, withinTellingLimits } from '../notifications/telling-limits.js'
+import {
+  beforeDeadline,
+  tellingDeadline,
+  withinTellingLimits,
+} from '../notifications/telling-limits.js'
 import { infectedFileTaskTitle } from '../notifications/templates.js'
 import { todayInGermany } from '../today.js'
 
@@ -83,15 +88,28 @@ function sizeInWords(bytes: number): string {
 export function infectedFileTasks(database: Database, origin: string): InfectedFileHandler {
   return async (identity, file) => {
     // The name of an account is the instance's, read where the foundation
-    // reads it.
-    const [sender] = await database.forInstance(
-      (tx) =>
-        tx
+    // reads it. One that cannot be read in time, or not at all, is told as
+    // nobody's name ("Jemand"): the finding is told all the same.
+    // The read itself keeps to the time as well, so that it holds no
+    // connection past it (CodeRabbit).
+    const naming = tellingDeadline()
+    const sender = await beforeDeadline(
+      naming,
+      database.forInstance(async (tx) => {
+        await holdToTimeLeft(tx, new Date(naming.at))
+
+        return tx
           .select({ name: authUsers.name })
           .from(authUsers)
           .where(eq(authUsers.id, identity.userId))
-          .limit(1),
-      identity.userId,
+          .limit(1)
+      }, identity.userId),
+    ).then(
+      ([found]) => found,
+      (error: unknown) => {
+        console.error('Der Name des Absenders eines Funds ließ sich nicht lesen.', error)
+        return undefined
+      },
     )
 
     // The day the mail and the push name and are told once by: the day of the
@@ -235,10 +253,15 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
     }
 
     // After the task, outside its transaction and its lock: a mail or a push
-    // that cannot be written keeps nobody's task from being written.
-    for (const { userId, finding } of told) {
-      await tellInfectedFile(database, identity.tenantId, { userId, day: toldOn, finding }, origin)
-    }
+    // that cannot be written keeps nobody's task from being written. Every
+    // owner at once, so that no push waits behind the mail of another owner
+    // (security review); a telling never rejects, it logs what it could not
+    // write.
+    await Promise.all(
+      told.map(({ userId, finding }) =>
+        tellInfectedFile(database, identity.tenantId, { userId, day: toldOn, finding }, origin),
+      ),
+    )
 
     if (failed) {
       throw failed.error

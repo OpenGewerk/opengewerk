@@ -9,6 +9,7 @@ import {
 import { and, count, eq, inArray, isNull, like, max, ne, type SQL, sql } from 'drizzle-orm'
 
 import type { Actor, Database, TenantTransaction } from '../database/database.js'
+import { holdToTimeLeft } from '../database/time-left.js'
 import { newId } from '../database/identifier.js'
 import {
   accountCorrections,
@@ -1086,6 +1087,8 @@ export async function accountsOf(
   database: Database,
   userIds: readonly string[],
   asUser: string,
+  // Where the caller has to be done by a moment: the read keeps to it.
+  until?: Date,
 ): Promise<
   Map<
     string,
@@ -1105,31 +1108,31 @@ export async function accountsOf(
     return new Map()
   }
 
-  const rows = await database.forInstance(
-    (tx) =>
-      tx
-        .select({
-          id: authUsers.id,
-          name: authUsers.name,
-          email: authUsers.email,
-          twoFactorEnabled: authUsers.twoFactorEnabled,
-          // The account named with its table: drizzle leaves the table off a
-          // column when a query reads one table only, and inside the subquery
-          // a bare `id` is the passkey's own, which made this false for every
-          // account until N6 of the security audit.
-          hasPasskey: sql<boolean>`exists (
+  const rows = await database.forInstance(async (tx) => {
+    await holdToTimeLeft(tx, until)
+
+    return tx
+      .select({
+        id: authUsers.id,
+        name: authUsers.name,
+        email: authUsers.email,
+        twoFactorEnabled: authUsers.twoFactorEnabled,
+        // The account named with its table: drizzle leaves the table off a
+        // column when a query reads one table only, and inside the subquery
+        // a bare `id` is the passkey's own, which made this false for every
+        // account until N6 of the security audit.
+        hasPasskey: sql<boolean>`exists (
             select 1 from auth_passkeys where auth_passkeys.user_id = auth_users.id)`,
-          // An address that waits for its link, while the link still works.
-          pendingEmail: sql<string | null>`case when ${authAddressConfirmations.expiresAt} > now()
+        // An address that waits for its link, while the link still works.
+        pendingEmail: sql<string | null>`case when ${authAddressConfirmations.expiresAt} > now()
             then ${authAddressConfirmations.email} end`,
-          pendingUntil: sql<Date | null>`case when ${authAddressConfirmations.expiresAt} > now()
+        pendingUntil: sql<Date | null>`case when ${authAddressConfirmations.expiresAt} > now()
             then ${authAddressConfirmations.expiresAt} end`,
-        })
-        .from(authUsers)
-        .leftJoin(authAddressConfirmations, eq(authAddressConfirmations.userId, authUsers.id))
-        .where(inArray(authUsers.id, [...userIds])),
-    asUser,
-  )
+      })
+      .from(authUsers)
+      .leftJoin(authAddressConfirmations, eq(authAddressConfirmations.userId, authUsers.id))
+      .where(inArray(authUsers.id, [...userIds]))
+  }, asUser)
 
   return new Map(rows.map((row) => [row.id, row]))
 }

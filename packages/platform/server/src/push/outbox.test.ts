@@ -8,6 +8,7 @@ import { Database, type TenantTransaction } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { probePush } from '../database/probe-schema.js'
 import { standingInLine } from '../database/test-database.js'
+import { holdToTimeLeft, TimeUp } from '../database/time-left.js'
 import { holdTenantWrites } from '../database/write-order.js'
 import { type PushDraft, pushMaximumAttempts, type PushRow, pushStore } from './outbox.js'
 import { aBrowser } from './test-browser.js'
@@ -246,8 +247,130 @@ describe('writing a message', () => {
     ).toHaveLength(1)
   })
 
+  it('writes nothing past its until, not even the first read of the devices', async () => {
+    // A person with no device: without the first read held to the time, the
+    // writing would answer with no messages rather than give up.
+    await expect(
+      store.write(database, north.id, aDraft({ until: new Date(Date.now() - 1) }), new Date()),
+    ).rejects.toBeInstanceOf(TimeUp)
+  })
+
+  it('holds a statement to its until, never above the limit of the pool', async () => {
+    const [soon, late] = await Promise.all(
+      [5_000, 600_000].map((ms) =>
+        database.forTenant({ tenantId: north.id }, async (tx) => {
+          await holdToTimeLeft(tx, new Date(Date.now() + ms))
+
+          return (await tx.execute(sql`select current_setting('statement_timeout') as limit`))
+            .rows[0]
+        }),
+      ),
+    )
+
+    expect(soon?.limit).toMatch(/^(5s|4\d{3}ms)$/)
+    expect(late).toEqual({ limit: '2min' })
+  })
+
+  it('gives up past its until before it reads the opt-outs', async () => {
+    // The occasion switched off: read past the time, it would answer with no
+    // messages rather than give up.
+    await database.forTenant({ tenantId: north.id }, (tx) =>
+      tx
+        .insert(pushOptOuts)
+        .values({ tenantId: north.id, userId: 'lena', occasion: 'parcel_waiting' }),
+    )
+
+    await expect(
+      store.write(database, north.id, aDraft({ until: new Date(Date.now() - 1) }), new Date()),
+    ).rejects.toBeInstanceOf(TimeUp)
+  })
+
+  it('gives up by its until where two waits, each shorter, add up past it', async () => {
+    await aDevice('lena')
+
+    // The opt-outs held, then the devices: each wait shorter than the time
+    // the message has, both together longer. Asked before each statement,
+    // the second wait gets only what is left.
+    // The second one says `always`, which asks no opt-out before it writes.
+    for (const [first, second, always] of [
+      ['push_opt_outs', 'push_subscriptions', false],
+      ['push_subscriptions', 'push_outbox', true],
+    ] as const) {
+      const one = await admin.connect()
+      const two = await admin.connect()
+
+      try {
+        await one.query('begin')
+        await one.query(`lock table ${first} in access exclusive mode`)
+        await two.query('begin')
+        await two.query(`lock table ${second} in access exclusive mode`)
+
+        const started = performance.now()
+        const writing = store
+          .write(
+            database,
+            north.id,
+            aDraft({
+              until: new Date(Date.now() + 1_000),
+              always,
+              // Time spent in the hook: the insert after it gets only what is left.
+              ...(always
+                ? {
+                    within: async () => {
+                      await new Promise((resolve) => setTimeout(resolve, 500))
+
+                      return true
+                    },
+                  }
+                : {}),
+            }),
+            new Date(),
+          )
+          .then(
+            () => 'written',
+            (error: unknown) =>
+              // Its time, as the database or the check before a statement says it.
+              error instanceof TimeUp ||
+              /lock timeout|statement timeout/.test(String((error as { cause?: unknown }).cause))
+                ? 'given up'
+                : `failed: ${String(error)}`,
+          )
+
+        // It does wait behind the first lock before that one is let go.
+        const pid = Number((await one.query('select pg_backend_pid() as pid')).rows[0]?.pid)
+        let behind = false
+
+        for (let tries = 0; tries < 50 && !behind; tries += 1) {
+          const waiting = await admin.query(
+            `select 1 from pg_stat_activity
+              where wait_event_type = 'Lock' and $1 = any(pg_blocking_pids(pid))`,
+            [pid],
+          )
+          behind = (waiting.rowCount ?? 0) > 0
+
+          if (!behind) {
+            await new Promise((resolve) => setTimeout(resolve, 20))
+          }
+        }
+
+        expect(behind, first).toBe(true)
+        await new Promise((resolve) => setTimeout(resolve, 700 - (performance.now() - started)))
+        await one.query('rollback')
+
+        expect(await writing, first).toBe('given up')
+        expect(performance.now() - started, first).toBeLessThan(1_400)
+      } finally {
+        await one.query('rollback').catch(() => undefined)
+        await two.query('rollback').catch(() => undefined)
+        one.release()
+        two.release()
+      }
+    }
+  })
+
   it('takes back what the application wrote when it says no', async () => {
     await aDevice('lena')
+    let wrote = 0
 
     expect(
       await store.write(
@@ -258,6 +381,8 @@ describe('writing a message', () => {
             await tx
               .insert(pushOptOuts)
               .values({ tenantId: north.id, userId: 'lena', occasion: 'visit_announced' })
+            // Written indeed, before the answer takes it back.
+            wrote = (await tx.select().from(pushOptOuts)).length
 
             return false
           },
@@ -270,6 +395,7 @@ describe('writing a message', () => {
       tx.select().from(pushOptOuts),
     )
 
+    expect(wrote).toBe(1)
     expect(kept).toEqual([])
   })
 
@@ -377,6 +503,7 @@ describe('writing a message', () => {
   it('takes back what the application wrote where every device had the message already', async () => {
     await aDevice('lena')
     const draft = aDraft()
+    let wrote = 0
 
     expect(await store.write(database, north.id, draft, new Date())).toHaveLength(1)
     expect(
@@ -389,6 +516,7 @@ describe('writing a message', () => {
             await tx
               .insert(pushOptOuts)
               .values({ tenantId: north.id, userId: 'lena', occasion: 'visit_announced' })
+            wrote = (await tx.select().from(pushOptOuts)).length
 
             return true
           },
@@ -401,6 +529,7 @@ describe('writing a message', () => {
       tx.select().from(pushOptOuts),
     )
 
+    expect(wrote).toBe(1)
     expect(kept).toEqual([])
   })
 
