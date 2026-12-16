@@ -269,6 +269,43 @@ describe('the arbitration board for a course', () => {
         calls.filter((call) => call.method !== 'GET').map((call) => `${call.method} ${call.path}`),
       ).toEqual(['POST /absences/a-open/arbitration'])
     })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Schiedsstelle angerufen' })).toBeNull()
+  })
+
+  it('shows the request as recorded once the list comes again', async () => {
+    signedInAs('office')
+
+    const list = (arbitrationAt: string | null) => ({
+      year: 2026,
+      state: 'DE-BW',
+      people: [{ id: 'p-anna', name: 'Anna Weber', leave, awayToday: null }],
+      requests: [
+        {
+          ...course('a-open', arbitrationAt === null ? '2026-11-30' : null),
+          arbitrationAt,
+          terms: {
+            ...terms(arbitrationAt === null ? '2026-11-30' : null),
+            arbitration: arbitrationAt === null,
+          },
+        },
+      ],
+    })
+
+    serverSays('GET', '/absences?year=2026', list(null))
+    serverSays('POST', '/absences/a-open/arbitration', course('a-open', null))
+    render(inQueries(<AbsencesScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Schiedsstelle angerufen' }))
+    // What the server holds after the write, read again by the list.
+    serverSays('GET', '/absences?year=2026', list('2026-11-16T09:00:00.000Z'))
+    await user.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+    expect(await screen.findByText(/Schiedsstelle angerufen am 16\.11\.2026/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Schiedsstelle angerufen' })).toBeNull()
+    expect(screen.queryByText(/Ablehnen bis/)).toBeNull()
   })
 })
 
