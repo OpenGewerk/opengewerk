@@ -1173,7 +1173,7 @@ describe('cash noted at a job', () => {
   })
 
   it('keeps the line that took a note whose credit was paid back, and its refund', async () => {
-    const of = await business('Elektro Dreiundzwanzig GmbH')
+    const of = await business('Elektro Vierundzwanzig GmbH')
     const open = await invoice(of)
     const noted = await note(of, 'jonas', 20_000)
 
@@ -1217,6 +1217,13 @@ describe('cash noted at a job', () => {
       .get(`/cash-notes/${noted.id}/invoices`)
       .set('x-test-identity', south.office)
       .expect(422)
+
+    const listed = await http()
+      .get(`/cash-notes/${noted.id}/invoices`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    expect((listed.body as { invoices: unknown[] }).invoices).toHaveLength(0)
 
     await http()
       .post(`/cash-notes/${noted.id}/taking`)

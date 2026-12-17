@@ -1942,7 +1942,7 @@ export async function reversePayment(
 
     if (Number(refunded?.cents ?? 0) !== confirmed.refundedCents) {
       throw new PaymentRefused(
-        'Aus dem Guthaben dieser Zahlung ist schon Geld zurückgezahlt worden, und das hat die Bank verlassen. Ein Storno würde die Rückzahlung mit zurückbuchen, deshalb wird nicht storniert.',
+        'Aus dieser Zahlung ist schon Geld zurückgezahlt worden, und das hat die Bank verlassen. Ein Storno würde die Rückzahlung mit zurückbuchen, deshalb wird nicht storniert.',
       )
     }
   }
