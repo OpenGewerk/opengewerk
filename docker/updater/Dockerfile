@@ -4,7 +4,7 @@
 # named by their digest, like every other here.
 FROM ghcr.io/sigstore/cosign/cosign:v3.1.6@sha256:7d08ec40d6f6fd9ced81a498c367ee6d4dd90d73218f58a791f78661bdbef769 AS cosign
 
-FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
+FROM docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967
 
 # curl for GitHub, jq for every file that comes in or goes out, GNU tar for
 # the listing of a kit, coreutils for sort -V, stat -c and date -d. And the
