@@ -345,7 +345,11 @@ describe('the cash book', () => {
     expect(
       await within(dialog).findByRole('option', { name: /RE-2026-0242, offen 2\.186,03\s€/ }),
     ).toBeTruthy()
-    expect(within(dialog).getByText(/nach einer Löschanfrage gesperrt/)).toBeTruthy()
+    expect(
+      within(dialog).getByText(
+        /nach einer Löschanfrage gesperrt.*was darüber hinausgeht oder ohne Rechnung entgegengenommen wird, ist sein\s+Guthaben und wird ihm zurückgezahlt/s,
+      ),
+    ).toBeTruthy()
   })
 
   it('takes nothing on an answer that does not say whether the customer is restricted', async () => {
