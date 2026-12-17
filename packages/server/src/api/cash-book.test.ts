@@ -895,6 +895,26 @@ describe('cash noted at a job', () => {
         ['reversal', -30_000, 0],
       ])
       expect(after.notes).toEqual([])
+
+      // For a restricted customer no line names his invoice, by its number or
+      // in its text; for every other the new line names the final invoice (#1289).
+      const { rows: numbered } = await admin.query<{ number: string }>(
+        'select number from documents where id = $1',
+        [final.id],
+      )
+      const finalNumber = numbered[0]?.number ?? ''
+
+      expect(finalNumber).not.toBe('')
+
+      const named = after.lines.filter(
+        (line) => line.invoiceNumber !== null || line.text.includes(finalNumber),
+      )
+
+      if (kind === 'restricted') {
+        expect(named).toEqual([])
+      } else {
+        expect(named.map((line) => line.kind)).toContain('handover')
+      }
       expect(await balanceOf(of, '1000')).toBe(0)
       // What is left on money in transit is the deposit on its way to the bank.
       expect(await balanceOf(of, '1360')).toBe(30_000)

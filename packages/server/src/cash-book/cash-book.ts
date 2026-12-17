@@ -217,6 +217,17 @@ async function nextNumber(tx: TenantTransaction): Promise<number> {
 
 type EntryRow = typeof cashEntries.$inferSelect
 
+const rebookedPrefix = 'neu erfasst als Guthaben, Schlussrechnung '
+
+/**
+ * The text of the line a cancelled final invoice writes again (#336), with
+ * the number of the invoice, or without it for a customer restricted on a
+ * request for deletion (#1289), whose invoices no list names.
+ */
+function rebookedText(number: string | null): string {
+  return number === null ? `${rebookedPrefix}storniert` : `${rebookedPrefix}${number} storniert`
+}
+
 function asEntry(row: EntryRow, reversedBy: string | null): CashEntry {
   return {
     id: row.id,
@@ -727,7 +738,7 @@ export async function rebookCashPayment(
     kind: line.kind as CashEntryKind,
     on: today,
     amountCents: line.amountCents,
-    text: `neu erfasst als Guthaben, Schlussrechnung ${cancelled} storniert`,
+    text: rebookedText(cancelled),
     paymentId: again,
     noteId: line.noteId,
     journalEntryId,
@@ -1032,6 +1043,30 @@ export async function cashBookOf(
             ),
           )
   const invoiceOf = new Map(invoices.map((row) => [row.paymentId as string, row.number]))
+  // The payments of a customer restricted on a request for deletion: a text
+  // the cash book wrote itself names his invoice, and it is read without it.
+  const restricted = new Set(
+    paymentIds.length === 0
+      ? []
+      : (
+          await tx
+            .select({ id: payments.id })
+            .from(payments)
+            .where(
+              and(
+                inArray(payments.id, paymentIds as never[]),
+                sql`not ${notRestricted(sql`${payments.customerId}`)}`,
+              ),
+            )
+        ).map((row) => row.id as string),
+  )
+  const textOf = (row: EntryRow) =>
+    row.paymentId !== null &&
+    restricted.has(row.paymentId) &&
+    row.text.startsWith(rebookedPrefix) &&
+    row.text.endsWith(' storniert')
+      ? rebookedText(null)
+      : row.text
   const sum = (list: readonly CashMovement[]) =>
     list.reduce((total, movement) => total + movement.amountCents, 0)
   // One pass in the order the balance counts: a day its openings first, in
@@ -1060,6 +1095,7 @@ export async function cashBookOf(
 
   const lines: CashBookLine[] = ofMonth.map((row) => ({
     ...asEntry(row, reversedBy.get(row.id) ?? null),
+    text: textOf(row),
     label: cashEntryKindLabels[row.kind as CashEntryKind],
     invoiceNumber: row.paymentId === null ? null : (invoiceOf.get(row.paymentId) ?? null),
     balanceCents: after.get(row) ?? 0,

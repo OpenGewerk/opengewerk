@@ -216,7 +216,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Zahlungen zu erfassen, und antwortet nur, solange der Vermerk offen ist. Was über die gewählte Rechnung hinausgeht,
   wird für jeden Kunden Guthaben wie bei einer Überzahlung, statt dass das Entgegennehmen abgelehnt wird; bei einem
   gesperrten Kunden wird es nur zurückgezahlt. Im Kassenbuch steht an den Zeilen eines gesperrten Kunden keine
-  Rechnungsnummer mehr, auch an älteren; die Zeilen selbst bleiben, denn das Geld ist geflossen.
+  Rechnungsnummer mehr, auch an älteren und auch nicht im Text, den das Storno einer Schlussrechnung schreibt; die
+  Zeilen selbst bleiben, denn das Geld ist geflossen.
 - Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab
   Mittag Urlaub und bis Mittag krank teilen keinen halben Tag, gezählt wurde aber, wie viele Hälften jede belegt, nicht
   welche. Jetzt zählt nur dieselbe Hälfte, beim Urlaub wie beim Bildungsurlaub.
