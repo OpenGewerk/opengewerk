@@ -223,8 +223,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   das Geld die Bank verlassen hatte. Jetzt bleibt die Rückzahlung stehen, und der Betrag wird eine Forderung an den
   Kunden: Sie steht unter den offenen Posten und in der Kundenakte, wird mit einem Guthaben des Kunden verrechnet
   (`POST /payments/:id/claim-set-offs`) und hält ihn vor dem Löschen fest, solange sie offen ist. Die Migration 0192
-  bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Einschränkung: Hat die Rückzahlung mit einer
-  Rechnungskorrektur Umsatzsteuer zurückgegeben, lehnt das Storno ab, weil diese Steuer sonst stehen bliebe, während
+  bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Eine Zahlung, die eine Forderung an einen
+  inzwischen gelöschten Kunden deckt, wird nicht storniert, sonst stünde die Forderung wieder offen. Einschränkung: Hat
+  die Rückzahlung mit einer Rechnungskorrektur Umsatzsteuer gebucht, bei Ist-Versteuerung, lehnt das Storno ab, weil diese Steuer sonst stehen bliebe, während
   die Korrektur zurückgeht; vorher ließ es sich stornieren, mit der falschen Rückbuchung der Bank. Wie das Storno in
   diesem Fall bucht, ist in #1319 offen.
 - Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab

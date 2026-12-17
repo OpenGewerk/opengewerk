@@ -149,7 +149,8 @@ export class OpenPaymentsController {
       throw new NotFoundException()
     }
 
-    return this.database.forTenant(identity, (tx) =>
+    // One state of the database for invoices, credits and claims (#1318).
+    return this.database.readingTenant(identity, (tx) =>
       openItems(tx, todayInGermany(), customerId as CustomerId | undefined),
     )
   }

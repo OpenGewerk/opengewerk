@@ -1209,17 +1209,65 @@ describe('the open items', () => {
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
+  it('ask again when the credit an amount was typed for no longer comes first (#1318)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+    serverSays('GET', '/payments/open-items?customerId=c-2', {
+      invoices: [],
+      credits: [credit],
+      claims: [claim],
+      bankAccount: '1200',
+    })
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Forderung an Hausverwaltung Süd GmbH verrechnen',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Forderung verrechnen' })
+
+    await within(dialog).findByRole('option', { name: /aus der Zahlung vom 30\.09\.2026/ })
+
+    const amount = within(dialog).getByLabelText(/Betrag in Euro/)
+
+    await person.clear(amount)
+    await person.type(amount, '10')
+
+    // Set off elsewhere: another credit comes first now.
+    serverSays('GET', '/payments/open-items?customerId=c-2', {
+      invoices: [],
+      credits: [{ ...credit, paymentId: 'p-8', receivedOn: '2026-10-02' }],
+      claims: [claim],
+      bankAccount: '1200',
+    })
+    await client.invalidateQueries()
+    await within(dialog).findByRole('option', { name: /aus der Zahlung vom 02\.10\.2026/ })
+    await person.click(within(dialog).getByRole('button', { name: 'Verrechnen' }))
+
+    expect(
+      await within(dialog).findByText(/für das der Betrag eingetragen war, ist nicht mehr da/),
+    ).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
   it('show a claim in the file of the customer, with its amount', async () => {
     signedInAs()
     serverSays('GET', '/payments/open-items?customerId=c-2', {
       invoices: [],
       credits: [],
-      claims: [claim],
+      claims: [{ ...claim, openCents: 1_500 }],
       bankAccount: '1200',
     })
     mount(undefined, 'card')
 
     expect(await screen.findByText('Rückzahlung, Zahlung vom 01.10.2026 storniert')).toBeDefined()
+    // What is still open, in the figure and the line, not what was paid back.
+    expect(screen.getAllByText(/^15,00\s€$/)).toHaveLength(2)
+    expect(screen.queryByText(/^20,00\s€$/)).toBeNull()
     expect(
       screen.getByRole('button', { name: 'Forderung an Hausverwaltung Süd GmbH verrechnen' }),
     ).toBeDefined()

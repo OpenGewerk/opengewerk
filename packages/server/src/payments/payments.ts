@@ -2003,6 +2003,16 @@ export async function reversePayment(
     throw new PaymentRefused(keptEarly)
   }
 
+  // The customer first, before any invoice, the order in which recording a
+  // payment and deleting a customer lock (#1318): a deletion at the same
+  // moment waits, and then sees the claim this one would open again.
+  const [owner] = await tx
+    .select({ deletedAt: customers.deletedAt })
+    .from(customers)
+    .innerJoin(payments, eq(payments.customerId, customers.id))
+    .where(eq(payments.id, paymentId as never))
+    .for('key share', { of: customers })
+
   // The invoices first, in the order of their keys, then the payment: the
   // order in which recording, setting off and issuing a final invoice lock
   // them. Checked without the invoice locked, a final invoice issued at the
@@ -2021,6 +2031,23 @@ export async function reversePayment(
 
   if (found.reversedAt !== null) {
     throw new PaymentRefused('Die Zahlung ist schon storniert.')
+  }
+
+  // Covering a claim on a customer deleted since (#1318): reversed, the claim
+  // would stand open again on a customer whose data is gone, and he takes no
+  // new credit that could cover it.
+  if (owner?.deletedAt != null) {
+    const [covers] = await tx
+      .select({ id: paymentAllocations.id })
+      .from(paymentAllocations)
+      .where(and(eq(paymentAllocations.paymentId, found.id), eq(paymentAllocations.kind, 'claim')))
+      .limit(1)
+
+    if (covers) {
+      throw new PaymentRefused(
+        'Diese Zahlung deckt eine Forderung an einen Kunden, der inzwischen gelöscht ist. Ein Storno öffnete die Forderung wieder, die sich dann nicht mehr decken ließe; deshalb wird nicht storniert.',
+      )
+    }
   }
 
   // Cash came into the cash book with a line, and goes out of it with one
@@ -2091,7 +2118,26 @@ export async function reversePayment(
         )
     : []
 
-  if (refunds.some((refund) => refund.returnedSplit !== null)) {
+  // Booked with tax given back, its booking has more accounts than the two of
+  // a refund: under accrual accounting a part of releases books nothing.
+  const taxed = refunds.filter((refund) => refund.returnedSplit !== null)
+  const [withTax] =
+    taxed.length === 0
+      ? []
+      : await tx
+          .select({ entryId: journalEntries.id })
+          .from(journalEntries)
+          .innerJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
+          .where(
+            and(
+              inArray(journalEntries.allocationId, taxed.map((refund) => refund.id) as never[]),
+              eq(journalEntries.kind, 'regular'),
+            ),
+          )
+          .groupBy(journalEntries.id)
+          .having(sql`count(distinct ${journalLines.account}) > 2`)
+
+  if (withTax !== undefined) {
     throw new PaymentRefused(
       'Aus dieser Zahlung ist Guthaben aus einer Rechnungskorrektur zurückgezahlt worden, mit der Umsatzsteuer darauf. Ein Storno ließe diese Steuer stehen, während die Korrektur zurückgeht; deshalb wird nicht storniert (#1319).',
     )

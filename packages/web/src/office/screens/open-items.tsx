@@ -1501,6 +1501,9 @@ export function ClaimSetOffDialog({
   const [sent, setSent] = useState<string | null>(null)
   const [chosen, setChosen] = useState('')
   const [amount, setAmount] = useState<string | null>(null)
+  // The credit an amount was typed for: once another one comes first, the
+  // amount would land on it.
+  const [amountFor, setAmountFor] = useState<string | null>(null)
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -1523,6 +1526,16 @@ export function ClaimSetOffDialog({
 
     if (unclear !== null && sent !== null) {
       await send(sent, unclear)
+
+      return
+    }
+
+    if (amount !== null && amountFor !== null && amountFor !== paymentId) {
+      setAmount(null)
+      setAmountFor(null)
+      setProblem(
+        'Das Guthaben, für das der Betrag eingetragen war, ist nicht mehr da. Bitte Guthaben und Betrag prüfen.',
+      )
 
       return
     }
@@ -1624,6 +1637,7 @@ export function ClaimSetOffDialog({
               value={shown}
               onChange={(event) => {
                 setAmount(event.target.value)
+                setAmountFor(paymentId)
                 setProblem(null)
               }}
             />
