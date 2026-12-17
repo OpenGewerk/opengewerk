@@ -586,6 +586,15 @@ async function activeAllocationsOf(
  * What is still open on an invoice: what it billed less what its allocations
  * pay and the cash discounts granted with them (#329).
  */
+async function openOf(tx: TenantTransaction, invoice: Invoice): Promise<number> {
+  const allocated = (await activeAllocationsOf(tx, invoice.id)).reduce(
+    (sum, row) => sum + settledBy(row),
+    0,
+  )
+
+  return Math.max(invoice.content.billed.grossCents - allocated, 0)
+}
+
 /**
  * What an invoice still asks for, as a payment on it is checked, or null
  * where the document takes no payment or is gone (#1289): read without a
@@ -599,15 +608,6 @@ export async function openOfInvoice(
   const invoice = isUuid(documentId) ? await invoiceFor(tx, documentId) : null
 
   return invoice === null || typeof invoice === 'string' ? null : openOf(tx, invoice)
-}
-
-async function openOf(tx: TenantTransaction, invoice: Invoice): Promise<number> {
-  const allocated = (await activeAllocationsOf(tx, invoice.id)).reduce(
-    (sum, row) => sum + settledBy(row),
-    0,
-  )
-
-  return Math.max(invoice.content.billed.grossCents - allocated, 0)
 }
 
 /**
