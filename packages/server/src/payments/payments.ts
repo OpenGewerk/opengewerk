@@ -1860,15 +1860,17 @@ export async function setOffClaim(
     throw new PaymentRefused('Diese Forderung gibt es nicht.')
   }
 
-  // The claim before the credit: a reversed payment is never a credit, so two
-  // set-offs lock in the same order. Only a claim is locked, so that two that
-  // name each other's credit as a claim do not lock in a circle.
+  // The credit before the claim, as the rebooking after the cancellation of
+  // a final invoice holds the old payment when it covers its claims again: a
+  // reversed payment is never a credit, so every set-off locks in that order.
+  // Only a claim is locked, so that two that name each other's credit as a
+  // claim do not lock in a circle.
+  const { payment, creditCents } = await lockedPayment(tx, paymentId)
   const [claimed] = await tx
     .select()
     .from(payments)
     .where(and(eq(payments.id, input.claimPaymentId as never), eq(payments.refundsKept, true)))
     .for('no key update')
-  const { payment, creditCents } = await lockedPayment(tx, paymentId)
   // Sent again after a lost answer: what the first request wrote.
   const replay =
     key === null
@@ -1999,9 +2001,50 @@ export async function repayClaim(
     throw new PaymentRefused('Diese Forderung gibt es nicht.')
   }
 
-  // Money in hand for what he owes, no credit he keeps: recorded like money
-  // taken again, which a restricted customer gets as well, and covering the
-  // claim before the transaction ends, or neither is written.
+  // The key is the claim's too, so that the same key at another claim names
+  // another payment. Sent again after a lost answer, the payment is there
+  // already, and what the first request did stands as it was: nothing is
+  // worked out anew against the claim as it is now.
+  const scope = `claim-repayment:${claimed.id}`
+  const paymentKey = requestKey(input.key, tenantId, scope)
+  const [existed] =
+    paymentKey === null
+      ? []
+      : await tx
+          .select({ id: payments.id })
+          .from(payments)
+          .where(eq(payments.id, paymentKey as never))
+
+  // Marked deleted, a customer takes no new credit: what he pays here covers
+  // the claim and no more, as it stands under its lock.
+  if (!existed) {
+    await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(eq(payments.id, claimed.id))
+      .for('no key update')
+
+    const [customer] = await tx
+      .select({ deletedAt: customers.deletedAt })
+      .from(customers)
+      .where(eq(customers.id, claimed.customerId))
+    const [claim] = await claimsOf(tx, undefined, claimed.id)
+    const openCents = claim?.openCents ?? 0
+
+    if (
+      customer?.deletedAt != null &&
+      typeof input.amountCents === 'number' &&
+      input.amountCents > openCents
+    ) {
+      throw new PaymentRefused(
+        `Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was die Forderung noch fordert: ${euros(openCents)}.`,
+      )
+    }
+  }
+
+  // Money that came in for what he owes: recorded like money taken again,
+  // which a restricted customer gets as well; what does not cover the claim
+  // is his credit, only paid back to him while he is restricted.
   const recorded = await recordPayment(
     tx,
     tenantId,
@@ -2013,35 +2056,32 @@ export async function repayClaim(
       key: input.key,
     },
     today,
-    'claim-repayment',
+    scope,
     'bank',
     {},
   )
-  // Sent again after a lost answer: what the first request wrote.
-  const allocationKey = requestKey(input.key, tenantId)
-  const [earlier] =
-    allocationKey === null
-      ? []
-      : await tx
-          .select()
-          .from(paymentAllocations)
-          .where(eq(paymentAllocations.id, allocationKey as never))
+  // Its set-off has a key drawn from the payment: one per payment, found again.
+  const allocationKey = requestKey(recorded.payment.id, tenantId)
 
-  if (earlier) {
-    return {
-      payment: recorded.payment,
-      allocations: [...recorded.allocations, asAllocation(earlier)],
-    }
+  if (existed) {
+    const [earlier] = await tx
+      .select()
+      .from(paymentAllocations)
+      .where(
+        and(
+          eq(paymentAllocations.id, allocationKey as never),
+          eq(paymentAllocations.paymentId, recorded.payment.id as never),
+          eq(paymentAllocations.kind, 'claim'),
+          eq(paymentAllocations.claimPaymentId, claimed.id),
+        ),
+      )
+
+    return earlier
+      ? { payment: recorded.payment, allocations: [...recorded.allocations, asAllocation(earlier)] }
+      : recorded
   }
 
-  // As far as the claim is still open, under its lock, the one every set-off
-  // against it takes first.
-  await tx
-    .select({ id: payments.id })
-    .from(payments)
-    .where(eq(payments.id, claimed.id))
-    .for('no key update')
-
+  // As far as the claim is still open, under the lock taken above.
   const [claim] = await claimsOf(tx, undefined, claimed.id)
   const covering = Math.min(recorded.payment.amountCents, claim?.openCents ?? 0)
 
@@ -2057,7 +2097,7 @@ export async function repayClaim(
       claimPaymentId: claimed.id,
       amountCents: covering,
       on: input.receivedOn,
-      key: input.key,
+      key: recorded.payment.id,
     },
     today,
   )
@@ -2090,6 +2130,12 @@ export async function reversePayment(
    * bank, and the customer owes it from then on.
    */
   keepRefunds = false,
+  /**
+   * Whether the caller covers the claims this payment covered again from the
+   * payment it writes in its place (#1318): the rebooking after the
+   * cancellation of a final invoice. Then they open again for no moment.
+   */
+  carriesClaims = false,
 ): Promise<Payment> {
   // Refused before anything is locked when a final invoice keeps it already:
   // a cancellation of that final invoice holds it and would wait for the
@@ -2135,7 +2181,7 @@ export async function reversePayment(
   // Covering a claim on a customer deleted since (#1318): reversed, the claim
   // would stand open again on a customer whose data is gone, and he takes no
   // new credit that could cover it.
-  if (owner?.deletedAt != null) {
+  if (owner?.deletedAt != null && !carriesClaims) {
     const [covers] = await tx
       .select({ id: paymentAllocations.id })
       .from(paymentAllocations)

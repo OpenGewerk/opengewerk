@@ -1774,7 +1774,8 @@ export function ClaimRepaymentDialog({
       (amountCents === null || !Number.isInteger(amountCents) || amountCents <= 0
         ? 'Der Betrag ist ein Betrag in Euro und Cent über null.'
         : null) ??
-      (on < claim.reversedOn
+      // Covered in the meantime, the money is all credit, of any day.
+      (current !== undefined && on < claim.reversedOn
         ? 'Der Tag liegt nicht vor dem Storno, aus dem die Forderung stammt.'
         : null) ??
       (on > today() ? 'Der Tag liegt nicht in der Zukunft.' : null)
@@ -1835,7 +1836,7 @@ export function ClaimRepaymentDialog({
               type="date"
               required
               starred
-              min={claim.reversedOn}
+              {...(current === undefined ? {} : { min: claim.reversedOn })}
               max={today()}
               disabled={unclear !== null}
               value={on}

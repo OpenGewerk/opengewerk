@@ -587,7 +587,7 @@ export async function reverseCashEntry(
     try {
       // What it paid back stays paid back (#1318), unless a line in its place
       // pays it back again from the payment written for it.
-      await reversePayment(tx, tenantId, found.paymentId, today, {}, true, !noteStays)
+      await reversePayment(tx, tenantId, found.paymentId, today, {}, true, !noteStays, noteStays)
     } catch (error) {
       if (error instanceof PaymentRefused) {
         throw new CashBookRefused(error.message)

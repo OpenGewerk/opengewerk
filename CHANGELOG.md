@@ -224,7 +224,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Kunden: Sie steht unter den offenen Posten und in der Kundenakte, wird mit einem Guthaben des Kunden verrechnet
   (`POST /payments/:id/claim-set-offs`) oder an ihr wird erfasst, was er zurückzahlt
   (`POST /payments/:id/repayments`, deckt sie gleich, so weit sie offen ist, auch bei einem gesperrten Kunden; der Rest
-  wird sein Guthaben), und sie hält ihn vor dem Löschen fest, solange sie offen ist. Die Umbuchung nach dem Storno
+  wird sein Guthaben, außer bei einem als gelöscht markierten Kunden), und sie hält ihn vor dem Löschen fest, solange sie offen ist. Die Umbuchung nach dem Storno
   einer Schlussrechnung nimmt eine Verrechnung mit einer Forderung mit. Die Migration 0192
   bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Eine Zahlung, die eine Forderung an einen
   inzwischen gelöschten Kunden deckt, wird nicht storniert, sonst stünde die Forderung wieder offen; ebenso keine Zeile
