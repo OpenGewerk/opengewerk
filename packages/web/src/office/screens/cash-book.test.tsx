@@ -348,7 +348,7 @@ describe('the cash book', () => {
     ).toBeTruthy()
     expect(
       within(dialog).getByText(
-        /nach einer Löschanfrage gesperrt.*ohne Rechnung entgegengenommen, ist das Geld sein\s+Guthaben und wird ihm zurückgezahlt/s,
+        /nach einer Löschanfrage gesperrt.*was darüber hinausgeht oder ohne Rechnung entgegengenommen wird, ist sein\s+Guthaben und wird ihm zurückgezahlt/s,
       ),
     ).toBeTruthy()
 

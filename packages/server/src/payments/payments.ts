@@ -1108,8 +1108,10 @@ export async function recordPayment(
    * then only paid back to him. Recorded again, it keeps the day it came in
    * on, which a discount asks about later, and is booked from `bookedFrom`,
    * the day of the cancellation, so that the journal moves nothing before.
+   * With `upToOpen` a share puts on its invoice no more than is open, worked
+   * out under the lock of the invoice, and the rest is credit (#1289).
    */
-  recordedAgain: { readonly bookedFrom?: IsoDate } | null = null,
+  recordedAgain: { readonly bookedFrom?: IsoDate; readonly upToOpen?: boolean } | null = null,
 ): Promise<RecordedPayment> {
   const key = requestKey(input.key, tenantId, keyScope)
   const problem = paymentProblem(input, today)
@@ -1238,8 +1240,16 @@ export async function recordPayment(
     }
 
     const open = await openOf(tx, invoice)
+    // Cash in hand of a restricted customer (#1289): what goes beyond the
+    // invoice is credit. An invoice paid off in the meantime takes nothing.
+    const asked =
+      recordedAgain?.upToOpen === true && share.amountCents > open && open > 0
+        ? { ...share, amountCents: open }
+        : share
 
-    if (share.amountCents > open) {
+    shares[index] = asked
+
+    if (asked.amountCents > open) {
       throw new PaymentRefused(
         `So viel fordert die Rechnung ${invoice.number ?? ''} nicht mehr. Offen ist noch ` +
           `${euros(open)}.`,
@@ -1252,8 +1262,8 @@ export async function recordPayment(
       { number: invoice.number, paymentTerm: invoice.content.paymentTerm },
       {
         receivedOn,
-        amountCents: share.amountCents,
-        discountCents: share.discountCents ?? 0,
+        amountCents: asked.amountCents,
+        discountCents: asked.discountCents ?? 0,
         openCents: open,
         ...(await earlierOf(tx, invoice)),
       },

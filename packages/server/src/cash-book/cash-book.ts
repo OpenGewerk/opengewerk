@@ -832,8 +832,9 @@ export async function takeCashNote(
       'transit',
       // Cash the technician has in hand: taken also for a customer marked
       // deleted or restricted since, onto one of his invoices (#1289) or as
-      // credit that is only paid back.
-      {},
+      // credit that is only paid back. Of a restricted one, what goes beyond
+      // the invoice is that credit; of any other, the taking is refused.
+      (await customerRestricted(tx, job.customerId)) ? { upToOpen: true } : {},
     )
 
     paymentId = payment.id
@@ -873,8 +874,8 @@ export async function takeCashNote(
 /**
  * The open invoices a note can be taken onto (#1289): those of the job's
  * customer, also of one restricted on a request for deletion, whose invoices
- * no list shows. The cash is in hand and pays what he owes, an invoice at
- * most as much as it still asks; taken without one, it is credit that is
+ * no list shows. The cash is in hand and pays what he owes; what goes
+ * beyond his invoice, or all of it taken without one, is credit that is
  * paid back.
  */
 export async function cashNoteInvoices(

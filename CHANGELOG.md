@@ -213,9 +213,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   entgegennehmen" nicht, und das Geld konnte nur Guthaben werden, das ihm zurückgezahlt werden muss, obwohl er eine
   Rechnung offen hat. Jetzt lädt der Dialog die offenen Rechnungen am Vermerk selbst, auch die eines gesperrten
   Kunden, und sagt dazu, dass er gesperrt ist. Die Route dafür (`GET /cash-notes/:id/invoices`) braucht das Recht,
-  Zahlungen zu erfassen, und antwortet nur, solange der Vermerk offen ist. Im Kassenbuch steht an den Zeilen eines
-  gesperrten Kunden keine Rechnungsnummer mehr, auch an älteren und auch nicht im Text, den das Storno einer
-  Schlussrechnung schreibt; die Zeilen selbst bleiben, denn das Geld ist geflossen.
+  Zahlungen zu erfassen, und antwortet nur, solange der Vermerk offen ist. Was bei einem gesperrten Kunden über die
+  gewählte Rechnung hinausgeht, wird sein Guthaben und ihm zurückgezahlt; bei jedem anderen Kunden lehnt das
+  Entgegennehmen dann wie bisher ab. Im Kassenbuch steht an den Zeilen eines gesperrten Kunden keine Rechnungsnummer
+  mehr, auch an älteren und auch nicht im Text, den das Storno einer Schlussrechnung schreibt; die Zeilen selbst
+  bleiben, denn das Geld ist geflossen.
 - Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab
   Mittag Urlaub und bis Mittag krank teilen keinen halben Tag, gezählt wurde aber, wie viele Hälften jede belegt, nicht
   welche. Jetzt zählt nur dieselbe Hälfte, beim Urlaub wie beim Bildungsurlaub.

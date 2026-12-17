@@ -89,7 +89,7 @@ export function reverseCashEntry(id: string): Promise<unknown> {
 /**
  * The open invoices the money of a note can go onto (#1289), and whether its
  * customer is restricted on a request for deletion: then no other list shows
- * them, and money taken without an invoice is only paid back to him.
+ * them, and what goes beyond an invoice is only paid back to him.
  */
 export async function cashNoteInvoices(
   id: string,

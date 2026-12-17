@@ -1107,10 +1107,10 @@ describe('cash noted at a job', () => {
     }
   }
 
-  it('is taken onto an open invoice of a customer restricted since (#1289)', async () => {
+  it('is taken onto an open invoice of a customer restricted since, the rest as credit (#1289)', async () => {
     const of = await business('Elektro Einundzwanzig GmbH')
     const open = await invoice(of)
-    const noted = await note(of, 'jonas', 18_600)
+    const noted = await note(of, 'jonas', 25_000)
 
     expect(noted.receipt?.outcome).toBe('applied')
 
@@ -1139,18 +1139,18 @@ describe('cash noted at a job', () => {
       .send({ documentId: open.id, on: today })
       .expect(201)
 
-    expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [18_600] })
+    expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [25_000] })
 
     // The line stands in the book, without the number of his invoice.
     const after = await book(of)
 
     expect(after.notes).toEqual([])
     expect(after.lines.map((line) => [line.kind, line.amountCents, line.invoiceNumber])).toEqual([
-      ['handover', 18_600, null],
+      ['handover', 25_000, null],
     ])
   })
 
-  it('refuses a note that is more than the invoice still asks, and leaves it open', async () => {
+  it('refuses a note that is more than the invoice still asks of a customer not restricted', async () => {
     const of = await business('Elektro Zweiundzwanzig GmbH')
     const open = await invoice(of)
     const noted = await note(of, 'jonas', 20_000)
