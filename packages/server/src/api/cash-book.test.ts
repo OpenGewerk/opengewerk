@@ -912,9 +912,13 @@ describe('cash noted at a job', () => {
 
       if (kind === 'restricted') {
         expect(named).toEqual([])
-      } else {
-        expect(named.map((line) => line.kind)).toContain('handover')
       }
+
+      expect(after.lines[2]?.text).toBe(
+        kind === 'restricted'
+          ? 'neu erfasst als Guthaben, Schlussrechnung storniert'
+          : `neu erfasst als Guthaben, Schlussrechnung ${finalNumber} storniert`,
+      )
       expect(await balanceOf(of, '1000')).toBe(0)
       // What is left on money in transit is the deposit on its way to the bank.
       expect(await balanceOf(of, '1360')).toBe(30_000)
