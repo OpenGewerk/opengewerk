@@ -1074,7 +1074,8 @@ function ReverseDialog({
           'Das Storno schreibt eine Gegenzeile mit der nächsten Nummer und dem heutigen Tag und bucht zurück. Die Zeile ' +
           'bleibt stehen. Ist aus der Zahlung einer Zeile schon Guthaben zurückgezahlt, bleibt die Rückzahlung stehen und ' +
           'wird eine Forderung an den Kunden; gab sie mit einer Rechnungskorrektur Umsatzsteuer zurück, wird nicht storniert. Würde ' +
-          'der Bestand nach einer Zeile unter null fallen, wird nicht storniert.'}
+          'der Bestand nach einer Zeile unter null fallen, wird nicht storniert. Eine Rückzahlung, die schon überwiesen, aber ' +
+          'noch nicht erfasst ist, zuerst erfassen.'}
     </Confirm>
   )
 }

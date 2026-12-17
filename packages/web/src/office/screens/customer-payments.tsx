@@ -153,7 +153,7 @@ export function whereItWent(payment: CustomerPayment): string {
     ...(creditCents > 0 ? [`Guthaben ${euros(creditCents)}`] : []),
     ...(payment.reversedOn !== null ? [`storniert am ${date(payment.reversedOn)}`] : []),
     // The money left the bank, and the customer owes it (#1318).
-    ...(payment.refundsKept === true ? ['die Rückzahlung bleibt als Forderung'] : []),
+    ...(payment.refundsKept === true ? ['die Rückzahlung blieb stehen'] : []),
   ]
 
   return parts.join(', ')

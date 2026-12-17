@@ -1257,6 +1257,12 @@ describe('the open items', () => {
   it('record at a claim what the customer paid back, at most what is open (#1318)', async () => {
     signedInAs()
     serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+    serverSays('GET', '/payments/open-items?customerId=c-2', {
+      invoices: [],
+      credits: [],
+      claims: [claim],
+      bankAccount: '1200',
+    })
     serverSays('POST', '/payments/p-5/repayments', {}, 201)
     mount()
 
@@ -1293,6 +1299,34 @@ describe('the open items', () => {
         },
       ])
     })
+  })
+
+  it('take a claim covered in the meantime as gone, and send nothing (#1318)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+    serverSays('GET', '/payments/open-items?customerId=c-2', {
+      invoices: [],
+      credits: [],
+      claims: [],
+      bankAccount: '1200',
+    })
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Zahlung zur Forderung an Hausverwaltung Süd GmbH erfassen',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung zur Forderung erfassen' })
+
+    await within(dialog).findByText(/0,00\s€ offen/)
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    expect(await within(dialog).findByText('Die Forderung ist inzwischen gedeckt.')).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
   it('show a claim in the file of the customer, with its amount', async () => {

@@ -1534,7 +1534,12 @@ export function ClaimSetOffDialog({
   const [busy, setBusy] = useState(false)
   const paymentId = chosen || credits[0]?.paymentId || ''
   const credit = credits.find((each) => each.paymentId === paymentId)
-  const shown = amount ?? centsAsInput(Math.min(claim.openCents, credit?.creditCents ?? 0))
+  // The claim as the server holds it now: covered in the meantime, it is gone.
+  const current = open.isSuccess
+    ? (open.data.claims ?? []).find((each) => each.paymentId === claim.paymentId)
+    : claim
+  const openCents = current?.openCents ?? 0
+  const shown = amount ?? centsAsInput(Math.min(openCents, credit?.creditCents ?? 0))
 
   // Closed while it is open whether the last request arrived: the lists
   // load again and show whether it did.
@@ -1571,6 +1576,7 @@ export function ClaimSetOffDialog({
         ? 'Die Guthaben dieses Kunden ließen sich nicht laden. Bitte den Dialog schließen und noch einmal öffnen.'
         : null) ??
       (open.isFetching ? 'Die Guthaben dieses Kunden werden geladen.' : null) ??
+      (current === undefined ? 'Die Forderung ist inzwischen gedeckt.' : null) ??
       (credit === undefined
         ? 'Der Kunde hat kein Guthaben. Erst seine Zahlung erfassen, dann verrechnen.'
         : null) ??
@@ -1580,8 +1586,8 @@ export function ClaimSetOffDialog({
       (credit && amountCents !== null && amountCents > credit.creditCents
         ? `Das Guthaben ist ${euros(credit.creditCents)}.`
         : null) ??
-      (amountCents !== null && amountCents > claim.openCents
-        ? `So viel ist von der Forderung nicht offen. Offen ist noch ${euros(claim.openCents)}.`
+      (amountCents !== null && amountCents > openCents
+        ? `So viel ist von der Forderung nicht offen. Offen ist noch ${euros(openCents)}.`
         : null) ??
       (credit ? creditDayProblem(on, credit.receivedOn, today() as IsoDate) : null) ??
       (on < claim.reversedOn
@@ -1631,9 +1637,7 @@ export function ClaimSetOffDialog({
         <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <p className="m-0 text-[14px]">
             {`Forderung an ${claim.customerName}: ${euros(claim.refundedCents)} wurden zurückgezahlt, die Zahlung vom ${date(claim.receivedOn)} ist seitdem storniert. Das Geld hat die Bank verlassen.` +
-              (claim.openCents < claim.refundedCents
-                ? ` Offen ist noch ${euros(claim.openCents)}.`
-                : '')}
+              (openCents < claim.refundedCents ? ` Offen ist noch ${euros(openCents)}.` : '')}
           </p>
           <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px]">
             <SelectField
@@ -1737,6 +1741,11 @@ export function ClaimRepaymentDialog({
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof repayClaim>[1] | null>(null)
   const [amount, setAmount] = useState(() => centsAsInput(claim.openCents))
+  // The claim as the server holds it now: covered in the meantime, it is gone.
+  const current = open.isSuccess
+    ? (open.data.claims ?? []).find((each) => each.paymentId === claim.paymentId)
+    : claim
+  const openCents = current?.openCents ?? 0
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -1762,11 +1771,12 @@ export function ClaimRepaymentDialog({
 
     const amountCents = parseEuros(amount)
     const found =
+      (current === undefined ? 'Die Forderung ist inzwischen gedeckt.' : null) ??
       (amountCents === null || !Number.isInteger(amountCents) || amountCents <= 0
         ? 'Der Betrag ist ein Betrag in Euro und Cent über null.'
         : null) ??
-      (amountCents !== null && amountCents > claim.openCents
-        ? `So viel ist von der Forderung nicht offen. Offen ist noch ${euros(claim.openCents)}.`
+      (amountCents !== null && amountCents > openCents
+        ? `So viel ist von der Forderung nicht offen. Offen ist noch ${euros(openCents)}.`
         : null) ??
       (on < claim.reversedOn
         ? 'Der Tag liegt nicht vor dem Storno, aus dem die Forderung stammt.'
@@ -1808,7 +1818,7 @@ export function ClaimRepaymentDialog({
       <form onSubmit={(event) => void save(event)} noValidate>
         <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <p className="m-0 text-[14px]">
-            {`Forderung an ${claim.customerName}: ${euros(claim.openCents)} offen, zurückgezahlt aus der Zahlung vom ${date(claim.receivedOn)}, die seitdem storniert ist.`}
+            {`Forderung an ${claim.customerName}: ${euros(openCents)} offen, zurückgezahlt aus der Zahlung vom ${date(claim.receivedOn)}, die seitdem storniert ist.`}
           </p>
           <div className="grid gap-3 sm:grid-cols-[170px_170px]">
             <Field
