@@ -1107,10 +1107,10 @@ describe('cash noted at a job', () => {
     }
   }
 
-  it('is taken onto an open invoice of a customer restricted since, the rest as credit (#1289)', async () => {
+  it('is taken onto an open invoice of a customer restricted since (#1289)', async () => {
     const of = await business('Elektro Einundzwanzig GmbH')
     const open = await invoice(of)
-    const noted = await note(of, 'jonas', 25_000)
+    const noted = await note(of, 'jonas', 18_600)
 
     expect(noted.receipt?.outcome).toBe('applied')
 
@@ -1139,70 +1139,30 @@ describe('cash noted at a job', () => {
       .send({ documentId: open.id, on: today })
       .expect(201)
 
-    expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [25_000] })
+    expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [18_600] })
 
     // The line stands in the book, without the number of his invoice.
     const after = await book(of)
 
     expect(after.notes).toEqual([])
     expect(after.lines.map((line) => [line.kind, line.amountCents, line.invoiceNumber])).toEqual([
-      ['handover', 25_000, null],
+      ['handover', 18_600, null],
     ])
   })
 
-  it('puts what goes beyond the invoice as credit, for any customer', async () => {
+  it('refuses a note that is more than the invoice still asks, and leaves it open', async () => {
     const of = await business('Elektro Zweiundzwanzig GmbH')
     const open = await invoice(of)
     const noted = await note(of, 'jonas', 20_000)
 
-    const listed = await http()
-      .get(`/cash-notes/${noted.id}/invoices`)
-      .set('x-test-identity', of.office)
-      .expect(200)
-
-    expect((listed.body as { restricted: boolean }).restricted).toBe(false)
-
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
       .send({ documentId: open.id, on: today })
-      .expect(201)
-
-    expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [20_000] })
-    expect(await openOf(of, open.id)).toBe(0)
-  })
-
-  it('keeps the line that took a note whose credit was paid back, and its refund', async () => {
-    const of = await business('Elektro Vierundzwanzig GmbH')
-    const open = await invoice(of)
-    const noted = await note(of, 'jonas', 20_000)
-
-    await http()
-      .post(`/cash-notes/${noted.id}/taking`)
-      .set('x-test-identity', of.office)
-      .send({ documentId: open.id, on: today })
-      .expect(201)
-
-    const { rows } = await admin.query<{ id: string }>(
-      'select id from payments where tenant_id = $1 and reversed_at is null',
-      [of.id],
-    )
-
-    await http()
-      .post(`/payments/${rows[0]?.id ?? ''}/refunds`)
-      .set('x-test-identity', of.office)
-      .send({ amountCents: 1_400, on: today })
-      .expect(201)
-
-    const [line] = (await book(of)).lines
-    const refused = await http()
-      .post(`/cash-book/${line?.id ?? ''}/reversal`)
-      .set('x-test-identity', of.office)
       .expect(422)
 
-    expect((refused.body as { message: string }).message).toContain('zurückgezahlt')
-    expect((await book(of)).lines).toHaveLength(1)
-    expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [20_000] })
+    expect(await spreadOf(of)).toEqual({ onInvoices: [], paid: [] })
+    expect((await book(of)).notes.map((item) => item.id)).toEqual([noted.id])
   })
 
   it('names the invoices of a note only to whoever takes it, and only while it is open', async () => {

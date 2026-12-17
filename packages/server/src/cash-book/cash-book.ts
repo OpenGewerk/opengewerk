@@ -583,16 +583,7 @@ export async function reverseCashEntry(
 
   if (found.paymentId !== null) {
     try {
-      // In place of a line, a note keeps its refunds on the payment written
-      // for it; on its own, a line is not reversed past one.
-      await reversePayment(
-        tx,
-        tenantId,
-        found.paymentId,
-        today,
-        noteStays ? {} : { refundedCents: 0 },
-        true,
-      )
+      await reversePayment(tx, tenantId, found.paymentId, today, {}, true)
     } catch (error) {
       if (error instanceof PaymentRefused) {
         throw new CashBookRefused(error.message)
@@ -840,10 +831,8 @@ export async function takeCashNote(
       '',
       'transit',
       // Cash the technician has in hand: taken also for a customer marked
-      // deleted or restricted since, as credit that is only paid back, and
-      // what goes beyond the invoice is credit as well (#1289), worked out
-      // under the lock of the invoice.
-      { upToOpen: true },
+      // deleted or restricted since, as credit that is only paid back.
+      {},
     )
 
     paymentId = payment.id

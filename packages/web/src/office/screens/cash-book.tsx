@@ -996,15 +996,14 @@ function TakeDialog({
           </div>
           <p className="m-0 text-[13px] leading-normal text-ink-muted">{takeHint}</p>
           <p className="m-0 text-[13px] leading-normal text-ink-muted">
-            Ohne Rechnung, und was über die Rechnung hinausgeht, wird Guthaben des Kunden, wie eine
-            Überzahlung. Stimmt der Betrag nicht, entfernt der Monteur seinen Vermerk und vermerkt
-            neu.
+            Ohne Rechnung wird der Betrag Guthaben des Kunden, wie eine Überzahlung. Stimmt der
+            Betrag nicht, entfernt der Monteur seinen Vermerk und vermerkt neu.
           </p>
           {open.data?.restricted ? (
             <p className="m-0 rounded-[4px] bg-surface-sunken px-[11px] py-[9px] text-[13px] leading-normal">
-              Der Kunde ist nach einer Löschanfrage gesperrt. Das Geld kommt auf eine seiner offenen
-              Rechnungen; was darüber hinausgeht oder ohne Rechnung entgegengenommen wird, ist sein
-              Guthaben und wird ihm zurückgezahlt.
+              Der Kunde ist nach einer Löschanfrage gesperrt. Seine offenen Rechnungen stehen zur
+              Wahl; ohne Rechnung entgegengenommen, ist das Geld sein Guthaben und wird ihm
+              zurückgezahlt.
             </p>
           ) : null}
           {/* Taken without the invoices of the customer known, the money would

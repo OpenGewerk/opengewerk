@@ -1108,10 +1108,8 @@ export async function recordPayment(
    * then only paid back to him. Recorded again, it keeps the day it came in
    * on, which a discount asks about later, and is booked from `bookedFrom`,
    * the day of the cancellation, so that the journal moves nothing before.
-   * With `upToOpen` a share puts on its invoice no more than is open, worked
-   * out under the lock of the invoice, and the rest is credit (#1289).
    */
-  recordedAgain: { readonly bookedFrom?: IsoDate; readonly upToOpen?: boolean } | null = null,
+  recordedAgain: { readonly bookedFrom?: IsoDate } | null = null,
 ): Promise<RecordedPayment> {
   const key = requestKey(input.key, tenantId, keyScope)
   const problem = paymentProblem(input, today)
@@ -1241,16 +1239,7 @@ export async function recordPayment(
 
     const open = await openOf(tx, invoice)
 
-    // Cash in hand taken onto an invoice (#1289): what goes beyond it is
-    // credit. An invoice paid off in the meantime takes nothing and refuses.
-    const asked =
-      recordedAgain?.upToOpen === true && share.amountCents > open && open > 0
-        ? { ...share, amountCents: open }
-        : share
-
-    shares[index] = asked
-
-    if (asked.amountCents > open) {
+    if (share.amountCents > open) {
       throw new PaymentRefused(
         `So viel fordert die Rechnung ${invoice.number ?? ''} nicht mehr. Offen ist noch ` +
           `${euros(open)}.`,
@@ -1263,8 +1252,8 @@ export async function recordPayment(
       { number: invoice.number, paymentTerm: invoice.content.paymentTerm },
       {
         receivedOn,
-        amountCents: asked.amountCents,
-        discountCents: asked.discountCents ?? 0,
+        amountCents: share.amountCents,
+        discountCents: share.discountCents ?? 0,
         openCents: open,
         ...(await earlierOf(tx, invoice)),
       },
@@ -1846,12 +1835,7 @@ export async function reversePayment(
   tenantId: TenantId,
   paymentId: string,
   today: IsoDate,
-  confirmed: {
-    readonly creditCents?: unknown
-    readonly releasedCents?: unknown
-    /** What was paid back of it, as the one reversing it knows it. */
-    readonly refundedCents?: number
-  } = {},
+  confirmed: { readonly creditCents?: unknown; readonly releasedCents?: unknown } = {},
   /** Whether the cash book reverses it, with its line (#336). */
   fromCashBook = false,
 ): Promise<Payment> {
@@ -1928,21 +1912,6 @@ export async function reversePayment(
     ) {
       throw new PaymentRefused(
         'Aus der Zahlung ist inzwischen etwas verrechnet oder zurückgezahlt worden. Bitte die Seite neu laden und noch einmal stornieren.',
-      )
-    }
-  }
-
-  // The cash book says nothing of a refund (#1289): what was paid back left
-  // the bank, and its reversal would book it back in.
-  if (confirmed.refundedCents !== undefined) {
-    const [refunded] = await tx
-      .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
-      .from(paymentAllocations)
-      .where(and(eq(paymentAllocations.paymentId, found.id), eq(paymentAllocations.kind, 'refund')))
-
-    if (Number(refunded?.cents ?? 0) !== confirmed.refundedCents) {
-      throw new PaymentRefused(
-        'Aus dieser Zahlung ist schon Geld zurückgezahlt worden, und das hat die Bank verlassen. Ein Storno würde die Rückzahlung mit zurückbuchen, deshalb wird nicht storniert.',
       )
     }
   }
