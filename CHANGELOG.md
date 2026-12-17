@@ -9,6 +9,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Hinweis auf die Solarpflicht im Angebot einer PV-Anlage (#1295). Ein Angebot über eine PV-Anlage an einem Objekt in
+  Deutschland hat jetzt eine Karte mit der Solarpflicht des Landes, gelesen aus dem Recht der Länder im Fundament. Sie
+  steht neben dem festgeschriebenen Angebot und im Entwurf unter den Positionen, weil der Kopf des Entwurfs die ganze
+  Breite braucht. Das Büro wählt den Anlass, also Neubau, Dachsanierung, Parkplatz oder was das Gesetz des Landes
+  sonst kennt, und die Karte nennt je Nutzung, ab wann die Pflicht gilt und, wo das Gesetz es nennt, bis wann, ab
+  welcher Fläche oder Zahl der Stellplätze, den Mindestanteil der Fläche, den Nachweis mit seiner Frist, wo das Gesetz
+  einen verlangt, und die Fundstelle. Als Angebot über eine PV-Anlage zählt eines, dessen Anlage eine PV-Anlage ist,
+  oder eines ohne Anlage mit einer Position zum Nullsteuersatz; eines, dessen Anlage ein Speicher ist, zählt nicht.
+  Das Land ist das am Objekt eingetragene oder das seiner Postleitzahl, und das Objekt ist das des Angebots, sonst das
+  seiner Anlage oder seines Auftrags. Gespeichert wird der Anlass nicht, denn die Karte ist eine Information fürs
+  Gespräch mit dem Kunden: Ob die Pflicht greift, entscheidet der Betrieb.
 - Bildungsurlaub als Art einer Abwesenheit (#1294). Neben Urlaub und Krankheit gibt es jetzt Bildungsurlaub in den
   Ländern mit einem Gesetz; Bayern hat keines, Sachsen folgt, sobald sein Gesetz von 2027 amtlich gelesen ist. Was gilt,
   kommt aus dem Recht der Länder im Fundament: die Tage je Zeitraum, ob der Zeitraum ein oder zwei Jahre dauert und wo er

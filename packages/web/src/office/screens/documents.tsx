@@ -77,6 +77,7 @@ import {
 import { QuoteContractCard } from './contract-card.js'
 import { CorrectionCard } from './correction-card.js'
 import { OfferDeclineCard, useOfferDecline } from './offer-decline.js'
+import { SolarDutyCard, useSolarDuty } from './solar-duty.js'
 import { DraftFrame, FixedFrame } from './document-frame.js'
 import { useGrossByDocument } from './document-gross.js'
 import { HeaderCard } from './document-head.js'
@@ -591,6 +592,8 @@ function DocumentView({ document }: { readonly document: RecordState }) {
   const successors = useRelated('documents', 'predecessorDocumentId', documentId)
   // An offer the customer turned down (#841): no successor until the mark is taken back.
   const declined = useOfferDecline(documentId)
+  // The solar duty of the site's state, beside a quote for a PV system (#1295).
+  const solar = useSolarDuty(document)
   const allDocuments = useRecords('documents')
   const sources = useRecords('document_sources')
   const signature = useSignature(documentId)
@@ -936,6 +939,13 @@ function DocumentView({ document }: { readonly document: RecordState }) {
               source={corrected}
             />
             <InstructionsCard document={document} />
+            {solar ? (
+              // Under the lines and not beside the draft: the form of its
+              // head needs the whole width (#1315).
+              <div className="max-w-[560px]">
+                <SolarDutyCard duty={solar} />
+              </div>
+            ) : null}
           </>
         )}
         {eInvoice}
@@ -1009,6 +1019,7 @@ function DocumentView({ document }: { readonly document: RecordState }) {
               <PaymentsCard key={documentId} documentId={documentId} kind={kind} />
             ) : null}
             {mail}
+            {solar ? <SolarDutyCard duty={solar} /> : null}
             {kind === 'quote' && status === 'issued' && !declined ? (
               <QuoteContractCard quoteId={documentId} />
             ) : null}
