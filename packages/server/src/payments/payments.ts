@@ -131,12 +131,14 @@ async function earlierPayment(
 
   // Written in the same transaction, they carry the same moment as the
   // payment, compared in the database: a JavaScript date drops the microseconds.
+  // Its shares only: a claim covered with it at once (#1318) is no share.
   const first = await tx
     .select()
     .from(paymentAllocations)
     .where(
       and(
         eq(paymentAllocations.paymentId, earlier.id),
+        eq(paymentAllocations.kind, 'invoice'),
         sql`${paymentAllocations.createdAt} = (select p.created_at from payments p where p.id = ${earlier.id})`,
       ),
     )
@@ -1967,6 +1969,66 @@ export async function setOffClaim(
   }
 
   return asAllocation(row)
+}
+
+/**
+ * What a customer paid back of a claim on him (#1318), recorded at the claim:
+ * a payment of his to the bank that covers it at once, in the same
+ * transaction. Also of a customer restricted on a request for deletion, who
+ * takes no new credit otherwise and is in no list to choose: the money pays
+ * what he owes, and nothing of it is left as credit. Under one key, sent
+ * again after a lost answer, it is recorded once.
+ */
+export async function repayClaim(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  claimPaymentId: string,
+  input: { readonly amountCents: unknown; readonly receivedOn: unknown; readonly key?: unknown },
+  today: IsoDate,
+): Promise<RecordedPayment> {
+  const [claimed] = isUuid(claimPaymentId)
+    ? await tx
+        .select({ id: payments.id, customerId: payments.customerId })
+        .from(payments)
+        .where(and(eq(payments.id, claimPaymentId as never), eq(payments.refundsKept, true)))
+    : []
+
+  if (!claimed) {
+    throw new PaymentRefused('Diese Forderung gibt es nicht.')
+  }
+
+  // Money in hand for what he owes, no credit he keeps: recorded like money
+  // taken again, which a restricted customer gets as well, and covering the
+  // claim before the transaction ends, or neither is written.
+  const recorded = await recordPayment(
+    tx,
+    tenantId,
+    {
+      customerId: claimed.customerId,
+      amountCents: input.amountCents,
+      receivedOn: input.receivedOn,
+      shares: [],
+      key: input.key,
+    },
+    today,
+    'claim-repayment',
+    'bank',
+    {},
+  )
+  const allocation = await setOffClaim(
+    tx,
+    tenantId,
+    recorded.payment.id,
+    {
+      claimPaymentId: claimed.id,
+      amountCents: input.amountCents,
+      on: input.receivedOn,
+      key: input.key,
+    },
+    today,
+  )
+
+  return { payment: recorded.payment, allocations: [...recorded.allocations, allocation] }
 }
 
 /**

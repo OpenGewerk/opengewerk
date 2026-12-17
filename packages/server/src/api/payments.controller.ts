@@ -22,6 +22,7 @@ import {
   recordPaymentOn,
   refundCredit,
   reversePayment,
+  repayClaim,
   setOffClaim,
   setOffCredit,
 } from '../payments/payments.js'
@@ -201,6 +202,37 @@ export class OpenPaymentsController {
             documentId: values['documentId'],
             amountCents: values['amountCents'],
             on: values['on'],
+            key: values['key'],
+          },
+          todayInGermany(),
+        ),
+      ),
+    )
+  }
+
+  /** Records what the customer paid back of a claim on him, covering it (#1318). */
+  @Post(':paymentId/repayments')
+  @RequiresPermission('payment.write')
+  repay(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('paymentId') paymentId: string,
+    @Body() body: unknown,
+  ) {
+    if (!isUuid(paymentId)) {
+      throw new NotFoundException()
+    }
+
+    const values = pick(body, ['amountCents', 'receivedOn', 'key'] as const)
+
+    return refusedAsAnswer(() =>
+      this.database.forTenant(identity, (tx) =>
+        repayClaim(
+          tx,
+          identity.tenantId,
+          paymentId,
+          {
+            amountCents: values['amountCents'],
+            receivedOn: values['receivedOn'],
             key: values['key'],
           },
           todayInGermany(),

@@ -516,7 +516,7 @@ describe('a payment', () => {
     await http().get('/payments/open-items').set('x-test-identity', technician).expect(403)
     await http().post('/payments').set('x-test-identity', technician).send({}).expect(403)
 
-    for (const path of ['set-offs', 'claim-set-offs', 'refunds', 'reversal']) {
+    for (const path of ['set-offs', 'claim-set-offs', 'repayments', 'refunds', 'reversal']) {
       await http()
         .post(`/payments/${paymentId}/${path}`)
         .set('x-test-identity', technician)

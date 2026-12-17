@@ -222,7 +222,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   einer Barzahlung schon etwas zurückgezahlt, nahm das Storno der Zeile auch die Rückzahlung aus dem Journal, obwohl
   das Geld die Bank verlassen hatte. Jetzt bleibt die Rückzahlung stehen, und der Betrag wird eine Forderung an den
   Kunden: Sie steht unter den offenen Posten und in der Kundenakte, wird mit einem Guthaben des Kunden verrechnet
-  (`POST /payments/:id/claim-set-offs`) und hält ihn vor dem Löschen fest, solange sie offen ist. Die Migration 0192
+  (`POST /payments/:id/claim-set-offs`) oder an ihr wird erfasst, was er zurückzahlt
+  (`POST /payments/:id/repayments`, deckt sie gleich, auch bei einem gesperrten Kunden), und sie hält ihn vor dem
+  Löschen fest, solange sie offen ist. Die Migration 0192
   bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Eine Zahlung, die eine Forderung an einen
   inzwischen gelöschten Kunden deckt, wird nicht storniert, sonst stünde die Forderung wieder offen; ebenso keine Zeile
   eines gelöschten Kunden, aus deren Zahlung etwas zurückgezahlt ist. Einen Kunden mit offener Forderung lässt

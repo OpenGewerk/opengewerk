@@ -159,6 +159,17 @@ export function setOffClaim(
   })
 }
 
+/** Records what a customer paid back of a claim on him; it covers the claim at once (#1318). */
+export function repayClaim(
+  claimPaymentId: string,
+  repayment: { readonly amountCents: number; readonly receivedOn: IsoDate; readonly key: string },
+): Promise<unknown> {
+  return request(`/payments/${encodeURIComponent(claimPaymentId)}/repayments`, {
+    method: 'POST',
+    body: JSON.stringify(repayment),
+  })
+}
+
 /** Records that a credit was paid back from the bank. */
 export function refundCredit(
   paymentId: string,

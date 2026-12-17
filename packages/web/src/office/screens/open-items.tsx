@@ -38,6 +38,7 @@ import {
   type OpenInvoice,
   recordPayment,
   refundCredit,
+  repayClaim,
   reversePayment,
   setOffClaim,
   setOffCredit,
@@ -138,6 +139,7 @@ type Asking =
   | { readonly kind: 'refund'; readonly credit: Credit }
   | { readonly kind: 'reverse'; readonly credit: Credit }
   | { readonly kind: 'claim'; readonly claim: Claim }
+  | { readonly kind: 'repay'; readonly claim: Claim }
 
 /**
  * The open items of the business (#327): every issued invoice until it is
@@ -309,6 +311,9 @@ export function OpenItemsScreen() {
               onCover={(claim) => {
                 setAsking({ kind: 'claim', claim })
               }}
+              onRepay={(claim) => {
+                setAsking({ kind: 'repay', claim })
+              }}
               onSetOff={(credit) => {
                 setAsking({ kind: 'set-off', credit })
               }}
@@ -333,6 +338,9 @@ export function OpenItemsScreen() {
       ) : null}
       {asking?.kind === 'claim' ? (
         <ClaimSetOffDialog claim={asking.claim} onClose={close} onDone={close} />
+      ) : null}
+      {asking?.kind === 'repay' ? (
+        <ClaimRepaymentDialog claim={asking.claim} onClose={close} onDone={close} />
       ) : null}
       {asking?.kind === 'reverse' ? (
         <ReversePaymentDialog
@@ -460,6 +468,7 @@ function ItemsTable({
   claims,
   mayWrite,
   onCover,
+  onRepay,
   onSetOff,
   onRefund,
   onReverse,
@@ -469,6 +478,7 @@ function ItemsTable({
   readonly claims: readonly Claim[]
   readonly mayWrite: boolean
   readonly onCover: (claim: Claim) => void
+  readonly onRepay: (claim: Claim) => void
   readonly onSetOff: (credit: Credit) => void
   readonly onRefund: (credit: Credit) => void
   readonly onReverse: (credit: Credit) => void
@@ -552,7 +562,9 @@ function ItemsTable({
             </>
           ),
           right: <span className="numeric font-semibold">{euros(claim.openCents)}</span>,
-          ...(mayWrite ? { actions: <CoverAction claim={claim} onCover={onCover} /> } : {}),
+          ...(mayWrite
+            ? { actions: <CoverAction claim={claim} onCover={onCover} onRepay={onRepay} /> }
+            : {}),
         })),
       ]}
       note={note}
@@ -659,7 +671,7 @@ function ItemsTable({
               {centsAsInput(claim.openCents)}
             </Cell>
             <Cell className="text-right">
-              {mayWrite ? <CoverAction claim={claim} onCover={onCover} /> : null}
+              {mayWrite ? <CoverAction claim={claim} onCover={onCover} onRepay={onRepay} /> : null}
             </Cell>
           </tr>
         ))}
@@ -671,20 +683,33 @@ function ItemsTable({
 function CoverAction({
   claim,
   onCover,
+  onRepay,
 }: {
   readonly claim: Claim
   readonly onCover: (claim: Claim) => void
+  readonly onRepay: (claim: Claim) => void
 }) {
   return (
-    <Button
-      size="small"
-      aria-label={`Forderung an ${claim.customerName} verrechnen`}
-      onClick={() => {
-        onCover(claim)
-      }}
-    >
-      Verrechnen
-    </Button>
+    <span className="inline-flex flex-wrap justify-end gap-1.5">
+      <Button
+        size="small"
+        aria-label={`Forderung an ${claim.customerName} verrechnen`}
+        onClick={() => {
+          onCover(claim)
+        }}
+      >
+        Verrechnen
+      </Button>
+      <Button
+        size="small"
+        aria-label={`Zahlung zur Forderung an ${claim.customerName} erfassen`}
+        onClick={() => {
+          onRepay(claim)
+        }}
+      >
+        Zahlung erfassen
+      </Button>
+    </span>
   )
 }
 
@@ -1685,6 +1710,158 @@ export function ClaimSetOffDialog({
 }
 
 /**
+ * What the customer paid back of a claim on him (#1318), as the board
+ * "Offene Posten, Zahlung zur Forderung erfassen" draws it: recorded at the
+ * claim, it covers it at once. Also for a restricted customer, who is in no
+ * list to choose from.
+ */
+export function ClaimRepaymentDialog({
+  claim,
+  onClose,
+  onDone,
+}: {
+  readonly claim: Claim
+  readonly onClose: () => void
+  readonly onDone: () => void
+}) {
+  const queries = useQueryClient()
+  const open = useQuery({
+    queryKey: [...openItemsKey, claim.customerId, 'form'],
+    queryFn: () => openItems(claim.customerId),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
+  })
+  // Drawn once: a repayment sent again after a lost answer is recorded once.
+  const [key] = useState(uuidv7)
+  // What was sent when no answer came, sent again exactly so.
+  const [unclear, setUnclear] = useState<Parameters<typeof repayClaim>[1] | null>(null)
+  const [amount, setAmount] = useState(() => centsAsInput(claim.openCents))
+  const [on, setOn] = useState<string>(() => today())
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  // Closed while it is open whether the last request arrived: the lists
+  // load again and show whether it did.
+  function close() {
+    if (unclear !== null) {
+      paymentsChanged(queries)
+    }
+
+    onClose()
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+
+    if (unclear !== null) {
+      await send(unclear)
+
+      return
+    }
+
+    const amountCents = parseEuros(amount)
+    const found =
+      (amountCents === null || !Number.isInteger(amountCents) || amountCents <= 0
+        ? 'Der Betrag ist ein Betrag in Euro und Cent über null.'
+        : null) ??
+      (amountCents !== null && amountCents > claim.openCents
+        ? `So viel ist von der Forderung nicht offen. Offen ist noch ${euros(claim.openCents)}.`
+        : null) ??
+      (on < claim.reversedOn
+        ? 'Der Tag liegt nicht vor dem Storno, aus dem die Forderung stammt.'
+        : null) ??
+      (on > today() ? 'Der Tag liegt nicht in der Zukunft.' : null)
+
+    setProblem(found)
+
+    if (found !== null || amountCents === null) {
+      return
+    }
+
+    await send({ amountCents, receivedOn: on as IsoDate, key })
+  }
+
+  async function send(body: Parameters<typeof repayClaim>[1]) {
+    setBusy(true)
+
+    try {
+      await repayClaim(claim.paymentId, body)
+      paymentsChanged(queries)
+      onDone()
+    } catch (error) {
+      setBusy(false)
+
+      if (answeredNo(error)) {
+        setUnclear(null)
+        setProblem(problemOf(error))
+        paymentsChanged(queries)
+      } else {
+        setUnclear(body)
+        setProblem(unclearSentence(error))
+      }
+    }
+  }
+
+  return (
+    <Dialog title="Zahlung zur Forderung erfassen" onClose={busy ? ignore : close} width={520}>
+      <form onSubmit={(event) => void save(event)} noValidate>
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <p className="m-0 text-[14px]">
+            {`Forderung an ${claim.customerName}: ${euros(claim.openCents)} offen, zurückgezahlt aus der Zahlung vom ${date(claim.receivedOn)}, die seitdem storniert ist.`}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-[170px_170px]">
+            <Field
+              label="Betrag in Euro"
+              required
+              starred
+              numeric
+              inputMode="decimal"
+              disabled={unclear !== null}
+              value={amount}
+              onChange={(event) => {
+                setAmount(event.target.value)
+                setProblem(null)
+              }}
+            />
+            <Field
+              label="Eingegangen am"
+              type="date"
+              required
+              starred
+              min={claim.reversedOn}
+              max={today()}
+              disabled={unclear !== null}
+              value={on}
+              onChange={(event) => {
+                setOn(event.target.value)
+                setProblem(null)
+              }}
+            />
+          </div>
+          <Facts>
+            <Fact label="Auf Konto">{bankOf(open.data)}</Fact>
+          </Facts>
+          <p className="m-0 text-[13px] leading-normal text-ink-muted">
+            Erfasst wird, was der Kunde von der Forderung überwiesen hat. Die Zahlung deckt sie
+            gleich, auch bei einem gesperrten Kunden.
+          </p>
+          <Problem>{problem}</Problem>
+          <DialogActions>
+            <Button onClick={close} disabled={busy}>
+              Abbrechen
+            </Button>
+            <Button type="submit" tone="primary" icon={Check} disabled={busy}>
+              {unclear === null ? 'Zahlung buchen' : 'Noch einmal senden'}
+            </Button>
+          </DialogActions>
+        </fieldset>
+      </form>
+    </Dialog>
+  )
+}
+
+/**
  * Reversing a payment recorded by mistake, as a whole: every invoice it went
  * to is open again by that much, and its bookings stay in the journal with
  * their reversals.
@@ -1933,6 +2110,9 @@ export function OpenItemsCard({ customerId }: { readonly customerId: string }) {
                       onCover={(chosen) => {
                         setAsking({ kind: 'claim', claim: chosen })
                       }}
+                      onRepay={(chosen) => {
+                        setAsking({ kind: 'repay', claim: chosen })
+                      }}
                     />
                   </div>
                 ) : null}
@@ -1989,6 +2169,9 @@ export function OpenItemsCard({ customerId }: { readonly customerId: string }) {
       ) : null}
       {asking?.kind === 'claim' ? (
         <ClaimSetOffDialog claim={asking.claim} onClose={close} onDone={close} />
+      ) : null}
+      {asking?.kind === 'repay' ? (
+        <ClaimRepaymentDialog claim={asking.claim} onClose={close} onDone={close} />
       ) : null}
     </Panel>
   )

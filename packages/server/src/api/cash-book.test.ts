@@ -1455,6 +1455,72 @@ describe('cash noted at a job', () => {
     expect((refused.body as { message: string }).message).toContain('inzwischen gelöscht')
   })
 
+  it('is paid back at the claim, covering it at once, also by a restricted customer (#1318)', async () => {
+    const of = await business('Elektro Neunundzwanzig GmbH')
+    const noted = await note(of, 'jonas', 5_000)
+    const taken = await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: today })
+      .expect(201)
+    const line = taken.body as { id: string; paymentId: string }
+
+    await http()
+      .post(`/payments/${line.paymentId}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, on: today })
+      .expect(201)
+    await http()
+      .post(`/cash-book/${line.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+    await restrict(of)
+
+    const count = async () =>
+      Number(
+        (
+          await admin.query<{ n: string }>(
+            'select count(*) as n from payments where tenant_id = $1',
+            [of.id],
+          )
+        ).rows[0]?.n,
+      )
+    const before = await count()
+
+    // More than he owes is no repayment: nothing is written.
+    const refused = await http()
+      .post(`/payments/${line.paymentId}/repayments`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_500, receivedOn: today, key: newId<'payment'>() })
+      .expect(422)
+
+    expect((refused.body as { message: string }).message).toContain('Offen ist noch 20,00')
+    expect(await count()).toBe(before)
+
+    const key = newId<'payment'>()
+
+    for (let round = 0; round < 2; round += 1) {
+      await http()
+        .post(`/payments/${line.paymentId}/repayments`)
+        .set('x-test-identity', of.office)
+        .send({ amountCents: 2_000, receivedOn: today, key })
+        .expect(201)
+    }
+
+    expect(await count()).toBe(before + 1)
+
+    const items = (
+      await http()
+        .get(`/payments/open-items?customerId=${of.customerId}`)
+        .set('x-test-identity', of.office)
+        .expect(200)
+    ).body as { claims: unknown[]; credits: unknown[] }
+
+    expect(items.claims).toEqual([])
+    expect(items.credits).toEqual([])
+    expect(await balanceOf(of, '1200')).toBe(0)
+  })
+
   it('covers a claim only with a credit of the same customer, in the same business', async () => {
     const of = await business('Elektro Fünfundzwanzig GmbH')
     const noted = await note(of, 'jonas', 5_000)
