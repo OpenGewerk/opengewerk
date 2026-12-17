@@ -1974,10 +1974,12 @@ export async function setOffClaim(
 /**
  * What a customer paid back of a claim on him (#1318), recorded at the claim:
  * a payment of his to the bank that covers it at once, in the same
- * transaction. Also of a customer restricted on a request for deletion, who
- * takes no new credit otherwise and is in no list to choose: the money pays
- * what he owes, and nothing of it is left as credit. Under one key, sent
- * again after a lost answer, it is recorded once.
+ * transaction, as far as it is still open. What goes beyond is his credit,
+ * as with any payment: the money came in, also while another credit covered
+ * the claim in the meantime. Also of a customer restricted on a request for
+ * deletion, who is in no list to choose: what is left of it is then only paid
+ * back to him, like cash a technician took. Under one key, sent again after a
+ * lost answer, it is recorded once.
  */
 export async function repayClaim(
   tx: TenantTransaction,
@@ -2015,13 +2017,45 @@ export async function repayClaim(
     'bank',
     {},
   )
+  // Sent again after a lost answer: what the first request wrote.
+  const allocationKey = requestKey(input.key, tenantId)
+  const [earlier] =
+    allocationKey === null
+      ? []
+      : await tx
+          .select()
+          .from(paymentAllocations)
+          .where(eq(paymentAllocations.id, allocationKey as never))
+
+  if (earlier) {
+    return {
+      payment: recorded.payment,
+      allocations: [...recorded.allocations, asAllocation(earlier)],
+    }
+  }
+
+  // As far as the claim is still open, under its lock, the one every set-off
+  // against it takes first.
+  await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(eq(payments.id, claimed.id))
+    .for('no key update')
+
+  const [claim] = await claimsOf(tx, undefined, claimed.id)
+  const covering = Math.min(recorded.payment.amountCents, claim?.openCents ?? 0)
+
+  if (covering === 0) {
+    return recorded
+  }
+
   const allocation = await setOffClaim(
     tx,
     tenantId,
     recorded.payment.id,
     {
       claimPaymentId: claimed.id,
-      amountCents: input.amountCents,
+      amountCents: covering,
       on: input.receivedOn,
       key: input.key,
     },
@@ -2183,14 +2217,19 @@ export async function reversePayment(
         )
     : []
 
-  // Booked with tax given back, its booking has more accounts than the two of
-  // a refund: under accrual accounting a part of releases books nothing.
+  // A refund that stays books receivables against the bank and nothing else.
+  // One that gave back a part of releases may book tax or revenue with it,
+  // which the reversal of the releases would take back without it (#1319).
   const taxed = refunds.filter((refund) => refund.returnedSplit !== null)
-  const [withTax] =
+  const lines =
     taxed.length === 0
       ? []
       : await tx
-          .select({ entryId: journalEntries.id })
+          .select({
+            chart: journalEntries.chart,
+            bookedOn: journalEntries.bookedOn,
+            account: journalLines.account,
+          })
           .from(journalEntries)
           .innerJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
           .where(
@@ -2199,12 +2238,19 @@ export async function reversePayment(
               eq(journalEntries.kind, 'regular'),
             ),
           )
-          .groupBy(journalEntries.id)
-          .having(sql`count(distinct ${journalLines.account}) > 2`)
+  const beyond = lines.some((line) => {
+    const chart = line.chart as Chart
+    const day = line.bookedOn as IsoDate
 
-  if (withTax !== undefined) {
+    return (
+      line.account !== accountFor(chart, 'receivables', day).number &&
+      line.account !== accountFor(chart, 'bank', day).number
+    )
+  })
+
+  if (beyond) {
     throw new PaymentRefused(
-      'Aus dieser Zahlung ist Guthaben aus einer Rechnungskorrektur zurückgezahlt worden, mit der Umsatzsteuer darauf. Ein Storno ließe diese Steuer stehen, während die Korrektur zurückgeht; deshalb wird nicht storniert (#1319).',
+      'Aus dieser Zahlung ist Guthaben aus einer Rechnungskorrektur zurückgezahlt worden, und die Rückzahlung hat dabei Erlös oder Umsatzsteuer gebucht. Ein Storno ließe diese Buchung stehen, während die Korrektur zurückgeht; deshalb wird nicht storniert (#1319).',
     )
   }
 

@@ -1771,12 +1771,8 @@ export function ClaimRepaymentDialog({
 
     const amountCents = parseEuros(amount)
     const found =
-      (current === undefined ? 'Die Forderung ist inzwischen gedeckt.' : null) ??
       (amountCents === null || !Number.isInteger(amountCents) || amountCents <= 0
         ? 'Der Betrag ist ein Betrag in Euro und Cent über null.'
-        : null) ??
-      (amountCents !== null && amountCents > openCents
-        ? `So viel ist von der Forderung nicht offen. Offen ist noch ${euros(openCents)}.`
         : null) ??
       (on < claim.reversedOn
         ? 'Der Tag liegt nicht vor dem Storno, aus dem die Forderung stammt.'
@@ -1854,8 +1850,14 @@ export function ClaimRepaymentDialog({
           </Facts>
           <p className="m-0 text-[13px] leading-normal text-ink-muted">
             Erfasst wird, was der Kunde von der Forderung überwiesen hat. Die Zahlung deckt sie
-            gleich, auch bei einem gesperrten Kunden.
+            gleich, auch bei einem gesperrten Kunden; was darüber hinausgeht, wird sein Guthaben.
           </p>
+          {current === undefined ? (
+            <p className="m-0 text-[13px] leading-normal text-ink-muted" role="status">
+              Die Forderung ist inzwischen gedeckt. Was der Kunde überwiesen hat, wird ganz sein
+              Guthaben.
+            </p>
+          ) : null}
           <Problem>{problem}</Problem>
           <DialogActions>
             <Button onClick={close} disabled={busy}>

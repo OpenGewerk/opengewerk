@@ -43,6 +43,7 @@ import {
   refundCredit,
   requestKey,
   reversePayment,
+  setOffClaim,
 } from '../payments/payments.js'
 import { customerRestricted, notRestricted } from '../privacy/customer-erasure.js'
 
@@ -682,6 +683,7 @@ export async function rebookCashPayment(
 
   const account = old.account as PaymentAccount
   let again: string
+  let claimed: { readonly claimPaymentId: string | null; readonly amountCents: number }[] = []
 
   try {
     const { payment } = await recordPayment(
@@ -718,6 +720,21 @@ export async function rebookCashPayment(
     if (refundedCents > 0) {
       await refundCredit(tx, tenantId, again, { amountCents: refundedCents, on: today }, today)
     }
+
+    // What of it covered a claim (#1318) covers it again from the payment in
+    // its place, once the old one is reversed below.
+    claimed = await tx
+      .select({
+        claimPaymentId: paymentAllocations.claimPaymentId,
+        amountCents: paymentAllocations.amountCents,
+      })
+      .from(paymentAllocations)
+      .where(
+        and(
+          eq(paymentAllocations.paymentId, paymentId as never),
+          eq(paymentAllocations.kind, 'claim'),
+        ),
+      )
   } catch (error) {
     if (error instanceof PaymentRefused) {
       throw new CashBookRefused(error.message)
@@ -748,6 +765,24 @@ export async function rebookCashPayment(
     number,
   })
   await reverseCashEntry(tx, tenantId, line.id, today, true)
+
+  try {
+    for (const claim of claimed) {
+      await setOffClaim(
+        tx,
+        tenantId,
+        again,
+        { claimPaymentId: claim.claimPaymentId, amountCents: claim.amountCents, on: today },
+        today,
+      )
+    }
+  } catch (error) {
+    if (error instanceof PaymentRefused) {
+      throw new CashBookRefused(error.message)
+    }
+
+    throw error
+  }
 }
 
 /**

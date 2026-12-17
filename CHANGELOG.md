@@ -223,14 +223,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   das Geld die Bank verlassen hatte. Jetzt bleibt die Rückzahlung stehen, und der Betrag wird eine Forderung an den
   Kunden: Sie steht unter den offenen Posten und in der Kundenakte, wird mit einem Guthaben des Kunden verrechnet
   (`POST /payments/:id/claim-set-offs`) oder an ihr wird erfasst, was er zurückzahlt
-  (`POST /payments/:id/repayments`, deckt sie gleich, auch bei einem gesperrten Kunden), und sie hält ihn vor dem
-  Löschen fest, solange sie offen ist. Die Migration 0192
+  (`POST /payments/:id/repayments`, deckt sie gleich, so weit sie offen ist, auch bei einem gesperrten Kunden; der Rest
+  wird sein Guthaben), und sie hält ihn vor dem Löschen fest, solange sie offen ist. Die Umbuchung nach dem Storno
+  einer Schlussrechnung nimmt eine Verrechnung mit einer Forderung mit. Die Migration 0192
   bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Eine Zahlung, die eine Forderung an einen
   inzwischen gelöschten Kunden deckt, wird nicht storniert, sonst stünde die Forderung wieder offen; ebenso keine Zeile
   eines gelöschten Kunden, aus deren Zahlung etwas zurückgezahlt ist. Einen Kunden mit offener Forderung lässt
   `DELETE /customers/:id` nicht als gelöscht markieren, denn danach bekäme er kein Guthaben mehr, das sie deckt
   (#1320). Einschränkung: Hat
-  die Rückzahlung mit einer Rechnungskorrektur Umsatzsteuer gebucht, bei Ist-Versteuerung, lehnt das Storno ab, weil diese Steuer sonst stehen bliebe, während
+  die Rückzahlung mit einer Rechnungskorrektur Umsatzsteuer oder Erlös gebucht, bei Ist-Versteuerung oder an einer
+  Rechnung von vor dem Kontenrahmen, lehnt das Storno ab, weil diese Steuer sonst stehen bliebe, während
   die Korrektur zurückgeht; vorher ließ es sich stornieren, mit der falschen Rückbuchung der Bank. Wie das Storno in
   diesem Fall bucht, ist in #1319 offen.
 - Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab

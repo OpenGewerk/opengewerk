@@ -1254,7 +1254,7 @@ describe('the open items', () => {
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
-  it('record at a claim what the customer paid back, at most what is open (#1318)', async () => {
+  it('record at a claim what the customer paid back, also more than is open (#1318)', async () => {
     signedInAs()
     serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
     serverSays('GET', '/payments/open-items?customerId=c-2', {
@@ -1279,15 +1279,10 @@ describe('the open items', () => {
 
     expect((amount as HTMLInputElement).value).toBe('20,00')
 
+    expect(within(dialog).getByText(/was darüber hinausgeht, wird sein Guthaben/)).toBeDefined()
+
     await person.clear(amount)
     await person.type(amount, '25')
-    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
-
-    expect(await within(dialog).findByText(/Offen ist noch 20,00/)).toBeDefined()
-    expect(calls.some((call) => call.method === 'POST')).toBe(false)
-
-    await person.clear(amount)
-    await person.type(amount, '20')
     await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
 
     await waitFor(() => {
@@ -1295,13 +1290,13 @@ describe('the open items', () => {
         {
           path: '/payments/p-5/repayments',
           method: 'POST',
-          body: { amountCents: 2_000, receivedOn: '2026-10-09', key: expect.any(String) },
+          body: { amountCents: 2_500, receivedOn: '2026-10-09', key: expect.any(String) },
         },
       ])
     })
   })
 
-  it('take a claim covered in the meantime as gone, and send nothing (#1318)', async () => {
+  it('say of a claim covered in the meantime that the money becomes credit (#1318)', async () => {
     signedInAs()
     serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
     serverSays('GET', '/payments/open-items?customerId=c-2', {
@@ -1322,11 +1317,11 @@ describe('the open items', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Zahlung zur Forderung erfassen' })
 
-    await within(dialog).findByText(/0,00\s€ offen/)
-    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
-
-    expect(await within(dialog).findByText('Die Forderung ist inzwischen gedeckt.')).toBeDefined()
-    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+    expect(
+      await within(dialog).findByText(
+        /inzwischen gedeckt\. Was der Kunde überwiesen hat, wird ganz sein/,
+      ),
+    ).toBeDefined()
   })
 
   it('show a claim in the file of the customer, with its amount', async () => {
