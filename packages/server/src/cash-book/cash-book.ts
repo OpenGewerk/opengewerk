@@ -683,7 +683,7 @@ export async function rebookCashPayment(
 
   const account = old.account as PaymentAccount
   let again: string
-  let claimed: { readonly claimPaymentId: string | null; readonly amountCents: number }[] = []
+  let claimed: { readonly claimPaymentId: string | null; readonly amountCents: number }[]
 
   try {
     const { payment } = await recordPayment(
