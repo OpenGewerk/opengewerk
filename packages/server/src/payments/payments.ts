@@ -1846,7 +1846,12 @@ export async function reversePayment(
   tenantId: TenantId,
   paymentId: string,
   today: IsoDate,
-  confirmed: { readonly creditCents?: unknown; readonly releasedCents?: unknown } = {},
+  confirmed: {
+    readonly creditCents?: unknown
+    readonly releasedCents?: unknown
+    /** What was paid back of it, as the one reversing it knows it. */
+    readonly refundedCents?: number
+  } = {},
   /** Whether the cash book reverses it, with its line (#336). */
   fromCashBook = false,
 ): Promise<Payment> {
@@ -1923,6 +1928,21 @@ export async function reversePayment(
     ) {
       throw new PaymentRefused(
         'Aus der Zahlung ist inzwischen etwas verrechnet oder zurückgezahlt worden. Bitte die Seite neu laden und noch einmal stornieren.',
+      )
+    }
+  }
+
+  // The cash book says nothing of a refund (#1289): what was paid back left
+  // the bank, and its reversal would book it back in.
+  if (confirmed.refundedCents !== undefined) {
+    const [refunded] = await tx
+      .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+      .from(paymentAllocations)
+      .where(and(eq(paymentAllocations.paymentId, found.id), eq(paymentAllocations.kind, 'refund')))
+
+    if (Number(refunded?.cents ?? 0) !== confirmed.refundedCents) {
+      throw new PaymentRefused(
+        'Aus dem Guthaben dieser Zahlung ist schon Geld zurückgezahlt worden, und das hat die Bank verlassen. Ein Storno würde die Rückzahlung mit zurückbuchen, deshalb wird nicht storniert.',
       )
     }
   }
