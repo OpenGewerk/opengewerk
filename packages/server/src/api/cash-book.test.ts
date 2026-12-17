@@ -1311,7 +1311,7 @@ describe('cash noted at a job', () => {
     ['under cash accounting, which gave back tax with it', true],
     ['under accrual accounting, which booked no tax with it', false],
   ] as const)(
-    'keeps a refund out of a Rechnungskorrektur %s, or refuses (#1318)',
+    'keeps a refund out of an invoice correction %s, or refuses (#1318)',
     async (_, cash) => {
       const of = await business(`Elektro Siebenundzwanzig ${cash ? 'Ist' : 'Soll'} GmbH`)
 
@@ -1384,6 +1384,8 @@ describe('cash noted at a job', () => {
             ).body as { claims: { openCents: number }[] }
           ).claims,
         ).toEqual([expect.objectContaining({ openCents: 1_000 })])
+        // The money that left the bank stays gone from it.
+        expect(await balanceOf(of, '1200')).toBe(-1_000)
       }
     },
   )

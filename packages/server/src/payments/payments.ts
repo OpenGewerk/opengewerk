@@ -2005,13 +2005,15 @@ export async function reversePayment(
 
   // The customer first, before any invoice, the order in which recording a
   // payment and deleting a customer lock (#1318): a deletion at the same
-  // moment waits, and then sees the claim this one would open again.
+  // moment waits, and then sees the claim this one would open again. Shared,
+  // so that marking him deleted (for no key update) waits as well as erasing
+  // him (for update).
   const [owner] = await tx
     .select({ deletedAt: customers.deletedAt })
     .from(customers)
     .innerJoin(payments, eq(payments.customerId, customers.id))
     .where(eq(payments.id, paymentId as never))
-    .for('key share', { of: customers })
+    .for('share', { of: customers })
 
   // The invoices first, in the order of their keys, then the payment: the
   // order in which recording, setting off and issuing a final invoice lock
