@@ -334,6 +334,7 @@ describe('the cash book', () => {
     const listed = answers.get('GET /cash-notes/n-1/invoices')?.body as Record<string, unknown>
 
     serverSays('GET', '/cash-notes/n-1/invoices', { ...listed, restricted: true })
+    serverSays('POST', '/cash-notes/n-1/taking', {}, 201)
     mount()
 
     const person = userEvent.setup()
@@ -350,6 +351,19 @@ describe('the cash book', () => {
         /nach einer Löschanfrage gesperrt.*ohne Rechnung entgegengenommen, ist das Geld sein\s+Guthaben und wird ihm zurückgezahlt/s,
       ),
     ).toBeTruthy()
+
+    await person.selectOptions(within(dialog).getByLabelText(/^Auf die Rechnung/), 'd-242')
+    await person.click(within(dialog).getByRole('button', { name: 'Entgegennehmen und buchen' }))
+
+    await waitFor(() => {
+      expect(writes()).toEqual([
+        {
+          path: '/cash-notes/n-1/taking',
+          method: 'POST',
+          body: { documentId: 'd-242', on: '2026-10-09' },
+        },
+      ])
+    })
   })
 
   it('takes nothing on an answer that does not say whether the customer is restricted', async () => {
