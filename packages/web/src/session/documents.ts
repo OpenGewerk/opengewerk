@@ -210,6 +210,8 @@ export interface Spread {
     readonly takenOffBy?: string | null
   }[]
   readonly refundedCents: number
+  /** What of it covers a claim on the customer (#1318); missing from an older server. */
+  readonly claimedCents?: number
   readonly creditCents: number
   /** What Rechnungskorrekturen gave back to it (#330); missing from an older server. */
   readonly releasedCents?: number

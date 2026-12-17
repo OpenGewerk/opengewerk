@@ -36,12 +36,15 @@ import {
   payments,
 } from '../database/schema/index.js'
 import {
+  type OpenInvoice,
+  openItems,
   PaymentRefused,
   recordPayment,
   refundCredit,
   requestKey,
   reversePayment,
 } from '../payments/payments.js'
+import { customerRestricted, notRestricted } from '../privacy/customer-erasure.js'
 
 /**
  * The cash book of #336 (decided by Moritz on 15.12.2026): every movement of
@@ -213,6 +216,17 @@ async function nextNumber(tx: TenantTransaction): Promise<number> {
 }
 
 type EntryRow = typeof cashEntries.$inferSelect
+
+const rebookedPrefix = 'neu erfasst als Guthaben, Schlussrechnung '
+
+/**
+ * The text of the line a cancelled final invoice writes again (#336), with
+ * the number of the invoice, or without it for a customer restricted on a
+ * request for deletion (#1289), whose invoices no list names.
+ */
+function rebookedText(number: string | null): string {
+  return number === null ? `${rebookedPrefix}storniert` : `${rebookedPrefix}${number} storniert`
+}
 
 function asEntry(row: EntryRow, reversedBy: string | null): CashEntry {
   return {
@@ -521,7 +535,8 @@ export async function writeCashEntry(
  * opposite amount and reverses what it booked: the payment of an invoice paid
  * in cash with all of its bookings, the booking of every other kind. Money
  * from a technician goes back with its payment, and the note stands open
- * again, as money the technician still holds.
+ * again, as money the technician still holds. What the payment paid back of
+ * its credit stays (#1318): the customer owes it from then on.
  */
 export async function reverseCashEntry(
   tx: TenantTransaction,
@@ -569,7 +584,9 @@ export async function reverseCashEntry(
 
   if (found.paymentId !== null) {
     try {
-      await reversePayment(tx, tenantId, found.paymentId, today, {}, true)
+      // What it paid back stays paid back (#1318), unless a line in its place
+      // pays it back again from the payment written for it.
+      await reversePayment(tx, tenantId, found.paymentId, today, {}, true, !noteStays)
     } catch (error) {
       if (error instanceof PaymentRefused) {
         throw new CashBookRefused(error.message)
@@ -724,7 +741,7 @@ export async function rebookCashPayment(
     kind: line.kind as CashEntryKind,
     on: today,
     amountCents: line.amountCents,
-    text: `neu erfasst als Guthaben, Schlussrechnung ${cancelled} storniert`,
+    text: rebookedText(cancelled),
     paymentId: again,
     noteId: line.noteId,
     journalEntryId,
@@ -817,8 +834,10 @@ export async function takeCashNote(
       '',
       'transit',
       // Cash the technician has in hand: taken also for a customer marked
-      // deleted or restricted since, as credit that is only paid back.
-      {},
+      // deleted or restricted since, onto one of his invoices (#1289) or as
+      // credit that is only paid back. Of a restricted one, what goes beyond
+      // the invoice is that credit; of any other, the taking is refused.
+      (await customerRestricted(tx, job.customerId)) ? { upToOpen: true } : {},
     )
 
     paymentId = payment.id
@@ -853,6 +872,49 @@ export async function takeCashNote(
     }),
     null,
   )
+}
+
+/**
+ * The open invoices a note can be taken onto (#1289): those of the job's
+ * customer, also of one restricted on a request for deletion, whose invoices
+ * no list shows. The cash is in hand and pays what he owes; what goes
+ * beyond his invoice, or all of it taken without one, is credit that is
+ * paid back.
+ */
+export async function cashNoteInvoices(
+  tx: TenantTransaction,
+  noteId: string,
+  today: IsoDate,
+): Promise<{ readonly restricted: boolean; readonly invoices: readonly OpenInvoice[] }> {
+  if (!isUuid(noteId)) {
+    throw new CashBookRefused('Diesen Vermerk gibt es nicht.')
+  }
+
+  const [note] = await tx
+    .select({ jobId: cashNotes.jobId, takenAt: cashNotes.takenAt, deletedAt: cashNotes.deletedAt })
+    .from(cashNotes)
+    .where(eq(cashNotes.id, noteId as never))
+
+  if (!note || note.deletedAt !== null) {
+    throw new CashBookRefused('Diesen Vermerk gibt es nicht mehr; der Monteur hat ihn entfernt.')
+  }
+
+  if (note.takenAt !== null) {
+    throw new CashBookRefused('Dieses Geld hat das Büro schon entgegengenommen.')
+  }
+
+  const [job] = await tx
+    .select({ customerId: jobs.customerId })
+    .from(jobs)
+    .where(eq(jobs.id, note.jobId))
+
+  if (!job) {
+    throw new CashBookRefused('Den Auftrag dieses Vermerks gibt es nicht mehr.')
+  }
+
+  const { invoices } = await openItems(tx, today, job.customerId, { withRestricted: true })
+
+  return { restricted: await customerRestricted(tx, job.customerId), invoices }
 }
 
 /**
@@ -978,9 +1040,37 @@ export async function cashBookOf(
               // The invoice the line paid when it was written, not one a
               // set-off of its credit added since.
               sql`${paymentAllocations.createdAt} = ${payments.createdAt}`,
+              // Restricted on a request for deletion, a customer goes from
+              // every list (#1169), his invoice numbers in the cash book too
+              // (#1289); the line itself stays, as the cash moved.
+              notRestricted(sql`${documents.customerId}`),
             ),
           )
   const invoiceOf = new Map(invoices.map((row) => [row.paymentId as string, row.number]))
+  // The payments of a customer restricted on a request for deletion: a text
+  // the cash book wrote itself names his invoice, and it is read without it.
+  const restricted = new Set(
+    paymentIds.length === 0
+      ? []
+      : (
+          await tx
+            .select({ id: payments.id })
+            .from(payments)
+            .where(
+              and(
+                inArray(payments.id, paymentIds as never[]),
+                sql`not ${notRestricted(sql`${payments.customerId}`)}`,
+              ),
+            )
+        ).map((row) => row.id as string),
+  )
+  const textOf = (row: EntryRow) =>
+    row.paymentId !== null &&
+    restricted.has(row.paymentId) &&
+    row.text.startsWith(rebookedPrefix) &&
+    row.text.endsWith(' storniert')
+      ? rebookedText(null)
+      : row.text
   const sum = (list: readonly CashMovement[]) =>
     list.reduce((total, movement) => total + movement.amountCents, 0)
   // One pass in the order the balance counts: a day its openings first, in
@@ -1009,6 +1099,7 @@ export async function cashBookOf(
 
   const lines: CashBookLine[] = ofMonth.map((row) => ({
     ...asEntry(row, reversedBy.get(row.id) ?? null),
+    text: textOf(row),
     label: cashEntryKindLabels[row.kind as CashEntryKind],
     invoiceNumber: row.paymentId === null ? null : (invoiceOf.get(row.paymentId) ?? null),
     balanceCents: after.get(row) ?? 0,

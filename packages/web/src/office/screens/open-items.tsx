@@ -31,13 +31,16 @@ import { uuidv7 } from 'uuidv7'
 
 import { useMay } from '../../app/queries.js'
 import {
+  type Claim,
   type Credit,
   openItems,
   type OpenItems,
   type OpenInvoice,
   recordPayment,
   refundCredit,
+  repayClaim,
   reversePayment,
+  setOffClaim,
   setOffCredit,
 } from '../../session/open-items.js'
 import type { Spread } from '../../session/documents.js'
@@ -135,6 +138,8 @@ type Asking =
   | { readonly kind: 'set-off'; readonly credit: Credit }
   | { readonly kind: 'refund'; readonly credit: Credit }
   | { readonly kind: 'reverse'; readonly credit: Credit }
+  | { readonly kind: 'claim'; readonly claim: Claim }
+  | { readonly kind: 'repay'; readonly claim: Claim }
 
 /**
  * The open items of the business (#327): every issued invoice until it is
@@ -170,6 +175,10 @@ export function OpenItemsScreen() {
   const credits = (data?.credits ?? []).filter(
     (credit) => filter !== 'overdue' && matches(null, credit.customerName),
   )
+  // Owed to the business like an invoice, and never overdue (#1318).
+  const claims = (data?.claims ?? []).filter(
+    (claim) => filter === 'open' && matches(null, claim.customerName),
+  )
   const openCents = (data?.invoices ?? []).reduce((sum, invoice) => sum + invoice.openCents, 0)
   const overdue = (data?.invoices ?? []).filter((invoice) => invoice.overdueDays !== null)
   const creditCents = (data?.credits ?? []).reduce((sum, credit) => sum + credit.creditCents, 0)
@@ -182,7 +191,10 @@ export function OpenItemsScreen() {
         count={
           data
             ? `${String(data.invoices.length)} ${data.invoices.length === 1 ? 'Rechnung' : 'Rechnungen'}, ` +
-              `${String(data.credits.length)} Guthaben`
+              `${String(data.credits.length)} Guthaben` +
+              ((data.claims?.length ?? 0) === 0
+                ? ''
+                : `, ${String(data.claims?.length ?? 0)} ${(data.claims?.length ?? 0) === 1 ? 'Forderung' : 'Forderungen'}`)
             : undefined
         }
         actions={
@@ -280,7 +292,7 @@ export function OpenItemsScreen() {
               Sortiert nach Fälligkeit
             </span>
           </div>
-          {invoices.length === 0 && credits.length === 0 ? (
+          {invoices.length === 0 && credits.length === 0 && claims.length === 0 ? (
             <Empty>
               {needle !== ''
                 ? `Keine Treffer für „${search.trim()}“.`
@@ -294,7 +306,14 @@ export function OpenItemsScreen() {
             <ItemsTable
               invoices={invoices}
               credits={credits}
+              claims={claims}
               mayWrite={mayWrite}
+              onCover={(claim) => {
+                setAsking({ kind: 'claim', claim })
+              }}
+              onRepay={(claim) => {
+                setAsking({ kind: 'repay', claim })
+              }}
               onSetOff={(credit) => {
                 setAsking({ kind: 'set-off', credit })
               }}
@@ -316,6 +335,12 @@ export function OpenItemsScreen() {
       ) : null}
       {asking?.kind === 'refund' ? (
         <RefundDialog credit={asking.credit} onClose={close} onDone={close} />
+      ) : null}
+      {asking?.kind === 'claim' ? (
+        <ClaimSetOffDialog claim={asking.claim} onClose={close} onDone={close} />
+      ) : null}
+      {asking?.kind === 'repay' ? (
+        <ClaimRepaymentDialog claim={asking.claim} onClose={close} onDone={close} />
       ) : null}
       {asking?.kind === 'reverse' ? (
         <ReversePaymentDialog
@@ -432,17 +457,28 @@ function CreditActions({
   )
 }
 
+/** What a claim is, under its name (#1318). */
+function claimNote(claim: Claim): string {
+  return `Rückzahlung, Zahlung vom ${date(claim.receivedOn)} storniert`
+}
+
 function ItemsTable({
   invoices,
   credits,
+  claims,
   mayWrite,
+  onCover,
+  onRepay,
   onSetOff,
   onRefund,
   onReverse,
 }: {
   readonly invoices: readonly OpenInvoice[]
   readonly credits: readonly Credit[]
+  readonly claims: readonly Claim[]
   readonly mayWrite: boolean
+  readonly onCover: (claim: Claim) => void
+  readonly onRepay: (claim: Claim) => void
   readonly onSetOff: (credit: Credit) => void
   readonly onRefund: (credit: Credit) => void
   readonly onReverse: (credit: Credit) => void
@@ -514,6 +550,20 @@ function ItemsTable({
                   />
                 ),
               }
+            : {}),
+        })),
+        ...claims.map((claim) => ({
+          key: claim.paymentId,
+          title: `Forderung, ${claim.customerName}`,
+          sub: (
+            <>
+              {claimNote(claim)}
+              {claim.restricted ? <RestrictedMark /> : null}
+            </>
+          ),
+          right: <span className="numeric font-semibold">{euros(claim.openCents)}</span>,
+          ...(mayWrite
+            ? { actions: <CoverAction claim={claim} onCover={onCover} onRepay={onRepay} /> }
             : {}),
         })),
       ]}
@@ -601,8 +651,65 @@ function ItemsTable({
             </Cell>
           </tr>
         ))}
+        {claims.map((claim) => (
+          <tr key={claim.paymentId}>
+            <Cell>
+              <span className="font-semibold">Forderung</span>
+              <span className="block text-[12px] text-ink-faint">{claimNote(claim)}</span>
+              {claim.restricted ? <RestrictedMark /> : null}
+            </Cell>
+            <Cell>
+              {claim.restricted
+                ? claim.customerName
+                : customerLink(claim.customerId, claim.customerName)}
+            </Cell>
+            <Cell>{date(claim.reversedOn)}</Cell>
+            <Cell>{''}</Cell>
+            <Cell numeric>{''}</Cell>
+            <Cell numeric>{''}</Cell>
+            <Cell numeric className="font-semibold">
+              {centsAsInput(claim.openCents)}
+            </Cell>
+            <Cell className="text-right">
+              {mayWrite ? <CoverAction claim={claim} onCover={onCover} onRepay={onRepay} /> : null}
+            </Cell>
+          </tr>
+        ))}
       </tbody>
     </TablePanel>
+  )
+}
+
+function CoverAction({
+  claim,
+  onCover,
+  onRepay,
+}: {
+  readonly claim: Claim
+  readonly onCover: (claim: Claim) => void
+  readonly onRepay: (claim: Claim) => void
+}) {
+  return (
+    <span className="inline-flex flex-wrap justify-end gap-1.5">
+      <Button
+        size="small"
+        aria-label={`Forderung an ${claim.customerName} verrechnen`}
+        onClick={() => {
+          onCover(claim)
+        }}
+      >
+        Verrechnen
+      </Button>
+      <Button
+        size="small"
+        aria-label={`Zahlung zur Forderung an ${claim.customerName} erfassen`}
+        onClick={() => {
+          onRepay(claim)
+        }}
+      >
+        Zahlung erfassen
+      </Button>
+    </span>
   )
 }
 
@@ -1390,6 +1497,381 @@ export function RefundDialog({
 }
 
 /**
+ * Setting a credit of the customer off against a claim on him (#1318), as the
+ * board "Offene Posten, Forderung verrechnen" draws it. Without a credit, the
+ * office records his payment first.
+ */
+export function ClaimSetOffDialog({
+  claim,
+  onClose,
+  onDone,
+}: {
+  readonly claim: Claim
+  readonly onClose: () => void
+  readonly onDone: () => void
+}) {
+  const queries = useQueryClient()
+  const open = useQuery({
+    queryKey: [...openItemsKey, claim.customerId, 'form'],
+    queryFn: () => openItems(claim.customerId),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
+  })
+  const credits = open.data?.credits ?? []
+  // Drawn once: a set-off sent again after a lost answer is recorded once.
+  const [key] = useState(uuidv7)
+  // What was sent when no answer came, sent again exactly so.
+  const [unclear, setUnclear] = useState<Parameters<typeof setOffClaim>[1] | null>(null)
+  const [sent, setSent] = useState<string | null>(null)
+  const [chosen, setChosen] = useState('')
+  const [amount, setAmount] = useState<string | null>(null)
+  // The credit an amount was typed for: once another one comes first, the
+  // amount would land on it.
+  const [amountFor, setAmountFor] = useState<string | null>(null)
+  const [on, setOn] = useState<string>(() => today())
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const paymentId = chosen || credits[0]?.paymentId || ''
+  const credit = credits.find((each) => each.paymentId === paymentId)
+  // The claim as the server holds it now: covered in the meantime, it is gone.
+  const current = open.isSuccess
+    ? (open.data.claims ?? []).find((each) => each.paymentId === claim.paymentId)
+    : claim
+  const openCents = current?.openCents ?? 0
+  const shown = amount ?? centsAsInput(Math.min(openCents, credit?.creditCents ?? 0))
+
+  // Closed while it is open whether the last request arrived: the lists
+  // load again and show whether it did.
+  function close() {
+    if (unclear !== null) {
+      paymentsChanged(queries)
+    }
+
+    onClose()
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+
+    if (unclear !== null && sent !== null) {
+      await send(sent, unclear)
+
+      return
+    }
+
+    if (amount !== null && amountFor !== null && amountFor !== paymentId) {
+      setAmount(null)
+      setAmountFor(null)
+      setProblem(
+        'Das Guthaben, für das der Betrag eingetragen war, ist nicht mehr da. Bitte Guthaben und Betrag prüfen.',
+      )
+
+      return
+    }
+
+    const amountCents = parseEuros(shown)
+    const found =
+      (open.isError
+        ? 'Die Guthaben dieses Kunden ließen sich nicht laden. Bitte den Dialog schließen und noch einmal öffnen.'
+        : null) ??
+      (open.isFetching ? 'Die Guthaben dieses Kunden werden geladen.' : null) ??
+      (current === undefined ? 'Die Forderung ist inzwischen gedeckt.' : null) ??
+      (credit === undefined
+        ? 'Der Kunde hat kein Guthaben. Erst seine Zahlung erfassen, dann verrechnen.'
+        : null) ??
+      (amountCents === null || !Number.isInteger(amountCents) || amountCents <= 0
+        ? 'Der Betrag ist ein Betrag in Euro und Cent über null.'
+        : null) ??
+      (credit && amountCents !== null && amountCents > credit.creditCents
+        ? `Das Guthaben ist ${euros(credit.creditCents)}.`
+        : null) ??
+      (amountCents !== null && amountCents > openCents
+        ? `So viel ist von der Forderung nicht offen. Offen ist noch ${euros(openCents)}.`
+        : null) ??
+      (credit ? creditDayProblem(on, credit.receivedOn, today() as IsoDate) : null) ??
+      (on < claim.reversedOn
+        ? 'Der Tag liegt nicht vor dem Storno, aus dem die Forderung stammt.'
+        : null)
+
+    setProblem(found)
+
+    if (found !== null || amountCents === null || credit === undefined) {
+      return
+    }
+
+    await send(credit.paymentId, {
+      claimPaymentId: claim.paymentId,
+      amountCents,
+      on: on as IsoDate,
+      key,
+    })
+  }
+
+  async function send(from: string, body: Parameters<typeof setOffClaim>[1]) {
+    setBusy(true)
+
+    try {
+      await setOffClaim(from, body)
+      paymentsChanged(queries)
+      onDone()
+    } catch (error) {
+      setBusy(false)
+
+      if (answeredNo(error)) {
+        setUnclear(null)
+        setSent(null)
+        setProblem(problemOf(error))
+        paymentsChanged(queries)
+      } else {
+        setUnclear(body)
+        setSent(from)
+        setProblem(unclearSentence(error))
+      }
+    }
+  }
+
+  return (
+    <Dialog title="Forderung verrechnen" onClose={busy ? ignore : close} width={520}>
+      <form onSubmit={(event) => void save(event)} noValidate>
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <p className="m-0 text-[14px]">
+            {`Forderung an ${claim.customerName}: ${euros(claim.refundedCents)} wurden zurückgezahlt, die Zahlung vom ${date(claim.receivedOn)} ist seitdem storniert. Das Geld hat die Bank verlassen.` +
+              (openCents < claim.refundedCents ? ` Offen ist noch ${euros(openCents)}.` : '')}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px]">
+            <SelectField
+              label="Guthaben"
+              required
+              starred
+              disabled={unclear !== null}
+              value={paymentId}
+              options={credits.map((each) => ({
+                value: each.paymentId,
+                label: `aus der Zahlung vom ${date(each.receivedOn)}, ${euros(each.creditCents)}`,
+              }))}
+              onChange={(value) => {
+                setChosen(value)
+                setAmount(null)
+                setProblem(null)
+              }}
+            />
+            <Field
+              label="Betrag in Euro"
+              required
+              starred
+              numeric
+              inputMode="decimal"
+              disabled={unclear !== null}
+              value={shown}
+              onChange={(event) => {
+                setAmount(event.target.value)
+                setAmountFor(paymentId)
+                setProblem(null)
+              }}
+            />
+          </div>
+          <div className="sm:max-w-[170px]">
+            <Field
+              label="Verrechnet am"
+              type="date"
+              required
+              starred
+              min={
+                credit && credit.receivedOn > claim.reversedOn
+                  ? credit.receivedOn
+                  : claim.reversedOn
+              }
+              max={today()}
+              hint="Nicht vor der Zahlung des Guthabens, nicht vor dem Storno und nicht in der Zukunft."
+              disabled={unclear !== null}
+              value={on}
+              onChange={(event) => {
+                setOn(event.target.value)
+                setProblem(null)
+              }}
+            />
+          </div>
+          {open.isSuccess && credits.length === 0 ? (
+            <p className="m-0 text-[13px] leading-normal text-ink-muted">
+              Der Kunde hat kein Guthaben. Zahlt er die Forderung zurück, erst seine Zahlung
+              erfassen, dann hier verrechnen.
+            </p>
+          ) : null}
+          <Problem>{problem}</Problem>
+          <DialogActions>
+            <Button onClick={close} disabled={busy}>
+              Abbrechen
+            </Button>
+            <Button type="submit" tone="primary" icon={Check} disabled={busy}>
+              {unclear === null ? 'Verrechnen' : 'Noch einmal senden'}
+            </Button>
+          </DialogActions>
+        </fieldset>
+      </form>
+    </Dialog>
+  )
+}
+
+/**
+ * What the customer paid back of a claim on him (#1318), as the board
+ * "Offene Posten, Zahlung zur Forderung erfassen" draws it: recorded at the
+ * claim, it covers it at once. Also for a restricted customer, who is in no
+ * list to choose from.
+ */
+export function ClaimRepaymentDialog({
+  claim,
+  onClose,
+  onDone,
+}: {
+  readonly claim: Claim
+  readonly onClose: () => void
+  readonly onDone: () => void
+}) {
+  const queries = useQueryClient()
+  const open = useQuery({
+    queryKey: [...openItemsKey, claim.customerId, 'form'],
+    queryFn: () => openItems(claim.customerId),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
+  })
+  // Drawn once: a repayment sent again after a lost answer is recorded once.
+  const [key] = useState(uuidv7)
+  // What was sent when no answer came, sent again exactly so.
+  const [unclear, setUnclear] = useState<Parameters<typeof repayClaim>[1] | null>(null)
+  const [amount, setAmount] = useState(() => centsAsInput(claim.openCents))
+  // The claim as the server holds it now: covered in the meantime, it is gone.
+  const current = open.isSuccess
+    ? (open.data.claims ?? []).find((each) => each.paymentId === claim.paymentId)
+    : claim
+  const openCents = current?.openCents ?? 0
+  const [on, setOn] = useState<string>(() => today())
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  // Closed while it is open whether the last request arrived: the lists
+  // load again and show whether it did.
+  function close() {
+    if (unclear !== null) {
+      paymentsChanged(queries)
+    }
+
+    onClose()
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+
+    if (unclear !== null) {
+      await send(unclear)
+
+      return
+    }
+
+    const amountCents = parseEuros(amount)
+    const found =
+      (current === undefined ? 'Die Forderung ist inzwischen gedeckt.' : null) ??
+      (amountCents === null || !Number.isInteger(amountCents) || amountCents <= 0
+        ? 'Der Betrag ist ein Betrag in Euro und Cent über null.'
+        : null) ??
+      (amountCents !== null && amountCents > openCents
+        ? `So viel ist von der Forderung nicht offen. Offen ist noch ${euros(openCents)}.`
+        : null) ??
+      (on < claim.reversedOn
+        ? 'Der Tag liegt nicht vor dem Storno, aus dem die Forderung stammt.'
+        : null) ??
+      (on > today() ? 'Der Tag liegt nicht in der Zukunft.' : null)
+
+    setProblem(found)
+
+    if (found !== null || amountCents === null) {
+      return
+    }
+
+    await send({ amountCents, receivedOn: on as IsoDate, key })
+  }
+
+  async function send(body: Parameters<typeof repayClaim>[1]) {
+    setBusy(true)
+
+    try {
+      await repayClaim(claim.paymentId, body)
+      paymentsChanged(queries)
+      onDone()
+    } catch (error) {
+      setBusy(false)
+
+      if (answeredNo(error)) {
+        setUnclear(null)
+        setProblem(problemOf(error))
+        paymentsChanged(queries)
+      } else {
+        setUnclear(body)
+        setProblem(unclearSentence(error))
+      }
+    }
+  }
+
+  return (
+    <Dialog title="Zahlung zur Forderung erfassen" onClose={busy ? ignore : close} width={520}>
+      <form onSubmit={(event) => void save(event)} noValidate>
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <p className="m-0 text-[14px]">
+            {`Forderung an ${claim.customerName}: ${euros(openCents)} offen, zurückgezahlt aus der Zahlung vom ${date(claim.receivedOn)}, die seitdem storniert ist.`}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-[170px_170px]">
+            <Field
+              label="Betrag in Euro"
+              required
+              starred
+              numeric
+              inputMode="decimal"
+              disabled={unclear !== null}
+              value={amount}
+              onChange={(event) => {
+                setAmount(event.target.value)
+                setProblem(null)
+              }}
+            />
+            <Field
+              label="Eingegangen am"
+              type="date"
+              required
+              starred
+              min={claim.reversedOn}
+              max={today()}
+              disabled={unclear !== null}
+              value={on}
+              onChange={(event) => {
+                setOn(event.target.value)
+                setProblem(null)
+              }}
+            />
+          </div>
+          <Facts>
+            <Fact label="Auf Konto">{bankOf(open.data)}</Fact>
+          </Facts>
+          <p className="m-0 text-[13px] leading-normal text-ink-muted">
+            Erfasst wird, was der Kunde von der Forderung überwiesen hat. Die Zahlung deckt sie
+            gleich, auch bei einem gesperrten Kunden.
+          </p>
+          <Problem>{problem}</Problem>
+          <DialogActions>
+            <Button onClick={close} disabled={busy}>
+              Abbrechen
+            </Button>
+            <Button type="submit" tone="primary" icon={Check} disabled={busy}>
+              {unclear === null ? 'Zahlung buchen' : 'Noch einmal senden'}
+            </Button>
+          </DialogActions>
+        </fieldset>
+      </form>
+    </Dialog>
+  )
+}
+
+/**
  * Reversing a payment recorded by mistake, as a whole: every invoice it went
  * to is open again by that much, and its bookings stay in the journal with
  * their reversals.
@@ -1477,6 +1959,10 @@ function reversalSentence(payment: {
           : ''),
     ),
     ...(refundedCents > 0 ? [`zurückgezahlt ${euros(refundedCents)}`] : []),
+    // A claim it covers (#1318) opens again with its reversal.
+    ...((payment.spread.claimedCents ?? 0) > 0
+      ? [`mit einer Forderung verrechnet ${euros(payment.spread.claimedCents ?? 0)}`]
+      : []),
     ...(creditCents > 0 ? [`Guthaben ${euros(creditCents)}`] : []),
   ]
 
@@ -1543,6 +2029,8 @@ export function OpenItemsCard({ customerId }: { readonly customerId: string }) {
   }
 
   const { invoices, credits } = answer
+  const claims = answer.claims ?? []
+  const claimCents = claims.reduce((sum, claim) => sum + claim.openCents, 0)
   const openCents = invoices.reduce((sum, invoice) => sum + invoice.openCents, 0)
   const creditCents = credits.reduce((sum, credit) => sum + credit.creditCents, 0)
   const single = credits.length === 1 ? credits[0] : undefined
@@ -1553,8 +2041,9 @@ export function OpenItemsCard({ customerId }: { readonly customerId: string }) {
         <Facts>
           <Fact label="Offen">{euros(openCents)}</Fact>
           <Fact label="Guthaben">{euros(creditCents)}</Fact>
+          {claims.length > 0 ? <Fact label="Forderung">{euros(claimCents)}</Fact> : null}
         </Facts>
-        {invoices.length + credits.length > 0 ? (
+        {invoices.length + credits.length + claims.length > 0 ? (
           <ul className="text-[13px] text-ink">
             {invoices.map((invoice) => (
               <li key={invoice.documentId} className="border-b border-row py-1.5">
@@ -1611,6 +2100,34 @@ export function OpenItemsCard({ customerId }: { readonly customerId: string }) {
                 ) : null}
               </li>
             ))}
+            {claims.map((claim) => (
+              <li key={claim.paymentId} className="border-b border-row py-1.5">
+                <div className="flex items-baseline gap-2">
+                  <span>Forderung</span>
+                  <span className="grow" />
+                  <span className="numeric whitespace-nowrap font-semibold">
+                    {euros(claim.openCents)}
+                  </span>
+                </div>
+                <div className="text-[12px] text-ink-faint">
+                  {claimNote(claim)}
+                  {claim.restricted ? <RestrictedMark /> : null}
+                </div>
+                {mayWrite ? (
+                  <div className="mt-1.5">
+                    <CoverAction
+                      claim={claim}
+                      onCover={(chosen) => {
+                        setAsking({ kind: 'claim', claim: chosen })
+                      }}
+                      onRepay={(chosen) => {
+                        setAsking({ kind: 'repay', claim: chosen })
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </li>
+            ))}
           </ul>
         ) : (
           <p className="text-[13px] leading-[1.45] text-ink-muted">Nichts offen, kein Guthaben.</p>
@@ -1659,6 +2176,12 @@ export function OpenItemsCard({ customerId }: { readonly customerId: string }) {
       ) : null}
       {asking?.kind === 'refund' ? (
         <RefundDialog credit={asking.credit} onClose={close} onDone={close} />
+      ) : null}
+      {asking?.kind === 'claim' ? (
+        <ClaimSetOffDialog claim={asking.claim} onClose={close} onDone={close} />
+      ) : null}
+      {asking?.kind === 'repay' ? (
+        <ClaimRepaymentDialog claim={asking.claim} onClose={close} onDone={close} />
       ) : null}
     </Panel>
   )

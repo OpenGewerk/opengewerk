@@ -2,6 +2,7 @@ import { primaryId, reference, tenantIsolation } from '@opengewerk/platform-serv
 import { tenantColumn } from '@opengewerk/platform-server/schema'
 import { sql } from 'drizzle-orm'
 import {
+  boolean,
   check,
   date,
   foreignKey,
@@ -36,6 +37,11 @@ import { documents } from './documents.js'
  * matched (#333), the matching records payments here as well. On the cash
  * account or in transit, a payment comes from the cash book (#336) and is
  * reversed there, with its line.
+ *
+ * Reversed in the cash book after a refund of its credit (#1318, decided by
+ * Moritz on 17.12.2026), the refund stays: the money left the bank.
+ * `refunds_kept` says so, and what was paid back is then a claim on the
+ * customer, until a credit of his is set off against it.
  */
 export const payments = pgTable(
   'payments',
@@ -49,6 +55,7 @@ export const payments = pgTable(
     journal: text('journal').notNull().default('booked'),
     reversedOn: date('reversed_on'),
     reversedAt: timestamp('reversed_at', { withTimezone: true }),
+    refundsKept: boolean('refunds_kept').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -65,6 +72,10 @@ export const payments = pgTable(
     check(
       'payments_reversed_together',
       sql`(${table.reversedOn} is null) = (${table.reversedAt} is null)`,
+    ),
+    check(
+      'payments_refunds_kept_reversed',
+      sql`not ${table.refundsKept} or ${table.reversedAt} is not null`,
     ),
     index('payments_customer_idx').on(table.tenantId, table.customerId),
   ],
@@ -130,6 +141,8 @@ export const paymentAllocations = pgTable(
      * part. Empty where it gives back none.
      */
     returnedSplit: jsonb('returned_split'),
+    /** Of a claim (#1318): the reversed payment whose refund the credit covers. Empty for every other kind. */
+    claimPaymentId: reference<'payment'>('claim_payment_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -156,7 +169,20 @@ export const paymentAllocations = pgTable(
     }).onDelete('restrict'),
     check(
       'payment_allocations_kind_known',
-      sql`${table.kind} in ('invoice', 'refund', 'release', 'reshare')`,
+      sql`${table.kind} in ('invoice', 'refund', 'release', 'reshare', 'claim')`,
+    ),
+    foreignKey({
+      columns: [table.tenantId, table.claimPaymentId],
+      foreignColumns: [payments.tenantId, payments.id],
+      name: 'payment_allocations_claim_in_tenant',
+    }).onDelete('restrict'),
+    check(
+      'payment_allocations_claim_names_payment',
+      sql`(${table.kind} = 'claim') = (${table.claimPaymentId} is not null)`,
+    ),
+    check(
+      'payment_allocations_claim_without_split',
+      sql`${table.kind} <> 'claim' or ${table.split} is null`,
     ),
     check(
       'payment_allocations_invoice_names_document',
@@ -189,5 +215,6 @@ export const paymentAllocations = pgTable(
     ),
     index('payment_allocations_payment_idx').on(table.tenantId, table.paymentId),
     index('payment_allocations_document_idx').on(table.tenantId, table.documentId),
+    index('payment_allocations_claim_idx').on(table.tenantId, table.claimPaymentId),
   ],
 )

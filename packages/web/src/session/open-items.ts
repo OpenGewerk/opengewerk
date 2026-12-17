@@ -55,6 +55,8 @@ export interface Credit {
 export interface CustomerPayment extends Credit {
   /** The day it was reversed, null while it stands. */
   readonly reversedOn: IsoDate | null
+  /** Reversed in the cash book after a refund, which stayed (#1318); missing from an older server. */
+  readonly refundsKept?: boolean
 }
 
 /** Every payment of one customer, newest first, also settled and reversed ones. */
@@ -64,9 +66,29 @@ export function customerPayments(customerId: string): Promise<readonly CustomerP
   )
 }
 
+/**
+ * A claim on a customer (#1318): what was paid back of a payment the cash
+ * book reversed since, less what credits of his covered of it.
+ */
+export interface Claim {
+  /** The reversed payment the refund came from. */
+  readonly paymentId: string
+  readonly customerId: string
+  readonly customerName: string
+  /** The day that payment came in. */
+  readonly receivedOn: IsoDate
+  readonly reversedOn: IsoDate
+  readonly refundedCents: number
+  /** What is still owed. */
+  readonly openCents: number
+  readonly restricted: boolean
+}
+
 export interface OpenItems {
   readonly invoices: readonly OpenInvoice[]
   readonly credits: readonly Credit[]
+  /** Missing from an older server, which keeps no refund after a reversal. */
+  readonly claims?: readonly Claim[]
   /** The number of the bank account a payment books on, null before the business chose its chart. */
   readonly bankAccount: string | null
 }
@@ -118,6 +140,33 @@ export function setOffCredit(
   return request(`/payments/${encodeURIComponent(paymentId)}/set-offs`, {
     method: 'POST',
     body: JSON.stringify(setOff),
+  })
+}
+
+/** Sets a credit off against a claim on the same customer (#1318). */
+export function setOffClaim(
+  paymentId: string,
+  setOff: {
+    readonly claimPaymentId: string
+    readonly amountCents: number
+    readonly on: IsoDate
+    readonly key: string
+  },
+): Promise<unknown> {
+  return request(`/payments/${encodeURIComponent(paymentId)}/claim-set-offs`, {
+    method: 'POST',
+    body: JSON.stringify(setOff),
+  })
+}
+
+/** Records what a customer paid back of a claim on him; it covers the claim at once (#1318). */
+export function repayClaim(
+  claimPaymentId: string,
+  repayment: { readonly amountCents: number; readonly receivedOn: IsoDate; readonly key: string },
+): Promise<unknown> {
+  return request(`/payments/${encodeURIComponent(claimPaymentId)}/repayments`, {
+    method: 'POST',
+    body: JSON.stringify(repayment),
   })
 }
 

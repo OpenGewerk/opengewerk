@@ -208,6 +208,31 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Bargeld beim Monteur lässt sich bei einem gesperrten Kunden auf eine seiner Rechnungen buchen (#1289). Ist ein Kunde
+  nach einer Löschanfrage gesperrt, zeigt keine Liste seine Rechnungen, auch der Dialog "Geld vom Monteur
+  entgegennehmen" nicht, und das Geld konnte nur Guthaben werden, das ihm zurückgezahlt werden muss, obwohl er eine
+  Rechnung offen hat. Jetzt lädt der Dialog die offenen Rechnungen am Vermerk selbst, auch die eines gesperrten
+  Kunden, und sagt dazu, dass er gesperrt ist. Die Route dafür (`GET /cash-notes/:id/invoices`) braucht das Recht,
+  Zahlungen zu erfassen, und antwortet nur, solange der Vermerk offen ist. Was bei einem gesperrten Kunden über die
+  gewählte Rechnung hinausgeht, wird sein Guthaben und ihm zurückgezahlt; bei jedem anderen Kunden lehnt das
+  Entgegennehmen dann wie bisher ab. Im Kassenbuch steht an den Zeilen eines gesperrten Kunden keine Rechnungsnummer
+  mehr, auch an älteren und auch nicht im Text, den das Storno einer Schlussrechnung schreibt; die Zeilen selbst
+  bleiben, denn das Geld ist geflossen.
+- Ein Storno im Kassenbuch bucht eine schon überwiesene Rückzahlung nicht mehr zurück (#1318). War aus dem Guthaben
+  einer Barzahlung schon etwas zurückgezahlt, nahm das Storno der Zeile auch die Rückzahlung aus dem Journal, obwohl
+  das Geld die Bank verlassen hatte. Jetzt bleibt die Rückzahlung stehen, und der Betrag wird eine Forderung an den
+  Kunden: Sie steht unter den offenen Posten und in der Kundenakte, wird mit einem Guthaben des Kunden verrechnet
+  (`POST /payments/:id/claim-set-offs`) oder an ihr wird erfasst, was er zurückzahlt
+  (`POST /payments/:id/repayments`, deckt sie gleich, auch bei einem gesperrten Kunden), und sie hält ihn vor dem
+  Löschen fest, solange sie offen ist. Die Migration 0192
+  bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Eine Zahlung, die eine Forderung an einen
+  inzwischen gelöschten Kunden deckt, wird nicht storniert, sonst stünde die Forderung wieder offen; ebenso keine Zeile
+  eines gelöschten Kunden, aus deren Zahlung etwas zurückgezahlt ist. Einen Kunden mit offener Forderung lässt
+  `DELETE /customers/:id` nicht als gelöscht markieren, denn danach bekäme er kein Guthaben mehr, das sie deckt
+  (#1320). Einschränkung: Hat
+  die Rückzahlung mit einer Rechnungskorrektur Umsatzsteuer gebucht, bei Ist-Versteuerung, lehnt das Storno ab, weil diese Steuer sonst stehen bliebe, während
+  die Korrektur zurückgeht; vorher ließ es sich stornieren, mit der falschen Rückbuchung der Bank. Wie das Storno in
+  diesem Fall bucht, ist in #1319 offen.
 - Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab
   Mittag Urlaub und bis Mittag krank teilen keinen halben Tag, gezählt wurde aber, wie viele Hälften jede belegt, nicht
   welche. Jetzt zählt nur dieselbe Hälfte, beim Urlaub wie beim Bildungsurlaub.

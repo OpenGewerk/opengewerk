@@ -341,6 +341,7 @@ describe('a payment', () => {
         { number: second.number, amountCents: 50_000, discountCents: 0, takenOffBy: null },
       ],
       refundedCents: 0,
+      claimedCents: 0,
       creditCents: 300_000 - gross - 50_000,
       releasedCents: 0,
     })
@@ -515,7 +516,7 @@ describe('a payment', () => {
     await http().get('/payments/open-items').set('x-test-identity', technician).expect(403)
     await http().post('/payments').set('x-test-identity', technician).send({}).expect(403)
 
-    for (const path of ['set-offs', 'refunds', 'reversal']) {
+    for (const path of ['set-offs', 'claim-set-offs', 'repayments', 'refunds', 'reversal']) {
       await http()
         .post(`/payments/${paymentId}/${path}`)
         .set('x-test-identity', technician)
