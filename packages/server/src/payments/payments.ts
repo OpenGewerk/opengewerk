@@ -181,6 +181,8 @@ async function earlierAllocation(
     readonly documentId: string | null
     readonly amountCents: unknown
     readonly allocatedOn: unknown
+    /** Of a claim (#1318): the reversed payment it covers. */
+    readonly claimPaymentId?: unknown
   },
 ): Promise<PaymentAllocation | null> {
   const [earlier] = await tx
@@ -197,7 +199,9 @@ async function earlierAllocation(
     earlier.kind !== allocation.kind ||
     earlier.documentId !== allocation.documentId ||
     earlier.amountCents !== allocation.amountCents ||
-    earlier.allocatedOn !== allocation.allocatedOn
+    earlier.allocatedOn !== allocation.allocatedOn ||
+    (allocation.claimPaymentId !== undefined &&
+      earlier.claimPaymentId !== allocation.claimPaymentId)
   ) {
     throw new PaymentRefused(
       'Aus diesem Formular ist schon etwas anderes erfasst worden. Bitte die Seite neu laden.',
@@ -1872,6 +1876,7 @@ export async function setOffClaim(
           documentId: null,
           amountCents: input.amountCents,
           allocatedOn: input.on,
+          claimPaymentId: input.claimPaymentId,
         })
 
   if (replay !== null) {

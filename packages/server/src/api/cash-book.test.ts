@@ -1247,11 +1247,25 @@ describe('cash noted at a job', () => {
       expect((refused.body as { message: string }).message).toContain(sentence)
     }
 
-    await http()
+    const key = newId<'payment-allocation'>()
+
+    // Sent again after a lost answer, it is written once; under the same key
+    // for another claim, it is refused.
+    for (let round = 0; round < 2; round += 1) {
+      await http()
+        .post(`/payments/${covering}/claim-set-offs`)
+        .set('x-test-identity', of.office)
+        .send({ claimPaymentId: reversed, amountCents: 2_000, on: today, key })
+        .expect(201)
+    }
+
+    const elsewhere = await http()
       .post(`/payments/${covering}/claim-set-offs`)
       .set('x-test-identity', of.office)
-      .send({ claimPaymentId: reversed, amountCents: 2_000, on: today })
-      .expect(201)
+      .send({ claimPaymentId: covering, amountCents: 2_000, on: today, key })
+      .expect(422)
+
+    expect((elsewhere.body as { message: string }).message).toContain('schon etwas anderes erfasst')
 
     expect((await items()).claims).toEqual([])
     expect((await items()).credits).toEqual([
