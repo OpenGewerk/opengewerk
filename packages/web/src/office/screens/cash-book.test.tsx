@@ -164,7 +164,8 @@ beforeEach(() => {
   answers = new Map()
   serverSays('GET', '/cash-book?month=2026-10', october)
   serverSays('GET', '/payments/open-items', { invoices: [], credits: [], bankAccount: '1200' })
-  serverSays('GET', '/payments/open-items?customerId=c-1', {
+  serverSays('GET', '/cash-notes/n-1/invoices', {
+    restricted: false,
     invoices: [
       {
         documentId: 'd-242',
@@ -182,8 +183,6 @@ beforeEach(() => {
         cashDiscount: null,
       },
     ],
-    credits: [],
-    bankAccount: '1200',
   })
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
@@ -274,7 +273,7 @@ describe('the cash book', () => {
 
   it('takes the money of a technician only once the invoices of the customer are known', async () => {
     signedInAs()
-    serverSays('GET', '/payments/open-items?customerId=c-1', { message: 'Fehler' }, 500)
+    serverSays('GET', '/cash-notes/n-1/invoices', { message: 'Fehler' }, 500)
     mount()
 
     const person = userEvent.setup()
@@ -327,6 +326,66 @@ describe('the cash book', () => {
         },
       ])
     })
+  })
+
+  it('offers the invoices of a customer restricted on a request for deletion and says what becomes of the rest (#1289)', async () => {
+    signedInAs()
+
+    const listed = answers.get('GET /cash-notes/n-1/invoices')?.body as Record<string, unknown>
+
+    serverSays('GET', '/cash-notes/n-1/invoices', { ...listed, restricted: true })
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Geld entgegennehmen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Geld vom Monteur entgegennehmen' })
+
+    expect(
+      await within(dialog).findByRole('option', { name: /RE-2026-0242, offen 2\.186,03\s€/ }),
+    ).toBeTruthy()
+    expect(within(dialog).getByText(/nach einer Löschanfrage gesperrt/)).toBeTruthy()
+  })
+
+  it('takes nothing on an answer that does not say whether the customer is restricted', async () => {
+    signedInAs()
+
+    const listed = answers.get('GET /cash-notes/n-1/invoices')?.body as Record<string, unknown>
+
+    serverSays('GET', '/cash-notes/n-1/invoices', { invoices: listed['invoices'] })
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Geld entgegennehmen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Geld vom Monteur entgegennehmen' })
+
+    expect(
+      await within(dialog).findByText(/offenen Rechnungen des Kunden ließen sich nicht laden/),
+    ).toBeTruthy()
+    expect(
+      (
+        within(dialog).getByRole('button', {
+          name: 'Entgegennehmen und buchen',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true)
+  })
+
+  it('says nothing of a restriction for a customer who is not restricted', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Geld entgegennehmen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Geld vom Monteur entgegennehmen' })
+
+    await within(dialog).findByRole('option', { name: /RE-2026-0242/ })
+    expect(within(dialog).queryByText(/nach einer Löschanfrage gesperrt/)).toBeNull()
   })
 
   it('asks for the note of cash taken without an invoice before it sends, and sends a key with the line', async () => {

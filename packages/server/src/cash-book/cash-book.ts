@@ -36,12 +36,16 @@ import {
   payments,
 } from '../database/schema/index.js'
 import {
+  type OpenInvoice,
+  openItems,
+  openOfInvoice,
   PaymentRefused,
   recordPayment,
   refundCredit,
   requestKey,
   reversePayment,
 } from '../payments/payments.js'
+import { customerRestricted } from '../privacy/customer-erasure.js'
 
 /**
  * The cash book of #336 (decided by Moritz on 15.12.2026): every movement of
@@ -799,6 +803,14 @@ export async function takeCashNote(
     throw new CashBookRefused('Diese Rechnung gibt es nicht.')
   }
 
+  // What goes beyond the invoice is credit, as with any payment (#1289); for
+  // a customer restricted on a request for deletion it is only paid back. An
+  // invoice paid off in the meantime takes the whole amount, and the check in
+  // `recordPayment` refuses it with what is open.
+  const open = documentId === null ? null : await openOfInvoice(tx, documentId)
+  const onInvoice =
+    open === null || open === 0 ? note.amountCents : Math.min(note.amountCents, open)
+
   await balanceOrRefuse(tx, chart, [{ on: on as IsoDate, amountCents: note.amountCents }])
 
   let paymentId: string
@@ -811,7 +823,7 @@ export async function takeCashNote(
         customerId: job.customerId,
         amountCents: note.amountCents,
         receivedOn: received,
-        shares: documentId === null ? [] : [{ documentId, amountCents: note.amountCents }],
+        shares: documentId === null ? [] : [{ documentId, amountCents: onInvoice }],
       },
       today,
       '',
@@ -853,6 +865,48 @@ export async function takeCashNote(
     }),
     null,
   )
+}
+
+/**
+ * The open invoices a note can be taken onto (#1289): those of the job's
+ * customer, also of one restricted on a request for deletion, whose invoices
+ * no list shows. The cash is in hand and pays what he owes; only what goes
+ * beyond is credit, and that is paid back.
+ */
+export async function cashNoteInvoices(
+  tx: TenantTransaction,
+  noteId: string,
+  today: IsoDate,
+): Promise<{ readonly restricted: boolean; readonly invoices: readonly OpenInvoice[] }> {
+  if (!isUuid(noteId)) {
+    throw new CashBookRefused('Diesen Vermerk gibt es nicht.')
+  }
+
+  const [note] = await tx
+    .select({ jobId: cashNotes.jobId, takenAt: cashNotes.takenAt, deletedAt: cashNotes.deletedAt })
+    .from(cashNotes)
+    .where(eq(cashNotes.id, noteId as never))
+
+  if (!note || note.deletedAt !== null) {
+    throw new CashBookRefused('Diesen Vermerk gibt es nicht mehr; der Monteur hat ihn entfernt.')
+  }
+
+  if (note.takenAt !== null) {
+    throw new CashBookRefused('Dieses Geld hat das Büro schon entgegengenommen.')
+  }
+
+  const [job] = await tx
+    .select({ customerId: jobs.customerId })
+    .from(jobs)
+    .where(eq(jobs.id, note.jobId))
+
+  if (!job) {
+    throw new CashBookRefused('Den Auftrag dieses Vermerks gibt es nicht mehr.')
+  }
+
+  const { invoices } = await openItems(tx, today, job.customerId, { withRestricted: true })
+
+  return { restricted: await customerRestricted(tx, job.customerId), invoices }
 }
 
 /**

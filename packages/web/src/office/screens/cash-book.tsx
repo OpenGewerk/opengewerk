@@ -35,6 +35,7 @@ import {
   cashBook,
   type CashBookLine,
   cashBookKey,
+  cashNoteInvoices,
   type CashOpening,
   type OpenCashNote,
   reverseCashEntry,
@@ -922,9 +923,11 @@ function TakeDialog({
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Asked at the note and not from the open items, which leave out the
+  // invoices of a customer restricted on a request for deletion (#1289).
   const open = useQuery({
-    queryKey: [...openItemsKey, note.customerId, 'cash-note'],
-    queryFn: () => openItems(note.customerId),
+    queryKey: [...openItemsKey, note.id, 'cash-note'],
+    queryFn: () => cashNoteInvoices(note.id),
     refetchOnWindowFocus: false,
     gcTime: 0,
   })
@@ -993,9 +996,17 @@ function TakeDialog({
           </div>
           <p className="m-0 text-[13px] leading-normal text-ink-muted">{takeHint}</p>
           <p className="m-0 text-[13px] leading-normal text-ink-muted">
-            Ohne Rechnung wird der Betrag Guthaben des Kunden, wie eine Überzahlung. Stimmt der
-            Betrag nicht, entfernt der Monteur seinen Vermerk und vermerkt neu.
+            Ohne Rechnung, und was über die Rechnung hinausgeht, wird Guthaben des Kunden, wie eine
+            Überzahlung. Stimmt der Betrag nicht, entfernt der Monteur seinen Vermerk und vermerkt
+            neu.
           </p>
+          {open.data?.restricted ? (
+            <p className="m-0 rounded-[4px] bg-surface-sunken px-[11px] py-[9px] text-[13px] leading-normal">
+              Der Kunde ist nach einer Löschanfrage gesperrt. Das Geld kommt auf eine seiner offenen
+              Rechnungen; was darüber hinausgeht oder ohne Rechnung entgegengenommen wird, ist sein
+              Guthaben und wird ihm zurückgezahlt.
+            </p>
+          ) : null}
           {/* Taken without the invoices of the customer known, the money would
               become his credit unseen. */}
           {open.isPending ? (

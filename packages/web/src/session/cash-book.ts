@@ -5,6 +5,7 @@ import type {
   WrittenCashEntryKind,
 } from '@opengewerk/domain'
 import { request } from '@opengewerk/platform-web/sync'
+import type { OpenInvoice } from './open-items.js'
 
 /**
  * The cash book of #336, on the server only, like the payments: a line is
@@ -83,6 +84,28 @@ export function writeCashEntry(entry: {
 
 export function reverseCashEntry(id: string): Promise<unknown> {
   return request(`/cash-book/${encodeURIComponent(id)}/reversal`, { method: 'POST' })
+}
+
+/**
+ * The open invoices the money of a note can go onto (#1289), and whether its
+ * customer is restricted on a request for deletion: then no other list shows
+ * them, and what goes beyond an invoice is only paid back to him.
+ */
+export async function cashNoteInvoices(
+  id: string,
+): Promise<{ readonly restricted: boolean; readonly invoices: readonly OpenInvoice[] }> {
+  const answer = await request<{
+    readonly restricted: boolean
+    readonly invoices: readonly OpenInvoice[]
+  }>(`/cash-notes/${encodeURIComponent(id)}/invoices`)
+
+  // An answer without its list is no empty list: read as one, the money would
+  // go wholly to the credit.
+  if (!Array.isArray(answer?.invoices) || typeof answer.restricted !== 'boolean') {
+    throw new Error('Die offenen Rechnungen kamen unvollständig an.')
+  }
+
+  return answer
 }
 
 export function takeCashNote(

@@ -208,6 +208,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Bargeld beim Monteur lässt sich bei einem gesperrten Kunden auf eine seiner Rechnungen buchen (#1289). Ist ein Kunde
+  nach einer Löschanfrage gesperrt, zeigt keine Liste seine Rechnungen, auch der Dialog "Geld vom Monteur
+  entgegennehmen" nicht, und das Geld konnte nur Guthaben werden, das ihm zurückgezahlt werden muss, obwohl er eine
+  Rechnung offen hat. Jetzt lädt der Dialog die offenen Rechnungen am Vermerk selbst, auch die eines gesperrten
+  Kunden, und sagt dazu, dass er gesperrt ist. Die Route dafür (`GET /cash-notes/:id/invoices`) braucht das Recht,
+  Zahlungen zu erfassen, und antwortet nur, solange der Vermerk offen ist. Was über die gewählte Rechnung hinausgeht,
+  wird für jeden Kunden Guthaben wie bei einer Überzahlung, statt dass das Entgegennehmen abgelehnt wird; bei einem
+  gesperrten Kunden wird es nur zurückgezahlt.
 - Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab
   Mittag Urlaub und bis Mittag krank teilen keinen halben Tag, gezählt wurde aber, wie viele Hälften jede belegt, nicht
   welche. Jetzt zählt nur dieselbe Hälfte, beim Urlaub wie beim Bildungsurlaub.

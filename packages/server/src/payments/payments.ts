@@ -586,6 +586,21 @@ async function activeAllocationsOf(
  * What is still open on an invoice: what it billed less what its allocations
  * pay and the cash discounts granted with them (#329).
  */
+/**
+ * What an invoice still asks for, as a payment on it is checked, or null
+ * where the document takes no payment or is gone (#1289): read without a
+ * lock, so that a payment made at the same moment is refused by the check in
+ * `recordPayment` instead of being written wrong.
+ */
+export async function openOfInvoice(
+  tx: TenantTransaction,
+  documentId: string,
+): Promise<number | null> {
+  const invoice = isUuid(documentId) ? await invoiceFor(tx, documentId) : null
+
+  return invoice === null || typeof invoice === 'string' ? null : openOf(tx, invoice)
+}
+
 async function openOf(tx: TenantTransaction, invoice: Invoice): Promise<number> {
   const allocated = (await activeAllocationsOf(tx, invoice.id)).reduce(
     (sum, row) => sum + settledBy(row),
@@ -2429,12 +2444,15 @@ export interface OpenItems {
  * The open items of the business on a day (#327), or of one customer: every
  * issued invoice that is still open, longest due first, and every credit
  * that is left of a payment. Paid, cancelled and superseded invoices are not
- * in it.
+ * in it. The invoices of a customer restricted on a request for deletion are
+ * left out, unless `withRestricted` asks for those of one customer: the cash
+ * a technician took from him pays what he owes (#1289).
  */
 export async function openItems(
   tx: TenantTransaction,
   today: IsoDate,
   customerId?: CustomerId,
+  { withRestricted = false }: { readonly withRestricted?: boolean } = {},
 ): Promise<OpenItems> {
   const issued = await tx
     .select({
@@ -2454,7 +2472,7 @@ export async function openItems(
         isNull(documents.deletedAt),
         // Restricted on a request for deletion (Art. 18 DSGVO), a customer
         // goes from every list with all that hangs on it.
-        notRestricted(customers.id),
+        withRestricted && customerId !== undefined ? undefined : notRestricted(customers.id),
         customerId === undefined ? undefined : eq(documents.customerId, customerId),
       ),
     )

@@ -1046,6 +1046,125 @@ describe('cash noted at a job', () => {
     },
   )
 
+  /** Restricts the customer of a business on a request for deletion (Art. 18 DSGVO, #1169). */
+  async function restrict(of: Business): Promise<void> {
+    const office = await admin.connect()
+
+    try {
+      await office.query('begin')
+      await office.query("select set_config('app.user_id', 'jonas', true)")
+      await office.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'jonas')`,
+        [of.id, of.customerId, today],
+      )
+      await office.query('commit')
+    } finally {
+      office.release()
+    }
+  }
+
+  /** What the payments of a business put on each invoice, and what they took in all. */
+  async function spreadOf(of: Business) {
+    const { rows } = await admin.query<{ document_id: string | null; amount_cents: string }>(
+      `select a.document_id, a.amount_cents from payment_allocations a
+         join payments p on p.id = a.payment_id
+        where p.tenant_id = $1 and p.reversed_at is null and a.kind = 'invoice'`,
+      [of.id],
+    )
+    const paid = await admin.query<{ amount_cents: string }>(
+      'select amount_cents from payments where tenant_id = $1 and reversed_at is null',
+      [of.id],
+    )
+
+    return {
+      onInvoices: rows.map((row) => [row.document_id, Number(row.amount_cents)]),
+      paid: paid.rows.map((row) => Number(row.amount_cents)),
+    }
+  }
+
+  it('is taken onto an open invoice of a customer restricted since, the rest as credit (#1289)', async () => {
+    const of = await business('Elektro Einundzwanzig GmbH')
+    const open = await invoice(of)
+    const noted = await note(of, 'jonas', 25_000)
+
+    expect(noted.receipt?.outcome).toBe('applied')
+
+    await restrict(of)
+
+    // No list shows his invoices, the dialog of the note does.
+    expect(await openOf(of, open.id)).toBe(0)
+
+    const listed = await http()
+      .get(`/cash-notes/${noted.id}/invoices`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+    const body = listed.body as {
+      restricted: boolean
+      invoices: { documentId: string; openCents: number }[]
+    }
+
+    expect(body.restricted).toBe(true)
+    expect(body.invoices.map((item) => [item.documentId, item.openCents])).toEqual([
+      [open.id, 18_600],
+    ])
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: open.id, on: today })
+      .expect(201)
+
+    expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [25_000] })
+    expect((await book(of)).notes).toEqual([])
+  })
+
+  it('puts what goes beyond the invoice as credit, for any customer', async () => {
+    const of = await business('Elektro Zweiundzwanzig GmbH')
+    const open = await invoice(of)
+    const noted = await note(of, 'jonas', 20_000)
+
+    const listed = await http()
+      .get(`/cash-notes/${noted.id}/invoices`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    expect((listed.body as { restricted: boolean }).restricted).toBe(false)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: open.id, on: today })
+      .expect(201)
+
+    expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [20_000] })
+    expect(await openOf(of, open.id)).toBe(0)
+  })
+
+  it('names the invoices of a note only to whoever takes it, and only while it is open', async () => {
+    const of = await business('Elektro Dreiundzwanzig GmbH')
+    const noted = await note(of, 'jonas', 1_000)
+
+    await http()
+      .get(`/cash-notes/${noted.id}/invoices`)
+      .set('x-test-identity', person(of.id, 'jonas', 'technician'))
+      .expect(403)
+    await http()
+      .get(`/cash-notes/${noted.id}/invoices`)
+      .set('x-test-identity', south.office)
+      .expect(422)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: today })
+      .expect(201)
+    await http()
+      .get(`/cash-notes/${noted.id}/invoices`)
+      .set('x-test-identity', of.office)
+      .expect(422)
+  })
+
   it('holds the deletion of the customer up while it is open', async () => {
     const of = await business('Elektro Neunzehn GmbH')
     const noted = await note(of, 'jonas', 1_000)
