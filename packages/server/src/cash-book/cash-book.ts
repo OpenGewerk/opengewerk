@@ -535,7 +535,8 @@ export async function writeCashEntry(
  * opposite amount and reverses what it booked: the payment of an invoice paid
  * in cash with all of its bookings, the booking of every other kind. Money
  * from a technician goes back with its payment, and the note stands open
- * again, as money the technician still holds.
+ * again, as money the technician still holds. What the payment paid back of
+ * its credit stays (#1318): the customer owes it from then on.
  */
 export async function reverseCashEntry(
   tx: TenantTransaction,
@@ -583,7 +584,9 @@ export async function reverseCashEntry(
 
   if (found.paymentId !== null) {
     try {
-      await reversePayment(tx, tenantId, found.paymentId, today, {}, true)
+      // What it paid back stays paid back (#1318), unless a line in its place
+      // pays it back again from the payment written for it.
+      await reversePayment(tx, tenantId, found.paymentId, today, {}, true, !noteStays)
     } catch (error) {
       if (error instanceof PaymentRefused) {
         throw new CashBookRefused(error.message)

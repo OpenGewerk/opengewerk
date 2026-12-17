@@ -1829,6 +1829,136 @@ export async function refundCredit(
 }
 
 /**
+ * Sets a credit of the customer off against a claim on him (#1318): the
+ * refund that stayed when the cash book reversed its payment. Both stand in
+ * the receivables, so nothing is booked but the part of releases the credit
+ * gives back, as for a refund. Taken also for a customer restricted on a
+ * request for deletion: it settles what the two owe each other and asks for
+ * nothing new about him.
+ */
+export async function setOffClaim(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  paymentId: string,
+  input: {
+    readonly claimPaymentId: unknown
+    readonly amountCents: unknown
+    readonly on: unknown
+    readonly key?: unknown
+  },
+  today: IsoDate,
+): Promise<PaymentAllocation> {
+  const key = requestKey(input.key, tenantId)
+
+  if (typeof input.claimPaymentId !== 'string' || !isUuid(input.claimPaymentId)) {
+    throw new PaymentRefused('Diese Forderung gibt es nicht.')
+  }
+
+  // The claim before the credit: a reversed payment is never a credit, so two
+  // set-offs lock in the same order.
+  const [claimed] = await tx
+    .select()
+    .from(payments)
+    .where(eq(payments.id, input.claimPaymentId as never))
+    .for('no key update')
+  const { payment, creditCents } = await lockedPayment(tx, paymentId)
+  // Sent again after a lost answer: what the first request wrote.
+  const replay =
+    key === null
+      ? null
+      : await earlierAllocation(tx, key, {
+          paymentId: payment.id,
+          kind: 'claim',
+          documentId: null,
+          amountCents: input.amountCents,
+          allocatedOn: input.on,
+        })
+
+  if (replay !== null) {
+    return replay
+  }
+
+  if (payment.reversedAt !== null) {
+    throw new PaymentRefused('Die Zahlung ist storniert.')
+  }
+
+  if (!claimed || !claimed.refundsKept) {
+    throw new PaymentRefused('Diese Forderung gibt es nicht.')
+  }
+
+  if (claimed.customerId !== payment.customerId) {
+    throw new PaymentRefused('Die Forderung gehört zu einem anderen Kunden als das Guthaben.')
+  }
+
+  const dayTrouble =
+    creditDayProblem(input.on, payment.receivedOn as IsoDate, today) ??
+    (await beforeItsBooking(tx, payment.id, input.on as IsoDate))
+
+  if (dayTrouble !== null) {
+    throw new PaymentRefused(dayTrouble)
+  }
+
+  const amountCents = input.amountCents
+
+  if (typeof amountCents !== 'number' || !Number.isInteger(amountCents) || amountCents <= 0) {
+    throw new PaymentRefused('Der Betrag ist ein Betrag in Euro und Cent über null.')
+  }
+
+  if (amountCents > creditCents) {
+    throw new PaymentRefused(creditSentence(creditCents))
+  }
+
+  const [claim] = await claimsOf(tx, undefined, claimed.id)
+  const openCents = claim?.openCents ?? 0
+
+  if (amountCents > openCents) {
+    throw new PaymentRefused(
+      openCents === 0
+        ? 'Diese Forderung ist schon gedeckt.'
+        : `So viel ist von der Forderung nicht mehr offen. Offen ist noch ${euros(openCents)}.`,
+    )
+  }
+
+  const on = input.on as IsoDate
+  const chart = await chosenChartOf(tx)
+  const returned = await returnedOf(tx, chart, payment.id, amountCents)
+  const [row] = await tx
+    .insert(paymentAllocations)
+    .values({
+      ...(key === null ? {} : { id: key as never }),
+      tenantId,
+      paymentId: payment.id,
+      kind: 'claim',
+      amountCents,
+      allocatedOn: on,
+      claimPaymentId: claimed.id,
+      returnedSplit: returnedSplitOf(returned),
+    })
+    .onConflictDoNothing({ target: paymentAllocations.id })
+    .returning()
+
+  if (!row) {
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon etwas anderes erfasst worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  if (chart !== null) {
+    const draft = returnedPosting(chart, returned, {
+      bookedOn: await firstOpenDayFrom(tx, chart, on),
+      documentDate: on,
+      text: 'Verrechnung Guthaben mit Forderung aus Rückzahlung',
+    })
+
+    if (draft !== null) {
+      await book(tx, { tenantId, chart, draft, paymentId: payment.id, allocationId: row.id })
+    }
+  }
+
+  return asAllocation(row)
+}
+
+/**
  * Reverses a payment recorded by mistake, as a whole (#327): every booking it
  * made gets its reversal, on today or the first open day after, and never
  * before the booking it cancels; every allocation stops counting, and the
@@ -1848,6 +1978,11 @@ export async function reversePayment(
   confirmed: { readonly creditCents?: unknown; readonly releasedCents?: unknown } = {},
   /** Whether the cash book reverses it, with its line (#336). */
   fromCashBook = false,
+  /**
+   * Whether what it paid back stays paid back (#1318): the money left the
+   * bank, and the customer owes it from then on.
+   */
+  keepRefunds = false,
 ): Promise<Payment> {
   // Refused before anything is locked when a final invoice keeps it already:
   // a cancellation of that final invoice holds it and would wait for the
@@ -1932,6 +2067,28 @@ export async function reversePayment(
     throw new PaymentRefused(kept)
   }
 
+  // What was paid back stays (#1318, decided by Moritz on 17.12.2026): the
+  // money left the bank, so its booking stays as well, and the receivables
+  // show what the customer owes from then on. A refund that gave back a part
+  // of releases took tax with it that the reversal of the releases would take
+  // back without it; that one is not reversed here.
+  const refunds = keepRefunds
+    ? await tx
+        .select({ id: paymentAllocations.id, returnedSplit: paymentAllocations.returnedSplit })
+        .from(paymentAllocations)
+        .where(
+          and(eq(paymentAllocations.paymentId, found.id), eq(paymentAllocations.kind, 'refund')),
+        )
+    : []
+
+  if (refunds.some((refund) => refund.returnedSplit !== null)) {
+    throw new PaymentRefused(
+      'Aus dieser Zahlung ist Guthaben aus einer Rechnungskorrektur zurückgezahlt worden, mit der Umsatzsteuer darauf. Ein Storno ließe diese Steuer stehen, während die Korrektur zurückgeht; deshalb wird nicht storniert.',
+    )
+  }
+
+  const staying = new Set(refunds.map((refund) => refund.id as string))
+
   const entries = await tx
     .select({
       id: journalEntries.id,
@@ -1943,6 +2100,10 @@ export async function reversePayment(
     .orderBy(asc(journalEntries.year), asc(journalEntries.number))
 
   for (const entry of entries) {
+    if (entry.allocationId !== null && staying.has(entry.allocationId as string)) {
+      continue
+    }
+
     const original = await bookingOf(tx, entry.id as JournalEntryId)
 
     if (original === null || original.reversedBy !== null) {
@@ -1961,7 +2122,7 @@ export async function reversePayment(
 
   const [reversed] = await tx
     .update(payments)
-    .set({ reversedOn: today, reversedAt: new Date() })
+    .set({ reversedOn: today, reversedAt: new Date(), refundsKept: staying.size > 0 })
     .where(eq(payments.id, found.id))
     .returning()
 
@@ -2004,6 +2165,8 @@ export interface Spread {
     readonly takenOffBy: string | null
   }[]
   readonly refundedCents: number
+  /** What of it covers a claim on the customer (#1318). */
+  readonly claimedCents: number
   readonly creditCents: number
   /** What Rechnungskorrekturen gave back to it (#330), part of the credit. */
   readonly releasedCents: number
@@ -2096,8 +2259,17 @@ async function spreadsOf(
     const releasedCents = own
       .filter((row) => row.kind === 'release')
       .reduce((sum, row) => sum + row.amountCents, 0)
+    const claimedCents = own
+      .filter((row) => row.kind === 'claim')
+      .reduce((sum, row) => sum + row.amountCents, 0)
 
-    spreads.set(id, { invoices, refundedCents, creditCents: cents - taken, releasedCents })
+    spreads.set(id, {
+      invoices,
+      refundedCents,
+      claimedCents,
+      creditCents: cents - taken,
+      releasedCents,
+    })
   }
 
   return spreads
@@ -2205,7 +2377,13 @@ export async function paymentsOf(
     tx,
     rows.map((row) => row.payment.id),
   )
-  const nowhere: Spread = { invoices: [], refundedCents: 0, creditCents: 0, releasedCents: 0 }
+  const nowhere: Spread = {
+    invoices: [],
+    refundedCents: 0,
+    claimedCents: 0,
+    creditCents: 0,
+    releasedCents: 0,
+  }
 
   // The invoice after its corrections (#330), read once: what it asks for and
   // the cash discount on that are of the same corrections.
@@ -2428,9 +2606,29 @@ export interface Credit {
   readonly keptByFinal: boolean
 }
 
+/**
+ * A claim on a customer (#1318): what was paid back of a payment that the
+ * cash book reversed since, less what credits of his covered of it.
+ */
+export interface Claim {
+  /** The reversed payment the refund came from. */
+  readonly paymentId: string
+  readonly customerId: CustomerId
+  readonly customerName: string
+  /** The day that payment came in. */
+  readonly receivedOn: IsoDate
+  readonly reversedOn: IsoDate
+  readonly refundedCents: number
+  /** What is still owed, more than nothing. */
+  readonly openCents: number
+  /** Restricted on a request for deletion: the claim stays, it is owed. */
+  readonly restricted: boolean
+}
+
 export interface OpenItems {
   readonly invoices: readonly OpenInvoice[]
   readonly credits: readonly Credit[]
+  readonly claims: readonly Claim[]
   /** The number of the bank account a payment books on, null before the business chose its chart. */
   readonly bankAccount: string | null
 }
@@ -2540,8 +2738,60 @@ export async function openItems(
   return {
     invoices,
     credits: await creditsOf(tx, customerId),
+    claims: await claimsOf(tx, customerId),
     bankAccount: chart === null ? null : accountFor(chart, 'bank', today).number,
   }
+}
+
+/** Every claim not covered yet, oldest first (#1318). */
+export async function claimsOf(
+  tx: TenantTransaction,
+  customerId?: CustomerId,
+  only?: string,
+): Promise<Claim[]> {
+  const rows = await tx.execute<{
+    id: string
+    customer_id: string
+    name: string
+    received_on: string
+    reversed_on: string
+    refunded: string
+    covered: string
+    restricted: boolean
+  }>(sql`
+    select p.id, p.customer_id, c.name, p.received_on::text as received_on,
+           p.reversed_on::text as reversed_on,
+           coalesce((select sum(a.amount_cents) from payment_allocations a
+                      where a.payment_id = p.id and a.kind = 'refund'), 0) as refunded,
+           coalesce((select sum(a.amount_cents) from payment_allocations a
+                       join payments q on q.id = a.payment_id
+                      where a.claim_payment_id = p.id and a.kind = 'claim' and q.reversed_at is null), 0) as covered,
+           not ${notRestricted(sql`p.customer_id`)} as restricted
+      from payments p
+      join customers c on c.id = p.customer_id
+     where p.refunds_kept
+       ${customerId === undefined ? sql`` : sql`and p.customer_id = ${customerId}`}
+       ${only === undefined ? sql`` : sql`and p.id = ${only}`}
+     order by p.reversed_on, p.created_at`)
+
+  return rows.rows.flatMap((row) => {
+    const openCents = Number(row.refunded) - Number(row.covered)
+
+    return openCents <= 0
+      ? []
+      : [
+          {
+            paymentId: row.id,
+            customerId: row.customer_id as CustomerId,
+            customerName: row.name,
+            receivedOn: row.received_on as IsoDate,
+            reversedOn: row.reversed_on as IsoDate,
+            refundedCents: Number(row.refunded),
+            openCents,
+            restricted: row.restricted,
+          },
+        ]
+  })
 }
 
 /** Every payment with something left as credit, oldest first. */

@@ -44,14 +44,16 @@ export const paymentJournals = ['booked', 'outside', 'pending'] as const
 export type PaymentJournal = (typeof paymentJournals)[number]
 
 /**
- * Where a payment went: an amount of it on an invoice, or paid back to the
- * customer from its credit, on the day that takes effect.
+ * Where a payment went: an amount of it on an invoice, paid back to the
+ * customer from its credit, or set off against a claim on him (#1318), the
+ * refund that stayed when the cash book reversed a payment, on the day that
+ * takes effect.
  */
 export interface PaymentAllocation {
   readonly id: string
   readonly paymentId: string
   readonly kind: PaymentAllocationKind
-  /** The invoice it pays, null for a refund. */
+  /** The invoice it pays, null for a refund and a claim. */
   readonly documentId: DocumentId | null
   readonly amountCents: number
   readonly allocatedOn: IsoDate
@@ -62,7 +64,7 @@ export interface PaymentAllocation {
   readonly discountCents: number
 }
 
-export const paymentAllocationKinds = ['invoice', 'refund'] as const
+export const paymentAllocationKinds = ['invoice', 'refund', 'claim'] as const
 
 export type PaymentAllocationKind = (typeof paymentAllocationKinds)[number]
 

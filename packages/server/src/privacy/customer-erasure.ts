@@ -208,6 +208,23 @@ export async function customerStandings(
     () => 1,
   )
 
+  // A refund that stayed when the cash book reversed its payment, which no
+  // credit covers yet (#1318): the customer owes it.
+  const { rows: claims } = await tx.execute<{ customer_id: string }>(sql`
+    select p.customer_id
+      from payments p
+     where p.customer_id = any(${keyList}) and p.refunds_kept
+       and coalesce((select sum(a.amount_cents) from payment_allocations a
+                      where a.payment_id = p.id and a.kind = 'refund'), 0)
+         > coalesce((select sum(a.amount_cents) from payment_allocations a
+                       join payments q on q.id = a.payment_id
+                      where a.claim_payment_id = p.id and a.kind = 'claim' and q.reversed_at is null), 0)`)
+  const claimsOf = grouped(
+    claims,
+    (row) => row.customer_id,
+    () => 1,
+  )
+
   // Cash a technician noted at a job of it and the office has not taken (#336).
   const { rows: noted } = await tx.execute<{ customer_id: string }>(sql`
     select j.customer_id
@@ -269,6 +286,7 @@ export async function customerStandings(
               runningContracts: runningOf.get(person.id)?.length ?? 0,
               openCredits: creditsOf.get(person.id)?.length ?? 0,
               cashWithTechnician: notedOf.get(person.id)?.length ?? 0,
+              openClaims: claimsOf.get(person.id)?.length ?? 0,
             },
             today,
             shippedRules,

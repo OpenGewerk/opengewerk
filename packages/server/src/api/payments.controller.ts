@@ -22,6 +22,7 @@ import {
   recordPaymentOn,
   refundCredit,
   reversePayment,
+  setOffClaim,
   setOffCredit,
 } from '../payments/payments.js'
 import { todayInGermany } from '../today.js'
@@ -197,6 +198,38 @@ export class OpenPaymentsController {
           paymentId,
           {
             documentId: values['documentId'],
+            amountCents: values['amountCents'],
+            on: values['on'],
+            key: values['key'],
+          },
+          todayInGermany(),
+        ),
+      ),
+    )
+  }
+
+  /** Sets a credit off against a claim on the customer (#1318). */
+  @Post(':paymentId/claim-set-offs')
+  @RequiresPermission('payment.write')
+  claimSetOff(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('paymentId') paymentId: string,
+    @Body() body: unknown,
+  ) {
+    if (!isUuid(paymentId)) {
+      throw new NotFoundException()
+    }
+
+    const values = pick(body, ['claimPaymentId', 'amountCents', 'on', 'key'] as const)
+
+    return refusedAsAnswer(() =>
+      this.database.forTenant(identity, (tx) =>
+        setOffClaim(
+          tx,
+          identity.tenantId,
+          paymentId,
+          {
+            claimPaymentId: values['claimPaymentId'],
             amountCents: values['amountCents'],
             on: values['on'],
             key: values['key'],

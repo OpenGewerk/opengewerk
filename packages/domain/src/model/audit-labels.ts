@@ -650,6 +650,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       discount_split: 'Skonto je Steuersatz',
       correction_id: 'Rechnungskorrektur',
       returned_split: 'Aus Freigaben zurückgegeben je Steuersatz',
+      claim_payment_id: 'Forderung aus der Zahlung',
     },
   },
   payments: {
@@ -662,6 +663,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       journal: 'Buchung',
       reversed_on: 'Storniert am',
       reversed_at: 'Storniert um',
+      refunds_kept: 'Rückzahlung bleibt nach dem Storno',
     },
   },
   purchase_prices: {
