@@ -1423,11 +1423,11 @@ describe('cash noted at a job', () => {
       admin.query('update payments set refunds_kept = false where id = $1', [owed.payment]),
     ).rejects.toThrow(/sagt das Storno/)
 
-    // With the note gone, only the claim holds him.
-    await admin.query(
-      `begin; set local session_replication_role = replica;
-       update cash_notes set deleted_at = now() where id = '${owed.note}'; commit;`,
-    )
+    // With the note removed by its author, only the claim holds him.
+    await http()
+      .delete(`/cash-notes/${owed.note}`)
+      .set('x-test-identity', person(of.id, 'jonas', 'technician'))
+      .expect(204)
 
     const held = await http()
       .delete(`/customers/${of.customerId}`)
@@ -1439,6 +1439,11 @@ describe('cash noted at a job', () => {
     // Paid back in full and then deleted, a reversal of its line would open a
     // claim on him that nothing could cover.
     const late = await takenAndPaidBack(3_000, 3_000)
+
+    // Nor is it set on a payment that is not reversed.
+    await expect(
+      admin.query('update payments set refunds_kept = true where id = $1', [late.payment]),
+    ).rejects.toThrow(/sagt das Storno/)
 
     await admin.query('update customers set deleted_at = now() where id = $1', [of.customerId])
 
