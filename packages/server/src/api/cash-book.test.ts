@@ -1227,7 +1227,7 @@ describe('cash noted at a job', () => {
     const back = await http()
       .post('/payments')
       .set('x-test-identity', of.office)
-      .send({ customerId: of.customerId, receivedOn: today, amountCents: 3_000, shares: [] })
+      .send({ customerId: of.customerId, receivedOn: yesterday, amountCents: 3_000, shares: [] })
       .expect(201)
     const covering = (back.body as { payment: { id: string } }).payment.id
 
@@ -1237,6 +1237,7 @@ describe('cash noted at a job', () => {
         { claimPaymentId: covering, amountCents: 1_000, on: today },
         'Diese Forderung gibt es nicht.',
       ],
+      [{ claimPaymentId: reversed, amountCents: 1_000, on: yesterday }, 'nicht vor dem Storno'],
     ] as const) {
       const refused = await http()
         .post(`/payments/${covering}/claim-set-offs`)

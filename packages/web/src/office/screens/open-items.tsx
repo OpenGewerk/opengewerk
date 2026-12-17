@@ -1545,7 +1545,10 @@ export function ClaimSetOffDialog({
       (amountCents !== null && amountCents > claim.openCents
         ? `So viel ist von der Forderung nicht offen. Offen ist noch ${euros(claim.openCents)}.`
         : null) ??
-      (credit ? creditDayProblem(on, credit.receivedOn, today() as IsoDate) : null)
+      (credit ? creditDayProblem(on, credit.receivedOn, today() as IsoDate) : null) ??
+      (on < claim.reversedOn
+        ? 'Der Tag liegt nicht vor dem Storno, aus dem die Forderung stammt.'
+        : null)
 
     setProblem(found)
 
@@ -1631,9 +1634,13 @@ export function ClaimSetOffDialog({
               type="date"
               required
               starred
-              {...(credit ? { min: credit.receivedOn } : {})}
+              min={
+                credit && credit.receivedOn > claim.reversedOn
+                  ? credit.receivedOn
+                  : claim.reversedOn
+              }
               max={today()}
-              hint="Nicht vor der Zahlung des Guthabens und nicht in der Zukunft."
+              hint="Nicht vor der Zahlung des Guthabens, nicht vor dem Storno und nicht in der Zukunft."
               disabled={unclear !== null}
               value={on}
               onChange={(event) => {

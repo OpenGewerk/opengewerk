@@ -1898,7 +1898,11 @@ export async function setOffClaim(
 
   const dayTrouble =
     creditDayProblem(input.on, payment.receivedOn as IsoDate, today) ??
-    (await beforeItsBooking(tx, payment.id, input.on as IsoDate))
+    (await beforeItsBooking(tx, payment.id, input.on as IsoDate)) ??
+    // The claim came with the reversal: covered before it, there was none.
+    (claimed.reversedOn !== null && (input.on as IsoDate) < claimed.reversedOn
+      ? 'Der Tag liegt nicht vor dem Storno, aus dem die Forderung stammt.'
+      : null)
 
   if (dayTrouble !== null) {
     throw new PaymentRefused(dayTrouble)
