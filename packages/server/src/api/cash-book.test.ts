@@ -1116,7 +1116,14 @@ describe('cash noted at a job', () => {
       .expect(201)
 
     expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [25_000] })
-    expect((await book(of)).notes).toEqual([])
+
+    // The line stands in the book, without the number of his invoice.
+    const after = await book(of)
+
+    expect(after.notes).toEqual([])
+    expect(after.lines.map((line) => [line.kind, line.amountCents, line.invoiceNumber])).toEqual([
+      ['handover', 25_000, null],
+    ])
   })
 
   it('puts what goes beyond the invoice as credit, for any customer', async () => {

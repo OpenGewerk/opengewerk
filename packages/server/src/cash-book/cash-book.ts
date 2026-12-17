@@ -44,7 +44,7 @@ import {
   requestKey,
   reversePayment,
 } from '../payments/payments.js'
-import { customerRestricted } from '../privacy/customer-erasure.js'
+import { customerRestricted, notRestricted } from '../privacy/customer-erasure.js'
 
 /**
  * The cash book of #336 (decided by Moritz on 15.12.2026): every movement of
@@ -1025,6 +1025,10 @@ export async function cashBookOf(
               // The invoice the line paid when it was written, not one a
               // set-off of its credit added since.
               sql`${paymentAllocations.createdAt} = ${payments.createdAt}`,
+              // Restricted on a request for deletion, a customer goes from
+              // every list (#1169), his invoice numbers in the cash book too
+              // (#1289); the line itself stays, as the cash moved.
+              notRestricted(sql`${documents.customerId}`),
             ),
           )
   const invoiceOf = new Map(invoices.map((row) => [row.paymentId as string, row.number]))
