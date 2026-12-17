@@ -2005,6 +2005,14 @@ export async function repayClaim(
   // another payment. Sent again after a lost answer, the payment is there
   // already, and what the first request did stands as it was: nothing is
   // worked out anew against the claim as it is now.
+  // Asked under the lock of the claim, which the same request sent twice at
+  // once waits for: the second then finds the payment of the first.
+  await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(eq(payments.id, claimed.id))
+    .for('no key update')
+
   const scope = `claim-repayment:${claimed.id}`
   const paymentKey = requestKey(input.key, tenantId, scope)
   const [existed] =
@@ -2018,12 +2026,6 @@ export async function repayClaim(
   // Marked deleted, a customer takes no new credit: what he pays here covers
   // the claim and no more, as it stands under its lock.
   if (!existed) {
-    await tx
-      .select({ id: payments.id })
-      .from(payments)
-      .where(eq(payments.id, claimed.id))
-      .for('no key update')
-
     const [customer] = await tx
       .select({ deletedAt: customers.deletedAt })
       .from(customers)
