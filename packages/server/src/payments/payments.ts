@@ -1876,7 +1876,8 @@ export async function setOffClaim(
           documentId: null,
           amountCents: input.amountCents,
           allocatedOn: input.on,
-          claimPaymentId: input.claimPaymentId,
+          // As the database names it, so that the case of a key does not count.
+          claimPaymentId: claimed?.id ?? input.claimPaymentId,
         })
 
   if (replay !== null) {
@@ -2088,7 +2089,7 @@ export async function reversePayment(
 
   if (refunds.some((refund) => refund.returnedSplit !== null)) {
     throw new PaymentRefused(
-      'Aus dieser Zahlung ist Guthaben aus einer Rechnungskorrektur zurückgezahlt worden, mit der Umsatzsteuer darauf. Ein Storno ließe diese Steuer stehen, während die Korrektur zurückgeht; deshalb wird nicht storniert.',
+      'Aus dieser Zahlung ist Guthaben aus einer Rechnungskorrektur zurückgezahlt worden, mit der Umsatzsteuer darauf. Ein Storno ließe diese Steuer stehen, während die Korrektur zurückgeht; deshalb wird nicht storniert (#1319).',
     )
   }
 

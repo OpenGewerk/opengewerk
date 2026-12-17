@@ -225,7 +225,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   (`POST /payments/:id/claim-set-offs`) und hält ihn vor dem Löschen fest, solange sie offen ist. Die Migration 0192
   bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Einschränkung: Hat die Rückzahlung mit einer
   Rechnungskorrektur Umsatzsteuer zurückgegeben, lehnt das Storno ab, weil diese Steuer sonst stehen bliebe, während
-  die Korrektur zurückgeht.
+  die Korrektur zurückgeht; vorher ließ es sich stornieren, mit der falschen Rückbuchung der Bank. Wie das Storno in
+  diesem Fall bucht, ist in #1319 offen.
 - Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab
   Mittag Urlaub und bis Mittag krank teilen keinen halben Tag, gezählt wurde aber, wie viele Hälften jede belegt, nicht
   welche. Jetzt zählt nur dieselbe Hälfte, beim Urlaub wie beim Bildungsurlaub.
