@@ -2147,6 +2147,14 @@ export async function reversePayment(
 
   const staying = new Set(refunds.map((refund) => refund.id as string))
 
+  // Of a customer deleted since, a refund that stayed would be a claim he
+  // takes no credit to cover (#1318).
+  if (staying.size > 0 && owner?.deletedAt != null) {
+    throw new PaymentRefused(
+      'Der Kunde ist inzwischen gelöscht. Ein Storno ließe die Rückzahlung als Forderung an ihn stehen, die sich nicht mehr decken ließe; deshalb wird nicht storniert.',
+    )
+  }
+
   const entries = await tx
     .select({
       id: journalEntries.id,

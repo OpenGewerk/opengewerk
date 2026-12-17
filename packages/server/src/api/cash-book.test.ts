@@ -1390,6 +1390,66 @@ describe('cash noted at a job', () => {
     },
   )
 
+  it('opens no claim it could not cover, and keeps a customer who owes one (#1318)', async () => {
+    const of = await business('Elektro Achtundzwanzig GmbH')
+
+    async function takenAndPaidBack(amountCents: number, backCents: number) {
+      const noted = await note(of, 'jonas', amountCents)
+      const taken = await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: null, on: today })
+        .expect(201)
+      const line = taken.body as { id: string; paymentId: string }
+
+      await http()
+        .post(`/payments/${line.paymentId}/refunds`)
+        .set('x-test-identity', of.office)
+        .send({ amountCents: backCents, on: today })
+        .expect(201)
+
+      return { note: noted.id, line: line.id, payment: line.paymentId }
+    }
+
+    const owed = await takenAndPaidBack(5_000, 2_000)
+
+    await http()
+      .post(`/cash-book/${owed.line}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    // Whether the refund stays is said by the reversal, once.
+    await expect(
+      admin.query('update payments set refunds_kept = false where id = $1', [owed.payment]),
+    ).rejects.toThrow(/sagt das Storno/)
+
+    // With the note gone, only the claim holds him.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update cash_notes set deleted_at = now() where id = '${owed.note}'; commit;`,
+    )
+
+    const held = await http()
+      .delete(`/customers/${of.customerId}`)
+      .set('x-test-identity', of.office)
+      .expect(409)
+
+    expect((held.body as { message: string }).message).toContain('Forderung')
+
+    // Paid back in full and then deleted, a reversal of its line would open a
+    // claim on him that nothing could cover.
+    const late = await takenAndPaidBack(3_000, 3_000)
+
+    await admin.query('update customers set deleted_at = now() where id = $1', [of.customerId])
+
+    const refused = await http()
+      .post(`/cash-book/${late.line}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(422)
+
+    expect((refused.body as { message: string }).message).toContain('inzwischen gelöscht')
+  })
+
   it('covers a claim only with a credit of the same customer, in the same business', async () => {
     const of = await business('Elektro Fünfundzwanzig GmbH')
     const noted = await note(of, 'jonas', 5_000)

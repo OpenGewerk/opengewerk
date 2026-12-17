@@ -356,6 +356,26 @@ export class CustomersController {
         )
       }
 
+      // A claim on him (#1318) stays with him: marked deleted, he takes no
+      // credit that could cover it. Asked under the same lock, which a
+      // reversal that keeps a refund waits for.
+      const { rows: owed } = await tx.execute<{ owes: boolean }>(sql`
+        select exists (
+          select 1 from payments p
+           where p.customer_id = ${id}::uuid and p.refunds_kept
+             and coalesce((select sum(a.amount_cents) from payment_allocations a
+                            where a.payment_id = p.id and a.kind = 'refund'), 0)
+               > coalesce((select sum(a.amount_cents) from payment_allocations a
+                             join payments q on q.id = a.payment_id
+                            where a.claim_payment_id = p.id and a.kind = 'claim' and q.reversed_at is null), 0)
+        ) as owes`)
+
+      if (owed[0]?.owes === true) {
+        throw new ConflictException(
+          'Dem Kunden ist Guthaben zurückgezahlt worden, dessen Zahlung storniert ist, und diese Forderung ist noch offen. Erst mit einem Guthaben verrechnen, dann den Kunden löschen.',
+        )
+      }
+
       const now = new Date()
       const [gone] = await tx
         .update(customers)

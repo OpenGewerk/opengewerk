@@ -224,7 +224,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Kunden: Sie steht unter den offenen Posten und in der Kundenakte, wird mit einem Guthaben des Kunden verrechnet
   (`POST /payments/:id/claim-set-offs`) und hält ihn vor dem Löschen fest, solange sie offen ist. Die Migration 0192
   bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Eine Zahlung, die eine Forderung an einen
-  inzwischen gelöschten Kunden deckt, wird nicht storniert, sonst stünde die Forderung wieder offen. Einschränkung: Hat
+  inzwischen gelöschten Kunden deckt, wird nicht storniert, sonst stünde die Forderung wieder offen; ebenso keine Zeile
+  eines gelöschten Kunden, aus deren Zahlung etwas zurückgezahlt ist. Einen Kunden mit offener Forderung lässt
+  `DELETE /customers/:id` nicht als gelöscht markieren, denn danach bekäme er kein Guthaben mehr, das sie deckt
+  (#1320). Einschränkung: Hat
   die Rückzahlung mit einer Rechnungskorrektur Umsatzsteuer gebucht, bei Ist-Versteuerung, lehnt das Storno ab, weil diese Steuer sonst stehen bliebe, während
   die Korrektur zurückgeht; vorher ließ es sich stornieren, mit der falschen Rückbuchung der Bank. Wie das Storno in
   diesem Fall bucht, ist in #1319 offen.

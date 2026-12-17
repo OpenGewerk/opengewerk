@@ -34,6 +34,36 @@ BEGIN
 		ALTER TABLE payments FORCE ROW LEVEL SECURITY;
 	END IF;
 
+	-- The function of 0167 again, before its column goes.
+	CREATE OR REPLACE FUNCTION payment_stays_fixed() RETURNS trigger
+		LANGUAGE plpgsql
+		SET search_path = pg_catalog, public, pg_temp
+	AS $fn$
+	BEGIN
+		-- Without `document_id`, which 0168 takes away.
+		IF (new.id, new.tenant_id, new.customer_id, new.amount_cents, new.received_on, new.account,
+			new.created_at)
+			IS DISTINCT FROM
+			(old.id, old.tenant_id, old.customer_id, old.amount_cents, old.received_on, old.account,
+			old.created_at)
+		THEN
+			RAISE EXCEPTION 'Eine Zahlung ändert sich nicht. Eine falsch erfasste wird storniert.'
+				USING ERRCODE = 'OG021';
+		END IF;
+
+		IF new.journal IS DISTINCT FROM old.journal AND old.journal <> 'pending' THEN
+			RAISE EXCEPTION 'Eine Zahlung wird nur einmal gebucht.' USING ERRCODE = 'OG021';
+		END IF;
+
+		IF (new.reversed_on, new.reversed_at) IS DISTINCT FROM (old.reversed_on, old.reversed_at)
+			AND old.reversed_at IS NOT NULL
+		THEN
+			RAISE EXCEPTION 'Eine Zahlung wird nur einmal storniert.' USING ERRCODE = 'OG021';
+		END IF;
+
+		RETURN new;
+	END;
+	$fn$;
 	REVOKE UPDATE (refunds_kept) ON payments FROM opengewerk_app;
 	ALTER TABLE payments DROP CONSTRAINT payments_refunds_kept_reversed;
 	ALTER TABLE payment_allocations DROP CONSTRAINT payment_allocations_kind_known;
