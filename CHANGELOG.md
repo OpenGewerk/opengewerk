@@ -218,6 +218,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Entgegennehmen dann wie bisher ab. Im Kassenbuch steht an den Zeilen eines gesperrten Kunden keine Rechnungsnummer
   mehr, auch an älteren und auch nicht im Text, den das Storno einer Schlussrechnung schreibt; die Zeilen selbst
   bleiben, denn das Geld ist geflossen.
+- Ein Storno im Kassenbuch bucht eine schon überwiesene Rückzahlung nicht mehr zurück (#1318). War aus dem Guthaben
+  einer Barzahlung schon etwas zurückgezahlt, nahm das Storno der Zeile auch die Rückzahlung aus dem Journal, obwohl
+  das Geld die Bank verlassen hatte. Jetzt bleibt die Rückzahlung stehen, und der Betrag wird eine Forderung an den
+  Kunden: Sie steht unter den offenen Posten und in der Kundenakte, wird mit einem Guthaben des Kunden verrechnet
+  (`POST /payments/:id/claim-set-offs`) und hält ihn vor dem Löschen fest, solange sie offen ist. Die Migration 0192
+  bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Einschränkung: Hat die Rückzahlung mit einer
+  Rechnungskorrektur Umsatzsteuer zurückgegeben, lehnt das Storno ab, weil diese Steuer sonst stehen bliebe, während
+  die Korrektur zurückgeht.
 - Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab
   Mittag Urlaub und bis Mittag krank teilen keinen halben Tag, gezählt wurde aber, wie viele Hälften jede belegt, nicht
   welche. Jetzt zählt nur dieselbe Hälfte, beim Urlaub wie beim Bildungsurlaub.

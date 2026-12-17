@@ -2854,6 +2854,8 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
 export interface CustomerPayment extends Credit {
   /** The day it was reversed, null while it stands. A reversed payment has no credit. */
   readonly reversedOn: IsoDate | null
+  /** Reversed in the cash book after a refund, which stayed (#1318). */
+  readonly refundsKept: boolean
 }
 
 /**
@@ -2874,10 +2876,11 @@ export async function paymentsOfCustomer(
     amount_cents: number
     account: string
     reversed_on: string | null
+    refunds_kept: boolean
     restricted: boolean
   }>(sql`
     select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents, p.account,
-           p.reversed_on::text as reversed_on,
+           p.reversed_on::text as reversed_on, p.refunds_kept,
            not ${notRestricted(sql`p.customer_id`)} as restricted
       from payments p
       join customers c on c.id = p.customer_id
@@ -2913,6 +2916,7 @@ export async function paymentsOfCustomer(
         onInvoice: spread.invoices.length > 0,
         keptByFinal: spread.invoices.some((invoice) => invoice.takenOffBy !== null),
         reversedOn: row.reversed_on as IsoDate | null,
+        refundsKept: row.refunds_kept,
       },
     ]
   })

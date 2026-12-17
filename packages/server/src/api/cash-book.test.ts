@@ -1214,6 +1214,15 @@ describe('cash noted at a job', () => {
       expect.objectContaining({ paymentId: reversed, refundedCents: 2_000, openCents: 2_000 }),
     ])
 
+    const listed = await http()
+      .get(`/payments?customerId=${of.customerId}`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    expect(listed.body).toEqual([
+      expect.objectContaining({ paymentId: reversed, refundsKept: true }),
+    ])
+
     // He pays it back to the bank, and his credit covers the claim.
     const back = await http()
       .post('/payments')
@@ -1268,6 +1277,59 @@ describe('cash noted at a job', () => {
     expect((asked.body as { holds: { kind: string }[] }).holds.map((hold) => hold.kind)).toContain(
       'open_claim',
     )
+  })
+
+  it('is not reversed after a refund that gave back tax with a Rechnungskorrektur (#1318)', async () => {
+    const of = await business('Elektro Siebenundzwanzig GmbH')
+    const open = await invoice(of)
+    const noted = await note(of, 'jonas', 18_600)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: open.id, on: today })
+      .expect(201)
+
+    const correction = await http()
+      .post(`/documents/${open.id}/corrections`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+    const correctionId = (correction.body as { id: string }).id
+
+    await http()
+      .post(`/documents/${correctionId}/lines`)
+      .set('x-test-identity', of.office)
+      .send({
+        designation: 'Nachlass',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: -5_000,
+      })
+      .expect(201)
+    await http()
+      .post(`/documents/${correctionId}/issue`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    const { rows } = await admin.query<{ id: string }>(
+      'select id from payments where tenant_id = $1 and reversed_at is null',
+      [of.id],
+    )
+
+    await http()
+      .post(`/payments/${rows[0]?.id ?? ''}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 1_000, on: today })
+      .expect(201)
+
+    const [line] = (await book(of)).lines
+    const refused = await http()
+      .post(`/cash-book/${line?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(422)
+
+    expect((refused.body as { message: string }).message).toContain('Rechnungskorrektur')
+    expect((await book(of)).lines).toHaveLength(1)
   })
 
   it('covers a claim only with a credit of the same customer, in the same business', async () => {

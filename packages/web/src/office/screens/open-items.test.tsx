@@ -1120,6 +1120,111 @@ describe('the open items', () => {
     expect(screen.queryByRole('button', { name: /verrechnen/i })).toBeNull()
   })
 
+  // A refund that stayed when the cash book reversed its payment (#1318).
+  const claim = {
+    paymentId: 'p-5',
+    customerId: 'c-2',
+    customerName: 'Hausverwaltung Süd GmbH',
+    receivedOn: '2026-10-01',
+    reversedOn: '2026-10-05',
+    refundedCents: 2_000,
+    openCents: 2_000,
+    restricted: false,
+  } as const
+
+  it('list a claim on a customer and set a credit of his off against it (#1318)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+    serverSays('GET', '/payments/open-items?customerId=c-2', {
+      invoices: [],
+      credits: [credit],
+      claims: [claim],
+      bankAccount: '1200',
+    })
+    serverSays('POST', '/payments/p-9/claim-set-offs', {}, 201)
+    mount()
+
+    const person = userEvent.setup()
+
+    expect(await screen.findByText(/1 Forderung/)).toBeDefined()
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Forderung an Hausverwaltung Süd GmbH verrechnen',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Forderung verrechnen' })
+
+    await within(dialog).findByRole('option', {
+      name: /aus der Zahlung vom 30\.09\.2026, 50,00\s€/,
+    })
+    expect((within(dialog).getByLabelText(/Betrag in Euro/) as HTMLInputElement).value).toBe(
+      '20,00',
+    )
+    await person.click(within(dialog).getByRole('button', { name: 'Verrechnen' }))
+
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'POST')).toEqual([
+        {
+          path: '/payments/p-9/claim-set-offs',
+          method: 'POST',
+          body: {
+            claimPaymentId: 'p-5',
+            amountCents: 2_000,
+            on: '2026-10-09',
+            key: expect.any(String),
+          },
+        },
+      ])
+    })
+  })
+
+  it('send nothing for a claim while the customer has no credit, and say why', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+    serverSays('GET', '/payments/open-items?customerId=c-2', {
+      invoices: [],
+      credits: [],
+      claims: [claim],
+      bankAccount: '1200',
+    })
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Forderung an Hausverwaltung Süd GmbH verrechnen',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Forderung verrechnen' })
+
+    await within(dialog).findByText(/Der Kunde hat kein Guthaben. Zahlt er die Forderung zurück/)
+    await person.click(within(dialog).getByRole('button', { name: 'Verrechnen' }))
+
+    expect(
+      await within(dialog).findByText(/Erst seine Zahlung erfassen, dann verrechnen/),
+    ).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('show a claim in the file of the customer, with its amount', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items?customerId=c-2', {
+      invoices: [],
+      credits: [],
+      claims: [claim],
+      bankAccount: '1200',
+    })
+    mount(undefined, 'card')
+
+    expect(await screen.findByText('Rückzahlung, Zahlung vom 01.10.2026 storniert')).toBeDefined()
+    expect(
+      screen.getByRole('button', { name: 'Forderung an Hausverwaltung Süd GmbH verrechnen' }),
+    ).toBeDefined()
+  })
+
   it('offer nothing to press to whoever may only read payments', async () => {
     signedInAs(['payment.read'])
     mount()

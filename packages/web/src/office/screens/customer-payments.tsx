@@ -146,8 +146,14 @@ export function whereItWent(payment: CustomerPayment): string {
         )
       : [payment.restricted && payment.onInvoice ? 'Auf Rechnungen' : 'Ohne Rechnung']),
     ...(refundedCents > 0 ? [`zurückgezahlt ${euros(refundedCents)}`] : []),
+    // A claim it covers (#1318) opens again with its reversal.
+    ...((payment.spread.claimedCents ?? 0) > 0
+      ? [`mit einer Forderung verrechnet ${euros(payment.spread.claimedCents ?? 0)}`]
+      : []),
     ...(creditCents > 0 ? [`Guthaben ${euros(creditCents)}`] : []),
     ...(payment.reversedOn !== null ? [`storniert am ${date(payment.reversedOn)}`] : []),
+    // The money left the bank, and the customer owes it (#1318).
+    ...(payment.refundsKept === true ? ['die Rückzahlung bleibt als Forderung'] : []),
   ]
 
   return parts.join(', ')
