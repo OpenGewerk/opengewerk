@@ -1859,11 +1859,12 @@ export async function setOffClaim(
   }
 
   // The claim before the credit: a reversed payment is never a credit, so two
-  // set-offs lock in the same order.
+  // set-offs lock in the same order. Only a claim is locked, so that two that
+  // name each other's credit as a claim do not lock in a circle.
   const [claimed] = await tx
     .select()
     .from(payments)
-    .where(eq(payments.id, input.claimPaymentId as never))
+    .where(and(eq(payments.id, input.claimPaymentId as never), eq(payments.refundsKept, true)))
     .for('no key update')
   const { payment, creditCents } = await lockedPayment(tx, paymentId)
   // Sent again after a lost answer: what the first request wrote.
@@ -1888,7 +1889,7 @@ export async function setOffClaim(
     throw new PaymentRefused('Die Zahlung ist storniert.')
   }
 
-  if (!claimed || !claimed.refundsKept) {
+  if (!claimed) {
     throw new PaymentRefused('Diese Forderung gibt es nicht.')
   }
 
