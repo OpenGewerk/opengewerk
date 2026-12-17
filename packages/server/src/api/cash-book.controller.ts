@@ -113,7 +113,9 @@ export class CashNotesController {
   @RequiresPermission('payment.write')
   invoices(@CurrentIdentity() identity: RequestIdentity, @Param('noteId') noteId: string) {
     return refusedAsAnswer(() =>
-      this.database.forTenant(identity, (tx) => cashNoteInvoices(tx, noteId, todayInGermany())),
+      // One moment for all of it: the note found open and the invoices named
+      // with it come from the same state of the database.
+      this.database.readingTenant(identity, (tx) => cashNoteInvoices(tx, noteId, todayInGermany())),
     )
   }
 
