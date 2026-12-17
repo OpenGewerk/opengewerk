@@ -38,7 +38,6 @@ import {
 import {
   type OpenInvoice,
   openItems,
-  openOfInvoice,
   PaymentRefused,
   recordPayment,
   refundCredit,
@@ -803,14 +802,6 @@ export async function takeCashNote(
     throw new CashBookRefused('Diese Rechnung gibt es nicht.')
   }
 
-  // What goes beyond the invoice is credit, as with any payment (#1289); for
-  // a customer restricted on a request for deletion it is only paid back. An
-  // invoice paid off in the meantime takes the whole amount, and the check in
-  // `recordPayment` refuses it with what is open.
-  const open = documentId === null ? null : await openOfInvoice(tx, documentId)
-  const onInvoice =
-    open === null || open === 0 ? note.amountCents : Math.min(note.amountCents, open)
-
   await balanceOrRefuse(tx, chart, [{ on: on as IsoDate, amountCents: note.amountCents }])
 
   let paymentId: string
@@ -823,14 +814,16 @@ export async function takeCashNote(
         customerId: job.customerId,
         amountCents: note.amountCents,
         receivedOn: received,
-        shares: documentId === null ? [] : [{ documentId, amountCents: onInvoice }],
+        shares: documentId === null ? [] : [{ documentId, amountCents: note.amountCents }],
       },
       today,
       '',
       'transit',
       // Cash the technician has in hand: taken also for a customer marked
-      // deleted or restricted since, as credit that is only paid back.
-      {},
+      // deleted or restricted since, as credit that is only paid back, and
+      // what goes beyond the invoice is credit as well (#1289), worked out
+      // under the lock of the invoice.
+      { upToOpen: true },
     )
 
     paymentId = payment.id

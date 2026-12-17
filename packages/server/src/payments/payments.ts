@@ -596,21 +596,6 @@ async function openOf(tx: TenantTransaction, invoice: Invoice): Promise<number> 
 }
 
 /**
- * What an invoice still asks for, as a payment on it is checked, or null
- * where the document takes no payment or is gone (#1289): read without a
- * lock, so that a payment made at the same moment is refused by the check in
- * `recordPayment` instead of being written wrong.
- */
-export async function openOfInvoice(
-  tx: TenantTransaction,
-  documentId: string,
-): Promise<number | null> {
-  const invoice = isUuid(documentId) ? await invoiceFor(tx, documentId) : null
-
-  return invoice === null || typeof invoice === 'string' ? null : openOf(tx, invoice)
-}
-
-/**
  * Works out the part of the invoice each allocation of it pays where a
  * payment from before #327 left it empty (migration 0167), in the order they
  * came in, and keeps it. Returns the part each allocation pays, in the order
@@ -1123,8 +1108,10 @@ export async function recordPayment(
    * then only paid back to him. Recorded again, it keeps the day it came in
    * on, which a discount asks about later, and is booked from `bookedFrom`,
    * the day of the cancellation, so that the journal moves nothing before.
+   * With `upToOpen` a share puts on its invoice no more than is open, worked
+   * out under the lock of the invoice, and the rest is credit (#1289).
    */
-  recordedAgain: { readonly bookedFrom?: IsoDate } | null = null,
+  recordedAgain: { readonly bookedFrom?: IsoDate; readonly upToOpen?: boolean } | null = null,
 ): Promise<RecordedPayment> {
   const key = requestKey(input.key, tenantId, keyScope)
   const problem = paymentProblem(input, today)
@@ -1254,7 +1241,16 @@ export async function recordPayment(
 
     const open = await openOf(tx, invoice)
 
-    if (share.amountCents > open) {
+    // Cash in hand taken onto an invoice (#1289): what goes beyond it is
+    // credit. An invoice paid off in the meantime takes nothing and refuses.
+    const asked =
+      recordedAgain?.upToOpen === true && share.amountCents > open && open > 0
+        ? { ...share, amountCents: open }
+        : share
+
+    shares[index] = asked
+
+    if (asked.amountCents > open) {
       throw new PaymentRefused(
         `So viel fordert die Rechnung ${invoice.number ?? ''} nicht mehr. Offen ist noch ` +
           `${euros(open)}.`,
@@ -1267,8 +1263,8 @@ export async function recordPayment(
       { number: invoice.number, paymentTerm: invoice.content.paymentTerm },
       {
         receivedOn,
-        amountCents: share.amountCents,
-        discountCents: share.discountCents ?? 0,
+        amountCents: asked.amountCents,
+        discountCents: asked.discountCents ?? 0,
         openCents: open,
         ...(await earlierOf(tx, invoice)),
       },
