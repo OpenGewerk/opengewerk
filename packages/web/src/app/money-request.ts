@@ -167,8 +167,12 @@ export function useMoneyRequest<Body extends Keyed>(
   readonly earlier: Earlier<Body> | null
   /** Before it goes out, so that a form left while it runs leaves it behind. */
   readonly sending: (body: Body, booking: Booking) => void
-  /** The server wrote it, with whichever try: it is settled. */
-  readonly written: (body: Body) => void
+  /**
+   * The server wrote it, with whichever try: it is settled. False where it was
+   * already, from the list: then `onSettled` was told, and by now somebody may
+   * have another form open, which is not this one's to close.
+   */
+  readonly written: (body: Body) => boolean
   /**
    * A try ended with a no, or without an answer. False where nothing was open
    * any more: then the form has nothing to say about it.
@@ -237,10 +241,14 @@ export function useMoneyRequest<Body extends Keyed>(
       begin(what, body, booking)
     },
     written: (body) => {
+      const wasOpen = sent.has(body.key)
+
       itself(() => {
         put(body.key, null)
       })
       renew(body)
+
+      return wasOpen
     },
     failed: (body, error) => {
       const before = sent.get(body.key)

@@ -728,9 +728,13 @@ function EntryDialog({
 
     try {
       await post()
-      request.written(entry)
+      const wasOpen = request.written(entry)
+
       cashChanged(queries)
-      onClose()
+
+      if (wasOpen) {
+        onClose()
+      }
     } catch (error) {
       setBusy(false)
 

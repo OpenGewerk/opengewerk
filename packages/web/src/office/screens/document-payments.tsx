@@ -105,8 +105,10 @@ export function PaymentsCard({
       })
     },
     onSuccess: (_, payment) => {
-      request.written(payment)
-      emptied()
+      if (request.written(payment)) {
+        emptied()
+      }
+
       changed()
     },
     onError: (error, payment) => {

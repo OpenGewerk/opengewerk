@@ -238,8 +238,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   wird sein Guthaben, außer bei einem als gelöscht markierten Kunden), und sie hält ihn vor dem Löschen fest, solange sie offen ist. Die Umbuchung nach dem Storno
   einer Schlussrechnung nimmt eine Verrechnung mit einer Forderung mit. Die Migration 0192
   bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Eine Zahlung, die eine Forderung an einen
-  inzwischen gelöschten Kunden deckt, wird nicht storniert, auch nicht zusammen mit der Schlussrechnung, die sie abzieht,
-  sonst stünde die Forderung wieder offen; ebenso keine Zeile
+  inzwischen gelöschten Kunden deckt, wird nicht storniert, sonst stünde die Forderung wieder offen; kam sie über die Bank,
+  lässt sich dann auch die Schlussrechnung nicht stornieren, die sie abzieht. Ebenso keine Zeile
   eines gelöschten Kunden, aus deren Zahlung etwas zurückgezahlt ist. Einen Kunden mit offener Forderung lässt
   `DELETE /customers/:id` nicht als gelöscht markieren, denn danach bekäme er kein Guthaben mehr, das sie deckt
   (#1320). Einschränkung: Hat

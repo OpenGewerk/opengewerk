@@ -189,6 +189,34 @@ describe('a request for money', () => {
     expect(other).not.toHaveBeenCalled()
   })
 
+  it('tells a try that comes back late that the booking was settled before it', async () => {
+    const open = form('refund late yes')
+    const body = { key: open.result.current.key, amountCents: 2_500 }
+
+    act(() => {
+      open.result.current.sending(body, booking('eine Buchung'))
+      open.result.current.failed(body, silence)
+      open.result.current.sending(body, booking('eine Buchung'))
+    })
+    await act(() => sendAgain(body.key))
+
+    let wasOpen = true
+
+    act(() => {
+      wasOpen = open.result.current.written(body)
+    })
+    // Closed by then, the form must not close the one somebody opened since.
+    expect(wasOpen).toBe(false)
+
+    const next = { key: open.result.current.key, amountCents: 2_500 }
+
+    act(() => {
+      open.result.current.sending(next, booking('eine Buchung'))
+      wasOpen = open.result.current.written(next)
+    })
+    expect(wasOpen).toBe(true)
+  })
+
   it('tells a form nothing it says itself, written or refused', () => {
     const settled = vi.fn<() => void>()
     const open = form('refund itself', settled)
