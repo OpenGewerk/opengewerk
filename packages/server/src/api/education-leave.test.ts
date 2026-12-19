@@ -290,8 +290,17 @@ describe('a request for leave for further education', () => {
     }
   })
 
-  it('shows the person what begins after the year, until they take it back', async () => {
+  it('shows the person what begins after the year, until they take it back, and nothing of others', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-19T09:00:00Z') })
+
+    // A colleague in the same business with days after the year as well.
+    const colleague = await send('post', '/people', { name: 'Ben Krause', joinedOn: '2024-01-01' })
+    const theirs = await send(
+      'post',
+      '/absences',
+      { personId: colleague.id, ...course('2027-02-01', '2027-02-05'), kind: 'sickness' },
+      office,
+    )
 
     try {
       const asked = await send('post', '/absences/mine', course('2027-06-07', '2027-06-08'), anna)
@@ -307,11 +316,18 @@ describe('a request for leave for further education', () => {
         { ...course('2026-12-30', '2027-01-04'), kind: 'vacation' },
         anna,
       )
+      // Over three years, whose middle one has holidays too.
+      const long = await send(
+        'post',
+        '/absences/mine',
+        { ...course('2028-12-01', '2030-01-31'), kind: 'vacation' },
+        anna,
+      )
       const idsIn = (year: Record<string, unknown>, list: string) =>
         (year[list] as { id: string }[]).map((one) => one.id)
       const own = await get('/absences/mine?year=2026', anna)
 
-      expect(idsIn(own, 'later')).toEqual([asked.id, leave.id])
+      expect(idsIn(own, 'later')).toEqual([asked.id, leave.id, long.id])
       // What reaches into the next year began in this one, and stands there.
       expect(idsIn(own, 'absences')).toContain(around.id)
       expect(own['later']).toMatchObject([
@@ -319,15 +335,21 @@ describe('a request for leave for further education', () => {
         { kind: 'education_leave', leaveHalfDays: 4, terms: { answerBy: '2027-01-18' } },
         // Epiphany 2028 is a Thursday.
         { kind: 'vacation', leaveHalfDays: 8, holidays: 1 },
+        // Two of December 2028, twelve of 2029, two of January 2030.
+        { kind: 'vacation', holidays: 16 },
       ])
-      expect(idsIn(await get('/absences/mine?year=2027', anna), 'later')).toEqual([leave.id])
+      expect(idsIn(await get('/absences/mine?year=2027', anna), 'later')).toEqual([
+        leave.id,
+        long.id,
+      ])
 
-      for (const one of [asked, leave, around]) {
+      for (const one of [asked, leave, around, long]) {
         await send('delete', `/absences/mine/${one.id}`, {}, anna)
       }
 
       expect(idsIn(await get('/absences/mine?year=2026', anna), 'later')).toEqual([])
     } finally {
+      await takeOut(theirs.id)
       vi.useRealTimers()
     }
   })

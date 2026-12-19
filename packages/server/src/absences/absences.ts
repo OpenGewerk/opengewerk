@@ -28,7 +28,7 @@ import {
   educationLeaveRule,
 } from '@opengewerk/domain/education-leave'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
+import { and, asc, count as countRows, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 
 import {
   absences,
@@ -324,12 +324,26 @@ async function withTerms<View extends AbsenceView>(
   return out
 }
 
-function holidayDaysAround(setting: HolidaySetting | null, years: readonly number[]): IsoDate[] {
+/** The public holidays of every year some absences touch, for saying how many fall into each. */
+function holidaysAround(
+  setting: HolidaySetting | null,
+  spans: readonly Pick<Span, 'firstDay' | 'lastDay'>[],
+): IsoDate[] {
   if (setting === null) {
     return []
   }
 
-  return years.flatMap((year) =>
+  const years = new Set<number>()
+
+  for (const span of spans) {
+    const last = Number(span.lastDay.slice(0, 4))
+
+    for (let year = Number(span.firstDay.slice(0, 4)); year <= last; year += 1) {
+      years.add(year)
+    }
+  }
+
+  return [...years].flatMap((year) =>
     holidaysIn(shippedRules, setting, year).map((holiday) => holiday.on),
   )
 }
@@ -379,7 +393,7 @@ async function yearOfPerson(
     isHoliday,
   })
   const inYear = rows.filter((row) => row.lastDay >= yearOf(year).from)
-  const holidays = holidayDaysAround(setting, [year - 1, year, year + 1])
+  const holidays = holidaysAround(setting, inYear)
   const today = todayInGermany()
   const day = today.startsWith(`${String(year)}-`) ? today : yearOf(year).from
 
@@ -449,10 +463,7 @@ async function laterOfPerson(
   const isHoliday = holidaysOf(setting)
   const times = (await timesOf(tx, [person.id])).get(person.id) ?? []
   const others = rows.map(spanOf)
-  const years = new Set(
-    later.flatMap((row) => [row.firstDay, row.lastDay].map((day) => Number(day.slice(0, 4)))),
-  )
-  const holidays = holidayDaysAround(setting, [...years])
+  const holidays = holidaysAround(setting, later)
 
   return withTerms(
     tx,
@@ -538,7 +549,7 @@ export async function overview(
           )
   const names = new Map(staff.map((person) => [person.id, person.name]))
   const spansOf = (personId: string) => rows.filter((row) => row.personId === personId).map(spanOf)
-  const holidays = holidayDaysAround(setting, [year, year + 1])
+  const holidays = holidaysAround(setting, open)
 
   const peopleOfYear = staff
     .map((person) => {
@@ -943,6 +954,13 @@ export async function setEntitlement(
   return created
 }
 
+/**
+ * The most requests of one person that wait for the office at once. The list
+ * of the office works out for each what is left after it and who else is
+ * away, so that without an end to them one person could hold it up for all.
+ */
+export const mostOpenRequests = 50
+
 /** Leave whoever asks wants: requested, for the office to decide. */
 export async function requestLeave(
   tx: TenantTransaction,
@@ -960,8 +978,26 @@ export async function requestLeave(
 
   const values = checked(input, requestedKind(input.kind))
 
-  // The state is read under the lock of the person, which setting it takes as well.
+  // The state is read under the lock of the person, which setting it takes as
+  // well, and the open requests are counted under it.
   await holdAbsencesOf(tx, person.id)
+
+  const [waiting] = await tx
+    .select({ requests: countRows() })
+    .from(absences)
+    .where(
+      and(
+        eq(absences.personId, person.id),
+        eq(absences.state, 'requested'),
+        isNull(absences.deletedAt),
+      ),
+    )
+
+  if ((waiting?.requests ?? 0) >= mostOpenRequests) {
+    throw new AbsenceRefused(
+      `Du hast schon ${String(mostOpenRequests)} offene Anträge. Warte, bis das Büro entschieden hat, oder ziehe einen zurück.`,
+    )
+  }
 
   // The last day the office can turn a course down, and the state whose law
   // set it, the one the person works in now (#1294), kept with the request.
@@ -1218,7 +1254,7 @@ async function countFor(
     times,
     isHoliday,
   })
-  const holidays = holidayDaysAround(setting, [year, year + 1]).filter(
+  const holidays = holidaysAround(setting, [values]).filter(
     (on) => on >= values.firstDay && on <= values.lastDay,
   ).length
 

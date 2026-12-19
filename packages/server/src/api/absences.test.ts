@@ -5,6 +5,7 @@ import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { mostOpenRequests } from '../absences/absences.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
 import { holdQuery } from './test-hold.js'
@@ -354,6 +355,44 @@ describe('one’s own leave', () => {
    * the change finds it gone and writes nothing onto it. The taking back is
    * held open on a connection of its own until the change waits for it.
    */
+  /**
+   * The list of the office works out every open request on its own, so one
+   * person has no more than `mostOpenRequests` of them, also when the last
+   * two come at once: the second counts after the first has written.
+   */
+  it('waits for the office in a number that has an end, also when two are asked for at once', async () => {
+    await admin.query(
+      `insert into absences (tenant_id, person_id, kind, state, first_day, last_day, starts_at_noon, ends_at_noon)
+       select p.tenant_id, p.id, 'vacation', 'requested', day::date, day::date, false, false
+         from people p, generate_series('2035-01-01'::date, '2035-12-31'::date, '1 day') as day
+        where p.user_id = 'anna' and p.tenant_id = $1
+        limit $2 - (select count(*) from absences where state = 'requested' and deleted_at is null)`,
+      [north.id, mostOpenRequests - 1],
+    )
+
+    try {
+      const ask = (day: string) =>
+        http().post('/absences/mine').set('x-test-identity', anna).send(days(day, day))
+      const answers = await Promise.all([ask('2036-02-04'), ask('2036-02-05')])
+      const refused = answers.find((answer) => answer.status === 400)
+
+      expect(answers.map((answer) => answer.status).sort()).toEqual([201, 400])
+      expect((refused?.body as { message: string }).message).toBe(
+        'Du hast schon 50 offene Anträge. Warte, bis das Büro entschieden hat, oder ziehe einen zurück.',
+      )
+
+      // One taken back makes room for another.
+      const asked = answers.find((answer) => answer.status === 201)?.body as { id: string }
+
+      await send('delete', `/absences/mine/${asked.id}`, {}, anna)
+      await ask('2036-02-05').expect(201)
+    } finally {
+      await admin.query(
+        `update absences set deleted_at = now() where state = 'requested' and first_day >= '2035-01-01'`,
+      )
+    }
+  })
+
   it('is not changed once it was taken out meanwhile', async () => {
     const asked = await send('post', '/absences/mine', days('2027-06-07', '2027-06-08'), anna)
     const held = await admin.connect()

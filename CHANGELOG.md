@@ -19,7 +19,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   gelten sie als erteilt; beides rechnet OpenGewerk jetzt wie bei den anderen Ländern aus. Weil die Ankündigung so lange vorher
   fällig ist, lässt sich ein Kurs für 2027 schon 2026 beantragen. Auf der Baustelle steht unter „Urlaub“ deshalb auch, was
   erst im nächsten Jahr oder danach beginnt, und lässt sich dort zurückziehen; bisher war ein solcher Antrag bis zum
-  Jahreswechsel nicht zu sehen, auch einer auf Urlaub. In jedem Land, das die Wochen ab dem Antrag zählt, endet
+  Jahreswechsel nicht zu sehen, auch einer auf Urlaub. Eine Person kann höchstens 50 offene Anträge zugleich haben, damit
+  die Liste des Büros schnell bleibt. In jedem Land, das die Wochen ab dem Antrag zählt, endet
   die Frist für die Ablehnung außerdem nie an einem Wochenende oder Feiertag, sondern am nächsten Werktag (§ 193 BGB).
   Sonst gälte ein Antrag zu früh als bewilligt. Bisher fehlte das Gesetz, weil das
   amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
