@@ -23,6 +23,13 @@ export interface Booking {
 
 interface Sent extends Booking {
   readonly body: Keyed
+  /** What it is for, by which the next form for the same finds it. */
+  readonly what: string
+  /**
+   * Whether somebody began another booking for the same while it was still on
+   * its way: no form asks about it any more, and its answer goes to the list.
+   */
+  readonly aside: boolean
   /** The account it was sent for; the next one on this page sees none of it. */
   readonly turn: number
   /** How many tries of it are on their way: one of a form left, one of the next. */
@@ -34,10 +41,10 @@ interface Sent extends Booking {
 }
 
 /**
- * The requests no answer came for yet, by what they were for: on their way, or
- * lost. Kept past the form that sent them, since it can be left while a
- * request still runs, and entered anew the same money would be written twice.
- * In the memory of the page and nowhere else.
+ * The requests no answer came for yet, by their keys: on their way, or lost.
+ * Two of them may be for the same thing. Kept past the form that sent them,
+ * since it can be left while a request still runs, and entered anew the same
+ * money would be written twice. In the memory of the page and nowhere else.
  */
 let sent: ReadonlyMap<string, Sent> = new Map()
 
@@ -57,13 +64,13 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-function put(what: string, entry: Sent | null): void {
+function put(key: string, entry: Sent | null): void {
   const next = new Map(sent)
 
   if (entry === null) {
-    next.delete(what)
+    next.delete(key)
   } else {
-    next.set(what, entry)
+    next.set(key, entry)
   }
 
   sent = next
@@ -92,18 +99,21 @@ function refuse(entry: Sent, error: unknown): void {
   }
 }
 
-/** The request kept, if it is this one: a late answer speaks of no other. */
-function kept(what: string, body: Keyed): Sent | null {
-  const found = sent.get(what)
-
-  return found !== undefined && found.body.key === body.key ? found : null
+/** The request of a form before this one that a form for the same asks about. */
+function earlierFor(what: string, key: string): Sent | undefined {
+  return [...sent.values()].find(
+    (entry) =>
+      entry.what === what && entry.body.key !== key && !entry.aside && stillTurn(entry.turn),
+  )
 }
 
 function begin(what: string, body: Keyed, booking: Booking): void {
-  const before = kept(what, body)
+  const before = sent.get(body.key)
 
-  put(what, {
+  put(body.key, {
     body,
+    what,
+    aside: before?.aside ?? false,
     ...booking,
     // In the words of the first time: by now its invoice may be in no list.
     summary: before?.summary ?? booking.summary,
@@ -119,20 +129,20 @@ function begin(what: string, body: Keyed, booking: Booking): void {
  * it was still open: settled meanwhile by another try, or set aside, there is
  * nothing left to tell anybody.
  */
-function end(what: string, body: Keyed, error: unknown): boolean {
-  const found = kept(what, body)
+function end({ key }: Keyed, error: unknown): boolean {
+  const found = sent.get(key)
 
-  if (found === null) {
+  if (found === undefined) {
     return false
   }
 
   const running = found.running - 1
 
   if (!answeredNo(error)) {
-    put(what, { ...found, running, lost: true, unanswered: true })
+    put(key, { ...found, running, lost: true, unanswered: true })
   } else {
     // A no to one try settles it only where no other is on its way, or lost.
-    put(what, running > 0 || found.lost ? { ...found, running } : null)
+    put(key, running > 0 || found.lost ? { ...found, running } : null)
   }
 
   return true
@@ -159,11 +169,11 @@ export function useMoneyRequest<Body extends Keyed>(
    * any more: then the form has nothing to say about it.
    */
   readonly failed: (body: Body, error: unknown) => boolean
-  /** Somebody looked and begins another booking. */
+  /** Somebody looked what became of the earlier one and begins another booking. */
   readonly forget: () => void
 } {
   const [key, setKey] = useState(uuidv7)
-  const entry = useSyncExternalStore(subscribe, () => sent.get(what))
+  const entry = useSyncExternalStore(subscribe, () => earlierFor(what, key))
   // Left before its answer, a form says nothing any more.
   const left = useRef(false)
 
@@ -182,24 +192,21 @@ export function useMoneyRequest<Body extends Keyed>(
   return {
     key,
     earlier:
-      entry !== undefined && entry.body.key !== key && stillTurn(entry.turn)
-        ? { body: entry.body as Body, booking: entry, running: entry.running > 0 }
-        : null,
+      entry === undefined
+        ? null
+        : { body: entry.body as Body, booking: entry, running: entry.running > 0 },
     sending: (body, booking) => {
       begin(what, body, booking)
     },
     written: (body) => {
-      if (kept(what, body) !== null) {
-        put(what, null)
-      }
-
+      put(body.key, null)
       renew(body)
     },
     failed: (body, error) => {
-      const before = kept(what, body)
-      const wasOpen = end(what, body, error)
+      const before = sent.get(body.key)
+      const wasOpen = end(body, error)
 
-      if (before !== null && left.current && kept(what, body) === null) {
+      if (before !== undefined && left.current && !sent.has(body.key)) {
         refuse(before, error)
       }
 
@@ -210,7 +217,12 @@ export function useMoneyRequest<Body extends Keyed>(
       return wasOpen
     },
     forget: () => {
-      put(what, null)
+      const before = earlierFor(what, key)
+
+      if (before !== undefined) {
+        // On its way it may still be refused, or lost: its answer is waited for.
+        put(before.body.key, before.running > 0 ? { ...before, aside: true } : null)
+      }
     },
   }
 }
@@ -232,7 +244,6 @@ export interface Refusal {
 
 /** A booking a try of which ended without an answer, for a list of its own. */
 export interface Unanswered {
-  readonly what: string
   readonly key: string
   readonly summary: string
   readonly running: boolean
@@ -246,9 +257,9 @@ export interface Unanswered {
 export function useUnanswered(): readonly Unanswered[] {
   const all = useSyncExternalStore(subscribe, () => sent)
 
-  return [...all].flatMap(([what, entry]) =>
+  return [...all].flatMap(([key, entry]) =>
     entry.unanswered && stillTurn(entry.turn)
-      ? [{ what, key: entry.body.key, summary: entry.summary, running: entry.running > 0 }]
+      ? [{ key, summary: entry.summary, running: entry.running > 0 }]
       : [],
   )
 }
@@ -269,23 +280,23 @@ export function readRefusal(key: string): void {
  * while it stays open, or null once it is settled: booked, or refused, which
  * `useRefusals` then says.
  */
-export async function sendAgain(what: string): Promise<string | null> {
-  const entry = sent.get(what)
+export async function sendAgain(key: string): Promise<string | null> {
+  const entry = sent.get(key)
 
   if (entry === undefined || !stillTurn(entry.turn)) {
     return null
   }
 
-  begin(what, entry.body, entry)
+  begin(entry.what, entry.body, entry)
 
   try {
     await entry.post()
   } catch (error) {
-    if (!end(what, entry.body, error)) {
+    if (!end(entry.body, error)) {
       return null
     }
 
-    if (!answeredNo(error) || kept(what, entry.body) !== null) {
+    if (!answeredNo(error) || sent.has(key)) {
       return sentenceFor(error)
     }
 
@@ -296,18 +307,15 @@ export async function sendAgain(what: string): Promise<string | null> {
     return null
   }
 
-  if (kept(what, entry.body) !== null) {
-    put(what, null)
-  }
-
+  put(key, null)
   entry.changed()
 
   return null
 }
 
 /** Somebody looked what became of it. */
-export function setAside(what: string): void {
-  put(what, null)
+export function setAside(key: string): void {
+  put(key, null)
 }
 
 /**

@@ -21,7 +21,6 @@ const line =
 export function UnansweredBookings() {
   const unanswered = useUnanswered()
   const refusals = useRefusals()
-  // By the booking and not by what it was for: the next one is another.
   const [problems, setProblems] = useState<Readonly<Record<string, string | null>>>({})
 
   if (unanswered.length === 0 && refusals.length === 0) {
@@ -57,7 +56,7 @@ export function UnansweredBookings() {
             </Button>
           </li>
         ))}
-        {unanswered.map(({ what, key, summary, running }) => {
+        {unanswered.map(({ key, summary, running }) => {
           const problem = problems[key] ?? null
 
           return (
@@ -75,7 +74,7 @@ export function UnansweredBookings() {
                 disabled={running}
                 aria-label={`${summary} erledigt`}
                 onClick={() => {
-                  setAside(what)
+                  setAside(key)
                 }}
               >
                 Erledigt
@@ -85,7 +84,7 @@ export function UnansweredBookings() {
                 disabled={running}
                 aria-label={`${summary} noch einmal senden`}
                 onClick={() => {
-                  void sendAgain(what).then((said) => {
+                  void sendAgain(key).then((said) => {
                     setProblems((before) => ({ ...before, [key]: said }))
                   })
                 }}

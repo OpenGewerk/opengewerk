@@ -196,6 +196,67 @@ describe('a request for money', () => {
     ])
   })
 
+  it.each([
+    { how: 'refused', error: no },
+    { how: 'lost', error: silence },
+  ])(
+    'is still told of when it is $how after another booking was begun beside it',
+    ({ how, error }) => {
+      const list = renderHook(() => useUnanswered())
+      const said = renderHook(() => useRefusals())
+      const first = form('refund s')
+      const body = { key: first.result.current.key, amountCents: 2_500 }
+
+      act(() => {
+        first.result.current.sending(body, booking('die erste'))
+      })
+      first.unmount()
+
+      const second = form('refund s')
+      const other = { key: second.result.current.key, amountCents: 1_000 }
+
+      act(() => {
+        second.result.current.forget()
+      })
+      // Set aside, the form asks about it no more and sends one of its own.
+      expect(second.result.current.earlier).toBeNull()
+      act(() => {
+        second.result.current.sending(other, booking('die zweite'))
+        first.result.current.failed(body, error)
+      })
+      expect(said.result.current.map((each) => each.summary)).toEqual(
+        how === 'refused' ? ['die erste'] : [],
+      )
+      expect(list.result.current.map((each) => each.summary)).toEqual(
+        how === 'lost' ? ['die erste'] : [],
+      )
+      // The second one is untouched by that, and asked about by the next form.
+      second.unmount()
+      expect(form('refund s').result.current.earlier?.body).toEqual(other)
+    },
+  )
+
+  it('is gone once somebody looked what became of it, where no try is on its way', () => {
+    const list = renderHook(() => useUnanswered())
+    const first = form('refund t')
+    const body = { key: first.result.current.key, amountCents: 2_500 }
+
+    act(() => {
+      first.result.current.sending(body, booking('die erste'))
+      first.result.current.failed(body, silence)
+    })
+    first.unmount()
+
+    const second = form('refund t')
+
+    expect(list.result.current).toHaveLength(1)
+    act(() => {
+      second.result.current.forget()
+    })
+    expect(list.result.current).toEqual([])
+    expect(form('refund t').result.current.earlier).toBeNull()
+  })
+
   it('keeps its words from the first time when it is sent again', () => {
     const first = form('refund o')
     const body = { key: first.result.current.key, amountCents: 2_500 }
@@ -252,7 +313,7 @@ describe('a request for money', () => {
     })
     unmount()
     expect(list.result.current).toEqual([
-      { what: 'refund j', key: body.key, summary: 'Rückzahlung von 25,00 €', running: false },
+      { key: body.key, summary: 'Rückzahlung von 25,00 €', running: false },
     ])
 
     let answer: (value: unknown) => void = () => undefined
@@ -267,7 +328,7 @@ describe('a request for money', () => {
 
       sent.post.mockImplementationOnce(outstanding)
       await act(async () => {
-        const sending = sendAgain('refund j')
+        const sending = sendAgain(body.key)
 
         await Promise.resolve()
         // It stays in the list while it is on its way once more.
@@ -285,7 +346,7 @@ describe('a request for money', () => {
       }),
     ).toMatch(/Ob die Anfrage angekommen ist, ist offen/)
     expect(list.result.current).toEqual([
-      { what: 'refund j', key: body.key, summary: 'Rückzahlung von 25,00 €', running: false },
+      { key: body.key, summary: 'Rückzahlung von 25,00 €', running: false },
     ])
     expect(sent.changed).not.toHaveBeenCalled()
     expect(
@@ -311,15 +372,16 @@ describe('a request for money', () => {
       })
       unmount()
 
-      return sent
+      return { ...sent, key: body.key }
     }
     const refused = lose('refund k')
 
-    lose('refund l')
-    lose('refund m')
+    const aside = lose('refund l')
+    const open = lose('refund m')
+
     refused.post.mockRejectedValueOnce(no)
     await act(async () => {
-      await sendAgain('refund k')
+      await sendAgain(refused.key)
     })
 
     // Said until somebody has read it, also where the list was left meanwhile.
@@ -334,12 +396,15 @@ describe('a request for money', () => {
     })
     expect(said.result.current).toEqual([])
     act(() => {
-      setAside('refund l')
+      setAside(aside.key)
     })
-    expect(list.result.current.map((each) => each.what)).toEqual(['refund m'])
-    lose('refund p').post.mockRejectedValueOnce(no)
+    expect(list.result.current.map((each) => each.key)).toEqual([open.key])
+
+    const another = lose('refund p')
+
+    another.post.mockRejectedValueOnce(no)
     await act(async () => {
-      await sendAgain('refund p')
+      await sendAgain(another.key)
     })
     expect(said.result.current).toHaveLength(1)
     page.turn += 1
@@ -352,7 +417,7 @@ describe('a request for money', () => {
 
     page.turn += 1
     await act(async () => {
-      await sendAgain('refund m')
+      await sendAgain(theirs.key)
     })
     expect(theirs.post).not.toHaveBeenCalled()
 
@@ -365,7 +430,7 @@ describe('a request for money', () => {
       return Promise.reject(no)
     })
     await act(async () => {
-      await sendAgain('refund n')
+      await sendAgain(late.key)
     })
     expect(said.result.current).toEqual([])
   })
