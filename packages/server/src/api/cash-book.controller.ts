@@ -126,7 +126,7 @@ export class CashNotesController {
     @Param('noteId') noteId: string,
     @Body() body: unknown,
   ) {
-    const input = pick(body, ['documentId', 'on'])
+    const input = pick(body, ['documentId', 'on', 'version'])
 
     return refusedAsAnswer(() =>
       this.database.forTenant(identity, (tx) =>
@@ -134,7 +134,11 @@ export class CashNotesController {
           tx,
           identity.tenantId,
           noteId,
-          { documentId: input['documentId'] ?? null, on: input['on'] },
+          {
+            documentId: input['documentId'] ?? null,
+            on: input['on'],
+            version: input['version'],
+          },
           todayInGermany(),
         ),
       ),

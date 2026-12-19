@@ -667,7 +667,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: open.id, on: today })
+      .send({ documentId: open.id, on: today, version: 1 })
       .expect(201)
 
     const after = await book(of)
@@ -694,11 +694,13 @@ describe('cash noted at a job', () => {
     expect(await balanceOf(of, '1000')).toBe(18_600)
 
     // Taken once.
-    await http()
+    const again = await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(422)
+
+    expect((again.body as { message: string }).message).toContain('schon entgegengenommen')
   })
 
   it('becomes the credit of the customer when no invoice takes it, handed over no earlier than paid', async () => {
@@ -708,12 +710,12 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: twoDaysAgo })
+      .send({ documentId: null, on: twoDaysAgo, version: 1 })
       .expect(422)
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: yesterday })
+      .send({ documentId: null, on: yesterday, version: 1 })
       .expect(201)
 
     const answer = await http()
@@ -734,7 +736,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: open.id, on: today })
+      .send({ documentId: open.id, on: today, version: 1 })
       .expect(201)
 
     const [line] = (await book(of)).lines
@@ -752,6 +754,59 @@ describe('cash noted at a job', () => {
     expect(await balanceOf(of, '1360')).toBe(0)
   })
 
+  it('is taken only as the dialog read it, not after a reversal gave it back since (#1321)', async () => {
+    const of = await business('Elektro Einunddreißig GmbH')
+    const wrong = await invoice(of)
+    const noted = await note(of, 'jonas', 18_600)
+    const read = async () =>
+      (
+        (
+          await http()
+            .get(`/cash-notes/${noted.id}/invoices`)
+            .set('x-test-identity', of.office)
+            .expect(200)
+        ).body as { version: number }
+      ).version
+    const take = (body: object) =>
+      http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: wrong.id, on: today, ...body })
+    // Two dialogs open on the same note; one takes it, and its line is
+    // reversed because the invoice was the wrong one.
+    const version = await read()
+
+    await take({ version }).expect(201)
+
+    const [line] = (await book(of)).lines
+
+    await http()
+      .post(`/cash-book/${line?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    // The other one still holds the same invoice.
+    const stale = await take({ version }).expect(422)
+
+    expect((stale.body as { message: string }).message).toContain(
+      'inzwischen entgegengenommen und die Zeile im Kassenbuch storniert',
+    )
+
+    // A page from before names no version.
+    for (const body of [{}, { version: null }, { version: String(await read()) }]) {
+      const unnamed = await take(body).expect(422)
+
+      expect((unnamed.body as { message: string }).message).toContain('Lade die Seite neu')
+    }
+
+    expect((await book(of)).notes.map((item) => item.id)).toEqual([noted.id])
+    expect(await openOf(of, wrong.id)).toBe(18_600)
+
+    // Opened anew, the dialog takes it.
+    await take({ version: await read() }).expect(201)
+    expect((await book(of)).notes).toEqual([])
+  })
+
   it.each([
     ['a customer', 'plain'],
     ['a customer restricted on a request for deletion', 'restricted'],
@@ -767,7 +822,7 @@ describe('cash noted at a job', () => {
       await http()
         .post(`/cash-notes/${noted.id}/taking`)
         .set('x-test-identity', of.office)
-        .send({ documentId: null, on: today })
+        .send({ documentId: null, on: today, version: 1 })
         .expect(201)
 
       const { rows } = await admin.query<{ payment_id: string }>(
@@ -1057,7 +1112,7 @@ describe('cash noted at a job', () => {
       await http()
         .post(`/cash-notes/${noted.id}/taking`)
         .set('x-test-identity', of.office)
-        .send({ documentId: null, on: today })
+        .send({ documentId: null, on: today, version: 1 })
         .expect(201)
 
       const { rows } = await admin.query<{ amount_cents: string }>(
@@ -1136,7 +1191,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: open.id, on: today })
+      .send({ documentId: open.id, on: today, version: 1 })
       .expect(201)
 
     expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [25_000] })
@@ -1158,7 +1213,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: open.id, on: today })
+      .send({ documentId: open.id, on: today, version: 1 })
       .expect(422)
 
     expect(await spreadOf(of)).toEqual({ onInvoices: [], paid: [] })
@@ -1172,7 +1227,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(201)
 
     const { rows } = await admin.query<{ id: string }>(
@@ -1354,7 +1409,7 @@ describe('cash noted at a job', () => {
       await http()
         .post(`/cash-notes/${noted.id}/taking`)
         .set('x-test-identity', of.office)
-        .send({ documentId: open.id, on: today })
+        .send({ documentId: open.id, on: today, version: 1 })
         .expect(201)
 
       const correction = await http()
@@ -1423,7 +1478,7 @@ describe('cash noted at a job', () => {
       const taken = await http()
         .post(`/cash-notes/${noted.id}/taking`)
         .set('x-test-identity', of.office)
-        .send({ documentId: null, on: today })
+        .send({ documentId: null, on: today, version: 1 })
         .expect(201)
       const line = taken.body as { id: string; paymentId: string }
 
@@ -1501,7 +1556,7 @@ describe('cash noted at a job', () => {
     const taken = await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(201)
     const line = taken.body as { id: string; paymentId: string }
 
@@ -1578,7 +1633,7 @@ describe('cash noted at a job', () => {
       await http()
         .post(`/cash-notes/${noted.id}/taking`)
         .set('x-test-identity', of.office)
-        .send({ documentId: null, on: today })
+        .send({ documentId: null, on: today, version: 1 })
         .expect(201)
     ).body as { id: string; paymentId: string }
 
@@ -1654,7 +1709,7 @@ describe('cash noted at a job', () => {
         await http()
           .post(`/cash-notes/${owed.id}/taking`)
           .set('x-test-identity', of.office)
-          .send({ documentId: null, on: today })
+          .send({ documentId: null, on: today, version: 1 })
           .expect(201)
       ).body as { id: string; paymentId: string }
 
@@ -1677,7 +1732,7 @@ describe('cash noted at a job', () => {
           await http()
             .post(`/cash-notes/${noted.id}/taking`)
             .set('x-test-identity', of.office)
-            .send({ documentId: null, on: today })
+            .send({ documentId: null, on: today, version: 1 })
             .expect(201)
         ).body as { paymentId: string }
       ).paymentId
@@ -1776,7 +1831,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(201)
 
     const { rows } = await admin.query<{ id: string }>(
@@ -1861,7 +1916,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(201)
     await http()
       .get(`/cash-notes/${noted.id}/invoices`)
@@ -1885,7 +1940,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(201)
 
     const removed = await http()
@@ -1915,7 +1970,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${second.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(201)
     await http()
       .delete(`/cash-notes/${second.id}`)
@@ -1938,7 +1993,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', south.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(422)
     expect((await book(north)).notes.map((item) => item.id)).toContain(noted.id)
   })

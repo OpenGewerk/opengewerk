@@ -1208,7 +1208,12 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
     )
   }
 
-  const handedOver = await post(`/cash-notes/${claimed}/taking`, { documentId: null, on: today })
+  const handedOver = await post(`/cash-notes/${claimed}/taking`, {
+    documentId: null,
+    on: today,
+    // Nobody touched the note since it was written above.
+    version: 1,
+  })
 
   await post(`/payments/${String(handedOver['paymentId'])}/refunds`, {
     amountCents: 6_400,

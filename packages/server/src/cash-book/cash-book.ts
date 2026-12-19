@@ -790,16 +790,27 @@ export async function rebookCashPayment(
  * transit on the day the customer paid, on an invoice of the job's customer or
  * as his credit, and a line on the day of handing over that moves it into the
  * cash. The note is taken from then on.
+ *
+ * It is taken as the dialog read it: its version goes with it (#1321). A note
+ * that was taken and given back by a reversal since is open again, but the
+ * invoice was chosen before that reversal, which may have been its reason.
  */
 export async function takeCashNote(
   tx: TenantTransaction,
   tenantId: TenantId,
   noteId: string,
-  input: { readonly documentId?: unknown; readonly on: unknown },
+  input: { readonly documentId?: unknown; readonly on: unknown; readonly version: unknown },
   today: IsoDate,
 ): Promise<CashEntry> {
   if (!isUuid(noteId)) {
     throw new CashBookRefused('Diesen Vermerk gibt es nicht.')
+  }
+
+  // A page from before #1321 names none, and nothing says what it showed.
+  if (!Number.isInteger(input.version)) {
+    throw new CashBookRefused(
+      'Welchen Stand des Vermerks der Dialog gezeigt hat, kam nicht mit. Lade die Seite neu und nimm das Geld dann entgegen.',
+    )
   }
 
   const chart = await chartOrRefuse(tx)
@@ -818,6 +829,12 @@ export async function takeCashNote(
 
   if (note.takenAt !== null) {
     throw new CashBookRefused('Dieses Geld hat das Büro schon entgegengenommen.')
+  }
+
+  if (note.version !== input.version) {
+    throw new CashBookRefused(
+      'Dieses Geld wurde inzwischen entgegengenommen und die Zeile im Kassenbuch storniert. Schließe den Dialog, sieh dir das Storno an und öffne ihn dann neu.',
+    )
   }
 
   const received = berlinClock(note.receivedAt).day
@@ -920,13 +937,23 @@ export async function cashNoteInvoices(
   tx: TenantTransaction,
   noteId: string,
   today: IsoDate,
-): Promise<{ readonly restricted: boolean; readonly invoices: readonly OpenInvoice[] }> {
+): Promise<{
+  readonly restricted: boolean
+  /** The version of the note these were read with, which its taking names (#1321). */
+  readonly version: number
+  readonly invoices: readonly OpenInvoice[]
+}> {
   if (!isUuid(noteId)) {
     throw new CashBookRefused('Diesen Vermerk gibt es nicht.')
   }
 
   const [note] = await tx
-    .select({ jobId: cashNotes.jobId, takenAt: cashNotes.takenAt, deletedAt: cashNotes.deletedAt })
+    .select({
+      jobId: cashNotes.jobId,
+      version: cashNotes.version,
+      takenAt: cashNotes.takenAt,
+      deletedAt: cashNotes.deletedAt,
+    })
     .from(cashNotes)
     .where(eq(cashNotes.id, noteId as never))
 
@@ -949,7 +976,11 @@ export async function cashNoteInvoices(
 
   const { invoices } = await openItems(tx, today, job.customerId, { withRestricted: true })
 
-  return { restricted: await customerRestricted(tx, job.customerId), invoices }
+  return {
+    restricted: await customerRestricted(tx, job.customerId),
+    version: note.version,
+    invoices,
+  }
 }
 
 /**

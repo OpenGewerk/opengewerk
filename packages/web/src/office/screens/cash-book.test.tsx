@@ -166,6 +166,7 @@ beforeEach(() => {
   serverSays('GET', '/payments/open-items', { invoices: [], credits: [], bankAccount: '1200' })
   serverSays('GET', '/cash-notes/n-1/invoices', {
     restricted: false,
+    version: 1,
     invoices: [
       {
         documentId: 'd-242',
@@ -322,7 +323,7 @@ describe('the cash book', () => {
         {
           path: '/cash-notes/n-1/taking',
           method: 'POST',
-          body: { documentId: 'd-242', on: '2026-10-09' },
+          body: { documentId: 'd-242', on: '2026-10-09', version: 1 },
         },
       ])
     })
@@ -360,18 +361,61 @@ describe('the cash book', () => {
         {
           path: '/cash-notes/n-1/taking',
           method: 'POST',
-          body: { documentId: 'd-242', on: '2026-10-09' },
+          body: { documentId: 'd-242', on: '2026-10-09', version: 1 },
         },
       ])
     })
   })
 
-  it('takes nothing on an answer that does not say whether the customer is restricted', async () => {
+  it('names the note as the dialog was opened on it, also after the invoices were read again (#1321)', async () => {
     signedInAs()
 
     const listed = answers.get('GET /cash-notes/n-1/invoices')?.body as Record<string, unknown>
 
-    serverSays('GET', '/cash-notes/n-1/invoices', { invoices: listed['invoices'] })
+    serverSays('POST', '/cash-notes/n-1/taking', { message: 'Der Tag der Übergabe fehlt.' }, 422)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Geld entgegennehmen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Geld vom Monteur entgegennehmen' })
+
+    await within(dialog).findByRole('option', { name: /RE-2026-0242, offen 2\.186,03\s€/ })
+
+    // Taken and reversed in another tab; a refusal of this one for another
+    // reason reads the invoices again, and with them the note as it is now.
+    serverSays('GET', '/cash-notes/n-1/invoices', { ...listed, version: 3, invoices: [] })
+    await person.click(within(dialog).getByRole('button', { name: 'Entgegennehmen und buchen' }))
+    await within(dialog).findByText('Der Tag der Übergabe fehlt.')
+    await waitFor(() => {
+      expect(within(dialog).queryByRole('option', { name: /RE-2026-0242/ })).toBeNull()
+    })
+    await person.click(within(dialog).getByRole('button', { name: 'Entgegennehmen und buchen' }))
+
+    await waitFor(() => {
+      expect(writes()).toEqual([
+        {
+          path: '/cash-notes/n-1/taking',
+          method: 'POST',
+          body: { documentId: null, on: '2026-10-09', version: 1 },
+        },
+        {
+          path: '/cash-notes/n-1/taking',
+          method: 'POST',
+          body: { documentId: null, on: '2026-10-09', version: 1 },
+        },
+      ])
+    })
+  })
+
+  it.each(['restricted', 'version'])('takes nothing on an answer without its %s', async (gone) => {
+    signedInAs()
+
+    const { [gone]: _gone, ...listed } = answers.get('GET /cash-notes/n-1/invoices')
+      ?.body as Record<string, unknown>
+
+    serverSays('GET', '/cash-notes/n-1/invoices', listed)
     mount()
 
     const person = userEvent.setup()

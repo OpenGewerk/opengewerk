@@ -89,19 +89,27 @@ export function reverseCashEntry(id: string): Promise<unknown> {
 /**
  * The open invoices the money of a note can go onto (#1289), and whether its
  * customer is restricted on a request for deletion: then no other list shows
- * them, and what goes beyond an invoice is only paid back to him.
+ * them, and what goes beyond an invoice is only paid back to him. With them
+ * the version of the note they were read with, which its taking names (#1321).
  */
-export async function cashNoteInvoices(
-  id: string,
-): Promise<{ readonly restricted: boolean; readonly invoices: readonly OpenInvoice[] }> {
+export async function cashNoteInvoices(id: string): Promise<{
+  readonly restricted: boolean
+  readonly version: number
+  readonly invoices: readonly OpenInvoice[]
+}> {
   const answer = await request<{
     readonly restricted: boolean
+    readonly version: number
     readonly invoices: readonly OpenInvoice[]
   }>(`/cash-notes/${encodeURIComponent(id)}/invoices`)
 
   // An answer without its list is no empty list: read as one, the money would
   // go wholly to the credit.
-  if (!Array.isArray(answer?.invoices) || typeof answer.restricted !== 'boolean') {
+  if (
+    !Array.isArray(answer?.invoices) ||
+    typeof answer.restricted !== 'boolean' ||
+    typeof answer.version !== 'number'
+  ) {
     throw new Error('Die offenen Rechnungen kamen unvollständig an.')
   }
 
@@ -110,7 +118,12 @@ export async function cashNoteInvoices(
 
 export function takeCashNote(
   id: string,
-  taking: { readonly documentId: string | null; readonly on: IsoDate },
+  taking: {
+    readonly documentId: string | null
+    readonly on: IsoDate
+    /** The version of the note the dialog showed (#1321). */
+    readonly version: number
+  },
 ): Promise<unknown> {
   return request(`/cash-notes/${encodeURIComponent(id)}/taking`, {
     method: 'POST',

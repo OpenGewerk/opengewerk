@@ -931,15 +931,29 @@ function TakeDialog({
     refetchOnWindowFocus: false,
     gcTime: 0,
   })
+  // The first one read stays, also when the invoices are read again: taken
+  // and given back by a reversal in the meantime, the note is another one than
+  // the one this dialog was opened on, and the server says so (#1321).
+  const [version, setVersion] = useState<number | null>(null)
+
+  if (version === null && open.data) {
+    setVersion(open.data.version)
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault()
+
+    if (version === null) {
+      return
+    }
+
     setBusy(true)
 
     try {
       await takeCashNote(note.id, {
         documentId: documentId === '' ? null : documentId,
         on: on as IsoDate,
+        version,
       })
       cashChanged(queries)
       onClose()
