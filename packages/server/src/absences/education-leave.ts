@@ -21,6 +21,7 @@ import {
   educationLeavePeriod,
   type EducationLeaveRule,
   educationLeaveRule,
+  educationLeaveRuleAhead,
   educationLeaveSmallEmployer,
   educationLeaveStateName,
   educationLeaveWaitedOn,
@@ -84,6 +85,8 @@ export interface EducationLeaveFacts {
   readonly own: boolean
   /** Nothing where the state has no such law. */
   readonly law: EducationLeaveLaw | null
+  /** The first law still to come, where the state has none on the day (#1297). */
+  readonly ahead: { readonly from: IsoDate; readonly law: EducationLeaveLaw } | null
   /** The period the day falls in; nothing in the year of entry where the law counts from the year after. */
   readonly period: { readonly from: IsoDate; readonly to: IsoDate } | null
   readonly entitledHalfDays: number
@@ -213,11 +216,13 @@ export async function educationFacts(
   const setting = await holidaySettingOf(tx)
   const { state, own } = await stateOfPerson(tx, person.id, setting)
   const rule = state === null ? null : educationLeaveRule(state, on)
+  const ahead = state === null ? null : educationLeaveRuleAhead(state, on)
   const nothing = {
     state,
     stateName: state === null ? null : educationLeaveStateName(state),
     own,
     law: null,
+    ahead: ahead === null ? null : { from: ahead.validFrom, law: lawOf(ahead) },
     period: null,
     entitledHalfDays: 0,
     approvedHalfDays: 0,
@@ -286,6 +291,7 @@ export async function educationFacts(
     stateName: educationLeaveStateName(state as FederalState),
     own,
     law: lawOf(rule),
+    ahead: null,
     period,
     entitledHalfDays: entitled,
     approvedHalfDays: approved,
@@ -408,6 +414,14 @@ export async function refuseWithoutLaw(
   const { state, rule } = await ruleOfPerson(tx, personId, firstDay)
 
   if (rule === null) {
+    const ahead = state === null ? null : educationLeaveRuleAhead(state, firstDay)
+
+    if (state !== null && ahead !== null) {
+      throw new AbsenceRefused(
+        `In ${educationLeaveStateName(state)} gibt es Bildungsurlaub erst ab dem ${ahead.validFrom.split('-').reverse().join('.')}.`,
+      )
+    }
+
     throw new AbsenceRefused(
       state === null
         ? 'Bildungsurlaub richtet sich nach dem Land. Das Büro trägt unter „Einstellungen“, „Feiertage“ ein, wo der Betrieb ist.'

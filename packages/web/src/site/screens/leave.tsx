@@ -23,6 +23,7 @@ import {
   daysForMe,
   ownYear,
   periodText,
+  type PersonYear,
   takeBackRequest,
 } from '../../session/absences.js'
 import { SiteHeader } from '../header.js'
@@ -358,6 +359,14 @@ function EducationTerms({
   )
 }
 
+/**
+ * The law leave for further education is asked for under: the one in force,
+ * or the first one still to come, since it is announced weeks before (#1297).
+ */
+function lawToAskUnder(own: PersonYear | null | undefined) {
+  return own?.education?.law ?? own?.education?.ahead?.law ?? null
+}
+
 export function SiteLeaveRequestScreen() {
   const year = Number(today().slice(0, 4))
   const own = useQuery({ queryKey: ownKey(year), queryFn: () => ownYear(year), retry: false })
@@ -365,7 +374,7 @@ export function SiteLeaveRequestScreen() {
   return (
     <SiteScreen gap={12}>
       <SiteHeader
-        title={own.data?.education?.law ? 'Abwesenheit beantragen' : 'Urlaub beantragen'}
+        title={lawToAskUnder(own.data) ? 'Abwesenheit beantragen' : 'Urlaub beantragen'}
         sub="Urlaub"
       />
       <LeaveRequest />
@@ -384,7 +393,8 @@ export function LeaveRequest() {
   const year = Number(today().slice(0, 4))
   const own = useQuery({ queryKey: ownKey(year), queryFn: () => ownYear(year), retry: false })
   // A server of the version before sends no `education`: then leave is all there is.
-  const law = own.data?.education?.law ?? null
+  const law = lawToAskUnder(own.data)
+  const ahead = own.data?.education?.ahead ?? null
   const [kind, setKind] = useState<'vacation' | 'education_leave'>('vacation')
   const [firstDay, setFirstDay] = useState<IsoDate>(today())
   const [lastDay, setLastDay] = useState<IsoDate>(today())
@@ -483,7 +493,7 @@ export function LeaveRequest() {
           />
           <KindChoice
             label="Bildungsurlaub"
-            sub={`${String(law.days)} Tage ${law.periodYears === 1 ? 'im Jahr' : 'in zwei Jahren'} nach dem Gesetz von ${own.data.education?.stateName ?? ''}`}
+            sub={`${String(law.days)} Tage ${law.periodYears === 1 ? 'im Jahr' : 'in zwei Jahren'} nach dem Gesetz von ${own.data.education?.stateName ?? ''}${ahead === null ? '' : `, ab dem ${date(ahead.from)}`}`}
             checked={kind === 'education_leave'}
             onChange={() => {
               setKind('education_leave')

@@ -28,6 +28,27 @@ export function educationLeaveRule(state: FederalState, on: IsoDate): EducationL
   return inForce(shippedStateLaw.educationLeave, state, on)[0] ?? null
 }
 
+/**
+ * The first law of a state that is still to come, where none is in force on a
+ * day: Sachsen has its first one from 2027, and who wants leave in the spring
+ * asks for it in the year before (#1297). Nothing where a law is in force, or
+ * none is known.
+ */
+export function educationLeaveRuleAhead(
+  state: FederalState,
+  on: IsoDate,
+): EducationLeaveRule | null {
+  if (educationLeaveRule(state, on) !== null) {
+    return null
+  }
+
+  return (
+    shippedStateLaw.educationLeave
+      .filter((rule) => rule.state === state && rule.validFrom > on)
+      .sort((one, other) => one.validFrom.localeCompare(other.validFrom))[0] ?? null
+  )
+}
+
 /** A period of leave for further education: whole calendar years. */
 export interface EducationLeavePeriod {
   readonly from: IsoDate

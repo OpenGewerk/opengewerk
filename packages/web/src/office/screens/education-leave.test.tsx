@@ -592,6 +592,37 @@ describe('a request on site', () => {
     ).toBeTruthy()
   })
 
+  it('offers a law still to come, with the day it begins', async () => {
+    serverSays('GET', '/absences/mine?year=2026', {
+      ...year,
+      education: {
+        ...education,
+        state: 'DE-SN',
+        stateName: 'Sachsen',
+        law: null,
+        ahead: { from: '2027-01-01', law: { ...law, days: 3 } },
+      },
+    })
+    serverSays('POST', '/absences/mine', course('a-6', null), 201)
+    render(inQueries(<LeaveRequest />))
+
+    const choice = await screen.findByRole('radio', { name: /Bildungsurlaub/ })
+
+    expect(
+      screen.getByText('3 Tage im Jahr nach dem Gesetz von Sachsen, ab dem 01.01.2027'),
+    ).toBeTruthy()
+
+    const user = userEvent.setup()
+
+    await user.click(choice)
+    await user.click(screen.getByRole('button', { name: 'Beantragen' }))
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.method === 'POST' && call.path === '/absences/mine')?.body,
+      ).toMatchObject({ kind: 'education_leave' })
+    })
+  })
+
   it('asks for leave only where the state has no such law', async () => {
     serverSays('GET', '/absences/mine?year=2026', {
       ...year,

@@ -413,6 +413,30 @@ describe('the state a person works in', () => {
     ])
     await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
   })
+
+  it('with a law still to come says from when it gives leave, and names the law', async () => {
+    await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-SN' }, office)
+
+    expect((await get('/absences/mine?year=2026', anna))['education']).toMatchObject({
+      state: 'DE-SN',
+      law: null,
+      ahead: { from: '2027-01-01', law: { days: 3, noticeWeeks: 12 } },
+    })
+    expect((await get('/absences/mine?year=2027', anna))['education']).toMatchObject({
+      law: { days: 3 },
+      ahead: null,
+    })
+
+    const entered = await send(
+      'post',
+      '/absences',
+      { ...course('2026-03-02', '2026-03-03'), personId: annasFile },
+      office,
+      400,
+    )
+
+    expect(entered.message).toBe('In Sachsen gibt es Bildungsurlaub erst ab dem 01.01.2027.')
+  })
 })
 
 describe('a request the office did not answer in time', () => {

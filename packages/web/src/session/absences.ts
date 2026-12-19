@@ -72,6 +72,8 @@ export interface EducationLeaveFacts {
   readonly stateName: string | null
   readonly own: boolean
   readonly law: EducationLeaveLaw | null
+  /** The first law still to come; missing from a server of the version before (#1297). */
+  readonly ahead?: { readonly from: IsoDate; readonly law: EducationLeaveLaw } | null
   readonly period: { readonly from: IsoDate; readonly to: IsoDate } | null
   readonly entitledHalfDays: number
   readonly approvedHalfDays: number

@@ -932,7 +932,9 @@ function EducationFacts({
         {law === null
           ? education.stateName === null
             ? 'Bildungsurlaub richtet sich nach dem Land. Wo der Betrieb ist, steht unter Einstellungen, Feiertage.'
-            : `In ${education.stateName} gibt es keinen Bildungsurlaub nach einem Gesetz, das OpenGewerk kennt.`
+            : education.ahead
+              ? `In ${education.stateName} gibt es Bildungsurlaub erst ab dem ${date(education.ahead.from)} (${education.ahead.law.source}). Für Tage danach lässt er sich schon jetzt beantragen.`
+              : `In ${education.stateName} gibt es keinen Bildungsurlaub nach einem Gesetz, das OpenGewerk kennt.`
           : `${law.source}, an der amtlichen Quelle gelesen${law.reviewed ? ' und fachlich abgenommen' : ', fachlich noch nicht abgenommen'}. Die Tage gelten für fünf Arbeitstage in der Woche und folgen der vereinbarten Arbeitszeit.`}
       </p>
     </Panel>
@@ -985,7 +987,7 @@ function WorkStateDialog({
         />
         <p className="m-0 text-[13px] leading-[1.45] text-ink-muted">
           Bayern hat kein Gesetz über Bildungsurlaub; wer dort arbeitet, bekommt keinen. In Sachsen
-          gibt es ihn seit dem 1. Januar 2027, für Tage davor nicht.
+          gibt es ihn erst ab dem 1. Januar 2027.
         </p>
         <Problem>{problem}</Problem>
         <DialogActions>

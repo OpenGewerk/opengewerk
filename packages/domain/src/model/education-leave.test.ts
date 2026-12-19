@@ -7,6 +7,7 @@ import {
   educationLeavePeriod,
   type EducationLeaveRule,
   educationLeaveRule,
+  educationLeaveRuleAhead,
   educationLeaveSmallEmployer,
   educationLeaveWaitedOn,
 } from './education-leave.js'
@@ -39,6 +40,14 @@ describe('the law of a state', () => {
     expect(educationLeaveWaitedOn(saxony, '2026-09-01')).toBe('2027-03-01')
     expect(educationLeaveAnnounceBy(saxony, '2027-06-07')).toBe('2027-03-15')
     expect(educationLeaveAnswerBy(saxony, '2027-03-01', '2027-06-07')).toBe('2027-03-29')
+  })
+
+  it('is known ahead where the state has none yet, and only there', () => {
+    expect(educationLeaveRuleAhead('DE-SN', '2026-12-19')?.validFrom).toBe('2027-01-01')
+    expect(educationLeaveRuleAhead('DE-SN', '2027-01-01')).toBeNull()
+    expect(educationLeaveRuleAhead('DE-BY', '2026-12-19')).toBeNull()
+    // A law in force is the one asked under, also while a new one is to come.
+    expect(educationLeaveRuleAhead('DE-NI', '2026-12-19')).toBeNull()
   })
 
   it('is the one in force on the day, the old law of Niedersachsen until its end', () => {
