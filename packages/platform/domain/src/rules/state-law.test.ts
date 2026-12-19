@@ -524,7 +524,8 @@ describe('a package of state law is refused when an entry is wrong', () => {
       people: 'employed',
       countedOn: null,
       partTime: [],
-      apprentices: null,
+      withoutApprentices: false,
+      notAgainst: [],
     }
     const withGround = (change: Record<string, unknown>) => () =>
       stateLawOf(
@@ -538,7 +539,9 @@ describe('a package of state law is refused when an entry is wrong', () => {
       [{ measure: 'mood' }, /nichts, was ein Grund zählt/],
       [{ comparison: 'around' }, /kein Vergleich eines Grundes/],
       [{ people: 'customers' }, /keine Personen/],
-      [{ apprentices: 'welcome' }, /Auszubildende/],
+      [{ withoutApprentices: 'maybe' }, /Auszubildende/],
+      [{ notAgainst: ['trainers'] }, /keine Ausnahme von einem Grund/],
+      [{ measure: 'claimed_share', count: 4, per: 3 }, /Anteil ist kleiner/],
       [{ count: 0 }, /Schwelle/],
       [{ per: 2.5 }, /Schwelle/],
       [{ count: 100 }, /Anteil ist kleiner/],
@@ -549,6 +552,7 @@ describe('a package of state law is refused when an entry is wrong', () => {
       [{ employersUpTo: 2.5 }, /Größe des Betriebs/],
       [{ countedOn: '30.04.' }, /kein Stichtag/],
       [{ countedOn: '13-01' }, /kein Stichtag/],
+      [{ countedOn: '02-30' }, /kein Stichtag/],
       [{ partTime: [{ upToHours: 20, counts: 1.5 }] }, /Teilzeit/],
       [
         {

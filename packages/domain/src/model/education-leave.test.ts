@@ -216,6 +216,7 @@ describe('the hint of a small employer', () => {
 describe('the grounds to turn a request down (#1314)', () => {
   it('are none where the law names no number', () => {
     expect(educationLeaveRefusals(rule('DE-HB'))).toEqual([])
+    expect(educationLeaveRefusals(rule('DE-HH'))).toEqual([])
     expect(educationLeaveRefusals(rule('DE-SH'))).toEqual([])
   })
 
@@ -231,7 +232,34 @@ describe('the grounds to turn a request down (#1314)', () => {
       'im Jahr mehr als ein Drittel der Beschäftigten Bildungsurlaub genommen haben; das gilt nicht für Auszubildende',
     ])
     expect(educationLeaveRefusals(rule('DE-SN', '2027-06-01'))).toEqual([
-      'im Jahr mehr als 25 % der Beschäftigten Bildungsurlaub genommen haben; das gilt nicht für Auszubildende',
+      'im Jahr mehr als 25 % der Beschäftigten Bildungsurlaub genommen haben; das gilt nicht für Auszubildende und dual Studierende',
+    ])
+    // Claimed is enough there, also by people who have not been on leave yet.
+    expect(educationLeaveRefusals(rule('DE-SL'))).toEqual([
+      'bei höchstens 9 Beschäftigten im Jahr mehr als ein Drittel der Beschäftigten Bildungsurlaub geltend gemacht haben',
+    ])
+  })
+
+  it('say for every other state what the note of its entry says', () => {
+    expect(educationLeaveRefusals(rule('DE-BE'))).toEqual([
+      'bei höchstens 20 Beschäftigten im Jahr schon 10 % der Bildungszeit genommen oder bewilligt sind, die allen zusammen zusteht',
+    ])
+    expect(educationLeaveRefusals(rule('DE-MV'))).toEqual([
+      'bei mehr als 20 Beschäftigten die Tage im Jahr das Zweieinhalbfache der Zahl der Beschäftigten erreichen',
+      'bei höchstens 20 Beschäftigten die Tage im Jahr das Eineinhalbfache der Zahl der Beschäftigten erreichen',
+    ])
+    expect(educationLeaveRefusals(rule('DE-NI'))).toEqual([])
+    expect(educationLeaveRefusals(rule('DE-NI', '2027-06-01'))).toEqual([
+      'die Tage im Jahr das Zweieinhalbfache der Zahl der am 30. April Beschäftigten erreichen',
+    ])
+    expect(educationLeaveRefusals(rule('DE-RP', '2026-02-01'))).toEqual([
+      'die Tage im Jahr die Zahl der am 30. April Beschäftigten übersteigen',
+    ])
+    expect(educationLeaveRefusals(rule('DE-RP'))).toEqual([
+      'die Tage im Jahr die Zahl der am 30. April Berechtigten erreichen',
+    ])
+    expect(educationLeaveRefusals(rule('DE-ST'))).toEqual([
+      'die Tage im Jahr die Zahl der am 30. April Beschäftigten erreichen',
     ])
   })
 

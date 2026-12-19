@@ -376,13 +376,14 @@ export interface EducationLeaveNoClaim {
  * What a law counts for a ground to turn a request down (opengewerk#1314):
  * the people employed; the share of the leave everybody is entitled to in the
  * year that is taken or granted; the share of the people who took leave in
- * the year; the days of leave in the year for each person; or those days
- * altogether.
+ * the year, or who claimed it, taken yet or not; the days of leave in the
+ * year for each person; or those days altogether.
  */
 export const educationLeaveRefusalMeasures = [
   'employees',
   'entitlement_share',
   'people_share',
+  'claimed_share',
   'days_per_person',
   'days',
 ] as const
@@ -417,9 +418,16 @@ export interface EducationLeaveRefusal {
   readonly countedOn: string | null
   /** How part-timers count, by the hours of their week, where it says so. */
   readonly partTime: readonly { readonly upToHours: number; readonly counts: number }[]
-  /** Apprentices: left out of the count, or not to be refused on this ground. */
-  readonly apprentices: 'not_counted' | 'not_refused' | null
+  /** Whether apprentices are left out of the count. */
+  readonly withoutApprentices: boolean
+  /** Whose request may not be turned down on this ground. */
+  readonly notAgainst: readonly EducationLeaveExempt[]
 }
+
+/** Who a law exempts from a ground: apprentices, and people in a dual course of study. */
+export const educationLeaveExempt = ['apprentices', 'dual_students'] as const
+
+export type EducationLeaveExempt = (typeof educationLeaveExempt)[number]
 
 // --- Loading and checking --------------------------------------------------
 
@@ -781,11 +789,14 @@ function checkRefusal(refusal: EducationLeaveRefusal, where: string): void {
     `${where}: ${refusal.people} sind keine Personen, die ein Grund zählt.`,
   )
   check(
-    refusal.apprentices === null ||
-      refusal.apprentices === 'not_counted' ||
-      refusal.apprentices === 'not_refused',
-    `${where}: ${String(refusal.apprentices)} sagt nichts über Auszubildende.`,
+    typeof refusal.withoutApprentices === 'boolean',
+    `${where}: Ob Auszubildende zählen, ist nicht gesagt.`,
   )
+
+  for (const exempt of refusal.notAgainst) {
+    oneOf(exempt, educationLeaveExempt, `${where}: ${exempt} ist keine Ausnahme von einem Grund.`)
+  }
+
   check(
     Number.isInteger(refusal.count) &&
       refusal.count > 0 &&
@@ -799,7 +810,9 @@ function checkRefusal(refusal: EducationLeaveRefusal, where: string): void {
     `${where}: Eine Zahl von Personen oder Tagen hat keinen Anteil.`,
   )
   check(
-    (refusal.measure !== 'entitlement_share' && refusal.measure !== 'people_share') ||
+    (refusal.measure !== 'entitlement_share' &&
+      refusal.measure !== 'people_share' &&
+      refusal.measure !== 'claimed_share') ||
       refusal.count < refusal.per,
     `${where}: Ein Anteil ist kleiner als das Ganze.`,
   )
@@ -816,7 +829,8 @@ function checkRefusal(refusal: EducationLeaveRefusal, where: string): void {
     `${where}: Die Größe des Betriebs endet vor ihrem Anfang.`,
   )
   check(
-    refusal.countedOn === null || /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(refusal.countedOn),
+    // In a year of 366 days, so that the 29th of February is one as well.
+    refusal.countedOn === null || isDay(`2024-${refusal.countedOn}`),
     `${where}: ${String(refusal.countedOn)} ist kein Stichtag.`,
   )
   check(

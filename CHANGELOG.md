@@ -10,8 +10,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Hinzugefügt
 
 - Gründe für eine Ablehnung, Ausnahmen von der Bewilligung und der halbe Anspruch im zweiten Jahr stehen im Regelpaket
-  zum Bildungsurlaub als Felder (#1314). Die Akte einer Person nennt jetzt in jedem Land, wann der Betrieb außer aus
-  dringenden Gründen ablehnen darf, zum Beispiel in Thüringen gestaffelt nach der Größe des Betriebs. Bisher stand das
+  zum Bildungsurlaub als Felder (#1314). Nennt das Gesetz eines Landes dafür eine Zahl, sagt die Akte einer Person
+  jetzt, wann der Betrieb ablehnen darf, zum Beispiel in Thüringen gestaffelt nach der Größe des Betriebs. Bisher stand das
   nur im Text, den eine Anwendung nicht auswerten kann, und welches Land eine Schiedsstelle kennt, stand im Code. Die
   Zahlen rechnet OpenGewerk nicht nach: Wie viele Beschäftigte zählen, weiß der Betrieb.
 - Bildungsurlaub in Sachsen ab dem 01.01.2027 (#1297). Das Sächsische Qualifizierungszeitgesetz gibt drei Tage im

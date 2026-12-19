@@ -264,6 +264,8 @@ function refusalMeasure(refusal: EducationLeaveRefusal): string {
       return `im Jahr ${over} ${shareWords(refusal)} der Bildungszeit genommen oder bewilligt sind, die allen zusammen zusteht`
     case 'people_share':
       return `im Jahr ${over} ${shareWords(refusal)} der ${who} Bildungsurlaub genommen haben`
+    case 'claimed_share':
+      return `im Jahr ${over} ${shareWords(refusal)} der ${who} Bildungsurlaub geltend gemacht haben`
     case 'days_per_person':
       return (
         `die Tage im Jahr ${multiples[refusal.count / refusal.per] ?? `das ${(refusal.count / refusal.per).toLocaleString('de-DE')}-Fache der Zahl`} ` +
@@ -280,6 +282,11 @@ const parts: Readonly<Record<number, string>> = {
   0.75: 'zu drei Vierteln',
 }
 
+const exemptWords: Readonly<Record<EducationLeaveRefusal['notAgainst'][number], string>> = {
+  apprentices: 'Auszubildende',
+  dual_students: 'dual Studierende',
+}
+
 /** One ground as the rest of a sentence after "wenn", with who it holds for and how the people count. */
 function refusalClause(refusal: EducationLeaveRefusal): string {
   const size = sizeWords(refusal)
@@ -288,7 +295,7 @@ function refusalClause(refusal: EducationLeaveRefusal): string {
       `bis ${String(part.upToHours)} Stunden ${parts[part.counts] ?? `zu ${String(part.counts * 100)} %`}`,
   )
   const counting = [
-    ...(refusal.apprentices === 'not_counted' ? ['ohne Auszubildende'] : []),
+    ...(refusal.withoutApprentices ? ['ohne Auszubildende'] : []),
     ...(partTime.length === 0 ? [] : [`Teilzeit zählt ${partTime.join(', ')}`]),
   ]
 
@@ -296,7 +303,9 @@ function refusalClause(refusal: EducationLeaveRefusal): string {
     (size === null ? '' : `${size} `) +
     refusalMeasure(refusal) +
     (counting.length === 0 ? '' : ` (${counting.join('; ')})`) +
-    (refusal.apprentices === 'not_refused' ? '; das gilt nicht für Auszubildende' : '')
+    (refusal.notAgainst.length === 0
+      ? ''
+      : `; das gilt nicht für ${refusal.notAgainst.map((exempt) => exemptWords[exempt]).join(' und ')}`)
   )
 }
 

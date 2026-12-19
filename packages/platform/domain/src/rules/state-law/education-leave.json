@@ -43,7 +43,8 @@
               "counts": 0.75
             }
           ],
-          "apprentices": "not_counted"
+          "withoutApprentices": true,
+          "notAgainst": []
         },
         {
           "effect": "refusal",
@@ -56,7 +57,8 @@
           "people": "employed",
           "countedOn": null,
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         }
       ]
     },
@@ -91,7 +93,8 @@
           "people": "employed",
           "countedOn": null,
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         }
       ]
     },
@@ -126,7 +129,8 @@
           "people": "entitled",
           "countedOn": null,
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         },
         {
           "effect": "refusal",
@@ -139,7 +143,8 @@
           "people": "entitled",
           "countedOn": null,
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         }
       ]
     },
@@ -216,7 +221,8 @@
           "people": "employed",
           "countedOn": null,
           "partTime": [],
-          "apprentices": "not_refused"
+          "withoutApprentices": false,
+          "notAgainst": ["apprentices"]
         }
       ]
     },
@@ -251,7 +257,8 @@
           "people": "employed",
           "countedOn": null,
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         },
         {
           "effect": "refusal",
@@ -264,7 +271,8 @@
           "people": "employed",
           "countedOn": null,
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         }
       ]
     },
@@ -320,7 +328,8 @@
           "people": "employed",
           "countedOn": "04-30",
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         }
       ]
     },
@@ -358,7 +367,8 @@
           "people": "employed",
           "countedOn": null,
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         }
       ]
     },
@@ -396,7 +406,8 @@
           "people": "employed",
           "countedOn": "04-30",
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         }
       ]
     },
@@ -434,7 +445,8 @@
           "people": "entitled",
           "countedOn": "04-30",
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         }
       ]
     },
@@ -460,7 +472,7 @@
       "refusals": [
         {
           "effect": "refusal",
-          "measure": "people_share",
+          "measure": "claimed_share",
           "comparison": "exceeded",
           "count": 1,
           "per": 3,
@@ -469,7 +481,8 @@
           "people": "employed",
           "countedOn": null,
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         }
       ]
     },
@@ -504,7 +517,8 @@
           "people": "employed",
           "countedOn": null,
           "partTime": [],
-          "apprentices": "not_refused"
+          "withoutApprentices": false,
+          "notAgainst": ["apprentices", "dual_students"]
         }
       ]
     },
@@ -542,7 +556,8 @@
           "people": "employed",
           "countedOn": "04-30",
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         }
       ]
     },
@@ -601,7 +616,8 @@
           "people": "employed",
           "countedOn": null,
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         },
         {
           "effect": "refusal",
@@ -614,7 +630,8 @@
           "people": "employed",
           "countedOn": "01-01",
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         },
         {
           "effect": "refusal",
@@ -627,7 +644,8 @@
           "people": "employed",
           "countedOn": "01-01",
           "partTime": [],
-          "apprentices": null
+          "withoutApprentices": false,
+          "notAgainst": []
         }
       ]
     }
