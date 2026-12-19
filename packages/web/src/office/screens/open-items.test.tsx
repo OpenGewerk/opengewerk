@@ -1534,6 +1534,151 @@ describe('the open items', () => {
     })
   })
 
+  it.each([
+    {
+      form: 'a payment',
+      open: 'Zahlung erfassen',
+      path: '/payments',
+      fill: async (person: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) => {
+        await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
+        await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '7000')
+        await within(dialog).findByLabelText('Betrag für RE-2026-0240')
+      },
+      send: 'Zahlung buchen',
+    },
+    {
+      form: 'a credit set off',
+      open: 'Guthaben von Hausverwaltung Süd GmbH verrechnen',
+      path: '/payments/p-9/set-offs',
+      fill: async (_: unknown, dialog: HTMLElement) => {
+        await within(dialog).findByRole('option', { name: /RE-2026-0231/ })
+      },
+      send: 'Verrechnen',
+    },
+    {
+      form: 'a refund',
+      open: 'Guthaben von Hausverwaltung Süd GmbH zurückzahlen',
+      path: '/payments/p-9/refunds',
+      fill: () => Promise.resolve(),
+      send: 'Rückzahlung buchen',
+    },
+    {
+      form: 'a claim set off',
+      open: 'Forderung an Hausverwaltung Süd GmbH verrechnen',
+      path: '/payments/p-9/claim-set-offs',
+      fill: async (_: unknown, dialog: HTMLElement) => {
+        await within(dialog).findByRole('option', { name: /aus der Zahlung vom 30\.09\.2026/ })
+      },
+      send: 'Verrechnen',
+    },
+    {
+      form: 'a repayment',
+      open: 'Zahlung zur Forderung an Hausverwaltung Süd GmbH erfassen',
+      path: '/payments/p-5/repayments',
+      fill: async (_: unknown, dialog: HTMLElement) => {
+        await waitFor(() => {
+          expect((within(dialog).getByLabelText(/Betrag in Euro/) as HTMLInputElement).value).toBe(
+            '20,00',
+          )
+        })
+      },
+      send: 'Zahlung buchen',
+    },
+  ])(
+    'send $form with the key of the one that got no answer, also from a form opened anew',
+    async ({ open, path, fill, send }) => {
+      signedInAs()
+      serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+      serverSays('GET', '/payments/open-items?customerId=c-2', {
+        invoices: [{ ...later, documentId: 'd-231', number: 'RE-2026-0231', customerId: 'c-2' }],
+        credits: [credit],
+        claims: [claim],
+        bankAccount: '1200',
+      })
+      mount()
+
+      const person = userEvent.setup()
+      const sent = () => calls.filter((call) => call.method === 'POST')
+      const keys = () => sent().map((call) => (call.body as { key: string }).key)
+      const once = async (status: number) => {
+        const before = sent().length
+
+        serverSays(
+          'POST',
+          path,
+          status === 201 ? { payment: { id: 'p-1' } } : { message: '' },
+          status,
+        )
+        await person.click(await screen.findByRole('button', { name: open }))
+
+        const dialog = await screen.findByRole('dialog')
+
+        await fill(person, dialog)
+        await person.click(within(dialog).getByRole('button', { name: send }))
+        await waitFor(() => {
+          expect(sent()).toHaveLength(before + 1)
+        })
+
+        if (status !== 201) {
+          await within(dialog).findByText(/Ob die Anfrage angekommen ist, ist offen/)
+          await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+        }
+
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).toBeNull()
+        })
+      }
+
+      await once(503)
+      await once(201)
+      await once(201)
+
+      const [lost, again, next] = keys()
+
+      expect(sent().every((call) => call.path === path)).toBe(true)
+      expect(again).toBe(lost)
+      // Answered, it is settled: the next one is another request.
+      expect(next).not.toBe(lost)
+    },
+  )
+
+  it('say that the claim as it stands now is not known, and ask again for it (#1318)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+    serverSays('GET', '/payments/open-items?customerId=c-2', { message: 'Fehler' }, 500)
+    mount()
+
+    const person = userEvent.setup()
+
+    for (const [button, title] of [
+      [
+        'Zahlung zur Forderung an Hausverwaltung Süd GmbH erfassen',
+        'Zahlung zur Forderung erfassen',
+      ],
+      ['Forderung an Hausverwaltung Süd GmbH verrechnen', 'Forderung verrechnen'],
+    ] as const) {
+      await person.click(await screen.findByRole('button', { name: button }))
+
+      const dialog = await screen.findByRole('dialog', { name: title })
+
+      expect(await within(dialog).findByText(/noch offen ist, ließ sich nicht laden/)).toBeDefined()
+      expect(within(dialog).queryByText(/20,00\s€ offen/)).toBeNull()
+
+      serverSays('GET', '/payments/open-items?customerId=c-2', {
+        invoices: [],
+        credits: [credit],
+        claims: [{ ...claim, openCents: 1_500 }],
+        bankAccount: '1200',
+      })
+      await person.click(within(dialog).getByRole('button', { name: 'Noch einmal laden' }))
+      expect(await within(dialog).findByText(/15,00\s€/)).toBeDefined()
+      expect(within(dialog).queryByText(/ließ sich nicht laden/)).toBeNull()
+
+      await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+      serverSays('GET', '/payments/open-items?customerId=c-2', { message: 'Fehler' }, 500)
+    }
+  })
+
   it('propose no repayment while the claim as it stands now is not known (#1318)', async () => {
     signedInAs()
     serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })

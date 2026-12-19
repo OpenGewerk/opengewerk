@@ -19,7 +19,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -3355,6 +3355,41 @@ describe('what came in on an invoice (#189)', () => {
       .map((call) => call.body)
 
     expect(second).toEqual(first)
+  })
+
+  it('is sent with the key of the one that got no answer, also after the page was left (#1318)', async () => {
+    const keys = () =>
+      calls
+        .filter((call) => call.method === 'POST' && call.path === '/documents/d-1/payments')
+        .map((call) => (call.body as { key: string }).key)
+
+    for (const status of [502, 201]) {
+      paymentsAre(30_000)
+      serverSays('POST', '/documents/d-1/payments', () => ({
+        status,
+        body: status === 201 ? { payment: { id: 'p-2' } } : { message: 'Keine Antwort' },
+      }))
+      await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+
+      const person = userEvent.setup()
+      const card = within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
+      const before = keys().length
+
+      await person.type(card.getByLabelText('Betrag in Euro'), '100,50')
+      await person.click(card.getByRole('button', { name: 'Eingang erfassen' }))
+      await waitFor(() => {
+        expect(keys()).toHaveLength(before + 1)
+      })
+
+      if (status !== 201) {
+        await card.findByText(/Ob die Anfrage angekommen ist, ist offen/)
+        cleanup()
+      }
+    }
+
+    const [lost, again] = keys()
+
+    expect(again).toBe(lost)
   })
 
   it('is sent above what is open, and the rest becomes the customer’s credit (#327)', async () => {

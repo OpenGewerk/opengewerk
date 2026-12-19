@@ -208,6 +208,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Eine Zahlung ohne Antwort wird auch aus einem neu geöffneten Formular nicht doppelt gebucht (#1318). Riss die
+  Verbindung beim Buchen ab, schickte „Noch einmal senden“ dieselbe Anfrage mit derselben Kennung. Wer das Formular
+  schloss und neu öffnete, bekam aber eine neue, und war die erste Anfrage doch noch angekommen, stand die Zahlung zweimal
+  in den Büchern. Die Kennung bleibt jetzt, bis der Server geantwortet hat oder die Seite neu geladen wird. Das gilt für
+  Zahlungen, Verrechnungen, Rückzahlungen, Forderungen und Einträge im Kassenbuch.
 - Bargeld beim Monteur lässt sich bei einem gesperrten Kunden auf eine seiner Rechnungen buchen (#1289). Ist ein Kunde
   nach einer Löschanfrage gesperrt, zeigt keine Liste seine Rechnungen, auch der Dialog "Geld vom Monteur
   entgegennehmen" nicht, und das Geld konnte nur Guthaben werden, das ihm zurückgezahlt werden muss, obwohl er eine

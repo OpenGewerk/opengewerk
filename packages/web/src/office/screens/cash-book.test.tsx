@@ -523,6 +523,43 @@ describe('the cash book', () => {
     expect(second?.body).toEqual(first?.body)
   })
 
+  it('sends a line with the key of the one that got no answer, also from a form opened anew', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    for (const status of [503, 201, 201]) {
+      const before = writes().length
+
+      serverSays('POST', '/cash-book', status === 201 ? {} : { message: '' }, status)
+      await person.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+      const dialog = await screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
+
+      await person.selectOptions(within(dialog).getByLabelText(/^Art/), 'contribution')
+      await person.type(within(dialog).getByLabelText(/^Betrag in Euro/), '50,00')
+      await person.click(within(dialog).getByRole('button', { name: 'Eintragen und buchen' }))
+      await waitFor(() => {
+        expect(writes()).toHaveLength(before + 1)
+      })
+
+      if (status !== 201) {
+        await within(dialog).findByRole('button', { name: 'Noch einmal senden' })
+        await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+      }
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+    }
+
+    const [lost, again, next] = writes().map((call) => (call.body as { key: string }).key)
+
+    expect(again).toBe(lost)
+    expect(next).not.toBe(lost)
+  })
+
   it('offers nothing to write to whoever may only read payments', async () => {
     signedInAs(['payment.read'])
     mount()

@@ -26,11 +26,11 @@ import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-quer
 import { Link } from '@tanstack/react-router'
 import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
-import { uuidv7 } from 'uuidv7'
 
 import { berlinMoment } from '../../app/appointments.js'
 import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
+import { useRequestKey } from '../../app/request-key.js'
 import {
   cashBook,
   type CashBookLine,
@@ -677,7 +677,7 @@ function EntryDialog({
 }) {
   const queries = useQueryClient()
   // Drawn once: a line sent again after a lost answer is written once.
-  const [key] = useState(uuidv7)
+  const request = useRequestKey('cash entry')
   const [kind, setKind] = useState<WrittenCashEntryKind>('invoice')
   const [on, setOn] = useState<string>(() => today())
   const [amount, setAmount] = useState('')
@@ -707,21 +707,27 @@ function EntryDialog({
     onClose()
   }
 
-  async function send(request: Parameters<typeof writeCashEntry>[0]) {
+  async function send(entry: Parameters<typeof writeCashEntry>[0]) {
     setBusy(true)
 
     try {
-      await writeCashEntry(request)
+      await writeCashEntry(entry)
+      request.settled()
       cashChanged(queries)
       onClose()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
+        if (unclear !== null) {
+          request.settled()
+        }
+
         setUnclear(null)
         setProblem(problemOf(error))
       } else {
-        setUnclear(request)
+        request.lost()
+        setUnclear(entry)
         setProblem(unclearSentence(error))
       }
     }
@@ -761,7 +767,7 @@ function EntryDialog({
       on: on as IsoDate,
       amountCents,
       text: note,
-      key,
+      key: request.key,
       ...(kind === 'receipt' ? { tax } : {}),
       ...(kind === 'invoice' ? { documentId } : {}),
     })

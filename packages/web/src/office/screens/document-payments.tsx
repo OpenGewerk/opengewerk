@@ -8,9 +8,9 @@ import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { uuidv7 } from 'uuidv7'
 
 import { useMay } from '../../app/queries.js'
+import { useRequestKey } from '../../app/request-key.js'
 import { type InvoicePayment, paymentsOf, recordPayment } from '../../session/documents.js'
 import { Fact, Facts } from '../layout.js'
 import { StepText } from './document-frame.js'
@@ -60,7 +60,7 @@ export function PaymentsCard({
   const [trouble, setTrouble] = useState<string | null>(null)
   // Drawn per payment: one sent again after a lost answer is recorded once,
   // and a new one is drawn once it is recorded.
-  const [key, setKey] = useState(uuidv7)
+  const request = useRequestKey(`payment ${documentId}`)
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<{
     readonly amountCents: number
@@ -81,9 +81,9 @@ export function PaymentsCard({
       readonly amountCents: number
       readonly receivedOn: IsoDate
       readonly discountCents?: number
-    }) => recordPayment(documentId, { ...payment, key }),
+    }) => recordPayment(documentId, { ...payment, key: request.key }),
     onSuccess: () => {
-      setKey(uuidv7())
+      request.settled()
       setUnclear(null)
       setAmount('')
       setDiscounted(false)
@@ -92,9 +92,14 @@ export function PaymentsCard({
     },
     onError: (error, payment) => {
       if (answeredNo(error)) {
+        if (unclear !== null) {
+          request.settled()
+        }
+
         setUnclear(null)
         setTrouble(reasonOf(error))
       } else {
+        request.lost()
         setUnclear(payment)
         setTrouble(unclearSentence(error))
       }

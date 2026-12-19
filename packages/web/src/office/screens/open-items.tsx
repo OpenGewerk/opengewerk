@@ -27,9 +27,9 @@ import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-quer
 import { Link } from '@tanstack/react-router'
 import { Check, Lock, Plus } from 'lucide-react'
 import { type FormEvent, useMemo, useState } from 'react'
-import { uuidv7 } from 'uuidv7'
 
 import { useMay } from '../../app/queries.js'
+import { useRequestKey } from '../../app/request-key.js'
 import {
   type Claim,
   type Credit,
@@ -744,7 +744,7 @@ export function PaymentDialog({
   const customers = useRecords('customers')
   const [customerId, setCustomerId] = useState(preset ?? '')
   // Drawn once: a payment sent again after a lost answer is recorded once.
-  const [key] = useState(uuidv7)
+  const request = useRequestKey('payment')
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof recordPayment>[0] | null>(null)
   const [amount, setAmount] = useState('')
@@ -932,7 +932,13 @@ export function PaymentDialog({
       return
     }
 
-    await send({ customerId, amountCents, receivedOn: receivedOn as IsoDate, shares, key })
+    await send({
+      customerId,
+      amountCents,
+      receivedOn: receivedOn as IsoDate,
+      shares,
+      key: request.key,
+    })
   }
 
   async function send(body: Parameters<typeof recordPayment>[0]) {
@@ -940,16 +946,22 @@ export function PaymentDialog({
 
     try {
       await recordPayment(body)
+      request.settled()
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
+        if (unclear !== null) {
+          request.settled()
+        }
+
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
+        request.lost()
         setUnclear(body)
         setProblem(unclearSentence(error))
       }
@@ -1172,7 +1184,7 @@ export function SetOffDialog({
   })
   const invoices = open.data?.invoices ?? []
   // Drawn once: a set-off sent again after a lost answer is recorded once.
-  const [key] = useState(uuidv7)
+  const request = useRequestKey(`set-off ${credit.paymentId}`)
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof setOffCredit>[1] | null>(null)
   const [chosen, setChosen] = useState('')
@@ -1239,7 +1251,7 @@ export function SetOffDialog({
       return
     }
 
-    await send({ documentId, amountCents, on: on as IsoDate, key })
+    await send({ documentId, amountCents, on: on as IsoDate, key: request.key })
   }
 
   async function send(body: Parameters<typeof setOffCredit>[1]) {
@@ -1247,16 +1259,22 @@ export function SetOffDialog({
 
     try {
       await setOffCredit(credit.paymentId, body)
+      request.settled()
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
+        if (unclear !== null) {
+          request.settled()
+        }
+
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
+        request.lost()
         setUnclear(body)
         setProblem(unclearSentence(error))
       }
@@ -1384,7 +1402,7 @@ export function RefundDialog({
     gcTime: 0,
   })
   // Drawn once: a refund sent again after a lost answer is recorded once.
-  const [key] = useState(uuidv7)
+  const request = useRequestKey(`refund ${credit.paymentId}`)
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof refundCredit>[1] | null>(null)
   const [amount, setAmount] = useState(() => centsAsInput(credit.creditCents))
@@ -1427,7 +1445,7 @@ export function RefundDialog({
       return
     }
 
-    await send({ amountCents, on: on as IsoDate, key })
+    await send({ amountCents, on: on as IsoDate, key: request.key })
   }
 
   async function send(body: Parameters<typeof refundCredit>[1]) {
@@ -1435,16 +1453,22 @@ export function RefundDialog({
 
     try {
       await refundCredit(credit.paymentId, body)
+      request.settled()
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
+        if (unclear !== null) {
+          request.settled()
+        }
+
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
+        request.lost()
         setUnclear(body)
         setProblem(unclearSentence(error))
       }
@@ -1533,7 +1557,7 @@ export function ClaimSetOffDialog({
   })
   const credits = open.data?.credits ?? []
   // Drawn once: a set-off sent again after a lost answer is recorded once.
-  const [key] = useState(uuidv7)
+  const request = useRequestKey(`claim set-off ${claim.paymentId}`)
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof setOffClaim>[1] | null>(null)
   const [sent, setSent] = useState<string | null>(null)
@@ -1624,7 +1648,7 @@ export function ClaimSetOffDialog({
       claimPaymentId: claim.paymentId,
       amountCents,
       on: on as IsoDate,
-      key,
+      key: request.key,
     })
   }
 
@@ -1633,17 +1657,23 @@ export function ClaimSetOffDialog({
 
     try {
       await setOffClaim(from, body)
+      request.settled()
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
+        if (unclear !== null) {
+          request.settled()
+        }
+
         setUnclear(null)
         setSent(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
+        request.lost()
         setUnclear(body)
         setSent(from)
         setProblem(unclearSentence(error))
@@ -1657,8 +1687,11 @@ export function ClaimSetOffDialog({
         <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <p className="m-0 text-[14px]">
             {`Forderung an ${claim.customerName}: ${euros(claim.refundedCents)} wurden zurückgezahlt, die Zahlung vom ${date(claim.receivedOn)} ist seitdem storniert. Das Geld hat die Bank verlassen.` +
-              (openCents < claim.refundedCents ? ` Offen ist noch ${euros(openCents)}.` : '')}
+              (!open.isError && openCents < claim.refundedCents
+                ? ` Offen ist noch ${euros(openCents)}.`
+                : '')}
           </p>
+          <ClaimUnknown show={open.isError} onAgain={() => void open.refetch()} />
           <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px]">
             <SelectField
               label="Guthaben"
@@ -1740,6 +1773,20 @@ export function ClaimSetOffDialog({
   )
 }
 
+/** Said where the claim as it stands now did not load, with a way to ask again. */
+function ClaimUnknown({ show, onAgain }: { readonly show: boolean; readonly onAgain: () => void }) {
+  return show ? (
+    <div className="flex flex-wrap items-center gap-2">
+      <p className="m-0 text-[13px] leading-normal text-ink-muted" role="status">
+        Wie viel von der Forderung noch offen ist, ließ sich nicht laden.
+      </p>
+      <Button size="small" onClick={onAgain}>
+        Noch einmal laden
+      </Button>
+    </div>
+  ) : null
+}
+
 /**
  * What the customer paid back of a claim on him (#1318), as the board
  * "Offene Posten, Zahlung zur Forderung erfassen" draws it: recorded at the
@@ -1764,7 +1811,7 @@ export function ClaimRepaymentDialog({
     gcTime: 0,
   })
   // Drawn once: a repayment sent again after a lost answer is recorded once.
-  const [key] = useState(uuidv7)
+  const request = useRequestKey(`repayment ${claim.paymentId}`)
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof repayClaim>[1] | null>(null)
   const [typed, setTyped] = useState<string | null>(null)
@@ -1818,7 +1865,7 @@ export function ClaimRepaymentDialog({
       return
     }
 
-    await send({ amountCents, receivedOn: on as IsoDate, key })
+    await send({ amountCents, receivedOn: on as IsoDate, key: request.key })
   }
 
   async function send(body: Parameters<typeof repayClaim>[1]) {
@@ -1826,16 +1873,22 @@ export function ClaimRepaymentDialog({
 
     try {
       await repayClaim(claim.paymentId, body)
+      request.settled()
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
+        if (unclear !== null) {
+          request.settled()
+        }
+
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
+        request.lost()
         setUnclear(body)
         setProblem(unclearSentence(error))
       }
@@ -1847,7 +1900,7 @@ export function ClaimRepaymentDialog({
       <form onSubmit={(event) => void save(event)} noValidate>
         <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <p className="m-0 text-[14px]">
-            {`Forderung an ${claim.customerName}: ${euros(openCents)} offen, zurückgezahlt aus der Zahlung vom ${date(claim.receivedOn)}, die seitdem storniert ist.`}
+            {`Forderung an ${claim.customerName}${open.isError ? '' : `: ${euros(openCents)} offen`}, zurückgezahlt aus der Zahlung vom ${date(claim.receivedOn)}, die seitdem storniert ist.`}
           </p>
           <div className="grid gap-3 sm:grid-cols-[170px_170px]">
             <Field
@@ -1890,6 +1943,7 @@ export function ClaimRepaymentDialog({
               Guthaben.
             </p>
           ) : null}
+          <ClaimUnknown show={open.isError} onAgain={() => void open.refetch()} />
           <Problem>{problem}</Problem>
           <DialogActions>
             <Button onClick={close} disabled={busy}>
