@@ -295,8 +295,9 @@ export function PaymentsCard({
             onNew={settle}
           />
         ) : mayWrite && request.earlier !== null ? (
-          // Not sent again here: nothing is open on the invoice, and arriving now
-          // the payment becomes credit, which this card does not show.
+          // Neither sent again here nor put aside: nothing is open on the invoice,
+          // and arriving now the payment becomes credit, which this card does not
+          // show. The list at the open items does both.
           <div className="flex flex-col items-start gap-2">
             <p className="m-0 text-[14px]" role="status">
               {`Auf eine Anfrage von vorhin kam noch keine Antwort: ${request.earlier.booking.summary}.`}
@@ -308,9 +309,6 @@ export function PaymentsCard({
               nirgends, kann sie noch ankommen: Denselben Eingang bitte nicht neu erfassen, sondern
               dort noch einmal senden. Ein weiterer Eingang wird dort eigens erfasst.
             </p>
-            <Button onClick={settle} disabled={request.earlier.running}>
-              {request.earlier.running ? 'Wird gesendet' : 'Erledigt'}
-            </Button>
           </div>
         ) : mayWrite && (open > 0 || unclear !== null) ? (
           <form className="flex flex-col gap-2.5" onSubmit={submit} noValidate>

@@ -3419,7 +3419,7 @@ describe('what came in on an invoice (#189)', () => {
     },
   )
 
-  it('is not sent again where nothing is open on the invoice any more, only put aside (#1318)', async () => {
+  it('is neither sent again nor put aside where nothing is open on the invoice any more (#1318)', async () => {
     paymentsAre(30_000)
     serverSays('POST', '/documents/d-1/payments', () => ({ status: 502, body: {} }))
     await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
@@ -3447,8 +3447,8 @@ describe('what came in on an invoice (#189)', () => {
     )
     expect(paid.queryByRole('button', { name: 'Noch einmal senden' })).toBeNull()
     expect(paid.queryByRole('button', { name: 'Neue Buchung' })).toBeNull()
-    await person.click(paid.getByRole('button', { name: 'Erledigt' }))
-    expect(paid.queryByRole('status')).toBeNull()
+    // The list at the open items does either; put aside here, it would be gone there.
+    expect(paid.queryByRole('button', { name: 'Erledigt' })).toBeNull()
     expect(
       calls.filter((call) => call.method === 'POST' && call.path === '/documents/d-1/payments'),
     ).toHaveLength(1)
