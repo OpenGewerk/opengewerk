@@ -160,6 +160,22 @@ function mount() {
   )
 }
 
+const openInvoice = {
+  documentId: 'd-242',
+  number: 'RE-2026-0242',
+  kind: 'final_invoice',
+  customerId: 'c-1',
+  customerName: 'Weber, Familie',
+  documentDate: '2026-10-01',
+  dueOn: '2026-10-15',
+  billedCents: 218_603,
+  receivedCents: 0,
+  openCents: 218_603,
+  state: 'open',
+  overdueDays: null,
+  cashDiscount: null,
+} as const
+
 beforeEach(() => {
   clearMoneyRequests()
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-09T10:00:00Z') })
@@ -169,23 +185,7 @@ beforeEach(() => {
   serverSays('GET', '/payments/open-items', { invoices: [], credits: [], bankAccount: '1200' })
   serverSays('GET', '/cash-notes/n-1/invoices', {
     restricted: false,
-    invoices: [
-      {
-        documentId: 'd-242',
-        number: 'RE-2026-0242',
-        kind: 'final_invoice',
-        customerId: 'c-1',
-        customerName: 'Weber, Familie',
-        documentDate: '2026-10-01',
-        dueOn: '2026-10-15',
-        billedCents: 218_603,
-        receivedCents: 0,
-        openCents: 218_603,
-        state: 'open',
-        overdueDays: null,
-        cashDiscount: null,
-      },
-    ],
+    invoices: [openInvoice],
   })
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
@@ -568,11 +568,49 @@ describe('the cash book', () => {
       })
     }
 
+    expect(keys()).toHaveLength(4)
+
     const [lost, again, other, another] = keys()
+
+    expect(another).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/)
 
     expect(writes()[1]?.body).toEqual(writes()[0]?.body)
     expect(again).toBe(lost)
     expect(new Set([lost, other, another]).size).toBe(3)
+  })
+
+  it('names the invoice a payment without an answer went to, also once it is paid (#1318)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', {
+      invoices: [openInvoice],
+      credits: [],
+      bankAccount: '1200',
+    })
+    serverSays('POST', '/cash-book', { message: '' }, 503)
+    mount()
+
+    const person = userEvent.setup()
+    const opened = async () => {
+      await person.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+      return screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
+    }
+    const dialog = await opened()
+
+    await person.selectOptions(within(dialog).getByLabelText(/^Art/), 'invoice')
+    await within(dialog).findByRole('option', { name: /RE-2026-0242/ })
+    await person.selectOptions(within(dialog).getByLabelText(/^Rechnung/), openInvoice.documentId)
+    // Choosing the invoice proposes what is open on it.
+    await person.clear(within(dialog).getByLabelText(/^Betrag in Euro/))
+    await person.type(within(dialog).getByLabelText(/^Betrag in Euro/), '50,00')
+    await person.click(within(dialog).getByRole('button', { name: 'Eintragen und buchen' }))
+    await within(dialog).findByRole('button', { name: 'Noch einmal senden' })
+    await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+    serverSays('GET', '/payments/open-items', { invoices: [], credits: [], bankAccount: '1200' })
+
+    expect(within(await opened()).getByRole('status').textContent).toContain(
+      `Rechnung RE-2026-0242 von ${openInvoice.customerName}`,
+    )
   })
 
   it('offers nothing to write to whoever may only read payments', async () => {

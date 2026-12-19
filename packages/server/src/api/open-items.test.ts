@@ -910,6 +910,32 @@ describe('what came in on an invoice', () => {
   })
 })
 
+/** Restricts the customer of a business on a request for deletion (Art. 18 DSGVO). */
+async function restricted(one: Awaited<ReturnType<typeof business>>): Promise<void> {
+  // As the office records the request and its answer restricts the customer.
+  const office = await admin.connect()
+  // A connection whose transaction could not be ended leaves the pool.
+  let broken: Error | undefined
+
+  try {
+    await office.query('begin')
+    await office.query("select set_config('app.user_id', 'lena', true)")
+    await office.query(
+      `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+       values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'lena')`,
+      [one.id, one.customerId, today],
+    )
+    await office.query('commit')
+  } catch (error) {
+    await office.query('rollback').catch((failed: unknown) => {
+      broken = failed instanceof Error ? failed : new Error(String(failed))
+    })
+    throw error
+  } finally {
+    office.release(broken)
+  }
+}
+
 describe('a write of money sent again with its key', () => {
   it('records a payment once and answers with it, and refuses the key for another payment', async () => {
     const invoice = await issued(north)
@@ -1046,12 +1072,13 @@ describe('a write of money sent again with its key', () => {
       .send({ amountCents: 1_000, receivedOn: today })
       .expect(201)
 
+    const beyond = 'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben.'
     const refused = await pay(leaving, { amountCents: 1_000, shares: [] }).expect(422)
 
-    expect((refused.body as { message: string }).message).toBe('Diesen Kunden gibt es nicht.')
+    expect((refused.body as { message: string }).message).toContain(beyond)
+    expect((refused.body as { message: string }).message).toContain('den Kunden neu anlegen')
 
     // Nor what goes beyond the invoice, at the card or spread over it.
-    const beyond = 'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben.'
     const atCard = await http()
       .post(`/documents/${invoice.id}/payments`)
       .set('x-test-identity', leaving.office)
@@ -1068,6 +1095,40 @@ describe('a write of money sent again with its key', () => {
     expect((spread.body as { message: string }).message).toContain(beyond)
     expect((await openItemsOf(leaving)).credits).toEqual([])
   })
+
+  it.each(['marked deleted', 'restricted'] as const)(
+    'answers with a payment written before its customer was %s, and takes no other',
+    async (how) => {
+      const one = await business(`Elektro Wiederholung ${how} GmbH`, { chart: 'skr03' })
+      const invoice = await issued(one)
+      const sent = {
+        amountCents: gross + 500,
+        shares: [{ documentId: invoice.id, amountCents: gross }],
+        key: newId<'payment'>(),
+      }
+      const alone = { amountCents: 700, shares: [], key: newId<'payment'>() }
+      const first = await paid(one, sent)
+      const second = await paid(one, alone)
+
+      if (how === 'restricted') {
+        await restricted(one)
+      } else {
+        await admin.query('update customers set deleted_at = now() where id = $1', [one.customerId])
+      }
+
+      // The answers got lost, and the form sends the same again.
+      expect((await paid(one, sent)).payment.id).toBe(first.payment.id)
+      expect((await paid(one, alone)).payment.id).toBe(second.payment.id)
+      await pay(one, { ...alone, key: newId<'payment'>() }).expect(422)
+
+      const { rows } = await admin.query<{ count: string }>(
+        'select count(*) from payments where tenant_id = $1',
+        [one.id],
+      )
+
+      expect(rows[0]?.count).toBe('2')
+    },
+  )
 
   it('refuses a key that is none', async () => {
     const refused = await pay(north, { amountCents: 1_000, shares: [], key: 'nochmal' }).expect(422)
@@ -1356,7 +1417,7 @@ describe('a payment while its customer is being deleted', () => {
       const answer = await paying
 
       expect(answer.status).toBe(422)
-      expect((answer.body as { message: string }).message).toBe('Diesen Kunden gibt es nicht.')
+      expect((answer.body as { message: string }).message).toContain('als gelöscht markiert')
     } finally {
       await deleting.query('rollback').catch(() => undefined)
       deleting.release()
@@ -2505,28 +2566,7 @@ describe('a customer restricted on a request for deletion', () => {
       true,
     )
 
-    // As the office records the request and its answer restricts the customer.
-    const office = await admin.connect()
-    // A connection whose transaction could not be ended leaves the pool.
-    let broken: Error | undefined
-
-    try {
-      await office.query('begin')
-      await office.query("select set_config('app.user_id', 'lena', true)")
-      await office.query(
-        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
-         values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'lena')`,
-        [quiet.id, quiet.customerId, today],
-      )
-      await office.query('commit')
-    } catch (error) {
-      await office.query('rollback').catch((failed: unknown) => {
-        broken = failed instanceof Error ? failed : new Error(String(failed))
-      })
-      throw error
-    } finally {
-      office.release(broken)
-    }
+    await restricted(quiet)
 
     const items = await openItemsOf(quiet)
 

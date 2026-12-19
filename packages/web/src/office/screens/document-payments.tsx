@@ -10,12 +10,12 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { useMoneyRequest } from '../../app/money-request.js'
+import { answeredNo, unclearSentence, useMoneyRequest } from '../../app/money-request.js'
 import { type InvoicePayment, paymentsOf, recordPayment } from '../../session/documents.js'
 import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
 import { StepText } from './document-frame.js'
-import { answeredNo, paymentsChanged, ReversePaymentDialog, unclearSentence } from './open-items.js'
+import { paymentsChanged, ReversePaymentDialog } from './open-items.js'
 
 /** What went wrong with a call about payments, in a sentence somebody can act on. */
 function reasonOf(error: unknown): string {
@@ -48,9 +48,11 @@ function earlierPayment(payment: {
  */
 export function PaymentsCard({
   documentId,
+  number,
   kind,
 }: {
   readonly documentId: string
+  readonly number: string | null
   readonly kind: DocumentKind
 }) {
   const mayRead = useMay('payment.read')
@@ -85,7 +87,11 @@ export function PaymentsCard({
     mutationFn: (payment: Parameters<typeof recordPayment>[1]) =>
       recordPayment(documentId, payment),
     onMutate: (payment) => {
-      request.sending(payment)
+      request.sending(payment, {
+        summary: `${earlierPayment(payment)}${number === null ? '' : `, Rechnung ${number}`}`,
+        post: () => recordPayment(documentId, payment),
+        changed,
+      })
     },
     onSuccess: (_, payment) => {
       request.written(payment)
@@ -96,13 +102,16 @@ export function PaymentsCard({
       changed()
     },
     onError: (error, payment) => {
-      if (answeredNo(error)) {
-        request.refused(payment)
+      const no = answeredNo(error)
+
+      // Settled by another try meanwhile, there is nothing to say about this one.
+      if (!request.failed(payment, error)) {
+        setUnclear(null)
+        setTrouble(null)
+      } else if (no) {
         setUnclear(null)
         setTrouble(reasonOf(error))
       } else {
-        request.lost(payment)
-
         // One of the card before stays what it is, see `EarlierRequest`.
         if (payment.key === request.key) {
           setUnclear(payment)
@@ -265,28 +274,32 @@ export function PaymentsCard({
         )}
         {mayWrite && request.earlier !== null && open > 0 ? (
           <EarlierRequest
-            summary={earlierPayment(request.earlier)}
+            summary={request.earlier.booking.summary}
             problem={null}
             busy={record.isPending}
             onAgain={() => {
               if (request.earlier !== null) {
-                record.mutate(request.earlier)
+                record.mutate(request.earlier.body)
               }
             }}
             onNew={settle}
           />
         ) : mayWrite && request.earlier !== null ? (
-          // Never sent again here: had it arrived, nothing would change, and had
-          // it not, the same money entered elsewhere would be booked twice.
+          // Not sent again here: nothing is open on the invoice, and arriving now
+          // the payment becomes credit, which this card does not show.
           <div className="flex flex-col items-start gap-2">
             <p className="m-0 text-[14px]" role="status">
-              {`Auf eine Anfrage von vorhin kam noch keine Antwort: ${earlierPayment(request.earlier)}.`}
+              {`Auf eine Anfrage von vorhin kam noch keine Antwort: ${request.earlier.booking.summary}.`}
             </p>
             <p className="m-0 text-[13px] leading-normal text-ink-muted">
-              Auf der Rechnung ist nichts mehr offen. Steht die Zahlung in der Liste, ist nichts zu
-              tun. Ist darüber hinaus Geld eingegangen, wird es unter „Offene Posten“ erfasst.
+              Auf der Rechnung ist nichts mehr offen. Steht die Zahlung in der Liste oder als
+              Guthaben unter <Link to="/offene-posten">Offene Posten</Link>, ist sie gebucht. Steht
+              sie noch nirgends, kann sie noch ankommen: Denselben Eingang bitte nicht neu erfassen,
+              sondern dort noch einmal senden. Ein weiterer Eingang wird dort eigens erfasst.
             </p>
-            <Button onClick={settle}>Erledigt</Button>
+            <Button onClick={settle} disabled={request.earlier.running}>
+              {request.earlier.running ? 'Wird gesendet' : 'Erledigt'}
+            </Button>
           </div>
         ) : mayWrite && (open > 0 || unclear !== null) ? (
           <form className="flex flex-col gap-2.5" onSubmit={submit} noValidate>

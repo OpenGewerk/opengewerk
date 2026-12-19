@@ -22,14 +22,14 @@ import {
 } from '@opengewerk/platform-web'
 import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import { Chip, Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
-import { RequestRefused, useRecords } from '@opengewerk/platform-web/sync'
+import { useRecords } from '@opengewerk/platform-web/sync'
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Check, Lock, Plus } from 'lucide-react'
 import { type FormEvent, useMemo, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { useMoneyRequest } from '../../app/money-request.js'
+import { answeredNo, problemOf, sentenceFor, useMoneyRequest } from '../../app/money-request.js'
 import {
   type Claim,
   type Credit,
@@ -47,37 +47,9 @@ import type { Spread } from '../../session/documents.js'
 import { privacyKey } from '../../session/privacy.js'
 import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
+import { UnansweredBookings } from '../unanswered-bookings.js'
 
 export const openItemsKey = ['open-items'] as const
-
-function problemOf(error: unknown): string {
-  return error instanceof RequestRefused || error instanceof Error
-    ? error.message
-    : 'Das hat nicht geklappt.'
-}
-
-/**
- * Whether the server answered no, so that nothing was written. Anything else,
- * no connection or an error on the way, leaves open whether it was: then the
- * form sends exactly the same again, with its key (#327).
- */
-export function answeredNo(error: unknown): boolean {
-  // The answers the server gives once it looked at the request: refused as
-  // it stands (400, 422) or for something not there (404). Not signed in,
-  // not allowed, another account or too many requests say nothing about
-  // whether the request before this one arrived.
-  return error instanceof RequestRefused && [400, 404, 422].includes(error.status)
-}
-
-export const lostAnswer =
-  'Ob die Anfrage angekommen ist, ist offen. „Noch einmal senden“ schickt genau dieselbe noch einmal; doppelt gebucht wird dabei nichts.'
-
-/** What a form says when it cannot tell whether its request arrived. */
-export function unclearSentence(error: unknown): string {
-  return error instanceof RequestRefused && error.message !== ''
-    ? `${error.message} ${lostAnswer}`
-    : lostAnswer
-}
 
 function Problem({ children }: { readonly children: string | null }) {
   return children ? (
@@ -91,6 +63,9 @@ function Problem({ children }: { readonly children: string | null }) {
 function ignore(): void {
   // Nothing: the dialog closes once its answer is there.
 }
+
+const creditsUnread =
+  'Die Guthaben dieses Kunden ließen sich nicht laden. Bitte „Noch einmal laden“.'
 
 /**
  * Everything that reads payments, read afresh after one changed: the open
@@ -216,6 +191,7 @@ export function OpenItemsScreen() {
         }
       />
       {!mayRead ? <Empty>Die offenen Posten sieht, wer Zahlungen sehen darf.</Empty> : null}
+      {mayWrite ? <UnansweredBookings /> : null}
       {mayRead && items.isPending ? (
         <p className="text-[13px] text-ink-muted">Wird geladen.</p>
       ) : null}
@@ -942,40 +918,45 @@ export function PaymentDialog({
     })
   }
 
+  const named = (id: string) => {
+    const customer = options.find((each) => each.value === id)
+
+    return customer === undefined ? '' : ` von ${customer.label}`
+  }
+
   async function send(body: Parameters<typeof recordPayment>[0]) {
+    const post = () => recordPayment(body)
+
     setBusy(true)
-    request.sending(body)
+    request.sending(body, {
+      summary: `Zahlung${named(body.customerId)} über ${euros(body.amountCents)} vom ${date(body.receivedOn)}`,
+      post,
+      changed: () => {
+        paymentsChanged(queries)
+      },
+    })
 
     try {
-      await recordPayment(body)
+      await post()
       request.written(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
-      if (answeredNo(error)) {
-        request.refused(body)
+      const no = answeredNo(error)
+
+      // Settled by another try meanwhile, there is nothing to say about this one.
+      setProblem(request.failed(body, error) ? sentenceFor(error) : null)
+
+      if (no) {
         setUnclear(null)
-        setProblem(problemOf(error))
         paymentsChanged(queries)
-      } else {
-        request.lost(body)
-
+      } else if (body.key === request.key) {
         // One of a form before stays what it is, see `EarlierRequest`.
-        if (body.key === request.key) {
-          setUnclear(body)
-        }
-
-        setProblem(unclearSentence(error))
+        setUnclear(body)
       }
     }
-  }
-
-  const named = (id: string) => {
-    const customer = options.find((each) => each.value === id)
-
-    return customer === undefined ? '' : ` von ${customer.label}`
   }
 
   if (request.earlier !== null) {
@@ -984,10 +965,10 @@ export function PaymentDialog({
     return (
       <Dialog title="Zahlung erfassen" onClose={busy ? ignore : close} width={520}>
         <EarlierRequest
-          summary={`Zahlung${named(earlier.customerId)} über ${euros(earlier.amountCents)} vom ${date(earlier.receivedOn)}`}
+          summary={earlier.booking.summary}
           problem={problem}
           busy={busy}
-          onAgain={() => void send(earlier)}
+          onAgain={() => void send(earlier.body)}
           onNew={() => {
             request.forget()
             setProblem(null)
@@ -1285,31 +1266,36 @@ export function SetOffDialog({
   }
 
   async function send(body: Parameters<typeof setOffCredit>[1]) {
+    const post = () => setOffCredit(credit.paymentId, body)
+
     setBusy(true)
-    request.sending(body)
+    request.sending(body, {
+      summary: `Verrechnung von ${euros(body.amountCents)} Guthaben von ${credit.customerName} am ${date(body.on)}`,
+      post,
+      changed: () => {
+        paymentsChanged(queries)
+      },
+    })
 
     try {
-      await setOffCredit(credit.paymentId, body)
+      await post()
       request.written(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
-      if (answeredNo(error)) {
-        request.refused(body)
+      const no = answeredNo(error)
+
+      // Settled by another try meanwhile, there is nothing to say about this one.
+      setProblem(request.failed(body, error) ? sentenceFor(error) : null)
+
+      if (no) {
         setUnclear(null)
-        setProblem(problemOf(error))
         paymentsChanged(queries)
-      } else {
-        request.lost(body)
-
+      } else if (body.key === request.key) {
         // One of a form before stays what it is, see `EarlierRequest`.
-        if (body.key === request.key) {
-          setUnclear(body)
-        }
-
-        setProblem(unclearSentence(error))
+        setUnclear(body)
       }
     }
   }
@@ -1322,10 +1308,10 @@ export function SetOffDialog({
     return (
       <Dialog title="Guthaben verrechnen" onClose={busy ? ignore : close} width={520}>
         <EarlierRequest
-          summary={`Verrechnung von ${euros(earlier.amountCents)} am ${date(earlier.on)}`}
+          summary={earlier.booking.summary}
           problem={problem}
           busy={busy}
-          onAgain={() => void send(earlier)}
+          onAgain={() => void send(earlier.body)}
           onNew={() => {
             request.forget()
             setProblem(null)
@@ -1502,31 +1488,36 @@ export function RefundDialog({
   }
 
   async function send(body: Parameters<typeof refundCredit>[1]) {
+    const post = () => refundCredit(credit.paymentId, body)
+
     setBusy(true)
-    request.sending(body)
+    request.sending(body, {
+      summary: `Rückzahlung von ${euros(body.amountCents)} an ${credit.customerName} am ${date(body.on)}`,
+      post,
+      changed: () => {
+        paymentsChanged(queries)
+      },
+    })
 
     try {
-      await refundCredit(credit.paymentId, body)
+      await post()
       request.written(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
-      if (answeredNo(error)) {
-        request.refused(body)
+      const no = answeredNo(error)
+
+      // Settled by another try meanwhile, there is nothing to say about this one.
+      setProblem(request.failed(body, error) ? sentenceFor(error) : null)
+
+      if (no) {
         setUnclear(null)
-        setProblem(problemOf(error))
         paymentsChanged(queries)
-      } else {
-        request.lost(body)
-
+      } else if (body.key === request.key) {
         // One of a form before stays what it is, see `EarlierRequest`.
-        if (body.key === request.key) {
-          setUnclear(body)
-        }
-
-        setProblem(unclearSentence(error))
+        setUnclear(body)
       }
     }
   }
@@ -1537,10 +1528,10 @@ export function RefundDialog({
     return (
       <Dialog title="Guthaben zurückzahlen" onClose={busy ? ignore : close} width={520}>
         <EarlierRequest
-          summary={`Rückzahlung von ${euros(earlier.amountCents)} am ${date(earlier.on)}`}
+          summary={earlier.booking.summary}
           problem={problem}
           busy={busy}
-          onAgain={() => void send(earlier)}
+          onAgain={() => void send(earlier.body)}
           onNew={() => {
             request.forget()
             setProblem(null)
@@ -1694,9 +1685,7 @@ export function ClaimSetOffDialog({
 
     const amountCents = parseEuros(shown)
     const found =
-      (open.isError
-        ? 'Die Guthaben dieses Kunden ließen sich nicht laden. Bitte den Dialog schließen und noch einmal öffnen.'
-        : null) ??
+      (open.isError ? creditsUnread : null) ??
       (open.isFetching ? 'Die Guthaben dieses Kunden werden geladen.' : null) ??
       (current === undefined ? 'Die Forderung ist inzwischen gedeckt.' : null) ??
       (credit === undefined
@@ -1734,31 +1723,36 @@ export function ClaimSetOffDialog({
   async function send(body: ClaimSetOff) {
     const { from, ...setOff } = body
 
+    const post = () => setOffClaim(from, setOff)
+
     setBusy(true)
-    request.sending(body)
+    request.sending(body, {
+      summary: `Verrechnung von ${euros(body.amountCents)} mit der Forderung an ${claim.customerName} am ${date(body.on)}`,
+      post,
+      changed: () => {
+        paymentsChanged(queries)
+      },
+    })
 
     try {
-      await setOffClaim(from, setOff)
+      await post()
       request.written(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
-      if (answeredNo(error)) {
-        request.refused(body)
+      const no = answeredNo(error)
+
+      // Settled by another try meanwhile, there is nothing to say about this one.
+      setProblem(request.failed(body, error) ? sentenceFor(error) : null)
+
+      if (no) {
         setUnclear(null)
-        setProblem(problemOf(error))
         paymentsChanged(queries)
-      } else {
-        request.lost(body)
-
+      } else if (body.key === request.key) {
         // One of a form before stays what it is, see `EarlierRequest`.
-        if (body.key === request.key) {
-          setUnclear(body)
-        }
-
-        setProblem(unclearSentence(error))
+        setUnclear(body)
       }
     }
   }
@@ -1769,10 +1763,10 @@ export function ClaimSetOffDialog({
     return (
       <Dialog title="Forderung verrechnen" onClose={busy ? ignore : close} width={520}>
         <EarlierRequest
-          summary={`Verrechnung von ${euros(earlier.amountCents)} am ${date(earlier.on)}`}
+          summary={earlier.booking.summary}
           problem={problem}
           busy={busy}
-          onAgain={() => void send(earlier)}
+          onAgain={() => void send(earlier.body)}
           onNew={() => {
             request.forget()
             setProblem(null)
@@ -1793,7 +1787,14 @@ export function ClaimSetOffDialog({
                 ? ` Offen ist noch ${euros(openCents)}.`
                 : '')}
           </p>
-          <ClaimUnknown show={open.isError} onAgain={() => void open.refetch()} />
+          <ClaimUnknown
+            show={open.isError}
+            onAgain={() => {
+              // What was said about the loading goes with it, and nothing else.
+              setProblem((before) => (before === creditsUnread ? null : before))
+              void open.refetch()
+            }}
+          />
           <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px]">
             <SelectField
               label="Guthaben"
@@ -1971,31 +1972,36 @@ export function ClaimRepaymentDialog({
   }
 
   async function send(body: Parameters<typeof repayClaim>[1]) {
+    const post = () => repayClaim(claim.paymentId, body)
+
     setBusy(true)
-    request.sending(body)
+    request.sending(body, {
+      summary: `Zahlung von ${claim.customerName} über ${euros(body.amountCents)} vom ${date(body.receivedOn)} zur Forderung`,
+      post,
+      changed: () => {
+        paymentsChanged(queries)
+      },
+    })
 
     try {
-      await repayClaim(claim.paymentId, body)
+      await post()
       request.written(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
-      if (answeredNo(error)) {
-        request.refused(body)
+      const no = answeredNo(error)
+
+      // Settled by another try meanwhile, there is nothing to say about this one.
+      setProblem(request.failed(body, error) ? sentenceFor(error) : null)
+
+      if (no) {
         setUnclear(null)
-        setProblem(problemOf(error))
         paymentsChanged(queries)
-      } else {
-        request.lost(body)
-
+      } else if (body.key === request.key) {
         // One of a form before stays what it is, see `EarlierRequest`.
-        if (body.key === request.key) {
-          setUnclear(body)
-        }
-
-        setProblem(unclearSentence(error))
+        setUnclear(body)
       }
     }
   }
@@ -2006,10 +2012,10 @@ export function ClaimRepaymentDialog({
     return (
       <Dialog title="Zahlung zur Forderung erfassen" onClose={busy ? ignore : close} width={520}>
         <EarlierRequest
-          summary={`Zahlung über ${euros(earlier.amountCents)} vom ${date(earlier.receivedOn)}`}
+          summary={earlier.booking.summary}
           problem={problem}
           busy={busy}
-          onAgain={() => void send(earlier)}
+          onAgain={() => void send(earlier.body)}
           onNew={() => {
             request.forget()
             setProblem(null)

@@ -1153,38 +1153,8 @@ export async function recordPayment(
     .where(eq(customers.id, input.customerId as CustomerId))
     .for('key share')
 
-  // A customer marked deleted takes no new credit; what an issued invoice of
-  // it still asks for is paid all the same. One deleted on a request for
-  // deletion has no invoice left to pay: its documents went with it.
-  const spread = (input.shares as readonly Share[]).reduce(
-    (sum, share) => sum + share.amountCents,
-    0,
-  )
-
-  // Money already received and recorded again (#336) is no new credit, for a
-  // customer marked deleted no more than for a restricted one.
-  if (!customer || (customer.deletedAt !== null && spread === 0 && recordedAgain === null)) {
+  if (!customer) {
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
-  }
-
-  if (customer.deletedAt !== null && spread < amountCents && recordedAgain === null) {
-    throw new PaymentRefused(
-      'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
-    )
-  }
-
-  // Restricted on a request for deletion (Art. 18 DSGVO), a customer's credit
-  // is only paid back to him (#1169): a new one would be money taken only to
-  // be sent back, and it would hold the customer until it is. What its
-  // invoices ask for is paid.
-  if (
-    spread < amountCents &&
-    recordedAgain === null &&
-    (await customerRestricted(tx, customer.id))
-  ) {
-    throw new PaymentRefused(
-      'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
-    )
   }
 
   // In the order of the keys of the invoices, as the database orders them,
@@ -1235,6 +1205,32 @@ export async function recordPayment(
 
   if (replay !== null) {
     return replay
+  }
+
+  // After the replay: a payment written before its customer was marked deleted
+  // or restricted is answered as it stands, and only a new credit is refused.
+  // Money already received and recorded again (#336) is none.
+  const spread = shares.reduce((sum, share) => sum + share.amountCents, 0)
+
+  if (recordedAgain === null && spread < amountCents) {
+    // What an issued invoice of a customer marked deleted still asks for is
+    // paid all the same. One deleted on a request for deletion has no invoice
+    // left to pay: its documents went with it.
+    if (customer.deletedAt !== null) {
+      throw new PaymentRefused(
+        'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern. Ist mehr Geld eingegangen, bitte den Kunden neu anlegen und den Rest bei ihm erfassen.',
+      )
+    }
+
+    // Restricted on a request for deletion (Art. 18 DSGVO), a customer's
+    // credit is only paid back to him (#1169): a new one would be money taken
+    // only to be sent back, and it would hold the customer until it is. What
+    // its invoices ask for is paid.
+    if (await customerRestricted(tx, customer.id)) {
+      throw new PaymentRefused(
+        'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
+      )
+    }
   }
 
   for (const [index, share] of shares.entries()) {
@@ -2050,7 +2046,7 @@ export async function repayClaim(
       input.amountCents > openCents
     ) {
       throw new PaymentRefused(
-        `Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was die Forderung noch fordert: ${euros(openCents)}.`,
+        `Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was die Forderung noch fordert: ${euros(openCents)}. Ist mehr Geld eingegangen, bitte den Kunden neu anlegen und den Rest bei ihm erfassen.`,
       )
     }
   }

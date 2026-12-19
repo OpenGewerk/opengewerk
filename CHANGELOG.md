@@ -212,8 +212,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Seite verlassen, während die Anfrage noch lief, wusste das neu geöffnete Formular davon nichts. Wer alles noch einmal
   eingab, buchte das Geld womöglich zweimal. Jetzt nennt das Formular die offene Anfrage und lässt die Wahl: „Noch einmal
   senden“ schickt genau dieselbe, und doppelt gebucht wird dabei nichts; „Neue Buchung“ beginnt eine weitere. Das gilt für
-  Zahlungen, Verrechnungen, Rückzahlungen, Forderungen und das Kassenbuch. Einschränkung: Gemerkt wird die Anfrage bis zum
-  Neuladen der Seite und je Formular, nicht zwischen der Rechnung und den offenen Posten.
+  Zahlungen, Verrechnungen, Rückzahlungen, Forderungen und das Kassenbuch. Unter „Offene Posten“ steht jede Buchung ohne
+  Antwort in einer Liste, mit Kunde oder Rechnung, auch wenn die Zeile verschwunden ist, an der sie entstand.
+  Einschränkung: Gemerkt wird die Anfrage bis zum Neuladen der Seite.
+- Eine Zahlung, die schon gebucht ist, wird bei der Wiederholung auch dann beantwortet, wenn ihr Kunde inzwischen als
+  gelöscht markiert oder nach einer Löschanfrage gesperrt ist (#1318). Bisher kam auf die Wiederholung ein Nein, und das
+  Formular hielt die Zahlung für nicht gebucht. Kommt von einem gelöschten Kunden mehr Geld, als seine Rechnungen fordern,
+  sagt die Ablehnung jetzt, wie es zu erfassen ist: den Kunden neu anlegen und den Rest bei ihm buchen.
 - Bargeld beim Monteur lässt sich bei einem gesperrten Kunden auf eine seiner Rechnungen buchen (#1289). Ist ein Kunde
   nach einer Löschanfrage gesperrt, zeigt keine Liste seine Rechnungen, auch der Dialog "Geld vom Monteur
   entgegennehmen" nicht, und das Geld konnte nur Guthaben werden, das ihm zurückgezahlt werden muss, obwohl er eine

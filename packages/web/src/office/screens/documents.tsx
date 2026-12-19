@@ -1016,7 +1016,12 @@ function DocumentView({ document }: { readonly document: RecordState }) {
             ) : null}
             {eInvoice}
             {status === 'issued' && receivesPayments(kind) ? (
-              <PaymentsCard key={documentId} documentId={documentId} kind={kind} />
+              <PaymentsCard
+                key={documentId}
+                documentId={documentId}
+                number={typeof document['number'] === 'string' ? document['number'] : null}
+                kind={kind}
+              />
             ) : null}
             {mail}
             {solar ? <SolarDutyCard duty={solar} /> : null}

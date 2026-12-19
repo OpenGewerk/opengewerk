@@ -1,13 +1,29 @@
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { clearMoneyRequests, useMoneyRequest } from './money-request.js'
+import { RequestRefused } from '@opengewerk/platform-web/sync'
+
+import {
+  clearMoneyRequests,
+  sendAgain,
+  setAside,
+  useMoneyRequest,
+  useUnanswered,
+} from './money-request.js'
 
 const page = vi.hoisted(() => ({ turn: 0 }))
 
 vi.mock('@opengewerk/platform-web/sync', () => ({
   accountTurn: () => page.turn,
   stillTurn: (turn: number) => turn === page.turn,
+  RequestRefused: class extends Error {
+    constructor(
+      readonly status: number,
+      message: string,
+    ) {
+      super(message)
+    }
+  },
 }))
 
 beforeEach(clearMoneyRequests)
@@ -18,6 +34,13 @@ interface Body {
 }
 
 const form = (what: string) => renderHook(() => useMoneyRequest<Body>(what))
+const no = new RequestRefused(422, 'So viel ist nicht offen.')
+const silence = new RequestRefused(502, '')
+const booking = (summary: string) => ({
+  summary,
+  post: vi.fn<() => Promise<unknown>>(() => Promise.resolve()),
+  changed: vi.fn<() => void>(),
+})
 
 describe('a request for money', () => {
   it('is shown to the next form for the same thing while it is on its way or lost', () => {
@@ -25,7 +48,7 @@ describe('a request for money', () => {
     const body = { key: first.result.current.key, amountCents: 2_500 }
 
     act(() => {
-      first.result.current.sending(body)
+      first.result.current.sending(body, booking('eine Buchung'))
     })
     // The form that sent it goes on with it itself.
     expect(first.result.current.earlier).toBeNull()
@@ -33,7 +56,7 @@ describe('a request for money', () => {
 
     const next = form('refund a')
 
-    expect(next.result.current.earlier).toEqual(body)
+    expect(next.result.current.earlier?.body).toEqual(body)
     // A form for something else has nothing to do with it.
     expect(form('refund b').result.current.earlier).toBeNull()
     // Never its key: entered alike, another booking would be taken for it.
@@ -45,13 +68,13 @@ describe('a request for money', () => {
     const body = { key: first.result.current.key, amountCents: 2_500 }
 
     act(() => {
-      first.result.current.sending(body)
+      first.result.current.sending(body, booking('eine Buchung'))
     })
     first.unmount()
 
     const next = form('refund c')
 
-    expect(next.result.current.earlier).toEqual(body)
+    expect(next.result.current.earlier?.body).toEqual(body)
     act(() => {
       first.result.current.written(body)
     })
@@ -63,7 +86,7 @@ describe('a request for money', () => {
     const late = { key: first.result.current.key, amountCents: 2_500 }
 
     act(() => {
-      first.result.current.sending(late)
+      first.result.current.sending(late, booking('eine Buchung'))
     })
     first.unmount()
 
@@ -72,14 +95,14 @@ describe('a request for money', () => {
 
     act(() => {
       second.result.current.forget()
-      second.result.current.sending(body)
+      second.result.current.sending(body, booking('eine Buchung'))
     })
     act(() => {
       first.result.current.written(late)
     })
     second.unmount()
 
-    expect(form('refund d').result.current.earlier).toEqual(body)
+    expect(form('refund d').result.current.earlier?.body).toEqual(body)
   })
 
   it('draws a new key once it is answered, and keeps it until then', () => {
@@ -87,7 +110,7 @@ describe('a request for money', () => {
     const { key } = result.current
 
     act(() => {
-      result.current.sending({ key, amountCents: 1 })
+      result.current.sending({ key, amountCents: 1 }, booking('eine Buchung'))
     })
     expect(result.current.key).toBe(key)
     act(() => {
@@ -104,27 +127,27 @@ describe('a request for money', () => {
     const body = { key: first.result.current.key, amountCents: 2_500 }
 
     act(() => {
-      first.result.current.sending(body)
+      first.result.current.sending(body, booking('eine Buchung'))
     })
     first.unmount()
 
     const second = form('refund g')
     const steps = [
       () => {
-        second.result.current.lost(body)
+        second.result.current.failed(body, silence)
       },
       () => {
-        first.result.current.refused(body)
+        first.result.current.failed(body, no)
       },
     ]
 
     act(() => {
-      second.result.current.sending(body)
+      second.result.current.sending(body, booking('eine Buchung'))
     })
     act(steps[1 - late] as () => void)
-    expect(second.result.current.earlier).toEqual(body)
+    expect(second.result.current.earlier?.body).toEqual(body)
     act(steps[late] as () => void)
-    expect(second.result.current.earlier).toEqual(body)
+    expect(second.result.current.earlier?.body).toEqual(body)
   })
 
   it('is settled by a no to the try that came after one was lost', () => {
@@ -132,22 +155,152 @@ describe('a request for money', () => {
     const body = { key: result.current.key, amountCents: 2_500 }
 
     act(() => {
-      result.current.sending(body)
-      result.current.lost(body)
+      result.current.sending(body, booking('eine Buchung'))
+      result.current.failed(body, silence)
     })
-    expect(form('refund h').result.current.earlier).toEqual(body)
+    expect(form('refund h').result.current.earlier?.body).toEqual(body)
     act(() => {
-      result.current.sending(body)
-      result.current.refused(body)
+      result.current.sending(body, booking('eine Buchung'))
+      result.current.failed(body, no)
     })
     expect(form('refund h').result.current.earlier).toBeNull()
+  })
+
+  it('says nothing about a try that failed once another one was written', () => {
+    const first = form('refund i')
+    const body = { key: first.result.current.key, amountCents: 2_500 }
+
+    act(() => {
+      first.result.current.sending(body, booking('eine Buchung'))
+    })
+    first.unmount()
+
+    const second = form('refund i')
+    let open = true
+
+    act(() => {
+      second.result.current.sending(body, booking('eine Buchung'))
+      first.result.current.written(body)
+      open = second.result.current.failed(body, silence)
+    })
+    expect(open).toBe(false)
+    expect(second.result.current.earlier).toBeNull()
+  })
+
+  it('is listed with its words once an answer was lost, and sent again without its form', async () => {
+    const list = renderHook(() => useUnanswered())
+    const { result, unmount } = form('refund j')
+    const body = { key: result.current.key, amountCents: 2_500 }
+    const sent = booking('Rückzahlung von 25,00 €')
+
+    act(() => {
+      result.current.sending(body, sent)
+    })
+    // On its way it may be answered yet.
+    expect(list.result.current).toEqual([])
+    act(() => {
+      result.current.failed(body, silence)
+    })
+    unmount()
+    expect(list.result.current).toEqual([
+      { what: 'refund j', summary: 'Rückzahlung von 25,00 €', running: false },
+    ])
+
+    let answer: (value: unknown) => void = () => undefined
+    let refuse: (error: unknown) => void = () => undefined
+    const outstanding = () =>
+      new Promise((resolve, reject) => {
+        answer = resolve
+        refuse = reject
+      })
+    const trying = async (end: () => void) => {
+      let said: string | null = ''
+
+      sent.post.mockImplementationOnce(outstanding)
+      await act(async () => {
+        const sending = sendAgain('refund j')
+
+        await Promise.resolve()
+        // It stays in the list while it is on its way once more.
+        expect(list.result.current).toHaveLength(1)
+        end()
+        said = await sending
+      })
+
+      return said
+    }
+
+    expect(
+      await trying(() => {
+        refuse(silence)
+      }),
+    ).toMatch(/Ob die Anfrage angekommen ist, ist offen/)
+    expect(list.result.current).toEqual([
+      { what: 'refund j', summary: 'Rückzahlung von 25,00 €', running: false },
+    ])
+    expect(sent.changed).not.toHaveBeenCalled()
+    expect(
+      await trying(() => {
+        answer({})
+      }),
+    ).toBeNull()
+    expect(list.result.current).toEqual([])
+    expect(sent.post).toHaveBeenCalledTimes(2)
+    expect(sent.changed).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the list with a no, when it is set aside, and for the next account', async () => {
+    const list = renderHook(() => useUnanswered())
+    const lose = (what: string) => {
+      const { result, unmount } = form(what)
+      const body = { key: result.current.key, amountCents: 2_500 }
+      const sent = booking(what)
+
+      act(() => {
+        result.current.sending(body, sent)
+        result.current.failed(body, silence)
+      })
+      unmount()
+
+      return sent
+    }
+    const refused = lose('refund k')
+
+    lose('refund l')
+    lose('refund m')
+    refused.post.mockRejectedValueOnce(no)
+
+    let said: string | null = null
+
+    await act(async () => {
+      said = await sendAgain('refund k')
+    })
+    expect(said).toBe('So viel ist nicht offen.')
+    act(() => {
+      setAside('refund l')
+    })
+    expect(list.result.current.map((each) => each.what)).toEqual(['refund m'])
+    page.turn += 1
+    list.rerender()
+    expect(list.result.current).toEqual([])
+
+    const theirs = lose('refund m')
+
+    page.turn += 1
+    await act(async () => {
+      await sendAgain('refund m')
+    })
+    expect(theirs.post).not.toHaveBeenCalled()
   })
 
   it('is nothing to the next account on the same page', () => {
     const first = form('refund f')
 
     act(() => {
-      first.result.current.sending({ key: first.result.current.key, amountCents: 2_500 })
+      first.result.current.sending(
+        { key: first.result.current.key, amountCents: 2_500 },
+        booking('eine Buchung'),
+      )
     })
     first.unmount()
     page.turn += 1

@@ -3372,7 +3372,7 @@ describe('what came in on an invoice (#189)', () => {
         within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
       const there = () =>
         mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
-      const answering: (() => void)[] = []
+      const answering: ((answer?: { status: number; body: unknown }) => void)[] = []
 
       paymentsAre(30_000)
       serverSays(
@@ -3380,8 +3380,8 @@ describe('what came in on an invoice (#189)', () => {
         '/documents/d-1/payments',
         () =>
           new Promise((resolve) => {
-            answering.push(() => {
-              resolve({ status: 201, body: { payment: { id: 'p-2' } } })
+            answering.push((answer = { status: 201, body: { payment: { id: 'p-2' } } }) => {
+              resolve(answer)
             })
           }) as never,
       )
@@ -3412,7 +3412,10 @@ describe('what came in on an invoice (#189)', () => {
       answering[answered === 'first' ? 0 : 1]?.()
       expect(await next.findByLabelText('Betrag in Euro')).toBeDefined()
       expect(next.queryByRole('status')).toBeNull()
-      answering[answered === 'first' ? 1 : 0]?.()
+      // Whatever becomes of the other one, there is nothing left to say about it.
+      answering[answered === 'first' ? 1 : 0]?.({ status: 502, body: {} })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(next.queryByRole('alert')).toBeNull()
     },
   )
 
@@ -3437,7 +3440,11 @@ describe('what came in on an invoice (#189)', () => {
     const paid = await card()
 
     expect((await paid.findByRole('status')).textContent).toMatch(/Zahlung über 100,50\s€/)
-    // The same money may have been entered elsewhere: sent again, it would be there twice.
+    // It may still arrive, and is then credit: entered anew, the money would be there twice.
+    expect(paid.getByText(/Denselben Eingang bitte nicht neu erfassen/)).toBeDefined()
+    expect(paid.getByRole('link', { name: 'Offene Posten' }).getAttribute('href')).toBe(
+      '/offene-posten',
+    )
     expect(paid.queryByRole('button', { name: 'Noch einmal senden' })).toBeNull()
     expect(paid.queryByRole('button', { name: 'Neue Buchung' })).toBeNull()
     await person.click(paid.getByRole('button', { name: 'Erledigt' }))

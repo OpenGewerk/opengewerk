@@ -30,7 +30,7 @@ import { type FormEvent, useState } from 'react'
 import { berlinMoment } from '../../app/appointments.js'
 import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
-import { useMoneyRequest } from '../../app/money-request.js'
+import { answeredNo, problemOf, sentenceFor, useMoneyRequest } from '../../app/money-request.js'
 import {
   cashBook,
   type CashBookLine,
@@ -45,7 +45,7 @@ import {
 import { openItems } from '../../session/open-items.js'
 import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
-import { answeredNo, openItemsKey, paymentsChanged, unclearSentence } from './open-items.js'
+import { openItemsKey, paymentsChanged } from './open-items.js'
 
 /**
  * The cash book without a till (#336, decided by Moritz on 15.12.2026): every
@@ -107,12 +107,6 @@ const rules =
   'Jeder Eintrag wird sofort gebucht und festgeschrieben. Ändern lässt er sich nicht; eine falsche Zeile hebt ein Storno ' +
   'mit eigener Nummer auf. Der Bestand darf nach keiner Zeile unter null fallen. OpenGewerk ist keine Registrierkasse: Hier ' +
   'wird aufgezeichnet, was bar eingenommen und ausgegeben wurde, nicht an der Kasse kassiert.'
-
-function problemOf(error: unknown): string {
-  return error instanceof RequestRefused || error instanceof Error
-    ? error.message
-    : 'Das hat nicht geklappt.'
-}
 
 function Problem({ children }: { readonly children: string | null }) {
   return children ? (
@@ -708,31 +702,48 @@ function EntryDialog({
     onClose()
   }
 
+  /** The line as it is sent, with its invoice: two of the same amount may go to two of them. */
+  const summaryOf = (entry: Parameters<typeof writeCashEntry>[0]) => {
+    const invoice = invoices.find((each) => each.documentId === entry.documentId)
+
+    return (
+      `${cashEntryKindLabels[entry.kind]} über ${euros(entry.amountCents)} am ${date(entry.on)}` +
+      (invoice === undefined
+        ? ''
+        : `, Rechnung ${invoice.number ?? 'ohne Nummer'} von ${invoice.customerName}`)
+    )
+  }
+
   async function send(entry: Parameters<typeof writeCashEntry>[0]) {
+    const post = () => writeCashEntry(entry)
+
     setBusy(true)
-    request.sending(entry)
+    request.sending(entry, {
+      summary: summaryOf(entry),
+      post,
+      changed: () => {
+        cashChanged(queries)
+      },
+    })
 
     try {
-      await writeCashEntry(entry)
+      await post()
       request.written(entry)
       cashChanged(queries)
       onClose()
     } catch (error) {
       setBusy(false)
 
-      if (answeredNo(error)) {
-        request.refused(entry)
+      const no = answeredNo(error)
+
+      // Settled by another try meanwhile, there is nothing to say about this one.
+      setProblem(request.failed(entry, error) ? sentenceFor(error) : null)
+
+      if (no) {
         setUnclear(null)
-        setProblem(problemOf(error))
-      } else {
-        request.lost(entry)
-
+      } else if (entry.key === request.key) {
         // One of a form before stays what it is, see `EarlierRequest`.
-        if (entry.key === request.key) {
-          setUnclear(entry)
-        }
-
-        setProblem(unclearSentence(error))
+        setUnclear(entry)
       }
     }
   }
@@ -783,10 +794,10 @@ function EntryDialog({
     return (
       <Dialog title="In das Kassenbuch eintragen" onClose={busy ? ignore : close} width={520}>
         <EarlierRequest
-          summary={`${cashEntryKindLabels[earlier.kind]} über ${euros(earlier.amountCents)} am ${date(earlier.on)}`}
+          summary={earlier.booking.summary}
           problem={problem}
           busy={busy}
-          onAgain={() => void send(earlier)}
+          onAgain={() => void send(earlier.body)}
           onNew={() => {
             request.forget()
             setProblem(null)
