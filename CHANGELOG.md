@@ -208,6 +208,50 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Kommt auf eine Buchung keine Antwort, fragt das nächste Formular an derselben Stelle danach (#1318). Riss die Verbindung ab oder wurde die
+  Seite verlassen, während die Anfrage noch lief, wusste das neu geöffnete Formular davon nichts. Wer alles noch einmal
+  eingab, buchte das Geld womöglich zweimal. Jetzt nennt das Formular die offene Anfrage und lässt die Wahl: „Noch einmal
+  senden“ schickt genau dieselbe, und doppelt gebucht wird dabei nichts; „Neue Buchung“ beginnt eine weitere. Das gilt für
+  Zahlungen, Verrechnungen, Rückzahlungen, Forderungen und das Kassenbuch. Unter „Offene Posten“, im Kassenbuch und in der Kundenakte steht
+  jede Buchung ohne Antwort in einer Liste, mit Kunde oder Rechnung, auch wenn die Zeile verschwunden ist, an der sie entstand.
+  Einschränkung: Gemerkt wird die Anfrage bis zum Neuladen der Seite.
+- Eine Zahlung, die schon gebucht ist, wird bei der Wiederholung auch dann beantwortet, wenn ihr Kunde inzwischen als
+  gelöscht markiert oder nach einer Löschanfrage gesperrt ist (#1318). Bisher kam auf die Wiederholung ein Nein, und das
+  Formular hielt die Zahlung für nicht gebucht. Kommt von einem gelöschten Kunden mehr Geld, als seine Rechnungen fordern,
+  sagt die Ablehnung jetzt, wie es zu erfassen ist: den Kunden neu anlegen und den Rest bei ihm buchen.
+- Bargeld beim Monteur lässt sich bei einem gesperrten Kunden auf eine seiner Rechnungen buchen (#1289). Ist ein Kunde
+  nach einer Löschanfrage gesperrt, zeigt keine Liste seine Rechnungen, auch der Dialog "Geld vom Monteur
+  entgegennehmen" nicht, und das Geld konnte nur Guthaben werden, das ihm zurückgezahlt werden muss, obwohl er eine
+  Rechnung offen hat. Jetzt lädt der Dialog die offenen Rechnungen am Vermerk selbst, auch die eines gesperrten
+  Kunden, und sagt dazu, dass er gesperrt ist. Die Route dafür (`GET /cash-notes/:id/invoices`) braucht das Recht,
+  Zahlungen zu erfassen, und antwortet nur, solange der Vermerk offen ist. Was bei einem gesperrten Kunden über die
+  gewählte Rechnung hinausgeht, wird sein Guthaben und ihm zurückgezahlt; bei jedem anderen Kunden lehnt das
+  Entgegennehmen dann wie bisher ab. Im Kassenbuch steht an den Zeilen eines gesperrten Kunden keine Rechnungsnummer
+  mehr, auch an älteren und auch nicht im Text, den das Storno einer Schlussrechnung schreibt; die Zeilen selbst
+  bleiben, denn das Geld ist geflossen.
+- Ein Storno im Kassenbuch bucht eine schon überwiesene Rückzahlung nicht mehr zurück (#1318). War aus dem Guthaben
+  einer Barzahlung schon etwas zurückgezahlt, nahm das Storno der Zeile auch die Rückzahlung aus dem Journal, obwohl
+  das Geld die Bank verlassen hatte. Jetzt bleibt die Rückzahlung stehen, und der Betrag wird eine Forderung an den
+  Kunden: Sie steht unter den offenen Posten und in der Kundenakte, wird mit einem Guthaben des Kunden verrechnet
+  (`POST /payments/:id/claim-set-offs`) oder an ihr wird erfasst, was er zurückzahlt
+  (`POST /payments/:id/repayments`, deckt sie gleich, so weit sie offen ist, auch bei einem gesperrten Kunden; der Rest
+  wird sein Guthaben, außer bei einem als gelöscht markierten Kunden), und sie hält ihn vor dem Löschen fest, solange sie offen ist. Die Umbuchung nach dem Storno
+  einer Schlussrechnung nimmt eine Verrechnung mit einer Forderung mit. Die Migration 0192
+  bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Eine Zahlung, die eine Forderung an einen
+  inzwischen gelöschten Kunden deckt, wird nicht storniert, sonst stünde die Forderung wieder offen; kam sie über die Bank,
+  lässt sich dann auch die Schlussrechnung nicht stornieren, die sie abzieht. Ebenso keine Zeile
+  eines gelöschten Kunden, aus deren Zahlung etwas zurückgezahlt ist. Einen Kunden mit offener Forderung lässt
+  `DELETE /customers/:id` nicht als gelöscht markieren, denn danach bekäme er kein Guthaben mehr, das sie deckt
+  (#1320). Einschränkung: Hat
+  die Rückzahlung mit einer Rechnungskorrektur Umsatzsteuer oder Erlös gebucht, bei Ist-Versteuerung oder an einer
+  Rechnung von vor dem Kontenrahmen, lehnt das Storno ab, weil diese Buchung sonst stehen bliebe, während
+  die Korrektur zurückgeht; vorher ließ es sich stornieren, mit der falschen Rückbuchung der Bank. Wie das Storno in
+  diesem Fall bucht, ist in #1319 offen.
+- Ein Dialog „Geld vom Monteur entgegennehmen“, der offen stehen blieb, nimmt einen Vermerk nicht noch einmal entgegen,
+  den das Büro inzwischen entgegengenommen und storniert hat (#1321). Der Dialog sendet die Fassung des Vermerks mit, die
+  das Kassenbuch beim Öffnen gezeigt hat, und `POST /cash-notes/:id/taking` lehnt jede andere ab. Warum: Nach dem Storno ist
+  der Vermerk wieder offen, und der alte Dialog buchte ihn bisher auf dieselbe Rechnung, auch wenn gerade die falsch
+  war. Eine Seite, die noch von vor dem Update offen ist, nennt keine Fassung und muss einmal neu geladen werden.
 - Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab
   Mittag Urlaub und bis Mittag krank teilen keinen halben Tag, gezählt wurde aber, wie viele Hälften jede belegt, nicht
   welche. Jetzt zählt nur dieselbe Hälfte, beim Urlaub wie beim Bildungsurlaub.

@@ -13,6 +13,7 @@ import { Database, pick } from '@opengewerk/platform-server'
 
 import {
   cashBookOf,
+  cashNoteInvoices,
   CashBookRefused,
   removeCashNote,
   reverseCashEntry,
@@ -104,6 +105,20 @@ export class CashBookController {
 export class CashNotesController {
   constructor(private readonly database: Database) {}
 
+  /**
+   * The open invoices the money of a note can go onto (#1289), also those of
+   * a customer restricted on a request for deletion: only for whoever takes it.
+   */
+  @Get(':noteId/invoices')
+  @RequiresPermission('payment.write')
+  invoices(@CurrentIdentity() identity: RequestIdentity, @Param('noteId') noteId: string) {
+    return refusedAsAnswer(() =>
+      // One moment for all of it: the note found open and the invoices named
+      // with it come from the same state of the database.
+      this.database.readingTenant(identity, (tx) => cashNoteInvoices(tx, noteId, todayInGermany())),
+    )
+  }
+
   @Post(':noteId/taking')
   @RequiresPermission('payment.write')
   take(
@@ -111,7 +126,7 @@ export class CashNotesController {
     @Param('noteId') noteId: string,
     @Body() body: unknown,
   ) {
-    const input = pick(body, ['documentId', 'on'])
+    const input = pick(body, ['documentId', 'on', 'version'])
 
     return refusedAsAnswer(() =>
       this.database.forTenant(identity, (tx) =>
@@ -119,7 +134,11 @@ export class CashNotesController {
           tx,
           identity.tenantId,
           noteId,
-          { documentId: input['documentId'] ?? null, on: input['on'] },
+          {
+            documentId: input['documentId'] ?? null,
+            on: input['on'],
+            version: input['version'],
+          },
           todayInGermany(),
         ),
       ),

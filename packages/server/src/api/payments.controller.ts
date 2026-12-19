@@ -22,6 +22,8 @@ import {
   recordPaymentOn,
   refundCredit,
   reversePayment,
+  repayClaim,
+  setOffClaim,
   setOffCredit,
 } from '../payments/payments.js'
 import { todayInGermany } from '../today.js'
@@ -148,7 +150,8 @@ export class OpenPaymentsController {
       throw new NotFoundException()
     }
 
-    return this.database.forTenant(identity, (tx) =>
+    // One state of the database for invoices, credits and claims (#1318).
+    return this.database.readingTenant(identity, (tx) =>
       openItems(tx, todayInGermany(), customerId as CustomerId | undefined),
     )
   }
@@ -197,6 +200,69 @@ export class OpenPaymentsController {
           paymentId,
           {
             documentId: values['documentId'],
+            amountCents: values['amountCents'],
+            on: values['on'],
+            key: values['key'],
+          },
+          todayInGermany(),
+        ),
+      ),
+    )
+  }
+
+  /** Records what the customer paid back of a claim on him, covering it (#1318). */
+  @Post(':paymentId/repayments')
+  @RequiresPermission('payment.write')
+  repay(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('paymentId') paymentId: string,
+    @Body() body: unknown,
+  ) {
+    if (!isUuid(paymentId)) {
+      throw new NotFoundException()
+    }
+
+    const values = pick(body, ['amountCents', 'receivedOn', 'key'] as const)
+
+    return refusedAsAnswer(() =>
+      this.database.forTenant(identity, (tx) =>
+        repayClaim(
+          tx,
+          identity.tenantId,
+          paymentId,
+          {
+            amountCents: values['amountCents'],
+            receivedOn: values['receivedOn'],
+            key: values['key'],
+          },
+          todayInGermany(),
+        ),
+      ),
+    )
+  }
+
+  /** Sets a credit off against a claim on the customer (#1318). */
+  @Post(':paymentId/claim-set-offs')
+  @RequiresPermission('payment.write')
+  claimSetOff(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('paymentId') paymentId: string,
+    @Body() body: unknown,
+  ) {
+    if (!isUuid(paymentId)) {
+      throw new NotFoundException()
+    }
+
+    const values = pick(body, ['claimPaymentId', 'amountCents', 'on', 'key'] as const)
+
+    return refusedAsAnswer(() =>
+      this.database.forTenant(identity, (tx) =>
+        setOffClaim(
+          tx,
+          identity.tenantId,
+          paymentId,
+          {
+            claimPaymentId: values['claimPaymentId'],
             amountCents: values['amountCents'],
             on: values['on'],
             key: values['key'],

@@ -8,19 +8,28 @@ import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { uuidv7 } from 'uuidv7'
 
 import { useMay } from '../../app/queries.js'
+import { answeredNo, unclearSentence, useMoneyRequest } from '../../app/money-request.js'
 import { type InvoicePayment, paymentsOf, recordPayment } from '../../session/documents.js'
+import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
 import { StepText } from './document-frame.js'
-import { answeredNo, paymentsChanged, ReversePaymentDialog, unclearSentence } from './open-items.js'
+import { paymentsChanged, ReversePaymentDialog } from './open-items.js'
 
 /** What went wrong with a call about payments, in a sentence somebody can act on. */
 function reasonOf(error: unknown): string {
   return error instanceof RequestRefused
     ? error.message
     : 'Keine Verbindung. Zahlungseingänge werden mit Verbindung erfasst, sie stehen auf dem Server.'
+}
+
+/** A payment sent before, by its amount and its day. */
+function earlierPayment(payment: {
+  readonly amountCents: number
+  readonly receivedOn: IsoDate
+}): string {
+  return `Zahlung über ${euros(payment.amountCents)} vom ${date(payment.receivedOn)}`
 }
 
 /**
@@ -39,9 +48,11 @@ function reasonOf(error: unknown): string {
  */
 export function PaymentsCard({
   documentId,
+  number,
   kind,
 }: {
   readonly documentId: string
+  readonly number: string | null
   readonly kind: DocumentKind
 }) {
   const mayRead = useMay('payment.read')
@@ -60,15 +71,22 @@ export function PaymentsCard({
   const [trouble, setTrouble] = useState<string | null>(null)
   // Drawn per payment: one sent again after a lost answer is recorded once,
   // and a new one is drawn once it is recorded.
-  const [key, setKey] = useState(uuidv7)
+  const request = useMoneyRequest<Parameters<typeof recordPayment>[1]>(
+    `payment ${documentId}`,
+    emptied,
+  )
   // What was sent when no answer came, sent again exactly so.
-  const [unclear, setUnclear] = useState<{
-    readonly amountCents: number
-    readonly receivedOn: IsoDate
-    readonly discountCents?: number
-  } | null>(null)
+  const [unclear, setUnclear] = useState<Parameters<typeof recordPayment>[1] | null>(null)
 
   const [reversing, setReversing] = useState<InvoicePayment | null>(null)
+
+  /** Ready for the next payment: the one before is recorded, or dealt with elsewhere. */
+  function emptied() {
+    setUnclear(null)
+    setAmount('')
+    setDiscounted(false)
+    setTrouble(null)
+  }
 
   function changed() {
     // The card itself, the open items, the list of documents, and what a
@@ -77,25 +95,38 @@ export function PaymentsCard({
   }
 
   const record = useMutation({
-    mutationFn: (payment: {
-      readonly amountCents: number
-      readonly receivedOn: IsoDate
-      readonly discountCents?: number
-    }) => recordPayment(documentId, { ...payment, key }),
-    onSuccess: () => {
-      setKey(uuidv7())
-      setUnclear(null)
-      setAmount('')
-      setDiscounted(false)
-      setTrouble(null)
+    mutationFn: (payment: Parameters<typeof recordPayment>[1]) =>
+      recordPayment(documentId, payment),
+    onMutate: (payment) => {
+      request.sending(payment, {
+        summary: `${earlierPayment(payment)}${number === null ? '' : `, Rechnung ${number}`}`,
+        post: () => recordPayment(documentId, payment),
+        changed,
+      })
+    },
+    onSuccess: (_, payment) => {
+      if (request.written(payment)) {
+        emptied()
+      }
+
       changed()
     },
     onError: (error, payment) => {
-      if (answeredNo(error)) {
+      const no = answeredNo(error)
+
+      // Settled by another try meanwhile, there is nothing to say about this one.
+      if (!request.failed(payment, error)) {
+        setUnclear(null)
+        setTrouble(null)
+      } else if (no) {
         setUnclear(null)
         setTrouble(reasonOf(error))
       } else {
-        setUnclear(payment)
+        // One of the card before stays what it is, see `EarlierRequest`.
+        if (payment.key === request.key) {
+          setUnclear(payment)
+        }
+
         setTrouble(unclearSentence(error))
       }
     },
@@ -132,6 +163,12 @@ export function PaymentsCard({
       : null
   const taking = discounted && offered !== null
 
+  /** Somebody looked what became of the payment sent before. */
+  function settle() {
+    request.forget()
+    setTrouble(null)
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault()
 
@@ -155,11 +192,12 @@ export function PaymentsCard({
     setProblem(found)
 
     if (found === null && amountCents !== null) {
-      record.mutate(
-        discount > 0
-          ? { amountCents, receivedOn: receivedOn as IsoDate, discountCents: discount }
-          : { amountCents, receivedOn: receivedOn as IsoDate },
-      )
+      record.mutate({
+        amountCents,
+        receivedOn: receivedOn as IsoDate,
+        key: request.key,
+        ...(discount > 0 ? { discountCents: discount } : {}),
+      })
     }
   }
 
@@ -244,7 +282,35 @@ export function PaymentsCard({
               : 'Auf diese Rechnung ist nichts eingegangen.'}
           </p>
         )}
-        {mayWrite && (open > 0 || unclear !== null) ? (
+        {mayWrite && request.earlier !== null && open > 0 ? (
+          <EarlierRequest
+            summary={request.earlier.booking.summary}
+            problem={null}
+            busy={record.isPending}
+            onAgain={() => {
+              if (request.earlier !== null) {
+                record.mutate(request.earlier.body)
+              }
+            }}
+            onNew={settle}
+          />
+        ) : mayWrite && request.earlier !== null ? (
+          // Neither sent again here nor put aside: nothing is open on the invoice,
+          // and arriving now the payment becomes credit, which this card does not
+          // show. The list at the open items does both.
+          <div className="flex flex-col items-start gap-2">
+            <p className="m-0 text-[14px]" role="status">
+              {`Auf eine Anfrage von vorhin kam noch keine Antwort: ${request.earlier.booking.summary}.`}
+            </p>
+            <p className="m-0 text-[13px] leading-normal text-ink-muted">
+              {kind === 'dunning_notice' ? 'Auf der Mahnung' : 'Auf der Rechnung'} ist nichts mehr
+              offen. Steht die Zahlung in der Liste oder als Guthaben unter{' '}
+              <Link to="/offene-posten">Offene Posten</Link>, ist sie gebucht. Steht sie noch
+              nirgends, kann sie noch ankommen: Denselben Eingang bitte nicht neu erfassen, sondern
+              dort noch einmal senden. Ein weiterer Eingang wird dort eigens erfasst.
+            </p>
+          </div>
+        ) : mayWrite && (open > 0 || unclear !== null) ? (
           <form className="flex flex-col gap-2.5" onSubmit={submit} noValidate>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field

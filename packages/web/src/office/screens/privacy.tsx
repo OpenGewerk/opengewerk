@@ -577,7 +577,11 @@ function RequestsSection({ overview }: { readonly overview: PrivacyOverview }) {
       ? 'Erst nach dem Auftrag'
       : view.holds.some((hold) => hold.kind === 'running_contract')
         ? 'Erst nach dem Vertrag'
-        : 'Erst nach dem Guthaben'
+        : view.holds.some((hold) => hold.kind === 'open_credit')
+          ? 'Erst nach dem Guthaben'
+          : view.holds.some((hold) => hold.kind === 'cash_with_technician')
+            ? 'Erst nach dem Bargeld'
+            : 'Erst nach der Forderung'
   const actionOf = (view: ErasureRequestView) => {
     if (!overview.leads || view.request.status !== 'open') {
       return null

@@ -4,6 +4,7 @@ import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
+import { clearMoneyRequests } from '../../app/money-request.js'
 import type { CashBookMonth } from '../../session/cash-book.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import { CashBookScreen } from './cash-book.js'
@@ -142,6 +143,7 @@ const october: CashBookMonth = {
       receivedAt: '2026-10-09T12:10:00.000Z',
       createdBy: 'u-7',
       customerId: 'c-1',
+      version: 1,
     },
   ],
 }
@@ -158,32 +160,32 @@ function mount() {
   )
 }
 
+const openInvoice = {
+  documentId: 'd-242',
+  number: 'RE-2026-0242',
+  kind: 'final_invoice',
+  customerId: 'c-1',
+  customerName: 'Weber, Familie',
+  documentDate: '2026-10-01',
+  dueOn: '2026-10-15',
+  billedCents: 218_603,
+  receivedCents: 0,
+  openCents: 218_603,
+  state: 'open',
+  overdueDays: null,
+  cashDiscount: null,
+} as const
+
 beforeEach(() => {
+  clearMoneyRequests()
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-09T10:00:00Z') })
   calls = []
   answers = new Map()
   serverSays('GET', '/cash-book?month=2026-10', october)
   serverSays('GET', '/payments/open-items', { invoices: [], credits: [], bankAccount: '1200' })
-  serverSays('GET', '/payments/open-items?customerId=c-1', {
-    invoices: [
-      {
-        documentId: 'd-242',
-        number: 'RE-2026-0242',
-        kind: 'final_invoice',
-        customerId: 'c-1',
-        customerName: 'Weber, Familie',
-        documentDate: '2026-10-01',
-        dueOn: '2026-10-15',
-        billedCents: 218_603,
-        receivedCents: 0,
-        openCents: 218_603,
-        state: 'open',
-        overdueDays: null,
-        cashDiscount: null,
-      },
-    ],
-    credits: [],
-    bankAccount: '1200',
+  serverSays('GET', '/cash-notes/n-1/invoices', {
+    restricted: false,
+    invoices: [openInvoice],
   })
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
@@ -274,7 +276,7 @@ describe('the cash book', () => {
 
   it('takes the money of a technician only once the invoices of the customer are known', async () => {
     signedInAs()
-    serverSays('GET', '/payments/open-items?customerId=c-1', { message: 'Fehler' }, 500)
+    serverSays('GET', '/cash-notes/n-1/invoices', { message: 'Fehler' }, 500)
     mount()
 
     const person = userEvent.setup()
@@ -323,10 +325,131 @@ describe('the cash book', () => {
         {
           path: '/cash-notes/n-1/taking',
           method: 'POST',
-          body: { documentId: 'd-242', on: '2026-10-09' },
+          body: { documentId: 'd-242', on: '2026-10-09', version: 1 },
         },
       ])
     })
+  })
+
+  it('offers the invoices of a customer restricted on a request for deletion and says what becomes of the rest (#1289)', async () => {
+    signedInAs()
+
+    const listed = answers.get('GET /cash-notes/n-1/invoices')?.body as Record<string, unknown>
+
+    serverSays('GET', '/cash-notes/n-1/invoices', { ...listed, restricted: true })
+    serverSays('POST', '/cash-notes/n-1/taking', {}, 201)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Geld entgegennehmen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Geld vom Monteur entgegennehmen' })
+
+    expect(
+      await within(dialog).findByRole('option', { name: /RE-2026-0242, offen 2\.186,03\s€/ }),
+    ).toBeTruthy()
+    expect(
+      within(dialog).getByText(
+        /nach einer Löschanfrage gesperrt.*was darüber hinausgeht oder ohne Rechnung entgegengenommen wird, ist sein\s+Guthaben und wird ihm zurückgezahlt oder mit einer Forderung an ihn verrechnet/s,
+      ),
+    ).toBeTruthy()
+
+    await person.selectOptions(within(dialog).getByLabelText(/^Auf die Rechnung/), 'd-242')
+    await person.click(within(dialog).getByRole('button', { name: 'Entgegennehmen und buchen' }))
+
+    await waitFor(() => {
+      expect(writes()).toEqual([
+        {
+          path: '/cash-notes/n-1/taking',
+          method: 'POST',
+          body: { documentId: 'd-242', on: '2026-10-09', version: 1 },
+        },
+      ])
+    })
+  })
+
+  it('names the note as the list showed it when the dialog was opened (#1321)', async () => {
+    signedInAs()
+    serverSays('POST', '/cash-notes/n-1/taking', { message: 'Inzwischen storniert.' }, 422)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Geld entgegennehmen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Geld vom Monteur entgegennehmen' })
+    const confirm = () => within(dialog).getByRole('button', { name: 'Entgegennehmen und buchen' })
+
+    await within(dialog).findByRole('option', { name: /RE-2026-0242/ })
+
+    // Taken and reversed in another tab. The refusal reads the list again,
+    // and the dialog still stands for the note it was opened on.
+    serverSays('GET', '/cash-book?month=2026-10', {
+      ...october,
+      // Shown once the answer is taken over, which the test waits for.
+      todayCents: 12_345,
+      notes: october.notes.map((note) => ({ ...note, version: 3 })),
+    })
+    await person.click(confirm())
+    await within(dialog).findByText('Inzwischen storniert.')
+    await screen.findAllByText(/^123,45\s€$/)
+    await person.click(confirm())
+    await waitFor(() => {
+      expect(writes()).toHaveLength(2)
+    })
+
+    // Opened anew, it names the note as it is now.
+    await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+    await person.click(await screen.findByRole('button', { name: 'Geld entgegennehmen' }))
+
+    const anew = await screen.findByRole('dialog', { name: 'Geld vom Monteur entgegennehmen' })
+
+    await within(anew).findByRole('option', { name: /RE-2026-0242/ })
+    await person.click(within(anew).getByRole('button', { name: 'Entgegennehmen und buchen' }))
+    await waitFor(() => {
+      expect(writes().map((call) => (call.body as { version: number }).version)).toEqual([1, 1, 3])
+    })
+  })
+
+  it('takes nothing on an answer that does not say whether the customer is restricted', async () => {
+    signedInAs()
+
+    const listed = answers.get('GET /cash-notes/n-1/invoices')?.body as Record<string, unknown>
+
+    serverSays('GET', '/cash-notes/n-1/invoices', { invoices: listed['invoices'] })
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Geld entgegennehmen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Geld vom Monteur entgegennehmen' })
+
+    expect(
+      await within(dialog).findByText(/offenen Rechnungen des Kunden ließen sich nicht laden/),
+    ).toBeTruthy()
+    expect(
+      (
+        within(dialog).getByRole('button', {
+          name: 'Entgegennehmen und buchen',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true)
+  })
+
+  it('says nothing of a restriction for a customer who is not restricted', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Geld entgegennehmen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Geld vom Monteur entgegennehmen' })
+
+    await within(dialog).findByRole('option', { name: /RE-2026-0242/ })
+    expect(within(dialog).queryByText(/nach einer Löschanfrage gesperrt/)).toBeNull()
   })
 
   it('asks for the note of cash taken without an invoice before it sends, and sends a key with the line', async () => {
@@ -400,6 +523,117 @@ describe('the cash book', () => {
     const [first, second] = writes()
 
     expect(second?.body).toEqual(first?.body)
+  })
+
+  it('says in the book that a line without an answer was refused, once its dialog is left', async () => {
+    signedInAs()
+    serverSays('POST', '/cash-book', { message: '' }, 503)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/^Art/), 'contribution')
+    await person.type(within(dialog).getByLabelText(/^Betrag in Euro/), '50,00')
+    await person.click(within(dialog).getByRole('button', { name: 'Eintragen und buchen' }))
+    await within(dialog).findByRole('button', { name: 'Noch einmal senden' })
+    await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+    serverSays('POST', '/cash-book', { message: 'Der Monat ist festgeschrieben.' }, 422)
+    await person.click(await screen.findByRole('button', { name: /noch einmal senden$/ }))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Nicht gebucht: Der Monat ist festgeschrieben.',
+    )
+  })
+
+  it('asks in the next form whether a line without an answer goes again or is another one', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+    const opened = async () => {
+      await person.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+      return screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
+    }
+    const fill = async (dialog: HTMLElement) => {
+      await person.selectOptions(within(dialog).getByLabelText(/^Art/), 'contribution')
+      await person.type(within(dialog).getByLabelText(/^Betrag in Euro/), '50,00')
+      await person.click(within(dialog).getByRole('button', { name: 'Eintragen und buchen' }))
+    }
+    const keys = () => writes().map((call) => (call.body as { key: string }).key)
+
+    for (const choice of ['Noch einmal senden', 'Neue Buchung']) {
+      serverSays('POST', '/cash-book', { message: '' }, 503)
+
+      const first = await opened()
+
+      await fill(first)
+      await within(first).findByRole('button', { name: 'Noch einmal senden' })
+      await person.click(within(first).getByRole('button', { name: 'Abbrechen' }))
+
+      const next = await opened()
+
+      expect(within(next).getByRole('status').textContent).toMatch(
+        /Einlage über 50,00\s€ am 09\.10\.2026/,
+      )
+      serverSays('POST', '/cash-book', {}, 201)
+      await person.click(within(next).getByRole('button', { name: choice }))
+
+      if (choice === 'Neue Buchung') {
+        await fill(next)
+      }
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+    }
+
+    expect(keys()).toHaveLength(4)
+
+    const [lost, again, other, another] = keys()
+
+    expect(another).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+
+    expect(writes()[1]?.body).toEqual(writes()[0]?.body)
+    expect(again).toBe(lost)
+    expect(new Set([lost, other, another]).size).toBe(3)
+  })
+
+  it('names the invoice a payment without an answer went to, also once it is paid (#1318)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', {
+      invoices: [openInvoice],
+      credits: [],
+      bankAccount: '1200',
+    })
+    serverSays('POST', '/cash-book', { message: '' }, 503)
+    mount()
+
+    const person = userEvent.setup()
+    const opened = async () => {
+      await person.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+      return screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
+    }
+    const dialog = await opened()
+
+    await person.selectOptions(within(dialog).getByLabelText(/^Art/), 'invoice')
+    await within(dialog).findByRole('option', { name: /RE-2026-0242/ })
+    await person.selectOptions(within(dialog).getByLabelText(/^Rechnung/), openInvoice.documentId)
+    // Choosing the invoice proposes what is open on it.
+    await person.clear(within(dialog).getByLabelText(/^Betrag in Euro/))
+    await person.type(within(dialog).getByLabelText(/^Betrag in Euro/), '50,00')
+    await person.click(within(dialog).getByRole('button', { name: 'Eintragen und buchen' }))
+    await within(dialog).findByRole('button', { name: 'Noch einmal senden' })
+    await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+    serverSays('GET', '/payments/open-items', { invoices: [], credits: [], bankAccount: '1200' })
+
+    expect(within(await opened()).getByRole('status').textContent).toContain(
+      `Rechnung RE-2026-0242 von ${openInvoice.customerName}`,
+    )
   })
 
   it('offers nothing to write to whoever may only read payments', async () => {

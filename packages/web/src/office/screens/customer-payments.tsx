@@ -102,7 +102,8 @@ export function CustomerPaymentsCard({ customerId }: { readonly customerId: stri
         )}
         <p className="text-[12px] leading-[1.5] text-ink-faint">
           Jede Zahlung des Kunden, auch erledigte. Ein Storno bucht sie mit allem zurück, was aus
-          ihr gebucht ist.
+          ihr gebucht ist. Nur wenn aus Bargeld schon etwas zurückgezahlt wurde, bleibt diese
+          Rückzahlung beim Storno im Kassenbuch stehen und wird eine Forderung.
         </p>
       </div>
       {reversing ? (
@@ -146,8 +147,14 @@ export function whereItWent(payment: CustomerPayment): string {
         )
       : [payment.restricted && payment.onInvoice ? 'Auf Rechnungen' : 'Ohne Rechnung']),
     ...(refundedCents > 0 ? [`zurückgezahlt ${euros(refundedCents)}`] : []),
+    // A claim it covers (#1318) opens again with its reversal.
+    ...((payment.spread.claimedCents ?? 0) > 0
+      ? [`mit einer Forderung verrechnet ${euros(payment.spread.claimedCents ?? 0)}`]
+      : []),
     ...(creditCents > 0 ? [`Guthaben ${euros(creditCents)}`] : []),
     ...(payment.reversedOn !== null ? [`storniert am ${date(payment.reversedOn)}`] : []),
+    // The money left the bank, and the customer owes it (#1318).
+    ...(payment.refundsKept === true ? ['die Rückzahlung blieb stehen'] : []),
   ]
 
   return parts.join(', ')

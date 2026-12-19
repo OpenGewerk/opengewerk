@@ -776,6 +776,14 @@ const crossings: readonly {
                     '2026-09-01', '{"netCents":84,"taxCents":16,"grossCents":100,"byRate":[]}'::jsonb)`,
   },
   {
+    // A claim names the reversed payment whose refund it covers (#1318), of
+    // its own business.
+    key: 'payment_allocations_claim_in_tenant',
+    write: (own, other) =>
+      sql`insert into payment_allocations (tenant_id, payment_id, kind, claim_payment_id, amount_cents, allocated_on)
+            values (${own.tenant}, ${own.payment}, 'claim', ${other.payment}, 100, '2026-09-01')`,
+  },
+  {
     // The cash book (#336): a note of cash at a job of its own business, and
     // a line naming a payment, a note, a line and a booking of its own.
     key: 'cash_notes_job_in_tenant',
