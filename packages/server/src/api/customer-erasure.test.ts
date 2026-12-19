@@ -2408,7 +2408,7 @@ describe('restricting a customer while a credit comes in (#327)', () => {
 
     expect([setOff.status, refusal(setOff)]).toEqual([
       422,
-      'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben lässt sich nicht verrechnen, nur zurückzahlen.',
+      'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben wird zurückgezahlt oder mit einer Forderung an ihn verrechnet, nicht mit einer Rechnung.',
     ])
 
     await http()

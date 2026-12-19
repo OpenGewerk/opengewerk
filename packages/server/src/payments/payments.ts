@@ -1613,7 +1613,7 @@ export async function lockedPayment(
  * holds him from deletion.
  */
 export const restrictedCreditSentence =
-  'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben lässt sich nicht verrechnen, nur zurückzahlen.'
+  'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben wird zurückgezahlt oder mit einer Forderung an ihn verrechnet, nicht mit einer Rechnung.'
 
 function creditSentence(creditCents: number): string {
   return creditCents === 0
@@ -2209,7 +2209,7 @@ export async function reversePayment(
 
     if (covers) {
       throw new PaymentRefused(
-        'Diese Zahlung deckt eine Forderung an einen Kunden, der inzwischen gelöscht ist. Ein Storno öffnete die Forderung wieder, die sich dann nicht mehr decken ließe; deshalb wird nicht storniert.',
+        'Diese Zahlung deckt eine Forderung an einen Kunden, der inzwischen gelöscht ist. Ein Storno öffnete die Forderung wieder; deshalb wird nicht storniert.',
       )
     }
   }
@@ -2325,7 +2325,7 @@ export async function reversePayment(
   // takes no credit to cover (#1318).
   if (staying.size > 0 && owner?.deletedAt != null) {
     throw new PaymentRefused(
-      'Der Kunde ist inzwischen gelöscht. Ein Storno ließe die Rückzahlung als Forderung an ihn stehen, die sich nicht mehr decken ließe; deshalb wird nicht storniert.',
+      'Der Kunde ist inzwischen gelöscht. Ein Storno ließe die Rückzahlung als offene Forderung an ihn stehen; deshalb wird nicht storniert.',
     )
   }
 
@@ -3328,10 +3328,16 @@ export async function lockPaymentsOfInvoice(
   tx: TenantTransaction,
   invoiceId: string,
 ): Promise<void> {
+  // Not the reversed ones: nothing is given back to them, and one that is a
+  // claim (#1318) is locked by a set-off after its credit, whatever their keys,
+  // which would close a circle with both of them on this invoice.
   const rows = await tx
     .select({ id: paymentAllocations.paymentId })
     .from(paymentAllocations)
-    .where(eq(paymentAllocations.documentId, invoiceId as DocumentId))
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(
+      and(eq(paymentAllocations.documentId, invoiceId as DocumentId), isNull(payments.reversedAt)),
+    )
   const ids = [...new Set(rows.map((row) => row.id as string))].sort()
 
   if (ids.length > 0) {

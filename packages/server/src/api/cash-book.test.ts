@@ -1219,6 +1219,17 @@ describe('cash noted at a job', () => {
 
     expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [25_000] })
 
+    const credited = await http()
+      .get(`/payments/open-items?customerId=${of.customerId}`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    expect(
+      (credited.body as { credits: { creditCents: number; restricted: boolean }[] }).credits.map(
+        (credit) => [credit.creditCents, credit.restricted],
+      ),
+    ).toEqual([[6_400, true]])
+
     // The line stands in the book, without the number of his invoice.
     const after = await book(of)
 
@@ -1683,6 +1694,218 @@ describe('cash noted at a job', () => {
 
     expect(answer.status).toBe(422)
     expect((answer.body as { message: string }).message).toContain('kein neues Guthaben')
+  })
+
+  /** Cash taken as credit, 20,00 € of it paid back: its line, whose reversal opens a claim. */
+  async function paidBack(of: Business): Promise<{ id: string; paymentId: string }> {
+    const noted = await note(of, 'jonas', 5_000)
+    const line = (
+      await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: null, on: today, version: 1 })
+        .expect(201)
+    ).body as { id: string; paymentId: string }
+
+    await http()
+      .post(`/payments/${line.paymentId}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, on: today })
+      .expect(201)
+
+    return line
+  }
+
+  /** Waits until so many sessions of the database wait for a lock, three seconds at most. */
+  async function untilSoManyWait(count: number): Promise<void> {
+    const deadline = Date.now() + 3_000
+    let waiting = 0
+
+    while (waiting < count && Date.now() < deadline) {
+      const { rows } = await admin.query<{ waiting: number }>(
+        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+      )
+
+      waiting = rows[0]?.waiting ?? 0
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+
+    expect(waiting).toBeGreaterThanOrEqual(count)
+  }
+
+  it('waits for the customer being marked deleted before it reverses his line, and then opens no claim on him (#1320)', async () => {
+    const of = await business('Elektro Achtunddreißig GmbH')
+    const line = await paidBack(of)
+    const deleting = heldOpen(database, of.id, (tx) =>
+      tx.execute(sql`update customers set deleted_at = now() where id = ${of.customerId}`),
+    )
+
+    await deleting.open
+
+    const reversing = Promise.resolve(
+      http().post(`/cash-book/${line.id}/reversal`).set('x-test-identity', of.office),
+    )
+
+    try {
+      await untilWaiting(admin, reversing)
+    } finally {
+      deleting.release()
+    }
+
+    await deleting.done
+
+    const answer = await reversing
+
+    expect(answer.status).toBe(422)
+    expect((answer.body as { message: string }).message).toContain('inzwischen gelöscht')
+  })
+
+  it('covers a claim once with two credits set off against it at the same moment (#1318)', async () => {
+    const of = await business('Elektro Neununddreißig GmbH')
+    const line = await paidBack(of)
+
+    await http()
+      .post(`/cash-book/${line.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    const credits: string[] = []
+
+    for (let count = 0; count < 2; count += 1) {
+      const paid = await http()
+        .post('/payments')
+        .set('x-test-identity', of.office)
+        .send({ customerId: of.customerId, receivedOn: today, amountCents: 2_000, shares: [] })
+        .expect(201)
+
+      credits.push((paid.body as { payment: { id: string } }).payment.id)
+    }
+
+    // Something else of the business is being written: both have asked what is
+    // open by the time one of them writes, unless the claim is locked.
+    const writing = heldOpen(database, of.id, (tx) =>
+      tx.execute(sql`update jobs set designation = 'Wallbox' where id = ${of.jobId}`),
+    )
+
+    await writing.open
+
+    const both = credits.map((credit) =>
+      Promise.resolve(
+        http()
+          .post(`/payments/${credit}/claim-set-offs`)
+          .set('x-test-identity', of.office)
+          .send({ claimPaymentId: line.paymentId, amountCents: 1_500, on: today }),
+      ),
+    )
+
+    try {
+      await untilSoManyWait(2)
+    } finally {
+      writing.release()
+    }
+
+    await writing.done
+
+    const answers = await Promise.all(both)
+    const { rows } = await admin.query<{ covered: number }>(
+      "select coalesce(sum(amount_cents), 0)::int as covered from payment_allocations where kind = 'claim' and claim_payment_id = $1",
+      [line.paymentId],
+    )
+
+    expect(answers.map((answer) => answer.status).sort()).toEqual([201, 422])
+    expect(rows).toEqual([{ covered: 1_500 }])
+  })
+
+  // The claim and the credit both paid the same invoice, whose correction
+  // locks the payments on it by their keys.
+  it.each([
+    ['a correction of their invoice that came first', false],
+    ['a correction of their invoice that comes after', true],
+  ] as const)('is set off beside %s, without a circle (#1318)', async (_, setOffFirst) => {
+    const of = await business(`Elektro Vierzig ${setOffFirst ? 'vor' : 'nach'} GmbH`)
+    const open = await invoice(of)
+    const correct = async (cents: number) => {
+      const made = await http()
+        .post(`/documents/${open.id}/corrections`)
+        .set('x-test-identity', of.office)
+        .expect(201)
+      const id = (made.body as { id: string }).id
+
+      await http()
+        .post(`/documents/${id}/lines`)
+        .set('x-test-identity', of.office)
+        .send({
+          designation: 'Nachlass',
+          quantityMilli: 1000,
+          unit: 'flat_rate',
+          unitPriceCents: cents,
+        })
+        .expect(201)
+
+      return id
+    }
+    const issue = (id: string) =>
+      http().post(`/documents/${id}/issue`).set('x-test-identity', of.office)
+    const noted = await note(of, 'jonas', 18_600)
+    const line = (
+      await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: open.id, on: today, version: 1 })
+        .expect(201)
+    ).body as { id: string; paymentId: string }
+
+    await issue(await correct(-5_000)).expect(201)
+    await http()
+      .post(`/payments/${line.paymentId}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 1_000, on: today })
+      .expect(201)
+    await http()
+      .post(`/cash-book/${line.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    const left = await openOf(of, open.id)
+    const paid = await http()
+      .post('/payments')
+      .set('x-test-identity', of.office)
+      .send({
+        customerId: of.customerId,
+        receivedOn: today,
+        amountCents: left + 2_000,
+        shares: [{ documentId: open.id, amountCents: left }],
+      })
+      .expect(201)
+    const credit = (paid.body as { payment: { id: string } }).payment.id
+    const second = await correct(-1_000)
+    const holding = heldOpen(database, of.id, (tx) =>
+      tx.execute(sql`select 1 from payments where id = ${credit} for no key update`),
+    )
+
+    await holding.open
+
+    const setOff = () =>
+      Promise.resolve(
+        http()
+          .post(`/payments/${credit}/claim-set-offs`)
+          .set('x-test-identity', of.office)
+          .send({ claimPaymentId: line.paymentId, amountCents: 1_000, on: today }),
+      )
+    const correction = () => Promise.resolve(issue(second))
+    const sent: Promise<{ status: number }>[] = []
+
+    try {
+      sent.push(setOffFirst ? setOff() : correction())
+      await untilSoManyWait(1)
+      sent.push(setOffFirst ? correction() : setOff())
+      await untilSoManyWait(2)
+    } finally {
+      holding.release()
+    }
+
+    await holding.done
+    expect((await Promise.all(sent)).map((answer) => answer.status)).toEqual([201, 201])
   })
 
   it('is paid back at the claim, covering it at once, also by a restricted customer (#1318)', async () => {

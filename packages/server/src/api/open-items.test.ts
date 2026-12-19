@@ -1830,7 +1830,7 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     expect(going.claims).toEqual({ [payment.id]: 2_000 })
 
     // Confirmed without the claim, as before it was covered, it asks again.
-    for (const claims of [undefined, { [payment.id]: 0 }]) {
+    for (const claims of [undefined, { [payment.id]: 0 }, { [payment.id]: 1_000 }]) {
       await http()
         .post(`/documents/${final.id}/cancellation`)
         .set('x-test-identity', of.office)

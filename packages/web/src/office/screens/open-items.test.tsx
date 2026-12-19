@@ -1204,7 +1204,7 @@ describe('the open items', () => {
     await person.click(within(dialog).getByRole('button', { name: 'Verrechnen' }))
 
     expect(
-      await within(dialog).findByText(/Erst seine Zahlung erfassen, dann verrechnen/),
+      await within(dialog).findByText(/Seine Zahlung bitte an der Forderung erfassen/),
     ).toBeDefined()
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
@@ -1465,6 +1465,88 @@ describe('the open items', () => {
     await person.click(within(dialog).getByRole('button', { name: 'Verrechnen' }))
 
     expect(await within(dialog).findByText(/Das gewählte Guthaben ist nicht mehr da/)).toBeDefined()
+
+    // Nor the other one instead, until somebody chooses it.
+    serverSays('POST', '/payments/p-9/claim-set-offs', {}, 201)
+    await person.click(within(dialog).getByRole('button', { name: 'Verrechnen' }))
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+    await person.selectOptions(within(dialog).getByLabelText(/^Guthaben/), 'p-9')
+    await person.click(within(dialog).getByRole('button', { name: 'Verrechnen' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
+        '/payments/p-9/claim-set-offs',
+      ])
+    })
+  })
+
+  it('show a repayment as it was sent while its answer is lost, and send it so again (#1318)', async () => {
+    const open = (claims: unknown[]) => {
+      serverSays('GET', '/payments/open-items?customerId=c-2', {
+        invoices: [],
+        credits: [],
+        claims,
+        bankAccount: '1200',
+      })
+    }
+
+    signedInAs()
+    serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+    open([claim])
+    serverSays('POST', '/payments/p-5/repayments', { message: '' }, 503)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Zahlung zur Forderung an Hausverwaltung Süd GmbH erfassen',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung zur Forderung erfassen' })
+    const amount = within(dialog).getByLabelText(/Betrag in Euro/) as HTMLInputElement
+
+    await waitFor(() => {
+      expect(amount.value).toBe('20,00')
+    })
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+
+    const again = await within(dialog).findByRole('button', { name: 'Noch einmal senden' })
+
+    // It had arrived: the claim is covered, and the form still shows what goes again.
+    open([])
+    await client.invalidateQueries()
+    await within(dialog).findByText(/inzwischen gedeckt/)
+    expect(amount.value).toBe('20,00')
+    serverSays('POST', '/payments/p-5/repayments', {}, 201)
+    await person.click(again)
+    await waitFor(() => {
+      const sent = calls.filter((call) => call.method === 'POST').map((call) => call.body)
+
+      expect(sent).toHaveLength(2)
+      expect(sent[1]).toEqual(sent[0])
+    })
+  })
+
+  it('propose no repayment while the claim as it stands now is not known (#1318)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+    serverSays('GET', '/payments/open-items?customerId=c-2', { message: 'Fehler' }, 500)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Zahlung zur Forderung an Hausverwaltung Süd GmbH erfassen',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung zur Forderung erfassen' })
+
+    expect((within(dialog).getByLabelText(/Betrag in Euro/) as HTMLInputElement).value).toBe('')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+    expect(await within(dialog).findByText(/in Euro und Cent über null/)).toBeDefined()
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 

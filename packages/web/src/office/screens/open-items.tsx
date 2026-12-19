@@ -346,10 +346,11 @@ export function OpenItemsScreen() {
       {asking?.kind === 'refund' ? (
         <RefundDialog credit={asking.credit} onClose={close} onDone={close} />
       ) : null}
-      {asking?.kind === 'claim' ? (
+      {/* They name the customer and what he owes: gone with the right to read it. */}
+      {mayRead && asking?.kind === 'claim' ? (
         <ClaimSetOffDialog claim={asking.claim} onClose={close} onDone={close} />
       ) : null}
-      {asking?.kind === 'repay' ? (
+      {mayRead && asking?.kind === 'repay' ? (
         <ClaimRepaymentDialog claim={asking.claim} onClose={close} onDone={close} />
       ) : null}
       {asking?.kind === 'reverse' ? (
@@ -1534,14 +1535,16 @@ export function ClaimSetOffDialog({
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof setOffClaim>[1] | null>(null)
   const [sent, setSent] = useState<string | null>(null)
-  const [chosen, setChosen] = useState('')
+  // Null until a first one is proposed; '' once the one chosen is used up, and
+  // then somebody chooses again.
+  const [chosen, setChosen] = useState<string | null>(null)
   const [amount, setAmount] = useState<string | null>(null)
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   // The first one proposed stays the one chosen, also when the list comes back
   // in another order: what was looked at is what is set off.
-  if (chosen === '' && credits[0] !== undefined) {
+  if (chosen === null && credits[0] !== undefined) {
     setChosen(credits[0].paymentId)
   }
 
@@ -1551,7 +1554,11 @@ export function ClaimSetOffDialog({
     ? (open.data.claims ?? []).find((each) => each.paymentId === claim.paymentId)
     : claim
   const openCents = current?.openCents ?? 0
-  const shown = amount ?? centsAsInput(Math.min(openCents, credit?.creditCents ?? 0))
+  // Sent and not answered, the dialog shows what it sends again.
+  const shown =
+    unclear !== null
+      ? centsAsInput(unclear.amountCents)
+      : (amount ?? centsAsInput(Math.min(openCents, credit?.creditCents ?? 0)))
 
   // Closed while it is open whether the last request arrived: the lists
   // load again and show whether it did.
@@ -1573,7 +1580,7 @@ export function ClaimSetOffDialog({
     }
 
     // Used up elsewhere, while the customer still has another one.
-    if (chosen !== '' && credit === undefined && credits.length > 0) {
+    if (credit === undefined && credits.length > 0) {
       setChosen('')
       setAmount(null)
       setProblem('Das gewählte Guthaben ist nicht mehr da. Bitte Guthaben und Betrag prüfen.')
@@ -1589,7 +1596,7 @@ export function ClaimSetOffDialog({
       (open.isFetching ? 'Die Guthaben dieses Kunden werden geladen.' : null) ??
       (current === undefined ? 'Die Forderung ist inzwischen gedeckt.' : null) ??
       (credit === undefined
-        ? 'Der Kunde hat kein Guthaben. Erst seine Zahlung erfassen, dann verrechnen.'
+        ? 'Der Kunde hat kein Guthaben. Seine Zahlung bitte an der Forderung erfassen.'
         : null) ??
       (amountCents === null || !Number.isInteger(amountCents) || amountCents <= 0
         ? 'Der Betrag ist ein Betrag in Euro und Cent über null.'
@@ -1656,8 +1663,11 @@ export function ClaimSetOffDialog({
               required
               starred
               disabled={unclear !== null}
-              value={credit?.paymentId ?? ''}
+              value={(unclear === null ? credit?.paymentId : sent) ?? ''}
               options={[
+                ...(unclear !== null && sent !== null && credit === undefined
+                  ? [{ value: sent, label: 'Das gesendete Guthaben' }]
+                  : []),
                 ...(credit === undefined && credits.length > 0
                   ? [{ value: '', label: 'Bitte wählen' }]
                   : []),
@@ -1709,8 +1719,8 @@ export function ClaimSetOffDialog({
           </div>
           {open.isSuccess && credits.length === 0 ? (
             <p className="m-0 text-[13px] leading-normal text-ink-muted">
-              Der Kunde hat kein Guthaben. Zahlt er die Forderung zurück, erst seine Zahlung
-              erfassen, dann hier verrechnen.
+              Der Kunde hat kein Guthaben. Zahlt er die Forderung zurück, wird seine Zahlung an der
+              Forderung erfasst und deckt sie gleich.
             </p>
           ) : null}
           <Problem>{problem}</Problem>
@@ -1761,9 +1771,13 @@ export function ClaimRepaymentDialog({
     ? (open.data.claims ?? []).find((each) => each.paymentId === claim.paymentId)
     : claim
   const openCents = current?.openCents ?? 0
-  // What is still open, as long as nobody typed what came in; covered in the
-  // meantime, there is nothing to propose.
-  const amount = typed ?? (openCents > 0 ? centsAsInput(openCents) : '')
+  // What is still open, as the server just said, as long as nobody typed what
+  // came in; covered in the meantime, there is nothing to propose. Sent and not
+  // answered, the dialog shows what it sends again.
+  const amount =
+    unclear !== null
+      ? centsAsInput(unclear.amountCents)
+      : (typed ?? (open.isSuccess && openCents > 0 ? centsAsInput(openCents) : ''))
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
