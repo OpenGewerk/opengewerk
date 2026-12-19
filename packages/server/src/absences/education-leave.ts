@@ -312,6 +312,7 @@ export function termsOf(
   span: { readonly firstDay: IsoDate },
   asked: IsoDate,
   joinedOn: IsoDate | null,
+  isHoliday: (on: IsoDate) => boolean,
 ): EducationLeaveTerms {
   const announceBy = educationLeaveAnnounceBy(rule, span.firstDay)
   const waitedOn = educationLeaveWaitedOn(rule, joinedOn)
@@ -319,7 +320,7 @@ export function termsOf(
   return {
     announceBy,
     late: asked > announceBy,
-    answerBy: educationLeaveAnswerBy(rule, asked, span.firstDay),
+    answerBy: educationLeaveAnswerBy(rule, asked, span.firstDay, isHoliday),
     early: waitedOn !== null && span.firstDay < waitedOn,
     source: rule.source,
     arbitration: false,

@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
+import type { IsoDate } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -7,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { educationLeaveRule } from '@opengewerk/domain/education-leave'
 
+import { holidaysOf } from '../absences/absences.js'
 import { grantDeemedEducationLeave } from '../absences/education-leave.js'
 import { runDeadlineCycle } from '../deadlines/engine.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
@@ -178,11 +180,21 @@ describe('a request for leave for further education', () => {
 
     expect([asked['kind'], asked['state']]).toEqual(['education_leave', 'requested'])
 
-    // Four weeks from today in Baden-Württemberg, counted here on its own.
-    const fourWeeks = new Date(`${todayInGermany()}T12:00:00Z`)
+    // Four weeks from today in Baden-Württemberg, counted here on its own, and
+    // on to the next working day from a weekend or a holiday.
+    const isHoliday = holidaysOf({ state: 'DE-BW', local: [] })
+    const last = new Date(`${todayInGermany()}T12:00:00Z`)
 
-    fourWeeks.setUTCDate(fourWeeks.getUTCDate() + 28)
-    expect(await answerByOf(asked.id)).toBe(fourWeeks.toISOString().slice(0, 10))
+    last.setUTCDate(last.getUTCDate() + 28)
+
+    while (
+      [0, 6].includes(last.getUTCDay()) ||
+      isHoliday(last.toISOString().slice(0, 10) as IsoDate)
+    ) {
+      last.setUTCDate(last.getUTCDate() + 1)
+    }
+
+    expect(await answerByOf(asked.id)).toBe(last.toISOString().slice(0, 10))
 
     const listed = (
       (await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]
@@ -203,6 +215,25 @@ describe('a request for leave for further education', () => {
     })
 
     await send('delete', `/absences/mine/${asked.id}`, {}, anna)
+  })
+
+  it('keeps and shows as the last day for an answer none of the holidays of the business', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-03-01T09:00:00Z') })
+
+    try {
+      // Four weeks after the 1st of March 2027 is Easter Monday.
+      const counted = await get(
+        '/absences/mine/days?kind=education_leave&firstDay=2027-10-04&lastDay=2027-10-05',
+        anna,
+      )
+      const asked = await send('post', '/absences/mine', course('2027-10-04', '2027-10-05'), anna)
+
+      expect(counted).toMatchObject({ education: { terms: { answerBy: '2027-03-30' } } })
+      expect(await answerByOf(asked.id)).toBe('2027-03-30')
+      await send('delete', `/absences/mine/${asked.id}`, {}, anna)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('takes from its period only the days within it', async () => {

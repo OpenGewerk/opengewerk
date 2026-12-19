@@ -12,7 +12,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Bildungsurlaub in Sachsen ab dem 01.01.2027 (#1297). Das Sächsische Qualifizierungszeitgesetz gibt drei Tage im
   Kalenderjahr, zum ersten Mal für 2027. Anzukündigen sind sie zwölf Wochen vorher, und ohne Ablehnung binnen vier Wochen
   gelten sie als erteilt; beides rechnet OpenGewerk jetzt wie bei den anderen Ländern aus. Weil die Ankündigung so lange vorher
-  fällig ist, lässt sich ein Kurs für 2027 schon 2026 beantragen. Bisher fehlte das Gesetz, weil das
+  fällig ist, lässt sich ein Kurs für 2027 schon 2026 beantragen. In jedem Land, das die Wochen ab dem Antrag zählt, endet
+  die Frist für die Ablehnung außerdem nicht mehr an einem Wochenende oder Feiertag, sondern am nächsten Werktag (§ 193
+  BGB); vorher galt ein Antrag dann einen Tag zu früh als bewilligt. Bisher fehlte das Gesetz, weil das
   amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
   Prüfpflichten und Rauchwarnmelder aus dem amtlichen Text statt aus einer Abschrift; geändert hat sich an ihnen
   nichts. Fachlich abgenommen ist das alles noch nicht (#1296).

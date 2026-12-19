@@ -11,6 +11,8 @@ import {
   type StateLawEducationLeave,
 } from '@opengewerk/platform-domain/state-law'
 
+import { weekdayOf } from './appointment.js'
+
 /**
  * Leave for further education as a kind of absence (#1294, Feature-Gliederung
  * 4.9): what the law of the state a person works in says about it, read from
@@ -151,21 +153,38 @@ export function educationLeaveAnnounceBy(rule: EducationLeaveRule, firstDay: Iso
  * request counts as granted. Some states count the weeks from the request,
  * others back from the first day. A request made after that day, too late for
  * the law, starts no such fiction, and neither does a state without one.
+ *
+ * Counted from the request, a last day on a Saturday, a Sunday or a holiday
+ * moves to the next working day, as for anything to be declared within a time
+ * (§ 193 BGB). Counted back it stays, as moving it would take from the time
+ * the law keeps free before the leave.
  */
 export function educationLeaveAnswerBy(
   rule: EducationLeaveRule,
   askedOn: IsoDate,
   firstDay: IsoDate,
+  isHoliday: (on: IsoDate) => boolean,
 ): IsoDate | null {
   if (rule.deemedGranted === 'never' || rule.deemedGrantedWeeks === null) {
     return null
   }
 
   const weeks = 7 * rule.deemedGrantedWeeks
-  const by =
-    rule.deemedGranted === 'after_request' ? addDays(askedOn, weeks) : addDays(firstDay, -weeks)
 
-  return by < askedOn ? null : by
+  if (rule.deemedGranted === 'before_start') {
+    const by = addDays(firstDay, -weeks)
+
+    return by < askedOn ? null : by
+  }
+
+  let by = addDays(askedOn, weeks)
+
+  // Monday is 0, so a Saturday is 5 and a Sunday 6.
+  while (weekdayOf(by) >= 5 || isHoliday(by)) {
+    by = addDays(by, 1)
+  }
+
+  return by
 }
 
 /** The hint of a small employer with its paragraph, or nothing where the law has none. */

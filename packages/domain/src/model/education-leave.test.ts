@@ -26,6 +26,7 @@ function rule(
 }
 
 const none = { joinedOn: null, firstLeaveYear: null }
+const noHoliday = () => false
 
 describe('the law of a state', () => {
   it('is none in Bayern, and in Sachsen before its law is in force', () => {
@@ -39,7 +40,7 @@ describe('the law of a state', () => {
     expect(educationLeaveHalfDays(saxony, 5)).toBe(6)
     expect(educationLeaveWaitedOn(saxony, '2026-09-01')).toBe('2027-03-01')
     expect(educationLeaveAnnounceBy(saxony, '2027-06-07')).toBe('2027-03-15')
-    expect(educationLeaveAnswerBy(saxony, '2027-03-01', '2027-06-07')).toBe('2027-03-29')
+    expect(educationLeaveAnswerBy(saxony, '2027-03-02', '2027-06-07', noHoliday)).toBe('2027-03-30')
   })
 
   it('is known ahead where the state has none yet, and only there', () => {
@@ -143,20 +144,46 @@ describe('the terms of a request', () => {
   })
 
   it('count the weeks for an answer from the request', () => {
-    expect(educationLeaveAnswerBy(rule('DE-BW'), '2026-11-02', '2026-12-07')).toBe('2026-11-30')
+    expect(educationLeaveAnswerBy(rule('DE-BW'), '2026-11-02', '2026-12-07', noHoliday)).toBe(
+      '2026-11-30',
+    )
+  })
+
+  it('move the last day for an answer off a weekend and a holiday, to the next working day', () => {
+    // Good Friday and Easter Monday 2027.
+    const easter = (on: string) => on === '2027-03-26' || on === '2027-03-29'
+    const askedOn = (day: string) =>
+      educationLeaveAnswerBy(rule('DE-BW'), day, '2027-09-06', easter)
+
+    expect(askedOn('2027-03-01')).toBe('2027-03-30')
+    expect(askedOn('2027-02-26')).toBe('2027-03-30')
+    // Without a holiday a Saturday and a Sunday move to the Monday.
+    expect(askedOn('2027-01-09')).toBe('2027-02-08')
+    expect(askedOn('2027-01-10')).toBe('2027-02-08')
+    expect(askedOn('2027-01-11')).toBe('2027-02-08')
+  })
+
+  it('keep a last day counted back from the first day, on a weekend as well', () => {
+    expect(educationLeaveAnswerBy(rule('DE-SL'), '2026-10-01', '2026-12-06', () => true)).toBe(
+      '2026-11-22',
+    )
   })
 
   it('count the weeks for an answer back from the first day', () => {
-    expect(educationLeaveAnswerBy(rule('DE-SL'), '2026-10-01', '2026-12-07')).toBe('2026-11-23')
+    expect(educationLeaveAnswerBy(rule('DE-SL'), '2026-10-01', '2026-12-07', noHoliday)).toBe(
+      '2026-11-23',
+    )
   })
 
   it('start no fiction for a request made after the day for the answer', () => {
-    expect(educationLeaveAnswerBy(rule('DE-SL'), '2026-11-24', '2026-12-07')).toBeNull()
-    expect(educationLeaveAnswerBy(rule('DE-SL'), '2026-11-23', '2026-12-07')).toBe('2026-11-23')
+    expect(educationLeaveAnswerBy(rule('DE-SL'), '2026-11-24', '2026-12-07', noHoliday)).toBeNull()
+    expect(educationLeaveAnswerBy(rule('DE-SL'), '2026-11-23', '2026-12-07', noHoliday)).toBe(
+      '2026-11-23',
+    )
   })
 
   it('know no fiction where the law has none', () => {
-    expect(educationLeaveAnswerBy(rule('DE-HB'), '2026-11-02', '2026-12-07')).toBeNull()
+    expect(educationLeaveAnswerBy(rule('DE-HB'), '2026-11-02', '2026-12-07', noHoliday)).toBeNull()
   })
 })
 

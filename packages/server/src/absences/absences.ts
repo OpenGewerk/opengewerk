@@ -266,6 +266,7 @@ async function withTerms<View extends AbsenceView>(
   views: readonly View[],
   rows: readonly Row[],
 ): Promise<View[]> {
+  const isHoliday = holidaysOf(await holidaySettingOf(tx))
   const out: View[] = []
 
   for (const view of views) {
@@ -292,7 +293,7 @@ async function withTerms<View extends AbsenceView>(
       out.push({
         ...view,
         terms: {
-          ...termsOf(rule, view, askedOn(row), person.joinedOn),
+          ...termsOf(rule, view, askedOn(row), person.joinedOn, isHoliday),
           answerBy: row.answerBy,
           arbitration,
         },
@@ -923,7 +924,12 @@ export async function requestLeave(
   if (values.kind === 'education_leave') {
     const rule = await refuseWithoutLaw(tx, person.id, values.firstDay)
 
-    answerBy = educationLeaveAnswerBy(rule, todayInGermany(), values.firstDay)
+    answerBy = educationLeaveAnswerBy(
+      rule,
+      todayInGermany(),
+      values.firstDay,
+      holidaysOf(await holidaySettingOf(tx)),
+    )
     lawState = rule.state
   }
 
@@ -1184,7 +1190,10 @@ async function countFor(
       restAfterHalfDays: facts.restHalfDays - facts.requestedHalfDays - inPeriod,
       education: {
         facts,
-        terms: rule === null ? null : termsOf(rule, values, todayInGermany(), person.joinedOn),
+        terms:
+          rule === null
+            ? null
+            : termsOf(rule, values, todayInGermany(), person.joinedOn, isHoliday),
       },
     }
   }
