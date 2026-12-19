@@ -168,6 +168,34 @@ describe('a request for money', () => {
     expect(form('refund h').result.current.earlier).toBeNull()
   })
 
+  it('says a no in the list where its form was left before the answer, and only there', () => {
+    const said = renderHook(() => useRefusals())
+    const late = (what: string, leave: boolean) => {
+      const { result, unmount } = form(what)
+      const body = { key: result.current.key, amountCents: 2_500 }
+
+      act(() => {
+        result.current.sending(body, booking(what))
+      })
+
+      if (leave) {
+        unmount()
+      }
+
+      act(() => {
+        result.current.failed(body, no)
+      })
+    }
+
+    // The form is there and says it itself.
+    late('refund q', false)
+    expect(said.result.current).toEqual([])
+    late('refund r', true)
+    expect(said.result.current).toMatchObject([
+      { summary: 'refund r', reason: 'So viel ist nicht offen.' },
+    ])
+  })
+
   it('keeps its words from the first time when it is sent again', () => {
     const first = form('refund o')
     const body = { key: first.result.current.key, amountCents: 2_500 }

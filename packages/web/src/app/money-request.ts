@@ -1,5 +1,5 @@
 import { accountTurn, RequestRefused, stillTurn } from '@opengewerk/platform-web/sync'
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { uuidv7 } from 'uuidv7'
 
 /** What a form sent to write money: with a key, under which the server writes it once (#327). */
@@ -42,9 +42,9 @@ interface Sent extends Booking {
 let sent: ReadonlyMap<string, Sent> = new Map()
 
 /**
- * What the server said no to when a booking was sent again from the list. No
- * form is open then to say so, and the page may be left before the answer:
- * kept by the key of the booking until somebody has read it.
+ * What the server said no to while no form was open to say so: a booking sent
+ * again from the list, or one whose form was left before the answer. Kept by
+ * the key of the booking until somebody has read it.
  */
 let refusals: readonly (Refusal & { readonly turn: number })[] = []
 const listeners = new Set<() => void>()
@@ -73,6 +73,22 @@ function put(what: string, entry: Sent | null): void {
 function told(): void {
   for (const listener of listeners) {
     listener()
+  }
+}
+
+/** Keeps the no to a booking for the list, unless another account has the page by now. */
+function refuse(entry: Sent, error: unknown): void {
+  if (stillTurn(entry.turn)) {
+    refusals = [
+      ...refusals,
+      {
+        key: entry.body.key,
+        summary: entry.summary,
+        reason: problemOf(error),
+        turn: entry.turn,
+      },
+    ]
+    told()
   }
 }
 
@@ -148,6 +164,17 @@ export function useMoneyRequest<Body extends Keyed>(
 } {
   const [key, setKey] = useState(uuidv7)
   const entry = useSyncExternalStore(subscribe, () => sent.get(what))
+  // Left before its answer, a form says nothing any more.
+  const left = useRef(false)
+
+  useEffect(() => {
+    left.current = false
+
+    return () => {
+      left.current = true
+    }
+  }, [])
+
   const renew = (body: Body) => {
     setKey((before) => (before === body.key ? uuidv7() : before))
   }
@@ -169,7 +196,12 @@ export function useMoneyRequest<Body extends Keyed>(
       renew(body)
     },
     failed: (body, error) => {
+      const before = kept(what, body)
       const wasOpen = end(what, body, error)
+
+      if (before !== null && left.current && kept(what, body) === null) {
+        refuse(before, error)
+      }
 
       if (!wasOpen || answeredNo(error)) {
         renew(body)
@@ -221,7 +253,7 @@ export function useUnanswered(): readonly Unanswered[] {
   )
 }
 
-/** The ones that were sent again from the list and refused: nothing of them is booked. */
+/** The ones that were refused while no form was open to say so: nothing of them is booked. */
 export function useRefusals(): readonly Refusal[] {
   return useSyncExternalStore(subscribe, () => refusals).filter((each) => stillTurn(each.turn))
 }
@@ -257,19 +289,7 @@ export async function sendAgain(what: string): Promise<string | null> {
       return sentenceFor(error)
     }
 
-    if (stillTurn(entry.turn)) {
-      refusals = [
-        ...refusals,
-        {
-          key: entry.body.key,
-          summary: entry.summary,
-          reason: problemOf(error),
-          turn: entry.turn,
-        },
-      ]
-      told()
-    }
-
+    refuse(entry, error)
     // Refused, the items are not as the page shows them.
     entry.changed()
 
