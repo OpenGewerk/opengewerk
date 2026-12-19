@@ -415,6 +415,18 @@ describe('the state a person works in', () => {
     ).toContain('§§ 3 bis 5 AWbG')
 
     await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+    // Baden-Württemberg names grounds to turn a request down, and no small employer (#1314).
+    expect(
+      (await get(`/absences/people/${annasFile}?year=2027`, office))['education'],
+    ).toMatchObject({
+      law: {
+        smallEmployer: null,
+        refusals: [
+          expect.stringContaining('weniger als 10 Personen') as unknown,
+          expect.stringContaining('10 % der Bildungszeit') as unknown,
+        ],
+      },
+    })
     expect(
       (await get(`/absences/people/${annasFile}?year=2027`, office))['education'],
     ).toMatchObject({ state: 'DE-BW', own: false })

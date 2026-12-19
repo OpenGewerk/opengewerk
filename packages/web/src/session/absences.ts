@@ -62,6 +62,8 @@ export interface EducationLeaveLaw {
   readonly deemedGranted: 'after_request' | 'before_start' | 'never'
   readonly deemedGrantedWeeks: number | null
   readonly smallEmployer: string | null
+  /** Missing from a server of the version before (#1314). */
+  readonly refusals?: readonly string[]
   /** What the package says of the law beyond its numbers, shown as it is. */
   readonly note: string | null
 }

@@ -22,6 +22,7 @@ import {
   type EducationLeaveRule,
   educationLeaveRule,
   educationLeaveRuleAhead,
+  educationLeaveRefusals,
   educationLeaveSmallEmployer,
   educationLeaveStateName,
   educationLeaveWaitedOn,
@@ -68,6 +69,8 @@ export interface EducationLeaveLaw {
   readonly deemedGrantedWeeks: number | null
   /** The hint of a small employer with its paragraph, or nothing where the law has none. */
   readonly smallEmployer: string | null
+  /** The grounds with a number for turning a request down, after "wenn" (#1314). */
+  readonly refusals: readonly string[]
   /**
    * What the package says of the law beyond its numbers, as read at the
    * official source: reasons the employer may turn a course down, what holds
@@ -126,6 +129,7 @@ function lawOf(rule: EducationLeaveRule): EducationLeaveLaw {
     deemedGranted: rule.deemedGranted,
     deemedGrantedWeeks: rule.deemedGrantedWeeks,
     smallEmployer: educationLeaveSmallEmployer(rule),
+    refusals: educationLeaveRefusals(rule),
     note: rule.note ?? null,
   }
 }
@@ -366,7 +370,7 @@ export async function recordArbitration(
   if (
     row.kind !== 'education_leave' ||
     row.state !== 'requested' ||
-    !educationLeaveKnowsArbitration(lawState)
+    !educationLeaveKnowsArbitration(lawState, row.firstDay as IsoDate)
   ) {
     throw new AbsenceRefused(
       'Eine Schiedsstelle lässt sich nur für einen offenen Antrag auf Bildungsurlaub in einem Land eintragen, dessen Gesetz sie kennt.',

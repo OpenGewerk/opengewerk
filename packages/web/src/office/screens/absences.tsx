@@ -922,6 +922,17 @@ function EducationFacts({
           {law.smallEmployer}
         </p>
       ) : null}
+      {(law?.refusals ?? []).length > 0 ? (
+        <div className="mt-2.5 rounded-[4px] bg-surface-sunken px-2.5 py-2 text-[13px] leading-[1.45]">
+          <p className="m-0">Ablehnen darf der Betrieb auch, wenn</p>
+          <ul className="m-0 mt-1 flex list-disc flex-col gap-1 pl-4">
+            {(law?.refusals ?? []).map((refusal) => (
+              <li key={refusal}>{refusal}.</li>
+            ))}
+          </ul>
+          <p className="m-0 mt-1.5 text-ink-muted">Ob das zutrifft, entscheidet der Betrieb.</p>
+        </div>
+      ) : null}
       {law?.note ? (
         <details className="mt-2.5 text-[13px] leading-[1.45]">
           <summary className="cursor-pointer text-ink-muted">Was das Gesetz noch sagt</summary>

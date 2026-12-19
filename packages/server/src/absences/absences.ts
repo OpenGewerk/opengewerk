@@ -287,7 +287,10 @@ async function withTerms<View extends AbsenceView>(
       row.state === 'requested' &&
       row.answerBy !== null &&
       todayInGermany() <= row.answerBy &&
-      educationLeaveKnowsArbitration(isFederalState(row.lawState) ? row.lawState : null)
+      educationLeaveKnowsArbitration(
+        isFederalState(row.lawState) ? row.lawState : null,
+        view.firstDay,
+      )
 
     if (rule !== null) {
       out.push({

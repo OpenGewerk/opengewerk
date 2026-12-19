@@ -366,6 +366,43 @@ describe('the leave for further education of a person', () => {
     expect(screen.getByText(law.note)).toBeTruthy()
     expect(screen.getByText('Nordrhein-Westfalen')).toBeTruthy()
     expect(screen.getByText('6 Monate, erfüllt seit 01.09.2023')).toBeTruthy()
+    // A server of the version before sends no grounds.
+    expect(screen.queryByText('Ablehnen darf der Betrieb auch, wenn')).toBeNull()
+  })
+
+  it('names the grounds the law gives for turning a request down (#1314)', async () => {
+    signedInAs('office')
+    serverSays('GET', '/absences/people/p-anna?year=2026', {
+      ...year,
+      education: {
+        ...education,
+        law: {
+          ...law,
+          smallEmployer: null,
+          refusals: [
+            'am 1. Januar weniger als 10 Personen beschäftigt sind',
+            'im Jahr schon 10 % der Bildungszeit genommen oder bewilligt sind',
+          ],
+        },
+      },
+    })
+    await personScreen()
+
+    const grounds = (await screen.findByText('Ablehnen darf der Betrieb auch, wenn')).parentElement
+
+    if (grounds === null) {
+      throw new Error('The grounds stand nowhere')
+    }
+
+    expect(
+      within(grounds)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'am 1. Januar weniger als 10 Personen beschäftigt sind.',
+      'im Jahr schon 10 % der Bildungszeit genommen oder bewilligt sind.',
+    ])
+    expect(within(grounds).getByText('Ob das zutrifft, entscheidet der Betrieb.')).toBeTruthy()
   })
 
   it('sends the state chosen for the person, and nothing for the state of the business', async () => {
@@ -604,6 +641,17 @@ describe('a request on site', () => {
       },
     })
     serverSays('POST', '/absences/mine', course('a-6', null), 201)
+    serverSays(
+      'GET',
+      '/absences/mine/days?firstDay=2026-11-16&lastDay=2026-11-16&startsAtNoon=false&endsAtNoon=false&kind=education_leave',
+      {
+        workingHalfDays: 2,
+        leaveHalfDays: 2,
+        holidays: 0,
+        restAfterHalfDays: -2,
+        education: { facts: { ...education, law: null, entitledHalfDays: 0 }, terms: null },
+      },
+    )
     render(inQueries(<LeaveRequest />))
 
     const choice = await screen.findByRole('radio', { name: /Bildungsurlaub/ })
@@ -615,6 +663,10 @@ describe('a request on site', () => {
     const user = userEvent.setup()
 
     await user.click(choice)
+    // Days before the law begins: from when it gives leave, and no "0 von 0 Tagen".
+    expect(
+      await screen.findByText('Bildungsurlaub gibt es hier ab dem 01.01.2027. Wähle Tage ab dann.'),
+    ).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Beantragen' }))
     await waitFor(() => {
       expect(

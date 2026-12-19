@@ -344,9 +344,20 @@ export interface StateLawEducationLeave extends StateLawEntry {
   readonly deemedGranted: EducationLeaveDeemedGranted
   /** The weeks of `deemedGranted`, none for `never`. */
   readonly deemedGrantedWeeks: number | null
+  /** What keeps a request from counting as granted although nobody answered. */
+  readonly deemedGrantedUnless: readonly EducationLeaveDeemedGrantedUnless[]
+  /** Whether someone taken on in the second year of a period of two has half of it. */
+  readonly halfInSecondYear: boolean
   /** Where the law says so, the size of an employer at which there is no claim. */
   readonly noClaim: EducationLeaveNoClaim | null
+  /** The grounds with a number the law names for turning a request down. */
+  readonly refusals: readonly EducationLeaveRefusal[]
 }
+
+/** That the arbitration board the law sets up was called. */
+export const educationLeaveDeemedGrantedUnless = ['arbitration'] as const
+
+export type EducationLeaveDeemedGrantedUnless = (typeof educationLeaveDeemedGrantedUnless)[number]
 
 /**
  * How the law counts a small employer: fewer people than the number, or at
@@ -359,6 +370,55 @@ export type EducationLeaveNoClaimComparison = (typeof educationLeaveNoClaimCompa
 export interface EducationLeaveNoClaim {
   readonly employees: number
   readonly comparison: EducationLeaveNoClaimComparison
+}
+
+/**
+ * What a law counts for a ground to turn a request down (opengewerk#1314):
+ * the people employed; the share of the leave everybody is entitled to in the
+ * year that is taken or granted; the share of the people who took leave in
+ * the year; the days of leave in the year for each person; or those days
+ * altogether.
+ */
+export const educationLeaveRefusalMeasures = [
+  'employees',
+  'entitlement_share',
+  'people_share',
+  'days_per_person',
+  'days',
+] as const
+
+export type EducationLeaveRefusalMeasure = (typeof educationLeaveRefusalMeasures)[number]
+
+/** Whether the ground holds below the threshold, from it on, or only above it. */
+export const educationLeaveRefusalComparisons = ['below', 'reached', 'exceeded'] as const
+
+export type EducationLeaveRefusalComparison = (typeof educationLeaveRefusalComparisons)[number]
+
+/**
+ * A ground to turn a request down, or to owe none, with the number the law
+ * names. What a law calls an urgent operational ground without a number is in
+ * the note and not here: nothing can be counted from it.
+ */
+export interface EducationLeaveRefusal {
+  /** Whether the employer may refuse, or there is no claim then. */
+  readonly effect: 'refusal' | 'no_claim'
+  readonly measure: EducationLeaveRefusalMeasure
+  readonly comparison: EducationLeaveRefusalComparison
+  /** So many, for each `per`: 10 of 100 in a share, 5 days for 2 people. */
+  readonly count: number
+  readonly per: number
+  /** Only for an employer with more people than this, where the law says so. */
+  readonly employersOver: number | null
+  /** Only for an employer with at most this many. */
+  readonly employersUpTo: number | null
+  /** The people the law counts: all employed, or those entitled to leave. */
+  readonly people: 'employed' | 'entitled'
+  /** The day of the year they are counted on, as month and day, where it names one. */
+  readonly countedOn: string | null
+  /** How part-timers count, by the hours of their week, where it says so. */
+  readonly partTime: readonly { readonly upToHours: number; readonly counts: number }[]
+  /** Apprentices: left out of the count, or not to be refused on this ground. */
+  readonly apprentices: 'not_counted' | 'not_refused' | null
 }
 
 // --- Loading and checking --------------------------------------------------
@@ -663,6 +723,25 @@ export function stateLawOf(files: {
         `Bildungsurlaub ${entry.key} (${entry.state}): ${entry.noClaim.comparison} ist kein Vergleich.`,
       )
     }
+    for (const unless of entry.deemedGrantedUnless) {
+      oneOf(
+        unless,
+        educationLeaveDeemedGrantedUnless,
+        `Bildungsurlaub ${entry.key} (${entry.state}): ${unless} ist keine Ausnahme von der Fiktion.`,
+      )
+    }
+    check(
+      entry.deemedGranted !== 'never' || entry.deemedGrantedUnless.length === 0,
+      `Bildungsurlaub ${entry.key} (${entry.state}): Eine Ausnahme von der Fiktion gibt es nur mit einer Fiktion.`,
+    )
+    check(
+      typeof entry.halfInSecondYear === 'boolean' &&
+        (!entry.halfInSecondYear || entry.periodStart === 'odd_year'),
+      `Bildungsurlaub ${entry.key} (${entry.state}): Den halben Anspruch im zweiten Jahr gibt es nur im Zeitraum ab einem ungeraden Jahr.`,
+    )
+    for (const refusal of entry.refusals) {
+      checkRefusal(refusal, `Bildungsurlaub ${entry.key} (${entry.state})`)
+    }
   }
 
   overlapping(files.inspections.entries, 'Prüfpflicht')
@@ -677,6 +756,78 @@ export function stateLawOf(files: {
     solar: files.solar.entries,
     educationLeave: files.educationLeave.entries,
   }
+}
+
+/** A ground to turn leave down, held against what its numbers can mean. */
+function checkRefusal(refusal: EducationLeaveRefusal, where: string): void {
+  oneOf(
+    refusal.effect,
+    ['refusal', 'no_claim'],
+    `${where}: ${refusal.effect} ist keine Folge eines Grundes.`,
+  )
+  oneOf(
+    refusal.measure,
+    educationLeaveRefusalMeasures,
+    `${where}: ${refusal.measure} ist nichts, was ein Grund zählt.`,
+  )
+  oneOf(
+    refusal.comparison,
+    educationLeaveRefusalComparisons,
+    `${where}: ${refusal.comparison} ist kein Vergleich eines Grundes.`,
+  )
+  oneOf(
+    refusal.people,
+    ['employed', 'entitled'],
+    `${where}: ${refusal.people} sind keine Personen, die ein Grund zählt.`,
+  )
+  check(
+    refusal.apprentices === null ||
+      refusal.apprentices === 'not_counted' ||
+      refusal.apprentices === 'not_refused',
+    `${where}: ${String(refusal.apprentices)} sagt nichts über Auszubildende.`,
+  )
+  check(
+    Number.isInteger(refusal.count) &&
+      refusal.count > 0 &&
+      Number.isInteger(refusal.per) &&
+      refusal.per > 0,
+    `${where}: Die Schwelle eines Grundes ist keine Zahl.`,
+  )
+  // A number of people or of days stands for itself; a share is at most all.
+  check(
+    (refusal.measure !== 'employees' && refusal.measure !== 'days') || refusal.per === 1,
+    `${where}: Eine Zahl von Personen oder Tagen hat keinen Anteil.`,
+  )
+  check(
+    (refusal.measure !== 'entitlement_share' && refusal.measure !== 'people_share') ||
+      refusal.count < refusal.per,
+    `${where}: Ein Anteil ist kleiner als das Ganze.`,
+  )
+  check(
+    (refusal.measure === 'employees') === (refusal.comparison === 'below'),
+    `${where}: Nur die Zahl der Beschäftigten zählt nach unten.`,
+  )
+  wholeOrNull(refusal.employersOver, `${where}: Die Größe des Betriebs ist keine Zahl.`)
+  wholeOrNull(refusal.employersUpTo, `${where}: Die Größe des Betriebs ist keine Zahl.`)
+  check(
+    refusal.employersOver === null ||
+      refusal.employersUpTo === null ||
+      refusal.employersOver < refusal.employersUpTo,
+    `${where}: Die Größe des Betriebs endet vor ihrem Anfang.`,
+  )
+  check(
+    refusal.countedOn === null || /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(refusal.countedOn),
+    `${where}: ${String(refusal.countedOn)} ist kein Stichtag.`,
+  )
+  check(
+    refusal.partTime.every(
+      (part, index) =>
+        part.upToHours > (refusal.partTime[index - 1]?.upToHours ?? 0) &&
+        part.counts > 0 &&
+        part.counts < 1,
+    ),
+    `${where}: Die Teilzeit zählt nicht als Anteil, aufsteigend nach Stunden.`,
+  )
 }
 
 /**

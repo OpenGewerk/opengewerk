@@ -4,7 +4,9 @@ import {
   educationLeaveAnnounceBy,
   educationLeaveAnswerBy,
   educationLeaveHalfDays,
+  educationLeaveKnowsArbitration,
   educationLeavePeriod,
+  educationLeaveRefusals,
   type EducationLeaveRule,
   educationLeaveRule,
   educationLeaveRuleAhead,
@@ -130,6 +132,10 @@ describe('the days of a period', () => {
     ).toBe(10)
     expect(educationLeaveHalfDays(rule('DE-MV'), 5, { period, joinedOn: '2025-01-01' })).toBe(20)
     expect(educationLeaveHalfDays(rule('DE-HB'), 5, { period, joinedOn: '2026-01-01' })).toBe(20)
+    // Not where the law that was read does not say so, though it counts from an odd year as well.
+    expect(
+      educationLeaveHalfDays(rule('DE-RP', '2026-02-01'), 5, { period, joinedOn: '2026-01-01' }),
+    ).toBe(20)
   })
 })
 
@@ -164,9 +170,14 @@ describe('the terms of a request', () => {
   })
 
   it('keep a last day counted back from the first day, on a weekend as well', () => {
-    expect(educationLeaveAnswerBy(rule('DE-SL'), '2026-10-01', '2026-12-06', () => true)).toBe(
-      '2026-11-22',
-    )
+    expect(
+      educationLeaveAnswerBy(
+        rule('DE-SL'),
+        '2026-10-01',
+        '2026-12-06',
+        (on) => on === '2026-11-22',
+      ),
+    ).toBe('2026-11-22')
   })
 
   it('count the weeks for an answer back from the first day', () => {
@@ -191,6 +202,7 @@ describe('the hint of a small employer', () => {
   it('names the size and the paragraph where the law has one', () => {
     expect(educationLeaveSmallEmployer(rule('DE-NW'))).toBe(
       'Ein Betrieb mit weniger als 10 Beschäftigten muss keinen Bildungsurlaub geben (§§ 3 bis 5 AWbG). ' +
+        'Keinen Anspruch gibt es auch, wenn bei höchstens 50 Beschäftigten im Jahr schon 10 % der Beschäftigten Bildungsurlaub genommen haben. ' +
         'Ob das hier zutrifft, entscheidet der Betrieb.',
     )
     expect(educationLeaveSmallEmployer(rule('DE-RP'))).toContain('höchstens 5 Beschäftigten')
@@ -198,5 +210,56 @@ describe('the hint of a small employer', () => {
 
   it('is none where the law has none', () => {
     expect(educationLeaveSmallEmployer(rule('DE-BW'))).toBeNull()
+  })
+})
+
+describe('the grounds to turn a request down (#1314)', () => {
+  it('are none where the law names no number', () => {
+    expect(educationLeaveRefusals(rule('DE-HB'))).toEqual([])
+    expect(educationLeaveRefusals(rule('DE-SH'))).toEqual([])
+  })
+
+  it('name the people, the day they are counted on, and how part-timers count', () => {
+    expect(educationLeaveRefusals(rule('DE-BW'))).toEqual([
+      'am 1. Januar weniger als 10 Personen beschäftigt sind (ohne Auszubildende; Teilzeit zählt bis 20 Stunden halb, bis 30 Stunden zu drei Vierteln)',
+      'im Jahr schon 10 % der Bildungszeit genommen oder bewilligt sind, die allen zusammen zusteht',
+    ])
+  })
+
+  it('tell a share that is exceeded from one that is reached, and who is not refused', () => {
+    expect(educationLeaveRefusals(rule('DE-HE'))).toEqual([
+      'im Jahr mehr als ein Drittel der Beschäftigten Bildungsurlaub genommen haben; das gilt nicht für Auszubildende',
+    ])
+    expect(educationLeaveRefusals(rule('DE-SN', '2027-06-01'))).toEqual([
+      'im Jahr mehr als 25 % der Beschäftigten Bildungsurlaub genommen haben; das gilt nicht für Auszubildende',
+    ])
+  })
+
+  it('are in steps by the size of the employer where the law has them', () => {
+    expect(educationLeaveRefusals(rule('DE-TH'))).toEqual([
+      'bei höchstens 25 Beschäftigten im Jahr schon 5 Tage genommen oder zugesagt sind',
+      'bei 26 bis 50 Beschäftigten die Tage im Jahr die Hälfte der Zahl der am 1. Januar Beschäftigten erreichen',
+      'bei mehr als 50 Beschäftigten die Tage im Jahr die Zahl der am 1. Januar Beschäftigten erreichen',
+    ])
+    expect(educationLeaveRefusals(rule('DE-BB'))[1]).toBe(
+      'bei höchstens 20 Berechtigten die Tage im Jahr das Eineinhalbfache der Zahl der Berechtigten erreichen',
+    )
+  })
+
+  it('stand with the small employer where they leave no claim at all', () => {
+    expect(educationLeaveRefusals(rule('DE-NW'))).toEqual([])
+    expect(educationLeaveSmallEmployer(rule('DE-NW'))).toContain(
+      'Keinen Anspruch gibt es auch, wenn bei höchstens 50 Beschäftigten im Jahr schon 10 % der Beschäftigten Bildungsurlaub genommen haben.',
+    )
+  })
+})
+
+describe('the arbitration board (#1314)', () => {
+  it('is known where the law of the day lets no request count as granted over it', () => {
+    expect(educationLeaveKnowsArbitration('DE-BW', '2026-06-01')).toBe(true)
+    // Before the version in the package, and in a state without such a board.
+    expect(educationLeaveKnowsArbitration('DE-BW', '2021-06-30')).toBe(false)
+    expect(educationLeaveKnowsArbitration('DE-NW', '2026-06-01')).toBe(false)
+    expect(educationLeaveKnowsArbitration(null, '2026-06-01')).toBe(false)
   })
 })

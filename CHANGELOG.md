@@ -9,12 +9,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Gründe für eine Ablehnung, Ausnahmen von der Bewilligung und der halbe Anspruch im zweiten Jahr stehen im Regelpaket
+  zum Bildungsurlaub als Felder (#1314). Die Akte einer Person nennt jetzt in jedem Land, wann der Betrieb außer aus
+  dringenden Gründen ablehnen darf, zum Beispiel in Thüringen gestaffelt nach der Größe des Betriebs. Bisher stand das
+  nur im Text, den eine Anwendung nicht auswerten kann, und welches Land eine Schiedsstelle kennt, stand im Code. Die
+  Zahlen rechnet OpenGewerk nicht nach: Wie viele Beschäftigte zählen, weiß der Betrieb.
 - Bildungsurlaub in Sachsen ab dem 01.01.2027 (#1297). Das Sächsische Qualifizierungszeitgesetz gibt drei Tage im
   Kalenderjahr, zum ersten Mal für 2027. Anzukündigen sind sie zwölf Wochen vorher, und ohne Ablehnung binnen vier Wochen
   gelten sie als erteilt; beides rechnet OpenGewerk jetzt wie bei den anderen Ländern aus. Weil die Ankündigung so lange vorher
   fällig ist, lässt sich ein Kurs für 2027 schon 2026 beantragen. In jedem Land, das die Wochen ab dem Antrag zählt, endet
-  die Frist für die Ablehnung außerdem nicht mehr an einem Wochenende oder Feiertag, sondern am nächsten Werktag (§ 193
-  BGB); vorher galt ein Antrag dann einen Tag zu früh als bewilligt. Bisher fehlte das Gesetz, weil das
+  die Frist für die Ablehnung außerdem nie an einem Wochenende oder Feiertag, sondern am nächsten Werktag (§ 193 BGB).
+  Sonst gälte ein Antrag zu früh als bewilligt. Bisher fehlte das Gesetz, weil das
   amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
   Prüfpflichten und Rauchwarnmelder aus dem amtlichen Text statt aus einer Abschrift; geändert hat sich an ihnen
   nichts. Fachlich abgenommen ist das alles noch nicht (#1296).
@@ -48,11 +53,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   nicht. Bisher musste ein Betrieb Bildungsurlaub als Urlaub oder gar nicht eintragen. Einschränkungen: Die Wartezeit
   zählt ab dem Eintritt in diesen Betrieb, nicht ab der ersten Arbeit in dem Land. Wo der Zeitraum mit dem ersten
   Bildungsurlaub beginnt (Brandenburg), folgen die Zeiträume danach ohne Lücke aufeinander. Ein Antrag, der erst nach
-  dem Tag gestellt wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Baden-Württemberg nennt den
-  Kleinbetrieb als Grund für eine Ablehnung, nicht als Ausschluss; das steht im Regelpaket nur als Text, den die Seite
-  unter „Was das Gesetz noch sagt“ zeigt (#1314). Dass dort die Bewilligung ohne Antwort entfällt, wenn die Schiedsstelle
+  dem Tag gestellt wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Nennt ein Gesetz Gründe für eine
+  Ablehnung mit einer Zahl, stehen sie in der Akte, etwa in Baden-Württemberg der Kleinbetrieb mit Stichtag und Zählung
+  der Teilzeit (#1314). Dass dort die Bewilligung ohne Antwort entfällt, wenn die Schiedsstelle
   angerufen ist, trägt das Büro am offenen Antrag ein, solange der letzte Tag für eine Antwort noch kommt: Danach gibt der
-  Lauf ihn nicht von selbst frei, und ablehnen bleibt möglich. Welche Länder das kennen, steht bis #1314 im Code. Fachlich abgenommen ist
+  Lauf ihn nicht von selbst frei, und ablehnen bleibt möglich. Fachlich abgenommen ist
   das Recht der Länder noch nicht, und die Seite sagt das.
 - Prüfpflichten des Landes und Rauchwarnmelder am Objekt (#1293). Ein Objekt kennt jetzt sein Bundesland, das die
   Postleitzahl setzt und das Büro ändern kann, und wahlweise die Gebäudeart eines Sonderbaus. Am Objekt stehen dann die

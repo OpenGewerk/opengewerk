@@ -19,7 +19,46 @@
       "noticeWeeks": 9,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 4,
-      "noClaim": null
+      "deemedGrantedUnless": ["arbitration"],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "employees",
+          "comparison": "below",
+          "count": 10,
+          "per": 1,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": "01-01",
+          "partTime": [
+            {
+              "upToHours": 20,
+              "counts": 0.5
+            },
+            {
+              "upToHours": 30,
+              "counts": 0.75
+            }
+          ],
+          "apprentices": "not_counted"
+        },
+        {
+          "effect": "refusal",
+          "measure": "entitlement_share",
+          "comparison": "reached",
+          "count": 10,
+          "per": 100,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "apprentices": null
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -37,7 +76,24 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 2,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "entitlement_share",
+          "comparison": "reached",
+          "count": 10,
+          "per": 100,
+          "employersOver": null,
+          "employersUpTo": 20,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "apprentices": null
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -55,7 +111,37 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 2,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 5,
+          "per": 2,
+          "employersOver": 20,
+          "employersUpTo": null,
+          "people": "entitled",
+          "countedOn": null,
+          "partTime": [],
+          "apprentices": null
+        },
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 3,
+          "per": 2,
+          "employersOver": null,
+          "employersUpTo": 20,
+          "people": "entitled",
+          "countedOn": null,
+          "partTime": [],
+          "apprentices": null
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -73,7 +159,10 @@
       "noticeWeeks": 4,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": []
     },
     {
       "key": "education_leave",
@@ -91,7 +180,10 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": []
     },
     {
       "key": "education_leave",
@@ -109,7 +201,24 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 3,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "people_share",
+          "comparison": "exceeded",
+          "count": 1,
+          "per": 3,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "apprentices": "not_refused"
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -127,7 +236,37 @@
       "noticeWeeks": 8,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": true,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 5,
+          "per": 2,
+          "employersOver": 20,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "apprentices": null
+        },
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 3,
+          "per": 2,
+          "employersOver": null,
+          "employersUpTo": 20,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "apprentices": null
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -145,7 +284,10 @@
       "noticeWeeks": 4,
       "deemedGranted": "before_start",
       "deemedGrantedWeeks": 2,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": []
     },
     {
       "key": "education_leave",
@@ -163,7 +305,24 @@
       "noticeWeeks": 8,
       "deemedGranted": "before_start",
       "deemedGrantedWeeks": 4,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 5,
+          "per": 2,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": "04-30",
+          "partTime": [],
+          "apprentices": null
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -181,10 +340,27 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 3,
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
       "noClaim": {
         "employees": 10,
         "comparison": "below"
-      }
+      },
+      "refusals": [
+        {
+          "effect": "no_claim",
+          "measure": "people_share",
+          "comparison": "reached",
+          "count": 10,
+          "per": 100,
+          "employersOver": null,
+          "employersUpTo": 50,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "apprentices": null
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -202,10 +378,27 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
       "noClaim": {
         "employees": 5,
         "comparison": "below"
-      }
+      },
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "exceeded",
+          "count": 1,
+          "per": 1,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": "04-30",
+          "partTime": [],
+          "apprentices": null
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -223,10 +416,27 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": true,
       "noClaim": {
         "employees": 5,
         "comparison": "at_most"
-      }
+      },
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 1,
+          "per": 1,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "entitled",
+          "countedOn": "04-30",
+          "partTime": [],
+          "apprentices": null
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -244,7 +454,24 @@
       "noticeWeeks": 6,
       "deemedGranted": "before_start",
       "deemedGrantedWeeks": 2,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "people_share",
+          "comparison": "exceeded",
+          "count": 1,
+          "per": 3,
+          "employersOver": null,
+          "employersUpTo": 9,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "apprentices": null
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -262,7 +489,24 @@
       "noticeWeeks": 12,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 4,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "people_share",
+          "comparison": "exceeded",
+          "count": 25,
+          "per": 100,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "apprentices": "not_refused"
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -280,10 +524,27 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
       "noClaim": {
         "employees": 5,
         "comparison": "below"
-      }
+      },
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 1,
+          "per": 1,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": "04-30",
+          "partTime": [],
+          "apprentices": null
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -301,7 +562,10 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": []
     },
     {
       "key": "education_leave",
@@ -319,10 +583,53 @@
       "noticeWeeks": 8,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 4,
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
       "noClaim": {
         "employees": 5,
         "comparison": "below"
-      }
+      },
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days",
+          "comparison": "reached",
+          "count": 5,
+          "per": 1,
+          "employersOver": null,
+          "employersUpTo": 25,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "apprentices": null
+        },
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 1,
+          "per": 2,
+          "employersOver": 25,
+          "employersUpTo": 50,
+          "people": "employed",
+          "countedOn": "01-01",
+          "partTime": [],
+          "apprentices": null
+        },
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 1,
+          "per": 1,
+          "employersOver": 50,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": "01-01",
+          "partTime": [],
+          "apprentices": null
+        }
+      ]
     }
   ]
 }

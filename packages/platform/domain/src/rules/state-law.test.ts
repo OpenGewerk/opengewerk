@@ -486,4 +486,81 @@ describe('a package of state law is refused when an entry is wrong', () => {
       ),
     ).toThrow(/Zeitraum/)
   })
+
+  it('refuses half a claim in a period that begins otherwise, and a way out of a grant nobody gets', () => {
+    expect(() =>
+      stateLawOf(
+        withEntries('educationLeave', [
+          { ...leave, periodYears: 1, periodStart: 'calendar_year', halfInSecondYear: true },
+        ]),
+      ),
+    ).toThrow(/halben Anspruch/)
+    expect(() =>
+      stateLawOf(
+        withEntries('educationLeave', [
+          {
+            ...leave,
+            deemedGranted: 'never',
+            deemedGrantedWeeks: null,
+            deemedGrantedUnless: ['arbitration'],
+          },
+        ]),
+      ),
+    ).toThrow(/Ausnahme von der Fiktion/)
+    expect(() =>
+      stateLawOf(withEntries('educationLeave', [{ ...leave, deemedGrantedUnless: ['weather'] }])),
+    ).toThrow(/weather ist keine Ausnahme/)
+  })
+
+  it('refuses a ground to turn leave down whose numbers mean nothing', () => {
+    const ground = {
+      effect: 'refusal',
+      measure: 'people_share',
+      comparison: 'exceeded',
+      count: 25,
+      per: 100,
+      employersOver: null,
+      employersUpTo: null,
+      people: 'employed',
+      countedOn: null,
+      partTime: [],
+      apprentices: null,
+    }
+    const withGround = (change: Record<string, unknown>) => () =>
+      stateLawOf(
+        withEntries('educationLeave', [{ ...leave, refusals: [{ ...ground, ...change }] }]),
+      )
+
+    expect(withGround({})).not.toThrow()
+
+    for (const [change, said] of [
+      [{ effect: 'maybe' }, /keine Folge/],
+      [{ measure: 'mood' }, /nichts, was ein Grund zählt/],
+      [{ comparison: 'around' }, /kein Vergleich eines Grundes/],
+      [{ people: 'customers' }, /keine Personen/],
+      [{ apprentices: 'welcome' }, /Auszubildende/],
+      [{ count: 0 }, /Schwelle/],
+      [{ per: 2.5 }, /Schwelle/],
+      [{ count: 100 }, /Anteil ist kleiner/],
+      [{ measure: 'days', count: 5, per: 2 }, /hat keinen Anteil/],
+      [{ comparison: 'below' }, /zählt nach unten/],
+      [{ measure: 'employees', comparison: 'reached', count: 10, per: 1 }, /zählt nach unten/],
+      [{ employersOver: 50, employersUpTo: 20 }, /endet vor ihrem Anfang/],
+      [{ employersUpTo: 2.5 }, /Größe des Betriebs/],
+      [{ countedOn: '30.04.' }, /kein Stichtag/],
+      [{ countedOn: '13-01' }, /kein Stichtag/],
+      [{ partTime: [{ upToHours: 20, counts: 1.5 }] }, /Teilzeit/],
+      [
+        {
+          partTime: [
+            { upToHours: 30, counts: 0.75 },
+            { upToHours: 20, counts: 0.5 },
+          ],
+        },
+        /Teilzeit/,
+      ],
+    ] as const) {
+      expect(withGround(change), JSON.stringify(change)).toThrow(said)
+    }
+  })
 })
