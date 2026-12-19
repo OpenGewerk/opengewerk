@@ -820,13 +820,13 @@ function checkRefusal(refusal: EducationLeaveRefusal, where: string): void {
     (refusal.measure === 'employees') === (refusal.comparison === 'below'),
     `${where}: Nur die Zahl der Beschäftigten zählt nach unten.`,
   )
-  wholeOrNull(refusal.employersOver, `${where}: Die Größe des Betriebs ist keine Zahl.`)
-  wholeOrNull(refusal.employersUpTo, `${where}: Die Größe des Betriebs ist keine Zahl.`)
+  wholeOrNull(refusal.employersOver, `${where}: Die Größe des Arbeitgebers ist keine Zahl.`)
+  wholeOrNull(refusal.employersUpTo, `${where}: Die Größe des Arbeitgebers ist keine Zahl.`)
   check(
     refusal.employersOver === null ||
       refusal.employersUpTo === null ||
       refusal.employersOver < refusal.employersUpTo,
-    `${where}: Die Größe des Betriebs endet vor ihrem Anfang.`,
+    `${where}: Die Größe des Arbeitgebers endet vor ihrem Anfang.`,
   )
   check(
     // In a year of 366 days, so that the 29th of February is one as well.

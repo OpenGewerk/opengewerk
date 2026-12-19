@@ -310,13 +310,26 @@ export function askedOn(row: Pick<Row, 'createdAt'>): IsoDate {
   return berlinClock(row.createdAt).day
 }
 
+/**
+ * The days that are holidays for the last day for an answer: the ones where
+ * the business is, or, until it says so, those of the state whose law sets the
+ * day. A person may have a state of their own before the business has one, and
+ * without holidays the request would count as granted a day early.
+ */
+export function answerHolidays(
+  setting: HolidaySetting | null,
+  rule: EducationLeaveRule,
+): (on: IsoDate) => boolean {
+  return holidaysOf(setting ?? { state: rule.state, local: [] })
+}
+
 /** The terms of a request under a rule, asked on a day. */
 export function termsOf(
   rule: EducationLeaveRule,
   span: { readonly firstDay: IsoDate },
   asked: IsoDate,
   joinedOn: IsoDate | null,
-  isHoliday: (on: IsoDate) => boolean,
+  setting: HolidaySetting | null,
 ): EducationLeaveTerms {
   const announceBy = educationLeaveAnnounceBy(rule, span.firstDay)
   const waitedOn = educationLeaveWaitedOn(rule, joinedOn)
@@ -324,7 +337,12 @@ export function termsOf(
   return {
     announceBy,
     late: asked > announceBy,
-    answerBy: educationLeaveAnswerBy(rule, asked, span.firstDay, isHoliday),
+    answerBy: educationLeaveAnswerBy(
+      rule,
+      asked,
+      span.firstDay,
+      answerHolidays(setting, rule),
+    ),
     early: waitedOn !== null && span.firstDay < waitedOn,
     source: rule.source,
     arbitration: false,

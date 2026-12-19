@@ -39,6 +39,7 @@ import {
 } from '../database/schema/index.js'
 import { todayInGermany } from '../today.js'
 import {
+  answerHolidays,
   askedOn,
   educationFacts,
   type EducationLeaveFacts,
@@ -266,7 +267,7 @@ async function withTerms<View extends AbsenceView>(
   views: readonly View[],
   rows: readonly Row[],
 ): Promise<View[]> {
-  const isHoliday = holidaysOf(await holidaySettingOf(tx))
+  const setting = await holidaySettingOf(tx)
   const out: View[] = []
 
   for (const view of views) {
@@ -296,7 +297,7 @@ async function withTerms<View extends AbsenceView>(
       out.push({
         ...view,
         terms: {
-          ...termsOf(rule, view, askedOn(row), person.joinedOn, isHoliday),
+          ...termsOf(rule, view, askedOn(row), person.joinedOn, setting),
           answerBy: row.answerBy,
           arbitration,
         },
@@ -931,7 +932,7 @@ export async function requestLeave(
       rule,
       todayInGermany(),
       values.firstDay,
-      holidaysOf(await holidaySettingOf(tx)),
+      answerHolidays(await holidaySettingOf(tx), rule),
     )
     lawState = rule.state
   }
@@ -1196,7 +1197,7 @@ async function countFor(
         terms:
           rule === null
             ? null
-            : termsOf(rule, values, todayInGermany(), person.joinedOn, isHoliday),
+            : termsOf(rule, values, todayInGermany(), person.joinedOn, setting),
       },
     }
   }

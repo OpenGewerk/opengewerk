@@ -236,6 +236,30 @@ describe('a request for leave for further education', () => {
     }
   })
 
+  it('counts the holidays of the state whose law it is while the business has set none', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-03-01T09:00:00Z') })
+
+    try {
+      await admin.query('update holiday_settings set deleted_at = now()')
+      await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-BW' }, office)
+
+      const counted = await get(
+        '/absences/mine/days?kind=education_leave&firstDay=2027-10-04&lastDay=2027-10-05',
+        anna,
+      )
+      const asked = await send('post', '/absences/mine', course('2027-10-04', '2027-10-05'), anna)
+
+      // Four weeks after the 1st of March 2027 is Easter Monday.
+      expect(counted).toMatchObject({ education: { terms: { answerBy: '2027-03-30' } } })
+      expect(await answerByOf(asked.id)).toBe('2027-03-30')
+      await send('delete', `/absences/mine/${asked.id}`, {}, anna)
+    } finally {
+      await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+      await admin.query('update holiday_settings set deleted_at = null')
+      vi.useRealTimers()
+    }
+  })
+
   it('takes from its period only the days within it', async () => {
     // Thursday 30.12.2027 to Tuesday 04.01.2028: two working days in 2027, two in 2028.
     const asked = await send('post', '/absences/mine', course('2027-12-30', '2028-01-04'), anna)

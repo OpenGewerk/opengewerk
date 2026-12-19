@@ -132,10 +132,10 @@ describe('the days of a period', () => {
     ).toBe(10)
     expect(educationLeaveHalfDays(rule('DE-MV'), 5, { period, joinedOn: '2025-01-01' })).toBe(20)
     expect(educationLeaveHalfDays(rule('DE-HB'), 5, { period, joinedOn: '2026-01-01' })).toBe(20)
-    // Not where the law that was read does not say so, though it counts from an odd year as well.
+    // The law of Rhineland-Palatinate until February 2026 halved it as well.
     expect(
       educationLeaveHalfDays(rule('DE-RP', '2026-02-01'), 5, { period, joinedOn: '2026-01-01' }),
-    ).toBe(20)
+    ).toBe(10)
   })
 })
 
@@ -248,12 +248,14 @@ describe('the grounds to turn a request down (#1314)', () => {
       'bei mehr als 20 Beschäftigten die Tage im Jahr das Zweieinhalbfache der Zahl der Beschäftigten erreichen',
       'bei höchstens 20 Beschäftigten die Tage im Jahr das Eineinhalbfache der Zahl der Beschäftigten erreichen',
     ])
-    expect(educationLeaveRefusals(rule('DE-NI'))).toEqual([])
+    expect(educationLeaveRefusals(rule('DE-NI'))).toEqual([
+      'die Tage im Jahr das Zweieinhalbfache der Zahl der am 30. April Berechtigten erreichen',
+    ])
     expect(educationLeaveRefusals(rule('DE-NI', '2027-06-01'))).toEqual([
       'die Tage im Jahr das Zweieinhalbfache der Zahl der am 30. April Beschäftigten erreichen',
     ])
     expect(educationLeaveRefusals(rule('DE-RP', '2026-02-01'))).toEqual([
-      'die Tage im Jahr die Zahl der am 30. April Beschäftigten übersteigen',
+      'die Tage im Jahr die Zahl der am 30. April Berechtigten erreichen',
     ])
     expect(educationLeaveRefusals(rule('DE-RP'))).toEqual([
       'die Tage im Jahr die Zahl der am 30. April Berechtigten erreichen',

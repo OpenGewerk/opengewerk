@@ -79,8 +79,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Anlagen nach dem Bauordnungsrecht, die Rauchwarnmelder der Landesbauordnungen, die Solarpflicht und der
   Bildungsurlaub, je Land mit Fundstelle, Gesetz und dem Tag, ab dem und bis zu dem es gilt. Bisher stand nur das
   Feiertagsrecht für alle Länder bereit, das Bauordnungsrecht nur für Baden-Württemberg in der Haustechnik. Gelesen
-  und gegengelesen ist an der amtlichen Quelle des Landes, mit einer Ausnahme, die der Eintrag selbst nennt: Das alte
-  Bildungsfreistellungsgesetz von Rheinland-Pfalz steht aus der Übersicht des Landesamts. Ob jemand eine Angabe fachlich abgenommen hat, sagt sie selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
+  und gegengelesen ist an der amtlichen Quelle des Landes. Ob jemand eine Angabe fachlich abgenommen hat, sagt sie selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
   mit festem Ende ausläuft, legt der Workflow „Regelpakete erneuern“ ein Issue an. Die Feiertage liest die
   Handwerkersoftware jetzt von dort; das übrige Recht hat einen eigenen Einstieg
   (`@opengewerk/platform-domain/state-law`), und was sie daraus macht, kommt mit #1293 bis #1295 in Phase 3.

@@ -281,10 +281,10 @@
       "state": "DE-NI",
       "validFrom": "1991-01-25",
       "validUntil": "2026-12-31",
-      "source": "§§ 2 und 8 NBildUG",
+      "source": "§§ 2, 3 und 8 NBildUG",
       "law": "Niedersächsisches Bildungsurlaubsgesetz (NBildUG) in der Fassung vom 25. Januar 1991 (Nds. GVBl. S. 29), zuletzt geändert durch Gesetz vom 17. Dezember 1999 (Nds. GVBl. S. 430)",
       "reviewed": false,
-      "note": "Fünf Arbeitstage im Kalenderjahr, der Rest des Vorjahres im laufenden Jahr nutzbar, mit Zustimmung bis zu vier Jahre für eine zusammenhängende Veranstaltung. Mitteilung in der Regel mindestens vier Wochen vorher schriftlich; hat der Arbeitgeber eine rechtzeitig mitgeteilte Teilnahme nicht spätestens zwei Wochen vor Beginn schriftlich abgelehnt, gilt der Bildungsurlaub als bewilligt (§ 8 Abs. 4). Gilt bis 31.12.2026; danach das NBildZG.",
+      "note": "Fünf Arbeitstage im Kalenderjahr, der Rest des Vorjahres im laufenden Jahr nutzbar, mit Zustimmung bis zu vier Jahre für eine zusammenhängende Veranstaltung. Mitteilung in der Regel mindestens vier Wochen vorher schriftlich; hat der Arbeitgeber eine rechtzeitig mitgeteilte Teilnahme nicht spätestens zwei Wochen vor Beginn schriftlich abgelehnt, gilt der Bildungsurlaub als bewilligt (§ 8 Abs. 4). Abgelehnt werden kann auch, sobald die in Anspruch genommenen Tage im Jahr das Zweieinhalbfache der am 30. April Berechtigten erreichen (§ 3). Gilt bis 31.12.2026; danach das NBildZG.",
       "days": 5,
       "periodYears": 1,
       "periodStart": "calendar_year",
@@ -295,7 +295,22 @@
       "deemedGrantedUnless": [],
       "halfInSecondYear": false,
       "noClaim": null,
-      "refusals": []
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 5,
+          "per": 2,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "entitled",
+          "countedOn": "04-30",
+          "partTime": [],
+          "withoutApprentices": false,
+          "notAgainst": []
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -377,10 +392,10 @@
       "state": "DE-RP",
       "validFrom": "1993-03-30",
       "validUntil": "2026-02-28",
-      "source": "BFG Rheinland-Pfalz",
+      "source": "§§ 2 und 5 BFG",
       "law": "Bildungsfreistellungsgesetz (BFG) vom 30. März 1993, zuletzt geändert durch Gesetz vom 19. Dezember 2012; außer Kraft mit dem Inkrafttreten des LBZG am 1. März 2026",
       "reviewed": false,
-      "note": "Zehn Arbeitstage in zwei Jahren ab dem 1. Januar eines ungeraden Jahres, verfallen danach. Abgelehnt werden kann, wenn die bewilligten Tage die Zahl der am 30. April Beschäftigten übersteigen; unter fünf Beschäftigten besteht kein Anspruch. Auszubildende: fünf Tage je Ausbildungsjahr für gesellschaftspolitische Weiterbildung. Gelesen nur in der Übersicht des Landesamts für Soziales, Jugend und Versorgung (Stand Oktober 2025); das Landesportal führt das abgelöste Gesetz nicht mehr.",
+      "note": "Zehn Arbeitstage für jeden Zeitraum zweier Kalenderjahre ab dem 1. Januar eines ungeraden Jahres; wer in einem geraden Jahr eintritt, hat in diesem Jahr fünf (§ 2 Abs. 1). Kein Anspruch bei einem Arbeitgeber, der in der Regel nicht mehr als fünf Personen ständig beschäftigt, Teilzeit anteilig (§ 2 Abs. 4). In der Regel mindestens sechs Wochen vorher schriftlich mit Nachweis der Anerkennung (§ 5 Abs. 1); abgelehnt werden kann, sobald die in Anspruch genommenen Tage im Jahr die Zahl der am 30. April Berechtigten erreichen (§ 5 Abs. 2), oder bei zwingenden Belangen, dann in der Regel mindestens drei Wochen vor Beginn (§ 5 Abs. 3); nach einer solchen Ablehnung geht der Anspruch in den nächsten Zeitraum über. Auszubildende: fünf Tage je Ausbildungsjahr für gesellschaftspolitische Weiterbildung. Gelesen in „Weiterbildung & Bildungsfreistellung in Rheinland-Pfalz, Gesetze und Verordnungen“ (masffj.rlp.de, Datei von 2024, Seiten 57 bis 60).",
       "days": 10,
       "periodYears": 2,
       "periodStart": "odd_year",
@@ -389,21 +404,21 @@
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
       "deemedGrantedUnless": [],
-      "halfInSecondYear": false,
+      "halfInSecondYear": true,
       "noClaim": {
         "employees": 5,
-        "comparison": "below"
+        "comparison": "at_most"
       },
       "refusals": [
         {
           "effect": "refusal",
           "measure": "days_per_person",
-          "comparison": "exceeded",
+          "comparison": "reached",
           "count": 1,
           "per": 1,
           "employersOver": null,
           "employersUpTo": null,
-          "people": "employed",
+          "people": "entitled",
           "countedOn": "04-30",
           "partTime": [],
           "withoutApprentices": false,

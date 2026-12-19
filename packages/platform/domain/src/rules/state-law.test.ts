@@ -158,14 +158,17 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
 
   it('reads the size of a small employer as the law says it, fewer than or at most', () => {
     const [newer] = inForce(shippedStateLaw.educationLeave, 'DE-RP', '2026-03-01')
+    const [older] = inForce(shippedStateLaw.educationLeave, 'DE-RP', '2026-02-28')
     const [thuringia] = inForce(shippedStateLaw.educationLeave, 'DE-TH', today)
 
-    if (newer === undefined || thuringia === undefined) {
+    if (newer === undefined || older === undefined || thuringia === undefined) {
       throw new Error('Rhineland-Palatinate and Thuringia have leave for further education.')
     }
 
     expect(educationLeaveWithoutClaim(newer, 5)).toBe(true)
     expect(educationLeaveWithoutClaim(newer, 5.5)).toBe(false)
+    expect(educationLeaveWithoutClaim(older, 5)).toBe(true)
+    expect(educationLeaveWithoutClaim(older, 5.5)).toBe(false)
     expect(educationLeaveWithoutClaim(thuringia, 4.5)).toBe(true)
     expect(educationLeaveWithoutClaim(thuringia, 5)).toBe(false)
   })
@@ -549,7 +552,7 @@ describe('a package of state law is refused when an entry is wrong', () => {
       [{ comparison: 'below' }, /zählt nach unten/],
       [{ measure: 'employees', comparison: 'reached', count: 10, per: 1 }, /zählt nach unten/],
       [{ employersOver: 50, employersUpTo: 20 }, /endet vor ihrem Anfang/],
-      [{ employersUpTo: 2.5 }, /Größe des Betriebs/],
+      [{ employersUpTo: 2.5 }, /Größe des Arbeitgebers/],
       [{ countedOn: '30.04.' }, /kein Stichtag/],
       [{ countedOn: '13-01' }, /kein Stichtag/],
       [{ countedOn: '02-30' }, /kein Stichtag/],
