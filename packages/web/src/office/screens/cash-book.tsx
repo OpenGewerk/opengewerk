@@ -728,11 +728,11 @@ function EntryDialog({
 
     try {
       await post()
-      const wasOpen = request.written(entry)
+      const stillHere = request.written(entry)
 
       cashChanged(queries)
 
-      if (wasOpen) {
+      if (stillHere) {
         onClose()
       }
     } catch (error) {

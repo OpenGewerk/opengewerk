@@ -189,8 +189,11 @@ describe('a request for money', () => {
     expect(other).not.toHaveBeenCalled()
   })
 
-  it('tells a try that comes back late that the booking was settled before it', async () => {
-    const open = form('refund late yes')
+  it('tells a try that comes back late that its form is gone, with nothing left to close', async () => {
+    const open: ReturnType<typeof form> = form('refund late yes', () => {
+      // As a dialog does that the list closes.
+      open.unmount()
+    })
     const body = { key: open.result.current.key, amountCents: 2_500 }
 
     act(() => {
@@ -198,23 +201,44 @@ describe('a request for money', () => {
       open.result.current.failed(body, silence)
       open.result.current.sending(body, booking('eine Buchung'))
     })
+
+    const { written } = open.result.current
+
     await act(() => sendAgain(body.key))
 
-    let wasOpen = true
+    let stillHere = true
 
     act(() => {
-      wasOpen = open.result.current.written(body)
+      stillHere = written(body)
     })
-    // Closed by then, the form must not close the one somebody opened since.
-    expect(wasOpen).toBe(false)
+    expect(stillHere).toBe(false)
+  })
 
-    const next = { key: open.result.current.key, amountCents: 2_500 }
+  it('closes the form that sent one again, also where the try before it was answered first', () => {
+    const first = form('refund two yes')
+    const body = { key: first.result.current.key, amountCents: 2_500 }
 
     act(() => {
-      open.result.current.sending(next, booking('eine Buchung'))
-      wasOpen = open.result.current.written(next)
+      first.result.current.sending(body, booking('eine Buchung'))
     })
-    expect(wasOpen).toBe(true)
+
+    const late = first.result.current.written
+
+    first.unmount()
+
+    const next = form('refund two yes')
+
+    act(() => {
+      next.result.current.sending(body, booking('eine Buchung'))
+      late(body)
+    })
+
+    let stillHere = false
+
+    act(() => {
+      stillHere = next.result.current.written(body)
+    })
+    expect(stillHere).toBe(true)
   })
 
   it('tells a form nothing it says itself, written or refused', () => {

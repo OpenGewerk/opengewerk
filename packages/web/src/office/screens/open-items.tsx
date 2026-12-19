@@ -938,11 +938,11 @@ export function PaymentDialog({
 
     try {
       await post()
-      const wasOpen = request.written(body)
+      const stillHere = request.written(body)
 
       paymentsChanged(queries)
 
-      if (wasOpen) {
+      if (stillHere) {
         onDone()
       }
     } catch (error) {
@@ -1286,11 +1286,11 @@ export function SetOffDialog({
 
     try {
       await post()
-      const wasOpen = request.written(body)
+      const stillHere = request.written(body)
 
       paymentsChanged(queries)
 
-      if (wasOpen) {
+      if (stillHere) {
         onDone()
       }
     } catch (error) {
@@ -1515,11 +1515,11 @@ export function RefundDialog({
 
     try {
       await post()
-      const wasOpen = request.written(body)
+      const stillHere = request.written(body)
 
       paymentsChanged(queries)
 
-      if (wasOpen) {
+      if (stillHere) {
         onDone()
       }
     } catch (error) {
@@ -1754,11 +1754,11 @@ export function ClaimSetOffDialog({
 
     try {
       await post()
-      const wasOpen = request.written(body)
+      const stillHere = request.written(body)
 
       paymentsChanged(queries)
 
-      if (wasOpen) {
+      if (stillHere) {
         onDone()
       }
     } catch (error) {
@@ -2010,11 +2010,11 @@ export function ClaimRepaymentDialog({
 
     try {
       await post()
-      const wasOpen = request.written(body)
+      const stillHere = request.written(body)
 
       paymentsChanged(queries)
 
-      if (wasOpen) {
+      if (stillHere) {
         onDone()
       }
     } catch (error) {
