@@ -466,6 +466,29 @@ describe('the requests for deletion (#845)', () => {
     expect(within(row('Familie Wolff')).queryByRole('button')).toBeNull()
   })
 
+  it.each([
+    ['open_credit', 'Erst nach dem Guthaben'],
+    ['cash_with_technician', 'Erst nach dem Bargeld'],
+    ['open_claim', 'Erst nach der Forderung'],
+  ])('say what the answer waits for when %s alone holds the customer', async (kind, sentence) => {
+    const waiting = requests.find((view) => view.holds.some((hold) => hold.kind === 'open_job'))
+
+    if (waiting === undefined) {
+      throw new Error('No request waits for a job.')
+    }
+
+    signedInAs('owner')
+    overview(
+      true,
+      [],
+      [],
+      [{ ...waiting, holds: [{ kind, until: null }] } as (typeof requests)[number]],
+    )
+    render(inQueries(<PrivacyScreen />))
+
+    expect((await screen.findAllByText(sentence)).length).toBeGreaterThan(0)
+  })
+
   it('restrict a customer after a question', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) })
 

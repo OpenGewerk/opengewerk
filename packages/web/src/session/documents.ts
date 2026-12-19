@@ -164,6 +164,8 @@ export function cancelDocument(id: string, reversing?: GoingBack): Promise<Recor
 export interface GoingBack {
   readonly reversing: readonly string[]
   readonly credits: Readonly<Record<string, number>>
+  /** What of a claim on the customer opens again with each (#1318). Missing from an older server. */
+  readonly claims?: Readonly<Record<string, number>>
 }
 
 /**

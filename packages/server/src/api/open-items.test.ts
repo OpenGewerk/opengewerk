@@ -1754,6 +1754,45 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     ).toBe(gross)
   })
 
+  it('refuses a claim set off against a claim without waiting for it (#1318)', async () => {
+    const { of } = await entangled()
+    const [first, second] = [newId<'payment'>(), newId<'payment'>()]
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at, refunds_kept)
+         values ('${first}', '${of.id}', '${of.customerId}', 5000, '${today}', 'outside', '${today}', now(), true),
+                ('${second}', '${of.id}', '${of.customerId}', 5000, '${today}', 'outside', '${today}', now(), true);
+       insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ('${of.id}', '${first}', 'refund', 2000, '${today}'), ('${of.id}', '${second}', 'refund', 2000, '${today}');
+       commit;`,
+    )
+
+    // The other way round at the same moment, as it holds its own side.
+    const other = hold(database, of.id, (tx) =>
+      tx.execute(sql`select 1 from payments where id = ${second} for no key update`),
+    )
+
+    await other.open
+
+    const setting = Promise.resolve(
+      http()
+        .post(`/payments/${first}/claim-set-offs`)
+        .set('x-test-identity', of.office)
+        .send({ claimPaymentId: second, amountCents: 1_000, on: today }),
+    )
+    const answer = await Promise.race([
+      setting,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ])
+
+    expect(answer?.status).toBe(422)
+    expect((answer?.body as { message?: string } | undefined)?.message).toContain('storniert')
+    other.release()
+    await other.done
+    await setting
+  })
+
   it('says of a payment to the bank that covers a claim that the claim is open again (#1318)', async () => {
     const { of, final, payment } = await entangled()
     const claimed = newId<'payment'>()
@@ -1778,13 +1817,31 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
       .set('x-test-identity', of.office)
       .send({})
       .expect(409)
-    const { credits, message } = asked.body as { credits: Record<string, number>; message: string }
+    const { message, ...going } = asked.body as {
+      message: string
+      reversing: string[]
+      credits: Record<string, number>
+      claims: Record<string, number>
+    }
 
-    expect(message).toMatch(/Verrechnet waren davon 20,00\s€ mit einer Forderung an den Kunden/)
+    expect(message).toMatch(
+      /Davon sind 20,00\s€ mit einer Forderung an den Kunden verrechnet; um diesen Betrag ist sie danach wieder offen/,
+    )
+    expect(going.claims).toEqual({ [payment.id]: 2_000 })
+
+    // Confirmed without the claim, as before it was covered, it asks again.
+    for (const claims of [undefined, { [payment.id]: 0 }]) {
+      await http()
+        .post(`/documents/${final.id}/cancellation`)
+        .set('x-test-identity', of.office)
+        .send({ reversing: going.reversing, credits: going.credits, claims })
+        .expect(409)
+    }
+
     await http()
       .post(`/documents/${final.id}/cancellation`)
       .set('x-test-identity', of.office)
-      .send({ reversing: [payment.id], credits })
+      .send({ reversing: going.reversing, credits: going.credits, claims: going.claims })
       .expect(201)
 
     const items = (await openItemsOf(of)) as unknown as {

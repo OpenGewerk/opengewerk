@@ -105,7 +105,11 @@ export async function openItems(customerId?: string): Promise<OpenItems> {
 
   // An answer without its lists is no empty list: read as one, a payment
   // would go wholly to the credit.
-  if (!Array.isArray(answer?.invoices) || !Array.isArray(answer.credits)) {
+  if (
+    !Array.isArray(answer?.invoices) ||
+    !Array.isArray(answer.credits) ||
+    (answer.claims !== undefined && !Array.isArray(answer.claims))
+  ) {
     throw new Error('Die offenen Posten kamen unvollständig an.')
   }
 

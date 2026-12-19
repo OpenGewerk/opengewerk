@@ -385,13 +385,13 @@ describe('the cash book', () => {
     // and the dialog still stands for the note it was opened on.
     serverSays('GET', '/cash-book?month=2026-10', {
       ...october,
+      // Shown once the answer is taken over, which the test waits for.
+      todayCents: 12_345,
       notes: october.notes.map((note) => ({ ...note, version: 3 })),
     })
     await person.click(confirm())
     await within(dialog).findByText('Inzwischen storniert.')
-    await waitFor(() => {
-      expect(calls.filter((call) => call.path === '/cash-book?month=2026-10').length).toBe(2)
-    })
+    await screen.findAllByText(/^123,45\s€$/)
     await person.click(confirm())
     await waitFor(() => {
       expect(writes()).toHaveLength(2)

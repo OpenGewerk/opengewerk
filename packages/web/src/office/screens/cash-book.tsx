@@ -1076,7 +1076,8 @@ function ReverseDialog({
         `Eintrag Nr. ${String(line.number)} vom ${date(line.on)}, ${line.label} über ${euros(Math.abs(line.amountCents))}. ` +
           'Das Storno schreibt eine Gegenzeile mit der nächsten Nummer und dem heutigen Tag und bucht zurück. Die Zeile ' +
           'bleibt stehen. Ist aus der Zahlung einer Zeile schon Guthaben zurückgezahlt, bleibt die Rückzahlung stehen und ' +
-          'wird eine Forderung an den Kunden; gab sie mit einer Rechnungskorrektur Umsatzsteuer zurück, wird nicht storniert. Würde ' +
+          'wird eine Forderung an den Kunden; gab sie mit einer Rechnungskorrektur Umsatzsteuer zurück, wird nicht storniert. Deckt die Zahlung eine ' +
+          'Forderung an den Kunden, ist die danach wieder offen. Würde ' +
           'der Bestand nach einer Zeile unter null fallen, wird nicht storniert. Eine Rückzahlung, die schon überwiesen, aber ' +
           'noch nicht erfasst ist, zuerst erfassen.'}
     </Confirm>

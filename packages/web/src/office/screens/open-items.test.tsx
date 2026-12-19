@@ -1172,7 +1172,7 @@ describe('the open items', () => {
             claimPaymentId: 'p-5',
             amountCents: 2_000,
             on: '2026-10-09',
-            key: expect.any(String),
+            key: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
           },
         },
       ])
@@ -1290,10 +1290,59 @@ describe('the open items', () => {
         {
           path: '/payments/p-5/repayments',
           method: 'POST',
-          body: { amountCents: 2_500, receivedOn: '2026-10-09', key: expect.any(String) },
+          body: {
+            amountCents: 2_500,
+            receivedOn: '2026-10-09',
+            key: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+          },
         },
       ])
     })
+  })
+
+  it('take a repayment of a day before the reversal, and none without a day (#1318)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+    serverSays('GET', '/payments/open-items?customerId=c-2', {
+      invoices: [],
+      credits: [],
+      claims: [claim],
+      bankAccount: '1200',
+    })
+    serverSays('POST', '/payments/p-5/repayments', {}, 201)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Zahlung zur Forderung an Hausverwaltung Süd GmbH erfassen',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung zur Forderung erfassen' })
+    const day = within(dialog).getByLabelText(/^Eingegangen am/)
+
+    await person.clear(day)
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+    expect(await within(dialog).findByText(/wann die Zahlung eingegangen ist/)).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+
+    await person.type(day, '2026-09-01')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'POST').map((call) => call.body)).toMatchObject(
+        [{ amountCents: 2_000, receivedOn: '2026-09-01' }],
+      )
+    })
+  })
+
+  it('show nothing on an answer whose claims are no list (#1318)', async () => {
+    signedInAs()
+    serverSays('GET', '/payments/open-items', { ...items, claims: {} })
+    mount()
+
+    expect(await screen.findByText(/lassen sich ohne Verbindung nicht anzeigen/)).toBeDefined()
   })
 
   it('say of a claim covered in the meantime that the money becomes credit (#1318)', async () => {
@@ -1335,7 +1384,11 @@ describe('the open items', () => {
         {
           path: '/payments/p-5/repayments',
           method: 'POST',
-          body: { amountCents: 2_500, receivedOn: '2026-10-09', key: expect.any(String) },
+          body: {
+            amountCents: 2_500,
+            receivedOn: '2026-10-09',
+            key: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+          },
         },
       ])
     })

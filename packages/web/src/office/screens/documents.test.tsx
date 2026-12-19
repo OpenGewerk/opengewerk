@@ -2190,6 +2190,7 @@ describe('cancelling an invoice', () => {
               'stornieren. Noch einmal „Jetzt stornieren“ drücken, dann storniert das Storno sie mit.',
             reversing: ['p-7'],
             credits: { 'p-7': 0 },
+            claims: { 'p-7': 2_000 },
           },
         }
       }
@@ -2217,7 +2218,11 @@ describe('cancelling an invoice', () => {
       expect(bodies).toHaveLength(2)
     })
     expect(bodies[0]).toBeUndefined()
-    expect(bodies[1]).toEqual({ reversing: ['p-7'], credits: { 'p-7': 0 } })
+    expect(bodies[1]).toEqual({
+      reversing: ['p-7'],
+      credits: { 'p-7': 0 },
+      claims: { 'p-7': 2_000 },
+    })
 
     // Asked to try again, the next press confirms the same payments.
     expect(await screen.findByText(/Bitte gleich noch einmal stornieren/)).toBeDefined()
@@ -2226,7 +2231,11 @@ describe('cancelling an invoice', () => {
     await waitFor(() => {
       expect(bodies).toHaveLength(3)
     })
-    expect(bodies[2]).toEqual({ reversing: ['p-7'], credits: { 'p-7': 0 } })
+    expect(bodies[2]).toEqual({
+      reversing: ['p-7'],
+      credits: { 'p-7': 0 },
+      claims: { 'p-7': 2_000 },
+    })
   })
 
   it('leaves the invoice in the books as cancelled, with nothing more to do on it', async () => {

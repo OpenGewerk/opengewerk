@@ -1199,6 +1199,7 @@ describe('cash noted at a job', () => {
     expect(after.lines.map((line) => [line.kind, line.amountCents, line.invoiceNumber])).toEqual([
       ['handover', 25_000, null],
     ])
+    expect(after.lines[0]?.text).not.toContain(open.number)
   })
 
   it('refuses a note that is more than the invoice still asks of a customer not restricted', async () => {
@@ -1572,6 +1573,40 @@ describe('cash noted at a job', () => {
     expect(covered).toEqual([{ amount_cents: 2_000 }])
   })
 
+  it('covers a claim with money that came back before the line was reversed (#1318)', async () => {
+    const of = await business('Elektro Siebenunddreißig GmbH')
+    const noted = await note(of, 'jonas', 5_000)
+    const line = (
+      await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: null, on: yesterday, version: 1 })
+        .expect(201)
+    ).body as { id: string; paymentId: string }
+
+    await http()
+      .post(`/payments/${line.paymentId}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, on: yesterday })
+      .expect(201)
+    await http()
+      .post(`/cash-book/${line.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    const repaid = await http()
+      .post(`/payments/${line.paymentId}/repayments`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, receivedOn: yesterday, key: newId<'payment'>() })
+      .expect(201)
+
+    // In on its own day, and on the claim from the day there is one.
+    expect(repaid.body).toMatchObject({
+      payment: { receivedOn: yesterday },
+      allocations: [{ kind: 'claim', amountCents: 2_000, allocatedOn: today }],
+    })
+  })
+
   it('waits for the customer being marked deleted, and then gives him no credit at a covered claim (#1318)', async () => {
     const of = await business('Elektro Vierunddreißig GmbH')
     const noted = await note(of, 'jonas', 5_000)
@@ -1609,8 +1644,12 @@ describe('cash noted at a job', () => {
 
     const paying = Promise.resolve(repay(2_500))
 
-    await untilWaiting(admin, paying)
-    deleting.release()
+    try {
+      await untilWaiting(admin, paying)
+    } finally {
+      deleting.release()
+    }
+
     await deleting.done
 
     const answer = await paying
@@ -1868,16 +1907,49 @@ describe('cash noted at a job', () => {
         .set('x-test-identity', of.office)
         .send({})
         .expect(409)
-      const { reversing, credits } = asked.body as {
+      const { reversing, credits, claims } = asked.body as {
         reversing: string[]
         credits: Record<string, number>
+        claims: Record<string, number>
       }
 
-      await http()
-        .post(`/documents/${final.id}/cancellation`)
-        .set('x-test-identity', of.office)
-        .send({ reversing, credits })
-        .expect(201)
+      // Recorded again, the cash covers its claim again: none opens.
+      expect(Object.values(claims)).toEqual([0])
+
+      const cancel = () =>
+        Promise.resolve(
+          http()
+            .post(`/documents/${final.id}/cancellation`)
+            .set('x-test-identity', of.office)
+            .send({ reversing, credits }),
+        )
+      // Whoever records money for the claim holds it: asked to try again,
+      // before anything is written, rather than wait for it.
+      const recording = heldOpen(database, of.id, (tx) =>
+        tx.execute(sql`select 1 from payments where id = ${owedLine.paymentId} for no key update`),
+      )
+
+      await recording.open
+
+      const waiting = cancel()
+
+      try {
+        const answer = await Promise.race([
+          waiting,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+        ])
+
+        expect(answer?.status).toBe(409)
+        expect((answer?.body as { message?: string } | undefined)?.message).toContain(
+          'noch einmal stornieren',
+        )
+      } finally {
+        recording.release()
+        await recording.done
+        await waiting
+      }
+
+      expect((await cancel()).status).toBe(201)
 
       // The payment in its place covers the claim as the old one did, and only
       // the rest of it is credit.

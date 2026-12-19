@@ -2729,13 +2729,14 @@ describe('deleting a customer whose claim a credit covered (#1318)', () => {
     await record(customer).expect(201)
     await erase(customer).expect(201)
 
-    const { rows } = await admin.query<{ payments: number; name: string }>(
+    const { rows } = await admin.query<{ payments: number; kept: number; name: string }>(
       `select (select count(*)::int from payments where id = any($1)) as payments,
+              (select count(*)::int from payments where id = any($1) and refunds_kept) as kept,
               (select name from customers where id = $2) as name`,
       [[reversed, covering], customer],
     )
 
-    expect(rows).toEqual([{ payments: 2, name: 'Gelöschter Kunde' }])
+    expect(rows).toEqual([{ payments: 2, kept: 1, name: 'Gelöschter Kunde' }])
 
     const allocations = await admin.query<{
       payment_id: string

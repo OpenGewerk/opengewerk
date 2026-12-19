@@ -1864,13 +1864,14 @@ export async function setOffClaim(
   // a final invoice holds the old payment when it covers its claims again: a
   // reversed payment is never a credit, so every set-off locks in that order.
   // Only a claim is locked, so that two that name each other's credit as a
-  // claim do not lock in a circle.
+  // claim do not lock in a circle, and none from a reversed payment, which is
+  // refused below: two claims that name each other would close one.
   const { payment, creditCents } = await lockedPayment(tx, paymentId)
-  const [claimed] = await tx
+  const named = tx
     .select()
     .from(payments)
     .where(and(eq(payments.id, input.claimPaymentId as never), eq(payments.refundsKept, true)))
-    .for('no key update')
+  const [claimed] = await (payment.reversedAt === null ? named.for('no key update') : named)
   // Sent again after a lost answer: what the first request wrote.
   const replay =
     key === null
@@ -1992,7 +1993,11 @@ export async function repayClaim(
 ): Promise<RecordedPayment> {
   const [claimed] = isUuid(claimPaymentId)
     ? await tx
-        .select({ id: payments.id, customerId: payments.customerId })
+        .select({
+          id: payments.id,
+          customerId: payments.customerId,
+          reversedOn: payments.reversedOn,
+        })
         .from(payments)
         .where(and(eq(payments.id, claimPaymentId as never), eq(payments.refundsKept, true)))
     : []
@@ -2096,6 +2101,9 @@ export async function repayClaim(
     return recorded
   }
 
+  // Paid back before the line was reversed, the money came in on its day and
+  // covers the claim from the day there is one.
+  const receivedOn = input.receivedOn as IsoDate
   const allocation = await setOffClaim(
     tx,
     tenantId,
@@ -2103,7 +2111,10 @@ export async function repayClaim(
     {
       claimPaymentId: claimed.id,
       amountCents: covering,
-      on: input.receivedOn,
+      on:
+        claimed.reversedOn !== null && receivedOn < claimed.reversedOn
+          ? claimed.reversedOn
+          : receivedOn,
       key: recorded.payment.id,
     },
     today,
