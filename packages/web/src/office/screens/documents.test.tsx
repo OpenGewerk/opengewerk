@@ -2238,6 +2238,53 @@ describe('cancelling an invoice', () => {
     })
   })
 
+  it('confirms nothing on a refusal whose claims are no amounts (#1318)', async () => {
+    const bodies: unknown[] = []
+
+    serverSays('POST', '/documents/d-1/cancellation', (body) => {
+      bodies.push(body)
+
+      if (bodies.length === 1) {
+        return {
+          status: 409,
+          body: {
+            message:
+              'Die Zahlung vom 01.10.2026 über 2.128,93 € bezahlte auch eine Abschlagsrechnung, ' +
+              'die diese Schlussrechnung abzieht, und lässt sich deshalb nur zusammen mit ihr ' +
+              'stornieren. Noch einmal „Jetzt stornieren“ drücken, dann storniert das Storno sie mit.',
+            reversing: ['p-7'],
+            credits: { 'p-7': 0 },
+            claims: { 'p-7': '2000' },
+          },
+        }
+      }
+
+      return {
+        status: 409,
+        body: {
+          message:
+            'Gleichzeitig wird an dieser Zahlung gearbeitet. Bitte gleich noch einmal stornieren.',
+        },
+      }
+    })
+
+    await mount('/belege/d-1', { documents: [invoice], document_lines: [line('l-1', 1)] })
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Stornieren' }))
+    await person.click(screen.getByRole('button', { name: 'Jetzt stornieren' }))
+
+    expect(await screen.findByText(/nur zusammen mit ihr stornieren/)).toBeDefined()
+
+    await person.click(screen.getByRole('button', { name: 'Jetzt stornieren' }))
+
+    await waitFor(() => {
+      expect(bodies).toHaveLength(2)
+    })
+    expect(bodies[0]).toBeUndefined()
+    expect(bodies[1]).toBeUndefined()
+  })
+
   it('leaves the invoice in the books as cancelled, with nothing more to do on it', async () => {
     const { head, lines } = stornoOf(invoice)
 

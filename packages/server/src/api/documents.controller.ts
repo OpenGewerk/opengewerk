@@ -2504,7 +2504,7 @@ function takenAlongSentence(
           : ' Danach die Zahlungen neu erfassen.'
       : '') +
     (claimedCents > 0
-      ? ` Davon sind ${centsFormat.format(claimedCents / 100)} mit einer Forderung an den Kunden verrechnet; um diesen Betrag ist sie danach wieder offen.`
+      ? ` Davon sind ${centsFormat.format(claimedCents / 100)} mit einer Forderung an den Kunden verrechnet; dieser Betrag ist danach wieder offen.`
       : '') +
     (cash
       ? ' Eine Barzahlung erfasst das Storno selbst neu, als Guthaben des Kunden, mit einer Neubuchung und einem Storno im Kassenbuch.'

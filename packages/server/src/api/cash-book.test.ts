@@ -782,7 +782,7 @@ describe('cash noted at a job', () => {
     const stale = await take({ version }).expect(422)
 
     expect((stale.body as { message: string }).message).toContain(
-      'inzwischen entgegengenommen und die Zeile im Kassenbuch storniert',
+      'Der Vermerk hat sich geändert, seit der Dialog geöffnet wurde',
     )
 
     // A page from before names no version.
@@ -1165,10 +1165,37 @@ describe('cash noted at a job', () => {
 
     expect(noted.receipt?.outcome).toBe('applied')
 
+    // An invoice of somebody else, which the note of this one does not show.
+    const neighbour = await http()
+      .post('/customers')
+      .set('x-test-identity', of.office)
+      .send({ kind: 'private', name: 'Familie Nachbar', ...invoiceable })
+      .expect(201)
+    const neighbourId = (neighbour.body as { id: string }).id
+    const nextDoor = await http()
+      .post('/jobs')
+      .set('x-test-identity', of.office)
+      .send({ customerId: neighbourId, kind: 'project', designation: 'Zählerschrank' })
+      .expect(201)
+    const theirs = await invoice({
+      ...of,
+      customerId: neighbourId,
+      jobId: (nextDoor.body as { id: string }).id,
+    })
+
     await restrict(of)
 
     // No list shows his invoices, the dialog of the note does.
-    expect(await openOf(of, open.id)).toBe(0)
+    const everywhere = await http()
+      .get('/payments/open-items')
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    expect(
+      (everywhere.body as { invoices: { documentId: string }[] }).invoices.map(
+        (item) => item.documentId,
+      ),
+    ).toEqual([theirs.id])
 
     const listed = await http()
       .get(`/cash-notes/${noted.id}/invoices`)

@@ -1247,7 +1247,8 @@ export async function recordPayment(
 
     const open = await openOf(tx, invoice)
     // Cash in hand of a restricted customer (#1289): what goes beyond the
-    // invoice is credit. An invoice paid off in the meantime takes nothing.
+    // invoice is credit. An invoice paid off in the meantime is refused below
+    // like for anybody else: the office chose it, and chooses again.
     const asked =
       recordedAgain?.upToOpen === true && share.amountCents > open && open > 0
         ? { ...share, amountCents: open }

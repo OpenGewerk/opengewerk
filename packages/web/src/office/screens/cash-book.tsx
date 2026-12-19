@@ -1006,7 +1006,7 @@ function TakeDialog({
             <p className="m-0 rounded-[4px] bg-surface-sunken px-[11px] py-[9px] text-[13px] leading-normal">
               Der Kunde ist nach einer Löschanfrage gesperrt. Das Geld kommt auf eine seiner offenen
               Rechnungen; was darüber hinausgeht oder ohne Rechnung entgegengenommen wird, ist sein
-              Guthaben und wird ihm zurückgezahlt.
+              Guthaben und wird ihm zurückgezahlt oder mit einer Forderung an ihn verrechnet.
             </p>
           ) : null}
           {/* Taken without the invoices of the customer known, the money would

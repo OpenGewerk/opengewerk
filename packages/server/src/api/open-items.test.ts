@@ -1825,7 +1825,7 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     }
 
     expect(message).toMatch(
-      /Davon sind 20,00\s€ mit einer Forderung an den Kunden verrechnet; um diesen Betrag ist sie danach wieder offen/,
+      /Davon sind 20,00\s€ mit einer Forderung an den Kunden verrechnet; dieser Betrag ist danach wieder offen/,
     )
     expect(going.claims).toEqual({ [payment.id]: 2_000 })
 

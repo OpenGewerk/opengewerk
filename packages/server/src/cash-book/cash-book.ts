@@ -833,7 +833,7 @@ export async function takeCashNote(
 
   if (note.version !== input.version) {
     throw new CashBookRefused(
-      'Dieses Geld wurde inzwischen entgegengenommen und die Zeile im Kassenbuch storniert. Schließe den Dialog, sieh dir das Storno an und öffne ihn dann neu.',
+      'Der Vermerk hat sich geändert, seit der Dialog geöffnet wurde, etwa weil das Geld entgegengenommen und die Zeile storniert wurde. Schließe den Dialog, sieh im Kassenbuch nach und öffne ihn dann neu.',
     )
   }
 

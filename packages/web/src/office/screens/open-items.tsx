@@ -1536,14 +1536,16 @@ export function ClaimSetOffDialog({
   const [sent, setSent] = useState<string | null>(null)
   const [chosen, setChosen] = useState('')
   const [amount, setAmount] = useState<string | null>(null)
-  // The credit an amount was typed for: once another one comes first, the
-  // amount would land on it.
-  const [amountFor, setAmountFor] = useState<string | null>(null)
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const paymentId = chosen || credits[0]?.paymentId || ''
-  const credit = credits.find((each) => each.paymentId === paymentId)
+  // The first one proposed stays the one chosen, also when the list comes back
+  // in another order: what was looked at is what is set off.
+  if (chosen === '' && credits[0] !== undefined) {
+    setChosen(credits[0].paymentId)
+  }
+
+  const credit = credits.find((each) => each.paymentId === chosen)
   // The claim as the server holds it now: covered in the meantime, it is gone.
   const current = open.isSuccess
     ? (open.data.claims ?? []).find((each) => each.paymentId === claim.paymentId)
@@ -1570,21 +1572,10 @@ export function ClaimSetOffDialog({
       return
     }
 
-    if (amount !== null && amountFor !== null && amountFor !== paymentId) {
-      setAmount(null)
-      setAmountFor(null)
-      setProblem(
-        'Das Guthaben, für das der Betrag eingetragen war, ist nicht mehr da. Bitte Guthaben und Betrag prüfen.',
-      )
-
-      return
-    }
-
     // Used up elsewhere, while the customer still has another one.
     if (chosen !== '' && credit === undefined && credits.length > 0) {
       setChosen('')
       setAmount(null)
-      setAmountFor(null)
       setProblem('Das gewählte Guthaben ist nicht mehr da. Bitte Guthaben und Betrag prüfen.')
 
       return
@@ -1691,7 +1682,6 @@ export function ClaimSetOffDialog({
               value={shown}
               onChange={(event) => {
                 setAmount(event.target.value)
-                setAmountFor(paymentId)
                 setProblem(null)
               }}
             />
@@ -1765,12 +1755,15 @@ export function ClaimRepaymentDialog({
   const [key] = useState(uuidv7)
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof repayClaim>[1] | null>(null)
-  const [amount, setAmount] = useState(() => centsAsInput(claim.openCents))
+  const [typed, setTyped] = useState<string | null>(null)
   // The claim as the server holds it now: covered in the meantime, it is gone.
   const current = open.isSuccess
     ? (open.data.claims ?? []).find((each) => each.paymentId === claim.paymentId)
     : claim
   const openCents = current?.openCents ?? 0
+  // What is still open, as long as nobody typed what came in; covered in the
+  // meantime, there is nothing to propose.
+  const amount = typed ?? (openCents > 0 ? centsAsInput(openCents) : '')
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -1801,7 +1794,7 @@ export function ClaimRepaymentDialog({
         : null) ??
       // Also a day before the reversal: the money can have come back first.
       (on === '' ? 'Bitte eintragen, wann die Zahlung eingegangen ist.' : null) ??
-      (on > today() ? 'Der Tag liegt nicht in der Zukunft.' : null)
+      (on > today() ? 'Der Tag darf nicht in der Zukunft liegen.' : null)
 
     setProblem(found)
 
@@ -1850,7 +1843,7 @@ export function ClaimRepaymentDialog({
               disabled={unclear !== null}
               value={amount}
               onChange={(event) => {
-                setAmount(event.target.value)
+                setTyped(event.target.value)
                 setProblem(null)
               }}
             />

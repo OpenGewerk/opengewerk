@@ -1209,7 +1209,7 @@ describe('the open items', () => {
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
-  it('ask again when the credit an amount was typed for no longer comes first (#1318)', async () => {
+  it('keep the credit that was shown first when another one comes before it (#1318)', async () => {
     signedInAs()
     serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
     serverSays('GET', '/payments/open-items?customerId=c-2', {
@@ -1232,11 +1232,6 @@ describe('the open items', () => {
 
     await within(dialog).findByRole('option', { name: /aus der Zahlung vom 30\.09\.2026/ })
 
-    const amount = within(dialog).getByLabelText(/Betrag in Euro/)
-
-    await person.clear(amount)
-    await person.type(amount, '10')
-
     // Another credit comes first now, and the one before is still there.
     serverSays('GET', '/payments/open-items?customerId=c-2', {
       invoices: [],
@@ -1246,12 +1241,14 @@ describe('the open items', () => {
     })
     await client.invalidateQueries()
     await within(dialog).findByRole('option', { name: /aus der Zahlung vom 02\.10\.2026/ })
+    serverSays('POST', '/payments/p-9/claim-set-offs', {}, 201)
     await person.click(within(dialog).getByRole('button', { name: 'Verrechnen' }))
 
-    expect(
-      await within(dialog).findByText(/für das der Betrag eingetragen war, ist nicht mehr da/),
-    ).toBeDefined()
-    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
+        '/payments/p-9/claim-set-offs',
+      ])
+    })
   })
 
   it('record at a claim what the customer paid back, also more than is open (#1318)', async () => {
@@ -1298,6 +1295,46 @@ describe('the open items', () => {
         },
       ])
     })
+  })
+
+  it('propose for a repayment what is still open, and nothing once the claim is covered (#1318)', async () => {
+    const open = (claims: unknown[]) => {
+      serverSays('GET', '/payments/open-items?customerId=c-2', {
+        invoices: [],
+        credits: [],
+        claims,
+        bankAccount: '1200',
+      })
+    }
+
+    signedInAs()
+    serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+    open([{ ...claim, openCents: 500 }])
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Zahlung zur Forderung an Hausverwaltung Süd GmbH erfassen',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Zahlung zur Forderung erfassen' })
+    const amount = within(dialog).getByLabelText(/Betrag in Euro/) as HTMLInputElement
+
+    // The list behind it still says 20,00 €.
+    await waitFor(() => {
+      expect(amount.value).toBe('5,00')
+    })
+    open([])
+    await client.invalidateQueries()
+    await waitFor(() => {
+      expect(amount.value).toBe('')
+    })
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+    expect(await within(dialog).findByText(/in Euro und Cent über null/)).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
   it('take a repayment of a day before the reversal, and none without a day (#1318)', async () => {

@@ -1198,11 +1198,7 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
     ],
   })
 
-  if (
-    ((claimNoted['receipts'] ?? []) as { outcome?: string }[]).some(
-      (taken) => taken.outcome !== 'applied',
-    )
-  ) {
+  if ((claimNoted['receipts'] as { outcome?: string }[] | undefined)?.[0]?.outcome !== 'applied') {
     throw new Error(
       `The sample note of the claim was not taken: ${JSON.stringify(claimNoted['receipts'])}`,
     )
