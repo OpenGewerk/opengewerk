@@ -45,6 +45,7 @@ import {
 import { openItems } from '../../session/open-items.js'
 import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
+import { UnansweredBookings } from '../unanswered-bookings.js'
 import { openItemsKey, paymentsChanged } from './open-items.js'
 
 /**
@@ -186,6 +187,7 @@ export function CashBookScreen() {
           </span>
         }
       />
+      {mayWrite ? <UnansweredBookings /> : null}
       {!mayRead ? <Empty>Das Kassenbuch sieht, wer Zahlungen sehen darf.</Empty> : null}
       {mayRead && book.isPending ? (
         <p className="text-[13px] text-ink-muted">Wird geladen.</p>

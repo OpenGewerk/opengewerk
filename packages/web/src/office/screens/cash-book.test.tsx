@@ -525,6 +525,29 @@ describe('the cash book', () => {
     expect(second?.body).toEqual(first?.body)
   })
 
+  it('says in the book that a line without an answer was refused, once its dialog is left', async () => {
+    signedInAs()
+    serverSays('POST', '/cash-book', { message: '' }, 503)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
+
+    await person.selectOptions(within(dialog).getByLabelText(/^Art/), 'contribution')
+    await person.type(within(dialog).getByLabelText(/^Betrag in Euro/), '50,00')
+    await person.click(within(dialog).getByRole('button', { name: 'Eintragen und buchen' }))
+    await within(dialog).findByRole('button', { name: 'Noch einmal senden' })
+    await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+    serverSays('POST', '/cash-book', { message: 'Der Monat ist festgeschrieben.' }, 422)
+    await person.click(await screen.findByRole('button', { name: /noch einmal senden$/ }))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Nicht gebucht: Der Monat ist festgeschrieben.',
+    )
+  })
+
   it('asks in the next form whether a line without an answer goes again or is another one', async () => {
     signedInAs()
     mount()

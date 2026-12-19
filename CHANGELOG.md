@@ -212,8 +212,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Seite verlassen, während die Anfrage noch lief, wusste das neu geöffnete Formular davon nichts. Wer alles noch einmal
   eingab, buchte das Geld womöglich zweimal. Jetzt nennt das Formular die offene Anfrage und lässt die Wahl: „Noch einmal
   senden“ schickt genau dieselbe, und doppelt gebucht wird dabei nichts; „Neue Buchung“ beginnt eine weitere. Das gilt für
-  Zahlungen, Verrechnungen, Rückzahlungen, Forderungen und das Kassenbuch. Unter „Offene Posten“ steht jede Buchung ohne
-  Antwort in einer Liste, mit Kunde oder Rechnung, auch wenn die Zeile verschwunden ist, an der sie entstand.
+  Zahlungen, Verrechnungen, Rückzahlungen, Forderungen und das Kassenbuch. Unter „Offene Posten“, im Kassenbuch und in der Kundenakte steht
+  jede Buchung ohne Antwort in einer Liste, mit Kunde oder Rechnung, auch wenn die Zeile verschwunden ist, an der sie entstand.
   Einschränkung: Gemerkt wird die Anfrage bis zum Neuladen der Seite.
 - Eine Zahlung, die schon gebucht ist, wird bei der Wiederholung auch dann beantwortet, wenn ihr Kunde inzwischen als
   gelöscht markiert oder nach einer Löschanfrage gesperrt ist (#1318). Bisher kam auf die Wiederholung ein Nein, und das

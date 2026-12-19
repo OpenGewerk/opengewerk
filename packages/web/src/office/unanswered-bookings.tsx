@@ -16,7 +16,9 @@ const line =
  * The bookings nobody knows the fate of (#1318), as the board "Offene Posten,
  * Buchungen ohne Antwort" draws them: each can be sent again as it was, also
  * when the line it was made at is gone. One the server then refuses says so
- * until somebody has read it. Nothing shows while there are none.
+ * until somebody has read it. Shown wherever such a booking is made in a
+ * dialog: at the open items, in the cash book and in the file of a customer.
+ * Nothing shows while there are none.
  */
 export function UnansweredBookings() {
   const unanswered = useUnanswered()

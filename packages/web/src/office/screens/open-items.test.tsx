@@ -1765,6 +1765,29 @@ describe('the open items', () => {
     expect(list.queryByRole('alert')).toBeNull()
   })
 
+  it('say at the customer as well that a booking without an answer was refused (#1318)', async () => {
+    const path = '/payments/p-9/refunds'
+
+    signedInAs()
+    serverSays('POST', path, { message: '' }, 503)
+    mount(undefined, 'card')
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zurückzahlen' }))
+
+    const dialog = await screen.findByRole('dialog')
+
+    await person.click(within(dialog).getByRole('button', { name: 'Rückzahlung buchen' }))
+    await within(dialog).findByText(/Ob die Anfrage angekommen ist, ist offen/)
+    await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+    serverSays('POST', path, { message: 'Aus dieser Zahlung ist kein Guthaben mehr da.' }, 422)
+    await person.click(await screen.findByRole('button', { name: /noch einmal senden$/ }))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Nicht gebucht: Aus dieser Zahlung ist kein Guthaben mehr da.',
+    )
+  })
+
   it('closes the dialog that still shows a booking once the list settled it (#1318)', async () => {
     const path = '/payments/p-9/refunds'
 

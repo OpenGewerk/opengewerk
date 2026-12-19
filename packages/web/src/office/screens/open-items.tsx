@@ -2289,153 +2289,159 @@ export function OpenItemsCard({ customerId }: { readonly customerId: string }) {
   const single = credits.length === 1 ? credits[0] : undefined
 
   return (
-    <Panel title="Offene Posten">
-      <div className="flex flex-col gap-[9px]">
-        <Facts>
-          <Fact label="Offen">{euros(openCents)}</Fact>
-          <Fact label="Guthaben">{euros(creditCents)}</Fact>
-          {claims.length > 0 ? <Fact label="Forderung">{euros(claimCents)}</Fact> : null}
-        </Facts>
-        {invoices.length + credits.length + claims.length > 0 ? (
-          <ul className="text-[13px] text-ink">
-            {invoices.map((invoice) => (
-              <li key={invoice.documentId} className="border-b border-row py-1.5">
-                <div className="flex items-baseline gap-2">
-                  <Link
-                    to={`/belege/${invoice.documentId}`}
-                    className="text-copper-text underline underline-offset-2"
+    <>
+      {/* A booking refused after its dialog was left says so here as well. */}
+      {mayWrite ? <UnansweredBookings /> : null}
+      <Panel title="Offene Posten">
+        <div className="flex flex-col gap-[9px]">
+          <Facts>
+            <Fact label="Offen">{euros(openCents)}</Fact>
+            <Fact label="Guthaben">{euros(creditCents)}</Fact>
+            {claims.length > 0 ? <Fact label="Forderung">{euros(claimCents)}</Fact> : null}
+          </Facts>
+          {invoices.length + credits.length + claims.length > 0 ? (
+            <ul className="text-[13px] text-ink">
+              {invoices.map((invoice) => (
+                <li key={invoice.documentId} className="border-b border-row py-1.5">
+                  <div className="flex items-baseline gap-2">
+                    <Link
+                      to={`/belege/${invoice.documentId}`}
+                      className="text-copper-text underline underline-offset-2"
+                    >
+                      {invoice.number ?? 'ohne Nummer'}
+                    </Link>
+                    <span className="grow" />
+                    <span className="numeric whitespace-nowrap font-semibold">
+                      {euros(invoice.openCents)}
+                    </span>
+                  </div>
+                  <div
+                    className={`text-[12px] ${invoice.overdueDays !== null ? 'text-conflict' : 'text-ink-faint'}`}
                   >
-                    {invoice.number ?? 'ohne Nummer'}
-                  </Link>
-                  <span className="grow" />
-                  <span className="numeric whitespace-nowrap font-semibold">
-                    {euros(invoice.openCents)}
-                  </span>
-                </div>
-                <div
-                  className={`text-[12px] ${invoice.overdueDays !== null ? 'text-conflict' : 'text-ink-faint'}`}
-                >
-                  {`${documentKindLabel[invoice.kind]}${
-                    invoice.overdueDays !== null
-                      ? `, überfällig seit ${days(invoice.overdueDays)}`
-                      : invoice.dueOn
-                        ? `, fällig ${date(invoice.dueOn)}`
-                        : ''
-                  }`}
-                </div>
-              </li>
-            ))}
-            {credits.map((credit) => (
-              <li key={credit.paymentId} className="border-b border-row py-1.5">
-                <div className="flex items-baseline gap-2">
-                  <span>Guthaben</span>
-                  <span className="grow" />
-                  <span className="numeric whitespace-nowrap font-semibold text-done">
-                    {euros(-credit.creditCents)}
-                  </span>
-                </div>
-                <div className="text-[12px] text-ink-faint">
-                  {`aus der Zahlung vom ${date(credit.receivedOn)}`}
-                  {credit.restricted ? <RestrictedMark /> : null}
-                </div>
-                {mayWrite && credits.length > 1 ? (
-                  <div className="mt-1.5">
-                    <CreditActions
-                      credit={credit}
-                      onSetOff={(chosen) => {
-                        setAsking({ kind: 'set-off', credit: chosen })
-                      }}
-                      onRefund={(chosen) => {
-                        setAsking({ kind: 'refund', credit: chosen })
-                      }}
-                    />
+                    {`${documentKindLabel[invoice.kind]}${
+                      invoice.overdueDays !== null
+                        ? `, überfällig seit ${days(invoice.overdueDays)}`
+                        : invoice.dueOn
+                          ? `, fällig ${date(invoice.dueOn)}`
+                          : ''
+                    }`}
                   </div>
-                ) : null}
-              </li>
-            ))}
-            {claims.map((claim) => (
-              <li key={claim.paymentId} className="border-b border-row py-1.5">
-                <div className="flex items-baseline gap-2">
-                  <span>Forderung</span>
-                  <span className="grow" />
-                  <span className="numeric whitespace-nowrap font-semibold">
-                    {euros(claim.openCents)}
-                  </span>
-                </div>
-                <div className="text-[12px] text-ink-faint">
-                  {claimNote(claim)}
-                  {claim.restricted ? <RestrictedMark /> : null}
-                </div>
-                {mayWrite ? (
-                  <div className="mt-1.5">
-                    <CoverAction
-                      claim={claim}
-                      onCover={(chosen) => {
-                        setAsking({ kind: 'claim', claim: chosen })
-                      }}
-                      onRepay={(chosen) => {
-                        setAsking({ kind: 'repay', claim: chosen })
-                      }}
-                    />
+                </li>
+              ))}
+              {credits.map((credit) => (
+                <li key={credit.paymentId} className="border-b border-row py-1.5">
+                  <div className="flex items-baseline gap-2">
+                    <span>Guthaben</span>
+                    <span className="grow" />
+                    <span className="numeric whitespace-nowrap font-semibold text-done">
+                      {euros(-credit.creditCents)}
+                    </span>
                   </div>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-[13px] leading-[1.45] text-ink-muted">Nichts offen, kein Guthaben.</p>
-        )}
-        {mayWrite ? (
-          <div className="flex flex-wrap gap-1.5">
-            {single ? (
-              <>
-                {single.restricted ? null : (
+                  <div className="text-[12px] text-ink-faint">
+                    {`aus der Zahlung vom ${date(credit.receivedOn)}`}
+                    {credit.restricted ? <RestrictedMark /> : null}
+                  </div>
+                  {mayWrite && credits.length > 1 ? (
+                    <div className="mt-1.5">
+                      <CreditActions
+                        credit={credit}
+                        onSetOff={(chosen) => {
+                          setAsking({ kind: 'set-off', credit: chosen })
+                        }}
+                        onRefund={(chosen) => {
+                          setAsking({ kind: 'refund', credit: chosen })
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+              {claims.map((claim) => (
+                <li key={claim.paymentId} className="border-b border-row py-1.5">
+                  <div className="flex items-baseline gap-2">
+                    <span>Forderung</span>
+                    <span className="grow" />
+                    <span className="numeric whitespace-nowrap font-semibold">
+                      {euros(claim.openCents)}
+                    </span>
+                  </div>
+                  <div className="text-[12px] text-ink-faint">
+                    {claimNote(claim)}
+                    {claim.restricted ? <RestrictedMark /> : null}
+                  </div>
+                  {mayWrite ? (
+                    <div className="mt-1.5">
+                      <CoverAction
+                        claim={claim}
+                        onCover={(chosen) => {
+                          setAsking({ kind: 'claim', claim: chosen })
+                        }}
+                        onRepay={(chosen) => {
+                          setAsking({ kind: 'repay', claim: chosen })
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[13px] leading-[1.45] text-ink-muted">
+              Nichts offen, kein Guthaben.
+            </p>
+          )}
+          {mayWrite ? (
+            <div className="flex flex-wrap gap-1.5">
+              {single ? (
+                <>
+                  {single.restricted ? null : (
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        setAsking({ kind: 'set-off', credit: single })
+                      }}
+                    >
+                      Verrechnen
+                    </Button>
+                  )}
                   <Button
                     size="small"
                     onClick={() => {
-                      setAsking({ kind: 'set-off', credit: single })
+                      setAsking({ kind: 'refund', credit: single })
                     }}
                   >
-                    Verrechnen
+                    Zurückzahlen
                   </Button>
-                )}
-                <Button
-                  size="small"
-                  onClick={() => {
-                    setAsking({ kind: 'refund', credit: single })
-                  }}
-                >
-                  Zurückzahlen
-                </Button>
-              </>
-            ) : null}
-            <Button
-              size="small"
-              icon={Plus}
-              onClick={() => {
-                setAsking({ kind: 'payment', customerId })
-              }}
-            >
-              Zahlung erfassen
-            </Button>
-          </div>
+                </>
+              ) : null}
+              <Button
+                size="small"
+                icon={Plus}
+                onClick={() => {
+                  setAsking({ kind: 'payment', customerId })
+                }}
+              >
+                Zahlung erfassen
+              </Button>
+            </div>
+          ) : null}
+        </div>
+        {asking?.kind === 'payment' ? (
+          <PaymentDialog customerId={asking.customerId} onClose={close} onDone={close} />
         ) : null}
-      </div>
-      {asking?.kind === 'payment' ? (
-        <PaymentDialog customerId={asking.customerId} onClose={close} onDone={close} />
-      ) : null}
-      {asking?.kind === 'set-off' ? (
-        <SetOffDialog credit={asking.credit} onClose={close} onDone={close} />
-      ) : null}
-      {asking?.kind === 'refund' ? (
-        <RefundDialog credit={asking.credit} onClose={close} onDone={close} />
-      ) : null}
-      {asking?.kind === 'claim' ? (
-        <ClaimSetOffDialog claim={asking.claim} onClose={close} onDone={close} />
-      ) : null}
-      {asking?.kind === 'repay' ? (
-        <ClaimRepaymentDialog claim={asking.claim} onClose={close} onDone={close} />
-      ) : null}
-    </Panel>
+        {asking?.kind === 'set-off' ? (
+          <SetOffDialog credit={asking.credit} onClose={close} onDone={close} />
+        ) : null}
+        {asking?.kind === 'refund' ? (
+          <RefundDialog credit={asking.credit} onClose={close} onDone={close} />
+        ) : null}
+        {asking?.kind === 'claim' ? (
+          <ClaimSetOffDialog claim={asking.claim} onClose={close} onDone={close} />
+        ) : null}
+        {asking?.kind === 'repay' ? (
+          <ClaimRepaymentDialog claim={asking.claim} onClose={close} onDone={close} />
+        ) : null}
+      </Panel>
+    </>
   )
 }
