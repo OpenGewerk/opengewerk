@@ -2495,6 +2495,8 @@ function takenAlongSentence(
   const bank = along.some((payment) => payment.account === 'bank')
   const cash = along.some((payment) => payment.account !== 'bank')
   const claimedCents = along.reduce((sum, payment) => sum + reopenedCents(payment), 0)
+  // What cash covers of a claim, it covers again once it is recorded again (#1318).
+  const coveredCents = along.reduce((sum, payment) => sum + payment.claimedCents, 0) - claimedCents
   const after =
     (bank
       ? along.length === 1
@@ -2507,7 +2509,10 @@ function takenAlongSentence(
       ? ` Davon sind ${centsFormat.format(claimedCents / 100)} mit einer Forderung an den Kunden verrechnet; dieser Betrag ist danach wieder offen.`
       : '') +
     (cash
-      ? ' Eine Barzahlung erfasst das Storno selbst neu, als Guthaben des Kunden, mit einer Neubuchung und einem Storno im Kassenbuch.'
+      ? ' Eine Barzahlung erfasst das Storno selbst neu, als Guthaben des Kunden, mit einer Neubuchung und einem Storno im Kassenbuch.' +
+        (coveredCents > 0
+          ? ` Die Forderung an den Kunden, die sie mit ${centsFormat.format(coveredCents / 100)} deckt, bleibt gedeckt.`
+          : '')
       : '')
 
   return along.length === 1

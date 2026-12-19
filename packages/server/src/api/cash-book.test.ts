@@ -2165,6 +2165,9 @@ describe('cash noted at a job', () => {
 
       // Recorded again, the cash covers its claim again: none opens.
       expect(Object.values(claims)).toEqual([0])
+      expect((asked.body as { message: string }).message).toMatch(
+        /Die Forderung an den Kunden, die sie mit 20,00.€ deckt, bleibt gedeckt\./,
+      )
 
       const cancel = () =>
         Promise.resolve(

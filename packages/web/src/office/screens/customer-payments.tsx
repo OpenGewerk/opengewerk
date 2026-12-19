@@ -102,8 +102,8 @@ export function CustomerPaymentsCard({ customerId }: { readonly customerId: stri
         )}
         <p className="text-[12px] leading-[1.5] text-ink-faint">
           Jede Zahlung des Kunden, auch erledigte. Ein Storno bucht sie mit allem zurück, was aus
-          ihr gebucht ist. Nur bei Bargeld, das im Kassenbuch storniert wird, bleibt eine
-          Rückzahlung stehen und wird eine Forderung.
+          ihr gebucht ist. Nur wenn aus Bargeld schon etwas zurückgezahlt wurde, bleibt diese
+          Rückzahlung beim Storno im Kassenbuch stehen und wird eine Forderung.
         </p>
       </div>
       {reversing ? (

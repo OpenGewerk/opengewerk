@@ -1544,6 +1544,13 @@ describe('the open items', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Zahlung zur Forderung erfassen' })
 
+    // After the answer, which says the claim of now is not known: while it is
+    // on its way the field is empty anyway.
+    await waitFor(() => {
+      expect(
+        client.getQueryCache().findAll({ predicate: (query) => query.state.status === 'error' }),
+      ).toHaveLength(1)
+    })
     expect((within(dialog).getByLabelText(/Betrag in Euro/) as HTMLInputElement).value).toBe('')
     await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
     expect(await within(dialog).findByText(/in Euro und Cent über null/)).toBeDefined()
