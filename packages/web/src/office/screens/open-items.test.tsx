@@ -1788,6 +1788,37 @@ describe('the open items', () => {
     )
   })
 
+  it('keep a booking without an answer at the customer, also while the items cannot be read (#1318)', async () => {
+    signedInAs()
+    serverSays('POST', '/payments/p-9/refunds', { message: '' }, 503)
+    mount(undefined, 'card')
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zurückzahlen' }))
+
+    const dialog = await screen.findByRole('dialog')
+
+    await person.click(within(dialog).getByRole('button', { name: 'Rückzahlung buchen' }))
+    await within(dialog).findByText(/Ob die Anfrage angekommen ist, ist offen/)
+    cleanup()
+    serverSays('GET', '/payments/open-items?customerId=c-2', { message: '' }, 503)
+    mount(undefined, 'card')
+    expect(await screen.findByText(/ohne Verbindung nicht anzeigen/)).toBeTruthy()
+    expect(
+      within(screen.getByRole('region', { name: 'Buchungen ohne Antwort' })).getByRole('button', {
+        name: /noch einmal senden$/,
+      }),
+    ).toBeTruthy()
+
+    // Who may only read payments sends none again.
+    cleanup()
+    signedInAs(['payment.read'])
+    mount(undefined, 'card')
+    expect(await screen.findByText(/ohne Verbindung nicht anzeigen/)).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Buchungen ohne Antwort' })).toBeNull()
+  })
+
   it('closes the dialog that still shows a booking once the list settled it (#1318)', async () => {
     const path = '/payments/p-9/refunds'
 
