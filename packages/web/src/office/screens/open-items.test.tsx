@@ -4,6 +4,7 @@ import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
+import { clearMoneyRequests } from '../../app/money-request.js'
 import type { OpenItems } from '../../session/open-items.js'
 import { erasureRequestKey } from '../../session/privacy.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
@@ -130,6 +131,7 @@ const credit = {
 const items: OpenItems = { invoices: [final, later], credits: [credit], bankAccount: '1200' }
 
 beforeEach(() => {
+  clearMoneyRequests()
   vi.useFakeTimers({ toFake: ['Date'], now: fixed })
   calls = []
   answers = new Map()
@@ -1539,6 +1541,7 @@ describe('the open items', () => {
       form: 'a payment',
       open: 'Zahlung erfassen',
       path: '/payments',
+      summary: /Zahlung von .+ über 7\.000,00\s€ vom 09\.10\.2026/,
       fill: async (person: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) => {
         await person.selectOptions(within(dialog).getByLabelText(/Kunde/), 'c-1')
         await person.type(within(dialog).getByLabelText(/Betrag in Euro/), '7000')
@@ -1550,6 +1553,7 @@ describe('the open items', () => {
       form: 'a credit set off',
       open: 'Guthaben von Hausverwaltung Süd GmbH verrechnen',
       path: '/payments/p-9/set-offs',
+      summary: /Verrechnung von 50,00\s€ am 09\.10\.2026/,
       fill: async (_: unknown, dialog: HTMLElement) => {
         await within(dialog).findByRole('option', { name: /RE-2026-0231/ })
       },
@@ -1559,6 +1563,7 @@ describe('the open items', () => {
       form: 'a refund',
       open: 'Guthaben von Hausverwaltung Süd GmbH zurückzahlen',
       path: '/payments/p-9/refunds',
+      summary: /Rückzahlung von 50,00\s€ am 09\.10\.2026/,
       fill: () => Promise.resolve(),
       send: 'Rückzahlung buchen',
     },
@@ -1566,6 +1571,7 @@ describe('the open items', () => {
       form: 'a claim set off',
       open: 'Forderung an Hausverwaltung Süd GmbH verrechnen',
       path: '/payments/p-9/claim-set-offs',
+      summary: /Verrechnung von 20,00\s€ am 09\.10\.2026/,
       fill: async (_: unknown, dialog: HTMLElement) => {
         await within(dialog).findByRole('option', { name: /aus der Zahlung vom 30\.09\.2026/ })
       },
@@ -1575,6 +1581,7 @@ describe('the open items', () => {
       form: 'a repayment',
       open: 'Zahlung zur Forderung an Hausverwaltung Süd GmbH erfassen',
       path: '/payments/p-5/repayments',
+      summary: /Zahlung über 20,00\s€ vom 09\.10\.2026/,
       fill: async (_: unknown, dialog: HTMLElement) => {
         await waitFor(() => {
           expect((within(dialog).getByLabelText(/Betrag in Euro/) as HTMLInputElement).value).toBe(
@@ -1585,8 +1592,8 @@ describe('the open items', () => {
       send: 'Zahlung buchen',
     },
   ])(
-    'send $form with the key of the one that got no answer, also from a form opened anew',
-    async ({ open, path, fill, send }) => {
+    'ask in the next form whether $form without an answer goes again or is another one',
+    async ({ open, path, fill, send, summary }) => {
       signedInAs()
       serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
       serverSays('GET', '/payments/open-items?customerId=c-2', {
@@ -1598,47 +1605,58 @@ describe('the open items', () => {
       mount()
 
       const person = userEvent.setup()
-      const sent = () => calls.filter((call) => call.method === 'POST')
-      const keys = () => sent().map((call) => (call.body as { key: string }).key)
-      const once = async (status: number) => {
-        const before = sent().length
-
-        serverSays(
-          'POST',
-          path,
-          status === 201 ? { payment: { id: 'p-1' } } : { message: '' },
-          status,
-        )
+      const sent = () =>
+        calls
+          .filter((call) => call.method === 'POST' && call.path === path)
+          .map((call) => call.body as { key: string })
+      const opened = async () => {
         await person.click(await screen.findByRole('button', { name: open }))
 
-        const dialog = await screen.findByRole('dialog')
+        return screen.findByRole('dialog')
+      }
+      const lost = async () => {
+        const dialog = await opened()
 
         await fill(person, dialog)
         await person.click(within(dialog).getByRole('button', { name: send }))
-        await waitFor(() => {
-          expect(sent()).toHaveLength(before + 1)
-        })
-
-        if (status !== 201) {
-          await within(dialog).findByText(/Ob die Anfrage angekommen ist, ist offen/)
-          await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
-        }
-
-        await waitFor(() => {
-          expect(screen.queryByRole('dialog')).toBeNull()
-        })
+        await within(dialog).findByText(/Ob die Anfrage angekommen ist, ist offen/)
+        await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
       }
 
-      await once(503)
-      await once(201)
-      await once(201)
+      serverSays('POST', path, { message: '' }, 503)
+      await lost()
 
-      const [lost, again, next] = keys()
+      // The next form says what is open, and sends exactly that again.
+      const asking = await opened()
 
-      expect(sent().every((call) => call.path === path)).toBe(true)
-      expect(again).toBe(lost)
-      // Answered, it is settled: the next one is another request.
-      expect(next).not.toBe(lost)
+      expect(within(asking).getByRole('status').textContent).toMatch(summary)
+      expect(within(asking).queryByRole('button', { name: send })).toBeNull()
+      await person.click(within(asking).getByRole('button', { name: 'Noch einmal senden' }))
+      await within(asking).findByText(/Ob die Anfrage angekommen ist, ist offen/)
+      serverSays('POST', path, { payment: { id: 'p-1' } }, 201)
+      await person.click(within(asking).getByRole('button', { name: 'Noch einmal senden' }))
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+      expect(sent()).toHaveLength(3)
+      expect(sent()[1]).toEqual(sent()[0])
+      expect(sent()[2]).toEqual(sent()[0])
+
+      // Answered, the next form is an ordinary one. Lost again, and this time
+      // somebody saw it in the list: the same amount is another booking.
+      serverSays('POST', path, { message: '' }, 503)
+      await lost()
+
+      const other = await opened()
+
+      await person.click(within(other).getByRole('button', { name: 'Neue Buchung' }))
+      serverSays('POST', path, { payment: { id: 'p-1' } }, 201)
+      await fill(person, other)
+      await person.click(within(other).getByRole('button', { name: send }))
+      await waitFor(() => {
+        expect(sent()).toHaveLength(5)
+      })
+      expect(new Set(sent().map((body) => body.key)).size).toBe(3)
     },
   )
 

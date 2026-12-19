@@ -29,7 +29,7 @@ import { Check, Lock, Plus } from 'lucide-react'
 import { type FormEvent, useMemo, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { useRequestKey } from '../../app/request-key.js'
+import { useMoneyRequest } from '../../app/money-request.js'
 import {
   type Claim,
   type Credit,
@@ -45,6 +45,7 @@ import {
 } from '../../session/open-items.js'
 import type { Spread } from '../../session/documents.js'
 import { privacyKey } from '../../session/privacy.js'
+import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
 
 export const openItemsKey = ['open-items'] as const
@@ -744,7 +745,7 @@ export function PaymentDialog({
   const customers = useRecords('customers')
   const [customerId, setCustomerId] = useState(preset ?? '')
   // Drawn once: a payment sent again after a lost answer is recorded once.
-  const request = useRequestKey('payment')
+  const request = useMoneyRequest<Parameters<typeof recordPayment>[0]>('payment')
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof recordPayment>[0] | null>(null)
   const [amount, setAmount] = useState('')
@@ -838,7 +839,7 @@ export function PaymentDialog({
   // Closed while it is open whether the last request arrived: the lists
   // load again and show whether it did.
   function close() {
-    if (unclear !== null) {
+    if (unclear !== null || request.earlier !== null) {
       paymentsChanged(queries)
     }
 
@@ -943,29 +944,56 @@ export function PaymentDialog({
 
   async function send(body: Parameters<typeof recordPayment>[0]) {
     setBusy(true)
+    request.sending(body)
 
     try {
       await recordPayment(body)
-      request.settled()
+      request.answered(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        if (unclear !== null) {
-          request.settled()
-        }
-
+        request.answered(body)
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
-        request.lost()
-        setUnclear(body)
+        // One of a form before stays what it is, see `EarlierRequest`.
+        if (body.key === request.key) {
+          setUnclear(body)
+        }
+
         setProblem(unclearSentence(error))
       }
     }
+  }
+
+  const named = (id: string) => {
+    const customer = options.find((each) => each.value === id)
+
+    return customer === undefined ? '' : ` von ${customer.label}`
+  }
+
+  if (request.earlier !== null) {
+    const { earlier } = request
+
+    return (
+      <Dialog title="Zahlung erfassen" onClose={busy ? ignore : close} width={520}>
+        <EarlierRequest
+          summary={`Zahlung${named(earlier.customerId)} über ${euros(earlier.amountCents)} vom ${date(earlier.receivedOn)}`}
+          problem={problem}
+          busy={busy}
+          onAgain={() => void send(earlier)}
+          onNew={() => {
+            request.forget()
+            setProblem(null)
+          }}
+          onClose={close}
+        />
+      </Dialog>
+    )
   }
 
   return (
@@ -1184,7 +1212,7 @@ export function SetOffDialog({
   })
   const invoices = open.data?.invoices ?? []
   // Drawn once: a set-off sent again after a lost answer is recorded once.
-  const request = useRequestKey(`set-off ${credit.paymentId}`)
+  const request = useMoneyRequest<Parameters<typeof setOffCredit>[1]>(`set-off ${credit.paymentId}`)
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof setOffCredit>[1] | null>(null)
   const [chosen, setChosen] = useState('')
@@ -1203,7 +1231,7 @@ export function SetOffDialog({
   // Closed while it is open whether the last request arrived: the lists
   // load again and show whether it did.
   function close() {
-    if (unclear !== null) {
+    if (unclear !== null || request.earlier !== null) {
       paymentsChanged(queries)
     }
 
@@ -1256,32 +1284,53 @@ export function SetOffDialog({
 
   async function send(body: Parameters<typeof setOffCredit>[1]) {
     setBusy(true)
+    request.sending(body)
 
     try {
       await setOffCredit(credit.paymentId, body)
-      request.settled()
+      request.answered(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        if (unclear !== null) {
-          request.settled()
-        }
-
+        request.answered(body)
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
-        request.lost()
-        setUnclear(body)
+        // One of a form before stays what it is, see `EarlierRequest`.
+        if (body.key === request.key) {
+          setUnclear(body)
+        }
+
         setProblem(unclearSentence(error))
       }
     }
   }
 
   const left = invoice && amountCents !== null ? Math.max(invoice.openCents - amountCents, 0) : null
+
+  if (request.earlier !== null) {
+    const { earlier } = request
+
+    return (
+      <Dialog title="Guthaben verrechnen" onClose={busy ? ignore : close} width={520}>
+        <EarlierRequest
+          summary={`Verrechnung von ${euros(earlier.amountCents)} am ${date(earlier.on)}`}
+          problem={problem}
+          busy={busy}
+          onAgain={() => void send(earlier)}
+          onNew={() => {
+            request.forget()
+            setProblem(null)
+          }}
+          onClose={close}
+        />
+      </Dialog>
+    )
+  }
 
   return (
     <Dialog title="Guthaben verrechnen" onClose={busy ? ignore : close} width={520}>
@@ -1402,7 +1451,7 @@ export function RefundDialog({
     gcTime: 0,
   })
   // Drawn once: a refund sent again after a lost answer is recorded once.
-  const request = useRequestKey(`refund ${credit.paymentId}`)
+  const request = useMoneyRequest<Parameters<typeof refundCredit>[1]>(`refund ${credit.paymentId}`)
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof refundCredit>[1] | null>(null)
   const [amount, setAmount] = useState(() => centsAsInput(credit.creditCents))
@@ -1413,7 +1462,7 @@ export function RefundDialog({
   // Closed while it is open whether the last request arrived: the lists
   // load again and show whether it did.
   function close() {
-    if (unclear !== null) {
+    if (unclear !== null || request.earlier !== null) {
       paymentsChanged(queries)
     }
 
@@ -1450,29 +1499,50 @@ export function RefundDialog({
 
   async function send(body: Parameters<typeof refundCredit>[1]) {
     setBusy(true)
+    request.sending(body)
 
     try {
       await refundCredit(credit.paymentId, body)
-      request.settled()
+      request.answered(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        if (unclear !== null) {
-          request.settled()
-        }
-
+        request.answered(body)
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
-        request.lost()
-        setUnclear(body)
+        // One of a form before stays what it is, see `EarlierRequest`.
+        if (body.key === request.key) {
+          setUnclear(body)
+        }
+
         setProblem(unclearSentence(error))
       }
     }
+  }
+
+  if (request.earlier !== null) {
+    const { earlier } = request
+
+    return (
+      <Dialog title="Guthaben zurückzahlen" onClose={busy ? ignore : close} width={520}>
+        <EarlierRequest
+          summary={`Rückzahlung von ${euros(earlier.amountCents)} am ${date(earlier.on)}`}
+          problem={problem}
+          busy={busy}
+          onAgain={() => void send(earlier)}
+          onNew={() => {
+            request.forget()
+            setProblem(null)
+          }}
+          onClose={close}
+        />
+      </Dialog>
+    )
   }
 
   return (
@@ -1538,6 +1608,8 @@ export function RefundDialog({
  * board "Offene Posten, Forderung verrechnen" draws it. Without a credit, the
  * office records his payment first.
  */
+type ClaimSetOff = Parameters<typeof setOffClaim>[1] & { readonly from: string }
+
 export function ClaimSetOffDialog({
   claim,
   onClose,
@@ -1557,10 +1629,9 @@ export function ClaimSetOffDialog({
   })
   const credits = open.data?.credits ?? []
   // Drawn once: a set-off sent again after a lost answer is recorded once.
-  const request = useRequestKey(`claim set-off ${claim.paymentId}`)
+  const request = useMoneyRequest<ClaimSetOff>(`claim set-off ${claim.paymentId}`)
   // What was sent when no answer came, sent again exactly so.
-  const [unclear, setUnclear] = useState<Parameters<typeof setOffClaim>[1] | null>(null)
-  const [sent, setSent] = useState<string | null>(null)
+  const [unclear, setUnclear] = useState<ClaimSetOff | null>(null)
   // Null until a first one is proposed; '' once the one chosen is used up, and
   // then somebody chooses again.
   const [chosen, setChosen] = useState<string | null>(null)
@@ -1589,7 +1660,7 @@ export function ClaimSetOffDialog({
   // Closed while it is open whether the last request arrived: the lists
   // load again and show whether it did.
   function close() {
-    if (unclear !== null) {
+    if (unclear !== null || request.earlier !== null) {
       paymentsChanged(queries)
     }
 
@@ -1599,8 +1670,8 @@ export function ClaimSetOffDialog({
   async function save(event: FormEvent) {
     event.preventDefault()
 
-    if (unclear !== null && sent !== null) {
-      await send(sent, unclear)
+    if (unclear !== null) {
+      await send(unclear)
 
       return
     }
@@ -1644,7 +1715,8 @@ export function ClaimSetOffDialog({
       return
     }
 
-    await send(credit.paymentId, {
+    await send({
+      from: credit.paymentId,
       claimPaymentId: claim.paymentId,
       amountCents,
       on: on as IsoDate,
@@ -1652,33 +1724,54 @@ export function ClaimSetOffDialog({
     })
   }
 
-  async function send(from: string, body: Parameters<typeof setOffClaim>[1]) {
+  async function send(body: ClaimSetOff) {
+    const { from, ...setOff } = body
+
     setBusy(true)
+    request.sending(body)
 
     try {
-      await setOffClaim(from, body)
-      request.settled()
+      await setOffClaim(from, setOff)
+      request.answered(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        if (unclear !== null) {
-          request.settled()
-        }
-
+        request.answered(body)
         setUnclear(null)
-        setSent(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
-        request.lost()
-        setUnclear(body)
-        setSent(from)
+        // One of a form before stays what it is, see `EarlierRequest`.
+        if (body.key === request.key) {
+          setUnclear(body)
+        }
+
         setProblem(unclearSentence(error))
       }
     }
+  }
+
+  if (request.earlier !== null) {
+    const { earlier } = request
+
+    return (
+      <Dialog title="Forderung verrechnen" onClose={busy ? ignore : close} width={520}>
+        <EarlierRequest
+          summary={`Verrechnung von ${euros(earlier.amountCents)} am ${date(earlier.on)}`}
+          problem={problem}
+          busy={busy}
+          onAgain={() => void send(earlier)}
+          onNew={() => {
+            request.forget()
+            setProblem(null)
+          }}
+          onClose={close}
+        />
+      </Dialog>
+    )
   }
 
   return (
@@ -1698,10 +1791,10 @@ export function ClaimSetOffDialog({
               required
               starred
               disabled={unclear !== null}
-              value={(unclear === null ? credit?.paymentId : sent) ?? ''}
+              value={(unclear === null ? credit?.paymentId : unclear.from) ?? ''}
               options={[
-                ...(unclear !== null && sent !== null && credit === undefined
-                  ? [{ value: sent, label: 'Das gesendete Guthaben' }]
+                ...(unclear !== null && unclear !== null && credit === undefined
+                  ? [{ value: unclear.from, label: 'Das gesendete Guthaben' }]
                   : []),
                 ...(credit === undefined && credits.length > 0
                   ? [{ value: '', label: 'Bitte wählen' }]
@@ -1811,7 +1904,7 @@ export function ClaimRepaymentDialog({
     gcTime: 0,
   })
   // Drawn once: a repayment sent again after a lost answer is recorded once.
-  const request = useRequestKey(`repayment ${claim.paymentId}`)
+  const request = useMoneyRequest<Parameters<typeof repayClaim>[1]>(`repayment ${claim.paymentId}`)
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof repayClaim>[1] | null>(null)
   const [typed, setTyped] = useState<string | null>(null)
@@ -1834,7 +1927,7 @@ export function ClaimRepaymentDialog({
   // Closed while it is open whether the last request arrived: the lists
   // load again and show whether it did.
   function close() {
-    if (unclear !== null) {
+    if (unclear !== null || request.earlier !== null) {
       paymentsChanged(queries)
     }
 
@@ -1870,29 +1963,50 @@ export function ClaimRepaymentDialog({
 
   async function send(body: Parameters<typeof repayClaim>[1]) {
     setBusy(true)
+    request.sending(body)
 
     try {
       await repayClaim(claim.paymentId, body)
-      request.settled()
+      request.answered(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        if (unclear !== null) {
-          request.settled()
-        }
-
+        request.answered(body)
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
-        request.lost()
-        setUnclear(body)
+        // One of a form before stays what it is, see `EarlierRequest`.
+        if (body.key === request.key) {
+          setUnclear(body)
+        }
+
         setProblem(unclearSentence(error))
       }
     }
+  }
+
+  if (request.earlier !== null) {
+    const { earlier } = request
+
+    return (
+      <Dialog title="Zahlung zur Forderung erfassen" onClose={busy ? ignore : close} width={520}>
+        <EarlierRequest
+          summary={`Zahlung über ${euros(earlier.amountCents)} vom ${date(earlier.receivedOn)}`}
+          problem={problem}
+          busy={busy}
+          onAgain={() => void send(earlier)}
+          onNew={() => {
+            request.forget()
+            setProblem(null)
+          }}
+          onClose={close}
+        />
+      </Dialog>
+    )
   }
 
   return (

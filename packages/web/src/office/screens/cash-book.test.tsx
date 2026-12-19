@@ -4,6 +4,7 @@ import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
+import { clearMoneyRequests } from '../../app/money-request.js'
 import type { CashBookMonth } from '../../session/cash-book.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import { CashBookScreen } from './cash-book.js'
@@ -160,6 +161,7 @@ function mount() {
 }
 
 beforeEach(() => {
+  clearMoneyRequests()
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-09T10:00:00Z') })
   calls = []
   answers = new Map()
@@ -523,30 +525,42 @@ describe('the cash book', () => {
     expect(second?.body).toEqual(first?.body)
   })
 
-  it('sends a line with the key of the one that got no answer, also from a form opened anew', async () => {
+  it('asks in the next form whether a line without an answer goes again or is another one', async () => {
     signedInAs()
     mount()
 
     const person = userEvent.setup()
-
-    for (const status of [503, 201, 201]) {
-      const before = writes().length
-
-      serverSays('POST', '/cash-book', status === 201 ? {} : { message: '' }, status)
+    const opened = async () => {
       await person.click(await screen.findByRole('button', { name: 'Eintragen' }))
 
-      const dialog = await screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
-
+      return screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
+    }
+    const fill = async (dialog: HTMLElement) => {
       await person.selectOptions(within(dialog).getByLabelText(/^Art/), 'contribution')
       await person.type(within(dialog).getByLabelText(/^Betrag in Euro/), '50,00')
       await person.click(within(dialog).getByRole('button', { name: 'Eintragen und buchen' }))
-      await waitFor(() => {
-        expect(writes()).toHaveLength(before + 1)
-      })
+    }
+    const keys = () => writes().map((call) => (call.body as { key: string }).key)
 
-      if (status !== 201) {
-        await within(dialog).findByRole('button', { name: 'Noch einmal senden' })
-        await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+    for (const choice of ['Noch einmal senden', 'Neue Buchung']) {
+      serverSays('POST', '/cash-book', { message: '' }, 503)
+
+      const first = await opened()
+
+      await fill(first)
+      await within(first).findByRole('button', { name: 'Noch einmal senden' })
+      await person.click(within(first).getByRole('button', { name: 'Abbrechen' }))
+
+      const next = await opened()
+
+      expect(within(next).getByRole('status').textContent).toMatch(
+        /Einlage über 50,00\s€ am 09\.10\.2026/,
+      )
+      serverSays('POST', '/cash-book', {}, 201)
+      await person.click(within(next).getByRole('button', { name: choice }))
+
+      if (choice === 'Neue Buchung') {
+        await fill(next)
       }
 
       await waitFor(() => {
@@ -554,10 +568,11 @@ describe('the cash book', () => {
       })
     }
 
-    const [lost, again, next] = writes().map((call) => (call.body as { key: string }).key)
+    const [lost, again, other, another] = keys()
 
+    expect(writes()[1]?.body).toEqual(writes()[0]?.body)
     expect(again).toBe(lost)
-    expect(next).not.toBe(lost)
+    expect(new Set([lost, other, another]).size).toBe(3)
   })
 
   it('offers nothing to write to whoever may only read payments', async () => {

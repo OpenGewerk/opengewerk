@@ -10,8 +10,9 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { useRequestKey } from '../../app/request-key.js'
+import { useMoneyRequest } from '../../app/money-request.js'
 import { type InvoicePayment, paymentsOf, recordPayment } from '../../session/documents.js'
+import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
 import { StepText } from './document-frame.js'
 import { answeredNo, paymentsChanged, ReversePaymentDialog, unclearSentence } from './open-items.js'
@@ -60,13 +61,9 @@ export function PaymentsCard({
   const [trouble, setTrouble] = useState<string | null>(null)
   // Drawn per payment: one sent again after a lost answer is recorded once,
   // and a new one is drawn once it is recorded.
-  const request = useRequestKey(`payment ${documentId}`)
+  const request = useMoneyRequest<Parameters<typeof recordPayment>[1]>(`payment ${documentId}`)
   // What was sent when no answer came, sent again exactly so.
-  const [unclear, setUnclear] = useState<{
-    readonly amountCents: number
-    readonly receivedOn: IsoDate
-    readonly discountCents?: number
-  } | null>(null)
+  const [unclear, setUnclear] = useState<Parameters<typeof recordPayment>[1] | null>(null)
 
   const [reversing, setReversing] = useState<InvoicePayment | null>(null)
 
@@ -77,13 +74,13 @@ export function PaymentsCard({
   }
 
   const record = useMutation({
-    mutationFn: (payment: {
-      readonly amountCents: number
-      readonly receivedOn: IsoDate
-      readonly discountCents?: number
-    }) => recordPayment(documentId, { ...payment, key: request.key }),
-    onSuccess: () => {
-      request.settled()
+    mutationFn: (payment: Parameters<typeof recordPayment>[1]) =>
+      recordPayment(documentId, payment),
+    onMutate: (payment) => {
+      request.sending(payment)
+    },
+    onSuccess: (_, payment) => {
+      request.answered(payment)
       setUnclear(null)
       setAmount('')
       setDiscounted(false)
@@ -92,15 +89,15 @@ export function PaymentsCard({
     },
     onError: (error, payment) => {
       if (answeredNo(error)) {
-        if (unclear !== null) {
-          request.settled()
-        }
-
+        request.answered(payment)
         setUnclear(null)
         setTrouble(reasonOf(error))
       } else {
-        request.lost()
-        setUnclear(payment)
+        // One of the card before stays what it is, see `EarlierRequest`.
+        if (payment.key === request.key) {
+          setUnclear(payment)
+        }
+
         setTrouble(unclearSentence(error))
       }
     },
@@ -160,11 +157,12 @@ export function PaymentsCard({
     setProblem(found)
 
     if (found === null && amountCents !== null) {
-      record.mutate(
-        discount > 0
-          ? { amountCents, receivedOn: receivedOn as IsoDate, discountCents: discount }
-          : { amountCents, receivedOn: receivedOn as IsoDate },
-      )
+      record.mutate({
+        amountCents,
+        receivedOn: receivedOn as IsoDate,
+        key: request.key,
+        ...(discount > 0 ? { discountCents: discount } : {}),
+      })
     }
   }
 
@@ -249,7 +247,22 @@ export function PaymentsCard({
               : 'Auf diese Rechnung ist nichts eingegangen.'}
           </p>
         )}
-        {mayWrite && (open > 0 || unclear !== null) ? (
+        {mayWrite && request.earlier !== null ? (
+          <EarlierRequest
+            summary={`Zahlung über ${euros(request.earlier.amountCents)} vom ${date(request.earlier.receivedOn)}`}
+            problem={null}
+            busy={record.isPending}
+            onAgain={() => {
+              if (request.earlier !== null) {
+                record.mutate(request.earlier)
+              }
+            }}
+            onNew={() => {
+              request.forget()
+              setTrouble(null)
+            }}
+          />
+        ) : mayWrite && (open > 0 || unclear !== null) ? (
           <form className="flex flex-col gap-2.5" onSubmit={submit} noValidate>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field

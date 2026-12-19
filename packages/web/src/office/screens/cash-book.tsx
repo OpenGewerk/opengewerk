@@ -30,7 +30,7 @@ import { type FormEvent, useState } from 'react'
 import { berlinMoment } from '../../app/appointments.js'
 import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
-import { useRequestKey } from '../../app/request-key.js'
+import { useMoneyRequest } from '../../app/money-request.js'
 import {
   cashBook,
   type CashBookLine,
@@ -43,6 +43,7 @@ import {
   writeCashEntry,
 } from '../../session/cash-book.js'
 import { openItems } from '../../session/open-items.js'
+import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
 import { answeredNo, openItemsKey, paymentsChanged, unclearSentence } from './open-items.js'
 
@@ -677,7 +678,7 @@ function EntryDialog({
 }) {
   const queries = useQueryClient()
   // Drawn once: a line sent again after a lost answer is written once.
-  const request = useRequestKey('cash entry')
+  const request = useMoneyRequest<Parameters<typeof writeCashEntry>[0]>('cash entry')
   const [kind, setKind] = useState<WrittenCashEntryKind>('invoice')
   const [on, setOn] = useState<string>(() => today())
   const [amount, setAmount] = useState('')
@@ -700,7 +701,7 @@ function EntryDialog({
   // Closed while it is open whether the last request arrived: the book loads
   // again and shows whether it did.
   function close() {
-    if (unclear !== null) {
+    if (unclear !== null || request.earlier !== null) {
       cashChanged(queries)
     }
 
@@ -709,25 +710,26 @@ function EntryDialog({
 
   async function send(entry: Parameters<typeof writeCashEntry>[0]) {
     setBusy(true)
+    request.sending(entry)
 
     try {
       await writeCashEntry(entry)
-      request.settled()
+      request.answered(entry)
       cashChanged(queries)
       onClose()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        if (unclear !== null) {
-          request.settled()
-        }
-
+        request.answered(entry)
         setUnclear(null)
         setProblem(problemOf(error))
       } else {
-        request.lost()
-        setUnclear(entry)
+        // One of a form before stays what it is, see `EarlierRequest`.
+        if (entry.key === request.key) {
+          setUnclear(entry)
+        }
+
         setProblem(unclearSentence(error))
       }
     }
@@ -771,6 +773,26 @@ function EntryDialog({
       ...(kind === 'receipt' ? { tax } : {}),
       ...(kind === 'invoice' ? { documentId } : {}),
     })
+  }
+
+  if (request.earlier !== null) {
+    const { earlier } = request
+
+    return (
+      <Dialog title="In das Kassenbuch eintragen" onClose={busy ? ignore : close} width={520}>
+        <EarlierRequest
+          summary={`${cashEntryKindLabels[earlier.kind]} über ${euros(earlier.amountCents)} am ${date(earlier.on)}`}
+          problem={problem}
+          busy={busy}
+          onAgain={() => void send(earlier)}
+          onNew={() => {
+            request.forget()
+            setProblem(null)
+          }}
+          onClose={close}
+        />
+      </Dialog>
+    )
   }
 
   return (

@@ -208,11 +208,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
-- Eine Zahlung ohne Antwort wird auch aus einem neu geöffneten Formular nicht doppelt gebucht (#1318). Riss die
-  Verbindung beim Buchen ab, schickte „Noch einmal senden“ dieselbe Anfrage mit derselben Kennung. Wer das Formular
-  schloss und neu öffnete, bekam aber eine neue, und war die erste Anfrage doch noch angekommen, stand die Zahlung zweimal
-  in den Büchern. Die Kennung bleibt jetzt, bis der Server geantwortet hat oder die Seite neu geladen wird. Das gilt für
-  Zahlungen, Verrechnungen, Rückzahlungen, Forderungen und Einträge im Kassenbuch.
+- Kommt auf eine Buchung keine Antwort, fragt das nächste Formular danach (#1318). Riss die Verbindung ab oder wurde die
+  Seite verlassen, während die Anfrage noch lief, wusste das neu geöffnete Formular davon nichts. Wer alles noch einmal
+  eingab, buchte das Geld womöglich zweimal. Jetzt nennt das Formular die offene Anfrage und lässt die Wahl: „Noch einmal
+  senden“ schickt genau dieselbe, und doppelt gebucht wird dabei nichts; „Neue Buchung“ beginnt eine weitere. Das gilt für
+  Zahlungen, Verrechnungen, Rückzahlungen, Forderungen und das Kassenbuch. Einschränkung: Gemerkt wird die Anfrage bis zum
+  Neuladen der Seite und je Formular, nicht zwischen der Rechnung und den offenen Posten.
 - Bargeld beim Monteur lässt sich bei einem gesperrten Kunden auf eine seiner Rechnungen buchen (#1289). Ist ein Kunde
   nach einer Löschanfrage gesperrt, zeigt keine Liste seine Rechnungen, auch der Dialog "Geld vom Monteur
   entgegennehmen" nicht, und das Geld konnte nur Guthaben werden, das ihm zurückgezahlt werden muss, obwohl er eine

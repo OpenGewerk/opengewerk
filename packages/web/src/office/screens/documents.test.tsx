@@ -24,6 +24,7 @@ import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SyncClient } from '../../sync/client.js'
+import { clearMoneyRequests } from '../../app/money-request.js'
 import { DocumentScreen } from './documents.js'
 import { JobScreen } from './jobs.js'
 import { TextSnippetScreen } from './text-snippets.js'
@@ -385,6 +386,7 @@ async function mount(
 }
 
 beforeEach(() => {
+  clearMoneyRequests()
   server = new Server()
   calls = []
   answers = new Map()
@@ -433,11 +435,13 @@ beforeEach(() => {
 
     const answer = answers.get(`${method} ${path}`)?.(body) ?? { status: 200, body: {} }
 
-    return Promise.resolve(
-      new Response(JSON.stringify(answer.body), {
-        status: answer.status,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+    // Awaited, so that a test can hold an answer back.
+    return Promise.resolve(answer).then(
+      (given) =>
+        new Response(JSON.stringify(given.body), {
+          status: given.status,
+          headers: { 'Content-Type': 'application/json' },
+        }),
     )
   })
 })
@@ -3357,39 +3361,58 @@ describe('what came in on an invoice (#189)', () => {
     expect(second).toEqual(first)
   })
 
-  it('is sent with the key of the one that got no answer, also after the page was left (#1318)', async () => {
-    const keys = () =>
+  it('is asked about after the page was left while it was still on its way (#1318)', async () => {
+    const sent = () =>
       calls
         .filter((call) => call.method === 'POST' && call.path === '/documents/d-1/payments')
-        .map((call) => (call.body as { key: string }).key)
+        .map((call) => call.body)
+    const card = async () => within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
+    const there = () =>
+      mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+    let answer: () => void = () => undefined
 
-    for (const status of [502, 201]) {
-      paymentsAre(30_000)
-      serverSays('POST', '/documents/d-1/payments', () => ({
-        status,
-        body: status === 201 ? { payment: { id: 'p-2' } } : { message: 'Keine Antwort' },
-      }))
-      await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+    paymentsAre(30_000)
+    serverSays(
+      'POST',
+      '/documents/d-1/payments',
+      () =>
+        new Promise((resolve) => {
+          answer = () => {
+            resolve({ status: 201, body: { payment: { id: 'p-2' } } })
+          }
+        }) as never,
+    )
+    await there()
 
-      const person = userEvent.setup()
-      const card = within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
-      const before = keys().length
+    const person = userEvent.setup()
+    const first = await card()
 
-      await person.type(card.getByLabelText('Betrag in Euro'), '100,50')
-      await person.click(card.getByRole('button', { name: 'Eingang erfassen' }))
-      await waitFor(() => {
-        expect(keys()).toHaveLength(before + 1)
-      })
+    await person.type(first.getByLabelText('Betrag in Euro'), '100,50')
+    await person.click(first.getByRole('button', { name: 'Eingang erfassen' }))
+    await waitFor(() => {
+      expect(sent()).toHaveLength(1)
+    })
+    cleanup()
+    await there()
 
-      if (status !== 201) {
-        await card.findByText(/Ob die Anfrage angekommen ist, ist offen/)
-        cleanup()
-      }
-    }
+    const next = await card()
 
-    const [lost, again] = keys()
+    expect((await next.findByRole('status')).textContent).toMatch(/Zahlung über 100,50\s€/)
+    expect(next.queryByLabelText('Betrag in Euro')).toBeNull()
 
-    expect(again).toBe(lost)
+    const late = answer
+
+    await person.click(next.getByRole('button', { name: 'Noch einmal senden' }))
+    await waitFor(() => {
+      expect(sent()).toHaveLength(2)
+    })
+    expect(sent()[1]).toEqual(sent()[0])
+
+    // The answer to either of them settles it, and the form is there again.
+    late()
+    expect(await next.findByLabelText('Betrag in Euro')).toBeDefined()
+    expect(next.queryByRole('status')).toBeNull()
+    answer()
   })
 
   it('is sent above what is open, and the rest becomes the customer’s credit (#327)', async () => {
