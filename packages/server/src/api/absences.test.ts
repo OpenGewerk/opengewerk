@@ -351,11 +351,6 @@ describe('one’s own leave', () => {
   })
 
   /**
-   * The office changes the days of a request while the person takes it back:
-   * the change finds it gone and writes nothing onto it. The taking back is
-   * held open on a connection of its own until the change waits for it.
-   */
-  /**
    * The list of the office works out every open request on its own, so one
    * person has no more than `mostOpenRequests` of them, also when the last
    * two come at once: the second counts after the first has written.
@@ -370,6 +365,8 @@ describe('one’s own leave', () => {
       [north.id, mostOpenRequests - 1],
     )
 
+    const file = await send('post', '/people', { name: 'Moritz Kohm', userId: 'test' })
+
     try {
       const ask = (day: string) =>
         http().post('/absences/mine').set('x-test-identity', anna).send(days(day, day))
@@ -381,6 +378,15 @@ describe('one’s own leave', () => {
         'Du hast schon 50 offene Anträge. Warte, bis das Büro entschieden hat, oder ziehe einen zurück.',
       )
 
+      // Hers alone are counted: a colleague asks as before.
+      const colleague = await http()
+        .post('/absences/mine')
+        .set('x-test-identity', owner)
+        .send(days('2036-02-04', '2036-02-04'))
+
+      expect(colleague.status).toBe(201)
+      await send('delete', `/absences/mine/${(colleague.body as { id: string }).id}`, {}, owner)
+
       // One taken back makes room for another.
       const asked = answers.find((answer) => answer.status === 201)?.body as { id: string }
 
@@ -390,9 +396,15 @@ describe('one’s own leave', () => {
       await admin.query(
         `update absences set deleted_at = now() where state = 'requested' and first_day >= '2035-01-01'`,
       )
+      await admin.query('update people set deleted_at = now() where id = $1', [file.id])
     }
   })
 
+  /**
+   * The office changes the days of a request while the person takes it back:
+   * the change finds it gone and writes nothing onto it. The taking back is
+   * held open on a connection of its own until the change waits for it.
+   */
   it('is not changed once it was taken out meanwhile', async () => {
     const asked = await send('post', '/absences/mine', days('2027-06-07', '2027-06-08'), anna)
     const held = await admin.connect()
