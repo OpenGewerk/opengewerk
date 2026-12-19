@@ -236,8 +236,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   die Korrektur zurückgeht; vorher ließ es sich stornieren, mit der falschen Rückbuchung der Bank. Wie das Storno in
   diesem Fall bucht, ist in #1319 offen.
 - Ein Dialog „Geld vom Monteur entgegennehmen“, der offen stehen blieb, nimmt einen Vermerk nicht noch einmal entgegen,
-  den das Büro inzwischen entgegengenommen und storniert hat (#1321). Der Dialog merkt sich, in welcher Fassung er den
-  Vermerk beim Öffnen gelesen hat, und `POST /cash-notes/:id/taking` lehnt jede andere ab. Warum: Nach dem Storno ist
+  den das Büro inzwischen entgegengenommen und storniert hat (#1321). Der Dialog sendet die Fassung des Vermerks mit, die
+  das Kassenbuch beim Öffnen gezeigt hat, und `POST /cash-notes/:id/taking` lehnt jede andere ab. Warum: Nach dem Storno ist
   der Vermerk wieder offen, und der alte Dialog buchte ihn bisher auf dieselbe Rechnung, auch wenn gerade die falsch
   war. Eine Seite, die noch von vor dem Update offen ist, nennt keine Fassung und muss einmal neu geladen werden.
 - Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab

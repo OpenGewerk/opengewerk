@@ -12,6 +12,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { heldOpen, untilWaiting } from '../database/test-locks.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -150,7 +151,7 @@ interface Month {
   openingCents: number
   todayCents: number
   lines: Line[]
-  notes: { id: string; amountCents: number; createdBy: string | null }[]
+  notes: { id: string; amountCents: number; createdBy: string | null; version: number }[]
 }
 
 /** The months of the days the tests write on, one after the other: two at the start of a month. */
@@ -754,19 +755,11 @@ describe('cash noted at a job', () => {
     expect(await balanceOf(of, '1360')).toBe(0)
   })
 
-  it('is taken only as the dialog read it, not after a reversal gave it back since (#1321)', async () => {
+  it('is taken only as the list showed it, not after a reversal gave it back since (#1321)', async () => {
     const of = await business('Elektro Einunddreißig GmbH')
     const wrong = await invoice(of)
     const noted = await note(of, 'jonas', 18_600)
-    const read = async () =>
-      (
-        (
-          await http()
-            .get(`/cash-notes/${noted.id}/invoices`)
-            .set('x-test-identity', of.office)
-            .expect(200)
-        ).body as { version: number }
-      ).version
+    const read = async () => (await book(of)).notes[0]?.version ?? 0
     const take = (body: object) =>
       http()
         .post(`/cash-notes/${noted.id}/taking`)
@@ -1138,6 +1131,9 @@ describe('cash noted at a job', () => {
         [of.id, of.customerId, today],
       )
       await office.query('commit')
+    } catch (error) {
+      await office.query('rollback')
+      throw error
     } finally {
       office.release()
     }
@@ -1302,6 +1298,25 @@ describe('cash noted at a job', () => {
 
       expect((refused.body as { message: string }).message).toContain(sentence)
     }
+
+    // No more than the credit holds, though the claim asks for it.
+    const small = await http()
+      .post('/payments')
+      .set('x-test-identity', of.office)
+      .send({ customerId: of.customerId, receivedOn: today, amountCents: 1_000, shares: [] })
+      .expect(201)
+    const smallId = (small.body as { payment: { id: string } }).payment.id
+
+    await http()
+      .post(`/payments/${smallId}/claim-set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ claimPaymentId: reversed, amountCents: 1_500, on: today })
+      .expect(422)
+    expect((await items()).claims.map((claim) => claim.openCents)).toEqual([2_000])
+    expect(
+      (await items()).credits.find((credit) => credit.paymentId === smallId)?.creditCents,
+    ).toBe(1_000)
+    await http().post(`/payments/${smallId}/reversal`).set('x-test-identity', of.office).expect(200)
 
     const key = newId<'payment-allocation'>()
 
@@ -1548,6 +1563,60 @@ describe('cash noted at a job', () => {
       .set('x-test-identity', of.office)
       .send({ amountCents: 2_000, receivedOn: today, key: newId<'payment'>() })
       .expect(201)
+
+    const { rows: covered } = await admin.query<{ amount_cents: number }>(
+      "select amount_cents from payment_allocations where kind = 'claim' and claim_payment_id = $1",
+      [owed.payment],
+    )
+
+    expect(covered).toEqual([{ amount_cents: 2_000 }])
+  })
+
+  it('waits for the customer being marked deleted, and then gives him no credit at a covered claim (#1318)', async () => {
+    const of = await business('Elektro Vierunddreißig GmbH')
+    const noted = await note(of, 'jonas', 5_000)
+    const line = (
+      await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: null, on: today, version: 1 })
+        .expect(201)
+    ).body as { id: string; paymentId: string }
+    const repay = (amountCents: number) =>
+      http()
+        .post(`/payments/${line.paymentId}/repayments`)
+        .set('x-test-identity', of.office)
+        .send({ amountCents, receivedOn: today, key: newId<'payment'>() })
+
+    await http()
+      .post(`/payments/${line.paymentId}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, on: today })
+      .expect(201)
+    await http()
+      .post(`/cash-book/${line.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+    await repay(2_000).expect(201)
+
+    // Covered, the claim holds him no more: he is marked deleted while money
+    // comes in for it once again.
+    const deleting = heldOpen(database, of.id, (tx) =>
+      tx.execute(sql`update customers set deleted_at = now() where id = ${of.customerId}`),
+    )
+
+    await deleting.open
+
+    const paying = Promise.resolve(repay(2_500))
+
+    await untilWaiting(admin, paying)
+    deleting.release()
+    await deleting.done
+
+    const answer = await paying
+
+    expect(answer.status).toBe(422)
+    expect((answer.body as { message: string }).message).toContain('kein neues Guthaben')
   })
 
   it('is paid back at the claim, covering it at once, also by a restricted customer (#1318)', async () => {

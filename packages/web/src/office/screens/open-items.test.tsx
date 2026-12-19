@@ -1237,10 +1237,10 @@ describe('the open items', () => {
     await person.clear(amount)
     await person.type(amount, '10')
 
-    // Set off elsewhere: another credit comes first now.
+    // Another credit comes first now, and the one before is still there.
     serverSays('GET', '/payments/open-items?customerId=c-2', {
       invoices: [],
-      credits: [{ ...credit, paymentId: 'p-8', receivedOn: '2026-10-02' }],
+      credits: [{ ...credit, paymentId: 'p-8', receivedOn: '2026-10-02' }, credit],
       claims: [claim],
       bankAccount: '1200',
     })
@@ -1322,6 +1322,60 @@ describe('the open items', () => {
         /inzwischen gedeckt\. Was der Kunde überwiesen hat, wird ganz sein/,
       ),
     ).toBeDefined()
+
+    // Recorded all the same: the money came in.
+    const amount = within(dialog).getByLabelText(/Betrag in Euro/)
+
+    serverSays('POST', '/payments/p-5/repayments', {}, 201)
+    await person.clear(amount)
+    await person.type(amount, '25')
+    await person.click(within(dialog).getByRole('button', { name: 'Zahlung buchen' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'POST')).toEqual([
+        {
+          path: '/payments/p-5/repayments',
+          method: 'POST',
+          body: { amountCents: 2_500, receivedOn: '2026-10-09', key: expect.any(String) },
+        },
+      ])
+    })
+  })
+
+  it('ask again when the chosen credit is used up while the customer has another one (#1318)', async () => {
+    const other = { ...credit, paymentId: 'p-8', receivedOn: '2026-10-02' }
+    const open = (credits: unknown[]) => {
+      serverSays('GET', '/payments/open-items?customerId=c-2', {
+        invoices: [],
+        credits,
+        claims: [claim],
+        bankAccount: '1200',
+      })
+    }
+
+    signedInAs()
+    serverSays('GET', '/payments/open-items', { ...items, claims: [claim] })
+    open([credit, other])
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Forderung an Hausverwaltung Süd GmbH verrechnen',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Forderung verrechnen' })
+
+    await within(dialog).findByRole('option', { name: /vom 02\.10\.2026/ })
+    await person.selectOptions(within(dialog).getByLabelText(/^Guthaben/), 'p-8')
+    open([credit])
+    await client.invalidateQueries()
+    await within(dialog).findByRole('option', { name: 'Bitte wählen' })
+    await person.click(within(dialog).getByRole('button', { name: 'Verrechnen' }))
+
+    expect(await within(dialog).findByText(/Das gewählte Guthaben ist nicht mehr da/)).toBeDefined()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
   it('show a claim in the file of the customer, with its amount', async () => {

@@ -182,6 +182,7 @@ export function OpenItemsScreen() {
   const openCents = (data?.invoices ?? []).reduce((sum, invoice) => sum + invoice.openCents, 0)
   const overdue = (data?.invoices ?? []).filter((invoice) => invoice.overdueDays !== null)
   const creditCents = (data?.credits ?? []).reduce((sum, credit) => sum + credit.creditCents, 0)
+  const claimedCents = (data?.claims ?? []).reduce((sum, claim) => sum + claim.openCents, 0)
   const creditCustomers = new Set((data?.credits ?? []).map((credit) => credit.customerId)).size
 
   return (
@@ -232,10 +233,19 @@ export function OpenItemsScreen() {
                 </span>
               </Fact>
               <Fact label="Guthaben">{euros(creditCents)}</Fact>
+              {claimedCents > 0 ? <Fact label="Forderungen">{euros(claimedCents)}</Fact> : null}
             </Facts>
           </div>
           <div className="grid gap-3 max-sm:hidden sm:grid-cols-3">
-            <Figure title="Offen" value={euros(openCents)} sub={rechnungen(data.invoices.length)} />
+            <Figure
+              title="Offen"
+              value={euros(openCents)}
+              sub={
+                rechnungen(data.invoices.length) +
+                // Owed as well, but for no invoice (#1318): named beside the sum.
+                (claimedCents > 0 ? `, dazu ${euros(claimedCents)} an Forderungen` : '')
+              }
+            />
             <Figure
               title="Davon überfällig"
               value={euros(overdue.reduce((sum, invoice) => sum + invoice.openCents, 0))}
@@ -1570,6 +1580,16 @@ export function ClaimSetOffDialog({
       return
     }
 
+    // Used up elsewhere, while the customer still has another one.
+    if (chosen !== '' && credit === undefined && credits.length > 0) {
+      setChosen('')
+      setAmount(null)
+      setAmountFor(null)
+      setProblem('Das gewählte Guthaben ist nicht mehr da. Bitte Guthaben und Betrag prüfen.')
+
+      return
+    }
+
     const amountCents = parseEuros(shown)
     const found =
       (open.isError
@@ -1591,7 +1611,7 @@ export function ClaimSetOffDialog({
         : null) ??
       (credit ? creditDayProblem(on, credit.receivedOn, today() as IsoDate) : null) ??
       (on < claim.reversedOn
-        ? 'Der Tag liegt nicht vor dem Storno, aus dem die Forderung stammt.'
+        ? 'Der Tag darf nicht vor dem Storno liegen, aus dem die Forderung stammt.'
         : null)
 
     setProblem(found)
@@ -1645,11 +1665,16 @@ export function ClaimSetOffDialog({
               required
               starred
               disabled={unclear !== null}
-              value={paymentId}
-              options={credits.map((each) => ({
-                value: each.paymentId,
-                label: `aus der Zahlung vom ${date(each.receivedOn)}, ${euros(each.creditCents)}`,
-              }))}
+              value={credit?.paymentId ?? ''}
+              options={[
+                ...(credit === undefined && credits.length > 0
+                  ? [{ value: '', label: 'Bitte wählen' }]
+                  : []),
+                ...credits.map((each) => ({
+                  value: each.paymentId,
+                  label: `aus der Zahlung vom ${date(each.receivedOn)}, ${euros(each.creditCents)}`,
+                })),
+              ]}
               onChange={(value) => {
                 setChosen(value)
                 setAmount(null)
@@ -1776,7 +1801,7 @@ export function ClaimRepaymentDialog({
         : null) ??
       // Covered in the meantime, the money is all credit, of any day.
       (current !== undefined && on < claim.reversedOn
-        ? 'Der Tag liegt nicht vor dem Storno, aus dem die Forderung stammt.'
+        ? 'Der Tag darf nicht vor dem Storno liegen, aus dem die Forderung stammt.'
         : null) ??
       (on > today() ? 'Der Tag liegt nicht in der Zukunft.' : null)
 
@@ -1987,10 +2012,15 @@ function reversalSentence(payment: {
         : 'Jede dieser Rechnungen ist danach wieder um ihren Betrag offen. '
   // A refund made from it goes back with it.
   const refund = refundedCents > 0 ? ', auch die Rückzahlung' : ''
+  const claimedCents = payment.spread.claimedCents ?? 0
+  const claimed =
+    claimedCents > 0
+      ? `Die Forderung an den Kunden ist danach wieder um ${euros(claimedCents)} offen. `
+      : ''
 
   return (
     `Zahlung vom ${date(payment.receivedOn)} über ${euros(payment.paymentCents)}: ${went.join(', ')}. ` +
-    `Das Storno bucht die Zahlung mit allem zurück, was aus ihr gebucht ist${refund}. ${opened}` +
+    `Das Storno bucht die Zahlung mit allem zurück, was aus ihr gebucht ist${refund}. ${opened}${claimed}` +
     'Die Buchungen bleiben im Journal stehen.'
   )
 }

@@ -791,9 +791,9 @@ export async function rebookCashPayment(
  * as his credit, and a line on the day of handing over that moves it into the
  * cash. The note is taken from then on.
  *
- * It is taken as the dialog read it: its version goes with it (#1321). A note
- * that was taken and given back by a reversal since is open again, but the
- * invoice was chosen before that reversal, which may have been its reason.
+ * It is taken as the list showed it: its version goes with it (#1321). A note
+ * that was taken and given back by a reversal since is open again, but whoever
+ * opened the dialog did so before that reversal and does not know of it.
  */
 export async function takeCashNote(
   tx: TenantTransaction,
@@ -937,23 +937,13 @@ export async function cashNoteInvoices(
   tx: TenantTransaction,
   noteId: string,
   today: IsoDate,
-): Promise<{
-  readonly restricted: boolean
-  /** The version of the note these were read with, which its taking names (#1321). */
-  readonly version: number
-  readonly invoices: readonly OpenInvoice[]
-}> {
+): Promise<{ readonly restricted: boolean; readonly invoices: readonly OpenInvoice[] }> {
   if (!isUuid(noteId)) {
     throw new CashBookRefused('Diesen Vermerk gibt es nicht.')
   }
 
   const [note] = await tx
-    .select({
-      jobId: cashNotes.jobId,
-      version: cashNotes.version,
-      takenAt: cashNotes.takenAt,
-      deletedAt: cashNotes.deletedAt,
-    })
+    .select({ jobId: cashNotes.jobId, takenAt: cashNotes.takenAt, deletedAt: cashNotes.deletedAt })
     .from(cashNotes)
     .where(eq(cashNotes.id, noteId as never))
 
@@ -976,11 +966,7 @@ export async function cashNoteInvoices(
 
   const { invoices } = await openItems(tx, today, job.customerId, { withRestricted: true })
 
-  return {
-    restricted: await customerRestricted(tx, job.customerId),
-    version: note.version,
-    invoices,
-  }
+  return { restricted: await customerRestricted(tx, job.customerId), invoices }
 }
 
 /**
@@ -1037,6 +1023,8 @@ export interface OpenCashNote {
   readonly receivedAt: string
   readonly createdBy: string | null
   readonly customerId: string
+  /** The version shown, which taking it names (#1321). */
+  readonly version: number
 }
 
 /** What the screen shows of a month: the lines with their balances, where it started, and the notes still out. */
@@ -1178,6 +1166,7 @@ export async function cashBookOf(
       receivedAt: cashNotes.receivedAt,
       createdBy: cashNotes.createdBy,
       customerId: jobs.customerId,
+      version: cashNotes.version,
     })
     .from(cashNotes)
     .innerJoin(jobs, eq(jobs.id, cashNotes.jobId))

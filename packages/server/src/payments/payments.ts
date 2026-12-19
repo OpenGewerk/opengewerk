@@ -1906,7 +1906,7 @@ export async function setOffClaim(
     (await beforeItsBooking(tx, payment.id, input.on as IsoDate)) ??
     // The claim came with the reversal: covered before it, there was none.
     (claimed.reversedOn !== null && (input.on as IsoDate) < claimed.reversedOn
-      ? 'Der Tag liegt nicht vor dem Storno, aus dem die Forderung stammt.'
+      ? 'Der Tag darf nicht vor dem Storno liegen, aus dem die Forderung stammt.'
       : null)
 
   if (dayTrouble !== null) {
@@ -2001,6 +2001,15 @@ export async function repayClaim(
     throw new PaymentRefused('Diese Forderung gibt es nicht.')
   }
 
+  // The customer first, as reversing a payment and recording one lock him:
+  // marked deleted at the same moment, he is found so below, or the deletion
+  // waits and then sees the credit. Shared, since marking him changes no key.
+  const [customer] = await tx
+    .select({ deletedAt: customers.deletedAt })
+    .from(customers)
+    .where(eq(customers.id, claimed.customerId))
+    .for('share')
+
   // The key is the claim's too, so that the same key at another claim names
   // another payment. Sent again after a lost answer, the payment is there
   // already, and what the first request did stands as it was: nothing is
@@ -2026,10 +2035,6 @@ export async function repayClaim(
   // Marked deleted, a customer takes no new credit: what he pays here covers
   // the claim and no more, as it stands under its lock.
   if (!existed) {
-    const [customer] = await tx
-      .select({ deletedAt: customers.deletedAt })
-      .from(customers)
-      .where(eq(customers.id, claimed.customerId))
     const [claim] = await claimsOf(tx, undefined, claimed.id)
     const openCents = claim?.openCents ?? 0
 

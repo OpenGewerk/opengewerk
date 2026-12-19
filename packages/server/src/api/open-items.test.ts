@@ -1754,6 +1754,48 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     ).toBe(gross)
   })
 
+  it('says of a payment to the bank that covers a claim that the claim is open again (#1318)', async () => {
+    const { of, final, payment } = await entangled()
+    const claimed = newId<'payment'>()
+
+    // A refund that stayed when the cash book reversed its payment.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at, refunds_kept)
+         values ('${claimed}', '${of.id}', '${of.customerId}', 5000, '${today}', 'outside', '${today}', now(), true);
+       insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ('${of.id}', '${claimed}', 'refund', 2000, '${today}');
+       commit;`,
+    )
+    await http()
+      .post(`/payments/${payment.id}/claim-set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ claimPaymentId: claimed, amountCents: 2_000, on: today })
+      .expect(201)
+
+    const asked = await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({})
+      .expect(409)
+    const { credits, message } = asked.body as { credits: Record<string, number>; message: string }
+
+    expect(message).toMatch(/Verrechnet waren davon 20,00\s€ mit einer Forderung an den Kunden/)
+    await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({ reversing: [payment.id], credits })
+      .expect(201)
+
+    const items = (await openItemsOf(of)) as unknown as {
+      claims: { paymentId: string; openCents: number }[]
+    }
+
+    expect(items.claims).toEqual([
+      expect.objectContaining({ paymentId: claimed, openCents: 2_000 }),
+    ])
+  })
+
   it('refuses the payment at once while the final invoice is held, rather than wait for it', async () => {
     const { of, final, payment } = await entangled()
     // As a cancellation of the final invoice holds it.
@@ -1778,11 +1820,20 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     await reversal
   })
 
-  it('asks to try again rather than wait when another invoice of the payment is held', async () => {
+  // Held by recording a payment or issuing, the progress invoice; the customer
+  // by any change of him, which waits for the counters the cancellation holds
+  // from its first write on (#1318).
+  it.each([
+    ['another invoice of the payment', 'progress'],
+    ['the customer', 'customer'],
+  ] as const)('asks to try again rather than wait when %s is held', async (_, held) => {
     const { of, progress, final, payment } = await entangled()
-    // As recording a payment or issuing holds the progress invoice.
     const recording = hold(database, of.id, (tx) =>
-      tx.execute(sql`select 1 from documents where id = ${progress.id} for update`),
+      tx.execute(
+        held === 'customer'
+          ? sql`update customers set phone = '040 1' where id = ${of.customerId}`
+          : sql`select 1 from documents where id = ${progress.id} for update`,
+      ),
     )
 
     await recording.open

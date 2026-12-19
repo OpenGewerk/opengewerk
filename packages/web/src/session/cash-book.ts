@@ -38,6 +38,8 @@ export interface OpenCashNote {
   readonly receivedAt: string
   readonly createdBy: string | null
   readonly customerId: string
+  /** The version shown, which taking it names (#1321). */
+  readonly version: number
 }
 
 /** An opening booking on the cash account, or its reversal, in the month, with the balance after it. */
@@ -89,27 +91,19 @@ export function reverseCashEntry(id: string): Promise<unknown> {
 /**
  * The open invoices the money of a note can go onto (#1289), and whether its
  * customer is restricted on a request for deletion: then no other list shows
- * them, and what goes beyond an invoice is only paid back to him. With them
- * the version of the note they were read with, which its taking names (#1321).
+ * them, and what goes beyond an invoice is only paid back to him.
  */
-export async function cashNoteInvoices(id: string): Promise<{
-  readonly restricted: boolean
-  readonly version: number
-  readonly invoices: readonly OpenInvoice[]
-}> {
+export async function cashNoteInvoices(
+  id: string,
+): Promise<{ readonly restricted: boolean; readonly invoices: readonly OpenInvoice[] }> {
   const answer = await request<{
     readonly restricted: boolean
-    readonly version: number
     readonly invoices: readonly OpenInvoice[]
   }>(`/cash-notes/${encodeURIComponent(id)}/invoices`)
 
   // An answer without its list is no empty list: read as one, the money would
   // go wholly to the credit.
-  if (
-    !Array.isArray(answer?.invoices) ||
-    typeof answer.restricted !== 'boolean' ||
-    typeof answer.version !== 'number'
-  ) {
+  if (!Array.isArray(answer?.invoices) || typeof answer.restricted !== 'boolean') {
     throw new Error('Die offenen Rechnungen kamen unvollständig an.')
   }
 
@@ -121,7 +115,7 @@ export function takeCashNote(
   taking: {
     readonly documentId: string | null
     readonly on: IsoDate
-    /** The version of the note the dialog showed (#1321). */
+    /** The version of the note the list showed (#1321). */
     readonly version: number
   },
 ): Promise<unknown> {
