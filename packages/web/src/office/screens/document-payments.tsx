@@ -300,14 +300,19 @@ export function PaymentsCard({
           // show. The list at the open items does both.
           <div className="flex flex-col items-start gap-2">
             <p className="m-0 text-[14px]" role="status">
-              {`Auf eine Anfrage von vorhin kam noch keine Antwort: ${request.earlier.booking.summary}.`}
+              {request.earlier.running
+                ? `Eine Anfrage von vorhin ist noch unterwegs: ${request.earlier.booking.summary}.`
+                : `Auf eine Anfrage von vorhin kam noch keine Antwort: ${request.earlier.booking.summary}.`}
             </p>
+            {/* On its way for the first time it is in no list yet, only once its answer is lost. */}
             <p className="m-0 text-[13px] leading-normal text-ink-muted">
               {kind === 'dunning_notice' ? 'Auf der Mahnung' : 'Auf der Rechnung'} ist nichts mehr
               offen. Steht die Zahlung in der Liste oder als Guthaben unter{' '}
-              <Link to="/offene-posten">Offene Posten</Link>, ist sie gebucht. Steht sie noch
-              nirgends, kann sie noch ankommen: Denselben Eingang bitte nicht neu erfassen, sondern
-              dort noch einmal senden. Ein weiterer Eingang wird dort eigens erfasst.
+              <Link to="/offene-posten">Offene Posten</Link>, ist sie gebucht.{' '}
+              {request.earlier.running
+                ? 'Denselben Eingang bitte nicht neu erfassen. Bleibt die Antwort aus, lässt er sich dort noch einmal senden.'
+                : 'Steht sie noch nirgends, kann sie noch ankommen: Denselben Eingang bitte nicht neu erfassen, sondern dort noch einmal senden.'}{' '}
+              Ein weiterer Eingang wird dort eigens erfasst.
             </p>
           </div>
         ) : mayWrite && (open > 0 || unclear !== null) ? (

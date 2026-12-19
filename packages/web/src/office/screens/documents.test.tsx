@@ -3454,6 +3454,47 @@ describe('what came in on an invoice (#189)', () => {
     ).toHaveLength(1)
   })
 
+  it('tells a request still on its way from one whose answer was lost (#1318)', async () => {
+    const answering: ((answer?: object) => void)[] = []
+
+    paymentsAre(30_000)
+    serverSays(
+      'POST',
+      '/documents/d-1/payments',
+      () =>
+        new Promise((resolve) => {
+          answering.push((answer = { status: 502, body: {} }) => {
+            resolve(answer)
+          })
+        }) as never,
+    )
+    await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+
+    const person = userEvent.setup()
+    const card = async () => within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
+    const first = await card()
+
+    await person.type(first.getByLabelText('Betrag in Euro'), '100,50')
+    await person.click(first.getByRole('button', { name: 'Eingang erfassen' }))
+    await waitFor(() => {
+      expect(answering).toHaveLength(1)
+    })
+    cleanup()
+    paymentsAre(57_120)
+    await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+
+    const paid = await card()
+
+    expect((await paid.findByRole('status')).textContent).toContain('ist noch unterwegs')
+    expect(
+      paid.getByText(/Bleibt die Antwort aus, lässt er sich dort noch einmal senden/),
+    ).toBeDefined()
+    // Its answer lost, the card points to the list, which has it from then on.
+    answering[0]?.()
+    expect(await paid.findByText(/Steht sie noch nirgends, kann sie noch ankommen/)).toBeDefined()
+    expect(paid.getByRole('status').textContent).toContain('kam noch keine Antwort')
+  })
+
   it('is sent above what is open, and the rest becomes the customer’s credit (#327)', async () => {
     paymentsAre(30_000)
     serverSays('POST', '/documents/d-1/payments', (body) => ({
