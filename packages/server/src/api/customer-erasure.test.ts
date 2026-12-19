@@ -2408,7 +2408,7 @@ describe('restricting a customer while a credit comes in (#327)', () => {
 
     expect([setOff.status, refusal(setOff)]).toEqual([
       422,
-      'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben lässt sich nicht verrechnen, nur zurückzahlen.',
+      'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben wird zurückgezahlt oder mit einer Forderung an ihn verrechnet, nicht mit einer Rechnung.',
     ])
 
     await http()
@@ -2695,6 +2695,70 @@ describe('deleting a customer whose payment is booked (#327)', () => {
     )
 
     expect(rows).toEqual([{ payments: 1, allocations: 1, bookings: 2, name: 'Gelöschter Kunde' }])
+  })
+})
+
+describe('deleting a customer whose claim a credit covered (#1318)', () => {
+  it('keeps both payments, so that the claim stays covered', async () => {
+    const customer = (
+      (
+        await http()
+          .post('/customers')
+          .set('x-test-identity', owner)
+          .send({ kind: 'private', name: 'Familie Ruland', ...invoiceable })
+          .expect(201)
+      ).body as { id: string }
+    ).id
+    const reversed = newId<'payment'>()
+    const covering = newId<'payment'>()
+
+    // Recorded before the journal, neither booked: a refund that stayed after
+    // its payment was reversed, and a credit that covers it.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at, refunds_kept)
+         values ('${reversed}', '${north}', '${customer}', 5000, '${today}', 'outside', '${today}', now(), true),
+                ('${covering}', '${north}', '${customer}', 2000, '${today}', 'outside', null, null, false);
+       insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ('${north}', '${reversed}', 'refund', 2000, '${today}');
+       insert into payment_allocations (tenant_id, payment_id, kind, claim_payment_id, amount_cents, allocated_on)
+         values ('${north}', '${covering}', 'claim', '${reversed}', 2000, '${today}');
+       commit;`,
+    )
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    const { rows } = await admin.query<{ payments: number; kept: number; name: string }>(
+      `select (select count(*)::int from payments where id = any($1)) as payments,
+              (select count(*)::int from payments where id = any($1) and refunds_kept) as kept,
+              (select name from customers where id = $2) as name`,
+      [[reversed, covering], customer],
+    )
+
+    expect(rows).toEqual([{ payments: 2, kept: 1, name: 'Gelöschter Kunde' }])
+
+    const allocations = await admin.query<{
+      payment_id: string
+      kind: string
+      amount_cents: number
+      claim_payment_id: string | null
+    }>(
+      `select payment_id, kind, amount_cents, claim_payment_id from payment_allocations
+        where payment_id = any($1) order by kind`,
+      [[reversed, covering]],
+    )
+
+    expect(allocations.rows).toEqual([
+      { payment_id: covering, kind: 'claim', amount_cents: 2000, claim_payment_id: reversed },
+      { payment_id: reversed, kind: 'refund', amount_cents: 2000, claim_payment_id: null },
+    ])
+
+    const items = (
+      await http().get('/payments/open-items').set('x-test-identity', owner).expect(200)
+    ).body as { claims: { paymentId: string }[] }
+
+    expect(items.claims.filter((claim) => claim.paymentId === reversed)).toEqual([])
   })
 })
 

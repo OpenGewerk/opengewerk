@@ -12,6 +12,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { heldOpen, untilWaiting } from '../database/test-locks.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -150,7 +151,7 @@ interface Month {
   openingCents: number
   todayCents: number
   lines: Line[]
-  notes: { id: string; amountCents: number; createdBy: string | null }[]
+  notes: { id: string; amountCents: number; createdBy: string | null; version: number }[]
 }
 
 /** The months of the days the tests write on, one after the other: two at the start of a month. */
@@ -667,7 +668,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: open.id, on: today })
+      .send({ documentId: open.id, on: today, version: 1 })
       .expect(201)
 
     const after = await book(of)
@@ -694,11 +695,13 @@ describe('cash noted at a job', () => {
     expect(await balanceOf(of, '1000')).toBe(18_600)
 
     // Taken once.
-    await http()
+    const again = await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(422)
+
+    expect((again.body as { message: string }).message).toContain('schon entgegengenommen')
   })
 
   it('becomes the credit of the customer when no invoice takes it, handed over no earlier than paid', async () => {
@@ -708,12 +711,12 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: twoDaysAgo })
+      .send({ documentId: null, on: twoDaysAgo, version: 1 })
       .expect(422)
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: yesterday })
+      .send({ documentId: null, on: yesterday, version: 1 })
       .expect(201)
 
     const answer = await http()
@@ -734,7 +737,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: open.id, on: today })
+      .send({ documentId: open.id, on: today, version: 1 })
       .expect(201)
 
     const [line] = (await book(of)).lines
@@ -752,6 +755,51 @@ describe('cash noted at a job', () => {
     expect(await balanceOf(of, '1360')).toBe(0)
   })
 
+  it('is taken only as the list showed it, not after a reversal gave it back since (#1321)', async () => {
+    const of = await business('Elektro Einunddreißig GmbH')
+    const wrong = await invoice(of)
+    const noted = await note(of, 'jonas', 18_600)
+    const read = async () => (await book(of)).notes[0]?.version ?? 0
+    const take = (body: object) =>
+      http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: wrong.id, on: today, ...body })
+    // Two dialogs open on the same note; one takes it, and its line is
+    // reversed because the invoice was the wrong one.
+    const version = await read()
+
+    await take({ version }).expect(201)
+
+    const [line] = (await book(of)).lines
+
+    await http()
+      .post(`/cash-book/${line?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    // The other one still holds the same invoice.
+    const stale = await take({ version }).expect(422)
+
+    expect((stale.body as { message: string }).message).toContain(
+      'Der Vermerk hat sich geändert, seit der Dialog geöffnet wurde',
+    )
+
+    // A page from before names no version.
+    for (const body of [{}, { version: null }, { version: String(await read()) }]) {
+      const unnamed = await take(body).expect(422)
+
+      expect((unnamed.body as { message: string }).message).toContain('Lade die Seite neu')
+    }
+
+    expect((await book(of)).notes.map((item) => item.id)).toEqual([noted.id])
+    expect(await openOf(of, wrong.id)).toBe(18_600)
+
+    // Opened anew, the dialog takes it.
+    await take({ version: await read() }).expect(201)
+    expect((await book(of)).notes).toEqual([])
+  })
+
   it.each([
     ['a customer', 'plain'],
     ['a customer restricted on a request for deletion', 'restricted'],
@@ -767,7 +815,7 @@ describe('cash noted at a job', () => {
       await http()
         .post(`/cash-notes/${noted.id}/taking`)
         .set('x-test-identity', of.office)
-        .send({ documentId: null, on: today })
+        .send({ documentId: null, on: today, version: 1 })
         .expect(201)
 
       const { rows } = await admin.query<{ payment_id: string }>(
@@ -895,6 +943,30 @@ describe('cash noted at a job', () => {
         ['reversal', -30_000, 0],
       ])
       expect(after.notes).toEqual([])
+
+      // For a restricted customer no line names his invoice, by its number or
+      // in its text; for every other the new line names the final invoice (#1289).
+      const { rows: numbered } = await admin.query<{ number: string }>(
+        'select number from documents where id = $1',
+        [final.id],
+      )
+      const finalNumber = numbered[0]?.number ?? ''
+
+      expect(finalNumber).not.toBe('')
+
+      const named = after.lines.filter(
+        (line) => line.invoiceNumber !== null || line.text.includes(finalNumber),
+      )
+
+      if (kind === 'restricted') {
+        expect(named).toEqual([])
+      }
+
+      expect(after.lines[2]?.text).toBe(
+        kind === 'restricted'
+          ? 'neu erfasst als Guthaben, Schlussrechnung storniert'
+          : `neu erfasst als Guthaben, Schlussrechnung ${finalNumber} storniert`,
+      )
       expect(await balanceOf(of, '1000')).toBe(0)
       // What is left on money in transit is the deposit on its way to the bank.
       expect(await balanceOf(of, '1360')).toBe(30_000)
@@ -1033,7 +1105,7 @@ describe('cash noted at a job', () => {
       await http()
         .post(`/cash-notes/${noted.id}/taking`)
         .set('x-test-identity', of.office)
-        .send({ documentId: null, on: today })
+        .send({ documentId: null, on: today, version: 1 })
         .expect(201)
 
       const { rows } = await admin.query<{ amount_cents: string }>(
@@ -1045,6 +1117,1220 @@ describe('cash noted at a job', () => {
       expect((await book(of)).notes).toEqual([])
     },
   )
+
+  /** Restricts the customer of a business on a request for deletion (Art. 18 DSGVO, #1169). */
+  async function restrict(of: Business): Promise<void> {
+    const office = await admin.connect()
+
+    try {
+      await office.query('begin')
+      await office.query("select set_config('app.user_id', 'jonas', true)")
+      await office.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'jonas')`,
+        [of.id, of.customerId, today],
+      )
+      await office.query('commit')
+    } catch (error) {
+      await office.query('rollback')
+      throw error
+    } finally {
+      office.release()
+    }
+  }
+
+  /** What the payments of a business put on each invoice, and what they took in all. */
+  async function spreadOf(of: Business) {
+    const { rows } = await admin.query<{ document_id: string | null; amount_cents: string }>(
+      `select a.document_id, a.amount_cents from payment_allocations a
+         join payments p on p.id = a.payment_id
+        where p.tenant_id = $1 and p.reversed_at is null and a.kind = 'invoice'`,
+      [of.id],
+    )
+    const paid = await admin.query<{ amount_cents: string }>(
+      'select amount_cents from payments where tenant_id = $1 and reversed_at is null',
+      [of.id],
+    )
+
+    return {
+      onInvoices: rows.map((row) => [row.document_id, Number(row.amount_cents)]),
+      paid: paid.rows.map((row) => Number(row.amount_cents)),
+    }
+  }
+
+  it('is taken onto an open invoice of a customer restricted since, the rest as credit (#1289)', async () => {
+    const of = await business('Elektro Einundzwanzig GmbH')
+    const open = await invoice(of)
+    const noted = await note(of, 'jonas', 25_000)
+
+    expect(noted.receipt?.outcome).toBe('applied')
+
+    // An invoice of somebody else, which the note of this one does not show.
+    const neighbour = await http()
+      .post('/customers')
+      .set('x-test-identity', of.office)
+      .send({ kind: 'private', name: 'Familie Nachbar', ...invoiceable })
+      .expect(201)
+    const neighbourId = (neighbour.body as { id: string }).id
+    const nextDoor = await http()
+      .post('/jobs')
+      .set('x-test-identity', of.office)
+      .send({ customerId: neighbourId, kind: 'project', designation: 'Zählerschrank' })
+      .expect(201)
+    const theirs = await invoice({
+      ...of,
+      customerId: neighbourId,
+      jobId: (nextDoor.body as { id: string }).id,
+    })
+
+    await restrict(of)
+
+    // No list shows his invoices, the dialog of the note does.
+    const everywhere = await http()
+      .get('/payments/open-items')
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    expect(
+      (everywhere.body as { invoices: { documentId: string }[] }).invoices.map(
+        (item) => item.documentId,
+      ),
+    ).toEqual([theirs.id])
+
+    const listed = await http()
+      .get(`/cash-notes/${noted.id}/invoices`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+    const body = listed.body as {
+      restricted: boolean
+      invoices: { documentId: string; openCents: number }[]
+    }
+
+    expect(body.restricted).toBe(true)
+    expect(body.invoices.map((item) => [item.documentId, item.openCents])).toEqual([
+      [open.id, 18_600],
+    ])
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: open.id, on: today, version: 1 })
+      .expect(201)
+
+    expect(await spreadOf(of)).toEqual({ onInvoices: [[open.id, 18_600]], paid: [25_000] })
+
+    const credited = await http()
+      .get(`/payments/open-items?customerId=${of.customerId}`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    expect(
+      (credited.body as { credits: { creditCents: number; restricted: boolean }[] }).credits.map(
+        (credit) => [credit.creditCents, credit.restricted],
+      ),
+    ).toEqual([[6_400, true]])
+
+    // The line stands in the book, without the number of his invoice.
+    const after = await book(of)
+
+    expect(after.notes).toEqual([])
+    expect(after.lines.map((line) => [line.kind, line.amountCents, line.invoiceNumber])).toEqual([
+      ['handover', 25_000, null],
+    ])
+    expect(after.lines[0]?.text).not.toContain(open.number)
+  })
+
+  it('refuses a note that is more than the invoice still asks of a customer not restricted', async () => {
+    const of = await business('Elektro Zweiundzwanzig GmbH')
+    const open = await invoice(of)
+    const noted = await note(of, 'jonas', 20_000)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: open.id, on: today, version: 1 })
+      .expect(422)
+
+    expect(await spreadOf(of)).toEqual({ onInvoices: [], paid: [] })
+    expect((await book(of)).notes.map((item) => item.id)).toEqual([noted.id])
+  })
+
+  it('keeps a refund when the line of its payment is reversed, as a claim a credit covers (#1318)', async () => {
+    const of = await business('Elektro Vierundzwanzig GmbH')
+    const noted = await note(of, 'jonas', 5_000)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: today, version: 1 })
+      .expect(201)
+
+    const { rows } = await admin.query<{ id: string }>(
+      'select id from payments where tenant_id = $1 and reversed_at is null',
+      [of.id],
+    )
+    const reversed = rows[0]?.id ?? ''
+
+    await http()
+      .post(`/payments/${reversed}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, on: today })
+      .expect(201)
+
+    const [line] = (await book(of)).lines
+
+    await http()
+      .post(`/cash-book/${line?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    // The money left the bank, and the customer owes it.
+    expect(await balanceOf(of, '1200')).toBe(-2_000)
+    expect(await balanceOf(of, '1400')).toBe(2_000)
+    expect((await book(of)).notes.map((item) => item.id)).toEqual([noted.id])
+
+    const items = async () =>
+      (
+        await http()
+          .get(`/payments/open-items?customerId=${of.customerId}`)
+          .set('x-test-identity', of.office)
+          .expect(200)
+      ).body as {
+        claims: { paymentId: string; refundedCents: number; openCents: number }[]
+        credits: { paymentId: string; creditCents: number }[]
+      }
+
+    expect((await items()).claims).toEqual([
+      expect.objectContaining({ paymentId: reversed, refundedCents: 2_000, openCents: 2_000 }),
+    ])
+
+    const listed = await http()
+      .get(`/payments?customerId=${of.customerId}`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    expect(listed.body).toEqual([
+      expect.objectContaining({ paymentId: reversed, refundsKept: true }),
+    ])
+
+    // He pays it back to the bank, and his credit covers the claim.
+    const back = await http()
+      .post('/payments')
+      .set('x-test-identity', of.office)
+      .send({ customerId: of.customerId, receivedOn: yesterday, amountCents: 3_000, shares: [] })
+      .expect(201)
+    const covering = (back.body as { payment: { id: string } }).payment.id
+
+    for (const [body, sentence] of [
+      [{ claimPaymentId: reversed, amountCents: 2_500, on: today }, 'Offen ist noch 20,00'],
+      [
+        { claimPaymentId: covering, amountCents: 1_000, on: today },
+        'Diese Forderung gibt es nicht.',
+      ],
+      [{ claimPaymentId: reversed, amountCents: 1_000, on: yesterday }, 'nicht vor dem Storno'],
+    ] as const) {
+      const refused = await http()
+        .post(`/payments/${covering}/claim-set-offs`)
+        .set('x-test-identity', of.office)
+        .send(body)
+        .expect(422)
+
+      expect((refused.body as { message: string }).message).toContain(sentence)
+    }
+
+    // No more than the credit holds, though the claim asks for it.
+    const small = await http()
+      .post('/payments')
+      .set('x-test-identity', of.office)
+      .send({ customerId: of.customerId, receivedOn: today, amountCents: 1_000, shares: [] })
+      .expect(201)
+    const smallId = (small.body as { payment: { id: string } }).payment.id
+
+    await http()
+      .post(`/payments/${smallId}/claim-set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ claimPaymentId: reversed, amountCents: 1_500, on: today })
+      .expect(422)
+    expect((await items()).claims.map((claim) => claim.openCents)).toEqual([2_000])
+    expect(
+      (await items()).credits.find((credit) => credit.paymentId === smallId)?.creditCents,
+    ).toBe(1_000)
+    await http().post(`/payments/${smallId}/reversal`).set('x-test-identity', of.office).expect(200)
+
+    const key = newId<'payment-allocation'>()
+
+    // Sent again after a lost answer, it is written once; under the same key
+    // for another claim, it is refused.
+    for (let round = 0; round < 2; round += 1) {
+      await http()
+        .post(`/payments/${covering}/claim-set-offs`)
+        .set('x-test-identity', of.office)
+        .send({ claimPaymentId: reversed, amountCents: 2_000, on: today, key })
+        .expect(201)
+    }
+
+    const elsewhere = await http()
+      .post(`/payments/${covering}/claim-set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ claimPaymentId: covering, amountCents: 2_000, on: today, key })
+      .expect(422)
+
+    expect((elsewhere.body as { message: string }).message).toContain('schon etwas anderes erfasst')
+
+    expect((await items()).claims).toEqual([])
+    expect((await items()).credits).toEqual([
+      expect.objectContaining({ paymentId: covering, creditCents: 1_000 }),
+    ])
+
+    // Of a customer deleted since, the credit covering the claim is not
+    // reversed: the claim would stand open on him again.
+    await admin.query('update customers set deleted_at = now() where id = $1', [of.customerId])
+
+    const kept = await http()
+      .post(`/payments/${covering}/reversal`)
+      .set('x-test-identity', of.office)
+      .send({ creditCents: 1_000 })
+      .expect(422)
+
+    expect((kept.body as { message: string }).message).toContain('inzwischen gelöscht')
+    await admin.query('update customers set deleted_at = null where id = $1', [of.customerId])
+
+    // The credit reversed, the claim is open again.
+    await http()
+      .post(`/payments/${covering}/reversal`)
+      .set('x-test-identity', of.office)
+      .send({ creditCents: 1_000 })
+      .expect(200)
+
+    expect((await items()).claims).toEqual([expect.objectContaining({ openCents: 2_000 })])
+
+    // Owed to the business, it holds his deletion up.
+    const asked = await http()
+      .post('/privacy/requests')
+      .set('x-test-identity', as(of.id, 'owner'))
+      .send({ customerId: of.customerId, receivedOn: today, channel: 'email' })
+      .expect(201)
+
+    expect((asked.body as { holds: { kind: string }[] }).holds.map((hold) => hold.kind)).toContain(
+      'open_claim',
+    )
+  })
+
+  it.each([
+    ['under cash accounting, which gave back tax with it', 'cash'],
+    ['under accrual accounting, which booked no tax with it', 'accrual'],
+    ['issued before the chart, which booked revenue with it', 'unbooked'],
+  ] as const)(
+    'keeps a refund out of an invoice correction %s, or refuses (#1318)',
+    async (_, way) => {
+      const of = await business(`Elektro Siebenundzwanzig ${way} GmbH`)
+      const cash = way !== 'accrual'
+
+      if (way === 'cash') {
+        await http()
+          .post('/settings/parameters')
+          .set('x-test-identity', as(of.id, 'owner'))
+          .send({ key: 'cash_accounting.permitted', from: '2026-01-01', value: 1 })
+          .expect(201)
+      }
+
+      // Issued before the business chose its chart, a progress invoice has no
+      // booking, and its payment books revenue rather than receivables; as a
+      // small business, with no tax beside it.
+      if (way === 'unbooked') {
+        await http()
+          .post('/settings/parameters')
+          .set('x-test-identity', as(of.id, 'owner'))
+          .send({ key: 'small_business.claimed', from: '2026-01-01', value: 1 })
+          .expect(201)
+        await admin.query(
+          `begin; set local session_replication_role = replica;
+           delete from chart_choices where tenant_id = '${of.id}'; commit;`,
+        )
+      }
+
+      const open = await invoice(of, way === 'unbooked' ? 'progress_invoice' : 'final_invoice')
+
+      if (way === 'unbooked') {
+        await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [
+          of.id,
+          'skr03',
+        ])
+      }
+
+      const noted = await note(of, 'jonas', way === 'unbooked' ? 15_630 : 18_600)
+
+      await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: open.id, on: today, version: 1 })
+        .expect(201)
+
+      const correction = await http()
+        .post(`/documents/${open.id}/corrections`)
+        .set('x-test-identity', of.office)
+        .expect(201)
+      const correctionId = (correction.body as { id: string }).id
+
+      await http()
+        .post(`/documents/${correctionId}/lines`)
+        .set('x-test-identity', of.office)
+        .send({
+          designation: 'Nachlass',
+          quantityMilli: 1000,
+          unit: 'flat_rate',
+          unitPriceCents: -5_000,
+        })
+        .expect(201)
+      await http()
+        .post(`/documents/${correctionId}/issue`)
+        .set('x-test-identity', of.office)
+        .expect(201)
+
+      const { rows } = await admin.query<{ id: string }>(
+        'select id from payments where tenant_id = $1 and reversed_at is null',
+        [of.id],
+      )
+
+      await http()
+        .post(`/payments/${rows[0]?.id ?? ''}/refunds`)
+        .set('x-test-identity', of.office)
+        .send({ amountCents: 1_000, on: today })
+        .expect(201)
+
+      const [line] = (await book(of)).lines
+      const reversal = await http()
+        .post(`/cash-book/${line?.id ?? ''}/reversal`)
+        .set('x-test-identity', of.office)
+        .expect(cash ? 422 : 201)
+
+      if (cash) {
+        expect((reversal.body as { message: string }).message).toContain('Rechnungskorrektur')
+        expect((await book(of)).lines).toHaveLength(1)
+      } else {
+        expect(
+          (
+            (
+              await http()
+                .get(`/payments/open-items?customerId=${of.customerId}`)
+                .set('x-test-identity', of.office)
+                .expect(200)
+            ).body as { claims: { openCents: number }[] }
+          ).claims,
+        ).toEqual([expect.objectContaining({ openCents: 1_000 })])
+        // The money that left the bank stays gone from it.
+        expect(await balanceOf(of, '1200')).toBe(-1_000)
+      }
+    },
+  )
+
+  it('opens no claim it could not cover, and keeps a customer who owes one (#1318)', async () => {
+    const of = await business('Elektro Achtundzwanzig GmbH')
+
+    async function takenAndPaidBack(amountCents: number, backCents: number) {
+      const noted = await note(of, 'jonas', amountCents)
+      const taken = await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: null, on: today, version: 1 })
+        .expect(201)
+      const line = taken.body as { id: string; paymentId: string }
+
+      await http()
+        .post(`/payments/${line.paymentId}/refunds`)
+        .set('x-test-identity', of.office)
+        .send({ amountCents: backCents, on: today })
+        .expect(201)
+
+      return { note: noted.id, line: line.id, payment: line.paymentId }
+    }
+
+    const owed = await takenAndPaidBack(5_000, 2_000)
+
+    await http()
+      .post(`/cash-book/${owed.line}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    // Whether the refund stays is said by the reversal, once.
+    await expect(
+      admin.query('update payments set refunds_kept = false where id = $1', [owed.payment]),
+    ).rejects.toThrow(/sagt das Storno/)
+
+    // With the note removed by its author, only the claim holds him.
+    await http()
+      .delete(`/cash-notes/${owed.note}`)
+      .set('x-test-identity', person(of.id, 'jonas', 'technician'))
+      .expect(204)
+
+    const held = await http()
+      .delete(`/customers/${of.customerId}`)
+      .set('x-test-identity', of.office)
+      .expect(409)
+
+    expect((held.body as { message: string }).message).toContain('Forderung')
+
+    // Paid back in full and then deleted, a reversal of its line would open a
+    // claim on him that nothing could cover.
+    const late = await takenAndPaidBack(3_000, 3_000)
+
+    // Nor is it set on a payment that is not reversed.
+    await expect(
+      admin.query('update payments set refunds_kept = true where id = $1', [late.payment]),
+    ).rejects.toThrow(/sagt das Storno/)
+
+    await admin.query('update customers set deleted_at = now() where id = $1', [of.customerId])
+
+    const refused = await http()
+      .post(`/cash-book/${late.line}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(422)
+
+    expect((refused.body as { message: string }).message).toContain('inzwischen gelöscht')
+
+    // Marked deleted, he takes no new credit: what he pays covers the claim
+    // and no more.
+    const beyond = await http()
+      .post(`/payments/${owed.payment}/repayments`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_500, receivedOn: today, key: newId<'payment'>() })
+      .expect(422)
+
+    expect((beyond.body as { message: string }).message).toContain('kein neues Guthaben')
+    await http()
+      .post(`/payments/${owed.payment}/repayments`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, receivedOn: today, key: newId<'payment'>() })
+      .expect(201)
+
+    const { rows: covered } = await admin.query<{ amount_cents: number }>(
+      "select amount_cents from payment_allocations where kind = 'claim' and claim_payment_id = $1",
+      [owed.payment],
+    )
+
+    expect(covered).toEqual([{ amount_cents: 2_000 }])
+  })
+
+  it('covers a claim with money that came back before the line was reversed (#1318)', async () => {
+    const of = await business('Elektro Siebenunddreißig GmbH')
+    const noted = await note(of, 'jonas', 5_000)
+    const line = (
+      await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: null, on: yesterday, version: 1 })
+        .expect(201)
+    ).body as { id: string; paymentId: string }
+
+    await http()
+      .post(`/payments/${line.paymentId}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, on: yesterday })
+      .expect(201)
+    await http()
+      .post(`/cash-book/${line.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    const repaid = await http()
+      .post(`/payments/${line.paymentId}/repayments`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, receivedOn: yesterday, key: newId<'payment'>() })
+      .expect(201)
+
+    // In on its own day, and on the claim from the day there is one.
+    expect(repaid.body).toMatchObject({
+      payment: { receivedOn: yesterday },
+      allocations: [{ kind: 'claim', amountCents: 2_000, allocatedOn: today }],
+    })
+  })
+
+  it('waits for the customer being marked deleted, and then gives him no credit at a covered claim (#1318)', async () => {
+    const of = await business('Elektro Vierunddreißig GmbH')
+    const noted = await note(of, 'jonas', 5_000)
+    const line = (
+      await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: null, on: today, version: 1 })
+        .expect(201)
+    ).body as { id: string; paymentId: string }
+    const repay = (amountCents: number) =>
+      http()
+        .post(`/payments/${line.paymentId}/repayments`)
+        .set('x-test-identity', of.office)
+        .send({ amountCents, receivedOn: today, key: newId<'payment'>() })
+
+    await http()
+      .post(`/payments/${line.paymentId}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, on: today })
+      .expect(201)
+    await http()
+      .post(`/cash-book/${line.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+    await repay(2_000).expect(201)
+
+    // Covered, the claim holds him no more: he is marked deleted while money
+    // comes in for it once again.
+    const deleting = heldOpen(database, of.id, (tx) =>
+      tx.execute(sql`update customers set deleted_at = now() where id = ${of.customerId}`),
+    )
+
+    await deleting.open
+
+    const paying = Promise.resolve(repay(2_500))
+
+    try {
+      await untilWaiting(admin, paying)
+    } finally {
+      deleting.release()
+    }
+
+    await deleting.done
+
+    const answer = await paying
+
+    expect(answer.status).toBe(422)
+    expect((answer.body as { message: string }).message).toContain('kein neues Guthaben')
+  })
+
+  /** Cash taken as credit, 20,00 € of it paid back: its line, whose reversal opens a claim. */
+  async function paidBack(of: Business): Promise<{ id: string; paymentId: string }> {
+    const noted = await note(of, 'jonas', 5_000)
+    const line = (
+      await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: null, on: today, version: 1 })
+        .expect(201)
+    ).body as { id: string; paymentId: string }
+
+    await http()
+      .post(`/payments/${line.paymentId}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, on: today })
+      .expect(201)
+
+    return line
+  }
+
+  /** Waits until so many sessions of the database wait for a lock, three seconds at most. */
+  async function untilSoManyWait(count: number): Promise<void> {
+    const deadline = Date.now() + 3_000
+    let waiting = 0
+
+    while (waiting < count && Date.now() < deadline) {
+      const { rows } = await admin.query<{ waiting: number }>(
+        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+      )
+
+      waiting = rows[0]?.waiting ?? 0
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+
+    expect(waiting).toBeGreaterThanOrEqual(count)
+  }
+
+  it('waits for the customer being marked deleted before it reverses his line, and then opens no claim on him (#1320)', async () => {
+    const of = await business('Elektro Achtunddreißig GmbH')
+    const line = await paidBack(of)
+    const deleting = heldOpen(database, of.id, (tx) =>
+      tx.execute(sql`update customers set deleted_at = now() where id = ${of.customerId}`),
+    )
+
+    await deleting.open
+
+    const reversing = Promise.resolve(
+      http().post(`/cash-book/${line.id}/reversal`).set('x-test-identity', of.office),
+    )
+
+    try {
+      await untilWaiting(admin, reversing)
+    } finally {
+      deleting.release()
+    }
+
+    await deleting.done
+
+    const answer = await reversing
+
+    expect(answer.status).toBe(422)
+    expect((answer.body as { message: string }).message).toContain('inzwischen gelöscht')
+  })
+
+  it('covers a claim once with two credits set off against it at the same moment (#1318)', async () => {
+    const of = await business('Elektro Neununddreißig GmbH')
+    const line = await paidBack(of)
+
+    await http()
+      .post(`/cash-book/${line.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    const credits: string[] = []
+
+    for (let count = 0; count < 2; count += 1) {
+      const paid = await http()
+        .post('/payments')
+        .set('x-test-identity', of.office)
+        .send({ customerId: of.customerId, receivedOn: today, amountCents: 2_000, shares: [] })
+        .expect(201)
+
+      credits.push((paid.body as { payment: { id: string } }).payment.id)
+    }
+
+    // Something else of the business is being written: both have asked what is
+    // open by the time one of them writes, unless the claim is locked.
+    const writing = heldOpen(database, of.id, (tx) =>
+      tx.execute(sql`update jobs set designation = 'Wallbox' where id = ${of.jobId}`),
+    )
+
+    await writing.open
+
+    const both = credits.map((credit) =>
+      Promise.resolve(
+        http()
+          .post(`/payments/${credit}/claim-set-offs`)
+          .set('x-test-identity', of.office)
+          .send({ claimPaymentId: line.paymentId, amountCents: 1_500, on: today }),
+      ),
+    )
+
+    try {
+      await untilSoManyWait(2)
+    } finally {
+      writing.release()
+    }
+
+    await writing.done
+
+    const answers = await Promise.all(both)
+    const { rows } = await admin.query<{ covered: number }>(
+      "select coalesce(sum(amount_cents), 0)::int as covered from payment_allocations where kind = 'claim' and claim_payment_id = $1",
+      [line.paymentId],
+    )
+
+    expect(answers.map((answer) => answer.status).sort()).toEqual([201, 422])
+    expect(rows).toEqual([{ covered: 1_500 }])
+  })
+
+  // The claim and the credit both paid the same invoice, whose correction
+  // locks the payments on it by their keys.
+  it.each([
+    ['a correction of their invoice that came first', false],
+    ['a correction of their invoice that comes after', true],
+  ] as const)('is set off beside %s, without a circle (#1318)', async (_, setOffFirst) => {
+    const of = await business(`Elektro Vierzig ${setOffFirst ? 'vor' : 'nach'} GmbH`)
+    const open = await invoice(of)
+    const correct = async (cents: number) => {
+      const made = await http()
+        .post(`/documents/${open.id}/corrections`)
+        .set('x-test-identity', of.office)
+        .expect(201)
+      const id = (made.body as { id: string }).id
+
+      await http()
+        .post(`/documents/${id}/lines`)
+        .set('x-test-identity', of.office)
+        .send({
+          designation: 'Nachlass',
+          quantityMilli: 1000,
+          unit: 'flat_rate',
+          unitPriceCents: cents,
+        })
+        .expect(201)
+
+      return id
+    }
+    const issue = (id: string) =>
+      http().post(`/documents/${id}/issue`).set('x-test-identity', of.office)
+    const noted = await note(of, 'jonas', 18_600)
+    const line = (
+      await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: open.id, on: today, version: 1 })
+        .expect(201)
+    ).body as { id: string; paymentId: string }
+
+    await issue(await correct(-5_000)).expect(201)
+    await http()
+      .post(`/payments/${line.paymentId}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 1_000, on: today })
+      .expect(201)
+    await http()
+      .post(`/cash-book/${line.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    const left = await openOf(of, open.id)
+    const paid = await http()
+      .post('/payments')
+      .set('x-test-identity', of.office)
+      .send({
+        customerId: of.customerId,
+        receivedOn: today,
+        amountCents: left + 2_000,
+        shares: [{ documentId: open.id, amountCents: left }],
+      })
+      .expect(201)
+    const credit = (paid.body as { payment: { id: string } }).payment.id
+    const second = await correct(-1_000)
+    const holding = heldOpen(database, of.id, (tx) =>
+      tx.execute(sql`select 1 from payments where id = ${credit} for no key update`),
+    )
+
+    await holding.open
+
+    const setOff = () =>
+      Promise.resolve(
+        http()
+          .post(`/payments/${credit}/claim-set-offs`)
+          .set('x-test-identity', of.office)
+          .send({ claimPaymentId: line.paymentId, amountCents: 1_000, on: today }),
+      )
+    const correction = () => Promise.resolve(issue(second))
+    const sent: Promise<{ status: number }>[] = []
+
+    try {
+      sent.push(setOffFirst ? setOff() : correction())
+      await untilSoManyWait(1)
+      sent.push(setOffFirst ? correction() : setOff())
+      await untilSoManyWait(2)
+    } finally {
+      holding.release()
+    }
+
+    await holding.done
+    expect((await Promise.all(sent)).map((answer) => answer.status)).toEqual([201, 201])
+  })
+
+  it('is paid back at the claim, covering it at once, also by a restricted customer (#1318)', async () => {
+    const of = await business('Elektro Neunundzwanzig GmbH')
+    const noted = await note(of, 'jonas', 5_000)
+    const taken = await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: today, version: 1 })
+      .expect(201)
+    const line = taken.body as { id: string; paymentId: string }
+
+    await http()
+      .post(`/payments/${line.paymentId}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, on: today })
+      .expect(201)
+    await http()
+      .post(`/cash-book/${line.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+    await restrict(of)
+
+    const count = async () =>
+      Number(
+        (
+          await admin.query<{ n: string }>(
+            'select count(*) as n from payments where tenant_id = $1',
+            [of.id],
+          )
+        ).rows[0]?.n,
+      )
+    const before = await count()
+
+    const key = newId<'payment'>()
+
+    // More than he owes: the claim is covered, the rest is his credit, only
+    // paid back to him. Sent again under the same key, it is recorded once,
+    // and the answer is the payment of the first time with what it covers.
+    const answers: {
+      payment: { id: string }
+      allocations: { kind: string; amountCents: number }[]
+    }[] = []
+
+    for (let round = 0; round < 2; round += 1) {
+      answers.push(
+        (
+          await http()
+            .post(`/payments/${line.paymentId}/repayments`)
+            .set('x-test-identity', of.office)
+            .send({ amountCents: 2_500, receivedOn: today, key })
+            .expect(201)
+        ).body as (typeof answers)[number],
+      )
+    }
+
+    expect(await count()).toBe(before + 1)
+    expect(answers[1]?.payment.id).toBe(answers[0]?.payment.id)
+    expect(
+      answers.map((answer) => answer.allocations.map((part) => [part.kind, part.amountCents])),
+    ).toEqual([[['claim', 2_000]], [['claim', 2_000]]])
+
+    const items = (
+      await http()
+        .get(`/payments/open-items?customerId=${of.customerId}`)
+        .set('x-test-identity', of.office)
+        .expect(200)
+    ).body as { claims: unknown[]; credits: { creditCents: number; restricted: boolean }[] }
+
+    expect(items.claims).toEqual([])
+    expect(items.credits.map((credit) => [credit.creditCents, credit.restricted])).toEqual([
+      [500, true],
+    ])
+    expect(await balanceOf(of, '1200')).toBe(500)
+
+    // Paid once more, with the claim covered: all of it is his credit.
+    await http()
+      .post(`/payments/${line.paymentId}/repayments`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 1_000, receivedOn: today, key: newId<'payment'>() })
+      .expect(201)
+
+    const after = (
+      await http()
+        .get(`/payments/open-items?customerId=${of.customerId}`)
+        .set('x-test-identity', of.office)
+        .expect(200)
+    ).body as { credits: { creditCents: number }[] }
+
+    expect(after.credits.map((credit) => credit.creditCents)).toEqual([500, 1_000])
+  })
+
+  it('does not work a repayment out anew when it is sent again after the claim opened again (#1318)', async () => {
+    const of = await business('Elektro Einunddreißig GmbH')
+    const noted = await note(of, 'jonas', 5_000)
+    const line = (
+      await http()
+        .post(`/cash-notes/${noted.id}/taking`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: null, on: today, version: 1 })
+        .expect(201)
+    ).body as { id: string; paymentId: string }
+
+    await http()
+      .post(`/payments/${line.paymentId}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, on: today })
+      .expect(201)
+    await http()
+      .post(`/cash-book/${line.id}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    // A credit of his covers the claim; then he pays it back as well, and all
+    // of that is credit.
+    const covering = (
+      (
+        await http()
+          .post('/payments')
+          .set('x-test-identity', of.office)
+          .send({ customerId: of.customerId, receivedOn: today, amountCents: 2_000, shares: [] })
+          .expect(201)
+      ).body as { payment: { id: string } }
+    ).payment.id
+
+    await http()
+      .post(`/payments/${covering}/claim-set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ claimPaymentId: line.paymentId, amountCents: 2_000, on: today })
+      .expect(201)
+
+    const key = newId<'payment'>()
+    const send = () =>
+      http()
+        .post(`/payments/${line.paymentId}/repayments`)
+        .set('x-test-identity', of.office)
+        .send({ amountCents: 2_500, receivedOn: today, key })
+        .expect(201)
+
+    await send()
+
+    // The covering credit reversed, the claim is open again; the repayment
+    // sent again stays all credit.
+    await http()
+      .post(`/payments/${covering}/reversal`)
+      .set('x-test-identity', of.office)
+      .send({ creditCents: 0 })
+      .expect(200)
+    await send()
+
+    const items = (
+      await http()
+        .get(`/payments/open-items?customerId=${of.customerId}`)
+        .set('x-test-identity', of.office)
+        .expect(200)
+    ).body as { claims: { openCents: number }[]; credits: { creditCents: number }[] }
+
+    expect(items.claims.map((claim) => claim.openCents)).toEqual([2_000])
+    expect(items.credits.map((credit) => credit.creditCents)).toEqual([2_500])
+  })
+
+  it.each([
+    ['', false],
+    [', also of a customer marked deleted since', true],
+  ] as const)(
+    'keeps a claim covered when a final invoice that took off the cash covering it is cancelled%s (#1318)',
+    async (_, deleted) => {
+      const of = await business(`Elektro Dreißig ${deleted ? 'gelöscht' : ''} GmbH`)
+
+      // A claim of 20,00 €: cash taken as credit, paid back, its line reversed.
+      const owed = await note(of, 'mia', 2_000)
+      const owedLine = (
+        await http()
+          .post(`/cash-notes/${owed.id}/taking`)
+          .set('x-test-identity', of.office)
+          .send({ documentId: null, on: today, version: 1 })
+          .expect(201)
+      ).body as { id: string; paymentId: string }
+
+      await http()
+        .post(`/payments/${owedLine.paymentId}/refunds`)
+        .set('x-test-identity', of.office)
+        .send({ amountCents: 2_000, on: today })
+        .expect(201)
+      await http()
+        .post(`/cash-book/${owedLine.id}/reversal`)
+        .set('x-test-identity', of.office)
+        .expect(201)
+
+      // Cash of 300,00 € on a progress invoice, taken off by a final invoice;
+      // 20,00 € of its credit covers the claim.
+      const progress = await invoice(of, 'progress_invoice')
+      const noted = await note(of, 'jonas', 30_000)
+      const paymentId = (
+        (
+          await http()
+            .post(`/cash-notes/${noted.id}/taking`)
+            .set('x-test-identity', of.office)
+            .send({ documentId: null, on: today, version: 1 })
+            .expect(201)
+        ).body as { paymentId: string }
+      ).paymentId
+
+      await http()
+        .post(`/payments/${paymentId}/set-offs`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: progress.id, amountCents: 18_600, on: today })
+        .expect(201)
+
+      const final = (
+        await http()
+          .post(`/documents/${progress.id}/successors`)
+          .set('x-test-identity', of.office)
+          .send({ kind: 'final_invoice' })
+          .expect(201)
+      ).body as { id: string }
+
+      await http()
+        .patch(`/documents/${final.id}`)
+        .set('x-test-identity', of.office)
+        .send({ serviceFrom: twoDaysAgo, serviceUntil: twoDaysAgo })
+        .expect(200)
+      await http()
+        .post(`/documents/${final.id}/lines`)
+        .set('x-test-identity', of.office)
+        .send({
+          designation: 'Messung',
+          quantityMilli: 1000,
+          unit: 'flat_rate',
+          unitPriceCents: 10_000,
+        })
+        .expect(201)
+      await http()
+        .post(`/documents/${final.id}/issue`)
+        .set('x-test-identity', of.office)
+        .send({ received: { [progress.number]: 18_600 } })
+        .expect(201)
+      await http()
+        .post(`/payments/${paymentId}/set-offs`)
+        .set('x-test-identity', of.office)
+        .send({ documentId: final.id, amountCents: 5_000, on: today })
+        .expect(201)
+      await http()
+        .post(`/payments/${paymentId}/claim-set-offs`)
+        .set('x-test-identity', of.office)
+        .send({ claimPaymentId: owedLine.paymentId, amountCents: 2_000, on: today })
+        .expect(201)
+
+      // The claim covered and the note of it gone, nothing holds him.
+      if (deleted) {
+        await http()
+          .delete(`/cash-notes/${owed.id}`)
+          .set('x-test-identity', person(of.id, 'mia', 'technician'))
+          .expect(204)
+        await http()
+          .delete(`/customers/${of.customerId}`)
+          .set('x-test-identity', of.office)
+          .expect(200)
+      }
+
+      const asked = await http()
+        .post(`/documents/${final.id}/cancellation`)
+        .set('x-test-identity', of.office)
+        .send({})
+        .expect(409)
+      const { reversing, credits, claims } = asked.body as {
+        reversing: string[]
+        credits: Record<string, number>
+        claims: Record<string, number>
+      }
+
+      // Recorded again, the cash covers its claim again: none opens.
+      expect(Object.values(claims)).toEqual([0])
+      expect((asked.body as { message: string }).message).toMatch(
+        /Die Forderung an den Kunden, die sie mit 20,00.€ deckt, bleibt gedeckt\./,
+      )
+
+      const cancel = () =>
+        Promise.resolve(
+          http()
+            .post(`/documents/${final.id}/cancellation`)
+            .set('x-test-identity', of.office)
+            .send({ reversing, credits }),
+        )
+      // Whoever records money for the claim holds it: asked to try again,
+      // before anything is written, rather than wait for it.
+      const recording = heldOpen(database, of.id, (tx) =>
+        tx.execute(sql`select 1 from payments where id = ${owedLine.paymentId} for no key update`),
+      )
+
+      await recording.open
+
+      const waiting = cancel()
+
+      try {
+        const answer = await Promise.race([
+          waiting,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+        ])
+
+        expect(answer?.status).toBe(409)
+        expect((answer?.body as { message?: string } | undefined)?.message).toContain(
+          'noch einmal stornieren',
+        )
+      } finally {
+        recording.release()
+        await recording.done
+        await waiting
+      }
+
+      expect((await cancel()).status).toBe(201)
+
+      // The payment in its place covers the claim as the old one did, and only
+      // the rest of it is credit.
+      const items = (
+        await http()
+          .get(`/payments/open-items?customerId=${of.customerId}`)
+          .set('x-test-identity', of.office)
+          .expect(200)
+      ).body as { claims: unknown[]; credits: { paymentId: string; creditCents: number }[] }
+
+      expect(items.claims).toEqual([])
+      expect(items.credits.map((credit) => credit.creditCents)).toEqual([28_000])
+    },
+  )
+
+  it('covers a claim only with a credit of the same customer, in the same business', async () => {
+    const of = await business('Elektro Fünfundzwanzig GmbH')
+    const noted = await note(of, 'jonas', 5_000)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: today, version: 1 })
+      .expect(201)
+
+    const { rows } = await admin.query<{ id: string }>(
+      'select id from payments where tenant_id = $1 and reversed_at is null',
+      [of.id],
+    )
+    const reversed = rows[0]?.id ?? ''
+
+    await http()
+      .post(`/payments/${reversed}/refunds`)
+      .set('x-test-identity', of.office)
+      .send({ amountCents: 2_000, on: today })
+      .expect(201)
+
+    const [line] = (await book(of)).lines
+
+    await http()
+      .post(`/cash-book/${line?.id ?? ''}/reversal`)
+      .set('x-test-identity', of.office)
+      .expect(201)
+
+    const other = await http()
+      .post('/customers')
+      .set('x-test-identity', of.office)
+      .send({ kind: 'private', name: 'Familie Roth' })
+      .expect(201)
+    const elsewhere = await http()
+      .post('/payments')
+      .set('x-test-identity', of.office)
+      .send({
+        customerId: (other.body as { id: string }).id,
+        receivedOn: today,
+        amountCents: 3_000,
+        shares: [],
+      })
+      .expect(201)
+    const refused = await http()
+      .post(
+        `/payments/${(elsewhere.body as { payment: { id: string } }).payment.id}/claim-set-offs`,
+      )
+      .set('x-test-identity', of.office)
+      .send({ claimPaymentId: reversed, amountCents: 1_000, on: today })
+      .expect(422)
+
+    expect((refused.body as { message: string }).message).toContain('anderen Kunden')
+
+    const south = await business('Elektro Süd Sechsundzwanzig GmbH')
+    const theirs = await http()
+      .post('/payments')
+      .set('x-test-identity', south.office)
+      .send({ customerId: south.customerId, receivedOn: today, amountCents: 3_000, shares: [] })
+      .expect(201)
+    const foreign = await http()
+      .post(`/payments/${(theirs.body as { payment: { id: string } }).payment.id}/claim-set-offs`)
+      .set('x-test-identity', south.office)
+      .send({ claimPaymentId: reversed, amountCents: 1_000, on: today })
+      .expect(422)
+
+    expect((foreign.body as { message: string }).message).toBe('Diese Forderung gibt es nicht.')
+  })
+
+  it('names the invoices of a note only to whoever takes it, and only while it is open', async () => {
+    const of = await business('Elektro Dreiundzwanzig GmbH')
+    const noted = await note(of, 'jonas', 1_000)
+
+    await http()
+      .get(`/cash-notes/${noted.id}/invoices`)
+      .set('x-test-identity', person(of.id, 'jonas', 'technician'))
+      .expect(403)
+    await http()
+      .get(`/cash-notes/${noted.id}/invoices`)
+      .set('x-test-identity', south.office)
+      .expect(422)
+
+    const listed = await http()
+      .get(`/cash-notes/${noted.id}/invoices`)
+      .set('x-test-identity', of.office)
+      .expect(200)
+
+    expect((listed.body as { invoices: unknown[] }).invoices).toHaveLength(0)
+
+    await http()
+      .post(`/cash-notes/${noted.id}/taking`)
+      .set('x-test-identity', of.office)
+      .send({ documentId: null, on: today, version: 1 })
+      .expect(201)
+    await http()
+      .get(`/cash-notes/${noted.id}/invoices`)
+      .set('x-test-identity', of.office)
+      .expect(422)
+  })
 
   it('holds the deletion of the customer up while it is open', async () => {
     const of = await business('Elektro Neunzehn GmbH')
@@ -1062,7 +2348,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(201)
 
     const removed = await http()
@@ -1092,7 +2378,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${second.id}/taking`)
       .set('x-test-identity', of.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(201)
     await http()
       .delete(`/cash-notes/${second.id}`)
@@ -1115,7 +2401,7 @@ describe('cash noted at a job', () => {
     await http()
       .post(`/cash-notes/${noted.id}/taking`)
       .set('x-test-identity', south.office)
-      .send({ documentId: null, on: today })
+      .send({ documentId: null, on: today, version: 1 })
       .expect(422)
     expect((await book(north)).notes.map((item) => item.id)).toContain(noted.id)
   })

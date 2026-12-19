@@ -63,6 +63,7 @@ import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 
 import { assignDocumentNumber } from '../database/number-ranges.js'
 import {
+  customers,
   documentInstructionChoices,
   documentLines,
   documents,
@@ -1314,9 +1315,10 @@ export class DocumentsController {
     const given = typeof body === 'object' && body !== null ? body : {}
     const reversing = 'reversing' in given ? given.reversing : undefined
     const credits = 'credits' in given ? given.credits : undefined
+    const claims = 'claims' in given ? given.claims : undefined
 
     return this.database.forTenant(identity, (tx) =>
-      cancelInvoice(tx, identity, id, { reversing, credits }),
+      cancelInvoice(tx, identity, id, { reversing, credits, claims }),
     )
   }
 
@@ -1681,7 +1683,11 @@ export async function cancelInvoice(
    * The payments whoever cancels confirmed the cancellation takes along, and
    * the credit each held when it was shown, by id.
    */
-  confirmed: { readonly reversing?: unknown; readonly credits?: unknown } = {},
+  confirmed: {
+    readonly reversing?: unknown
+    readonly credits?: unknown
+    readonly claims?: unknown
+  } = {},
 ): Promise<DocumentRow> {
   // A reminder of the Mahnwesen is cancelled by a cancellation of its own
   // (#1261), on the same route and with the same right. Asked before the lock
@@ -1862,7 +1868,7 @@ export async function cancelInvoice(
     }
 
     // Everything the reversal below locks, locked now, before anything is
-    // written, and without waiting: the other invoices of these payments in
+    // written, and without waiting: the customer, the other invoices of these payments in
     // the order of their keys, then the payments, the order in which
     // recording, setting off and paying back lock them. Locked only in the
     // reversal, after this final invoice, the number of the cancellation
@@ -1905,6 +1911,12 @@ export async function cancelInvoice(
       typeof confirmed.credits === 'object' && confirmed.credits !== null
         ? (confirmed.credits as Record<string, unknown>)
         : {}
+    // The claims that open again with them (#1318): one covered since it was
+    // asked, with as much released by a correction, leaves the credit as it was.
+    const shownClaims =
+      typeof confirmed.claims === 'object' && confirmed.claims !== null
+        ? (confirmed.claims as Record<string, unknown>)
+        : {}
     const named = Array.isArray(confirmed.reversing)
       ? new Set((confirmed.reversing as unknown[]).map((each) => String(each).toLowerCase()))
       : null
@@ -1914,13 +1926,18 @@ export async function cancelInvoice(
       named.size !== takenAlong.length ||
       takenAlong.some(
         (payment) =>
-          !named.has(payment.id.toLowerCase()) || shownCredits[payment.id] !== payment.creditCents,
+          !named.has(payment.id.toLowerCase()) ||
+          shownCredits[payment.id] !== payment.creditCents ||
+          (shownClaims[payment.id] ?? 0) !== reopenedCents(payment),
       )
     ) {
       throw new ConflictException({
         message: takenAlongSentence(takenAlong),
         reversing: takenAlong.map((payment) => payment.id),
         credits: Object.fromEntries(takenAlong.map((payment) => [payment.id, payment.creditCents])),
+        claims: Object.fromEntries(
+          takenAlong.map((payment) => [payment.id, reopenedCents(payment)]),
+        ),
       })
     }
   }
@@ -2322,8 +2339,9 @@ async function paymentsTakenOffBy(
 }
 
 /**
- * Locks the other invoices of payments a cancellation takes along, then the
- * payments, without waiting; held by another, it asks to be tried again.
+ * Locks the customer of payments a cancellation takes along, their other
+ * invoices, then the payments and the claims they cover, without waiting;
+ * held by another, it asks to be tried again.
  */
 async function lockAlong(
   tx: TenantTransaction,
@@ -2334,11 +2352,32 @@ async function lockAlong(
   const busy = (error: unknown): never => {
     throw databaseCode(error) === '55P03'
       ? new ConflictException(
-          'Gleichzeitig wird an dieser Zahlung oder einer ihrer Rechnungen gearbeitet. Bitte ' +
-            'gleich noch einmal stornieren.',
+          'Gleichzeitig wird an dieser Zahlung, einer ihrer Rechnungen oder dem Kunden gearbeitet. ' +
+            'Bitte gleich noch einmal stornieren.',
         )
       : error
   }
+
+  // As reversing a payment locks him (#1318). Shared, it waits for every
+  // change of the customer, also of his phone number, and such a change waits
+  // for the counters of the business, which this cancellation holds from its
+  // first write on.
+  await tx
+    .select({ id: customers.id })
+    .from(customers)
+    .where(
+      inArray(
+        customers.id,
+        tx
+          .select({ id: payments.customerId })
+          .from(payments)
+          .where(inArray(payments.id, ids as never[])),
+      ),
+    )
+    .orderBy(asc(customers.id))
+    .for('share', { noWait: true })
+    .catch(busy)
+
   const theirs = await tx
     .select({ id: paymentAllocations.documentId })
     .from(paymentAllocations)
@@ -2364,25 +2403,55 @@ async function lockAlong(
     .orderBy(asc(payments.id))
     .for('no key update', { noWait: true })
     .catch(busy)
+
+  // The claims they cover (#1318) as well: a payment in cash covers them again
+  // once it is recorded again, after the first write, while whoever records
+  // money for one of them holds it and waits for the counters of the business.
+  // Read under the lock of the payments, so that no set-off adds one.
+  const claims = await tx
+    .selectDistinct({ id: paymentAllocations.claimPaymentId })
+    .from(paymentAllocations)
+    .where(
+      and(
+        inArray(paymentAllocations.paymentId, ids as never[]),
+        eq(paymentAllocations.kind, 'claim'),
+      ),
+    )
+  const claimIds = claims.flatMap((claim) => (claim.id === null ? [] : [claim.id]))
+
+  if (claimIds.length > 0) {
+    await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(inArray(payments.id, claimIds))
+      .orderBy(asc(payments.id))
+      .for('no key update', { noWait: true })
+      .catch(busy)
+  }
 }
 
-/** The payments with the credit each still holds. */
+/** The payments with the credit each still holds, and what of it covers a claim (#1318). */
 async function withCredits<T extends { readonly id: string; readonly amountCents: number }>(
   tx: TenantTransaction,
   rows: readonly T[],
-): Promise<(T & { readonly creditCents: number })[]> {
-  const result: (T & { readonly creditCents: number })[] = []
+): Promise<(T & { readonly creditCents: number; readonly claimedCents: number })[]> {
+  const result: (T & { readonly creditCents: number; readonly claimedCents: number })[] = []
 
   for (const row of rows) {
     const [taken] = await tx
       // A release gives back what a correction took off (#330).
       .select({
         cents: sql<string>`coalesce(sum(case when ${paymentAllocations.kind} = 'release' then -${paymentAllocations.amountCents} else ${paymentAllocations.amountCents} end), 0)`,
+        claimed: sql<string>`coalesce(sum(${paymentAllocations.amountCents}) filter (where ${paymentAllocations.kind} = 'claim'), 0)`,
       })
       .from(paymentAllocations)
       .where(eq(paymentAllocations.paymentId, row.id as never))
 
-    result.push({ ...row, creditCents: row.amountCents - Number(taken?.cents ?? 0) })
+    result.push({
+      ...row,
+      creditCents: row.amountCents - Number(taken?.cents ?? 0),
+      claimedCents: Number(taken?.claimed ?? 0),
+    })
   }
 
   return result
@@ -2390,12 +2459,24 @@ async function withCredits<T extends { readonly id: string; readonly amountCents
 
 const centsFormat = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })
 
+/**
+ * What of a claim opens again with a payment a cancellation takes along: a
+ * payment in cash is recorded again and covers its claims again (#1318).
+ */
+function reopenedCents(payment: {
+  readonly claimedCents: number
+  readonly account: string
+}): number {
+  return payment.account === 'bank' ? payment.claimedCents : 0
+}
+
 /** What the cancellation of a final invoice takes along, as the office reads it. */
 function takenAlongSentence(
   along: readonly {
     readonly receivedOn: string
     readonly amountCents: number
     readonly creditCents: number
+    readonly claimedCents: number
     readonly account: string
   }[],
 ): string {
@@ -2413,6 +2494,9 @@ function takenAlongSentence(
   // the bank is recorded again by the office.
   const bank = along.some((payment) => payment.account === 'bank')
   const cash = along.some((payment) => payment.account !== 'bank')
+  const claimedCents = along.reduce((sum, payment) => sum + reopenedCents(payment), 0)
+  // What cash covers of a claim, it covers again once it is recorded again (#1318).
+  const coveredCents = along.reduce((sum, payment) => sum + payment.claimedCents, 0) - claimedCents
   const after =
     (bank
       ? along.length === 1
@@ -2421,8 +2505,14 @@ function takenAlongSentence(
           ? ' Danach die Zahlungen an die Bank neu erfassen.'
           : ' Danach die Zahlungen neu erfassen.'
       : '') +
+    (claimedCents > 0
+      ? ` Davon sind ${centsFormat.format(claimedCents / 100)} mit einer Forderung an den Kunden verrechnet; dieser Betrag ist danach wieder offen.`
+      : '') +
     (cash
-      ? ' Eine Barzahlung erfasst das Storno selbst neu, als Guthaben des Kunden, mit einer Neubuchung und einem Storno im Kassenbuch.'
+      ? ' Eine Barzahlung erfasst das Storno selbst neu, als Guthaben des Kunden, mit einer Neubuchung und einem Storno im Kassenbuch.' +
+        (coveredCents > 0
+          ? ` Die Forderung an den Kunden, die sie mit ${centsFormat.format(coveredCents / 100)} deckt, bleibt gedeckt.`
+          : '')
       : '')
 
   return along.length === 1

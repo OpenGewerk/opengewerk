@@ -341,6 +341,7 @@ describe('a payment', () => {
         { number: second.number, amountCents: 50_000, discountCents: 0, takenOffBy: null },
       ],
       refundedCents: 0,
+      claimedCents: 0,
       creditCents: 300_000 - gross - 50_000,
       releasedCents: 0,
     })
@@ -515,7 +516,7 @@ describe('a payment', () => {
     await http().get('/payments/open-items').set('x-test-identity', technician).expect(403)
     await http().post('/payments').set('x-test-identity', technician).send({}).expect(403)
 
-    for (const path of ['set-offs', 'refunds', 'reversal']) {
+    for (const path of ['set-offs', 'claim-set-offs', 'repayments', 'refunds', 'reversal']) {
       await http()
         .post(`/payments/${paymentId}/${path}`)
         .set('x-test-identity', technician)
@@ -909,6 +910,32 @@ describe('what came in on an invoice', () => {
   })
 })
 
+/** Restricts the customer of a business on a request for deletion (Art. 18 DSGVO). */
+async function restricted(one: Awaited<ReturnType<typeof business>>): Promise<void> {
+  // As the office records the request and its answer restricts the customer.
+  const office = await admin.connect()
+  // A connection whose transaction could not be ended leaves the pool.
+  let broken: Error | undefined
+
+  try {
+    await office.query('begin')
+    await office.query("select set_config('app.user_id', 'lena', true)")
+    await office.query(
+      `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+       values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'lena')`,
+      [one.id, one.customerId, today],
+    )
+    await office.query('commit')
+  } catch (error) {
+    await office.query('rollback').catch((failed: unknown) => {
+      broken = failed instanceof Error ? failed : new Error(String(failed))
+    })
+    throw error
+  } finally {
+    office.release(broken)
+  }
+}
+
 describe('a write of money sent again with its key', () => {
   it('records a payment once and answers with it, and refuses the key for another payment', async () => {
     const invoice = await issued(north)
@@ -1045,12 +1072,13 @@ describe('a write of money sent again with its key', () => {
       .send({ amountCents: 1_000, receivedOn: today })
       .expect(201)
 
+    const beyond = 'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben.'
     const refused = await pay(leaving, { amountCents: 1_000, shares: [] }).expect(422)
 
-    expect((refused.body as { message: string }).message).toBe('Diesen Kunden gibt es nicht.')
+    expect((refused.body as { message: string }).message).toContain(beyond)
+    expect((refused.body as { message: string }).message).toContain('den Kunden neu anlegen')
 
     // Nor what goes beyond the invoice, at the card or spread over it.
-    const beyond = 'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben.'
     const atCard = await http()
       .post(`/documents/${invoice.id}/payments`)
       .set('x-test-identity', leaving.office)
@@ -1067,6 +1095,40 @@ describe('a write of money sent again with its key', () => {
     expect((spread.body as { message: string }).message).toContain(beyond)
     expect((await openItemsOf(leaving)).credits).toEqual([])
   })
+
+  it.each(['marked deleted', 'restricted'] as const)(
+    'answers with a payment written before its customer was %s, and takes no other',
+    async (how) => {
+      const one = await business(`Elektro Wiederholung ${how} GmbH`, { chart: 'skr03' })
+      const invoice = await issued(one)
+      const sent = {
+        amountCents: gross + 500,
+        shares: [{ documentId: invoice.id, amountCents: gross }],
+        key: newId<'payment'>(),
+      }
+      const alone = { amountCents: 700, shares: [], key: newId<'payment'>() }
+      const first = await paid(one, sent)
+      const second = await paid(one, alone)
+
+      if (how === 'restricted') {
+        await restricted(one)
+      } else {
+        await admin.query('update customers set deleted_at = now() where id = $1', [one.customerId])
+      }
+
+      // The answers got lost, and the form sends the same again.
+      expect((await paid(one, sent)).payment.id).toBe(first.payment.id)
+      expect((await paid(one, alone)).payment.id).toBe(second.payment.id)
+      await pay(one, { ...alone, key: newId<'payment'>() }).expect(422)
+
+      const { rows } = await admin.query<{ count: string }>(
+        'select count(*) from payments where tenant_id = $1',
+        [one.id],
+      )
+
+      expect(rows[0]?.count).toBe('2')
+    },
+  )
 
   it('refuses a key that is none', async () => {
     const refused = await pay(north, { amountCents: 1_000, shares: [], key: 'nochmal' }).expect(422)
@@ -1355,7 +1417,7 @@ describe('a payment while its customer is being deleted', () => {
       const answer = await paying
 
       expect(answer.status).toBe(422)
-      expect((answer.body as { message: string }).message).toBe('Diesen Kunden gibt es nicht.')
+      expect((answer.body as { message: string }).message).toContain('als gelöscht markiert')
     } finally {
       await deleting.query('rollback').catch(() => undefined)
       deleting.release()
@@ -1753,6 +1815,105 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     ).toBe(gross)
   })
 
+  it('refuses a claim set off against a claim without waiting for it (#1318)', async () => {
+    const { of } = await entangled()
+    const [first, second] = [newId<'payment'>(), newId<'payment'>()]
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at, refunds_kept)
+         values ('${first}', '${of.id}', '${of.customerId}', 5000, '${today}', 'outside', '${today}', now(), true),
+                ('${second}', '${of.id}', '${of.customerId}', 5000, '${today}', 'outside', '${today}', now(), true);
+       insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ('${of.id}', '${first}', 'refund', 2000, '${today}'), ('${of.id}', '${second}', 'refund', 2000, '${today}');
+       commit;`,
+    )
+
+    // The other way round at the same moment, as it holds its own side.
+    const other = hold(database, of.id, (tx) =>
+      tx.execute(sql`select 1 from payments where id = ${second} for no key update`),
+    )
+
+    await other.open
+
+    const setting = Promise.resolve(
+      http()
+        .post(`/payments/${first}/claim-set-offs`)
+        .set('x-test-identity', of.office)
+        .send({ claimPaymentId: second, amountCents: 1_000, on: today }),
+    )
+    const answer = await Promise.race([
+      setting,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ])
+
+    expect(answer?.status).toBe(422)
+    expect((answer?.body as { message?: string } | undefined)?.message).toContain('storniert')
+    other.release()
+    await other.done
+    await setting
+  })
+
+  it('says of a payment to the bank that covers a claim that the claim is open again (#1318)', async () => {
+    const { of, final, payment } = await entangled()
+    const claimed = newId<'payment'>()
+
+    // A refund that stayed when the cash book reversed its payment.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at, refunds_kept)
+         values ('${claimed}', '${of.id}', '${of.customerId}', 5000, '${today}', 'outside', '${today}', now(), true);
+       insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ('${of.id}', '${claimed}', 'refund', 2000, '${today}');
+       commit;`,
+    )
+    await http()
+      .post(`/payments/${payment.id}/claim-set-offs`)
+      .set('x-test-identity', of.office)
+      .send({ claimPaymentId: claimed, amountCents: 2_000, on: today })
+      .expect(201)
+
+    const asked = await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({})
+      .expect(409)
+    const { message, ...going } = asked.body as {
+      message: string
+      reversing: string[]
+      credits: Record<string, number>
+      claims: Record<string, number>
+    }
+
+    expect(message).toMatch(
+      /Davon sind 20,00\s€ mit einer Forderung an den Kunden verrechnet; dieser Betrag ist danach wieder offen/,
+    )
+    expect(going.claims).toEqual({ [payment.id]: 2_000 })
+
+    // Confirmed without the claim, as before it was covered, it asks again.
+    for (const claims of [undefined, { [payment.id]: 0 }, { [payment.id]: 1_000 }]) {
+      await http()
+        .post(`/documents/${final.id}/cancellation`)
+        .set('x-test-identity', of.office)
+        .send({ reversing: going.reversing, credits: going.credits, claims })
+        .expect(409)
+    }
+
+    await http()
+      .post(`/documents/${final.id}/cancellation`)
+      .set('x-test-identity', of.office)
+      .send({ reversing: going.reversing, credits: going.credits, claims: going.claims })
+      .expect(201)
+
+    const items = (await openItemsOf(of)) as unknown as {
+      claims: { paymentId: string; openCents: number }[]
+    }
+
+    expect(items.claims).toEqual([
+      expect.objectContaining({ paymentId: claimed, openCents: 2_000 }),
+    ])
+  })
+
   it('refuses the payment at once while the final invoice is held, rather than wait for it', async () => {
     const { of, final, payment } = await entangled()
     // As a cancellation of the final invoice holds it.
@@ -1777,11 +1938,20 @@ describe('cancelling a final invoice whose payment paid the progress invoice it 
     await reversal
   })
 
-  it('asks to try again rather than wait when another invoice of the payment is held', async () => {
+  // Held by recording a payment or issuing, the progress invoice; the customer
+  // by any change of him, which waits for the counters the cancellation holds
+  // from its first write on (#1318).
+  it.each([
+    ['another invoice of the payment', 'progress'],
+    ['the customer', 'customer'],
+  ] as const)('asks to try again rather than wait when %s is held', async (_, held) => {
     const { of, progress, final, payment } = await entangled()
-    // As recording a payment or issuing holds the progress invoice.
     const recording = hold(database, of.id, (tx) =>
-      tx.execute(sql`select 1 from documents where id = ${progress.id} for update`),
+      tx.execute(
+        held === 'customer'
+          ? sql`update customers set phone = '040 1' where id = ${of.customerId}`
+          : sql`select 1 from documents where id = ${progress.id} for update`,
+      ),
     )
 
     await recording.open
@@ -2396,28 +2566,7 @@ describe('a customer restricted on a request for deletion', () => {
       true,
     )
 
-    // As the office records the request and its answer restricts the customer.
-    const office = await admin.connect()
-    // A connection whose transaction could not be ended leaves the pool.
-    let broken: Error | undefined
-
-    try {
-      await office.query('begin')
-      await office.query("select set_config('app.user_id', 'lena', true)")
-      await office.query(
-        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
-         values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'lena')`,
-        [quiet.id, quiet.customerId, today],
-      )
-      await office.query('commit')
-    } catch (error) {
-      await office.query('rollback').catch((failed: unknown) => {
-        broken = failed instanceof Error ? failed : new Error(String(failed))
-      })
-      throw error
-    } finally {
-      office.release(broken)
-    }
+    await restricted(quiet)
 
     const items = await openItemsOf(quiet)
 

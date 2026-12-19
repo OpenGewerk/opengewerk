@@ -1175,6 +1175,48 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
     )
   }
 
+  // A claim of #1318: cash a technician took yesterday, taken as credit, part
+  // of it paid back from the bank, and then its line reversed. The refund
+  // stays, and the customer owes it; the note is with the technician again.
+  const claimed = newId<'cash-note'>()
+  const claimNoted = await post('/sync', {
+    deviceId: 'vorschau-tablet',
+    operations: [
+      {
+        id: newId<'operation'>(),
+        entity: 'cash_notes',
+        recordId: claimed,
+        kind: 'create',
+        baseVersion: null,
+        patches: [
+          { field: 'jobId', from: null, to: renewal },
+          { field: 'amountCents', from: null, to: 10_000 },
+          { field: 'receivedAt', from: null, to: hoursAgo(27) },
+        ],
+        recordedAt: new Date().toISOString(),
+      },
+    ],
+  })
+
+  if ((claimNoted['receipts'] as { outcome?: string }[] | undefined)?.[0]?.outcome !== 'applied') {
+    throw new Error(
+      `The sample note of the claim was not taken: ${JSON.stringify(claimNoted['receipts'])}`,
+    )
+  }
+
+  const handedOver = await post(`/cash-notes/${claimed}/taking`, {
+    documentId: null,
+    on: today,
+    // Nobody touched the note since it was written above.
+    version: 1,
+  })
+
+  await post(`/payments/${String(handedOver['paymentId'])}/refunds`, {
+    amountCents: 6_400,
+    on: today,
+  })
+  await post(`/cash-book/${String(handedOver['id'])}/reversal`, {})
+
   // Two defects at the cabinet (#311): one reported on site this morning with
   // the customer's deadline, one in progress since this morning. The
   // reservation of the acceptance above is a defect of its own, written by

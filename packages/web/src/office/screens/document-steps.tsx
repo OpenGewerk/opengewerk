@@ -35,13 +35,27 @@ function paymentsGoingBack(error: unknown): GoingBack | undefined {
   const body = typeof error.body === 'object' && error.body !== null ? error.body : {}
   const named = 'reversing' in body ? body.reversing : undefined
   const credits = 'credits' in body ? body.credits : undefined
+  const claims = 'claims' in body ? body.claims : undefined
+  const claimed =
+    typeof claims === 'object' && claims !== null && !Array.isArray(claims)
+      ? Object.values(claims)
+      : null
+
+  // Named and not in whole cents, it confirms nothing.
+  if (claims !== undefined && claimed?.every((cents) => Number.isInteger(cents)) !== true) {
+    return undefined
+  }
 
   return Array.isArray(named) &&
     named.length > 0 &&
     named.every((id) => typeof id === 'string') &&
     typeof credits === 'object' &&
     credits !== null
-    ? { reversing: named as string[], credits: credits as Record<string, number> }
+    ? {
+        reversing: named as string[],
+        credits: credits as Record<string, number>,
+        ...(claims === undefined ? {} : { claims: claims as Record<string, number> }),
+      }
     : undefined
 }
 

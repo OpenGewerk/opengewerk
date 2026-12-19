@@ -19,11 +19,12 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SyncClient } from '../../sync/client.js'
+import { clearMoneyRequests } from '../../app/money-request.js'
 import { DocumentScreen } from './documents.js'
 import { JobScreen } from './jobs.js'
 import { TextSnippetScreen } from './text-snippets.js'
@@ -385,6 +386,7 @@ async function mount(
 }
 
 beforeEach(() => {
+  clearMoneyRequests()
   server = new Server()
   calls = []
   answers = new Map()
@@ -433,11 +435,13 @@ beforeEach(() => {
 
     const answer = answers.get(`${method} ${path}`)?.(body) ?? { status: 200, body: {} }
 
-    return Promise.resolve(
-      new Response(JSON.stringify(answer.body), {
-        status: answer.status,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+    // Awaited, so that a test can hold an answer back.
+    return Promise.resolve(answer).then(
+      (given) =>
+        new Response(JSON.stringify(given.body), {
+          status: given.status,
+          headers: { 'Content-Type': 'application/json' },
+        }),
     )
   })
 })
@@ -2190,6 +2194,7 @@ describe('cancelling an invoice', () => {
               'stornieren. Noch einmal „Jetzt stornieren“ drücken, dann storniert das Storno sie mit.',
             reversing: ['p-7'],
             credits: { 'p-7': 0 },
+            claims: { 'p-7': 2_000 },
           },
         }
       }
@@ -2217,7 +2222,11 @@ describe('cancelling an invoice', () => {
       expect(bodies).toHaveLength(2)
     })
     expect(bodies[0]).toBeUndefined()
-    expect(bodies[1]).toEqual({ reversing: ['p-7'], credits: { 'p-7': 0 } })
+    expect(bodies[1]).toEqual({
+      reversing: ['p-7'],
+      credits: { 'p-7': 0 },
+      claims: { 'p-7': 2_000 },
+    })
 
     // Asked to try again, the next press confirms the same payments.
     expect(await screen.findByText(/Bitte gleich noch einmal stornieren/)).toBeDefined()
@@ -2226,7 +2235,58 @@ describe('cancelling an invoice', () => {
     await waitFor(() => {
       expect(bodies).toHaveLength(3)
     })
-    expect(bodies[2]).toEqual({ reversing: ['p-7'], credits: { 'p-7': 0 } })
+    expect(bodies[2]).toEqual({
+      reversing: ['p-7'],
+      credits: { 'p-7': 0 },
+      claims: { 'p-7': 2_000 },
+    })
+  })
+
+  it('confirms nothing on a refusal whose claims are no amounts (#1318)', async () => {
+    const bodies: unknown[] = []
+
+    serverSays('POST', '/documents/d-1/cancellation', (body) => {
+      bodies.push(body)
+
+      if (bodies.length === 1) {
+        return {
+          status: 409,
+          body: {
+            message:
+              'Die Zahlung vom 01.10.2026 über 2.128,93 € bezahlte auch eine Abschlagsrechnung, ' +
+              'die diese Schlussrechnung abzieht, und lässt sich deshalb nur zusammen mit ihr ' +
+              'stornieren. Noch einmal „Jetzt stornieren“ drücken, dann storniert das Storno sie mit.',
+            reversing: ['p-7'],
+            credits: { 'p-7': 0 },
+            claims: { 'p-7': '2000' },
+          },
+        }
+      }
+
+      return {
+        status: 409,
+        body: {
+          message:
+            'Gleichzeitig wird an dieser Zahlung gearbeitet. Bitte gleich noch einmal stornieren.',
+        },
+      }
+    })
+
+    await mount('/belege/d-1', { documents: [invoice], document_lines: [line('l-1', 1)] })
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Stornieren' }))
+    await person.click(screen.getByRole('button', { name: 'Jetzt stornieren' }))
+
+    expect(await screen.findByText(/nur zusammen mit ihr stornieren/)).toBeDefined()
+
+    await person.click(screen.getByRole('button', { name: 'Jetzt stornieren' }))
+
+    await waitFor(() => {
+      expect(bodies).toHaveLength(2)
+    })
+    expect(bodies[0]).toBeUndefined()
+    expect(bodies[1]).toBeUndefined()
   })
 
   it('leaves the invoice in the books as cancelled, with nothing more to do on it', async () => {
@@ -3299,6 +3359,99 @@ describe('what came in on an invoice (#189)', () => {
       .map((call) => call.body)
 
     expect(second).toEqual(first)
+  })
+
+  it.each(['first', 'second'] as const)(
+    'is asked about after the page was left while it was on its way, until the %s try is answered (#1318)',
+    async (answered) => {
+      const sent = () =>
+        calls
+          .filter((call) => call.method === 'POST' && call.path === '/documents/d-1/payments')
+          .map((call) => call.body)
+      const card = async () =>
+        within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
+      const there = () =>
+        mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+      const answering: ((answer?: { status: number; body: unknown }) => void)[] = []
+
+      paymentsAre(30_000)
+      serverSays(
+        'POST',
+        '/documents/d-1/payments',
+        () =>
+          new Promise((resolve) => {
+            answering.push((answer = { status: 201, body: { payment: { id: 'p-2' } } }) => {
+              resolve(answer)
+            })
+          }) as never,
+      )
+      await there()
+
+      const person = userEvent.setup()
+      const first = await card()
+
+      await person.type(first.getByLabelText('Betrag in Euro'), '100,50')
+      await person.click(first.getByRole('button', { name: 'Eingang erfassen' }))
+      await waitFor(() => {
+        expect(sent()).toHaveLength(1)
+      })
+      cleanup()
+      await there()
+
+      const next = await card()
+
+      expect((await next.findByRole('status')).textContent).toMatch(/Zahlung über 100,50\s€/)
+      expect(next.queryByLabelText('Betrag in Euro')).toBeNull()
+      await person.click(next.getByRole('button', { name: 'Noch einmal senden' }))
+      await waitFor(() => {
+        expect(sent()).toHaveLength(2)
+      })
+      expect(sent()[1]).toEqual(sent()[0])
+
+      // Written with either of them, it is settled, and the form is there again.
+      answering[answered === 'first' ? 0 : 1]?.()
+      expect(await next.findByLabelText('Betrag in Euro')).toBeDefined()
+      expect(next.queryByRole('status')).toBeNull()
+      // Whatever becomes of the other one, there is nothing left to say about it.
+      answering[answered === 'first' ? 1 : 0]?.({ status: 502, body: {} })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(next.queryByRole('alert')).toBeNull()
+    },
+  )
+
+  it('is neither sent again nor put aside where nothing is open on the invoice any more (#1318)', async () => {
+    paymentsAre(30_000)
+    serverSays('POST', '/documents/d-1/payments', () => ({ status: 502, body: {} }))
+    await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+
+    const person = userEvent.setup()
+    const card = async () => within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
+    const first = await card()
+
+    await person.type(first.getByLabelText('Betrag in Euro'), '100,50')
+    await person.click(first.getByRole('button', { name: 'Eingang erfassen' }))
+    await first.findByText(/Ob die Anfrage angekommen ist, ist offen/)
+    cleanup()
+
+    // It had arrived, and the invoice is paid: there is no form to go on to.
+    paymentsAre(57_120)
+    await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+
+    const paid = await card()
+
+    expect((await paid.findByRole('status')).textContent).toMatch(/Zahlung über 100,50\s€/)
+    // It may still arrive, and is then credit: entered anew, the money would be there twice.
+    expect(paid.getByText(/Denselben Eingang bitte nicht neu erfassen/)).toBeDefined()
+    expect(paid.getByRole('link', { name: 'Offene Posten' }).getAttribute('href')).toBe(
+      '/offene-posten',
+    )
+    expect(paid.queryByRole('button', { name: 'Noch einmal senden' })).toBeNull()
+    expect(paid.queryByRole('button', { name: 'Neue Buchung' })).toBeNull()
+    // The list at the open items does either; put aside here, it would be gone there.
+    expect(paid.queryByRole('button', { name: 'Erledigt' })).toBeNull()
+    expect(
+      calls.filter((call) => call.method === 'POST' && call.path === '/documents/d-1/payments'),
+    ).toHaveLength(1)
   })
 
   it('is sent above what is open, and the rest becomes the customer’s credit (#327)', async () => {

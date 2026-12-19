@@ -208,6 +208,23 @@ export async function customerStandings(
     () => 1,
   )
 
+  // A refund that stayed when the cash book reversed its payment, which no
+  // credit covers yet (#1318): the customer owes it.
+  const { rows: claims } = await tx.execute<{ customer_id: string }>(sql`
+    select p.customer_id
+      from payments p
+     where p.customer_id = any(${keyList}) and p.refunds_kept
+       and coalesce((select sum(a.amount_cents) from payment_allocations a
+                      where a.payment_id = p.id and a.kind = 'refund'), 0)
+         > coalesce((select sum(a.amount_cents) from payment_allocations a
+                       join payments q on q.id = a.payment_id
+                      where a.claim_payment_id = p.id and a.kind = 'claim' and q.reversed_at is null), 0)`)
+  const claimsOf = grouped(
+    claims,
+    (row) => row.customer_id,
+    () => 1,
+  )
+
   // Cash a technician noted at a job of it and the office has not taken (#336).
   const { rows: noted } = await tx.execute<{ customer_id: string }>(sql`
     select j.customer_id
@@ -269,6 +286,7 @@ export async function customerStandings(
               runningContracts: runningOf.get(person.id)?.length ?? 0,
               openCredits: creditsOf.get(person.id)?.length ?? 0,
               cashWithTechnician: notedOf.get(person.id)?.length ?? 0,
+              openClaims: claimsOf.get(person.id)?.length ?? 0,
             },
             today,
             shippedRules,
@@ -336,9 +354,12 @@ export async function emptyCustomer(
 
   // What stays on the server goes.
   // A payment that booked into the journal stays with its bookings, which are
-  // never removed and name no customer (#327); the others go.
+  // never removed and name no customer (#327); so do the two sides of a claim
+  // covered (#1318), or it would stand open again. The others go.
   const unbookedPaymentsOf = sql`(select p.id from payments p where p.customer_id = ${k}
-    and not exists (select 1 from journal_entries j where j.payment_id = p.id))`
+    and not exists (select 1 from journal_entries j where j.payment_id = p.id)
+    and not exists (select 1 from payment_allocations a
+                     where a.kind = 'claim' and (a.payment_id = p.id or a.claim_payment_id = p.id)))`
   await take(
     'payment_allocations',
     sql`delete from payment_allocations where payment_id in ${unbookedPaymentsOf} returning id`,

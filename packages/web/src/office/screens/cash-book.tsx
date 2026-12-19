@@ -26,15 +26,16 @@ import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-quer
 import { Link } from '@tanstack/react-router'
 import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
-import { uuidv7 } from 'uuidv7'
 
 import { berlinMoment } from '../../app/appointments.js'
 import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
+import { answeredNo, problemOf, sentenceFor, useMoneyRequest } from '../../app/money-request.js'
 import {
   cashBook,
   type CashBookLine,
   cashBookKey,
+  cashNoteInvoices,
   type CashOpening,
   type OpenCashNote,
   reverseCashEntry,
@@ -42,8 +43,10 @@ import {
   writeCashEntry,
 } from '../../session/cash-book.js'
 import { openItems } from '../../session/open-items.js'
+import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
-import { answeredNo, openItemsKey, paymentsChanged, unclearSentence } from './open-items.js'
+import { UnansweredBookings } from '../unanswered-bookings.js'
+import { openItemsKey, paymentsChanged } from './open-items.js'
 
 /**
  * The cash book without a till (#336, decided by Moritz on 15.12.2026): every
@@ -105,12 +108,6 @@ const rules =
   'Jeder Eintrag wird sofort gebucht und festgeschrieben. Ändern lässt er sich nicht; eine falsche Zeile hebt ein Storno ' +
   'mit eigener Nummer auf. Der Bestand darf nach keiner Zeile unter null fallen. OpenGewerk ist keine Registrierkasse: Hier ' +
   'wird aufgezeichnet, was bar eingenommen und ausgegeben wurde, nicht an der Kasse kassiert.'
-
-function problemOf(error: unknown): string {
-  return error instanceof RequestRefused || error instanceof Error
-    ? error.message
-    : 'Das hat nicht geklappt.'
-}
 
 function Problem({ children }: { readonly children: string | null }) {
   return children ? (
@@ -190,6 +187,7 @@ export function CashBookScreen() {
           </span>
         }
       />
+      {mayWrite ? <UnansweredBookings /> : null}
       {!mayRead ? <Empty>Das Kassenbuch sieht, wer Zahlungen sehen darf.</Empty> : null}
       {mayRead && book.isPending ? (
         <p className="text-[13px] text-ink-muted">Wird geladen.</p>
@@ -676,7 +674,7 @@ function EntryDialog({
 }) {
   const queries = useQueryClient()
   // Drawn once: a line sent again after a lost answer is written once.
-  const [key] = useState(uuidv7)
+  const request = useMoneyRequest<Parameters<typeof writeCashEntry>[0]>('cash entry', onClose)
   const [kind, setKind] = useState<WrittenCashEntryKind>('invoice')
   const [on, setOn] = useState<string>(() => today())
   const [amount, setAmount] = useState('')
@@ -699,29 +697,59 @@ function EntryDialog({
   // Closed while it is open whether the last request arrived: the book loads
   // again and shows whether it did.
   function close() {
-    if (unclear !== null) {
+    if (unclear !== null || request.earlier !== null) {
       cashChanged(queries)
     }
 
     onClose()
   }
 
-  async function send(request: Parameters<typeof writeCashEntry>[0]) {
+  /** The line as it is sent, with its invoice: two of the same amount may go to two of them. */
+  const summaryOf = (entry: Parameters<typeof writeCashEntry>[0]) => {
+    const invoice = invoices.find((each) => each.documentId === entry.documentId)
+
+    return (
+      `${cashEntryKindLabels[entry.kind]} über ${euros(entry.amountCents)} am ${date(entry.on)}` +
+      (invoice === undefined
+        ? ''
+        : `, Rechnung ${invoice.number ?? 'ohne Nummer'} von ${invoice.customerName}`)
+    )
+  }
+
+  async function send(entry: Parameters<typeof writeCashEntry>[0]) {
+    const post = () => writeCashEntry(entry)
+
     setBusy(true)
+    request.sending(entry, {
+      summary: summaryOf(entry),
+      post,
+      changed: () => {
+        cashChanged(queries)
+      },
+    })
 
     try {
-      await writeCashEntry(request)
+      await post()
+      const stillHere = request.written(entry)
+
       cashChanged(queries)
-      onClose()
+
+      if (stillHere) {
+        onClose()
+      }
     } catch (error) {
       setBusy(false)
 
-      if (answeredNo(error)) {
+      const no = answeredNo(error)
+
+      // Settled by another try meanwhile, there is nothing to say about this one.
+      setProblem(request.failed(entry, error) ? sentenceFor(error) : null)
+
+      if (no) {
         setUnclear(null)
-        setProblem(problemOf(error))
-      } else {
-        setUnclear(request)
-        setProblem(unclearSentence(error))
+      } else if (entry.key === request.key) {
+        // One of a form before stays what it is, see `EarlierRequest`.
+        setUnclear(entry)
       }
     }
   }
@@ -760,10 +788,30 @@ function EntryDialog({
       on: on as IsoDate,
       amountCents,
       text: note,
-      key,
+      key: request.key,
       ...(kind === 'receipt' ? { tax } : {}),
       ...(kind === 'invoice' ? { documentId } : {}),
     })
+  }
+
+  if (request.earlier !== null) {
+    const { earlier } = request
+
+    return (
+      <Dialog title="In das Kassenbuch eintragen" onClose={busy ? ignore : close} width={520}>
+        <EarlierRequest
+          summary={earlier.booking.summary}
+          problem={problem}
+          busy={busy}
+          onAgain={() => void send(earlier.body)}
+          onNew={() => {
+            request.forget()
+            setProblem(null)
+          }}
+          onClose={close}
+        />
+      </Dialog>
+    )
   }
 
   return (
@@ -922,9 +970,11 @@ function TakeDialog({
   const [on, setOn] = useState<string>(() => today())
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Asked at the note and not from the open items, which leave out the
+  // invoices of a customer restricted on a request for deletion (#1289).
   const open = useQuery({
-    queryKey: [...openItemsKey, note.customerId, 'cash-note'],
-    queryFn: () => openItems(note.customerId),
+    queryKey: [...openItemsKey, note.id, 'cash-note'],
+    queryFn: () => cashNoteInvoices(note.id),
     refetchOnWindowFocus: false,
     gcTime: 0,
   })
@@ -937,6 +987,9 @@ function TakeDialog({
       await takeCashNote(note.id, {
         documentId: documentId === '' ? null : documentId,
         on: on as IsoDate,
+        // Of the note the dialog was opened on: taken and given back by a
+        // reversal since, it is refused (#1321).
+        version: note.version,
       })
       cashChanged(queries)
       onClose()
@@ -996,6 +1049,13 @@ function TakeDialog({
             Ohne Rechnung wird der Betrag Guthaben des Kunden, wie eine Überzahlung. Stimmt der
             Betrag nicht, entfernt der Monteur seinen Vermerk und vermerkt neu.
           </p>
+          {open.data?.restricted ? (
+            <p className="m-0 rounded-[4px] bg-surface-sunken px-[11px] py-[9px] text-[13px] leading-normal">
+              Der Kunde ist nach einer Löschanfrage gesperrt. Das Geld kommt auf eine seiner offenen
+              Rechnungen; was darüber hinausgeht oder ohne Rechnung entgegengenommen wird, ist sein
+              Guthaben und wird ihm zurückgezahlt oder mit einer Forderung an ihn verrechnet.
+            </p>
+          ) : null}
           {/* Taken without the invoices of the customer known, the money would
               become his credit unseen. */}
           {open.isPending ? (
@@ -1062,7 +1122,11 @@ function ReverseDialog({
       {problem ??
         `Eintrag Nr. ${String(line.number)} vom ${date(line.on)}, ${line.label} über ${euros(Math.abs(line.amountCents))}. ` +
           'Das Storno schreibt eine Gegenzeile mit der nächsten Nummer und dem heutigen Tag und bucht zurück. Die Zeile ' +
-          'bleibt stehen. Würde der Bestand dadurch nach einer Zeile unter null fallen, wird nicht storniert.'}
+          'bleibt stehen. Ist aus der Zahlung einer Zeile schon Guthaben zurückgezahlt, bleibt die Rückzahlung stehen und ' +
+          'wird eine Forderung an den Kunden; buchte sie mit einer Rechnungskorrektur Umsatzsteuer oder Erlös, wird nicht storniert. Deckt die Zahlung eine ' +
+          'Forderung an den Kunden, ist die danach wieder offen. Würde ' +
+          'der Bestand nach einer Zeile unter null fallen, wird nicht storniert. Eine Rückzahlung, die schon überwiesen, aber ' +
+          'noch nicht erfasst ist, zuerst erfassen.'}
     </Confirm>
   )
 }

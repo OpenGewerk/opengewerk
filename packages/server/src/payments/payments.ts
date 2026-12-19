@@ -131,12 +131,14 @@ async function earlierPayment(
 
   // Written in the same transaction, they carry the same moment as the
   // payment, compared in the database: a JavaScript date drops the microseconds.
+  // Its shares only: a claim covered with it at once (#1318) is no share.
   const first = await tx
     .select()
     .from(paymentAllocations)
     .where(
       and(
         eq(paymentAllocations.paymentId, earlier.id),
+        eq(paymentAllocations.kind, 'invoice'),
         sql`${paymentAllocations.createdAt} = (select p.created_at from payments p where p.id = ${earlier.id})`,
       ),
     )
@@ -181,6 +183,8 @@ async function earlierAllocation(
     readonly documentId: string | null
     readonly amountCents: unknown
     readonly allocatedOn: unknown
+    /** Of a claim (#1318): the reversed payment it covers. */
+    readonly claimPaymentId?: unknown
   },
 ): Promise<PaymentAllocation | null> {
   const [earlier] = await tx
@@ -197,7 +201,9 @@ async function earlierAllocation(
     earlier.kind !== allocation.kind ||
     earlier.documentId !== allocation.documentId ||
     earlier.amountCents !== allocation.amountCents ||
-    earlier.allocatedOn !== allocation.allocatedOn
+    earlier.allocatedOn !== allocation.allocatedOn ||
+    (allocation.claimPaymentId !== undefined &&
+      earlier.claimPaymentId !== allocation.claimPaymentId)
   ) {
     throw new PaymentRefused(
       'Aus diesem Formular ist schon etwas anderes erfasst worden. Bitte die Seite neu laden.',
@@ -1108,8 +1114,10 @@ export async function recordPayment(
    * then only paid back to him. Recorded again, it keeps the day it came in
    * on, which a discount asks about later, and is booked from `bookedFrom`,
    * the day of the cancellation, so that the journal moves nothing before.
+   * With `upToOpen` a share puts on its invoice no more than is open, worked
+   * out under the lock of the invoice, and the rest is credit (#1289).
    */
-  recordedAgain: { readonly bookedFrom?: IsoDate } | null = null,
+  recordedAgain: { readonly bookedFrom?: IsoDate; readonly upToOpen?: boolean } | null = null,
 ): Promise<RecordedPayment> {
   const key = requestKey(input.key, tenantId, keyScope)
   const problem = paymentProblem(input, today)
@@ -1145,38 +1153,8 @@ export async function recordPayment(
     .where(eq(customers.id, input.customerId as CustomerId))
     .for('key share')
 
-  // A customer marked deleted takes no new credit; what an issued invoice of
-  // it still asks for is paid all the same. One deleted on a request for
-  // deletion has no invoice left to pay: its documents went with it.
-  const spread = (input.shares as readonly Share[]).reduce(
-    (sum, share) => sum + share.amountCents,
-    0,
-  )
-
-  // Money already received and recorded again (#336) is no new credit, for a
-  // customer marked deleted no more than for a restricted one.
-  if (!customer || (customer.deletedAt !== null && spread === 0 && recordedAgain === null)) {
+  if (!customer) {
     throw new PaymentRefused('Diesen Kunden gibt es nicht.')
-  }
-
-  if (customer.deletedAt !== null && spread < amountCents && recordedAgain === null) {
-    throw new PaymentRefused(
-      'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
-    )
-  }
-
-  // Restricted on a request for deletion (Art. 18 DSGVO), a customer's credit
-  // is only paid back to him (#1169): a new one would be money taken only to
-  // be sent back, and it would hold the customer until it is. What its
-  // invoices ask for is paid.
-  if (
-    spread < amountCents &&
-    recordedAgain === null &&
-    (await customerRestricted(tx, customer.id))
-  ) {
-    throw new PaymentRefused(
-      'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
-    )
   }
 
   // In the order of the keys of the invoices, as the database orders them,
@@ -1229,6 +1207,32 @@ export async function recordPayment(
     return replay
   }
 
+  // After the replay: a payment written before its customer was marked deleted
+  // or restricted is answered as it stands, and only a new credit is refused.
+  // Money already received and recorded again (#336) is none.
+  const spread = shares.reduce((sum, share) => sum + share.amountCents, 0)
+
+  if (recordedAgain === null && spread < amountCents) {
+    // What an issued invoice of a customer marked deleted still asks for is
+    // paid all the same. One deleted on a request for deletion has no invoice
+    // left to pay: its documents went with it.
+    if (customer.deletedAt !== null) {
+      throw new PaymentRefused(
+        'Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern. Ist mehr Geld eingegangen, bitte den Kunden neu anlegen und den Rest bei ihm erfassen.',
+      )
+    }
+
+    // Restricted on a request for deletion (Art. 18 DSGVO), a customer's
+    // credit is only paid back to him (#1169): a new one would be money taken
+    // only to be sent back, and it would hold the customer until it is. What
+    // its invoices ask for is paid.
+    if (await customerRestricted(tx, customer.id)) {
+      throw new PaymentRefused(
+        'Ein Kunde, der nach einer Löschanfrage gesperrt ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was seine Rechnungen noch fordern.',
+      )
+    }
+  }
+
   for (const [index, share] of shares.entries()) {
     const invoice = invoices[index] as Invoice
     const final = await supersededBy(tx, invoice.number)
@@ -1238,8 +1242,17 @@ export async function recordPayment(
     }
 
     const open = await openOf(tx, invoice)
+    // Cash in hand of a restricted customer (#1289): what goes beyond the
+    // invoice is credit. An invoice paid off in the meantime is refused below
+    // like for anybody else: the office chose it, and chooses again.
+    const asked =
+      recordedAgain?.upToOpen === true && share.amountCents > open && open > 0
+        ? { ...share, amountCents: open }
+        : share
 
-    if (share.amountCents > open) {
+    shares[index] = asked
+
+    if (asked.amountCents > open) {
       throw new PaymentRefused(
         `So viel fordert die Rechnung ${invoice.number ?? ''} nicht mehr. Offen ist noch ` +
           `${euros(open)}.`,
@@ -1252,8 +1265,8 @@ export async function recordPayment(
       { number: invoice.number, paymentTerm: invoice.content.paymentTerm },
       {
         receivedOn,
-        amountCents: share.amountCents,
-        discountCents: share.discountCents ?? 0,
+        amountCents: asked.amountCents,
+        discountCents: asked.discountCents ?? 0,
         openCents: open,
         ...(await earlierOf(tx, invoice)),
       },
@@ -1596,7 +1609,7 @@ export async function lockedPayment(
  * holds him from deletion.
  */
 export const restrictedCreditSentence =
-  'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben lässt sich nicht verrechnen, nur zurückzahlen.'
+  'Der Kunde ist nach einer Löschanfrage gesperrt. Sein Guthaben wird zurückgezahlt oder mit einer Forderung an ihn verrechnet, nicht mit einer Rechnung.'
 
 function creditSentence(creditCents: number): string {
   return creditCents === 0
@@ -1819,6 +1832,295 @@ export async function refundCredit(
 }
 
 /**
+ * Sets a credit of the customer off against a claim on him (#1318): the
+ * refund that stayed when the cash book reversed its payment. Both stand in
+ * the receivables, so nothing is booked but the part of releases the credit
+ * gives back, as for a refund. Taken also for a customer restricted on a
+ * request for deletion: it settles what the two owe each other and asks for
+ * nothing new about him.
+ */
+export async function setOffClaim(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  paymentId: string,
+  input: {
+    readonly claimPaymentId: unknown
+    readonly amountCents: unknown
+    readonly on: unknown
+    readonly key?: unknown
+  },
+  today: IsoDate,
+): Promise<PaymentAllocation> {
+  const key = requestKey(input.key, tenantId)
+
+  if (typeof input.claimPaymentId !== 'string' || !isUuid(input.claimPaymentId)) {
+    throw new PaymentRefused('Diese Forderung gibt es nicht.')
+  }
+
+  // The credit before the claim, as the rebooking after the cancellation of
+  // a final invoice holds the old payment when it covers its claims again: a
+  // reversed payment is never a credit, so every set-off locks in that order.
+  // Only a claim is locked, so that two that name each other's credit as a
+  // claim do not lock in a circle, and none from a reversed payment, which is
+  // refused below: two claims that name each other would close one.
+  const { payment, creditCents } = await lockedPayment(tx, paymentId)
+  const named = tx
+    .select()
+    .from(payments)
+    .where(and(eq(payments.id, input.claimPaymentId as never), eq(payments.refundsKept, true)))
+  const [claimed] = await (payment.reversedAt === null ? named.for('no key update') : named)
+  // Sent again after a lost answer: what the first request wrote.
+  const replay =
+    key === null
+      ? null
+      : await earlierAllocation(tx, key, {
+          paymentId: payment.id,
+          kind: 'claim',
+          documentId: null,
+          amountCents: input.amountCents,
+          allocatedOn: input.on,
+          // As the database names it, so that the case of a key does not count.
+          claimPaymentId: claimed?.id ?? input.claimPaymentId,
+        })
+
+  if (replay !== null) {
+    return replay
+  }
+
+  if (payment.reversedAt !== null) {
+    throw new PaymentRefused('Die Zahlung ist storniert.')
+  }
+
+  if (!claimed) {
+    throw new PaymentRefused('Diese Forderung gibt es nicht.')
+  }
+
+  if (claimed.customerId !== payment.customerId) {
+    throw new PaymentRefused('Die Forderung gehört zu einem anderen Kunden als das Guthaben.')
+  }
+
+  const dayTrouble =
+    creditDayProblem(input.on, payment.receivedOn as IsoDate, today) ??
+    (await beforeItsBooking(tx, payment.id, input.on as IsoDate)) ??
+    // The claim came with the reversal: covered before it, there was none.
+    (claimed.reversedOn !== null && (input.on as IsoDate) < claimed.reversedOn
+      ? 'Der Tag darf nicht vor dem Storno liegen, aus dem die Forderung stammt.'
+      : null)
+
+  if (dayTrouble !== null) {
+    throw new PaymentRefused(dayTrouble)
+  }
+
+  const amountCents = input.amountCents
+
+  if (typeof amountCents !== 'number' || !Number.isInteger(amountCents) || amountCents <= 0) {
+    throw new PaymentRefused('Der Betrag ist ein Betrag in Euro und Cent über null.')
+  }
+
+  if (amountCents > creditCents) {
+    throw new PaymentRefused(creditSentence(creditCents))
+  }
+
+  const [claim] = await claimsOf(tx, undefined, claimed.id)
+  const openCents = claim?.openCents ?? 0
+
+  if (amountCents > openCents) {
+    throw new PaymentRefused(
+      openCents === 0
+        ? 'Diese Forderung ist schon gedeckt.'
+        : `So viel ist von der Forderung nicht mehr offen. Offen ist noch ${euros(openCents)}.`,
+    )
+  }
+
+  const on = input.on as IsoDate
+  const chart = await chosenChartOf(tx)
+  const returned = await returnedOf(tx, chart, payment.id, amountCents)
+  const [row] = await tx
+    .insert(paymentAllocations)
+    .values({
+      ...(key === null ? {} : { id: key as never }),
+      tenantId,
+      paymentId: payment.id,
+      kind: 'claim',
+      amountCents,
+      allocatedOn: on,
+      claimPaymentId: claimed.id,
+      returnedSplit: returnedSplitOf(returned),
+    })
+    .onConflictDoNothing({ target: paymentAllocations.id })
+    .returning()
+
+  if (!row) {
+    throw new PaymentRefused(
+      'Aus diesem Formular ist schon etwas anderes erfasst worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  if (chart !== null) {
+    const draft = returnedPosting(chart, returned, {
+      bookedOn: await firstOpenDayFrom(tx, chart, on),
+      documentDate: on,
+      text: 'Verrechnung Guthaben mit Forderung aus Rückzahlung',
+    })
+
+    if (draft !== null) {
+      await book(tx, { tenantId, chart, draft, paymentId: payment.id, allocationId: row.id })
+    }
+  }
+
+  return asAllocation(row)
+}
+
+/**
+ * What a customer paid back of a claim on him (#1318), recorded at the claim:
+ * a payment of his to the bank that covers it at once, in the same
+ * transaction, as far as it is still open. What goes beyond is his credit,
+ * as with any payment: the money came in, also while another credit covered
+ * the claim in the meantime. Also of a customer restricted on a request for
+ * deletion, who is in no list to choose: what is left of it is then only paid
+ * back to him, like cash a technician took. Under one key, sent again after a
+ * lost answer, it is recorded once.
+ */
+export async function repayClaim(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  claimPaymentId: string,
+  input: { readonly amountCents: unknown; readonly receivedOn: unknown; readonly key?: unknown },
+  today: IsoDate,
+): Promise<RecordedPayment> {
+  const [claimed] = isUuid(claimPaymentId)
+    ? await tx
+        .select({
+          id: payments.id,
+          customerId: payments.customerId,
+          reversedOn: payments.reversedOn,
+        })
+        .from(payments)
+        .where(and(eq(payments.id, claimPaymentId as never), eq(payments.refundsKept, true)))
+    : []
+
+  if (!claimed) {
+    throw new PaymentRefused('Diese Forderung gibt es nicht.')
+  }
+
+  // The customer first, as reversing a payment and recording one lock him:
+  // marked deleted at the same moment, he is found so below, or the deletion
+  // waits and then sees the credit. Shared, since marking him changes no key.
+  const [customer] = await tx
+    .select({ deletedAt: customers.deletedAt })
+    .from(customers)
+    .where(eq(customers.id, claimed.customerId))
+    .for('share')
+
+  // The key is the claim's too, so that the same key at another claim names
+  // another payment. Sent again after a lost answer, the payment is there
+  // already, and what the first request did stands as it was: nothing is
+  // worked out anew against the claim as it is now.
+  // Asked under the lock of the claim, which the same request sent twice at
+  // once waits for: the second then finds the payment of the first.
+  await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(eq(payments.id, claimed.id))
+    .for('no key update')
+
+  const scope = `claim-repayment:${claimed.id}`
+  const paymentKey = requestKey(input.key, tenantId, scope)
+  const [existed] =
+    paymentKey === null
+      ? []
+      : await tx
+          .select({ id: payments.id })
+          .from(payments)
+          .where(eq(payments.id, paymentKey as never))
+
+  // Marked deleted, a customer takes no new credit: what he pays here covers
+  // the claim and no more, as it stands under its lock.
+  if (!existed) {
+    const [claim] = await claimsOf(tx, undefined, claimed.id)
+    const openCents = claim?.openCents ?? 0
+
+    if (
+      customer?.deletedAt != null &&
+      typeof input.amountCents === 'number' &&
+      input.amountCents > openCents
+    ) {
+      throw new PaymentRefused(
+        `Ein Kunde, der als gelöscht markiert ist, bekommt kein neues Guthaben. Erfasst wird höchstens, was die Forderung noch fordert: ${euros(openCents)}. Ist mehr Geld eingegangen, bitte den Kunden neu anlegen und den Rest bei ihm erfassen.`,
+      )
+    }
+  }
+
+  // Money that came in for what he owes: recorded like money taken again,
+  // which a restricted customer gets as well; what does not cover the claim
+  // is his credit, only paid back to him while he is restricted.
+  const recorded = await recordPayment(
+    tx,
+    tenantId,
+    {
+      customerId: claimed.customerId,
+      amountCents: input.amountCents,
+      receivedOn: input.receivedOn,
+      shares: [],
+      key: input.key,
+    },
+    today,
+    scope,
+    'bank',
+    {},
+  )
+  // Its set-off has a key drawn from the payment: one per payment, found again.
+  const allocationKey = requestKey(recorded.payment.id, tenantId)
+
+  if (existed) {
+    const [earlier] = await tx
+      .select()
+      .from(paymentAllocations)
+      .where(
+        and(
+          eq(paymentAllocations.id, allocationKey as never),
+          eq(paymentAllocations.paymentId, recorded.payment.id as never),
+          eq(paymentAllocations.kind, 'claim'),
+          eq(paymentAllocations.claimPaymentId, claimed.id),
+        ),
+      )
+
+    return earlier
+      ? { payment: recorded.payment, allocations: [...recorded.allocations, asAllocation(earlier)] }
+      : recorded
+  }
+
+  // As far as the claim is still open, under the lock taken above.
+  const [claim] = await claimsOf(tx, undefined, claimed.id)
+  const covering = Math.min(recorded.payment.amountCents, claim?.openCents ?? 0)
+
+  if (covering === 0) {
+    return recorded
+  }
+
+  // Paid back before the line was reversed, the money came in on its day and
+  // covers the claim from the day there is one.
+  const receivedOn = input.receivedOn as IsoDate
+  const allocation = await setOffClaim(
+    tx,
+    tenantId,
+    recorded.payment.id,
+    {
+      claimPaymentId: claimed.id,
+      amountCents: covering,
+      on:
+        claimed.reversedOn !== null && receivedOn < claimed.reversedOn
+          ? claimed.reversedOn
+          : receivedOn,
+      key: recorded.payment.id,
+    },
+    today,
+  )
+
+  return { payment: recorded.payment, allocations: [...recorded.allocations, allocation] }
+}
+
+/**
  * Reverses a payment recorded by mistake, as a whole (#327): every booking it
  * made gets its reversal, on today or the first open day after, and never
  * before the booking it cancels; every allocation stops counting, and the
@@ -1838,6 +2140,17 @@ export async function reversePayment(
   confirmed: { readonly creditCents?: unknown; readonly releasedCents?: unknown } = {},
   /** Whether the cash book reverses it, with its line (#336). */
   fromCashBook = false,
+  /**
+   * Whether what it paid back stays paid back (#1318): the money left the
+   * bank, and the customer owes it from then on.
+   */
+  keepRefunds = false,
+  /**
+   * Whether the caller covers the claims this payment covered again from the
+   * payment it writes in its place (#1318): the rebooking after the
+   * cancellation of a final invoice. Then they open again for no moment.
+   */
+  carriesClaims = false,
 ): Promise<Payment> {
   // Refused before anything is locked when a final invoice keeps it already:
   // a cancellation of that final invoice holds it and would wait for the
@@ -1847,6 +2160,18 @@ export async function reversePayment(
   if (keptEarly !== null) {
     throw new PaymentRefused(keptEarly)
   }
+
+  // The customer first, before any invoice, the order in which recording a
+  // payment and deleting a customer lock (#1318): a deletion at the same
+  // moment waits, and then sees the claim this one would open again. Shared,
+  // so that marking him deleted (for no key update) waits as well as erasing
+  // him (for update).
+  const [owner] = await tx
+    .select({ deletedAt: customers.deletedAt })
+    .from(customers)
+    .innerJoin(payments, eq(payments.customerId, customers.id))
+    .where(eq(payments.id, paymentId as never))
+    .for('share', { of: customers })
 
   // The invoices first, in the order of their keys, then the payment: the
   // order in which recording, setting off and issuing a final invoice lock
@@ -1866,6 +2191,23 @@ export async function reversePayment(
 
   if (found.reversedAt !== null) {
     throw new PaymentRefused('Die Zahlung ist schon storniert.')
+  }
+
+  // Covering a claim on a customer deleted since (#1318): reversed, the claim
+  // would stand open again on a customer whose data is gone, and he takes no
+  // new credit that could cover it.
+  if (owner?.deletedAt != null && !carriesClaims) {
+    const [covers] = await tx
+      .select({ id: paymentAllocations.id })
+      .from(paymentAllocations)
+      .where(and(eq(paymentAllocations.paymentId, found.id), eq(paymentAllocations.kind, 'claim')))
+      .limit(1)
+
+    if (covers) {
+      throw new PaymentRefused(
+        'Diese Zahlung deckt eine Forderung an einen Kunden, der inzwischen gelöscht ist. Ein Storno öffnete die Forderung wieder; deshalb wird nicht storniert.',
+      )
+    }
   }
 
   // Cash came into the cash book with a line, and goes out of it with one
@@ -1922,6 +2264,67 @@ export async function reversePayment(
     throw new PaymentRefused(kept)
   }
 
+  // What was paid back stays (#1318, decided by Moritz on 17.12.2026): the
+  // money left the bank, so its booking stays as well, and the receivables
+  // show what the customer owes from then on. A refund that gave back a part
+  // of releases took tax with it that the reversal of the releases would take
+  // back without it; that one is not reversed here.
+  const refunds = keepRefunds
+    ? await tx
+        .select({ id: paymentAllocations.id, returnedSplit: paymentAllocations.returnedSplit })
+        .from(paymentAllocations)
+        .where(
+          and(eq(paymentAllocations.paymentId, found.id), eq(paymentAllocations.kind, 'refund')),
+        )
+    : []
+
+  // A refund that stays books receivables against the bank and nothing else.
+  // One that gave back a part of releases may book tax or revenue with it,
+  // which the reversal of the releases would take back without it (#1319).
+  const taxed = refunds.filter((refund) => refund.returnedSplit !== null)
+  const lines =
+    taxed.length === 0
+      ? []
+      : await tx
+          .select({
+            chart: journalEntries.chart,
+            bookedOn: journalEntries.bookedOn,
+            account: journalLines.account,
+          })
+          .from(journalEntries)
+          .innerJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
+          .where(
+            and(
+              inArray(journalEntries.allocationId, taxed.map((refund) => refund.id) as never[]),
+              eq(journalEntries.kind, 'regular'),
+            ),
+          )
+  const beyond = lines.some((line) => {
+    const chart = line.chart as Chart
+    const day = line.bookedOn as IsoDate
+
+    return (
+      line.account !== accountFor(chart, 'receivables', day).number &&
+      line.account !== accountFor(chart, 'bank', day).number
+    )
+  })
+
+  if (beyond) {
+    throw new PaymentRefused(
+      'Aus dieser Zahlung ist Guthaben aus einer Rechnungskorrektur zurückgezahlt worden, und die Rückzahlung hat dabei Erlös oder Umsatzsteuer gebucht. Ein Storno ließe diese Buchung stehen, während die Korrektur zurückgeht; deshalb wird nicht storniert (#1319).',
+    )
+  }
+
+  const staying = new Set(refunds.map((refund) => refund.id as string))
+
+  // Of a customer deleted since, a refund that stayed would be a claim he
+  // takes no credit to cover (#1318).
+  if (staying.size > 0 && owner?.deletedAt != null) {
+    throw new PaymentRefused(
+      'Der Kunde ist inzwischen gelöscht. Ein Storno ließe die Rückzahlung als offene Forderung an ihn stehen; deshalb wird nicht storniert.',
+    )
+  }
+
   const entries = await tx
     .select({
       id: journalEntries.id,
@@ -1933,6 +2336,10 @@ export async function reversePayment(
     .orderBy(asc(journalEntries.year), asc(journalEntries.number))
 
   for (const entry of entries) {
+    if (entry.allocationId !== null && staying.has(entry.allocationId as string)) {
+      continue
+    }
+
     const original = await bookingOf(tx, entry.id as JournalEntryId)
 
     if (original === null || original.reversedBy !== null) {
@@ -1951,7 +2358,7 @@ export async function reversePayment(
 
   const [reversed] = await tx
     .update(payments)
-    .set({ reversedOn: today, reversedAt: new Date() })
+    .set({ reversedOn: today, reversedAt: new Date(), refundsKept: staying.size > 0 })
     .where(eq(payments.id, found.id))
     .returning()
 
@@ -1994,6 +2401,8 @@ export interface Spread {
     readonly takenOffBy: string | null
   }[]
   readonly refundedCents: number
+  /** What of it covers a claim on the customer (#1318). */
+  readonly claimedCents: number
   readonly creditCents: number
   /** What Rechnungskorrekturen gave back to it (#330), part of the credit. */
   readonly releasedCents: number
@@ -2086,8 +2495,17 @@ async function spreadsOf(
     const releasedCents = own
       .filter((row) => row.kind === 'release')
       .reduce((sum, row) => sum + row.amountCents, 0)
+    const claimedCents = own
+      .filter((row) => row.kind === 'claim')
+      .reduce((sum, row) => sum + row.amountCents, 0)
 
-    spreads.set(id, { invoices, refundedCents, creditCents: cents - taken, releasedCents })
+    spreads.set(id, {
+      invoices,
+      refundedCents,
+      claimedCents,
+      creditCents: cents - taken,
+      releasedCents,
+    })
   }
 
   return spreads
@@ -2195,7 +2613,13 @@ export async function paymentsOf(
     tx,
     rows.map((row) => row.payment.id),
   )
-  const nowhere: Spread = { invoices: [], refundedCents: 0, creditCents: 0, releasedCents: 0 }
+  const nowhere: Spread = {
+    invoices: [],
+    refundedCents: 0,
+    claimedCents: 0,
+    creditCents: 0,
+    releasedCents: 0,
+  }
 
   // The invoice after its corrections (#330), read once: what it asks for and
   // the cash discount on that are of the same corrections.
@@ -2418,9 +2842,29 @@ export interface Credit {
   readonly keptByFinal: boolean
 }
 
+/**
+ * A claim on a customer (#1318): what was paid back of a payment that the
+ * cash book reversed since, less what credits of his covered of it.
+ */
+export interface Claim {
+  /** The reversed payment the refund came from. */
+  readonly paymentId: string
+  readonly customerId: CustomerId
+  readonly customerName: string
+  /** The day that payment came in. */
+  readonly receivedOn: IsoDate
+  readonly reversedOn: IsoDate
+  readonly refundedCents: number
+  /** What is still owed, more than nothing. */
+  readonly openCents: number
+  /** Restricted on a request for deletion: the claim stays, it is owed. */
+  readonly restricted: boolean
+}
+
 export interface OpenItems {
   readonly invoices: readonly OpenInvoice[]
   readonly credits: readonly Credit[]
+  readonly claims: readonly Claim[]
   /** The number of the bank account a payment books on, null before the business chose its chart. */
   readonly bankAccount: string | null
 }
@@ -2429,12 +2873,15 @@ export interface OpenItems {
  * The open items of the business on a day (#327), or of one customer: every
  * issued invoice that is still open, longest due first, and every credit
  * that is left of a payment. Paid, cancelled and superseded invoices are not
- * in it.
+ * in it. The invoices of a customer restricted on a request for deletion are
+ * left out, unless `withRestricted` asks for those of one customer: the cash
+ * a technician took from him pays what he owes (#1289).
  */
 export async function openItems(
   tx: TenantTransaction,
   today: IsoDate,
   customerId?: CustomerId,
+  { withRestricted = false }: { readonly withRestricted?: boolean } = {},
 ): Promise<OpenItems> {
   const issued = await tx
     .select({
@@ -2454,7 +2901,7 @@ export async function openItems(
         isNull(documents.deletedAt),
         // Restricted on a request for deletion (Art. 18 DSGVO), a customer
         // goes from every list with all that hangs on it.
-        notRestricted(customers.id),
+        withRestricted && customerId !== undefined ? undefined : notRestricted(customers.id),
         customerId === undefined ? undefined : eq(documents.customerId, customerId),
       ),
     )
@@ -2527,8 +2974,60 @@ export async function openItems(
   return {
     invoices,
     credits: await creditsOf(tx, customerId),
+    claims: await claimsOf(tx, customerId),
     bankAccount: chart === null ? null : accountFor(chart, 'bank', today).number,
   }
+}
+
+/** Every claim not covered yet, oldest first (#1318). */
+export async function claimsOf(
+  tx: TenantTransaction,
+  customerId?: CustomerId,
+  only?: string,
+): Promise<Claim[]> {
+  const rows = await tx.execute<{
+    id: string
+    customer_id: string
+    name: string
+    received_on: string
+    reversed_on: string
+    refunded: string
+    covered: string
+    restricted: boolean
+  }>(sql`
+    select p.id, p.customer_id, c.name, p.received_on::text as received_on,
+           p.reversed_on::text as reversed_on,
+           coalesce((select sum(a.amount_cents) from payment_allocations a
+                      where a.payment_id = p.id and a.kind = 'refund'), 0) as refunded,
+           coalesce((select sum(a.amount_cents) from payment_allocations a
+                       join payments q on q.id = a.payment_id
+                      where a.claim_payment_id = p.id and a.kind = 'claim' and q.reversed_at is null), 0) as covered,
+           not ${notRestricted(sql`p.customer_id`)} as restricted
+      from payments p
+      join customers c on c.id = p.customer_id
+     where p.refunds_kept
+       ${customerId === undefined ? sql`` : sql`and p.customer_id = ${customerId}`}
+       ${only === undefined ? sql`` : sql`and p.id = ${only}`}
+     order by p.reversed_on, p.created_at`)
+
+  return rows.rows.flatMap((row) => {
+    const openCents = Number(row.refunded) - Number(row.covered)
+
+    return openCents <= 0
+      ? []
+      : [
+          {
+            paymentId: row.id,
+            customerId: row.customer_id as CustomerId,
+            customerName: row.name,
+            receivedOn: row.received_on as IsoDate,
+            reversedOn: row.reversed_on as IsoDate,
+            refundedCents: Number(row.refunded),
+            openCents,
+            restricted: row.restricted,
+          },
+        ]
+  })
 }
 
 /** Every payment with something left as credit, oldest first. */
@@ -2591,6 +3090,8 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
 export interface CustomerPayment extends Credit {
   /** The day it was reversed, null while it stands. A reversed payment has no credit. */
   readonly reversedOn: IsoDate | null
+  /** Reversed in the cash book after a refund, which stayed (#1318). */
+  readonly refundsKept: boolean
 }
 
 /**
@@ -2611,10 +3112,11 @@ export async function paymentsOfCustomer(
     amount_cents: number
     account: string
     reversed_on: string | null
+    refunds_kept: boolean
     restricted: boolean
   }>(sql`
     select p.id, p.customer_id, c.name, p.received_on::text as received_on, p.amount_cents, p.account,
-           p.reversed_on::text as reversed_on,
+           p.reversed_on::text as reversed_on, p.refunds_kept,
            not ${notRestricted(sql`p.customer_id`)} as restricted
       from payments p
       join customers c on c.id = p.customer_id
@@ -2650,6 +3152,7 @@ export async function paymentsOfCustomer(
         onInvoice: spread.invoices.length > 0,
         keptByFinal: spread.invoices.some((invoice) => invoice.takenOffBy !== null),
         reversedOn: row.reversed_on as IsoDate | null,
+        refundsKept: row.refunds_kept,
       },
     ]
   })
@@ -2821,10 +3324,16 @@ export async function lockPaymentsOfInvoice(
   tx: TenantTransaction,
   invoiceId: string,
 ): Promise<void> {
+  // Not the reversed ones: nothing is given back to them, and one that is a
+  // claim (#1318) is locked by a set-off after its credit, whatever their keys,
+  // which would close a circle with both of them on this invoice.
   const rows = await tx
     .select({ id: paymentAllocations.paymentId })
     .from(paymentAllocations)
-    .where(eq(paymentAllocations.documentId, invoiceId as DocumentId))
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(
+      and(eq(paymentAllocations.documentId, invoiceId as DocumentId), isNull(payments.reversedAt)),
+    )
   const ids = [...new Set(rows.map((row) => row.id as string))].sort()
 
   if (ids.length > 0) {
