@@ -40,6 +40,13 @@ interface Sent extends Booking {
  * In the memory of the page and nowhere else.
  */
 let sent: ReadonlyMap<string, Sent> = new Map()
+
+/**
+ * What the server said no to when a booking was sent again from the list. No
+ * form is open then to say so, and the page may be left before the answer:
+ * kept by the key of the booking until somebody has read it.
+ */
+let refusals: readonly (Refusal & { readonly turn: number })[] = []
 const listeners = new Set<() => void>()
 
 function subscribe(listener: () => void): () => void {
@@ -60,7 +67,10 @@ function put(what: string, entry: Sent | null): void {
   }
 
   sent = next
+  told()
+}
 
+function told(): void {
   for (const listener of listeners) {
     listener()
   }
@@ -79,6 +89,8 @@ function begin(what: string, body: Keyed, booking: Booking): void {
   put(what, {
     body,
     ...booking,
+    // In the words of the first time: by now its invoice may be in no list.
+    summary: before?.summary ?? booking.summary,
     turn: accountTurn(),
     running: (before?.running ?? 0) + 1,
     lost: false,
@@ -179,9 +191,17 @@ export interface Earlier<Body> {
   readonly running: boolean
 }
 
+/** A booking the server refused, with its reason. */
+export interface Refusal {
+  readonly key: string
+  readonly summary: string
+  readonly reason: string
+}
+
 /** A booking a try of which ended without an answer, for a list of its own. */
 export interface Unanswered {
   readonly what: string
+  readonly key: string
   readonly summary: string
   readonly running: boolean
 }
@@ -196,12 +216,27 @@ export function useUnanswered(): readonly Unanswered[] {
 
   return [...all].flatMap(([what, entry]) =>
     entry.unanswered && stillTurn(entry.turn)
-      ? [{ what, summary: entry.summary, running: entry.running > 0 }]
+      ? [{ what, key: entry.body.key, summary: entry.summary, running: entry.running > 0 }]
       : [],
   )
 }
 
-/** Sends one of them again, exactly as it was. Answers what to say about it, or null once it is settled. */
+/** The ones that were sent again from the list and refused: nothing of them is booked. */
+export function useRefusals(): readonly Refusal[] {
+  return useSyncExternalStore(subscribe, () => refusals).filter((each) => stillTurn(each.turn))
+}
+
+/** Somebody read that a booking was refused. */
+export function readRefusal(key: string): void {
+  refusals = refusals.filter((each) => each.key !== key)
+  told()
+}
+
+/**
+ * Sends one of them again, exactly as it was. Answers what to say at its line
+ * while it stays open, or null once it is settled: booked, or refused, which
+ * `useRefusals` then says.
+ */
 export async function sendAgain(what: string): Promise<string | null> {
   const entry = sent.get(what)
 
@@ -214,7 +249,31 @@ export async function sendAgain(what: string): Promise<string | null> {
   try {
     await entry.post()
   } catch (error) {
-    return end(what, entry.body, error) ? sentenceFor(error) : null
+    if (!end(what, entry.body, error)) {
+      return null
+    }
+
+    if (!answeredNo(error) || kept(what, entry.body) !== null) {
+      return sentenceFor(error)
+    }
+
+    if (stillTurn(entry.turn)) {
+      refusals = [
+        ...refusals,
+        {
+          key: entry.body.key,
+          summary: entry.summary,
+          reason: problemOf(error),
+          turn: entry.turn,
+        },
+      ]
+      told()
+    }
+
+    // Refused, the items are not as the page shows them.
+    entry.changed()
+
+    return null
   }
 
   if (kept(what, entry.body) !== null) {
@@ -268,4 +327,5 @@ export const sentenceFor = (error: unknown): string =>
 /** Every request is forgotten: between two tests, which share this module as two pages never do. */
 export function clearMoneyRequests(): void {
   sent = new Map()
+  refusals = []
 }

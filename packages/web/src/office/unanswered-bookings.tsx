@@ -1,37 +1,67 @@
 import { Button, Panel } from '@opengewerk/platform-web'
 import { useState } from 'react'
 
-import { sendAgain, setAside, useUnanswered } from '../app/money-request.js'
+import {
+  readRefusal,
+  sendAgain,
+  setAside,
+  useRefusals,
+  useUnanswered,
+} from '../app/money-request.js'
+
+const line =
+  'flex flex-wrap items-center gap-2 border-b border-row py-2 first:border-t last:border-b-0'
 
 /**
  * The bookings nobody knows the fate of (#1318), as the board "Offene Posten,
  * Buchungen ohne Antwort" draws them: each can be sent again as it was, also
- * when the line it was made at is gone. Nothing shows while there are none.
+ * when the line it was made at is gone. One the server then refuses says so
+ * until somebody has read it. Nothing shows while there are none.
  */
 export function UnansweredBookings() {
   const unanswered = useUnanswered()
+  const refusals = useRefusals()
+  // By the booking and not by what it was for: the next one is another.
   const [problems, setProblems] = useState<Readonly<Record<string, string | null>>>({})
 
-  if (unanswered.length === 0) {
+  if (unanswered.length === 0 && refusals.length === 0) {
     return null
   }
 
   return (
     <Panel title="Buchungen ohne Antwort">
-      <p className="m-0 text-[13px] leading-normal text-ink-muted">
-        Ob sie angekommen sind, ist offen. „Noch einmal senden“ schickt genau dieselbe; doppelt
-        gebucht wird dabei nichts. Bis das geklärt ist, bitte dieselbe Buchung nicht neu erfassen.
-        „Erledigt“ nimmt sie aus dieser Liste, etwa wenn sie schon unter den Posten steht.
-      </p>
+      {unanswered.length === 0 ? null : (
+        <p className="m-0 text-[13px] leading-normal text-ink-muted">
+          Ob sie angekommen sind, ist offen. „Noch einmal senden“ schickt genau dieselbe; doppelt
+          gebucht wird dabei nichts. Bis das geklärt ist, bitte dieselbe Buchung nicht neu erfassen.
+          „Erledigt“ nimmt sie aus dieser Liste, etwa wenn sie schon unter den Posten steht.
+        </p>
+      )}
       <ul className="mt-2 text-[14px]" aria-label="Buchungen ohne Antwort">
-        {unanswered.map(({ what, summary, running }) => {
-          const problem = problems[what] ?? null
+        {refusals.map(({ key, summary, reason }) => (
+          <li key={key} className={line}>
+            <span className="min-w-0 grow [overflow-wrap:anywhere]">
+              {summary}
+              <span role="alert" className="block text-[13px] font-semibold text-conflict">
+                {`Nicht gebucht: ${reason}`}
+              </span>
+            </span>
+            <Button
+              size="small"
+              aria-label={`${summary} ausblenden`}
+              onClick={() => {
+                readRefusal(key)
+              }}
+            >
+              Ausblenden
+            </Button>
+          </li>
+        ))}
+        {unanswered.map(({ what, key, summary, running }) => {
+          const problem = problems[key] ?? null
 
           return (
-            <li
-              key={what}
-              className="flex flex-wrap items-center gap-2 border-b border-row py-2 first:border-t last:border-b-0"
-            >
+            <li key={key} className={line}>
               <span className="min-w-0 grow [overflow-wrap:anywhere]">
                 {summary}
                 {problem === null || running ? null : (
@@ -56,7 +86,7 @@ export function UnansweredBookings() {
                 aria-label={`${summary} noch einmal senden`}
                 onClick={() => {
                   void sendAgain(what).then((said) => {
-                    setProblems((before) => ({ ...before, [what]: said }))
+                    setProblems((before) => ({ ...before, [key]: said }))
                   })
                 }}
               >

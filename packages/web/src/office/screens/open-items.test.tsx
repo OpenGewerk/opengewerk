@@ -1721,6 +1721,50 @@ describe('the open items', () => {
     expect(new Set(sent().map((body) => JSON.stringify(body))).size).toBe(1)
   })
 
+  it('says that a booking sent again was refused, and nothing of it at the next one (#1318)', async () => {
+    signedInAs()
+    mount()
+
+    const person = userEvent.setup()
+    const path = '/payments/p-9/refunds'
+    const region = { name: 'Buchungen ohne Antwort' }
+    const refund = {
+      name: 'Guthaben von Hausverwaltung Süd GmbH zurückzahlen',
+    }
+    const lost = async () => {
+      serverSays('POST', path, { message: '' }, 503)
+      await person.click(await screen.findByRole('button', refund))
+
+      const dialog = await screen.findByRole('dialog')
+
+      await person.click(within(dialog).getByRole('button', { name: 'Rückzahlung buchen' }))
+      await within(dialog).findByText(/Ob die Anfrage angekommen ist, ist offen/)
+      await person.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+    }
+
+    await lost()
+    serverSays('POST', path, { message: 'Aus dieser Zahlung ist kein Guthaben mehr da.' }, 422)
+    await person.click(await screen.findByRole('button', { name: /noch einmal senden$/ }))
+
+    const list = within(await screen.findByRole('region', region))
+
+    // Gone from the open ones, and not the way a booking goes that was written.
+    expect((await list.findByRole('alert')).textContent).toBe(
+      'Nicht gebucht: Aus dieser Zahlung ist kein Guthaben mehr da.',
+    )
+    expect(list.queryByRole('button', { name: /noch einmal senden$/ })).toBeNull()
+
+    // The next one for the same credit is another booking, and open.
+    await lost()
+    await waitFor(() => {
+      expect(list.getAllByRole('listitem')).toHaveLength(2)
+    })
+    expect(list.getAllByRole('alert')).toHaveLength(1)
+    await person.click(list.getByRole('button', { name: /ausblenden$/ }))
+    expect(list.getAllByRole('listitem')).toHaveLength(1)
+    expect(list.queryByRole('alert')).toBeNull()
+  })
+
   it('takes a booking without an answer out of the list once somebody looked (#1318)', async () => {
     signedInAs()
     serverSays('POST', '/payments/p-9/refunds', { message: '' }, 503)
@@ -1771,7 +1815,12 @@ describe('the open items', () => {
       const dialog = await screen.findByRole('dialog', { name: title })
 
       expect(await within(dialog).findByText(/noch offen ist, ließ sich nicht laden/)).toBeDefined()
+      // What the list showed stands nowhere, not in the field either.
+      const amount = () =>
+        (within(dialog).getByLabelText(/Betrag in Euro/) as HTMLInputElement).value
+
       expect(dialog.textContent).not.toMatch(/20,00/)
+      expect(amount()).not.toBe('20,00')
 
       if (title === 'Forderung verrechnen') {
         await person.click(within(dialog).getByRole('button', { name: 'Verrechnen' }))
@@ -1789,6 +1838,7 @@ describe('the open items', () => {
         expect(dialog.textContent).toMatch(
           title === 'Forderung verrechnen' ? /Offen ist noch 15,00\s€/ : /15,00\s€ offen/,
         )
+        expect(amount()).toBe('15,00')
       })
       expect(dialog.textContent).not.toMatch(/20,00/)
       expect(dialog.textContent).not.toMatch(/nicht laden/)

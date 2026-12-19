@@ -5,9 +5,11 @@ import { RequestRefused } from '@opengewerk/platform-web/sync'
 
 import {
   clearMoneyRequests,
+  readRefusal,
   sendAgain,
   setAside,
   useMoneyRequest,
+  useRefusals,
   useUnanswered,
 } from './money-request.js'
 
@@ -166,6 +168,25 @@ describe('a request for money', () => {
     expect(form('refund h').result.current.earlier).toBeNull()
   })
 
+  it('keeps its words from the first time when it is sent again', () => {
+    const first = form('refund o')
+    const body = { key: first.result.current.key, amountCents: 2_500 }
+
+    act(() => {
+      first.result.current.sending(body, booking('Zahlung, Rechnung RE-1'))
+      first.result.current.failed(body, silence)
+    })
+    first.unmount()
+
+    const second = form('refund o')
+
+    act(() => {
+      second.result.current.sending(body, booking('Zahlung'))
+      second.result.current.failed(body, silence)
+    })
+    expect(second.result.current.earlier?.booking.summary).toBe('Zahlung, Rechnung RE-1')
+  })
+
   it('says nothing about a try that failed once another one was written', () => {
     const first = form('refund i')
     const body = { key: first.result.current.key, amountCents: 2_500 }
@@ -203,7 +224,7 @@ describe('a request for money', () => {
     })
     unmount()
     expect(list.result.current).toEqual([
-      { what: 'refund j', summary: 'Rückzahlung von 25,00 €', running: false },
+      { what: 'refund j', key: body.key, summary: 'Rückzahlung von 25,00 €', running: false },
     ])
 
     let answer: (value: unknown) => void = () => undefined
@@ -236,7 +257,7 @@ describe('a request for money', () => {
       }),
     ).toMatch(/Ob die Anfrage angekommen ist, ist offen/)
     expect(list.result.current).toEqual([
-      { what: 'refund j', summary: 'Rückzahlung von 25,00 €', running: false },
+      { what: 'refund j', key: body.key, summary: 'Rückzahlung von 25,00 €', running: false },
     ])
     expect(sent.changed).not.toHaveBeenCalled()
     expect(
@@ -269,20 +290,35 @@ describe('a request for money', () => {
     lose('refund l')
     lose('refund m')
     refused.post.mockRejectedValueOnce(no)
-
-    let said: string | null = null
-
     await act(async () => {
-      said = await sendAgain('refund k')
+      await sendAgain('refund k')
     })
-    expect(said).toBe('So viel ist nicht offen.')
+
+    // Said until somebody has read it, also where the list was left meanwhile.
+    const said = renderHook(() => useRefusals())
+
+    expect(said.result.current).toMatchObject([
+      { summary: 'refund k', reason: 'So viel ist nicht offen.' },
+    ])
+    expect(refused.changed).toHaveBeenCalledTimes(1)
+    act(() => {
+      readRefusal(said.result.current[0]?.key ?? '')
+    })
+    expect(said.result.current).toEqual([])
     act(() => {
       setAside('refund l')
     })
     expect(list.result.current.map((each) => each.what)).toEqual(['refund m'])
+    lose('refund p').post.mockRejectedValueOnce(no)
+    await act(async () => {
+      await sendAgain('refund p')
+    })
+    expect(said.result.current).toHaveLength(1)
     page.turn += 1
     list.rerender()
+    said.rerender()
     expect(list.result.current).toEqual([])
+    expect(said.result.current).toEqual([])
 
     const theirs = lose('refund m')
 
@@ -291,6 +327,19 @@ describe('a request for money', () => {
       await sendAgain('refund m')
     })
     expect(theirs.post).not.toHaveBeenCalled()
+
+    // Refused after the account changed, it is nothing to the next one.
+    const late = lose('refund n')
+
+    late.post.mockImplementationOnce(() => {
+      page.turn += 1
+
+      return Promise.reject(no)
+    })
+    await act(async () => {
+      await sendAgain('refund n')
+    })
+    expect(said.result.current).toEqual([])
   })
 
   it('is nothing to the next account on the same page', () => {

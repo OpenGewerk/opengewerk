@@ -292,10 +292,11 @@ export function PaymentsCard({
               {`Auf eine Anfrage von vorhin kam noch keine Antwort: ${request.earlier.booking.summary}.`}
             </p>
             <p className="m-0 text-[13px] leading-normal text-ink-muted">
-              Auf der Rechnung ist nichts mehr offen. Steht die Zahlung in der Liste oder als
-              Guthaben unter <Link to="/offene-posten">Offene Posten</Link>, ist sie gebucht. Steht
-              sie noch nirgends, kann sie noch ankommen: Denselben Eingang bitte nicht neu erfassen,
-              sondern dort noch einmal senden. Ein weiterer Eingang wird dort eigens erfasst.
+              {kind === 'dunning_notice' ? 'Auf der Mahnung' : 'Auf der Rechnung'} ist nichts mehr
+              offen. Steht die Zahlung in der Liste oder als Guthaben unter{' '}
+              <Link to="/offene-posten">Offene Posten</Link>, ist sie gebucht. Steht sie noch
+              nirgends, kann sie noch ankommen: Denselben Eingang bitte nicht neu erfassen, sondern
+              dort noch einmal senden. Ein weiterer Eingang wird dort eigens erfasst.
             </p>
             <Button onClick={settle} disabled={request.earlier.running}>
               {request.earlier.running ? 'Wird gesendet' : 'Erledigt'}
