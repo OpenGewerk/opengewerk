@@ -1195,9 +1195,7 @@ async function countFor(
       education: {
         facts,
         terms:
-          rule === null
-            ? null
-            : termsOf(rule, values, todayInGermany(), person.joinedOn, setting),
+          rule === null ? null : termsOf(rule, values, todayInGermany(), person.joinedOn, setting),
       },
     }
   }

@@ -337,12 +337,7 @@ export function termsOf(
   return {
     announceBy,
     late: asked > announceBy,
-    answerBy: educationLeaveAnswerBy(
-      rule,
-      asked,
-      span.firstDay,
-      answerHolidays(setting, rule),
-    ),
+    answerBy: educationLeaveAnswerBy(rule, asked, span.firstDay, answerHolidays(setting, rule)),
     early: waitedOn !== null && span.firstDay < waitedOn,
     source: rule.source,
     arbitration: false,
