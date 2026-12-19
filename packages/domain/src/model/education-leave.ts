@@ -32,7 +32,8 @@ export function educationLeaveRule(state: FederalState, on: IsoDate): EducationL
  * The first law of a state that is still to come, where none is in force on a
  * day: Sachsen has its first one from 2027, and who wants leave in the spring
  * asks for it in the year before (#1297). Nothing where a law is in force, or
- * none is known.
+ * none is known. Of a day long ago it is the oldest version in the package,
+ * which says nothing about the law before it.
  */
 export function educationLeaveRuleAhead(
   state: FederalState,

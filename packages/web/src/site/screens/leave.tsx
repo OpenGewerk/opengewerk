@@ -526,9 +526,13 @@ export function LeaveRequest() {
               <b>{`${dayCount(count.data.leaveHalfDays ?? count.data.workingHalfDays)} Arbeitstage`}</b>
             </SiteText>
             <SiteText muted size={15}>
-              {asked === 'education_leave' && count.data.education
-                ? `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} von ${dayCount(count.data.education.facts.entitledHalfDays)} Tagen Bildungsurlaub${count.data.education.facts.period ? ` in ${periodText(count.data.education.facts.period)}` : ''}.`
-                : `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} Tage.`}
+              {asked === 'education_leave' &&
+              ahead !== null &&
+              count.data.education?.facts.law === null
+                ? `Bildungsurlaub gibt es hier ab dem ${date(ahead.from)}. Wähle Tage ab dann.`
+                : asked === 'education_leave' && count.data.education
+                  ? `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} von ${dayCount(count.data.education.facts.entitledHalfDays)} Tagen Bildungsurlaub${count.data.education.facts.period ? ` in ${periodText(count.data.education.facts.period)}` : ''}.`
+                  : `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} Tage.`}
             </SiteText>
           </div>
         </Panel>

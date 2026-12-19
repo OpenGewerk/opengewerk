@@ -427,15 +427,28 @@ describe('the state a person works in', () => {
       ahead: null,
     })
 
-    const entered = await send(
-      'post',
-      '/absences',
-      { ...course('2026-03-02', '2026-03-03'), personId: annasFile },
-      office,
-      400,
-    )
+    const refusedFor = async (state: string, firstDay: string, lastDay: string) => {
+      await send('put', `/absences/people/${annasFile}/state`, { state }, office)
 
-    expect(entered.message).toBe('In Sachsen gibt es Bildungsurlaub erst ab dem 01.01.2027.')
+      return (
+        await send(
+          'post',
+          '/absences',
+          { ...course(firstDay, lastDay), personId: annasFile },
+          office,
+          400,
+        )
+      ).message
+    }
+
+    expect(await refusedFor('DE-SN', '2026-03-02', '2026-03-03')).toBe(
+      'Für Sachsen kennt OpenGewerk ein Gesetz über Bildungsurlaub erst ab dem 01.01.2027.',
+    )
+    // Hessen had a law long before the version in the package, which is why
+    // the sentence says what is known and not since when there is a claim.
+    expect(await refusedFor('DE-HE', '2023-11-06', '2023-11-07')).toBe(
+      'Für Hessen kennt OpenGewerk ein Gesetz über Bildungsurlaub erst ab dem 01.01.2024.',
+    )
   })
 })
 

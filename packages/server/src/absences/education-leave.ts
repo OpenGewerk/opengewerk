@@ -418,7 +418,9 @@ export async function refuseWithoutLaw(
 
     if (state !== null && ahead !== null) {
       throw new AbsenceRefused(
-        `In ${educationLeaveStateName(state)} gibt es Bildungsurlaub erst ab dem ${ahead.validFrom.split('-').reverse().join('.')}.`,
+        // What the package knows, not since when there is a claim: for most
+        // states it holds the version that was read, and an older law before it.
+        `Für ${educationLeaveStateName(state)} kennt OpenGewerk ein Gesetz über Bildungsurlaub erst ab dem ${ahead.validFrom.split('-').reverse().join('.')}.`,
       )
     }
 

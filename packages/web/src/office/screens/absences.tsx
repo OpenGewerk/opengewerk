@@ -933,7 +933,7 @@ function EducationFacts({
           ? education.stateName === null
             ? 'Bildungsurlaub richtet sich nach dem Land. Wo der Betrieb ist, steht unter Einstellungen, Feiertage.'
             : education.ahead
-              ? `In ${education.stateName} gibt es Bildungsurlaub erst ab dem ${date(education.ahead.from)} (${education.ahead.law.source}). Für Tage danach lässt er sich schon jetzt beantragen.`
+              ? `Für ${education.stateName} kennt OpenGewerk ein Gesetz über Bildungsurlaub erst ab dem ${date(education.ahead.from)} (${education.ahead.law.source}). Für Tage ab dann lässt er sich schon vorher beantragen.`
               : `In ${education.stateName} gibt es keinen Bildungsurlaub nach einem Gesetz, das OpenGewerk kennt.`
           : `${law.source}, an der amtlichen Quelle gelesen${law.reviewed ? ' und fachlich abgenommen' : ', fachlich noch nicht abgenommen'}. Die Tage gelten für fünf Arbeitstage in der Woche und folgen der vereinbarten Arbeitszeit.`}
       </p>
