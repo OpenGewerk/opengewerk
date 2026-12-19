@@ -78,9 +78,14 @@ describe('a request for money', () => {
     const next = form('refund c')
 
     expect(next.result.current.earlier?.body).toEqual(body)
+
+    let closes = true
+
     act(() => {
-      first.result.current.written(body)
+      closes = first.result.current.written(body)
     })
+    // Left, it has nothing to close any more.
+    expect(closes).toBe(false)
     expect(next.result.current.earlier).toBeNull()
   })
 
@@ -214,31 +219,110 @@ describe('a request for money', () => {
     expect(stillHere).toBe(false)
   })
 
-  it('closes the form that sent one again, also where the try before it was answered first', () => {
-    const first = form('refund two yes')
+  it('tells the next form once the booking it asks about is settled, by the list or by its first try', async () => {
+    for (const answer of ['list', 'first try'] as const) {
+      const settled = vi.fn<() => void>()
+      const first = form(`refund ${answer}`)
+      const body = { key: first.result.current.key, amountCents: 2_500 }
+
+      act(() => {
+        first.result.current.sending(body, booking('eine Buchung'))
+      })
+
+      const { written } = first.result.current
+
+      first.unmount()
+
+      const next = form(`refund ${answer}`, settled)
+
+      expect(next.result.current.earlier?.body).toEqual(body)
+      // It sends it again, and the other one is answered first.
+      act(() => {
+        next.result.current.sending(body, booking('eine Buchung'))
+      })
+
+      if (answer === 'list') {
+        await act(() => sendAgain(body.key))
+      } else {
+        act(() => {
+          written(body)
+        })
+      }
+
+      expect(settled).toHaveBeenCalledTimes(1)
+
+      let closes = true
+
+      // Its own answer comes late, and says nothing to what is typed in by now.
+      act(() => {
+        closes = next.result.current.written(body)
+      })
+      expect(closes).toBe(false)
+      expect(settled).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('leaves the next form alone once somebody began another booking in it', () => {
+    const settled = vi.fn<() => void>()
+    const first = form('refund set aside')
     const body = { key: first.result.current.key, amountCents: 2_500 }
 
     act(() => {
       first.result.current.sending(body, booking('eine Buchung'))
     })
 
-    const late = first.result.current.written
+    const { written } = first.result.current
 
     first.unmount()
 
-    const next = form('refund two yes')
+    const next = form('refund set aside', settled)
 
     act(() => {
-      next.result.current.sending(body, booking('eine Buchung'))
-      late(body)
+      next.result.current.forget()
     })
+    act(() => {
+      written(body)
+    })
+    expect(settled).not.toHaveBeenCalled()
 
-    let stillHere = false
+    // Nor where its answer was lost, and somebody put it aside here.
+    const lost = { key: next.result.current.key, amountCents: 2_500 }
 
     act(() => {
-      stillHere = next.result.current.written(body)
+      next.result.current.sending(lost, booking('eine Buchung'))
+      next.result.current.failed(lost, silence)
     })
-    expect(stillHere).toBe(true)
+    next.unmount()
+
+    const last = form('refund set aside', settled)
+
+    act(() => {
+      last.result.current.forget()
+    })
+    expect(last.result.current.earlier).toBeNull()
+    expect(settled).not.toHaveBeenCalled()
+  })
+
+  it('goes on with the next booking to ask about, where there is another one', async () => {
+    const settled = vi.fn<() => void>()
+    const bodies = ['one', 'two'].map(() => {
+      const left = form('refund twice')
+      const body = { key: left.result.current.key, amountCents: 2_500 }
+
+      act(() => {
+        left.result.current.sending(body, booking('eine Buchung'))
+        left.result.current.failed(body, silence)
+      })
+      left.unmount()
+
+      return body
+    })
+    const next = form('refund twice', settled)
+
+    expect(next.result.current.earlier?.body).toEqual(bodies[0])
+    await act(() => sendAgain(String(bodies[0]?.key)))
+    expect(settled).not.toHaveBeenCalled()
+    expect(next.result.current.earlier?.body).toEqual(bodies[1])
   })
 
   it('tells a form nothing it says itself, written or refused', () => {

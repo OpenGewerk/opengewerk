@@ -155,9 +155,10 @@ function end({ key }: Keyed, error: unknown): boolean {
  * again it is the same booking, and a second one with the same amount is
  * another.
  *
- * `onSettled` is told when the booking this form waits for got its answer
- * somewhere else, from the list under the open items: the form has nothing
- * left to send, and what is typed in it is booked or dealt with.
+ * `onSettled` is told when the booking this form shows, its own or the one
+ * before it asks about, got its answer somewhere else: from the list under the
+ * open items, or from a try of the form before. Then it has nothing left to
+ * send, and somebody who still saw it would book the same once more.
  */
 export function useMoneyRequest<Body extends Keyed>(
   what: string,
@@ -169,9 +170,9 @@ export function useMoneyRequest<Body extends Keyed>(
   readonly sending: (body: Body, booking: Booking) => void
   /**
    * The server wrote it, with whichever try: it is settled. Answers whether
-   * this form is still there, and closes: left before its answer, also because
-   * `onSettled` closed it, somebody may have another one open by now, which is
-   * not this one's to close.
+   * the form has to close, or to empty, for it. Not where it was left before,
+   * or told by `onSettled`: by now there may be another one open, or the next
+   * booking typed in.
    */
   readonly written: (body: Body) => boolean
   /**
@@ -207,20 +208,26 @@ export function useMoneyRequest<Body extends Keyed>(
     settled.current = onSettled
   })
 
+  // What was settled elsewhere: an answer that still comes says nothing here.
+  const elsewhere = useRef(new Set<string>())
+
   useEffect(() => {
-    let open = sent.has(key)
+    const shown = () => (sent.has(key) ? key : (earlierFor(what, key)?.body.key ?? null))
+    let watched = shown()
 
     return subscribe(() => {
-      const gone = open && !sent.has(key)
+      const gone = watched !== null && !sent.has(watched) ? watched : null
 
-      open = sent.has(key)
+      watched = shown()
 
-      if (gone && !answering.current) {
-        setKey((before) => (before === key ? uuidv7() : before))
+      // With another one before it to ask about, the form goes on with that.
+      if (gone !== null && !answering.current && (gone === key || watched === null)) {
+        elsewhere.current.add(gone)
+        setKey((before) => (before === gone ? uuidv7() : before))
         settled.current()
       }
     })
-  }, [key])
+  }, [key, what])
 
   function itself<Result>(answer: () => Result): Result {
     answering.current = true
@@ -247,7 +254,7 @@ export function useMoneyRequest<Body extends Keyed>(
       })
       renew(body)
 
-      return !left.current
+      return !left.current && !elsewhere.current.has(body.key)
     },
     failed: (body, error) => {
       const before = sent.get(body.key)
@@ -267,8 +274,10 @@ export function useMoneyRequest<Body extends Keyed>(
       const before = earlierFor(what, key)
 
       if (before !== undefined) {
-        // On its way it may still be refused, or lost: its answer is waited for.
-        put(before.body.key, before.running > 0 ? { ...before, aside: true } : null)
+        itself(() => {
+          // On its way it may still be refused, or lost: its answer is waited for.
+          put(before.body.key, before.running > 0 ? { ...before, aside: true } : null)
+        })
       }
     },
   }
