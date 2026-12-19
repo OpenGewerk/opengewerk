@@ -24,6 +24,14 @@ function reasonOf(error: unknown): string {
     : 'Keine Verbindung. Zahlungseingänge werden mit Verbindung erfasst, sie stehen auf dem Server.'
 }
 
+/** A payment sent before, by its amount and its day. */
+function earlierPayment(payment: {
+  readonly amountCents: number
+  readonly receivedOn: IsoDate
+}): string {
+  return `Zahlung über ${euros(payment.amountCents)} vom ${date(payment.receivedOn)}`
+}
+
 /**
  * What came in on an issued invoice (#189), recorded by hand in the office
  * until the bank is matched (#333). What is more than the invoice asks for
@@ -135,6 +143,12 @@ export function PaymentsCard({
       ? answer.data.cashDiscount
       : null
   const taking = discounted && offered !== null
+
+  /** Somebody looked what became of the payment sent before. */
+  function settle() {
+    request.forget()
+    setTrouble(null)
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -249,9 +263,9 @@ export function PaymentsCard({
               : 'Auf diese Rechnung ist nichts eingegangen.'}
           </p>
         )}
-        {mayWrite && request.earlier !== null ? (
+        {mayWrite && request.earlier !== null && open > 0 ? (
           <EarlierRequest
-            summary={`Zahlung über ${euros(request.earlier.amountCents)} vom ${date(request.earlier.receivedOn)}`}
+            summary={earlierPayment(request.earlier)}
             problem={null}
             busy={record.isPending}
             onAgain={() => {
@@ -259,16 +273,21 @@ export function PaymentsCard({
                 record.mutate(request.earlier)
               }
             }}
-            // Nothing open on it any more, there is no form for another one.
-            {...(open > 0
-              ? {
-                  onNew: () => {
-                    request.forget()
-                    setTrouble(null)
-                  },
-                }
-              : {})}
+            onNew={settle}
           />
+        ) : mayWrite && request.earlier !== null ? (
+          // Never sent again here: had it arrived, nothing would change, and had
+          // it not, the same money entered elsewhere would be booked twice.
+          <div className="flex flex-col items-start gap-2">
+            <p className="m-0 text-[14px]" role="status">
+              {`Auf eine Anfrage von vorhin kam noch keine Antwort: ${earlierPayment(request.earlier)}.`}
+            </p>
+            <p className="m-0 text-[13px] leading-normal text-ink-muted">
+              Auf der Rechnung ist nichts mehr offen. Steht die Zahlung in der Liste, ist nichts zu
+              tun. Ist darüber hinaus Geld eingegangen, wird es unter „Offene Posten“ erfasst.
+            </p>
+            <Button onClick={settle}>Erledigt</Button>
+          </div>
         ) : mayWrite && (open > 0 || unclear !== null) ? (
           <form className="flex flex-col gap-2.5" onSubmit={submit} noValidate>
             <div className="grid gap-3 sm:grid-cols-2">

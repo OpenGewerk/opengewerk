@@ -3416,7 +3416,7 @@ describe('what came in on an invoice (#189)', () => {
     },
   )
 
-  it('is only sent again where nothing is open on the invoice any more (#1318)', async () => {
+  it('is not sent again where nothing is open on the invoice any more, only put aside (#1318)', async () => {
     paymentsAre(30_000)
     serverSays('POST', '/documents/d-1/payments', () => ({ status: 502, body: {} }))
     await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
@@ -3436,8 +3436,15 @@ describe('what came in on an invoice (#189)', () => {
 
     const paid = await card()
 
-    expect(await paid.findByRole('button', { name: 'Noch einmal senden' })).toBeDefined()
+    expect((await paid.findByRole('status')).textContent).toMatch(/Zahlung über 100,50\s€/)
+    // The same money may have been entered elsewhere: sent again, it would be there twice.
+    expect(paid.queryByRole('button', { name: 'Noch einmal senden' })).toBeNull()
     expect(paid.queryByRole('button', { name: 'Neue Buchung' })).toBeNull()
+    await person.click(paid.getByRole('button', { name: 'Erledigt' }))
+    expect(paid.queryByRole('status')).toBeNull()
+    expect(
+      calls.filter((call) => call.method === 'POST' && call.path === '/documents/d-1/payments'),
+    ).toHaveLength(1)
   })
 
   it('is sent above what is open, and the rest becomes the customer’s credit (#327)', async () => {
