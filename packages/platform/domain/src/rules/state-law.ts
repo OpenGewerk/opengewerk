@@ -373,7 +373,7 @@ export interface EducationLeaveNoClaim {
 }
 
 /**
- * What a law counts for a ground to turn a request down (opengewerk#1314):
+ * What a law counts for a ground to turn a request down (#1314):
  * the people employed; the share of the leave everybody is entitled to in the
  * year that is taken or granted; the share of the people who took leave in
  * the year, or who claimed it, taken yet or not; the days of leave in the
@@ -796,6 +796,11 @@ function checkRefusal(refusal: EducationLeaveRefusal, where: string): void {
   for (const exempt of refusal.notAgainst) {
     oneOf(exempt, educationLeaveExempt, `${where}: ${exempt} ist keine Ausnahme von einem Grund.`)
   }
+
+  check(
+    new Set(refusal.notAgainst).size === refusal.notAgainst.length,
+    `${where}: Eine Ausnahme von einem Grund steht doppelt da.`,
+  )
 
   check(
     Number.isInteger(refusal.count) &&

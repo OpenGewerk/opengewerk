@@ -544,6 +544,7 @@ describe('a package of state law is refused when an entry is wrong', () => {
       [{ people: 'customers' }, /keine Personen/],
       [{ withoutApprentices: 'maybe' }, /Auszubildende/],
       [{ notAgainst: ['trainers'] }, /keine Ausnahme von einem Grund/],
+      [{ notAgainst: ['apprentices', 'apprentices'] }, /steht doppelt da/],
       [{ measure: 'claimed_share', count: 4, per: 3 }, /Anteil ist kleiner/],
       [{ count: 0 }, /Schwelle/],
       [{ per: 2.5 }, /Schwelle/],
