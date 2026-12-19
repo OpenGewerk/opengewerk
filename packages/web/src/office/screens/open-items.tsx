@@ -44,6 +44,7 @@ import {
   setOffCredit,
 } from '../../session/open-items.js'
 import type { Spread } from '../../session/documents.js'
+import { privacyKey } from '../../session/privacy.js'
 import { Fact, Facts } from '../layout.js'
 
 export const openItemsKey = ['open-items'] as const
@@ -93,10 +94,11 @@ function ignore(): void {
 /**
  * Everything that reads payments, read afresh after one changed: the open
  * items, the card at an invoice, the chip "Offen" of the list of documents,
- * and what a final invoice in draft would take off.
+ * what a final invoice in draft would take off, and whether a credit or a
+ * claim still holds a customer against his deletion (#1318).
  */
 export function paymentsChanged(queries: QueryClient): void {
-  for (const queryKey of [openItemsKey, ['payments'], ['deductions']]) {
+  for (const queryKey of [openItemsKey, ['payments'], ['deductions'], privacyKey]) {
     void queries.invalidateQueries({ queryKey }).catch(() => undefined)
   }
 }

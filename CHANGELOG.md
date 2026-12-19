@@ -232,7 +232,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   `DELETE /customers/:id` nicht als gelöscht markieren, denn danach bekäme er kein Guthaben mehr, das sie deckt
   (#1320). Einschränkung: Hat
   die Rückzahlung mit einer Rechnungskorrektur Umsatzsteuer oder Erlös gebucht, bei Ist-Versteuerung oder an einer
-  Rechnung von vor dem Kontenrahmen, lehnt das Storno ab, weil diese Steuer sonst stehen bliebe, während
+  Rechnung von vor dem Kontenrahmen, lehnt das Storno ab, weil diese Buchung sonst stehen bliebe, während
   die Korrektur zurückgeht; vorher ließ es sich stornieren, mit der falschen Rückbuchung der Bank. Wie das Storno in
   diesem Fall bucht, ist in #1319 offen.
 - Ein Dialog „Geld vom Monteur entgegennehmen“, der offen stehen blieb, nimmt einen Vermerk nicht noch einmal entgegen,

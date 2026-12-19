@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
 import type { OpenItems } from '../../session/open-items.js'
+import { erasureRequestKey } from '../../session/privacy.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import { CustomerPaymentsCard } from './customer-payments.js'
 import { OpenItemsCard, OpenItemsScreen } from './open-items.js'
@@ -1262,6 +1263,7 @@ describe('the open items', () => {
     })
     serverSays('POST', '/payments/p-5/repayments', {}, 201)
     mount()
+    client.setQueryData(erasureRequestKey('c-2'), null)
 
     const person = userEvent.setup()
 
@@ -1294,6 +1296,10 @@ describe('the open items', () => {
           },
         },
       ])
+    })
+    // The file of the customer says whether the claim still holds him.
+    await waitFor(() => {
+      expect(client.getQueryState(erasureRequestKey('c-2'))?.isInvalidated).toBe(true)
     })
   })
 

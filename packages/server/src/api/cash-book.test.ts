@@ -1943,16 +1943,30 @@ describe('cash noted at a job', () => {
     const key = newId<'payment'>()
 
     // More than he owes: the claim is covered, the rest is his credit, only
-    // paid back to him. Sent again under the same key, it is recorded once.
+    // paid back to him. Sent again under the same key, it is recorded once,
+    // and the answer is the payment of the first time with what it covers.
+    const answers: {
+      payment: { id: string }
+      allocations: { kind: string; amountCents: number }[]
+    }[] = []
+
     for (let round = 0; round < 2; round += 1) {
-      await http()
-        .post(`/payments/${line.paymentId}/repayments`)
-        .set('x-test-identity', of.office)
-        .send({ amountCents: 2_500, receivedOn: today, key })
-        .expect(201)
+      answers.push(
+        (
+          await http()
+            .post(`/payments/${line.paymentId}/repayments`)
+            .set('x-test-identity', of.office)
+            .send({ amountCents: 2_500, receivedOn: today, key })
+            .expect(201)
+        ).body as (typeof answers)[number],
+      )
     }
 
     expect(await count()).toBe(before + 1)
+    expect(answers[1]?.payment.id).toBe(answers[0]?.payment.id)
+    expect(
+      answers.map((answer) => answer.allocations.map((part) => [part.kind, part.amountCents])),
+    ).toEqual([[['claim', 2_000]], [['claim', 2_000]]])
 
     const items = (
       await http()
