@@ -420,6 +420,12 @@ export interface EducationLeaveRefusal {
   readonly partTime: readonly { readonly upToHours: number; readonly counts: number }[]
   /** Whether apprentices are left out of the count. */
   readonly withoutApprentices: boolean
+  /**
+   * Where the law lets a person take the leave of several years together and
+   * counts it with at most so many days: 10 in Brandenburg. Nothing where the
+   * law names no such limit.
+   */
+  readonly combinedUpToDays: number | null
   /** Whose request may not be turned down on this ground. */
   readonly notAgainst: readonly EducationLeaveExempt[]
 }
@@ -791,6 +797,17 @@ function checkRefusal(refusal: EducationLeaveRefusal, where: string): void {
   check(
     typeof refusal.withoutApprentices === 'boolean',
     `${where}: Ob Auszubildende zählen, ist nicht gesagt.`,
+  )
+
+  wholeOrNull(
+    refusal.combinedUpToDays,
+    `${where}: Die Grenze für zusammengefasste Zeiten ist keine Zahl.`,
+  )
+  check(
+    refusal.combinedUpToDays === null ||
+      refusal.measure === 'days_per_person' ||
+      refusal.measure === 'days',
+    `${where}: Eine Grenze für zusammengefasste Zeiten gibt es nur, wo Tage zählen.`,
   )
 
   for (const exempt of refusal.notAgainst) {

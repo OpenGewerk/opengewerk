@@ -297,6 +297,11 @@ function refusalClause(refusal: EducationLeaveRefusal): string {
   const counting = [
     ...(refusal.withoutApprentices ? ['ohne Auszubildende'] : []),
     ...(partTime.length === 0 ? [] : [`Teilzeit zählt ${partTime.join(', ')}`]),
+    ...(refusal.combinedUpToDays === null
+      ? []
+      : [
+          `aus mehreren Jahren zusammengefasste Tage zählen je Person höchstens ${String(refusal.combinedUpToDays)}`,
+        ]),
   ]
 
   return (

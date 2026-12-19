@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
-import { OwnLeave } from './leave.js'
+import { LeaveCard, OwnLeave } from './leave.js'
 
 /**
  * One's own leave on site (#288) is not on the device: without a network the
@@ -52,5 +53,98 @@ describe('one’s own leave on site', () => {
     render(inQueries(<OwnLeave />))
 
     expect(await screen.findByText(/noch keine Akte\. Das Büro legt sie an/)).toBeTruthy()
+  })
+
+  describe('asked for in one year for the next', () => {
+    const counted = {
+      startsAtNoon: false,
+      endsAtNoon: false,
+      note: null,
+      answer: null,
+      decidedAt: null,
+      arbitrationAt: null,
+      workingHalfDays: 6,
+      leaveHalfDays: 6,
+      sickHalfDays: 0,
+      holidays: 0,
+      terms: null,
+      personId: 'p1',
+    }
+    const year = {
+      person: { id: 'p1', name: 'Anna Weber', joinedOn: null, leftOn: null },
+      year: 2026,
+      state: 'DE-SN',
+      leave: {
+        entitledHalfDays: 60,
+        carriedHalfDays: 0,
+        approvedHalfDays: 0,
+        requestedHalfDays: 0,
+        restHalfDays: 60,
+      },
+      restBefore: 0,
+      absences: [],
+    }
+    const later = [
+      {
+        ...counted,
+        id: 'a1',
+        kind: 'education_leave',
+        state: 'requested',
+        firstDay: '2027-03-15',
+        lastDay: '2027-03-17',
+      },
+    ]
+    let calls: string[]
+
+    function answering(body: unknown) {
+      calls = []
+      vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? 'GET'} ${input}`)
+
+        return Promise.resolve(
+          init?.method === 'DELETE'
+            ? new Response(null, { status: 204 })
+            : new Response(JSON.stringify(body), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+        )
+      })
+    }
+
+    it('stands in a list of its own and can be taken back', async () => {
+      answering({ ...year, later })
+      render(inQueries(<OwnLeave />))
+
+      const title = await screen.findByText('Deine Abwesenheiten ab 2027')
+      const list = title.closest('section') as HTMLElement
+
+      expect(within(list).getByText(/15\.03\. bis 17\.03\.2027/)).toBeTruthy()
+      expect(screen.getByText('Deine Abwesenheiten 2026')).toBeTruthy()
+      await userEvent.click(within(list).getByRole('button', { name: 'Zurückziehen' }))
+      expect(calls.filter((call) => call.startsWith('DELETE'))).toEqual([
+        expect.stringMatching(/\/absences\/mine\/a1$/),
+      ])
+    })
+
+    it('is named on "Zeiten" while it waits for the office', async () => {
+      answering({ ...year, later })
+      render(inQueries(<LeaveCard />))
+
+      expect(
+        await screen.findByText('Am 15.03. bis 17.03.2027 wartet dein Antrag auf das Büro.'),
+      ).toBeTruthy()
+    })
+
+    it('has no list of its own without one, nor from a server of the version before', async () => {
+      for (const body of [{ ...year, later: [] }, year]) {
+        answering(body)
+        const { unmount } = render(inQueries(<OwnLeave />))
+
+        expect(await screen.findByText('Deine Abwesenheiten 2026')).toBeTruthy()
+        expect(screen.queryByText('Deine Abwesenheiten ab 2027')).toBeNull()
+        unmount()
+      }
+    })
   })
 })

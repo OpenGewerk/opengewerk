@@ -44,6 +44,7 @@
             }
           ],
           "withoutApprentices": true,
+          "combinedUpToDays": null,
           "notAgainst": []
         },
         {
@@ -58,6 +59,7 @@
           "countedOn": null,
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         }
       ]
@@ -94,6 +96,7 @@
           "countedOn": null,
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         }
       ]
@@ -104,9 +107,9 @@
       "validFrom": "2024-01-01",
       "validUntil": null,
       "source": "§§ 22 bis 26 BbgEBG",
-      "law": "Brandenburgisches Erwachsenenbildungsgesetz (BbgEBG) vom 20. Dezember 2023, in Kraft seit 1. Januar 2024 (§ 39)",
+      "law": "Brandenburgisches Erwachsenenbildungsgesetz (BbgEBG) vom 20. Dezember 2023, in Kraft seit 1. Januar 2024 (§ 39), zuletzt geändert durch Artikel 18 des Gesetzes vom 27. November 2026 (GVBl. I Nr. 33)",
       "reviewed": false,
-      "note": "Zehn Arbeitstage in zwei aufeinander folgenden Kalenderjahren, gezählt ab dem Jahr der ersten Inanspruchnahme; Freistellung eines früheren Arbeitgebers im selben Jahr wird angerechnet. Ohne Ablehnung mit Gründen binnen zwei Wochen nach der Mitteilung gilt sie als erteilt. Abgelehnt werden kann auch, wenn die Tage im Jahr das Zweieinhalbfache, bei bis zu 20 Berechtigten das Eineinhalbfache der Berechtigten erreichen. Davor galt das Brandenburgische Weiterbildungsgesetz von 1993, es steht nicht im Paket.",
+      "note": "Zehn Arbeitstage in zwei aufeinander folgenden Kalenderjahren, gezählt ab dem Jahr der ersten Inanspruchnahme; Freistellung eines früheren Arbeitgebers im selben Jahr wird angerechnet. Ohne Ablehnung mit Gründen binnen zwei Wochen nach der Mitteilung gilt sie als erteilt. Abgelehnt werden kann auch, wenn die Tage im Jahr das Zweieinhalbfache, bei bis zu 20 Berechtigten das Eineinhalbfache der Berechtigten erreichen; nach § 26 Absatz 2 zusammengefasste Zeiten zählen dabei je Person mit höchstens zehn Tagen (§ 25 Absatz 3). Davor galt das Brandenburgische Weiterbildungsgesetz von 1993, es steht nicht im Paket.",
       "days": 10,
       "periodYears": 2,
       "periodStart": "first_leave",
@@ -130,6 +133,7 @@
           "countedOn": null,
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": 10,
           "notAgainst": []
         },
         {
@@ -144,6 +148,7 @@
           "countedOn": null,
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": 10,
           "notAgainst": []
         }
       ]
@@ -222,6 +227,7 @@
           "countedOn": null,
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": ["apprentices"]
         }
       ]
@@ -258,6 +264,7 @@
           "countedOn": null,
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         },
         {
@@ -272,6 +279,7 @@
           "countedOn": null,
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         }
       ]
@@ -308,6 +316,7 @@
           "countedOn": "04-30",
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         }
       ]
@@ -344,6 +353,7 @@
           "countedOn": "04-30",
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         }
       ]
@@ -383,6 +393,7 @@
           "countedOn": null,
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         }
       ]
@@ -422,6 +433,7 @@
           "countedOn": "04-30",
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         }
       ]
@@ -461,6 +473,7 @@
           "countedOn": "04-30",
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         }
       ]
@@ -497,6 +510,7 @@
           "countedOn": null,
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         }
       ]
@@ -533,6 +547,7 @@
           "countedOn": null,
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": ["apprentices", "dual_students"]
         }
       ]
@@ -572,6 +587,7 @@
           "countedOn": "04-30",
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         }
       ]
@@ -632,6 +648,7 @@
           "countedOn": null,
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         },
         {
@@ -646,6 +663,7 @@
           "countedOn": "01-01",
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         },
         {
@@ -660,6 +678,7 @@
           "countedOn": "01-01",
           "partTime": [],
           "withoutApprentices": false,
+          "combinedUpToDays": null,
           "notAgainst": []
         }
       ]

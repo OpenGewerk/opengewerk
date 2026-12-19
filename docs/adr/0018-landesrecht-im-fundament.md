@@ -57,4 +57,4 @@ Die Tests in `platform-domain` halten fest, dass jedes Land Feiertage, eine Prü
 
 ## Mehr Informationen
 
-Die Recherche mit Fundstellen, Gegenrecherche und Zusammenfassung lag während des Baus außerhalb des Repositories; was davon zählt, steht in den Notizen der Pakete. Gebaut mit #1292. Die Oberflächen der Handwerkersoftware kommen mit #1293 (Prüfvorschlag und Rauchwarnmelder am Objekt), #1294 (Bildungsurlaub) und #1295 (Solarhinweis im Angebot). Die fachliche Abnahme der Länder ohne Abnahme folgt mit #1296; Sachsen ist seit dem 19.12.2026 am amtlichen Portal gegengelesen (#1297).
+Die Recherche mit Fundstellen, Gegenrecherche und Zusammenfassung lag während des Baus außerhalb des Repositories; was davon zählt, steht in den Notizen der Pakete. Gebaut mit #1292. Die Oberflächen der Handwerkersoftware kommen mit #1293 (Prüfvorschlag und Rauchwarnmelder am Objekt), #1294 (Bildungsurlaub) und #1295 (Solarhinweis im Angebot). Die fachliche Abnahme der Länder ohne Abnahme folgt mit #1296; Sachsen wird mit #1297 am amtlichen Portal gegengelesen, sobald REVOSax wieder ausliefert.

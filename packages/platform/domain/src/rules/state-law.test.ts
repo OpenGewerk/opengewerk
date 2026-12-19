@@ -528,6 +528,7 @@ describe('a package of state law is refused when an entry is wrong', () => {
       countedOn: null,
       partTime: [],
       withoutApprentices: false,
+      combinedUpToDays: null,
       notAgainst: [],
     }
     const withGround = (change: Record<string, unknown>) => () =>
@@ -536,6 +537,7 @@ describe('a package of state law is refused when an entry is wrong', () => {
       )
 
     expect(withGround({})).not.toThrow()
+    expect(withGround({ measure: 'days', count: 5, per: 1, combinedUpToDays: 10 })).not.toThrow()
 
     for (const [change, said] of [
       [{ effect: 'maybe' }, /keine Folge/],
@@ -543,6 +545,9 @@ describe('a package of state law is refused when an entry is wrong', () => {
       [{ comparison: 'around' }, /kein Vergleich eines Grundes/],
       [{ people: 'customers' }, /keine Personen/],
       [{ withoutApprentices: 'maybe' }, /Auszubildende/],
+      [{ measure: 'days', count: 5, per: 1, combinedUpToDays: 2.5 }, /zusammengefasste Zeiten/],
+      [{ combinedUpToDays: undefined }, /zusammengefasste Zeiten/],
+      [{ combinedUpToDays: 10 }, /nur, wo Tage zählen/],
       [{ notAgainst: ['trainers'] }, /keine Ausnahme von einem Grund/],
       [{ notAgainst: ['apprentices', 'apprentices'] }, /steht doppelt da/],
       [{ measure: 'claimed_share', count: 4, per: 3 }, /Anteil ist kleiner/],

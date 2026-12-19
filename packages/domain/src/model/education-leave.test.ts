@@ -271,9 +271,13 @@ describe('the grounds to turn a request down (#1314)', () => {
       'bei 26 bis 50 Beschäftigten die Tage im Jahr die Hälfte der Zahl der am 1. Januar Beschäftigten erreichen',
       'bei mehr als 50 Beschäftigten die Tage im Jahr die Zahl der am 1. Januar Beschäftigten erreichen',
     ])
-    expect(educationLeaveRefusals(rule('DE-BB'))[1]).toBe(
-      'bei höchstens 20 Berechtigten die Tage im Jahr das Eineinhalbfache der Zahl der Berechtigten erreichen',
-    )
+  })
+
+  it('say how many days of one person count where the leave of several years is taken together', () => {
+    expect(educationLeaveRefusals(rule('DE-BB'))).toEqual([
+      'bei mehr als 20 Berechtigten die Tage im Jahr das Zweieinhalbfache der Zahl der Berechtigten erreichen (aus mehreren Jahren zusammengefasste Tage zählen je Person höchstens 10)',
+      'bei höchstens 20 Berechtigten die Tage im Jahr das Eineinhalbfache der Zahl der Berechtigten erreichen (aus mehreren Jahren zusammengefasste Tage zählen je Person höchstens 10)',
+    ])
   })
 
   it('stand with the small employer where they leave no claim at all', () => {

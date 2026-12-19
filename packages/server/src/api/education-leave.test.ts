@@ -260,6 +260,78 @@ describe('a request for leave for further education', () => {
     }
   })
 
+  it('takes the law and its holidays from one reading of where the business is', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-04-29T09:00:00Z') })
+    const holder = await admin.connect()
+
+    try {
+      // Holds the request between the two: after it read where the business
+      // is, before it knows whether the person has a state of their own.
+      await holder.query('begin')
+      await holder.query('lock table person_work_states in access exclusive mode')
+
+      const asking = send('post', '/absences/mine', course('2027-10-04', '2027-10-05'), anna)
+
+      await waitingForALock('select "state" from "person_work_states"')
+      await admin.query(`update holiday_settings set state = 'DE-HB'`)
+      await holder.query('commit')
+
+      const asked = await asking
+
+      // Four weeks after the 29th of April 2027 is Corpus Christi, a holiday
+      // in Baden-Württemberg and not in Bremen.
+      expect(await answerByOf(asked.id)).toBe('2027-05-28')
+      await send('delete', `/absences/mine/${asked.id}`, {}, anna)
+    } finally {
+      await holder.query('rollback')
+      holder.release()
+      await admin.query(`update holiday_settings set state = 'DE-BW'`)
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows the person what begins after the year, until they take it back', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-19T09:00:00Z') })
+
+    try {
+      const asked = await send('post', '/absences/mine', course('2027-06-07', '2027-06-08'), anna)
+      const leave = await send(
+        'post',
+        '/absences/mine',
+        { ...course('2028-01-03', '2028-01-07'), kind: 'vacation' },
+        anna,
+      )
+      const around = await send(
+        'post',
+        '/absences/mine',
+        { ...course('2026-12-30', '2027-01-04'), kind: 'vacation' },
+        anna,
+      )
+      const idsIn = (year: Record<string, unknown>, list: string) =>
+        (year[list] as { id: string }[]).map((one) => one.id)
+      const own = await get('/absences/mine?year=2026', anna)
+
+      expect(idsIn(own, 'later')).toEqual([asked.id, leave.id])
+      // What reaches into the next year began in this one, and stands there.
+      expect(idsIn(own, 'absences')).toContain(around.id)
+      expect(own['later']).toMatchObject([
+        // Four weeks after the 19th of December 2026 is a Saturday.
+        { kind: 'education_leave', leaveHalfDays: 4, terms: { answerBy: '2027-01-18' } },
+        // Epiphany 2028 is a Thursday.
+        { kind: 'vacation', leaveHalfDays: 8, holidays: 1 },
+      ])
+      expect(idsIn(await get('/absences/mine?year=2027', anna), 'later')).toEqual([leave.id])
+
+      for (const one of [asked, leave, around]) {
+        await send('delete', `/absences/mine/${one.id}`, {}, anna)
+      }
+
+      expect(idsIn(await get('/absences/mine?year=2026', anna), 'later')).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('takes from its period only the days within it', async () => {
     // Thursday 30.12.2027 to Tuesday 04.01.2028: two working days in 2027, two in 2028.
     const asked = await send('post', '/absences/mine', course('2027-12-30', '2028-01-04'), anna)

@@ -165,8 +165,14 @@ export function personYear(personId: string, year: number): Promise<PersonYear> 
   )
 }
 
-export function ownYear(year: number): Promise<PersonYear | null> {
-  return request<PersonYear | null>(`/absences/mine?year=${String(year)}`)
+/** One's own year, with what begins after it (#1297). */
+export interface OwnYear extends PersonYear {
+  /** Missing from a server of the version before. */
+  readonly later?: readonly AbsenceView[]
+}
+
+export function ownYear(year: number): Promise<OwnYear | null> {
+  return request<OwnYear | null>(`/absences/mine?year=${String(year)}`)
 }
 
 export function enterAbsence(

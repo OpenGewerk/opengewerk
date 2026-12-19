@@ -102,7 +102,9 @@ export function LeaveCard() {
     return null
   }
 
-  const waiting = own.data.absences.find((absence) => absence.state === 'requested')
+  const waiting = [...own.data.absences, ...(own.data.later ?? [])].find(
+    (absence) => absence.state === 'requested',
+  )
 
   return (
     <Panel title="Urlaub">
@@ -207,7 +209,13 @@ export function OwnLeave() {
                 : '.'}
             </p>
           </Panel>
-          <OwnAbsences absences={data.absences} year={year} />
+          <OwnAbsences title={`Deine Abwesenheiten ${String(year)}`} absences={data.absences} />
+          {data.later === undefined || data.later.length === 0 ? null : (
+            <OwnAbsences
+              title={`Deine Abwesenheiten ab ${String(year + 1)}`}
+              absences={data.later}
+            />
+          )}
         </>
       ) : (
         <SiteText muted>Wird geladen.</SiteText>
@@ -229,11 +237,11 @@ export function OwnLeave() {
 }
 
 function OwnAbsences({
+  title,
   absences,
-  year,
 }: {
+  readonly title: string
   readonly absences: readonly AbsenceView[]
-  readonly year: number
 }) {
   const queries = useQueryClient()
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -249,7 +257,7 @@ function OwnAbsences({
   }
 
   return (
-    <Panel title={`Deine Abwesenheiten ${String(year)}`}>
+    <Panel title={title}>
       {absences.length === 0 ? (
         <SiteText muted size={15}>
           Noch keine.

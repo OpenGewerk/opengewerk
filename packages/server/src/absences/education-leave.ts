@@ -189,17 +189,22 @@ function workingDaysOn(times: Parameters<typeof countAbsence>[1]['times'], on: I
   return time === null ? 0 : weekdays.filter((day) => time[weekdayMinutes[day]] > 0).length
 }
 
-/** The rule of a person's state on a day, or nothing. */
+/**
+ * The rule of a person's state on a day, or nothing. Where the business is
+ * comes from whoever asks: the last day for an answer follows its holidays as
+ * well, and read once for each, the two could be of different states.
+ */
 export async function ruleOfPerson(
   tx: TenantTransaction,
   personId: string,
   on: IsoDate,
+  setting: HolidaySetting | null,
 ): Promise<{
   readonly state: FederalState | null
   readonly own: boolean
   readonly rule: EducationLeaveRule | null
 }> {
-  const { state, own } = await stateOfPerson(tx, personId, await holidaySettingOf(tx))
+  const { state, own } = await stateOfPerson(tx, personId, setting)
 
   return { state, own, rule: state === null ? null : educationLeaveRule(state, on) }
 }
@@ -428,8 +433,9 @@ export async function refuseWithoutLaw(
   tx: TenantTransaction,
   personId: string,
   firstDay: IsoDate,
+  setting: HolidaySetting | null,
 ): Promise<EducationLeaveRule> {
-  const { state, rule } = await ruleOfPerson(tx, personId, firstDay)
+  const { state, rule } = await ruleOfPerson(tx, personId, firstDay, setting)
 
   if (rule === null) {
     const ahead = state === null ? null : educationLeaveRuleAhead(state, firstDay)
