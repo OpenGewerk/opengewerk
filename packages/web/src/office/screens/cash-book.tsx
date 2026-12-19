@@ -714,17 +714,19 @@ function EntryDialog({
 
     try {
       await writeCashEntry(entry)
-      request.answered(entry)
+      request.written(entry)
       cashChanged(queries)
       onClose()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        request.answered(entry)
+        request.refused(entry)
         setUnclear(null)
         setProblem(problemOf(error))
       } else {
+        request.lost(entry)
+
         // One of a form before stays what it is, see `EarlierRequest`.
         if (entry.key === request.key) {
           setUnclear(entry)

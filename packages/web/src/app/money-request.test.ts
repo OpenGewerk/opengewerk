@@ -53,7 +53,7 @@ describe('a request for money', () => {
 
     expect(next.result.current.earlier).toEqual(body)
     act(() => {
-      first.result.current.answered(body)
+      first.result.current.written(body)
     })
     expect(next.result.current.earlier).toBeNull()
   })
@@ -75,7 +75,7 @@ describe('a request for money', () => {
       second.result.current.sending(body)
     })
     act(() => {
-      first.result.current.answered(late)
+      first.result.current.written(late)
     })
     second.unmount()
 
@@ -91,9 +91,56 @@ describe('a request for money', () => {
     })
     expect(result.current.key).toBe(key)
     act(() => {
-      result.current.answered({ key, amountCents: 1 })
+      result.current.written({ key, amountCents: 1 })
     })
     expect(result.current.key).not.toBe(key)
+  })
+
+  it.each([
+    { order: 'before the second try is lost', late: 0 },
+    { order: 'after the second try was lost', late: 1 },
+  ])('stays open when the first try is refused $order', ({ late }) => {
+    const first = form('refund g')
+    const body = { key: first.result.current.key, amountCents: 2_500 }
+
+    act(() => {
+      first.result.current.sending(body)
+    })
+    first.unmount()
+
+    const second = form('refund g')
+    const steps = [
+      () => {
+        second.result.current.lost(body)
+      },
+      () => {
+        first.result.current.refused(body)
+      },
+    ]
+
+    act(() => {
+      second.result.current.sending(body)
+    })
+    act(steps[1 - late] as () => void)
+    expect(second.result.current.earlier).toEqual(body)
+    act(steps[late] as () => void)
+    expect(second.result.current.earlier).toEqual(body)
+  })
+
+  it('is settled by a no to the try that came after one was lost', () => {
+    const { result } = form('refund h')
+    const body = { key: result.current.key, amountCents: 2_500 }
+
+    act(() => {
+      result.current.sending(body)
+      result.current.lost(body)
+    })
+    expect(form('refund h').result.current.earlier).toEqual(body)
+    act(() => {
+      result.current.sending(body)
+      result.current.refused(body)
+    })
+    expect(form('refund h').result.current.earlier).toBeNull()
   })
 
   it('is nothing to the next account on the same page', () => {

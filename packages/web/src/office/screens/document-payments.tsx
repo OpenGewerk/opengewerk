@@ -80,7 +80,7 @@ export function PaymentsCard({
       request.sending(payment)
     },
     onSuccess: (_, payment) => {
-      request.answered(payment)
+      request.written(payment)
       setUnclear(null)
       setAmount('')
       setDiscounted(false)
@@ -89,10 +89,12 @@ export function PaymentsCard({
     },
     onError: (error, payment) => {
       if (answeredNo(error)) {
-        request.answered(payment)
+        request.refused(payment)
         setUnclear(null)
         setTrouble(reasonOf(error))
       } else {
+        request.lost(payment)
+
         // One of the card before stays what it is, see `EarlierRequest`.
         if (payment.key === request.key) {
           setUnclear(payment)
@@ -257,10 +259,15 @@ export function PaymentsCard({
                 record.mutate(request.earlier)
               }
             }}
-            onNew={() => {
-              request.forget()
-              setTrouble(null)
-            }}
+            // Nothing open on it any more, there is no form for another one.
+            {...(open > 0
+              ? {
+                  onNew: () => {
+                    request.forget()
+                    setTrouble(null)
+                  },
+                }
+              : {})}
           />
         ) : mayWrite && (open > 0 || unclear !== null) ? (
           <form className="flex flex-col gap-2.5" onSubmit={submit} noValidate>

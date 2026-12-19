@@ -11,6 +11,10 @@ interface Sent {
   readonly body: Keyed
   /** The account it was sent for; the next one on this page sees none of it. */
   readonly turn: number
+  /** How many tries of it are on their way: one of a form left, one of the next. */
+  readonly running: number
+  /** Whether the last try to end got no answer. */
+  readonly lost: boolean
 }
 
 /**
@@ -56,13 +60,27 @@ export function useMoneyRequest<Body extends Keyed>(
   readonly earlier: Body | null
   /** Before it goes out, so that a form left while it runs leaves it behind. */
   readonly sending: (body: Body) => void
-  /** The server said yes or no to it. Takes away this one and no other. */
-  readonly answered: (body: Body) => void
+  /** The server wrote it, with whichever try: it is settled. */
+  readonly written: (body: Body) => void
+  /** The server said no to a try. Another one may still be on its way, or lost. */
+  readonly refused: (body: Body) => void
+  /** A try ended without an answer. */
+  readonly lost: (body: Body) => void
   /** Somebody looked and begins another booking. */
   readonly forget: () => void
 } {
   const [key, setKey] = useState(uuidv7)
   const entry = useSyncExternalStore(subscribe, () => sent.get(what))
+
+  /** The request kept, if it is this one: a late answer speaks of no other. */
+  const kept = (body: Body): Sent | null => {
+    const found = sent.get(what)
+
+    return found !== undefined && found.body.key === body.key ? found : null
+  }
+  const renew = (body: Body) => {
+    setKey((before) => (before === body.key ? uuidv7() : before))
+  }
 
   return {
     key,
@@ -71,14 +89,35 @@ export function useMoneyRequest<Body extends Keyed>(
         ? (entry.body as Body)
         : null,
     sending: (body) => {
-      put(what, { body, turn: accountTurn() })
+      put(what, {
+        body,
+        turn: accountTurn(),
+        running: (kept(body)?.running ?? 0) + 1,
+        lost: false,
+      })
     },
-    answered: (body) => {
-      if (sent.get(what)?.body.key === body.key) {
+    written: (body) => {
+      if (kept(body) !== null) {
         put(what, null)
       }
 
-      setKey((before) => (before === body.key ? uuidv7() : before))
+      renew(body)
+    },
+    refused: (body) => {
+      const found = kept(body)
+
+      if (found !== null) {
+        put(what, found.running > 1 || found.lost ? { ...found, running: found.running - 1 } : null)
+      }
+
+      renew(body)
+    },
+    lost: (body) => {
+      const found = kept(body)
+
+      if (found !== null) {
+        put(what, { ...found, running: found.running - 1, lost: true })
+      }
     },
     forget: () => {
       put(what, null)

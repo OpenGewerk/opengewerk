@@ -948,18 +948,20 @@ export function PaymentDialog({
 
     try {
       await recordPayment(body)
-      request.answered(body)
+      request.written(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        request.answered(body)
+        request.refused(body)
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
+        request.lost(body)
+
         // One of a form before stays what it is, see `EarlierRequest`.
         if (body.key === request.key) {
           setUnclear(body)
@@ -1288,18 +1290,20 @@ export function SetOffDialog({
 
     try {
       await setOffCredit(credit.paymentId, body)
-      request.answered(body)
+      request.written(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        request.answered(body)
+        request.refused(body)
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
+        request.lost(body)
+
         // One of a form before stays what it is, see `EarlierRequest`.
         if (body.key === request.key) {
           setUnclear(body)
@@ -1503,18 +1507,20 @@ export function RefundDialog({
 
     try {
       await refundCredit(credit.paymentId, body)
-      request.answered(body)
+      request.written(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        request.answered(body)
+        request.refused(body)
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
+        request.lost(body)
+
         // One of a form before stays what it is, see `EarlierRequest`.
         if (body.key === request.key) {
           setUnclear(body)
@@ -1603,13 +1609,14 @@ export function RefundDialog({
   )
 }
 
+/** What is sent to set a claim off, with the payment whose credit does it. */
+type ClaimSetOff = Parameters<typeof setOffClaim>[1] & { readonly from: string }
+
 /**
  * Setting a credit of the customer off against a claim on him (#1318), as the
  * board "Offene Posten, Forderung verrechnen" draws it. Without a credit, the
  * office records his payment first.
  */
-type ClaimSetOff = Parameters<typeof setOffClaim>[1] & { readonly from: string }
-
 export function ClaimSetOffDialog({
   claim,
   onClose,
@@ -1732,18 +1739,20 @@ export function ClaimSetOffDialog({
 
     try {
       await setOffClaim(from, setOff)
-      request.answered(body)
+      request.written(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        request.answered(body)
+        request.refused(body)
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
+        request.lost(body)
+
         // One of a form before stays what it is, see `EarlierRequest`.
         if (body.key === request.key) {
           setUnclear(body)
@@ -1793,7 +1802,7 @@ export function ClaimSetOffDialog({
               disabled={unclear !== null}
               value={(unclear === null ? credit?.paymentId : unclear.from) ?? ''}
               options={[
-                ...(unclear !== null && unclear !== null && credit === undefined
+                ...(unclear !== null && credit === undefined
                   ? [{ value: unclear.from, label: 'Das gesendete Guthaben' }]
                   : []),
                 ...(credit === undefined && credits.length > 0
@@ -1967,18 +1976,20 @@ export function ClaimRepaymentDialog({
 
     try {
       await repayClaim(claim.paymentId, body)
-      request.answered(body)
+      request.written(body)
       paymentsChanged(queries)
       onDone()
     } catch (error) {
       setBusy(false)
 
       if (answeredNo(error)) {
-        request.answered(body)
+        request.refused(body)
         setUnclear(null)
         setProblem(problemOf(error))
         paymentsChanged(queries)
       } else {
+        request.lost(body)
+
         // One of a form before stays what it is, see `EarlierRequest`.
         if (body.key === request.key) {
           setUnclear(body)

@@ -3361,58 +3361,83 @@ describe('what came in on an invoice (#189)', () => {
     expect(second).toEqual(first)
   })
 
-  it('is asked about after the page was left while it was still on its way (#1318)', async () => {
-    const sent = () =>
-      calls
-        .filter((call) => call.method === 'POST' && call.path === '/documents/d-1/payments')
-        .map((call) => call.body)
-    const card = async () => within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
-    const there = () =>
-      mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
-    let answer: () => void = () => undefined
+  it.each(['first', 'second'] as const)(
+    'is asked about after the page was left while it was on its way, until the %s try is answered (#1318)',
+    async (answered) => {
+      const sent = () =>
+        calls
+          .filter((call) => call.method === 'POST' && call.path === '/documents/d-1/payments')
+          .map((call) => call.body)
+      const card = async () =>
+        within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
+      const there = () =>
+        mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
+      const answering: (() => void)[] = []
 
+      paymentsAre(30_000)
+      serverSays(
+        'POST',
+        '/documents/d-1/payments',
+        () =>
+          new Promise((resolve) => {
+            answering.push(() => {
+              resolve({ status: 201, body: { payment: { id: 'p-2' } } })
+            })
+          }) as never,
+      )
+      await there()
+
+      const person = userEvent.setup()
+      const first = await card()
+
+      await person.type(first.getByLabelText('Betrag in Euro'), '100,50')
+      await person.click(first.getByRole('button', { name: 'Eingang erfassen' }))
+      await waitFor(() => {
+        expect(sent()).toHaveLength(1)
+      })
+      cleanup()
+      await there()
+
+      const next = await card()
+
+      expect((await next.findByRole('status')).textContent).toMatch(/Zahlung über 100,50\s€/)
+      expect(next.queryByLabelText('Betrag in Euro')).toBeNull()
+      await person.click(next.getByRole('button', { name: 'Noch einmal senden' }))
+      await waitFor(() => {
+        expect(sent()).toHaveLength(2)
+      })
+      expect(sent()[1]).toEqual(sent()[0])
+
+      // Written with either of them, it is settled, and the form is there again.
+      answering[answered === 'first' ? 0 : 1]?.()
+      expect(await next.findByLabelText('Betrag in Euro')).toBeDefined()
+      expect(next.queryByRole('status')).toBeNull()
+      answering[answered === 'first' ? 1 : 0]?.()
+    },
+  )
+
+  it('is only sent again where nothing is open on the invoice any more (#1318)', async () => {
     paymentsAre(30_000)
-    serverSays(
-      'POST',
-      '/documents/d-1/payments',
-      () =>
-        new Promise((resolve) => {
-          answer = () => {
-            resolve({ status: 201, body: { payment: { id: 'p-2' } } })
-          }
-        }) as never,
-    )
-    await there()
+    serverSays('POST', '/documents/d-1/payments', () => ({ status: 502, body: {} }))
+    await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
 
     const person = userEvent.setup()
+    const card = async () => within(await screen.findByRole('region', { name: 'Zahlungseingänge' }))
     const first = await card()
 
     await person.type(first.getByLabelText('Betrag in Euro'), '100,50')
     await person.click(first.getByRole('button', { name: 'Eingang erfassen' }))
-    await waitFor(() => {
-      expect(sent()).toHaveLength(1)
-    })
+    await first.findByText(/Ob die Anfrage angekommen ist, ist offen/)
     cleanup()
-    await there()
 
-    const next = await card()
+    // It had arrived, and the invoice is paid: there is no form to go on to.
+    paymentsAre(57_120)
+    await mount('/belege/d-1', { documents: [progress], document_lines: [line('l-1', 1)] })
 
-    expect((await next.findByRole('status')).textContent).toMatch(/Zahlung über 100,50\s€/)
-    expect(next.queryByLabelText('Betrag in Euro')).toBeNull()
+    const paid = await card()
 
-    const late = answer
-
-    await person.click(next.getByRole('button', { name: 'Noch einmal senden' }))
-    await waitFor(() => {
-      expect(sent()).toHaveLength(2)
-    })
-    expect(sent()[1]).toEqual(sent()[0])
-
-    // The answer to either of them settles it, and the form is there again.
-    late()
-    expect(await next.findByLabelText('Betrag in Euro')).toBeDefined()
-    expect(next.queryByRole('status')).toBeNull()
-    answer()
+    expect(await paid.findByRole('button', { name: 'Noch einmal senden' })).toBeDefined()
+    expect(paid.queryByRole('button', { name: 'Neue Buchung' })).toBeNull()
   })
 
   it('is sent above what is open, and the rest becomes the customer’s credit (#327)', async () => {

@@ -15,12 +15,13 @@ export function EarlierRequest({
   onNew,
   onClose,
 }: {
-  /** "Rückzahlung von 25,00 € am 09.10.2026" */
+  /** The kind of booking, its amount and its day, as the end of a sentence. */
   readonly summary: string
   readonly problem: string | null
   readonly busy: boolean
   readonly onAgain: () => void
-  readonly onNew: () => void
+  /** None where there is no form for another booking any more. */
+  readonly onNew?: () => void
   /** None where the form stands in a card and not in a dialog. */
   readonly onClose?: () => void
 }) {
@@ -30,8 +31,9 @@ export function EarlierRequest({
         {`Auf eine Anfrage von vorhin kam noch keine Antwort: ${summary}.`}
       </p>
       <p className="m-0 text-[13px] leading-normal text-ink-muted">
-        Ob sie gebucht ist, zeigt die Liste. „Noch einmal senden“ schickt genau dieselbe noch
-        einmal, doppelt gebucht wird dabei nichts. Eine weitere Buchung beginnt mit „Neue Buchung“.
+        {'Steht sie in der Liste, ist sie gebucht. Steht sie nicht da, kann sie noch ankommen: ' +
+          '„Noch einmal senden“ schickt genau dieselbe, doppelt gebucht wird dabei nichts.' +
+          (onNew === undefined ? '' : ' Eine weitere Buchung beginnt mit „Neue Buchung“.')}
       </p>
       {problem === null ? null : (
         <p role="alert" className="m-0 text-body font-semibold text-conflict">
@@ -44,9 +46,11 @@ export function EarlierRequest({
             Abbrechen
           </Button>
         )}
-        <Button onClick={onNew} disabled={busy}>
-          Neue Buchung
-        </Button>
+        {onNew === undefined ? null : (
+          <Button onClick={onNew} disabled={busy}>
+            Neue Buchung
+          </Button>
+        )}
         <Button tone="primary" icon={Check} onClick={onAgain} disabled={busy}>
           Noch einmal senden
         </Button>
