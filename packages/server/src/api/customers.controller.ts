@@ -372,7 +372,7 @@ export class CustomersController {
 
       if (owed[0]?.owes === true) {
         throw new ConflictException(
-          'Dem Kunden ist Guthaben zurückgezahlt worden, dessen Zahlung storniert ist, und diese Forderung ist noch offen. Erst mit einem Guthaben verrechnen, dann den Kunden löschen.',
+          'Dem Kunden ist Guthaben zurückgezahlt worden, dessen Zahlung storniert ist, und diese Forderung ist noch offen. Erst seine Zahlung an der Forderung erfassen oder sie mit einem Guthaben verrechnen.',
         )
       }
 
