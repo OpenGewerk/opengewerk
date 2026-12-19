@@ -27,9 +27,18 @@ function rule(
 const none = { joinedOn: null, firstLeaveYear: null }
 
 describe('the law of a state', () => {
-  it('is none in Bayern, and in Sachsen before its law is read', () => {
-    expect(educationLeaveRule('DE-BY', '2026-06-01')).toBeNull()
-    expect(educationLeaveRule('DE-SN', '2027-06-01')).toBeNull()
+  it('is none in Bayern, and in Sachsen before its law is in force', () => {
+    expect(educationLeaveRule('DE-BY', '2027-06-01')).toBeNull()
+    expect(educationLeaveRule('DE-SN', '2026-12-31')).toBeNull()
+  })
+
+  it('is three days in Sachsen from 2027, asked for twelve weeks before and granted after four without an answer', () => {
+    const saxony = rule('DE-SN', '2027-01-01')
+
+    expect(educationLeaveHalfDays(saxony, 5)).toBe(6)
+    expect(educationLeaveWaitedOn(saxony, '2026-09-01')).toBe('2027-03-01')
+    expect(educationLeaveAnnounceBy(saxony, '2027-06-07')).toBe('2027-03-15')
+    expect(educationLeaveAnswerBy(saxony, '2027-03-01', '2027-06-07')).toBe('2027-03-29')
   })
 
   it('is the one in force on the day, the old law of Niedersachsen until its end', () => {

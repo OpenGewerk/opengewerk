@@ -9,6 +9,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Bildungsurlaub in Sachsen ab dem 01.01.2027 (#1297). Das Sächsische Qualifizierungszeitgesetz gibt drei Tage im
+  Kalenderjahr, zum ersten Mal für 2027. Anzukündigen sind sie zwölf Wochen vorher, und ohne Ablehnung binnen vier Wochen
+  gelten sie als erteilt; beides rechnet OpenGewerk jetzt wie bei den anderen Ländern aus. Bisher fehlte das Gesetz, weil das
+  amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
+  Prüfpflichten und Rauchwarnmelder aus dem amtlichen Text statt aus einer Abschrift; geändert hat sich an ihnen
+  nichts. Fachlich abgenommen ist das alles noch nicht (#1296).
 - Hinweis auf die Solarpflicht im Angebot einer PV-Anlage (#1295). Ein Angebot über eine PV-Anlage an einem Objekt in
   Deutschland hat jetzt eine Karte mit der Solarpflicht des Landes, gelesen aus dem Recht der Länder im Fundament. Sie
   steht neben dem festgeschriebenen Angebot und im Entwurf unter den Positionen, weil der Kopf des Entwurfs die ganze
@@ -21,7 +27,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   seiner Anlage oder seines Auftrags. Gespeichert wird der Anlass nicht, denn die Karte ist eine Information fürs
   Gespräch mit dem Kunden: Ob die Pflicht greift, entscheidet der Betrieb.
 - Bildungsurlaub als Art einer Abwesenheit (#1294). Neben Urlaub und Krankheit gibt es jetzt Bildungsurlaub in den
-  Ländern mit einem Gesetz; Bayern hat keines, Sachsen folgt, sobald sein Gesetz von 2027 amtlich gelesen ist. Was gilt,
+  Ländern mit einem Gesetz; Bayern hat keines, Sachsen erst ab 2027 (#1297). Was gilt,
   kommt aus dem Recht der Länder im Fundament: die Tage je Zeitraum, ob der Zeitraum ein oder zwei Jahre dauert und wo er
   beginnt, die Wartezeit, wie lange vorher anzukündigen ist und bis wann das Büro ablehnen kann. Maßgeblich ist das Land,
   in dem die Person arbeitet; vorgegeben ist das Land des Betriebs, und an den Abwesenheiten einer Person lässt sich ein
@@ -65,9 +71,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Anlagen nach dem Bauordnungsrecht, die Rauchwarnmelder der Landesbauordnungen, die Solarpflicht und der
   Bildungsurlaub, je Land mit Fundstelle, Gesetz und dem Tag, ab dem und bis zu dem es gilt. Bisher stand nur das
   Feiertagsrecht für alle Länder bereit, das Bauordnungsrecht nur für Baden-Württemberg in der Haustechnik. Gelesen
-  und gegengelesen ist an der amtlichen Quelle des Landes, mit zwei Ausnahmen, die der Eintrag selbst nennt: Prüfpflicht
-  und Rauchwarnmelder von Sachsen stehen aus einer Abschrift, das alte Bildungsfreistellungsgesetz von Rheinland-Pfalz
-  aus der Übersicht des Landesamts. Ob jemand eine Angabe fachlich abgenommen hat, sagt sie selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
+  und gegengelesen ist an der amtlichen Quelle des Landes, mit einer Ausnahme, die der Eintrag selbst nennt: Das alte
+  Bildungsfreistellungsgesetz von Rheinland-Pfalz steht aus der Übersicht des Landesamts. Ob jemand eine Angabe fachlich abgenommen hat, sagt sie selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
   mit festem Ende ausläuft, legt der Workflow „Regelpakete erneuern“ ein Issue an. Die Feiertage liest die
   Handwerkersoftware jetzt von dort; das übrige Recht hat einen eigenen Einstieg
   (`@opengewerk/platform-domain/state-law`), und was sie daraus macht, kommt mit #1293 bis #1295 in Phase 3.

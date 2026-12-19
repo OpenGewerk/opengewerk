@@ -585,7 +585,7 @@
       "source": "§ 48 Abs. 1a BauO NRW",
       "law": "Bauordnung für das Land Nordrhein-Westfalen (BauO NRW 2018), in der Fassung ab 1. September 2026",
       "reviewed": false,
-      "note": "Errichtung einer geeigneten Stellplatzfläche mit mehr als 35 notwendigen Stellplätzen, die einem Nichtwohngebäude dient; nicht für Stellplätze unmittelbar entlang der Fahrbahnen öffentlicher Straßen (§ 48 Abs. 1a Satz 2 Nr. 1). Statt Photovoltaik kann je fünf Stellplätze mindestens ein geeigneter Laubbaum gepflanzt und unterhalten werden (§ 48 Abs. 1a Satz 3); entfällt die Pflicht nach Satz 2, wird diese Pflanzung im Baugenehmigungsverfahren auferlegt. Den Tag, ab dem § 48 Abs. 1a gilt, beim Gegenlesen bestätigen.",
+      "note": "Errichtung einer geeigneten Stellplatzfläche mit mehr als 35 notwendigen Stellplätzen, die einem Nichtwohngebäude dient; nicht für Stellplätze unmittelbar entlang der Fahrbahnen öffentlicher Straßen (§ 48 Abs. 1a Satz 2 Nr. 1). Statt Photovoltaik kann je fünf Stellplätze mindestens ein geeigneter Laubbaum gepflanzt und unterhalten werden (§ 48 Abs. 1a Satz 3); entfällt die Pflicht nach Satz 2, wird diese Pflanzung im Baugenehmigungsverfahren auferlegt. Abs. 1a gilt seit dem 01.01.2024 (Gesetz vom 31. Oktober 2023, GV. NRW. S. 1172), am 19.12.2026 im Portal des Landes gelesen.",
       "trigger": "new_parking",
       "use": "non_residential",
       "binding": true,

@@ -1,6 +1,6 @@
 {
   "package": "state-education-leave",
-  "note": "Die bezahlte Freistellung für Weiterbildung nach den Gesetzen der Länder (Bildungsurlaub, Bildungszeit, Bildungsfreistellung): Tage je Zeitraum bei fünf Arbeitstagen in der Woche, wie der Zeitraum beginnt, die Wartezeit, wie lange vorher anzukündigen ist, wann ein Antrag ohne rechtzeitige Antwort als bewilligt gilt und unter wie vielen Beschäftigten kein Anspruch besteht. Bayern hat kein Gesetz. Sachsen hat am 04.02.2026 das Sächsische Qualifizierungszeitgesetz (SächsQZG) beschlossen, drei Tage im Jahr ab 2027; es steht nicht im Paket, bis es amtlich gelesen ist. Gerüst war die Übersicht des Landesamts für Soziales, Jugend und Versorgung Rheinland-Pfalz (Stand Oktober 2025); jedes Gesetz ist am 15.12.2026 an der amtlichen Quelle gegengelesen; das alte Gesetz von Rheinland-Pfalz nur in der Übersicht, das LBZG im Gesetzblatt. Fachlich abgenommen ist noch keines. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
+  "note": "Die bezahlte Freistellung für Weiterbildung nach den Gesetzen der Länder (Bildungsurlaub, Bildungszeit, Bildungsfreistellung): Tage je Zeitraum bei fünf Arbeitstagen in der Woche, wie der Zeitraum beginnt, die Wartezeit, wie lange vorher anzukündigen ist, wann ein Antrag ohne rechtzeitige Antwort als bewilligt gilt und unter wie vielen Beschäftigten kein Anspruch besteht. Bayern hat kein Gesetz. In Sachsen gibt es den Anspruch erst seit dem 01.01.2027. Gerüst war die Übersicht des Landesamts für Soziales, Jugend und Versorgung Rheinland-Pfalz (Stand Oktober 2025); jedes Gesetz ist am 15.12.2026 an der amtlichen Quelle gegengelesen, das von Sachsen am 19.12.2026; das alte Gesetz von Rheinland-Pfalz nur in der Übersicht, das LBZG im Gesetzblatt. Fachlich abgenommen ist noch keines. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
   "researched": "2026-12-15",
   "entries": [
     {
@@ -244,6 +244,24 @@
       "noticeWeeks": 6,
       "deemedGranted": "before_start",
       "deemedGrantedWeeks": 2,
+      "noClaim": null
+    },
+    {
+      "key": "education_leave",
+      "state": "DE-SN",
+      "validFrom": "2027-01-01",
+      "validUntil": null,
+      "source": "§§ 2, 3 und 9 SächsQZG",
+      "law": "Sächsisches Qualifizierungszeitgesetz (SächsQZG) vom 4. Februar 2026 (SächsGVBl. S. 58)",
+      "reviewed": false,
+      "note": "Drei Arbeitstage im Kalenderjahr, nach mehr als sechs Monaten bei demselben Arbeitgeber; bei weniger als fünf Arbeitstagen in der Woche entsprechend weniger. Was ein früherer Arbeitgeber im Jahr schon gewährt hat, wird angerechnet. Spätestens zwölf Wochen vor Beginn schriftlich, elektronisch oder in Textform mit dem Nachweis der Anerkennung. Versagt werden kann bei dringenden betrieblichen Belangen, auch wenn im Kalenderjahr mehr als 25 Prozent der Beschäftigten Qualifizierungszeit nehmen, nicht bei Auszubildenden und dual Studierenden; die Versagung kommt schriftlich mit Gründen binnen vier Wochen nach der Mitteilung, sonst gilt die Freistellung als erteilt. Nach einer Versagung soll der Anspruch einmal ins nächste Kalenderjahr gehen, ein Rest nur, wenn das bis zum 31. Dezember angezeigt ist. Wer in der Regel 20 oder weniger Personen beschäftigt, bekommt auf Antrag 115 Euro je Tag erstattet (§ 7). Gelesen am 19.12.2026 in REVOSax.",
+      "days": 3,
+      "periodYears": 1,
+      "periodStart": "calendar_year",
+      "waitingMonths": 6,
+      "noticeWeeks": 12,
+      "deemedGranted": "after_request",
+      "deemedGrantedWeeks": 4,
       "noClaim": null
     },
     {

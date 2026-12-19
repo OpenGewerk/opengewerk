@@ -92,12 +92,10 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     )
   })
 
-  it('names leave for further education in every state with a law, and Bavaria and Saxony not yet', () => {
+  it('names leave for further education in every state with a law, which Bavaria has not', () => {
     const states = new Set(shippedStateLaw.educationLeave.map((entry) => entry.state))
 
-    expect([...states].sort()).toEqual(
-      federalStates.filter((state) => state !== 'DE-BY' && state !== 'DE-SN').sort(),
-    )
+    expect([...states].sort()).toEqual(federalStates.filter((state) => state !== 'DE-BY').sort())
   })
 
   it('answers with the version of the day: Lower Saxony changes who inspects on 1 September 2026', () => {
