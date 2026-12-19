@@ -4,7 +4,7 @@ import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
-import { clearMoneyRequests } from '../../app/money-request.js'
+import { clearMoneyRequests, sendAgain } from '../../app/money-request.js'
 import type { OpenItems } from '../../session/open-items.js'
 import { erasureRequestKey } from '../../session/privacy.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
@@ -1763,6 +1763,36 @@ describe('the open items', () => {
     await person.click(list.getByRole('button', { name: /ausblenden$/ }))
     expect(list.getAllByRole('listitem')).toHaveLength(1)
     expect(list.queryByRole('alert')).toBeNull()
+  })
+
+  it('closes the dialog that still shows a booking once the list settled it (#1318)', async () => {
+    const path = '/payments/p-9/refunds'
+
+    signedInAs()
+    serverSays('POST', path, { message: '' }, 503)
+    mount()
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', {
+        name: 'Guthaben von Hausverwaltung Süd GmbH zurückzahlen',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog')
+
+    await person.click(within(dialog).getByRole('button', { name: 'Rückzahlung buchen' }))
+    await within(dialog).findByText(/Ob die Anfrage angekommen ist, ist offen/)
+    serverSays('POST', path, { payment: { id: 'p-9' } }, 201)
+    // The list behind the dialog has the same booking.
+    const { key } = calls.find((call) => call.path === path)?.body as { readonly key: string }
+
+    await sendAgain(key)
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(calls.filter((call) => call.path === path)).toHaveLength(2)
   })
 
   it('takes a booking without an answer out of the list once somebody looked (#1318)', async () => {

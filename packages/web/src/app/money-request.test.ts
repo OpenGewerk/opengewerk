@@ -35,7 +35,8 @@ interface Body {
   readonly amountCents: number
 }
 
-const form = (what: string) => renderHook(() => useMoneyRequest<Body>(what))
+const form = (what: string, onSettled: () => void = () => undefined) =>
+  renderHook(() => useMoneyRequest<Body>(what, onSettled))
 const no = new RequestRefused(422, 'So viel ist nicht offen.')
 const silence = new RequestRefused(502, '')
 const booking = (summary: string) => ({
@@ -150,6 +151,63 @@ describe('a request for money', () => {
     expect(second.result.current.earlier?.body).toEqual(body)
     act(steps[late] as () => void)
     expect(second.result.current.earlier?.body).toEqual(body)
+  })
+
+  it('tells the form that still shows it once it is settled from the list', async () => {
+    const settled = vi.fn<() => void>()
+    const open = form('refund settled', settled)
+    const other = vi.fn<() => void>()
+
+    form('refund other', other)
+
+    const loseOne = () => {
+      const body = { key: open.result.current.key, amountCents: 2_500 }
+
+      act(() => {
+        open.result.current.sending(body, booking('eine Buchung'))
+        open.result.current.failed(body, silence)
+      })
+
+      return body
+    }
+    const first = loseOne()
+
+    // Lost, it is open, and the form goes on with it.
+    expect(settled).not.toHaveBeenCalled()
+    await act(() => sendAgain(first.key))
+    expect(settled).toHaveBeenCalledTimes(1)
+    // The next booking of this form is another one, and gets a key of its own.
+    expect(open.result.current.key).not.toBe(first.key)
+
+    const second = loseOne()
+
+    act(() => {
+      setAside(second.key)
+    })
+    expect(settled).toHaveBeenCalledTimes(2)
+    expect(open.result.current.key).not.toBe(second.key)
+    expect(other).not.toHaveBeenCalled()
+  })
+
+  it('tells a form nothing it says itself, written or refused', () => {
+    const settled = vi.fn<() => void>()
+    const open = form('refund itself', settled)
+
+    for (const answer of ['written', 'failed'] as const) {
+      const body = { key: open.result.current.key, amountCents: 2_500 }
+
+      act(() => {
+        open.result.current.sending(body, booking('eine Buchung'))
+
+        if (answer === 'written') {
+          open.result.current.written(body)
+        } else {
+          open.result.current.failed(body, no)
+        }
+      })
+    }
+
+    expect(settled).not.toHaveBeenCalled()
   })
 
   it('is settled by a no to the try that came after one was lost', () => {

@@ -154,9 +154,14 @@ function end({ key }: Keyed, error: unknown): boolean {
  * that was (`earlier`) and asks, rather than taking the key over unseen: sent
  * again it is the same booking, and a second one with the same amount is
  * another.
+ *
+ * `onSettled` is told when the booking this form waits for got its answer
+ * somewhere else, from the list under the open items: the form has nothing
+ * left to send, and what is typed in it is booked or dealt with.
  */
 export function useMoneyRequest<Body extends Keyed>(
   what: string,
+  onSettled: () => void,
 ): {
   readonly key: string
   readonly earlier: Earlier<Body> | null
@@ -189,6 +194,39 @@ export function useMoneyRequest<Body extends Keyed>(
     setKey((before) => (before === body.key ? uuidv7() : before))
   }
 
+  // While the form itself says what came of it, it needs no telling.
+  const answering = useRef(false)
+  const settled = useRef(onSettled)
+
+  useEffect(() => {
+    settled.current = onSettled
+  })
+
+  useEffect(() => {
+    let open = sent.has(key)
+
+    return subscribe(() => {
+      const gone = open && !sent.has(key)
+
+      open = sent.has(key)
+
+      if (gone && !answering.current) {
+        setKey((before) => (before === key ? uuidv7() : before))
+        settled.current()
+      }
+    })
+  }, [key])
+
+  function itself<Result>(answer: () => Result): Result {
+    answering.current = true
+
+    try {
+      return answer()
+    } finally {
+      answering.current = false
+    }
+  }
+
   return {
     key,
     earlier:
@@ -199,12 +237,14 @@ export function useMoneyRequest<Body extends Keyed>(
       begin(what, body, booking)
     },
     written: (body) => {
-      put(body.key, null)
+      itself(() => {
+        put(body.key, null)
+      })
       renew(body)
     },
     failed: (body, error) => {
       const before = sent.get(body.key)
-      const wasOpen = end(body, error)
+      const wasOpen = itself(() => end(body, error))
 
       if (before !== undefined && left.current && !sent.has(body.key)) {
         refuse(before, error)

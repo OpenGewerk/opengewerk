@@ -721,7 +721,7 @@ export function PaymentDialog({
   const customers = useRecords('customers')
   const [customerId, setCustomerId] = useState(preset ?? '')
   // Drawn once: a payment sent again after a lost answer is recorded once.
-  const request = useMoneyRequest<Parameters<typeof recordPayment>[0]>('payment')
+  const request = useMoneyRequest<Parameters<typeof recordPayment>[0]>('payment', onClose)
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof recordPayment>[0] | null>(null)
   const [amount, setAmount] = useState('')
@@ -1195,7 +1195,10 @@ export function SetOffDialog({
   })
   const invoices = open.data?.invoices ?? []
   // Drawn once: a set-off sent again after a lost answer is recorded once.
-  const request = useMoneyRequest<Parameters<typeof setOffCredit>[1]>(`set-off ${credit.paymentId}`)
+  const request = useMoneyRequest<Parameters<typeof setOffCredit>[1]>(
+    `set-off ${credit.paymentId}`,
+    onClose,
+  )
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof setOffCredit>[1] | null>(null)
   const [chosen, setChosen] = useState('')
@@ -1441,7 +1444,10 @@ export function RefundDialog({
     gcTime: 0,
   })
   // Drawn once: a refund sent again after a lost answer is recorded once.
-  const request = useMoneyRequest<Parameters<typeof refundCredit>[1]>(`refund ${credit.paymentId}`)
+  const request = useMoneyRequest<Parameters<typeof refundCredit>[1]>(
+    `refund ${credit.paymentId}`,
+    onClose,
+  )
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof refundCredit>[1] | null>(null)
   const [amount, setAmount] = useState(() => centsAsInput(credit.creditCents))
@@ -1627,7 +1633,7 @@ export function ClaimSetOffDialog({
   })
   const credits = open.data?.credits ?? []
   // Drawn once: a set-off sent again after a lost answer is recorded once.
-  const request = useMoneyRequest<ClaimSetOff>(`claim set-off ${claim.paymentId}`)
+  const request = useMoneyRequest<ClaimSetOff>(`claim set-off ${claim.paymentId}`, onClose)
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<ClaimSetOff | null>(null)
   // Null until a first one is proposed; '' once the one chosen is used up, and
@@ -1914,7 +1920,10 @@ export function ClaimRepaymentDialog({
     gcTime: 0,
   })
   // Drawn once: a repayment sent again after a lost answer is recorded once.
-  const request = useMoneyRequest<Parameters<typeof repayClaim>[1]>(`repayment ${claim.paymentId}`)
+  const request = useMoneyRequest<Parameters<typeof repayClaim>[1]>(
+    `repayment ${claim.paymentId}`,
+    onClose,
+  )
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof repayClaim>[1] | null>(null)
   const [typed, setTyped] = useState<string | null>(null)

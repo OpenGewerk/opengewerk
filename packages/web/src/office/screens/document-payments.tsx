@@ -71,11 +71,22 @@ export function PaymentsCard({
   const [trouble, setTrouble] = useState<string | null>(null)
   // Drawn per payment: one sent again after a lost answer is recorded once,
   // and a new one is drawn once it is recorded.
-  const request = useMoneyRequest<Parameters<typeof recordPayment>[1]>(`payment ${documentId}`)
+  const request = useMoneyRequest<Parameters<typeof recordPayment>[1]>(
+    `payment ${documentId}`,
+    emptied,
+  )
   // What was sent when no answer came, sent again exactly so.
   const [unclear, setUnclear] = useState<Parameters<typeof recordPayment>[1] | null>(null)
 
   const [reversing, setReversing] = useState<InvoicePayment | null>(null)
+
+  /** Ready for the next payment: the one before is recorded, or dealt with elsewhere. */
+  function emptied() {
+    setUnclear(null)
+    setAmount('')
+    setDiscounted(false)
+    setTrouble(null)
+  }
 
   function changed() {
     // The card itself, the open items, the list of documents, and what a
@@ -95,10 +106,7 @@ export function PaymentsCard({
     },
     onSuccess: (_, payment) => {
       request.written(payment)
-      setUnclear(null)
-      setAmount('')
-      setDiscounted(false)
-      setTrouble(null)
+      emptied()
       changed()
     },
     onError: (error, payment) => {

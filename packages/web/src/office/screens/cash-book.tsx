@@ -672,7 +672,7 @@ function EntryDialog({
 }) {
   const queries = useQueryClient()
   // Drawn once: a line sent again after a lost answer is written once.
-  const request = useMoneyRequest<Parameters<typeof writeCashEntry>[0]>('cash entry')
+  const request = useMoneyRequest<Parameters<typeof writeCashEntry>[0]>('cash entry', onClose)
   const [kind, setKind] = useState<WrittenCashEntryKind>('invoice')
   const [on, setOn] = useState<string>(() => today())
   const [amount, setAmount] = useState('')

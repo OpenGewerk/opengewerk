@@ -208,7 +208,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
-- Kommt auf eine Buchung keine Antwort, fragt das nächste Formular danach (#1318). Riss die Verbindung ab oder wurde die
+- Kommt auf eine Buchung keine Antwort, fragt das nächste Formular an derselben Stelle danach (#1318). Riss die Verbindung ab oder wurde die
   Seite verlassen, während die Anfrage noch lief, wusste das neu geöffnete Formular davon nichts. Wer alles noch einmal
   eingab, buchte das Geld womöglich zweimal. Jetzt nennt das Formular die offene Anfrage und lässt die Wahl: „Noch einmal
   senden“ schickt genau dieselbe, und doppelt gebucht wird dabei nichts; „Neue Buchung“ beginnt eine weitere. Das gilt für
@@ -238,7 +238,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   wird sein Guthaben, außer bei einem als gelöscht markierten Kunden), und sie hält ihn vor dem Löschen fest, solange sie offen ist. Die Umbuchung nach dem Storno
   einer Schlussrechnung nimmt eine Verrechnung mit einer Forderung mit. Die Migration 0192
   bringt dafür `payments.refunds_kept` und die Zuordnung der Art `claim`. Eine Zahlung, die eine Forderung an einen
-  inzwischen gelöschten Kunden deckt, wird nicht storniert, sonst stünde die Forderung wieder offen; ebenso keine Zeile
+  inzwischen gelöschten Kunden deckt, wird nicht storniert, auch nicht zusammen mit der Schlussrechnung, die sie abzieht,
+  sonst stünde die Forderung wieder offen; ebenso keine Zeile
   eines gelöschten Kunden, aus deren Zahlung etwas zurückgezahlt ist. Einen Kunden mit offener Forderung lässt
   `DELETE /customers/:id` nicht als gelöscht markieren, denn danach bekäme er kein Guthaben mehr, das sie deckt
   (#1320). Einschränkung: Hat
