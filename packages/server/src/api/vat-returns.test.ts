@@ -267,6 +267,8 @@ describe('the fields of a VAT return', () => {
       positions: [
         { account: '3425', tax: 'eu_standard', netCents: 20_000, taxCents: 0, jobId: null },
         { account: '3420', tax: 'eu_reduced', netCents: 10_000, taxCents: 0, jobId: null },
+        // Modules for a system the business runs itself (#1347): no tax, the base in field 90.
+        { account: '3100', tax: 'eu_zero', netCents: 30_000, taxCents: 0, jobId: null },
       ],
     })
     await bill('EU-2', {
@@ -302,6 +304,7 @@ describe('the fields of a VAT return', () => {
       85: 9_510,
       89: 200,
       93: 100,
+      90: 300,
       61: 4_500,
       67: 9_510,
       83: 0,
