@@ -1,4 +1,4 @@
-import { addDays, type Id, type IsoDate } from '@opengewerk/platform-domain'
+import { addDays, type Id, type IsoDate, RuleError } from '@opengewerk/platform-domain'
 
 import {
   accountFor,
@@ -12,6 +12,7 @@ import {
 } from '../chart/chart.js'
 import { isCalendarDay } from '../model/article.js'
 import { cashDiscountLastDay } from '../model/payment.js'
+import { shippedRules } from '../rules/shipped.js'
 import { isCreditNote, type ReceivedInvoice } from './received-invoice.js'
 
 /**
@@ -119,6 +120,38 @@ export function incomingTotals(positions: readonly IncomingPosition[]): {
  * line by line or on the sum, and a sum of many lines adds up its roundings.
  */
 const roundingCents = 50
+
+/** The rates of the tax on a day, in basis points. */
+export function incomingRates(day: IsoDate): {
+  readonly standard: number
+  readonly reduced: number
+} {
+  return {
+    standard: shippedRules.valueAt('vat.standard', 'basis_points', day),
+    reduced: shippedRules.valueAt('vat.reduced', 'basis_points', day),
+  }
+}
+
+/** The rates on a day somebody typed or a file says, or null where no rule reaches back to it. */
+export function incomingRatesOn(day: IsoDate): ReturnType<typeof incomingRates> | null {
+  try {
+    return incomingRates(day)
+  } catch (error) {
+    if (error instanceof RuleError) {
+      return null
+    }
+
+    throw error
+  }
+}
+
+/** The day the tax of an invoice goes by: that of the supply, else that of the invoice. */
+export const incomingTaxDay = (
+  values: Pick<IncomingInvoiceValues, 'issuedOn' | 'suppliedOn'>,
+): IsoDate =>
+  values.suppliedOn !== null && isCalendarDay(values.suppliedOn)
+    ? values.suppliedOn
+    : values.issuedOn
 
 /**
  * Why an invoice cannot be kept as it is, or null. German, because the office
@@ -264,18 +297,20 @@ export function positionProblem(
       return `Das Konto ${account} führt dieser Betrieb nicht.`
     }
 
-    const { kind } = rangeOf(chart, account)
+    const { kind, from, euer } = rangeOf(chart, account)
 
     if (kind !== 'expense' && kind !== 'asset') {
       return `Auf das Konto ${account} gehört keine Eingangsrechnung, sondern auf ein Aufwandskonto oder eine Anlage.`
     }
 
-    // The accounts of money and of claims are assets too, and no invoice goes there.
+    // These chart ranges cover money, receivables and other clearing accounts.
+    // Fixed assets, inventories and prepaid expenses remain available.
     if (
-      (['cash', 'bank', 'transit', 'receivables'] as const).some(
-        (purpose) => accountFor(chart, purpose, day).number === account,
-      ) ||
-      inputVatPurposes.some((purpose) => accountFor(chart, purpose, day).number === account)
+      euer === 'input_tax' ||
+      (kind === 'asset' &&
+        (chart === 'skr03'
+          ? (from >= '0996' && from <= '1599') || from === '9940'
+          : from >= '1200' && from <= '1894'))
     ) {
       return `Auf das Konto ${account} bucht OpenGewerk selbst, eine Eingangsrechnung gehört dort nicht hin.`
     }
@@ -393,6 +428,11 @@ export function discountWithin(invoice: Discounted, paidOn: IsoDate, settledCent
           Math.round((earnedBefore(invoice) + cents * settledCents) / invoice.grossCents),
         ),
       )
+}
+
+/** Whether the payments still cover the discount already taken, rounding only the total. */
+export function incomingDiscountCovered(invoice: Discounted): boolean {
+  return Math.round(earnedBefore(invoice) / invoice.grossCents) >= 0
 }
 
 /** The discount that goes with a payment of so much money: `discountWithin` solved for it. */

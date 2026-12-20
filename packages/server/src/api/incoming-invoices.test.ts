@@ -8,13 +8,17 @@ import { addDays, type TenantId } from '@opengewerk/domain'
 import { Database, type FileScanner, FileStore, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  shipRoles,
+} from '../database/test-database.js'
 import { untilWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { ublInvoice } from '../purchase/test-received.js'
-import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
 
@@ -176,6 +180,8 @@ beforeEach(async () => {
      commit;`,
   )
 })
+
+afterEach(() => vi.useRealTimers())
 
 afterAll(async () => {
   await app.close()
@@ -357,6 +363,33 @@ describe('the form of an incoming invoice', () => {
     }
   })
 
+  it('offers own expense and equipment accounts but no own bank, receivable or input tax accounts', async () => {
+    const own = ['0420', '1210', '1410', '1575', '4530']
+    await admin.query(
+      `insert into own_accounts (tenant_id, chart, number, name)
+       select $1, 'skr03', number, number from unnest($2::text[]) as own(number)`,
+      [north.id, own],
+    )
+
+    try {
+      const form = await call('get', '/incoming-invoices/form', 200, {}, office)
+      const accounts = (form['accounts'] as { number: string }[]).map(({ number }) => number)
+      expect(accounts.filter((account) => own.includes(account))).toEqual(['0420', '4530'])
+      await call(
+        'post',
+        '/incoming-invoices',
+        422,
+        invoice({ positions: [part({ account: '1210' })] }),
+        office,
+      )
+    } finally {
+      await admin.query('delete from own_accounts where tenant_id = $1 and number = any($2)', [
+        north.id,
+        own,
+      ])
+    }
+  })
+
   it('names the suppliers to whoever enters invoices, also where nobody showed them to them', async () => {
     const suppliersOf = async (who: string) =>
       ((await call('get', '/incoming-invoices/form', 200, {}, who))['suppliers'] as Body[]).map(
@@ -509,6 +542,26 @@ describe('the paper of an incoming invoice', () => {
     await expect(
       admin.query(`update incoming_invoices set file_name = 'y' where id = $1`, [id]),
     ).rejects.toMatchObject({ code: '23514' })
+  })
+
+  it('rolls back the file and upload rows when there is no such invoice', async () => {
+    const counts = async () =>
+      (
+        await admin.query(
+          `select (select count(*) from files where tenant_id = $1) as files,
+                (select count(*) from file_uploads where tenant_id = $1) as uploads`,
+          [north.id],
+        )
+      ).rows
+    const before = await counts()
+
+    await sendFile(
+      `/incoming-invoices/${newId<'incoming_invoice'>()}/file?version=1`,
+      `${pdf} ohne Beleg`,
+      'x.pdf',
+    ).expect(404)
+
+    expect(await counts()).toEqual(before)
   })
 
   it('is a PDF or a picture the scanner let through, and leaves nothing behind where it is not', async () => {
@@ -907,6 +960,33 @@ describe('an incoming invoice paid', () => {
     expect(await balances()).toEqual({})
   })
 
+  it('requires cancelling the payment that took the shared discount first', async () => {
+    const { id } = await approved()
+    const pay = (version: number, amountCents: number, discountCents: number) =>
+      call('post', `/incoming-invoices/${id}/payments`, 201, {
+        version,
+        paidOn: '2026-10-12',
+        amountCents,
+        discountCents,
+      })
+    const first = await pay(2, 59_500, 0)
+    const second = await pay(3, 57_120, 2_380)
+    const cancel = (payment: Body, status: number) =>
+      call(
+        'post',
+        `/incoming-invoices/${id}/payments/${String(payment['id'])}/cancellation`,
+        status,
+      )
+    const before = await balances()
+
+    expect(said(await cancel(first, 422))).toContain('zuerst die abhängigen Zahlungen stornieren')
+    expect(await balances()).toEqual(before)
+    expect(await one(id)).toMatchObject({ openCents: 0, version: 4 })
+    await cancel(second, 200)
+    await cancel(first, 200)
+    expect(await one(id)).toMatchObject({ openCents: 119_000, version: 6 })
+  })
+
   it('brings the money of a credit note in', async () => {
     const { id } = await approved({ creditNote: true, discounts: [] })
 
@@ -919,9 +999,8 @@ describe('an incoming invoice paid', () => {
   })
 
   it('is proposed by the day to pay it, and left out once it is settled', async () => {
-    const today = new Date()
-    const day = (ahead: number) =>
-      new Date(today.getTime() + ahead * 86_400_000).toISOString().slice(0, 10)
+    vi.setSystemTime(new Date('2026-11-11T09:00:00Z'))
+    const day = (ahead: number) => addDays('2026-11-11', ahead)
     const issued = { issuedOn: day(-10), suppliedOn: day(-10), receivedOn: day(-9) }
 
     await approved({ ...issued, number: 'spät', dueOn: day(20), discounts: [] })
@@ -996,7 +1075,12 @@ describe('an incoming invoice paid', () => {
 
 describe('the deadline of an invoice to pay', () => {
   it('is the last day with a discount, then the due day, and drops once it is paid', async () => {
-    const day = (ahead: number) => addDays(todayInGermany(), ahead)
+    const today = '2026-10-23'
+    vi.setSystemTime(new Date(`${today}T09:00:00Z`))
+    await admin.query("insert into holiday_settings (tenant_id, state) values ($1, 'DE-SN')", [
+      north.id,
+    ])
+    const day = (ahead: number) => addDays(today, ahead)
     const issued = { issuedOn: day(-10), suppliedOn: day(-10), receivedOn: day(-9) }
     const due = async () =>
       (
@@ -1021,28 +1105,27 @@ describe('the deadline of an invoice to pay', () => {
       ...issued,
       number: 'frist 2',
       dueOn: day(20),
-      discounts: [{ until: day(7), hundredths: 200 }],
+      discounts: [{ until: '2026-10-24', hundredths: 200 }],
     })
 
     await approved({ ...issued, number: 'frist 3', dueOn: null, discounts: [] })
     await approved({ ...issued, number: 'frist 4', dueOn: day(9), discounts: [], creditNote: true })
     await entered({ ...issued, number: 'frist 5', dueOn: day(9), discounts: [] })
-    await run(todayInGermany())
+    await run(today)
 
     const found = new Map((await due()) as [string, string][])
 
     expect([...found.keys()].sort()).toEqual([id, discounted.id].sort())
     expect(found.get(id)).toBe(day(20))
     // A day on a weekend moves to the next working day.
-    expect(String(found.get(discounted.id)) >= day(7)).toBe(true)
-    expect(String(found.get(discounted.id)) < day(12)).toBe(true)
+    expect(found.get(discounted.id)).toBe('2026-10-26')
 
     await call('post', `/incoming-invoices/${id}/payments`, 201, {
       version: 2,
-      paidOn: todayInGermany(),
+      paidOn: today,
       amountCents: 119_000,
     })
-    await run(todayInGermany())
+    await run(today)
     expect((await due()).map(([invoiceId]) => invoiceId)).toEqual([discounted.id])
 
     // Whoever may not see what the business owes sees no deadline of it.
@@ -1057,6 +1140,92 @@ describe('the deadline of an invoice to pay', () => {
     }
 
     expect(rows.some((row) => row.kind === 'incoming_invoice.payment')).toBe(false)
+    await admin.query('delete from holiday_settings where tenant_id = $1', [north.id])
+  })
+
+  it('uses the next working day for a holiday due date even without a discount', async () => {
+    await admin.query("insert into holiday_settings (tenant_id, state) values ($1, 'DE-SN')", [
+      north.id,
+    ])
+
+    try {
+      const { id } = await approved({ dueOn: '2026-11-18', discounts: [] })
+      vi.setSystemTime(new Date('2026-11-19T09:00:00Z'))
+      const proposed = async () =>
+        ((await call('get', '/incoming-invoices/proposal', 200)) as unknown as Body[]).find(
+          (row) => row['id'] === id,
+        )
+
+      expect(await proposed()).toMatchObject({ payBy: '2026-11-19', overdue: false })
+      vi.setSystemTime(new Date('2026-11-20T09:00:00Z'))
+      expect(await proposed()).toMatchObject({ payBy: '2026-11-19', overdue: true })
+    } finally {
+      await admin.query('delete from holiday_settings where tenant_id = $1', [north.id])
+    }
+  })
+
+  it('assigns the payment task to an invoice reader and keeps it off other devices', async () => {
+    vi.setSystemTime(new Date('2026-10-23T09:00:00Z'))
+    await shipRoles(admin, north.id)
+    await admin.query(
+      `insert into auth_users (id, name, email) values
+         ('pay-owner', 'Zahlungsbüro', 'pay-owner@example.de'),
+         ('pay-tech', 'Techniker', 'pay-tech@example.de')`,
+    )
+    await admin.query(
+      `insert into memberships (tenant_id, user_id, roles) values
+         ($1, 'pay-owner', array['owner']), ($1, 'pay-tech', array['technician'])`,
+      [north.id],
+    )
+    await admin.query(
+      `insert into deadline_settings (tenant_id, kind, responsible_user_id)
+       values ($1, 'incoming_invoice.payment', 'pay-tech')`,
+      [north.id],
+    )
+    const { id } = await approved({ dueOn: '2026-10-26', discounts: [] })
+    await runDeadlinesOf({ database }, north.id, new Date())
+
+    const { rows: found } = await call('get', '/deadlines?status=open', 200)
+    const deadline = (found as Body[]).find(
+      (row) => (row['source'] as Body)['incomingInvoiceId'] === id,
+    )
+    expect(deadline).toMatchObject({
+      responsible: { userId: 'pay-owner' },
+      taskId: expect.any(String),
+    })
+    const taskId = deadline?.['taskId']
+    const who = (read: boolean) =>
+      JSON.stringify({
+        userId: read ? 'pay-owner' : 'pay-tech',
+        tenantId: north.id,
+        rights: [
+          'sync.read',
+          'job.read.all',
+          'task.read',
+          ...(read ? ['incoming_invoice.read'] : []),
+        ],
+      })
+    const pulled = async (read: boolean) => {
+      const { changes } = await call('get', '/sync?since=0', 200, {}, who(read))
+      return (changes as { entity: string; rows: Body[] }[])
+        .find(({ entity }) => entity === 'tasks')
+        ?.rows.find((row) => row['id'] === taskId)
+    }
+
+    expect(await pulled(true)).toMatchObject({
+      assigneeUserId: 'pay-owner',
+      title: 'Rechnung eines Lieferanten zahlen',
+    })
+    expect(await pulled(false)).toBeUndefined()
+
+    // An older payment task may outlive its deadline after the due date moves.
+    await admin.query(
+      "update tasks set title = 'Lieferant bezahlen: Müller, R-4711' where id = $1",
+      [taskId],
+    )
+    await admin.query('update deadlines set task_id = null where task_id = $1', [taskId])
+    expect(await pulled(true)).toMatchObject({ title: 'Lieferant bezahlen: Müller, R-4711' })
+    expect(await pulled(false)).toBeUndefined()
   })
 })
 

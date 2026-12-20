@@ -113,6 +113,19 @@ describe('the account of a part', () => {
     }
   })
 
+  it.each([
+    ['skr03', ['1210', '1410', '1575'], '0420', '4530'],
+    ['skr04', ['1810', '1210', '1405', '1461'], '0620', '6530'],
+  ] as const)('filters own accounts by category in %s', (chart, blocked, equipment, expense) => {
+    const own = new Set<string>([...blocked, equipment, expense])
+    for (const account of blocked) {
+      expect(positionProblem(chart, { account, tax: 'standard' }, own, day), account).not.toBeNull()
+    }
+    for (const account of [equipment, expense]) {
+      expect(positionProblem(chart, { account, tax: 'standard' }, own, day), account).toBeNull()
+    }
+  })
+
   it('reckons no other tax by itself than the part has', () => {
     expect(refused('3400', 'reduced')).toMatch(/rechnet seine Steuer selbst/)
     expect(refused('3400', 'none')).toMatch(/rechnet seine Steuer selbst/)

@@ -420,6 +420,33 @@ describe('entering an invoice', () => {
     expect(address.went).toEqual([])
   })
 
+  it.each([
+    ['2020-12-31', '2021-01-05'],
+    [null, '2020-12-31'],
+  ])('uses the tax rate of supply %s or invoice %s', async (suppliedOn, issuedOn) => {
+    serverSays('POST', '/incoming-invoices', { id: 'i-9' }, 201)
+    shown(<NewIncomingInvoiceScreen />)
+    const person = userEvent.setup()
+    const save = await screen.findByRole('button', { name: 'Erfassen' })
+    const input = (label: RegExp) =>
+      screen.getByLabelText(label, { selector: 'input:not([type=checkbox])' })
+
+    await person.selectOptions(screen.getByLabelText(/^Lieferant/), 's-2')
+    await person.type(input(/^Rechnungsnummer/), '2020/774')
+    await person.type(input(/^Rechnungsdatum/), issuedOn)
+    if (suppliedOn !== null) {
+      await person.type(input(/^Leistung am/), suppliedOn)
+    }
+    await person.type(input(/^Netto/), '100,00')
+    expect(screen.getByLabelText<HTMLInputElement>('Steuer').value).toBe('16,00')
+    await person.click(save)
+    await waitFor(() =>
+      expect(sent('POST', '/incoming-invoices')).toMatchObject([
+        { positions: [{ netCents: 10_000, taxCents: 1_600 }] },
+      ]),
+    )
+  })
+
   it('changes one with the count its form was opened with', async () => {
     serverSays('PUT', '/incoming-invoices/i-1', { id: 'i-1' })
     shown(<EditIncomingInvoiceScreen />)

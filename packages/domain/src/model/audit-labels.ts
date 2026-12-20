@@ -210,7 +210,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       account: 'Konto',
       tax: 'Umsatzsteuer',
       net_cents: 'Netto',
-      tax_cents: 'Umsatzsteuer in Cent',
+      tax_cents: 'Umsatzsteuer',
       job_id: 'Auftrag',
     },
   },

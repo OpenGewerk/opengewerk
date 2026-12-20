@@ -13,7 +13,11 @@ import {
   Req,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import { incomingInvoiceStates, suggestionOf } from '@opengewerk/domain/incoming-invoice'
+import {
+  incomingInvoiceStates,
+  incomingRatesOn,
+  suggestionOf,
+} from '@opengewerk/domain/incoming-invoice'
 import {
   AcceptsBody,
   Database,
@@ -37,7 +41,6 @@ import {
   incomingInvoiceForm,
   IncomingInvoiceRefused,
   incomingInvoicesOf,
-  incomingRatesOn,
   payIncomingInvoice,
   paymentProposal,
   rejectIncomingInvoice,
@@ -247,7 +250,13 @@ export class IncomingInvoicesController {
       this.database.forTenant(identity, async (tx) => {
         await fileRowFor(tx, identity.tenantId, blob, file.mediaType)
 
-        return attachIncomingFile(tx, invoiceId, Number(version), file)
+        const attached = await attachIncomingFile(tx, invoiceId, Number(version), file)
+
+        if (attached === null) {
+          throw new NotFoundException(gone)
+        }
+
+        return attached
       }),
     )
   }

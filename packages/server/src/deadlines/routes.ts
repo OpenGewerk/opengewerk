@@ -28,6 +28,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { ApplicationDeadlineColumns } from '../database/schema/deadlines.js'
 import { customers, deadlines, tasks } from '../database/schema/index.js'
 import { type DeadlineRow, taskOfTheDay, waitsForTheDay } from './engine.js'
+import { incomingPaymentKind, mayAnswerDeadline } from './payment-access.js'
 import { deadlineKinds } from './registry.js'
 
 /** One deadline as the office of a business reads it in the list "Fristen". */
@@ -70,7 +71,7 @@ async function handTaskOn(
   }
 
   const setting = (await deadlineSettingsOf(tx)).get(kind.key) ?? null
-  const responsible = await responsibleFor(tx, tenantId, kind, setting, row)
+  const responsible = await responsibleFor(tx, tenantId, kind, setting, row, mayAnswerDeadline)
 
   if (responsible !== null) {
     await tx
@@ -97,6 +98,7 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
   table: deadlines,
   registry: deadlineKinds,
   waitsForTheDay,
+  mayAnswer: mayAnswerDeadline,
   describe: async (tx, rows) => {
     const customerIds = [
       ...new Set(rows.flatMap((row) => (row.customerId === null ? [] : [row.customerId]))),
@@ -160,7 +162,7 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
     // What the business owes is for whoever may read the invoices it gets (#338).
     ...(isAllowed(identity as Pick<Identity, 'rights'>, 'incoming_invoice.read')
       ? []
-      : ['incoming_invoice.payment']),
+      : [incomingPaymentKind]),
   ],
   afterResponsible: handTaskOn,
   // The next inspection counts from the day of this one (#1307), which the

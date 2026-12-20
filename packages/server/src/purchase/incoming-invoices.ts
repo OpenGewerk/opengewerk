@@ -6,9 +6,8 @@ import {
   isCalendarDay,
   type JournalEntryId,
   type JobId,
-  RuleError,
+  cashDiscountLastDay,
   shippedNumbers,
-  shippedRules,
   type SupplierId,
   type TenantId,
 } from '@opengewerk/domain'
@@ -17,8 +16,12 @@ import {
   discountWithin,
   type IncomingDiscount,
   incomingDiscountSteps,
+  incomingDiscountCovered,
   type IncomingInvoiceId,
   incomingInvoiceProblem,
+  incomingRates,
+  incomingRatesOn,
+  incomingTaxDay,
   type IncomingInvoiceValues,
   type IncomingPosition,
   type IncomingTax,
@@ -160,36 +163,6 @@ function particularsIn(value: unknown): InvoiceParticular[] {
   return invoiceParticulars.filter((each) => shown.has(each))
 }
 
-/** The rates of the tax on a day, in basis points. */
-export function incomingRates(day: IsoDate): {
-  readonly standard: number
-  readonly reduced: number
-} {
-  return {
-    standard: shippedRules.valueAt('vat.standard', 'basis_points', day),
-    reduced: shippedRules.valueAt('vat.reduced', 'basis_points', day),
-  }
-}
-
-/** The rates on a day somebody typed or a file says, or null where no rule reaches back to it. */
-export function incomingRatesOn(day: IsoDate): ReturnType<typeof incomingRates> | null {
-  try {
-    return incomingRates(day)
-  } catch (error) {
-    if (error instanceof RuleError) {
-      return null
-    }
-
-    throw error
-  }
-}
-
-/** The day the tax of an invoice goes by: that of the supply, else that of the invoice. */
-const taxDayOf = (values: Pick<IncomingInvoiceValues, 'issuedOn' | 'suppliedOn'>): IsoDate =>
-  values.suppliedOn !== null && isCalendarDay(values.suppliedOn)
-    ? values.suppliedOn
-    : values.issuedOn
-
 /**
  * Holds what an invoice names against the business: the values themselves, the
  * supplier, held so that nobody takes it out meanwhile, every job and every
@@ -201,7 +174,7 @@ async function checked(
   today: IsoDate,
 ): Promise<void> {
   const rates = isCalendarDay(values.issuedOn)
-    ? incomingRatesOn(taxDayOf(values))
+    ? incomingRatesOn(incomingTaxDay(values))
     : { standard: 1900, reduced: 700 }
 
   if (rates === null) {
@@ -619,7 +592,7 @@ async function positionsOfInvoice(
  * deducts it, and the rate it owes itself.
  */
 async function taxationOf(tx: TenantTransaction, row: InvoiceRow) {
-  const day = taxDayOf({
+  const day = incomingTaxDay({
     issuedOn: row.issuedOn as IsoDate,
     suppliedOn: row.suppliedOn as IsoDate | null,
   })
@@ -842,6 +815,7 @@ async function wasDeducted(tx: TenantTransaction, chart: Chart, row: InvoiceRow)
 async function livingPayments(tx: TenantTransaction, invoiceIds: readonly string[]) {
   const rows = await tx
     .select({
+      id: incomingPayments.id,
       invoiceId: incomingPayments.invoiceId,
       paidOn: incomingPayments.paidOn,
       amountCents: incomingPayments.amountCents,
@@ -1006,7 +980,7 @@ export async function cancelIncomingPayment(
   // The invoice first, as paying it and cancelling it lock it.
   const [invoice] = isUuid(invoiceId)
     ? await tx
-        .select({ id: incomingInvoices.id })
+        .select()
         .from(incomingInvoices)
         .where(eq(incomingInvoices.id, invoiceId as never))
         .for('update')
@@ -1024,12 +998,29 @@ export async function cancelIncomingPayment(
           )
       : []
 
-  if (!payment) {
+  if (!invoice || !payment) {
     return null
   }
 
   if (payment.cancelledAt !== null) {
     throw new IncomingInvoiceRefused('Diese Zahlung ist schon storniert.')
+  }
+
+  const remaining = (await livingPayments(tx, [invoice.id])).filter(
+    (each) => each.id !== payment.id,
+  )
+
+  if (
+    remaining.some((each) => each.discountCents > 0) &&
+    !incomingDiscountCovered({
+      grossCents: invoice.grossCents,
+      steps: incomingDiscountSteps(invoice, holidaysOf(await holidaySettingOf(tx))),
+      payments: remaining,
+    })
+  ) {
+    throw new IncomingInvoiceRefused(
+      'Das verbleibende Skonto wäre zu hoch. Bitte zuerst die abhängigen Zahlungen stornieren.',
+    )
   }
 
   await reversed(tx, identity.tenantId, payment.journalEntryId)
@@ -1210,6 +1201,7 @@ export async function paymentProposal(tx: TenantTransaction, today: IsoDate, onl
     .map((row) => {
       const steps = row.creditNote ? [] : incomingDiscountSteps(row, holiday)
       const discount = discountOnDay(steps, today)
+      const due = row.dueOn === null ? null : cashDiscountLastDay(row.dueOn as IsoDate, holiday)
 
       return {
         ...row,
@@ -1220,11 +1212,8 @@ export async function paymentProposal(tx: TenantTransaction, today: IsoDate, onl
         ),
         discountUntil: discount?.lastDay ?? null,
         // Due before the discount ends, it is paid by the day it is due.
-        payBy:
-          [discount?.lastDay ?? null, row.dueOn as IsoDate | null]
-            .filter((day) => day !== null)
-            .toSorted()[0] ?? null,
-        overdue: row.dueOn !== null && row.dueOn < today,
+        payBy: [discount?.lastDay ?? null, due].filter((day) => day !== null).toSorted()[0] ?? null,
+        overdue: due !== null && due < today,
       }
     })
     .sort((left, right) => (left.payBy ?? '9999').localeCompare(right.payBy ?? '9999'))

@@ -41,6 +41,7 @@ import { grantDeemedEducationLeave } from '../absences/education-leave.js'
 import { forgetEarlierMarks } from '../notifications/infected-file.js'
 import { notifyPush } from '../notifications/occasions.js'
 import { todayInGermany } from '../today.js'
+import { incomingPaymentKind, mayAnswerDeadline } from './payment-access.js'
 import { deadlineKinds } from './registry.js'
 import { deadlineSourceQueries, type DeadlineValues } from './sources.js'
 
@@ -181,6 +182,7 @@ function bound(
     database: job.database,
     table: deadlines,
     waitsForTheDay,
+    mayAnswer: mayAnswerDeadline,
     registry,
     sources: (job.sources ?? deadlineSourceQueries) as Readonly<
       Record<DeadlineKind['source'], SourceQuery<DeadlineValues>>
@@ -332,7 +334,11 @@ function bound(
                 .select({ designation: sites.designation })
                 .from(sites)
                 .where(eq(sites.id, deadline.siteId as SiteId))
-        const title = taskTitleOf(kind, deadline.sourceLabel, site?.designation ?? null)
+        // Tasks can outlive their deadline link and are synced to devices.
+        const title =
+          kind.key === incomingPaymentKind
+            ? kind.title
+            : taskTitleOf(kind, deadline.sourceLabel, site?.designation ?? null)
 
         if (sharesTasksBySite(kind) && deadline.siteId !== null) {
           const [shared] = await tx

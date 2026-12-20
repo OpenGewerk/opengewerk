@@ -1,6 +1,8 @@
-import { addDays, type IsoDate } from '@opengewerk/domain'
+import { addDays, isCalendarDay, type IsoDate } from '@opengewerk/domain'
 import {
   incomingInvoiceProblem,
+  incomingRatesOn,
+  incomingTaxDay,
   type IncomingPosition,
   type IncomingTax,
   incomingTaxes,
@@ -234,14 +236,20 @@ function InvoiceForm({
     setProblem(null)
     setParts((all) => all.map((part) => (part.key === key ? { ...part, ...next } : part)))
   }
+  const taxDay = incomingTaxDay({
+    issuedOn: issuedOn as IsoDate,
+    suppliedOn: suppliedOn === '' ? null : (suppliedOn as IsoDate),
+  })
+  const rates = isCalendarDay(taxDay) ? incomingRatesOn(taxDay) : start.rates
+
   /** The tax a net amount comes to at the rate of the day, as a proposal for the field beside it. */
   const taxOn = (net: string, tax: IncomingTax) => {
     const cents = parseEuros(net)
 
     return tax === 'standard' || tax === 'reduced'
-      ? cents === null
+      ? cents === null || rates === null
         ? ''
-        : centsAsInput(Math.round((cents * start.rates[tax]) / 10_000))
+        : centsAsInput(Math.round((cents * rates[tax]) / 10_000))
       : centsAsInput(0)
   }
   const positions: readonly IncomingPosition[] = parts.map((part) => ({
@@ -284,7 +292,9 @@ function InvoiceForm({
     }
     const found =
       (supplierId === '' ? 'Bitte den Lieferanten wählen.' : null) ??
-      incomingInvoiceProblem(values, today() as IsoDate, start.rates) ??
+      (rates === null
+        ? 'Für den Tag der Leistung kennt OpenGewerk keinen Steuersatz, er liegt zu weit zurück. Bitte das Datum prüfen.'
+        : incomingInvoiceProblem(values, today() as IsoDate, rates)) ??
       (parts.some((part) => part.account === '') ? 'Zu jedem Betrag gehört ein Konto.' : null)
 
     setProblem(found)

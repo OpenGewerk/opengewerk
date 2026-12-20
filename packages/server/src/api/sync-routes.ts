@@ -33,9 +33,16 @@ import {
   sitesWithOpenJobs,
 } from '../database/device-scope.js'
 import { formRecordsNarrowedBy, readableFormRecords } from '../database/form-record-rights.js'
-import { contacts, siteAccessReveals, timeEntries } from '../database/schema/index.js'
+import {
+  contacts,
+  deadlines,
+  siteAccessReveals,
+  tasks,
+  timeEntries,
+} from '../database/schema/index.js'
 import { readRights } from '../database/read-rights.js'
 import { sync } from '../database/sync.js'
+import { incomingPaymentKind } from '../deadlines/payment-access.js'
 import { siteAccessDelivery } from '../secrets/site-access.js'
 import { answerFor } from './database-errors.js'
 
@@ -333,6 +340,7 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
             : suppliersRead
               ? { only: sql`${contacts.supplierId} is not null`, named: 'suppliers' }
               : { only: sql`false`, named: 'none' }
+      const invoicesRead = isAllowed(identity, 'incoming_invoice.read')
       const narrowFor = (entity: string): SQL | undefined => {
         if (unreadable.includes(entity)) {
           return sql`false`
@@ -363,6 +371,20 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
         }
 
         const scoped = scope ? narrowedTo(scope, entity) : undefined
+
+        if (entity === 'tasks' && !invoicesRead) {
+          // Old payment tasks may still name the supplier after a deadline moves.
+          return and(
+            scoped,
+            sql`not exists (
+              select 1 from ${deadlines}
+               where ${deadlines.taskId} = ${tasks.id}
+                 and ${deadlines.kind} = ${incomingPaymentKind}
+            ) and not (
+              ${tasks.createdBy} is null and ${tasks.title} like 'Lieferant bezahlen: %'
+            )`,
+          )
+        }
 
         if (entity === 'contacts' && contactsOf) {
           return scoped === undefined ? contactsOf.only : and(scoped, contactsOf.only)
@@ -443,6 +465,11 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
                   : narrowedWith(scope ? scope.value : 'all', restricted),
             ]),
           ),
+          ...(invoicesRead
+            ? {}
+            : {
+                tasks: `${narrowedWith(scope ? scope.value : 'all', restricted)}:without-payables`,
+              }),
           // Changes with the sites of the open jobs, so that a closed job takes
           // the ways into its site off the device, at the next exchange of the
           // entry that holds them (opengewerk#907), and with whether values were
