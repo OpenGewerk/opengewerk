@@ -318,6 +318,12 @@ export interface DeadlineRules<
    * read, which the route refuses.
    */
   readonly filters?: Readonly<Record<string, (value: string) => SQL | null>>
+  /**
+   * Whether a kind waits for its day whatever lead is set, as the engine is
+   * told it (`DeadlineEngine.waitsForTheDay`): the list then names that day
+   * as the one it reminds on, and not an earlier one that passes in silence.
+   */
+  readonly waitsForTheDay?: (kind: Kind) => boolean
   /** What a kind says beside what every one says: the package it comes from, for one. */
   readonly kindFields?: (kind: Kind) => Readonly<Record<string, unknown>>
   /**
@@ -731,6 +737,7 @@ function deadlinesController(
         const kind = this.rules.registry.kind(row.kind)
         const setting = kind ? (settings.get(kind.key) ?? null) : null
         const lead = kind ? leadOf(kind, setting, row.leadDays) : (row.leadDays ?? 0)
+        const waits = kind ? this.rules.waitsForTheDay?.(kind) === true : false
 
         return {
           id: row.id,
@@ -739,7 +746,7 @@ function deadlinesController(
           status: row.status,
           anchorOn: row.anchorOn as IsoDate,
           dueOn: row.dueOn as IsoDate,
-          remindOn: remindOn(row.dueOn as IsoDate, lead),
+          remindOn: remindOn(row.dueOn as IsoDate, waits ? 0 : lead),
           leadDays: lead,
           ownLeadDays: row.leadDays,
           responsible: person(responsibles.get(row.id) ?? null),

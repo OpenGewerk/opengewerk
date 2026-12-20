@@ -21,7 +21,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 
 import type { ApplicationDeadlineColumns } from '../database/schema/deadlines.js'
 import { customers, deadlines, tasks } from '../database/schema/index.js'
-import { type DeadlineRow, taskOfTheDay } from './engine.js'
+import { type DeadlineRow, taskOfTheDay, waitsForTheDay } from './engine.js'
 import { deadlineKinds } from './registry.js'
 
 /** One deadline as the office of a business reads it in the list "Fristen". */
@@ -86,6 +86,7 @@ async function handTaskOn(
 export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColumns> = {
   table: deadlines,
   registry: deadlineKinds,
+  waitsForTheDay,
   describe: async (tx, rows) => {
     const customerIds = [
       ...new Set(rows.flatMap((row) => (row.customerId === null ? [] : [row.customerId]))),

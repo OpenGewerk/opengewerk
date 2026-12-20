@@ -3,8 +3,11 @@
 -- DSGVO finds these lines no more. Both tables are never changed, so nothing
 -- brings it back later. Write down first what is there:
 --
---   select number, "on", text, customer_id from cash_entries where customer_id is not null;
---   select year, number, text, customer_id from journal_entries where customer_id is not null;
+--   select tenant_id, id, number, "on", text, customer_id from cash_entries where customer_id is not null;
+--   select tenant_id, id, year, number, text, customer_id from journal_entries where customer_id is not null;
+--
+-- With the business and the key of the line, which both tables keep: two
+-- businesses on one instance may have the same number, day and text.
 --
 -- It stops while a line of the cash book names a customer. The version before
 -- counts no such line as a contact, and its deletion concept could take the

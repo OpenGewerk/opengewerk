@@ -409,6 +409,15 @@ describe('deleting what is due (#317)', () => {
     )
 
     expect(rows).toEqual([{ due: '2026-09-30', reminded: null }])
+
+    // The list says the day it will happen, beside the lead that is set.
+    const { body } = await http().get('/deadlines').set('x-test-identity', owner).expect(200)
+
+    expect(
+      (body as { rows: { kind: string; dueOn: string }[] }).rows.filter(
+        (each) => each.kind === 'privacy.prospect_erasure' && each.dueOn === '2026-09-30',
+      ),
+    ).toMatchObject([{ remindOn: '2026-09-30', leadDays: 30 }])
     await runDeadlinesOf({ database }, north, new Date('2026-09-30T08:00:00Z'))
     expect(await prospectExists(old)).toBe(false)
   })

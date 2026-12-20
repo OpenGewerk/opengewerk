@@ -240,7 +240,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   sobald der Kunde oder Lead wieder fällig ist; bisher blieb es danach für immer aus. Führt die Person, die das
   automatische Löschen eingeschaltet hat, den Betrieb nicht mehr, warten die Fristen wie bisher unter „Datenschutz“, bis
   jemand sie bestätigt oder das automatische Löschen neu einschaltet. Ein eingestellter Vorlauf zieht eine Löschung nicht
-  vor.
+  vor, und die Liste der Fristen nennt deshalb den Tag der Löschung selbst.
 - Kommt auf eine Buchung keine Antwort, fragt das nächste Formular an derselben Stelle danach (#1318). Riss die Verbindung ab oder wurde die
   Seite verlassen, während die Anfrage noch lief, wusste das neu geöffnete Formular davon nichts. Wer alles noch einmal
   eingab, buchte das Geld womöglich zweimal. Jetzt nennt das Formular die offene Anfrage und lässt die Wahl: „Noch einmal
