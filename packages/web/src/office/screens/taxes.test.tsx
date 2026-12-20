@@ -764,7 +764,7 @@ describe('the VAT return in advance', () => {
     expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
   })
 
-  it('does not miss the prepayment of a year in which nothing is returned yet', async () => {
+  it('names no prepayment for a year in which nothing is returned yet', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [
       period('vat_return.months', 1, '2027-01-01'),
