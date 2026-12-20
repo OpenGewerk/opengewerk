@@ -200,6 +200,26 @@ function prepaymentOf(periods: readonly ParameterPeriod[], year: number): number
   )
 }
 
+/**
+ * Whether the special prepayment of last year can still be entered: the return
+ * of December is due in the year after and sets it off, so whoever comes here
+ * in January enters that one. Not behind one of a later year.
+ */
+function lastYearIsOpen(
+  rhythm: readonly ParameterPeriod[],
+  extension: readonly ParameterPeriod[],
+  prepayment: readonly ParameterPeriod[],
+  now: IsoDate,
+): boolean {
+  const end = `${String(Number(now.slice(0, 4)) - 1)}-12-31` as IsoDate
+
+  return (
+    periodOn(rhythm, end)?.value === 1 &&
+    periodOn(extension, end)?.value === 1 &&
+    (latestStart(prepayment) ?? '') < end
+  )
+}
+
 /** What is entered for the extension from a later day on, where that is something else than today. */
 function plannedExtension(
   periods: readonly ParameterPeriod[],
@@ -359,7 +379,11 @@ function VatReturnSection({
               now={now}
               stands={latest?.value ?? null}
             />
-            {months === 1 || months === 3 || latest?.value === 1 || latest?.value === 3 ? (
+            {months === 1 ||
+            months === 3 ||
+            latest?.value === 1 ||
+            latest?.value === 3 ||
+            lastYearIsOpen(rhythm, extension, prepayment, now) ? (
               <ExtensionForm
                 // Not by the extension: saved first, it would take along what was typed after it.
                 key={`extension-${latestPeriod(prepayment)?.id ?? ''}`}
@@ -483,13 +507,7 @@ function ExtensionForm({
 }) {
   const extended = latestPeriod(extension)?.value === 1
   const thisYear = Number(now.slice(0, 4))
-  const lastYearsEnd = `${String(thisYear - 1)}-12-31` as IsoDate
-  // The return of December is due in the year after, and sets off what was
-  // paid for its own year: whoever comes here in January enters that one.
-  const lastYearToo =
-    periodOn(rhythm, lastYearsEnd)?.value === 1 &&
-    periodOn(extension, lastYearsEnd)?.value === 1 &&
-    (latestStart(prepayment) ?? lastYearsEnd) <= lastYearsEnd
+  const lastYearToo = lastYearIsOpen(rhythm, extension, prepayment, now)
   const [year, setYear] = useState(thisYear)
   // Paid anew every year, so the one of the year before is none for this.
   const paid = prepaymentOf(prepayment, year)

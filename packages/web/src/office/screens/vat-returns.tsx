@@ -220,7 +220,7 @@ export function VatReturnScreen() {
     refetchOnReconnect: false,
   })
 
-  if (mayRead && asked.data !== undefined) {
+  if (mayRead && asked.data !== undefined && !asked.isError) {
     return <OneReturn view={asked.data} />
   }
 

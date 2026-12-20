@@ -371,6 +371,31 @@ describe('the statement of a year', () => {
       on: '2026-04-03',
     })
     expect(await statement(of, 2026)).toEqual(left)
+
+    // Money of the year before that pays an invoice of this one is of that year.
+    const { payment: early } = (await call('post', '/payments', of.owner, 201, {
+      customerId: of.customer,
+      receivedOn: '2025-12-30',
+      amountCents: 23_800,
+      shares: [],
+    })) as unknown as { payment: { id: string } }
+
+    const third = await invoice(20_000)
+
+    await call('post', `/payments/${early.id}/set-offs`, of.owner, 201, {
+      documentId: third,
+      amountCents: 23_800,
+      on: '2026-04-07',
+    })
+    expect(await statement(of, 2026)).toEqual(left)
+
+    // What goes back of it goes in this year, on its own day.
+    await invoice(-10_000, third)
+    await call('post', `/payments/${early.id}/refunds`, of.owner, 201, {
+      amountCents: 11_900,
+      on: '2026-05-04',
+    })
+    expect(await statement(of, 2026)).toEqual({ 112: 70_000, 140: 13_300, profit: 83_300 })
   })
 
   it('takes the cash book, and what the owner drew and put in', async () => {
@@ -418,6 +443,15 @@ describe('the statement of a year', () => {
     expect(await call('get', '/income-statements/2026', of.owner, 200)).toMatchObject({
       statement: { withdrawalsCents: 20_000, contributionsCents: 50_000 },
     })
+
+    // Taken back in this year, the line of the year before lessens nothing of it.
+    const { rows } = await admin.query<{ id: string }>(
+      "select id from cash_entries where tenant_id = $1 and text = 'Nachgetragen'",
+      [of.id],
+    )
+
+    await call('post', `/cash-book/${String(rows[0]?.id)}/reversal`, of.owner, 201)
+    expect(await statement(of, 2026)).toEqual({ 112: 10_000, 140: 1_900, profit: 11_900 })
   })
 
   it('has no figures for a year without its form, and is for whoever reads the journal', async () => {

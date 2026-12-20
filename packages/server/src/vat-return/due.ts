@@ -283,6 +283,9 @@ interface GivenBack {
   readonly split: BilledAmount
 }
 
+const byId = (left: { readonly id: string }, right: { readonly id: string }): number =>
+  left.id < right.id ? -1 : 1
+
 /**
  * What refunds and settings off gave back, by allocation and invoice (#330):
  * the releases of their payment in the order they were written, each used up
@@ -316,17 +319,16 @@ export async function givenBackOf(
         or(eq(paymentAllocations.kind, 'release'), isNotNull(paymentAllocations.returnedSplit)),
       ),
     )
-    .orderBy(asc(paymentAllocations.id))
+    // Here and not below: a Date holds milliseconds, the database more.
+    .orderBy(asc(paymentAllocations.createdAt), asc(paymentAllocations.id))
 
   for (const paymentId of paymentIds) {
     const own = rows.filter((row) => row.paymentId === paymentId)
     // The id of a release runs with the time. That of a refund or a setting off
     // comes from the key of its request and says nothing of it; its time was
     // taken while the payment was held (`asWritten`).
-    const given = own
-      .filter((row) => row.kind !== 'release')
-      .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
-    const releases = own.flatMap((row) => {
+    const given = own.filter((row) => row.kind !== 'release')
+    const releases = own.toSorted(byId).flatMap((row) => {
       const split = amountOf(row.split)
 
       return row.kind === 'release' && row.documentId !== null && split !== null

@@ -36,15 +36,19 @@ import { givenBackOf } from '../vat-return/due.js'
 /**
  * Payments of customers by the part of the invoice each paid. One that was
  * reversed counts in no year, as with suppliers: it was recorded by mistake
- * (`reversePayment`). What a Rechnungskorrektur takes off a paid invoice stays with the
- * business as the customer's credit, so it goes off the income only with the
- * money: paid back, or set off against another invoice (#330).
+ * (`reversePayment`). What a Rechnungskorrektur takes off a paid invoice stays
+ * with the business as the customer's credit, so it goes off the income only
+ * when the money goes back (#330).
  */
 async function receivedIn(
   tx: TenantTransaction,
   from: IsoDate,
   until: IsoDate,
 ): Promise<readonly IncomeMovement[]> {
+  // The money counts on the day it came (section 11 (1) EStG), also where it
+  // was credit first and paid an invoice in the year after; so does what a
+  // setting off moves from one invoice to another. Paid back, or set against a
+  // claim, it goes on that day.
   const { rows } = await tx.execute<{
     id: string
     payment_id: string
@@ -67,7 +71,9 @@ async function receivedIn(
       join payments p on p.tenant_id = a.tenant_id and p.id = a.payment_id
       left join documents d on d.tenant_id = a.tenant_id and d.id = a.document_id
      where a.kind <> 'release' and (a.split is not null or a.returned_split is not null)
-       and p.reversed_at is null and a.allocated_on between ${from} and ${until}`)
+       and p.reversed_at is null
+       and case when a.document_id is null then a.allocated_on else p.received_on end
+           between ${from} and ${until}`)
   const givenBack = await givenBackOf(
     tx,
     new Set(rows.filter((row) => row.gave_back).map((row) => row.payment_id)),
@@ -144,10 +150,9 @@ async function paidIn(
 /**
  * Bookings without an invoice: the lines of the cash book and what was entered
  * by hand, on the day it was booked, whatever account it stands against. One
- * entered by hand and taken back counts not at all, nor does its reversal: it
- * was a mistake, and no money moved either way. A line of the cash book counts
- * on its own day: entered after its month was closed, it is booked into a later
- * one.
+ * taken back counts not at all, nor does its reversal: it was a mistake, and no
+ * money moved either way. A line of the cash book counts on its own day:
+ * entered after its month was closed, it is booked into a later one.
  */
 async function bookedIn(
   tx: TenantTransaction,
@@ -171,8 +176,8 @@ async function bookedIn(
          where j.chart = ${chart} and j.document_id is null and j.payment_id is null
       ) e
      where e.origin_kind <> 'opening'
-       and not (e.origin_kind = 'manual' and exists (
-         select 1 from journal_entries b where b.tenant_id = e.tenant_id and b.reverses_id = e.origin))
+       and not exists (
+         select 1 from journal_entries b where b.tenant_id = e.tenant_id and b.reverses_id = e.origin)
        and e.day between ${`${String(year)}-01-01`} and ${`${String(year + 1)}-01-10`}
        and not exists (
          select 1 from incoming_invoices i
