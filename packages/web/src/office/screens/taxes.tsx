@@ -298,8 +298,8 @@ function VatReturnSection({
 }) {
   const now = today() as IsoDate
   const latest = latestPeriod(rhythm)
-  // What holds today, for the sentence and for the prepayment of this year,
-  // whatever is planned for the next; that stands in the list below.
+  // What holds today, whatever is planned for later; that stands in the list
+  // below. Before the first one, the sentence says from when that holds.
   const value = periodOn(rhythm, now) ?? latest
   const months = isVatReturnRhythm(value?.value) ? value.value : null
   const extended = periodOn(extension, now)?.value === 1
@@ -355,7 +355,7 @@ function VatReturnSection({
               <ExtensionForm
                 // Not by the extension: saved first, it would take along what was typed after it.
                 key={`extension-${special?.id ?? ''}`}
-                monthly={months === 1}
+                monthly={periodOn(rhythm, now)?.value === 1}
                 extension={extension}
                 prepayment={prepayment}
                 now={now}

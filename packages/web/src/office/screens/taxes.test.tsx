@@ -743,14 +743,18 @@ describe('the VAT return in advance', () => {
   })
 
   it.each([
-    ['every quarter is returned', []],
-    ['months come only next year', [period('vat_return.months', 1, '2027-01-01')]],
-  ])('asks for no special prepayment where %s', async (_, later) => {
+    ['every quarter is returned', [period('vat_return.months', 3)]],
+    [
+      'months come only next year',
+      [
+        { ...period('vat_return.months', 3), validUntil: '2026-12-31' },
+        period('vat_return.months', 1, '2027-01-01'),
+      ],
+    ],
+    ['nothing is returned before next year', [period('vat_return.months', 1, '2027-01-01')]],
+  ])('asks for no special prepayment where %s', async (_, periods) => {
     signedInAs('owner')
-    serverSays('GET', '/settings/parameters', [
-      { ...period('vat_return.months', 3), validUntil: later.length === 0 ? null : '2026-12-31' },
-      ...later,
-    ])
+    serverSays('GET', '/settings/parameters', periods)
     render(inQueries(<TaxScreen />))
     await screen.findByRole('region', { name })
 
