@@ -6,13 +6,9 @@ import { csvCell, inCsv } from './csv.js'
 
 describe('a cell of a CSV file', () => {
   it('takes a name that begins like a formula as text', () => {
-    expect(['=HYPERLINK("x")', '+49 621', '-Rabatt', '@SUM(A1)', '\tFrei'].map(csvCell)).toEqual([
-      '\'=HYPERLINK("x")',
-      "'+49 621",
-      "'-Rabatt",
-      "'@SUM(A1)",
-      "'\tFrei",
-    ])
+    expect(
+      ['=HYPERLINK("x")', '+49 621', '-Rabatt', '@SUM(A1)', '\tFrei', '\n=1+1'].map(csvCell),
+    ).toEqual(['\'=HYPERLINK("x")', "'+49 621", "'-Rabatt", "'@SUM(A1)", "'\tFrei", "'\n=1+1"])
   })
 
   it('leaves an amount a number, a minus in front included', () => {
