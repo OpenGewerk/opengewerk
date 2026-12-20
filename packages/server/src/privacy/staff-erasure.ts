@@ -136,11 +136,13 @@ function lastYearDue(today: IsoDate): number {
  * Year is a paper of that year's pay.
  */
 function yearsOf(upTo: number | null): SQL {
+  const monthYear = (month: SQL) => sql`extract(year from ${month})::int`
   const bound = (year: SQL) => (upTo === null ? sql`true` : sql`${year} <= ${upTo}`)
   const entered = (table: SQL) =>
     sql`extract(year from (${table}.updated_at at time zone 'Europe/Berlin'))::int`
   const callYear = sql`extract(year from (s.starts_at at time zone 'Europe/Berlin'))::int`
   const absenceYear = sql`extract(year from a.first_day)::int`
+  const nightYear = sql`extract(year from n.night_of)::int`
 
   return sql`(
     select t.year, t.entered from time_years t
@@ -154,6 +156,12 @@ function yearsOf(upTo: number | null): SQL {
      where a.person_id = p.id and ${bound(absenceYear)}
     union select l.year, ${entered(sql`l`)} from leave_entitlements l
      where l.person_id = p.id and ${bound(sql`l.year`)}
+    union select ${nightYear}, ${entered(sql`n`)} from nights_away n
+     where n.person_id = p.id and ${bound(nightYear)}
+    union select ${monthYear(sql`o.month`)}, ${entered(sql`o`)} from overtime_payouts o
+     where o.person_id = p.id and ${bound(monthYear(sql`o.month`))}
+    union select ${monthYear(sql`w.for_month`)}, ${entered(sql`w`)} from payroll_lines w
+     where w.person_id = p.id and ${bound(monthYear(sql`w.for_month`))}
   )`
 }
 
@@ -453,6 +461,9 @@ export interface HeldStaffYear {
   readonly onCall: readonly string[]
   readonly absences: readonly string[]
   readonly entitlements: readonly string[]
+  readonly nights: readonly string[]
+  readonly payouts: readonly string[]
+  readonly payrollLines: readonly string[]
 }
 
 /**
@@ -576,7 +587,25 @@ export async function holdStaffYear(
   const entitlements = await read(sql`select id, ${written} as written from leave_entitlements
      where person_id = ${year.personId} and year = ${year.year}
      order by id ${held(waiting)}`)
-  const rows = [...entries, ...onCall, ...absences, ...entitlements]
+  const nights = await read(sql`select id, ${written} as written from nights_away
+     where person_id = ${year.personId} and extract(year from night_of)::int = ${year.year}
+     order by id ${held(waiting)}`)
+  const payouts = await read(sql`select id, ${written} as written from overtime_payouts
+     where person_id = ${year.personId} and extract(year from month)::int = ${year.year}
+     order by id ${held(waiting)}`)
+  // Not held: a line is written once and never changed, as a record of time is.
+  const payrollLines = await read(sql`select id, ${written} as written from payroll_lines
+     where person_id = ${year.personId} and extract(year from for_month)::int = ${year.year}
+     order by id`)
+  const rows = [
+    ...entries,
+    ...onCall,
+    ...absences,
+    ...entitlements,
+    ...nights,
+    ...payouts,
+    ...payrollLines,
+  ]
 
   // Nothing left: another deletion took the year meanwhile, and a line of the
   // protocol would report a deletion that removed nothing.
@@ -599,6 +628,9 @@ export async function holdStaffYear(
     onCall: onCall.map((row) => row.id),
     absences: absences.map((row) => row.id),
     entitlements: entitlements.map((row) => row.id),
+    nights: nights.map((row) => row.id),
+    payouts: payouts.map((row) => row.id),
+    payrollLines: payrollLines.map((row) => row.id),
   }
 }
 
@@ -637,6 +669,7 @@ export async function holdPerson(
     sql`select 1 from working_times where person_id = ${person.personId}`,
     sql`select 1 from qualifications where person_id = ${person.personId}`,
     sql`select 1 from person_work_states where person_id = ${person.personId}`,
+    sql`select 1 from payroll_people where person_id = ${person.personId}`,
     ...(person.userId === null
       ? []
       : [
@@ -714,6 +747,22 @@ export async function takeStaffYear(
       'leave_entitlements',
       sql`delete from leave_entitlements where id = any(${uuids(held.entitlements)}) returning id`,
     ),
+    await taken(
+      tx,
+      'nights_away',
+      sql`delete from nights_away where id = any(${uuids(held.nights)}) returning id`,
+    ),
+    // What was paid out of the year and what went to the payroll for it (#348).
+    await taken(
+      tx,
+      'overtime_payouts',
+      sql`delete from overtime_payouts where id = any(${uuids(held.payouts)}) returning id`,
+    ),
+    await taken(
+      tx,
+      'payroll_lines',
+      sql`delete from payroll_lines where id = any(${uuids(held.payrollLines)}) returning id`,
+    ),
   )
 
   // Nothing of the year left that came in after it was read: the year has one
@@ -736,7 +785,13 @@ export async function takeStaffYear(
          + (select count(*) from absences
              where person_id = ${year.personId} and extract(year from first_day)::int = ${year.year})
          + (select count(*) from leave_entitlements
-             where person_id = ${year.personId} and year = ${year.year}) as n`)
+             where person_id = ${year.personId} and year = ${year.year})
+         + (select count(*) from nights_away
+             where person_id = ${year.personId} and extract(year from night_of)::int = ${year.year})
+         + (select count(*) from overtime_payouts
+             where person_id = ${year.personId} and extract(year from month)::int = ${year.year})
+         + (select count(*) from payroll_lines
+             where person_id = ${year.personId} and extract(year from for_month)::int = ${year.year}) as n`)
 
   if (Number(left[0]?.n ?? 0) > 0) {
     throw new StaffYearChanged()
@@ -784,6 +839,11 @@ export async function takePerson(
       tx,
       'person_work_states',
       sql`delete from person_work_states where person_id = ${person.personId} returning id`,
+    ),
+    await taken(
+      tx,
+      'payroll_people',
+      sql`delete from payroll_people where person_id = ${person.personId} returning id`,
     ),
   ]
 

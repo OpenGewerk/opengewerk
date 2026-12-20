@@ -198,6 +198,8 @@ export function useNavigation(): readonly NavigationGroup[] {
               },
             ]
           : []),
+        // What a month brings beside the wage (#347).
+        ...(readsTime ? [{ to: '/lohn', label: 'Lohnvorbereitung', icon: HandCoins }] : []),
       ],
     },
     // The journal of #321 and the open items of #327, the module "Finance" of the concept.

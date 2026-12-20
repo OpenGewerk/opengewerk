@@ -188,6 +188,7 @@ describe('the navigation of the office', () => {
       'Personal',
       'Mitarbeiter',
       'Abwesenheiten',
+      'Lohnvorbereitung',
       // The journal, the owner's alone for now (#321), and the open items (#327).
       'Buchhaltung',
       'Journal',
@@ -225,6 +226,7 @@ describe('the navigation of the office', () => {
       // The office keeps leave and sickness (#288), decided on 01.11.2026.
       'Personal',
       'Abwesenheiten',
+      'Lohnvorbereitung',
       // The office reads and records payments (#189), so it keeps the open items (#327).
       'Buchhaltung',
       'Eingangsrechnungen',

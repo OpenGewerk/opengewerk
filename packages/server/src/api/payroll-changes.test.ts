@@ -1,0 +1,490 @@
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import type { IsoDate, TenantId } from '@opengewerk/domain'
+import { Database, newId } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { heldOpen, untilWaiting } from '../database/test-locks.js'
+import { setPayout } from '../payroll/payroll.js'
+import { ApiModule } from './api.module.js'
+import { as, testIdentities as identities } from './test-identity.js'
+
+/**
+ * What changes around a payroll that went out already (#348), each case in a
+ * business of its own: how somebody is paid, when they left, a sickness
+ * entered late or deleted, a month left out. In every one of them an hour
+ * could be paid twice or never.
+ */
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+
+type Body = Record<string, unknown>
+
+interface Line {
+  kind: string
+  on: string | null
+  minutes: number
+  halfDays: number
+  count: number
+}
+
+interface Person {
+  name: string
+  balanceMinutes: number | null
+  payoutMinutes: number
+  lines: Line[]
+  corrections: { month: string; lines: Line[] }[]
+}
+
+interface Month {
+  gaps: string[]
+  blocked: string | null
+  unfiled: { name: string; minutes: number }[]
+  exported: { files: string[] } | null
+  people: Person[]
+}
+
+const everyDay = `monday_minutes, tuesday_minutes, wednesday_minutes, thursday_minutes, friday_minutes`
+
+const numbers = {
+  program: 'lodas',
+  adviserNumber: 28_547,
+  clientNumber: 17,
+  wageTypes: { work: 440, overtime: 441, vacation: 450, sickness: 451, public_holiday: 452 },
+}
+
+/** A business with one person, eight hours on every weekday from a day on. */
+async function business(
+  change: {
+    readonly program?: 'lodas' | 'lohn_und_gehalt'
+    readonly from?: string
+    readonly access?: boolean
+  } = {},
+) {
+  const id = newId<'tenant'>() as TenantId
+  const user = `jonas-${id.slice(-12)}`
+  const owner = as(id, 'owner')
+
+  async function call(
+    method: 'get' | 'post' | 'put' | 'delete',
+    path: string,
+    status: number,
+    body: Body = {},
+  ): Promise<Body> {
+    const answer = await request(app.getHttpServer())
+      [method](path)
+      .set('x-test-identity', owner)
+      .send(method === 'get' ? undefined : body)
+
+    expect([answer.status, path, answer.body]).toEqual([status, path, expect.anything()])
+
+    return { ...(answer.body as Body), text: answer.text }
+  }
+
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [id, 'Elektro Nord GmbH'])
+  await admin.query('insert into auth_users (id, name, email) values ($1, $2, $3)', [
+    user,
+    'Jonas Monteur',
+    `${user}@example.de`,
+  ])
+  await admin.query(
+    `insert into memberships (tenant_id, user_id, roles) values ($1, 'test', '{owner}'), ($1, $2, '{technician}')`,
+    [id, user],
+  )
+
+  const { rows } = await admin.query<{ id: string }>(
+    "insert into people (tenant_id, name, user_id) values ($1, 'Jonas Monteur', $2) returning id",
+    [id, change.access === false ? null : user],
+  )
+  const person = String(rows[0]?.id)
+
+  await admin.query(
+    `insert into working_times (tenant_id, person_id, valid_from, ${everyDay})
+       values ($1, $2, $3, 480, 480, 480, 480, 480)`,
+    [id, person, change.from ?? '2025-01-01'],
+  )
+  await call('put', '/payroll/settings', 204, { ...numbers, program: change.program ?? 'lodas' })
+  await call('put', `/payroll/people/${person}`, 204, { personnelNumber: 1_001 })
+
+  return {
+    id,
+    person,
+    call,
+    /** Records a span of time, in the clock of Germany. */
+    async worked(from: string, until: string) {
+      const client = await admin.connect()
+
+      try {
+        await client.query('begin')
+        await client.query("select set_config('app.user_id', $1, true)", [user])
+        await client.query(
+          `insert into time_entries (tenant_id, user_id, kind, started_at, ended_at)
+             values ($1, $2, 'work', $3::timestamp at time zone 'Europe/Berlin', $4::timestamp at time zone 'Europe/Berlin')`,
+          [id, user, from, until],
+        )
+        await client.query('commit')
+      } finally {
+        client.release()
+      }
+    },
+    absent: (
+      kind: 'vacation' | 'sickness',
+      first: string,
+      last = first,
+      half: 'starts_at_noon' | 'ends_at_noon' | null = null,
+    ) =>
+      admin.query(
+        `insert into absences (tenant_id, person_id, kind, state, first_day, last_day${half === null ? '' : `, ${half}`})
+           values ($1, $2, $3, 'approved', $4, $5${half === null ? '' : ', true'})`,
+        [id, person, kind, first, last],
+      ),
+    /** Deletes the absences as the run of the deletion concept does, past what keeps them. */
+    async erased() {
+      const client = await admin.connect()
+
+      try {
+        await client.query('begin')
+        await client.query('set local session_replication_role = replica')
+        await client.query('delete from absences where person_id = $1', [person])
+        await client.query('commit')
+      } finally {
+        client.release()
+      }
+    },
+    async month(of: string) {
+      const answer = (await call('get', `/payroll/months/${of}`, 200)) as unknown as Month
+
+      return { ...answer, person: answer.people.find((each) => each.name === 'Jonas Monteur') }
+    },
+    out: (of: string, status = 204) => call('post', `/payroll/months/${of}/export`, status),
+    file: async (of: string, name: string) =>
+      String((await call('get', `/payroll/months/${of}/files/${name}`, 200)).text).split('\r\n'),
+  }
+}
+
+const short = (lines: readonly Line[] | undefined) =>
+  lines?.map((each) => [each.kind, each.on, each.minutes, each.halfDays])
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  await admin.query(
+    "insert into auth_users (id, name, email) values ('test', 'Petra Prüfer', 'petra@example.de')",
+  )
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [ApiModule.create(database, identities)],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-09T10:00:00Z') })
+})
+
+afterEach(() => {
+  vi.setSystemTime(new Date('2026-12-09T10:00:00Z'))
+})
+
+afterAll(async () => {
+  vi.useRealTimers()
+  await app.close()
+  await database.close()
+  await admin.end()
+})
+
+describe('a change to how somebody is paid', () => {
+  it('tells no month before anew, also one the salary had nothing to tell in', async () => {
+    const of = await business()
+
+    await of.call('put', `/payroll/people/${of.person}`, 204, {
+      personnelNumber: 1_001,
+      salaried: true,
+    })
+    await of.out('2026-10')
+    expect((await of.month('2026-10')).person?.lines).toEqual([])
+    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: 1_001 })
+
+    const { person } = await of.month('2026-11')
+
+    expect(person?.corrections).toEqual([])
+    expect(short(person?.lines)).toEqual([['work', null, 21 * 480, 0]])
+  })
+
+  it('keeps the hours of a leave entered late for a month paid by the hour', async () => {
+    const of = await business()
+
+    await of.out('2026-10')
+    await of.call('put', `/payroll/people/${of.person}`, 204, {
+      personnelNumber: 1_001,
+      salaried: true,
+    })
+    await of.absent('vacation', '2026-10-06')
+    // Now a salary needs no kind of pay for a leave, and that month still does.
+    await of.call('put', '/payroll/settings', 204, { ...numbers, wageTypes: { work: 440 } })
+    expect((await of.month('2026-11')).gaps).toEqual(['Ohne Lohnart: Urlaub.'])
+    await of.call('put', '/payroll/settings', 204, { ...numbers })
+    await of.out('2026-11')
+
+    expect(
+      (await of.file('2026-11', 'LODAS_17_2026-11.txt')).filter((row) => row.startsWith('2;01.')),
+    ).toEqual([
+      '2;01.11.2026;01.10.2026;1001;440;1;-8,00;',
+      '2;01.11.2026;01.10.2026;1001;450;1;8,00;',
+      '2;01.11.2026;01.10.2026;1001;;71;1,0;',
+    ])
+  })
+})
+
+describe('somebody who left', () => {
+  const left = (of: { person: string }, on: string) =>
+    admin.query('update people set left_on = $2 where id = $1', [of.person, on])
+
+  it('is still paid overtime in a month after, and the payroll hears of it', async () => {
+    const of = await business({ from: '2026-09-28' })
+
+    for (const day of ['28', '29', '30']) {
+      await of.worked(`2026-09-${day} 07:00`, `2026-09-${day} 17:00`)
+    }
+
+    await left(of, '2026-09-30')
+    await of.out('2026-09')
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
+      minutes: 360,
+    })
+
+    const { person } = await of.month('2026-10')
+
+    expect(short(person?.lines)).toEqual([['overtime', null, 360, 0]])
+    expect(person?.balanceMinutes).toBe(0)
+  })
+
+  it('before the first month that went out takes all of it back, and the month stays', async () => {
+    const of = await business()
+
+    await of.out('2026-10')
+    await left(of, '2026-09-30')
+    expect(short((await of.month('2026-10')).person?.lines)).toEqual([['work', null, 22 * 480, 0]])
+    expect((await of.month('2026-11')).person?.corrections).toMatchObject([
+      { month: '2026-10', lines: [{ kind: 'work', minutes: -22 * 480, count: -1 }] },
+    ])
+  })
+})
+
+describe('a sickness', () => {
+  it('deleted under the deletion concept is no change to its month', async () => {
+    const of = await business()
+
+    vi.setSystemTime(new Date('2026-01-10T10:00:00Z'))
+    await of.absent('sickness', '2025-12-03')
+    await of.out('2025-12')
+    await of.erased()
+    // As long as it could not be due yet, its going is a change.
+    vi.setSystemTime(new Date('2026-11-30T10:00:00Z'))
+    expect((await of.month('2026-01')).person?.corrections).toHaveLength(1)
+    vi.setSystemTime(new Date('2026-12-01T10:00:00Z'))
+    expect((await of.month('2026-01')).person?.corrections).toEqual([])
+  })
+
+  it('entered late has no gap at the weekend, and one taken out is gone', async () => {
+    const of = await business({ program: 'lohn_und_gehalt' })
+
+    await of.absent('vacation', '2026-10-06')
+    await of.out('2026-10')
+    await admin.query('update absences set deleted_at = now() where person_id = $1', [of.person])
+    await of.absent('sickness', '2026-10-09', '2026-10-12')
+    await of.out('2026-11')
+
+    const file = await of.file('2026-11', 'LohnUndGehalt_17_2026-10_Nachtrag.txt')
+
+    expect(file.slice(0, 5)).toEqual([
+      '28547;17;10/2026',
+      '1001;9;K;451;8,00;1,00;;;;;;',
+      '1001;10;K;;;;;;;;;',
+      '1001;11;K;;;;;;;;;',
+      '1001;12;K;451;8,00;1,00;;;;;;',
+    ])
+    expect(file.join('\n')).not.toContain(';U;')
+    // Told once, it is not told again.
+    vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
+    expect((await of.month('2026-12')).person?.corrections).toEqual([])
+  })
+
+  it('on the one half of a day and leave on the other make one day', async () => {
+    const of = await business()
+
+    await of.absent('vacation', '2026-10-06', '2026-10-06', 'ends_at_noon')
+    await of.absent('sickness', '2026-10-06', '2026-10-06', 'starts_at_noon')
+    // Both on the same half are that half, and it is the sickness.
+    await of.absent('vacation', '2026-10-07', '2026-10-07', 'ends_at_noon')
+    await of.absent('sickness', '2026-10-07', '2026-10-07', 'ends_at_noon')
+
+    expect(short((await of.month('2026-10')).person?.lines)).toEqual([
+      ['work', null, 22 * 480 - 480 - 240, 0],
+      ['sickness', '2026-10-06', 240, 1],
+      ['vacation', '2026-10-06', 240, 1],
+      ['sickness', '2026-10-07', 240, 1],
+    ])
+  })
+})
+
+describe('the months', () => {
+  it('go out one after the other, so that none is forgotten', async () => {
+    const of = await business()
+
+    await of.out('2026-09')
+    expect((await of.out('2026-11', 422)).message).toBe('Zuerst ist Oktober 2026 an der Reihe.')
+    expect((await of.month('2026-11')).blocked).toContain('Oktober 2026')
+    await of.out('2026-10')
+    await of.out('2026-11')
+  })
+
+  it('after a long time begin with January of last year, and nothing stands in the way', async () => {
+    const of = await business()
+
+    vi.setSystemTime(new Date('2024-06-10T10:00:00Z'))
+    await admin.query('update working_times set valid_from = $2 where person_id = $1', [
+      of.person,
+      '2024-01-01',
+    ])
+    await of.out('2024-05')
+    vi.setSystemTime(new Date('2026-12-09T10:00:00Z'))
+    expect((await of.out('2025-02', 422)).message).toBe('Zuerst ist Januar 2025 an der Reihe.')
+    await of.out('2025-01')
+  })
+})
+
+describe('the hours', () => {
+  it('recorded before the first agreed ones are paid as recorded', async () => {
+    const of = await business({ from: '2026-10-15' })
+
+    await of.worked('2026-10-05 08:00', '2026-10-05 16:00')
+    await of.worked('2026-10-06 08:00', '2026-10-06 14:00')
+    // Within the account it is the agreed ones again, whatever was recorded.
+    await of.worked('2026-10-15 08:00', '2026-10-15 20:00')
+
+    expect(short((await of.month('2026-10')).person?.lines)).toEqual([
+      ['work', null, 480 + 360 + 12 * 480, 0],
+    ])
+  })
+
+  it('that belong to no file are named before the month goes out', async () => {
+    const of = await business({ from: '2026-12-01' })
+
+    await of.worked('2026-11-10 08:00', '2026-11-10 16:00')
+    expect(await of.month('2026-11')).toMatchObject({ unfiled: [], person: {} })
+    await admin.query('update people set user_id = null where id = $1', [of.person])
+    expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
+    expect((await of.month('2026-10')).unfiled).toEqual([])
+  })
+
+  it('agreed with somebody without an access go out as well, and they have no account', async () => {
+    const of = await business({ access: false })
+    const { person } = await of.month('2026-10')
+
+    expect(short(person?.lines)).toEqual([['work', null, 22 * 480, 0]])
+    expect(person?.balanceMinutes).toBeNull()
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, { minutes: 60 })
+  })
+
+  it('of the account are paid out once, also in an earlier month after a later one', async () => {
+    const of = await business({ from: '2026-09-28' })
+
+    for (const day of ['28', '29', '30']) {
+      await of.worked(`2026-09-${day} 07:00`, `2026-09-${day} 17:00`)
+    }
+
+    // October is worked as agreed: the six hours of September are still there at its end.
+    for (let day = 1; day <= 30; day += 1) {
+      const on = `2026-10-${String(day).padStart(2, '0')}`
+
+      if (![0, 6].includes(new Date(`${on}T00:00:00Z`).getUTCDay())) {
+        await of.worked(`${on} 08:00`, `${on} 16:00`)
+      }
+    }
+
+    const payout = (month: string, minutes: number, status = 204) =>
+      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, { minutes })
+
+    await payout('2026-10', 300)
+    await payout('2026-09', 61, 422)
+    await payout('2026-09', 60)
+    expect((await of.month('2026-10')).person?.balanceMinutes).toBe(0)
+    // At the same time only one of two gets the same hours, also where no
+    // settings are there that would hold them apart.
+    await admin.query('delete from payroll_settings where tenant_id = $1', [of.id])
+    await payout('2026-09', 0)
+    await payout('2026-10', 0)
+
+    const first = heldOpen(database, of.id, (tx) =>
+      setPayout(tx, of.id, '2026-09', of.person, 360, '2026-12-09' as IsoDate),
+    )
+
+    await first.open
+
+    const second = payout('2026-10', 360, 422)
+
+    await untilWaiting(admin, second)
+    first.release()
+    await first.done
+    await second
+  })
+
+  it('paid out of a month go out with it, before any later month', async () => {
+    const of = await business({ from: '2026-09-28' })
+    const payout = (month: string, minutes: number, status = 204) =>
+      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, { minutes })
+
+    for (const day of ['28', '29', '30']) {
+      await of.worked(`2026-09-${day} 07:00`, `2026-09-${day} 17:00`)
+    }
+
+    await payout('2026-09', 240)
+    expect((await of.month('2026-10')).blocked).toBe('Zuerst ist September 2026 an der Reihe.')
+    await of.out('2026-10', 422)
+    await of.out('2026-09')
+    expect(short((await of.month('2026-09')).person?.lines)).toContainEqual([
+      'overtime',
+      null,
+      240,
+      0,
+    ])
+  })
+
+  it('paid out long after somebody left go out as well', async () => {
+    const of = await business({ from: '2026-06-01' })
+
+    await of.worked('2026-06-06 08:00', '2026-06-06 18:00')
+    await of.absent('vacation', '2026-06-01', '2026-06-30')
+    await admin.query("update people set left_on = '2026-06-30' where id = $1", [of.person])
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, { minutes: 60 })
+    expect(short((await of.month('2026-10')).person?.lines)).toEqual([['overtime', null, 60, 0]])
+  })
+
+  it('are not paid out of a month the payroll hears nothing of any more', async () => {
+    const of = await business({ from: '2025-09-01' })
+    const payout = (month: string, status: number) =>
+      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, { minutes: 60 })
+
+    await of.worked('2025-09-06 08:00', '2025-09-06 18:00')
+    await admin.query(
+      `insert into absences (tenant_id, person_id, kind, state, first_day, last_day)
+         values ($1, $2, 'vacation', 'approved', '2025-09-01', '2026-12-31')`,
+      [of.id, of.person],
+    )
+
+    // Before the first month that went out.
+    vi.setSystemTime(new Date('2025-12-09T10:00:00Z'))
+    await of.out('2025-11')
+    await payout('2025-10', 422)
+    await payout('2025-11', 204)
+    // And a year after its month went out.
+    vi.setSystemTime(new Date('2026-11-01T10:00:00Z'))
+    await payout('2025-11', 422)
+  })
+})

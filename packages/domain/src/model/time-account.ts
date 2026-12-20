@@ -9,7 +9,7 @@ import {
 } from '@opengewerk/platform-domain'
 
 import { berlinDay, hoursText } from '../rules/working-time.js'
-import { type Absence, type AbsenceSpan, halvesOn } from './absence.js'
+import { type Absence, type AbsenceSpan, halvesCovered } from './absence.js'
 import { daysFrom } from './holiday.js'
 import { effectiveEntries, minutesBetween, type TimeEntryKind } from './time-entry.js'
 
@@ -60,10 +60,21 @@ export function agreedMinutesOn(times: readonly Week[], on: IsoDate): number {
   return time === null || weekday === undefined ? 0 : time[weekdayMinutes[weekday]]
 }
 
+/** The minutes of the halves of a day. Of an uneven number the morning has the one more. */
+export function minutesOfHalves(
+  agreed: number,
+  halves: { readonly morning: boolean; readonly afternoon: boolean },
+): number {
+  const morning = Math.ceil(agreed / 2)
+
+  return (halves.morning ? morning : 0) + (halves.afternoon ? agreed - morning : 0)
+}
+
 /**
  * The target of a day: the agreed minutes, nothing on a public holiday, and
  * less by each half of the day somebody was away with approved leave or sick.
- * Leave and a sickness on the same half take that half once.
+ * Leave and a sickness on the same half take that half once, and on the two
+ * halves of a day the whole of it.
  */
 export function targetOn(
   times: readonly Week[],
@@ -77,15 +88,19 @@ export function targetOn(
     return 0
   }
 
-  let halves = 0
+  let morning = false
+  let afternoon = false
 
   for (const absence of away) {
     if (absence.state === 'approved') {
-      halves = Math.max(halves, halvesOn(absence, on))
+      const covered = halvesCovered(absence, on)
+
+      morning ||= covered.morning
+      afternoon ||= covered.afternoon
     }
   }
 
-  return halves >= 2 ? 0 : halves === 1 ? Math.round(agreed / 2) : agreed
+  return agreed - minutesOfHalves(agreed, { morning, afternoon })
 }
 
 /** Work and travel of each day from the entries that count, by the day an entry begins in Germany. */

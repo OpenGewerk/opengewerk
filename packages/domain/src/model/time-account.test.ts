@@ -122,7 +122,16 @@ describe('the target of a day (#289)', () => {
       target('2026-11-02', afternoon),
       target('2026-11-03', afternoon),
       target('2026-11-02', both),
-    ]).toEqual([240, 0, 0])
+      // Leave until noon and sick from noon on are the whole day as well.
+      target('2026-11-02', [
+        absence('vacation', 'approved', '2026-11-02', '2026-11-02', { endsAtNoon: true }),
+        absence('sickness', 'approved', '2026-11-02', '2026-11-02', { startsAtNoon: true }),
+      ]),
+      target('2026-11-02', [
+        absence('vacation', 'approved', '2026-11-02', '2026-11-02', { endsAtNoon: true }),
+        absence('sickness', 'approved', '2026-11-02', '2026-11-02', { endsAtNoon: true }),
+      ]),
+    ]).toEqual([240, 0, 0, 0, 240])
   })
 
   it('adds up to the months of the board "Zeiterfassung mit Zeitkonto"', () => {

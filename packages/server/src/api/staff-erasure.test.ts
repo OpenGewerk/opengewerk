@@ -141,6 +141,9 @@ async function kraft(withLaterYears = true): Promise<Fixture> {
      insert into working_times (tenant_id, person_id, valid_from, monday_minutes, tuesday_minutes)
        values ('${north}', '${id}', '${String(oldYear - 3)}-03-01', 480, 480);
      insert into person_work_states (tenant_id, person_id, state) values ('${north}', '${id}', 'DE-NW');
+     insert into nights_away (tenant_id, person_id, night_of, created_at)
+       values ('${north}', '${id}', '${String(oldYear)}-05-04', '${String(oldYear)}-05-05 09:00+02');
+     insert into payroll_people (tenant_id, person_id, personnel_number) values ('${north}', '${id}', 4711);
      insert into files (tenant_id, sha256, size_bytes, media_type)
        values ('${north}', '${certificate}', 12, 'application/pdf'),
               ('${north}', '${earlierCertificate}', 12, 'application/pdf');
@@ -181,6 +184,7 @@ async function kraft(withLaterYears = true): Promise<Fixture> {
      set local session_replication_role = replica;
      update absences set updated_at = created_at where person_id = '${id}';
      update leave_entitlements set updated_at = created_at where person_id = '${id}';
+     update nights_away set updated_at = created_at where person_id = '${id}';
      update time_entries set updated_at = created_at where tenant_id = '${north}' and user_id = 'kurt';
      update on_call_shifts set updated_at = created_at where tenant_id = '${north}' and user_id = 'kurt';
      commit;`,
@@ -406,7 +410,8 @@ beforeEach(async () => {
      delete from deadlines; delete from tasks; delete from time_entries; delete from on_call_shifts;
      delete from absences; delete from leave_entitlements; delete from location_consents;
      delete from replaced_certificates; delete from qualifications; delete from working_times;
-     delete from person_work_states; delete from people; delete from files;
+     delete from person_work_states; delete from nights_away; delete from payroll_people;
+     delete from overtime_payouts; delete from payroll_lines; delete from payroll_exports; delete from people; delete from files;
      delete from document_snapshots; delete from documents; delete from customers;
      delete from article_imports; delete from suppliers;
      commit;`,

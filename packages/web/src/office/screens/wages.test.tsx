@@ -1,0 +1,324 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { InRouter } from '../../app/in-router.js'
+import { aTenantChoice } from '../../session/test-tenants.js'
+import type { WageMonth } from '../../session/wages.js'
+import { WageSupplementsScreen } from './wage-supplements.js'
+import { WagesScreen } from './wages.js'
+
+/** The wages of a month and what the business pays on top (#347), on the screen. */
+
+vi.mock('@opengewerk/platform-web/sync', async (original) => ({
+  ...(await original<typeof import('@opengewerk/platform-web/sync')>()),
+  useSyncStatus: () => ({ online: true }),
+}))
+
+const november: WageMonth = {
+  month: '2026-11',
+  policySet: true,
+  state: 'DE-BW',
+  people: [
+    {
+      personId: 'p-1',
+      name: 'Jonas Monteur',
+      workMinutes: 9_600,
+      travelMinutes: 300,
+      supplements: [
+        { kind: 'night', basisPoints: 3_000, taxFreeBasisPoints: 2_500, minutes: 150 },
+        { kind: 'emergency', basisPoints: 2_000, taxFreeBasisPoints: 0, minutes: 60 },
+      ],
+      daysAway: [
+        {
+          on: '2026-11-03' as never,
+          minutes: 570,
+          stay: 'none',
+          allowanceCents: 1_400,
+          limited: false,
+          abroad: false,
+          paidCents: 2_000,
+          taxFreeCents: 1_400,
+        },
+        {
+          on: '2026-11-04' as never,
+          minutes: 570,
+          stay: 'none',
+          allowanceCents: 0,
+          limited: true,
+          abroad: false,
+          paidCents: 2_000,
+          taxFreeCents: 0,
+        },
+      ],
+      nights: ['2026-11-10' as never],
+    },
+    {
+      personId: 'p-2',
+      name: 'Lena Planung',
+      workMinutes: 0,
+      travelMinutes: 0,
+      supplements: [],
+      daysAway: [],
+      nights: [],
+    },
+  ],
+}
+
+let calls: { readonly method: string; readonly path: string; readonly body: unknown }[]
+let answers: Map<string, unknown>
+/** The settings the server does not take just now. */
+let refused: Set<string>
+
+function signedInAs(rights: readonly string[]) {
+  answers.set('/api/auth/get-session', {
+    user: { id: 'u-1', email: 'buero@nord.example.de', name: 'Britta Büro' },
+    session: { activeTenantId: 't-1' },
+  })
+  answers.set('/auth/tenants', [aTenantChoice(['office'], { rights: [...rights] })])
+}
+
+let client: QueryClient
+
+function shown(screenOf: React.ReactNode) {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  return render(
+    <QueryClientProvider client={client}>
+      <InRouter>{screenOf}</InRouter>
+    </QueryClientProvider>,
+  )
+}
+const sent = (method: string) => calls.filter((call) => call.method === method)
+
+beforeEach(() => {
+  calls = []
+  refused = new Set()
+  answers = new Map<string, unknown>([
+    ['/wages/2026-11', november],
+    ['/settings/parameters', []],
+  ])
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-09T10:00:00Z') })
+  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+
+    calls.push({
+      method,
+      path,
+      body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
+    })
+
+    const body: { readonly key?: string } =
+      typeof init?.body === 'string' ? (JSON.parse(init.body) as { key?: string }) : {}
+
+    if (refused.has(body.key ?? '')) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ message: 'Gerade nicht.' }), { status: 422 }),
+      )
+    }
+
+    const answer = method === 'GET' ? answers.get(path) : {}
+
+    return Promise.resolve(
+      method === 'PUT' || method === 'DELETE'
+        ? new Response(null, { status: 204 })
+        : new Response(JSON.stringify(answer ?? {}), { status: answer === undefined ? 404 : 200 }),
+    )
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('the wages of a month', () => {
+  it('begin with the month that is over, with what is paid and what of it is free of tax', async () => {
+    signedInAs(['time.read', 'absence.write'])
+    shown(<WagesScreen />)
+
+    const person = within(await screen.findByRole('region', { name: 'Jonas Monteur' }))
+    const table = within(person.getByRole('table', { name: /Zuschläge/ }))
+
+    expect(table.getByRole('row', { name: /^Nacht 2:30 Std\. 30 % 25 %$/ })).toBeTruthy()
+    expect(table.getByRole('row', { name: /^Notdienst 1:00 Std\. 20 % 0 %$/ })).toBeTruthy()
+    expect(person.getByText(/Auslöse 40,00\s€, davon steuerfrei 14,00\s€/)).toBeTruthy()
+    expect(person.getByText('Länger als drei Monate am selben Ort')).toBeTruthy()
+    expect(screen.getByText('Ohne Einträge in diesem Monat: Lena Planung.')).toBeTruthy()
+  })
+
+  it('take the nights between arrival and departure, and one out again', async () => {
+    signedInAs(['time.read', 'absence.write'])
+    shown(<WagesScreen />)
+
+    const person = within(await screen.findByRole('region', { name: 'Jonas Monteur' }))
+    const user = userEvent.setup()
+    const add = screen.getByRole('button', { name: 'Eintragen' })
+
+    await user.type(screen.getByLabelText('Anreise'), '2026-11-17')
+    await user.type(screen.getByLabelText('Abreise'), '2026-11-17')
+    await user.click(add)
+    expect(screen.getByRole('alert').textContent).toContain('wer auswärts übernachtet hat')
+    await user.selectOptions(screen.getByLabelText('Person'), 'Lena Planung')
+    await user.click(add)
+    expect(screen.getByRole('alert').textContent).toBe('Die Abreise liegt nach der Anreise.')
+    await user.clear(screen.getByLabelText('Abreise'))
+    await user.type(screen.getByLabelText('Abreise'), '2026-11-19')
+    await user.click(add)
+    await waitFor(() => {
+      expect(sent('PUT').map((call) => call.path)).toEqual([
+        '/wages/people/p-2/nights/2026-11-17',
+        '/wages/people/p-2/nights/2026-11-18',
+      ])
+    })
+    await user.click(
+      await person.findByRole('button', { name: 'Übernachtung vom 10.11.2026 entfernen' }),
+    )
+    await waitFor(() => {
+      expect(sent('DELETE').map((call) => call.path)).toEqual([
+        '/wages/people/p-1/nights/2026-11-10',
+      ])
+    })
+  })
+
+  it('show the nights to whoever may only read them, and nothing to nobody else', async () => {
+    signedInAs(['time.read'])
+    shown(<WagesScreen />)
+
+    const person = within(await screen.findByRole('region', { name: 'Jonas Monteur' }))
+
+    expect(person.getByText('10.11. auf 11.11.')).toBeTruthy()
+    expect(person.queryByRole('button')).toBeNull()
+    expect(screen.queryByLabelText('Anreise')).toBeNull()
+    cleanup()
+    signedInAs(['job.read'])
+    shown(<WagesScreen />)
+    expect(await screen.findByText(/kommt aus den Arbeitszeiten aller/)).toBeTruthy()
+    expect(sent('GET').filter((call) => call.path === '/wages/2026-11')).toHaveLength(1)
+  })
+
+  it('say what is missing: the settings of the business, and the state for its holidays', async () => {
+    signedInAs(['time.read'])
+    answers.set('/wages/2026-11', { ...november, policySet: false, state: null })
+    shown(<WagesScreen />)
+    expect(
+      (await screen.findByRole('link', { name: 'Einstellungen, Lohnzuschläge' })).getAttribute(
+        'href',
+      ),
+    ).toBe('/einstellungen/lohnzuschlaege')
+    expect(screen.getByText(/Ohne Bundesland ist kein Tag ein Feiertag/)).toBeTruthy()
+  })
+})
+
+describe('what the business pays on top', () => {
+  it('is sent from the beginning of the month that is over the first time, only what was changed', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText('Nacht'), '25')
+    await user.type(screen.getByLabelText(/^Auslöse ohne Übernachtung/), '14,00')
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toContain('01.11.2026')
+    expect(sent('POST').map((call) => call.body)).toEqual([
+      { key: 'wage.night_basis_points', from: '2026-11-01', value: 2_500, note: null },
+      { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_400, note: null },
+      { key: 'wage.only_highest', from: '2026-11-01', value: 1, note: null },
+    ])
+  })
+
+  it('goes on from the same day where it broke off halfway', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText('Nacht'), '25')
+    await user.type(screen.getByLabelText(/^Auslöse ohne Übernachtung/), '14,00')
+    refused.add('wage.away_day_cents')
+    // The first one is kept by then, and would let the next begin with this month.
+    answers.set('/settings/parameters', [
+      {
+        key: 'wage.night_basis_points',
+        value: 2_500,
+        validFrom: '2026-11-01',
+        validUntil: null,
+        note: null,
+      },
+    ])
+
+    const loaded = () => client.getQueryData(['parameters'])
+
+    expect(loaded()).toEqual([])
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    await waitFor(() => {
+      expect(loaded()).toHaveLength(1)
+    })
+    refused.clear()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toContain('01.11.2026')
+    // The one that went through, the one that was refused, and that one again.
+    expect(sent('POST').map((call) => call.body)).toMatchObject([
+      { key: 'wage.night_basis_points', from: '2026-11-01' },
+      { key: 'wage.away_day_cents', from: '2026-11-01' },
+      { key: 'wage.away_day_cents', from: '2026-11-01' },
+    ])
+  })
+
+  it('is emptied as nothing paid, and a time as the night of the law, from this month on', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    answers.set(
+      '/settings/parameters',
+      [
+        ['wage.night_late_basis_points', 4_000],
+        ['wage.sunday_basis_points', 0],
+        ['wage.night_until_minute', 300],
+      ].map(([key, value]) => ({
+        key,
+        value,
+        validFrom: '2026-01-01',
+        validUntil: null,
+        note: null,
+      })),
+    )
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+
+    expect((await screen.findByLabelText<HTMLInputElement>('Sonntag')).value).toBe('')
+    await user.clear(screen.getByLabelText('Nacht, 0 bis 4 Uhr'))
+    await user.clear(screen.getByLabelText('bis'))
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('status')
+    expect(sent('POST').map((call) => call.body)).toEqual([
+      { key: 'wage.night_late_basis_points', from: '2026-12-01', value: 0, note: null },
+      { key: 'wage.night_until_minute', from: '2026-12-01', value: 360, note: null },
+    ])
+  })
+
+  it('says which field it cannot read, and sends nothing then', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const from = await screen.findByLabelText('Nacht von')
+
+    await user.clear(from)
+    await user.type(from, 'abends')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('„Nacht von“')
+    expect(sent('POST')).toEqual([])
+  })
+
+  it('is read and not changed without the right', async () => {
+    signedInAs(['settings.read'])
+    shown(<WageSupplementsScreen />)
+    expect((await screen.findByLabelText<HTMLInputElement>('Sonntag')).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull()
+  })
+})

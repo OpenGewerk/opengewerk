@@ -875,6 +875,60 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       carried_half_days: 'Übertrag in halben Tagen',
     },
   },
+  payroll_settings: {
+    label: 'Einstellungen für die Lohnabrechnung',
+    fields: {
+      program: 'Lohnprogramm',
+      adviser_number: 'Beraternummer',
+      client_number: 'Mandantennummer',
+      wage_types: 'Lohnarten',
+    },
+  },
+  payroll_people: {
+    label: 'Angaben für die Lohnabrechnung',
+    fields: {
+      person_id: 'Person',
+      personnel_number: 'Personalnummer',
+      salaried: 'Gehalt statt Stundenlohn',
+    },
+  },
+  overtime_payouts: {
+    label: 'Ausgezahlte Überstunden',
+    fields: {
+      person_id: 'Person',
+      month: 'Monat',
+      minutes: 'Minuten',
+    },
+  },
+  payroll_exports: {
+    label: 'Monat an die Lohnabrechnung',
+    fields: {
+      month: 'Monat',
+    },
+  },
+  payroll_lines: {
+    label: 'Zeile für die Lohnabrechnung',
+    fields: {
+      export_id: 'Übergabe',
+      person_id: 'Person',
+      for_month: 'Für den Monat',
+      kind: 'Art',
+      on_day: 'Tag',
+      basis_points: 'Zuschlag',
+      minutes: 'Minuten',
+      half_days: 'Halbe Tage',
+      amount_cents: 'Betrag',
+      count: 'Anzahl',
+      salaried: 'Gehalt statt Stundenlohn',
+    },
+  },
+  nights_away: {
+    label: 'Übernachtung auswärts',
+    fields: {
+      person_id: 'Person',
+      night_of: 'Nacht vom',
+    },
+  },
   person_work_states: {
     label: 'Land der Arbeit',
     fields: {

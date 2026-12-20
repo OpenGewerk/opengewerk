@@ -1,0 +1,41 @@
+# Lohnvorbereitung
+
+Hier stehen für jeden Monat und jeden Mitarbeiter die Stunden mit Zuschlag und die Tage auswärts. Gerechnet werden sie aus der Zeiterfassung, für den, der die Löhne abrechnet.
+
+## Schritt für Schritt
+
+1. Unter [Einstellungen, Lohnzuschläge](/einstellungen/lohnzuschlaege) einmal eintragen, was der Betrieb zahlt.
+2. Den Monat oben wählen. Gezeigt wird zuerst der letzte, der vorbei ist.
+3. Hat jemand auswärts übernachtet, unten Person, Anreise und Abreise eintragen. Aus der Zeiterfassung geht das nicht hervor.
+4. Unter „An die Lohnabrechnung“ prüfen, was hinausgeht, und Überstunden eintragen, die ausgezahlt werden.
+5. „Monat übergeben“ und die Datei an die Kanzlei oder das Lohnbüro geben.
+
+## An die Lohnabrechnung
+
+Das sieht, wer Abwesenheiten pflegt. Welches Programm der Betrieb nutzt, steht unter [Einstellungen, Lohnabrechnung](/einstellungen/lohnabrechnung).
+
+- Mit Stundenlohn gehen die vereinbarten Stunden hinaus. Was darüber liegt, bleibt auf dem Zeitkonto, bis es jemand auszahlt. Ist keine Arbeitszeit vereinbart, gehen alle erfassten Stunden hinaus.
+- Ausgezahlte Überstunden verlassen das Zeitkonto am Ende des Monats. Mehr, als dort steht, lässt sich nicht auszahlen.
+- Fällt ein Feiertag in eine Krankheit oder in den Urlaub, zählt er als Feiertag.
+- Ein übergebener Monat steht fest. Ändert sich danach etwas an ihm, kommt der Unterschied als Nachtrag mit dem nächsten Monat, bis ein Jahr nach seinem Beginn. Danach löscht OpenGewerk Krankheiten, und ein Vergleich stimmt nicht mehr.
+- Die Monate gehen der Reihe nach hinaus, auch einer, in dem nichts war.
+- Zurücknehmen lässt sich nur der zuletzt übergebene Monat, und nur sinnvoll, solange ihn niemand eingelesen hat.
+- Für Lohn und Gehalt gibt es mehrere Dateien: den Monat, je eine für Nachträge und `OpenGewerk.ini`. Die INI-Datei liest die Kanzlei einmal im ASCII-Import-Assistenten ein, sie beschreibt den Aufbau.
+- Fällt in Lohn und Gehalt ein Urlaub oder eine Krankheit nachträglich ganz weg, steht im Nachtrag nur, was vom Monat bleibt. Die alten Tage bitte dort löschen.
+- Wer keinen Zugang hat, erfasst keine Zeit. Für ihn gehen die vereinbarten Stunden hinaus, ein Zeitkonto führt OpenGewerk nicht.
+- Ob nach sechs Wochen Krankheit noch Lohn gezahlt wird, prüft die Lohnabrechnung.
+
+## Gut zu wissen
+
+- „Steuerfrei bis“ ist die Grenze aus § 3b EStG. Sie gilt für einen Stundenlohn bis 50 €, in der Sozialversicherung bis 25 €. Den Lohn kennt OpenGewerk nicht, das prüft die Lohnabrechnung.
+- Von 0 bis 4 Uhr gilt der höhere Satz nur, wenn die Arbeit vor Mitternacht begonnen hat. Dann zählt sie auch noch zum Sonntag oder Feiertag davor.
+- Am Oster- und am Pfingstsonntag bleibt ein Zuschlag bis 125 % steuerfrei, auch wo sie kein gesetzlicher Feiertag sind. Gezahlt wird dort der Satz für Sonntage.
+- Auswärts ist, wer an einem Tag für einen Auftrag unterwegs war. Gezählt wird vom ersten bis zum letzten Eintrag, mit Pausen und Lücken bis zwei Stunden. Ab mehr als acht Stunden gibt es 14 € für Verpflegung, mit Übernachtung 14 € am An- und Abreisetag und 28 € an jedem ganzen Tag dazwischen.
+- Arbeitet jemand am selben Objekt an mindestens drei Tagen in der Woche, beginnt damit eine Frist von drei Monaten. Danach gibt es dort keine Pauschale mehr, bis er vier Wochen lang nicht dort war. War er am selben Tag auch woanders, zählt die Zeit dort.
+- Stellt der Betrieb das Essen, ist die Pauschale zu kürzen. Das weiß OpenGewerk nicht, bitte in der Lohnabrechnung berücksichtigen.
+- Für Tage im Ausland gelten andere Pauschalen. OpenGewerk kennt sie nicht und nennt dort keine: Den steuerfreien Teil der Auslöse trägt die Lohnabrechnung ein.
+- Eine Schicht über Mitternacht zählt als Arbeitszeit zu dem Tag, an dem sie beginnt, wie im Zeitkonto. Ihre Zuschläge zählen zu dem Tag, an dem sie anfallen.
+- Einträge ohne Auftrag zählen mit, wenn sie ohne größere Lücke an einen Auftrag anschließen, etwa das Laden am Morgen. Ein Tag nur im Betrieb ist kein Tag auswärts.
+- Ob ein Tag ein Feiertag ist, richtet sich nach dem Bundesland des Objekts. Im eigenen Bundesland zählen die örtlichen Feiertage des Betriebs an jedem Objekt, im Ausland alle Feiertage des Betriebs. Liegt ein Objekt an einem anderen Ort oder im Ausland, bitte prüfen.
+- Fahrzeit bekommt dieselben Zuschläge wie Arbeitszeit.
+- Wer keine Mitarbeiterakte oder keinen Zugang hat, steht nicht in der Liste. Hat jemand ohne Akte Zeit erfasst, nennt ihn der Hinweis über der Übergabe. Beim Inhaber ist das richtig, bei einem Mitarbeiter fehlt die Akte.

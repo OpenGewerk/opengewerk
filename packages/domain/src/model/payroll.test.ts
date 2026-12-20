@@ -1,0 +1,465 @@
+import type { IsoDate } from '@opengewerk/platform-domain'
+import { describe, expect, it } from 'vitest'
+
+import {
+  addedLines,
+  correctionOf,
+  monthAfter,
+  paidWorkMinutes,
+  payoutProblem,
+  type PayrollLine,
+  payrollLinesOf,
+  standingLines,
+} from './payroll.js'
+import {
+  payrollFiles,
+  payrollGaps,
+  payrollNotes,
+  type PayrollPerson,
+  type PayrollSettings,
+  payrollSettingsProblem,
+} from './payroll-files.js'
+
+/** The payroll of a month (#348): the lines of a person, what is told later, and the files. */
+
+const day = (on: string) => on as IsoDate
+const week = {
+  validFrom: day('2026-01-01'),
+  deletedAt: null,
+  mondayMinutes: 480,
+  tuesdayMinutes: 480,
+  wednesdayMinutes: 480,
+  thursdayMinutes: 480,
+  fridayMinutes: 360,
+  saturdayMinutes: 0,
+  sundayMinutes: 0,
+}
+const away = (
+  kind: 'vacation' | 'sickness' | 'education_leave',
+  firstDay: string,
+  lastDay: string,
+  change: { startsAtNoon?: boolean; endsAtNoon?: boolean; state?: 'requested' } = {},
+) => ({
+  kind,
+  state: change.state ?? ('approved' as const),
+  firstDay: day(firstDay),
+  lastDay: day(lastDay),
+  startsAtNoon: change.startsAtNoon ?? false,
+  endsAtNoon: change.endsAtNoon ?? false,
+})
+// October 2026: the 3rd is a Saturday, the 5th a Monday.
+const october = {
+  days: { from: day('2026-10-01'), to: day('2026-10-31') },
+  salaried: false,
+  times: [week],
+  away: [],
+  isHoliday: () => false,
+  workMinutes: 10_000,
+  payoutMinutes: 0,
+  supplements: [],
+  daysAway: [],
+}
+const short = (lines: readonly PayrollLine[]) =>
+  lines.map((each) => [each.kind, each.on, each.minutes, each.halfDays, each.cents])
+
+describe('the payroll lines of a month', () => {
+  it('pay the agreed hours, and what is beyond them only where it is paid out', () => {
+    expect(short(payrollLinesOf(october))).toEqual([['work', null, 10_000, 0, 0]])
+    expect(short(payrollLinesOf({ ...october, payoutMinutes: 300 }))).toEqual([
+      ['work', null, 10_000, 0, 0],
+      ['overtime', null, 300, 0, 0],
+    ])
+  })
+
+  it('are the agreed hours of the account, and what was recorded on the days outside of it', () => {
+    const on = (target: number, worked: number) => ({
+      on: day('2026-10-15'),
+      targetMinutes: target,
+      workedMinutes: worked,
+      counted: true,
+    })
+
+    expect(paidWorkMinutes([on(480, 600), on(480, 300)], 900)).toBe(960)
+    expect(paidWorkMinutes([on(0, 0), on(480, 480)], 900)).toBe(900)
+    expect(paidWorkMinutes([], 10_500)).toBe(10_500)
+  })
+
+  it('tell a salary neither its hours nor its holidays, but its days off and its overtime', () => {
+    expect(
+      short(
+        payrollLinesOf({
+          ...october,
+          salaried: true,
+          payoutMinutes: 120,
+          isHoliday: (on) => on === '2026-10-06',
+          away: [away('vacation', '2026-10-05', '2026-10-06')],
+        }),
+      ),
+    ).toEqual([
+      ['overtime', null, 120, 0, 0],
+      ['vacation', '2026-10-05', 480, 2, 0],
+    ])
+  })
+
+  it('pay a holiday as one, also to who is sick, and nothing on a day nobody works', () => {
+    expect(
+      short(
+        payrollLinesOf({
+          ...october,
+          workMinutes: 0,
+          isHoliday: (on) => on === '2026-10-03' || on === '2026-10-06',
+          away: [away('sickness', '2026-10-06', '2026-10-06')],
+        }),
+      ),
+    ).toEqual([['public_holiday', '2026-10-06', 480, 2, 0]])
+  })
+
+  it('give a sickness its half before leave, and its days without work as well', () => {
+    expect(
+      short(
+        payrollLinesOf({
+          ...october,
+          workMinutes: 0,
+          away: [
+            away('vacation', '2026-10-08', '2026-10-12'),
+            away('sickness', '2026-10-09', '2026-10-11', { startsAtNoon: true }),
+            away('education_leave', '2026-10-14', '2026-10-14', { state: 'requested' }),
+          ],
+        }),
+      ),
+    ).toEqual([
+      ['vacation', '2026-10-08', 480, 2, 0],
+      ['sickness', '2026-10-09', 180, 1, 0],
+      ['vacation', '2026-10-09', 180, 1, 0],
+      ['sickness', '2026-10-10', 0, 0, 0],
+      ['sickness', '2026-10-11', 0, 0, 0],
+      ['vacation', '2026-10-12', 480, 2, 0],
+    ])
+  })
+
+  it('give the two halves of an uneven day no minute more than it has', () => {
+    const monday = {
+      ...october,
+      times: [{ ...week, mondayMinutes: 465 }],
+      workMinutes: 0,
+      away: [
+        away('sickness', '2026-10-12', '2026-10-12', { endsAtNoon: true }),
+        away('vacation', '2026-10-12', '2026-10-12', { startsAtNoon: true }),
+      ],
+    }
+
+    expect(short(payrollLinesOf(monday))).toEqual([
+      ['sickness', '2026-10-12', 233, 1, 0],
+      ['vacation', '2026-10-12', 232, 1, 0],
+    ])
+  })
+
+  it('keep two rates of a supplement apart, and the taxed part of the allowance', () => {
+    const daysAway = [
+      { on: day('2026-10-05'), paidCents: 2_000, taxFreeCents: 1_400 },
+      { on: day('2026-10-06'), paidCents: 1_000, taxFreeCents: 1_000 },
+    ] as never
+
+    expect(
+      payrollLinesOf({
+        ...october,
+        workMinutes: 0,
+        supplements: [
+          { kind: 'night', basisPoints: 2_500, taxFreeBasisPoints: 2_500, minutes: 60 },
+          { kind: 'night', basisPoints: 2_500, taxFreeBasisPoints: 0, minutes: 30 },
+          { kind: 'night', basisPoints: 3_000, taxFreeBasisPoints: 2_500, minutes: 10 },
+        ],
+        daysAway,
+      }).map((each) => [each.kind, each.basisPoints, each.minutes, each.cents]),
+    ).toEqual([
+      ['night', 2_500, 90, 0],
+      ['night', 3_000, 10, 0],
+      ['allowance_free', null, 0, 2_400],
+      ['allowance_taxed', null, 0, 600],
+    ])
+  })
+})
+
+const of = (kind: PayrollLine['kind'], change: Partial<PayrollLine> = {}): PayrollLine => ({
+  kind,
+  on: null,
+  basisPoints: null,
+  minutes: 0,
+  halfDays: 0,
+  cents: 0,
+  count: 1,
+  ...change,
+})
+
+describe('what is told later for a month before', () => {
+  it('is the difference, line by line, and nothing where nothing changed', () => {
+    const sick = of('sickness', { on: day('2026-10-09'), minutes: 360, halfDays: 2 })
+    const delivered = [of('work', { minutes: 10_000 }), sick]
+    const now = [of('work', { minutes: 9_700 })]
+
+    expect(correctionOf(delivered, delivered)).toEqual([])
+    expect(correctionOf(now, delivered)).toEqual([
+      of('work', { minutes: -300, count: 0 }),
+      { ...sick, minutes: -360, halfDays: -2, count: -1 },
+    ])
+    // Told once, it is not told again.
+    expect(correctionOf(now, [...delivered, ...correctionOf(now, delivered)])).toEqual([])
+    expect(
+      addedLines([of('night', { basisPoints: 2_500 }), of('night', { basisPoints: 3_000 })]),
+    ).toHaveLength(2)
+    // A Sunday of a sickness has no hours, and comes and goes all the same.
+    const sunday = of('sickness', { on: day('2026-10-11') })
+
+    expect(correctionOf([sunday], [])).toEqual([sunday])
+    expect(correctionOf([], [sunday])).toEqual([{ ...sunday, count: -1 }])
+    expect(standingLines([sunday, sick, ...correctionOf([sunday], [sunday, sick])])).toEqual([
+      sunday,
+    ])
+  })
+})
+
+describe('overtime paid out', () => {
+  it('is no more than stands on the account at the end of the month', () => {
+    expect(payoutProblem(300, 300)).toBeNull()
+    expect(payoutProblem(0, -60)).toBeNull()
+    expect(payoutProblem(301, 300)).toContain('So viele Überstunden')
+    expect(payoutProblem(1, -60)).toContain('So viele Überstunden')
+    expect(payoutProblem(1.5, 300)).toContain('Stunden und Minuten')
+  })
+
+  it('knows the month after, over the turn of a year', () => {
+    expect([monthAfter('2026-11'), monthAfter('2026-12'), monthAfter('2028-02')]).toEqual([
+      '2026-12',
+      '2027-01',
+      '2028-03',
+    ])
+  })
+})
+
+const settings: PayrollSettings = {
+  program: 'lodas',
+  adviserNumber: 28_547,
+  clientNumber: 90_909,
+  wageTypes: {
+    work: 440,
+    overtime: 441,
+    vacation: 450,
+    sickness: 451,
+    night: 442,
+    allowance_free: 460,
+  },
+}
+const anna: PayrollPerson = {
+  name: 'Anna Weber',
+  personnelNumber: 1_001,
+  salaried: false,
+  lines: [
+    of('work', { minutes: 9_610 }),
+    of('vacation', { on: day('2026-11-05'), minutes: 480, halfDays: 2 }),
+    of('vacation', { on: day('2026-11-06'), minutes: 180, halfDays: 1 }),
+    of('sickness', { on: day('2026-11-07') }),
+    of('night', { basisPoints: 2_500, minutes: 210 }),
+    of('allowance_free', { cents: 5_600 }),
+  ],
+  corrections: [
+    {
+      month: '2026-10',
+      salaried: false,
+      lines: [
+        of('work', { minutes: -480 }),
+        of('sickness', { on: day('2026-10-09'), minutes: 480, halfDays: 2 }),
+      ],
+      now: [
+        of('work', { minutes: 9_120 }),
+        of('vacation', { on: day('2026-10-02'), minutes: 480, halfDays: 2 }),
+        of('sickness', { on: day('2026-10-09'), minutes: 480, halfDays: 2 }),
+      ],
+    },
+  ],
+}
+
+describe('the file for LODAS', () => {
+  it('has a sum for each kind of pay, days without one, and the month before recalculated', () => {
+    const [file] = payrollFiles(settings, '2026-11', [anna])
+
+    expect(file?.name).toBe('LODAS_90909_2026-11.txt')
+    expect(file?.encoding).toBe('windows-1252')
+    expect(file?.text.split('\r\n')).toEqual([
+      '[Allgemein]',
+      'Ziel=LODAS',
+      'Version_SST=1.0',
+      'BeraterNr=28547',
+      'MandantenNr=90909',
+      'Feldtrennzeichen=;',
+      'Zahlenkomma=,',
+      'Datumsformat=TT.MM.JJJJ',
+      '',
+      '[Satzbeschreibung]',
+      '1;u_lod_bwd_buchung_standard;abrechnung_zeitraum#bwd;pnr#bwd;la_eigene#bwd;bs_nr#bwd;bs_wert_butab#bwd;',
+      '2;u_lod_bwd_buchung_nachber;abrechnung_zeitraum#bwd;nb_datum_mm#bwd;pnr#bwd;la_eigene#bwd;bs_nr#bwd;bs_wert_butab#bwd;',
+      '',
+      '[Bewegungsdaten]',
+      '1;01.11.2026;1001;440;1;160,17;',
+      '1;01.11.2026;1001;450;1;11,00;',
+      '1;01.11.2026;1001;;71;1,5;',
+      '1;01.11.2026;1001;442;1;3,50;',
+      '1;01.11.2026;1001;460;2;56,00;',
+      '2;01.11.2026;01.10.2026;1001;440;1;-8,00;',
+      '2;01.11.2026;01.10.2026;1001;451;1;8,00;',
+      '2;01.11.2026;01.10.2026;1001;;72;1,0;',
+      '',
+      '[Hinweisdaten]',
+      'Bewegungsdaten 2026-11 aus OpenGewerk',
+      '',
+    ])
+  })
+
+  it('tells the days off of a salary without hours, and no record it does not use', () => {
+    const [file] = payrollFiles(settings, '2026-11', [
+      { ...anna, salaried: true, lines: anna.lines.slice(1, 3), corrections: [] },
+    ])
+
+    expect(file?.text).not.toContain('nachber')
+    expect(file?.text.split('\r\n').filter((each) => each.startsWith('1;01.'))).toEqual([
+      '1;01.11.2026;1001;;71;1,5;',
+    ])
+  })
+})
+
+describe('the files for Lohn und Gehalt', () => {
+  const program = { ...settings, program: 'lohn_und_gehalt' } as const
+
+  it('have each day off, sums for the rest, and the month before in a file of its own', () => {
+    const files = payrollFiles(program, '2026-11', [anna])
+
+    expect(files.map((each) => each.name)).toEqual([
+      'LohnUndGehalt_90909_2026-11.txt',
+      'LohnUndGehalt_90909_2026-10_Nachtrag.txt',
+      'OpenGewerk.ini',
+    ])
+    expect(files[0]?.text.split('\r\n')).toEqual([
+      '28547;90909;11/2026',
+      '1001;5;U;450;8,00;1,00;;;;;;',
+      '1001;6;U;450;3,00;0,50;;;;;;',
+      '1001;7;K;;;;;;;;;',
+      '1001;;;440;;;160,17;;;;;',
+      '1001;;;442;;;3,50;;;;;',
+      '1001;;;460;;;56,00;;;;;',
+      '',
+    ])
+    // The sum is a difference; the days are all of them, for one changed.
+    expect(files[1]?.text.split('\r\n')).toEqual([
+      '28547;90909;10/2026',
+      '1001;2;U;450;8,00;1,00;;;;;;',
+      '1001;9;K;451;8,00;1,00;;;;;;',
+      '1001;;;440;;;-8,00;;;;;',
+      '',
+    ])
+    expect(files[2]?.text).toContain('Feldanzahl = 12\r\n')
+    expect(files[2]?.text).toContain('Feld3 = Ausfallschlüssel\r\n')
+  })
+
+  it('leave the days of a month before alone where only a sum changed', () => {
+    const [, later] = payrollFiles(program, '2026-11', [
+      {
+        ...anna,
+        corrections: anna.corrections.map((each) => ({ ...each, lines: each.lines.slice(0, 1) })),
+      },
+    ])
+
+    expect(later?.text.split('\r\n')).toEqual([
+      '28547;90909;10/2026',
+      '1001;;;440;;;-8,00;;;;;',
+      '',
+    ])
+  })
+})
+
+describe('the table', () => {
+  it('names every line, and a name is never a formula', () => {
+    const [file] = payrollFiles({ ...settings, program: 'csv' }, '2026-11', [
+      { ...anna, name: '-1+Anna; Weber' },
+    ])
+    const rows = file?.text.split('\r\n') ?? []
+
+    expect(file?.encoding).toBe('utf-8')
+    expect(rows).toHaveLength(10)
+    // The Saturday of a sickness, without hours.
+    expect(rows.filter((each) => each.includes('Krankheit'))).toHaveLength(2)
+    expect(rows[1]).toBe('1001;"\'-1+Anna; Weber";11/2026;;440;Arbeitszeit;;160,17;;;')
+    expect(rows[5]).toBe('1001;"\'-1+Anna; Weber";11/2026;;442;Zuschlag Nacht;;3,50;;;25,00')
+    expect(rows[7]).toBe('1001;"\'-1+Anna; Weber";10/2026;Nachtrag;440;Arbeitszeit;;-8,00;;;')
+  })
+})
+
+describe('what is missing before a month goes out', () => {
+  it('is the program, the numbers of the firm, of a person, and of a kind of pay', () => {
+    expect(payrollGaps(null, [anna])).toEqual(['Das Lohnprogramm ist noch nicht eingestellt.'])
+    expect(payrollGaps(settings, [anna])).toEqual([])
+    expect(
+      payrollGaps({ ...settings, clientNumber: null, wageTypes: { work: 440, vacation: 450 } }, [
+        { ...anna, personnelNumber: null },
+        { ...anna, name: 'Ohne Zeit', personnelNumber: null, lines: [], corrections: [] },
+      ]),
+    ).toEqual([
+      'Es fehlen Beraternummer und Mandantennummer.',
+      'Ohne Personalnummer: Anna Weber.',
+      'Ohne Lohnart: Krankheit, Zuschlag Nacht, Auslöse, steuerfrei.',
+    ])
+    expect(payrollGaps({ ...settings, program: 'csv', wageTypes: {} }, [anna])).toEqual([])
+  })
+
+  it('is a kind of pay for a day that goes out anew beside the one that changed', () => {
+    const sick = anna.corrections.map((each) => ({
+      ...each,
+      lines: each.lines.filter((own) => own.kind === 'sickness'),
+    }))
+    const without = { work: 440, sickness: 451 }
+
+    expect(
+      payrollGaps({ ...settings, program: 'lohn_und_gehalt', wageTypes: without }, [
+        { ...anna, lines: [], corrections: sick },
+      ]),
+    ).toEqual(['Ohne Lohnart: Urlaub.'])
+    expect(
+      payrollGaps({ ...settings, wageTypes: without }, [{ ...anna, lines: [], corrections: sick }]),
+    ).toEqual([])
+  })
+
+  it('is no share of a supplement: two of them are told, for the file has one', () => {
+    const night = anna.lines.filter((each) => each.kind === 'night')
+    const two = {
+      ...anna,
+      lines: [...night, ...night.map((each) => ({ ...each, basisPoints: 3_000 }))],
+    }
+
+    expect(payrollNotes(settings, [anna])).toEqual([])
+    expect(payrollNotes(settings, [two])).toEqual([
+      expect.stringContaining('Zuschlag Nacht steht mit mehreren Sätzen darin (25 %, 30 %)'),
+    ])
+    expect(payrollNotes({ ...settings, program: 'csv' }, [two])).toEqual([])
+  })
+
+  it('is no kind of pay for the days off of a salary', () => {
+    expect(
+      payrollGaps({ ...settings, wageTypes: {} }, [
+        { ...anna, salaried: true, lines: anna.lines.slice(1, 4), corrections: [] },
+      ]),
+    ).toEqual([])
+  })
+
+  it('holds the numbers to the ranges of the program', () => {
+    expect(payrollSettingsProblem(settings)).toBeNull()
+    expect(payrollSettingsProblem({ ...settings, adviserNumber: 999 })).toContain('Beraternummer')
+    expect(payrollSettingsProblem({ ...settings, clientNumber: 100_000 })).toContain('Mandanten')
+    expect(payrollSettingsProblem({ ...settings, wageTypes: { work: 0 } })).toContain('1 bis 9999')
+    expect(payrollSettingsProblem({ ...settings, wageTypes: { work: 6_000 } })).toBeNull()
+    expect(
+      payrollSettingsProblem({
+        ...settings,
+        program: 'lohn_und_gehalt',
+        wageTypes: { work: 6_000 },
+      }),
+    ).toContain('zwischen 8000')
+  })
+})

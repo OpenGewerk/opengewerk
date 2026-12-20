@@ -1,0 +1,466 @@
+import type { IsoDate } from '@opengewerk/platform-domain'
+
+import {
+  type PayrollKind,
+  payrollKindLabel,
+  payrollKinds,
+  type PayrollLine,
+  type PayrollProgram,
+} from './payroll.js'
+
+/**
+ * The files a payroll program reads a month from (#348): LODAS, after DATEV's
+ * handbook of its import interface (94th edition, June 2026), Lohn und Gehalt,
+ * after DATEV's description for makers of time recording systems, and a plain
+ * table for everything else. Which number a kind of pay has in the program is
+ * the tax firm's, and the business enters it once.
+ */
+
+/** The number each kind of pay has in the payroll program. */
+export type WageTypes = Readonly<Partial<Record<PayrollKind, number>>>
+
+export interface PayrollSettings {
+  readonly program: PayrollProgram
+  readonly adviserNumber: number | null
+  readonly clientNumber: number | null
+  readonly wageTypes: WageTypes
+}
+
+/** Somebody's month as the files hold it, with what is told later for months before. */
+export interface PayrollPerson {
+  readonly name: string
+  readonly personnelNumber: number | null
+  readonly salaried: boolean
+  readonly lines: readonly PayrollLine[]
+  readonly corrections: readonly {
+    readonly month: string
+    /** How the person was paid in that month, which may not be as now. */
+    readonly salaried: boolean
+    readonly lines: readonly PayrollLine[]
+    /** What the month is now in all, for a program that wants its days anew. */
+    readonly now: readonly PayrollLine[]
+  }[]
+}
+
+export interface PayrollFile {
+  readonly name: string
+  readonly text: string
+  /** DATEV reads the code page of Windows, a table carries its mark of UTF-8. */
+  readonly encoding: 'windows-1252' | 'utf-8'
+}
+
+const amountKinds: ReadonlySet<PayrollKind> = new Set(['allowance_free', 'allowance_taxed'])
+const dayKinds: ReadonlySet<PayrollKind> = new Set(['vacation', 'sickness', 'public_holiday'])
+
+/** The keys of Lohn und Gehalt for a day off, as its calendar wants them. */
+const calendarKeys: Readonly<Partial<Record<PayrollKind, string>>> = {
+  vacation: 'U',
+  sickness: 'K',
+  public_holiday: 'F',
+}
+
+/** A number as DATEV writes it: a comma, two places, no point for thousands. */
+const decimal = (value: number, places = 2): string => value.toFixed(places).replace('.', ',')
+const hours = (minutes: number): string => decimal(Math.round((minutes * 100) / 60) / 100)
+const amount = (cents: number): string => decimal(cents / 100)
+const monthStart = (month: string): string => `01.${month.slice(5)}.${month.slice(0, 4)}`
+
+/** Every line ends with the line feed of Windows, the last one too. */
+const textOf = (all: readonly string[]): string => all.map((each) => `${each}\r\n`).join('')
+
+/** Why a number is no number of a kind of pay in a program, or null. */
+export function wageTypeProblem(program: PayrollProgram, value: unknown): string | null {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 9_999) {
+    return 'Eine Lohnart ist eine Zahl von 1 bis 9999.'
+  }
+
+  return program === 'lohn_und_gehalt' && value > 5_999 && value < 8_000
+    ? 'In Lohn und Gehalt liegt eine Lohnart zwischen 1 und 5999 oder zwischen 8000 und 9999.'
+    : null
+}
+
+/** Why the numbers of the tax firm cannot be, as it assigns them, or null. */
+export function payrollSettingsProblem(settings: PayrollSettings): string | null {
+  const between = (value: number | null, from: number, to: number) =>
+    value === null || (Number.isInteger(value) && value >= from && value <= to)
+
+  if (!between(settings.adviserNumber, 1_000, 9_999_999)) {
+    return 'Die Beraternummer hat vier bis sieben Stellen.'
+  }
+
+  if (!between(settings.clientNumber, 1, 99_999)) {
+    return 'Die Mandantennummer liegt zwischen 1 und 99999.'
+  }
+
+  for (const value of Object.values(settings.wageTypes)) {
+    const problem = wageTypeProblem(settings.program, value)
+
+    if (problem !== null) {
+      return problem
+    }
+  }
+
+  return null
+}
+
+/** Whether a line needs a number of a kind of pay: the days of a salary do not. */
+function needsWageType(salaried: boolean, kind: PayrollKind): boolean {
+  return !(salaried && dayKinds.has(kind))
+}
+
+const linesOf = (person: PayrollPerson): readonly PayrollLine[] => [
+  ...person.lines,
+  ...person.corrections.flatMap((each) => each.lines),
+]
+
+/** What is missing before a month can go out to the program, as sentences. */
+export function payrollGaps(
+  settings: PayrollSettings | null,
+  people: readonly PayrollPerson[],
+): string[] {
+  if (settings === null) {
+    return ['Das Lohnprogramm ist noch nicht eingestellt.']
+  }
+
+  if (settings.program === 'csv') {
+    return []
+  }
+
+  const gaps: string[] = []
+  const told = people.filter((person) => linesOf(person).length > 0)
+  const unnumbered = told.filter((person) => person.personnelNumber === null)
+  // Where a day off changed, Lohn und Gehalt takes all the days of the month anew.
+  const writtenOf = (correction: PayrollPerson['corrections'][number]) => ({
+    salaried: correction.salaried,
+    lines:
+      settings.program === 'lohn_und_gehalt' &&
+      correction.lines.some((own) => calendarKeys[own.kind] !== undefined)
+        ? [...correction.lines, ...correction.now.filter((own) => calendarKeys[own.kind])]
+        : correction.lines,
+  })
+  const without = payrollKinds.filter(
+    (kind) =>
+      settings.wageTypes[kind] === undefined &&
+      told.some((person) =>
+        [person, ...person.corrections.map(writtenOf)].some(
+          (each) =>
+            needsWageType(each.salaried, kind) &&
+            each.lines.some((own) => own.kind === kind && (own.minutes !== 0 || own.cents !== 0)),
+        ),
+      ),
+  )
+
+  if (settings.adviserNumber === null || settings.clientNumber === null) {
+    gaps.push('Es fehlen Beraternummer und Mandantennummer.')
+  }
+
+  if (unnumbered.length > 0) {
+    gaps.push(`Ohne Personalnummer: ${unnumbered.map((person) => person.name).join(', ')}.`)
+  }
+
+  if (without.length > 0) {
+    gaps.push(`Ohne Lohnart: ${without.map((kind) => payrollKindLabel[kind]).join(', ')}.`)
+  }
+
+  return gaps
+}
+
+/**
+ * What the files of DATEV cannot say, and somebody has to: a kind of pay has
+ * one share there, and the hours of two would go into one sum.
+ */
+export function payrollNotes(
+  settings: PayrollSettings | null,
+  people: readonly PayrollPerson[],
+): string[] {
+  if (settings === null || settings.program === 'csv') {
+    return []
+  }
+
+  return payrollKinds.flatMap((kind) => {
+    const shares = new Set(
+      people.flatMap((person) =>
+        linesOf(person)
+          .filter((each) => each.kind === kind && each.basisPoints !== null)
+          .map((each) => each.basisPoints ?? 0),
+      ),
+    )
+
+    return shares.size < 2
+      ? []
+      : [
+          `${payrollKindLabel[kind]} steht mit mehreren Sätzen darin (${[...shares]
+            .toSorted((left, right) => left - right)
+            .map((each) => `${String(each / 100).replace('.', ',')} %`)
+            .join(
+              ', ',
+            )}). Die Datei nennt je Lohnart nur die Stunden, bitte der Kanzlei dazu sagen.`,
+        ]
+  })
+}
+
+/** The sum of each kind, for a program that takes a month in one number each. */
+function sumsOf(lines: readonly PayrollLine[]): readonly PayrollLine[] {
+  return payrollKinds.flatMap((kind) => {
+    const own = lines.filter((each) => each.kind === kind)
+
+    return own.length === 0
+      ? []
+      : [
+          {
+            kind,
+            on: null,
+            basisPoints: null,
+            minutes: own.reduce((sum, each) => sum + each.minutes, 0),
+            halfDays: own.reduce((sum, each) => sum + each.halfDays, 0),
+            cents: own.reduce((sum, each) => sum + each.cents, 0),
+            count: 1,
+          },
+        ]
+  })
+}
+
+/** The files of a month. Nothing is missing any more, `payrollGaps` was asked before. */
+export function payrollFiles(
+  settings: PayrollSettings,
+  month: string,
+  people: readonly PayrollPerson[],
+): PayrollFile[] {
+  switch (settings.program) {
+    case 'lodas':
+      return [lodasFile(settings, month, people)]
+    case 'lohn_und_gehalt':
+      return wageAndSalaryFiles(settings, month, people)
+    case 'csv':
+      return [tableFile(settings, month, people)]
+  }
+}
+
+/** The keys of LODAS for days: those of leave taken and of a sickness. */
+const lodasDays: Readonly<Partial<Record<PayrollKind, number>>> = { vacation: 71, sickness: 72 }
+
+function lodasFile(
+  settings: PayrollSettings,
+  month: string,
+  people: readonly PayrollPerson[],
+): PayrollFile {
+  // Key 1 is hours and 2 an amount, each with a kind of pay.
+  const valuesOf = (
+    person: PayrollPerson,
+    { salaried, lines }: Pick<PayrollPerson, 'salaried' | 'lines'>,
+  ) =>
+    sumsOf(lines).flatMap((sum) => {
+      const number = String(person.personnelNumber)
+      const wageType = String(settings.wageTypes[sum.kind] ?? '')
+      const days = lodasDays[sum.kind]
+
+      return [
+        ...(sum.minutes !== 0 && needsWageType(salaried, sum.kind)
+          ? [`${number};${wageType};1;${hours(sum.minutes)};`]
+          : []),
+        ...(sum.cents === 0 ? [] : [`${number};${wageType};2;${amount(sum.cents)};`]),
+        ...(days === undefined || sum.halfDays === 0
+          ? []
+          : [`${number};;${String(days)};${decimal(sum.halfDays / 2, 1)};`]),
+      ]
+    })
+  const values = people.flatMap((person) =>
+    valuesOf(person, person).map((each) => `1;${monthStart(month)};${each}`),
+  )
+  const later = people.flatMap((person) =>
+    person.corrections.flatMap((correction) =>
+      valuesOf(person, correction).map(
+        (each) => `2;${monthStart(month)};${monthStart(correction.month)};${each}`,
+      ),
+    ),
+  )
+  const fields = 'pnr#bwd;la_eigene#bwd;bs_nr#bwd;bs_wert_butab#bwd;'
+
+  return {
+    name: `LODAS_${String(settings.clientNumber)}_${month}.txt`,
+    encoding: 'windows-1252',
+    text: textOf([
+      '[Allgemein]',
+      'Ziel=LODAS',
+      'Version_SST=1.0',
+      `BeraterNr=${String(settings.adviserNumber)}`,
+      `MandantenNr=${String(settings.clientNumber)}`,
+      'Feldtrennzeichen=;',
+      'Zahlenkomma=,',
+      'Datumsformat=TT.MM.JJJJ',
+      '',
+      '[Satzbeschreibung]',
+      `1;u_lod_bwd_buchung_standard;abrechnung_zeitraum#bwd;${fields}`,
+      ...(later.length === 0
+        ? []
+        : [`2;u_lod_bwd_buchung_nachber;abrechnung_zeitraum#bwd;nb_datum_mm#bwd;${fields}`]),
+      '',
+      '[Bewegungsdaten]',
+      ...values,
+      ...later,
+      '',
+      '[Hinweisdaten]',
+      `Bewegungsdaten ${month} aus OpenGewerk`,
+    ]),
+  }
+}
+
+/** The fields of a record, in the order of DATEV's own example. */
+const recordFields = [
+  'Personalnummer',
+  'Kalendertag',
+  'Ausfallschlüssel',
+  'Lohnartennummer',
+  'Stundenanzahl',
+  'Tagesanzahl',
+  'Wert',
+  'Abweichender Faktor',
+  'Abweichende Lohnveränderung',
+  'Kostenstellennummer',
+  'Kostenträger',
+  'Bemerkung',
+] as const
+
+function wageAndSalaryFiles(
+  settings: PayrollSettings,
+  month: string,
+  people: readonly PayrollPerson[],
+): PayrollFile[] {
+  const record = (...values: readonly string[]) =>
+    recordFields.map((_, index) => values[index] ?? '').join(';')
+  const monthly = (person: PayrollPerson, own: readonly PayrollLine[]) =>
+    sumsOf(own.filter((each) => calendarKeys[each.kind] === undefined)).map((sum) =>
+      record(
+        String(person.personnelNumber),
+        '',
+        '',
+        String(settings.wageTypes[sum.kind]),
+        '',
+        '',
+        amountKinds.has(sum.kind) ? amount(sum.cents) : hours(sum.minutes),
+      ),
+    )
+  const calendar = (person: PayrollPerson, salaried: boolean, own: readonly PayrollLine[]) =>
+    own
+      .filter((each) => each.on !== null && calendarKeys[each.kind] !== undefined)
+      .toSorted((left, right) => String(left.on).localeCompare(String(right.on)))
+      .map((each) =>
+        record(
+          String(person.personnelNumber),
+          String(Number(String(each.on).slice(8))),
+          calendarKeys[each.kind] ?? '',
+          // A day nobody works, in the middle of a sickness, has its key alone.
+          ...(each.halfDays === 0
+            ? []
+            : [
+                needsWageType(salaried, each.kind) ? String(settings.wageTypes[each.kind]) : '',
+                hours(each.minutes),
+                decimal(each.halfDays / 2),
+              ]),
+        ),
+      )
+  const file = (of: string, suffix: string, records: readonly string[]): PayrollFile => ({
+    name: `LohnUndGehalt_${String(settings.clientNumber)}_${of}${suffix}.txt`,
+    encoding: 'windows-1252',
+    text: textOf([
+      `${String(settings.adviserNumber)};${String(settings.clientNumber)};${of.slice(5)}/${of.slice(0, 4)}`,
+      ...records,
+    ]),
+  })
+  const months = [
+    ...new Set(people.flatMap((person) => person.corrections.map((each) => each.month))),
+  ].toSorted()
+
+  return [
+    file(
+      month,
+      '',
+      people.flatMap((person) => [
+        ...calendar(person, person.salaried, person.lines),
+        ...monthly(person, person.lines),
+      ]),
+    ),
+    // A month before has a file of its own: its sums as a difference, and
+    // where a day off changed, all the days of the person anew.
+    ...months.map((before) =>
+      file(
+        before,
+        '_Nachtrag',
+        people.flatMap((person) =>
+          person.corrections
+            .filter((each) => each.month === before)
+            .flatMap((each) => [
+              ...(each.lines.some((own) => calendarKeys[own.kind] !== undefined)
+                ? calendar(person, each.salaried, each.now)
+                : []),
+              ...monthly(person, each.lines),
+            ]),
+        ),
+      ),
+    ),
+    {
+      name: 'OpenGewerk.ini',
+      encoding: 'windows-1252',
+      text: textOf([
+        '[Allgemein]',
+        `Feldanzahl = ${String(recordFields.length)}`,
+        'Feldtrennzeichen = Strichpunkt',
+        'Satztrennzeichen = Enter/Return',
+        'Anderes Trennzeichen =',
+        'Zahlenkomma = ,',
+        'Datumstrennzeichen = /',
+        '[Feldinhalt]',
+        ...recordFields.map((field, index) => `Feld${String(index + 1)} = ${field}`),
+      ]),
+    },
+  ]
+}
+
+/** A field of a table, quoted where it has to be. */
+function cell(text: string): string {
+  return /[";\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+}
+
+function tableFile(
+  settings: PayrollSettings,
+  month: string,
+  people: readonly PayrollPerson[],
+): PayrollFile {
+  const day = (on: IsoDate | null) =>
+    on === null ? '' : `${on.slice(8)}.${on.slice(5, 7)}.${on.slice(0, 4)}`
+  const row = (person: PayrollPerson, of: string, each: PayrollLine) =>
+    [
+      String(person.personnelNumber ?? ''),
+      // A name somebody typed is never read as a formula.
+      /^[=+@\t\r-]/.test(person.name) ? `'${person.name}` : person.name,
+      `${of.slice(5)}/${of.slice(0, 4)}`,
+      // A day without work in the middle of a sickness has no number to go by.
+      of === month
+        ? ''
+        : each.count < 0 && each.minutes === 0 && each.halfDays === 0 && each.cents === 0
+          ? 'Nachtrag, entfällt'
+          : 'Nachtrag',
+      String(settings.wageTypes[each.kind] ?? ''),
+      payrollKindLabel[each.kind],
+      day(each.on),
+      each.minutes === 0 ? '' : hours(each.minutes),
+      each.halfDays === 0 ? '' : decimal(each.halfDays / 2, 1),
+      each.cents === 0 ? '' : amount(each.cents),
+      each.basisPoints === null ? '' : decimal(each.basisPoints / 100),
+    ]
+      .map(cell)
+      .join(';')
+  return {
+    name: `Lohn_${month}.csv`,
+    encoding: 'utf-8',
+    text: textOf([
+      'Personalnummer;Name;Monat;Nachtrag;Lohnart;Bezeichnung;Tag;Stunden;Tage;Betrag in Euro;Zuschlag in Prozent',
+      ...people.flatMap((person) => [
+        ...person.lines.map((each) => row(person, month, each)),
+        ...person.corrections.flatMap((correction) =>
+          correction.lines.map((each) => row(person, correction.month, each)),
+        ),
+      ]),
+    ]),
+  }
+}

@@ -1,0 +1,383 @@
+import {
+  balanceText,
+  dayCount,
+  hoursText,
+  type PayrollKind,
+  payrollKindLabel,
+  payrollKinds,
+  type PayrollLine,
+} from '@opengewerk/domain'
+import { Button, ButtonLink, Dialog, DialogActions, Field, Panel } from '@opengewerk/platform-web'
+import { date, euros } from '@opengewerk/platform-web/format'
+import { NoteBox } from '@opengewerk/platform-web/office'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { Check, Download, Undo2 } from 'lucide-react'
+import { type FormEvent, useState } from 'react'
+
+import {
+  exportPayroll,
+  payrollFileAddress,
+  payrollKey,
+  type PayrollMonth,
+  payrollMonth,
+  type PayrollMonthPerson,
+  setPayout,
+  withdrawPayroll,
+} from '../../session/payroll.js'
+import { sentenceOf } from './received-invoices.js'
+
+/**
+ * The month as it goes to the payroll (#348, Feature-Gliederung 4.4): what is
+ * told for each person, the overtime to pay out, and the files once the month
+ * went out. What changes afterwards is told with the next month. Board
+ * "Lohnvorbereitung" of the canvas.
+ */
+
+/** "November 2026", of a month as `YYYY-MM`. */
+export const monthLabel = (month: string): string =>
+  new Date(`${month}-01T00:00:00Z`).toLocaleDateString('de-DE', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+
+const daysToo: ReadonlySet<PayrollKind> = new Set(['vacation', 'sickness', 'education_leave'])
+
+/** The lines of a month in words, each kind once; a difference carries its sign. */
+export function payrollTexts(lines: readonly PayrollLine[], signed = false): string[] {
+  return payrollKinds.flatMap((kind) => {
+    const own = lines.filter((each) => each.kind === kind)
+    const sum = (of: 'minutes' | 'halfDays' | 'cents') =>
+      own.reduce((total, each) => total + each[of], 0)
+    const [minutes, halfDays, cents] = [sum('minutes'), sum('halfDays'), sum('cents')]
+    const sign = (value: number) => (signed ? (value < 0 ? '−' : '+') : '')
+    // Days of a sickness nobody works have no hours: in a difference they are told all the same.
+    const free = signed
+      ? own.filter((each) => each.minutes === 0 && each.halfDays === 0 && each.cents === 0)
+      : []
+    const freeDays = free.reduce((total, each) => total + each.count, 0)
+    const parts = [
+      ...(halfDays !== 0 && daysToo.has(kind)
+        ? [
+            `${sign(halfDays)}${dayCount(Math.abs(halfDays))} ${Math.abs(halfDays) === 2 ? 'Tag' : 'Tage'}`,
+          ]
+        : []),
+      ...(minutes === 0 ? [] : [signed ? balanceText(minutes) : hoursText(minutes)]),
+      ...(cents === 0 ? [] : [`${sign(cents)}${euros(Math.abs(cents))}`]),
+      ...(freeDays === 0 ? [] : [`${sign(freeDays)}${String(Math.abs(freeDays))} arbeitsfrei`]),
+    ]
+
+    if (parts.length > 0) {
+      return [`${payrollKindLabel[kind]} ${parts.join(', ')}`]
+    }
+
+    // As much taken back as told anew: another rate, or another day.
+    return signed && own.length > 0
+      ? [
+          `${payrollKindLabel[kind]} ${new Set(own.map((each) => each.basisPoints)).size > 1 ? 'zu einem anderen Satz' : 'an einem anderen Tag'}`,
+        ]
+      : []
+  })
+}
+
+/** Minutes out of hours as typed, "12:30" or "12,5", or null. */
+export function typedMinutes(text: string): number | null {
+  const clock = /^(\d{1,3}):([0-5]\d)$/.exec(text.trim())
+
+  if (clock !== null) {
+    return Number(clock[1]) * 60 + Number(clock[2])
+  }
+
+  const decimal = /^\d{1,3}(?:[,.]\d{1,2})?$/.test(text.trim())
+
+  return decimal ? Math.round(Number(text.trim().replace(',', '.')) * 60) : null
+}
+
+export function PayrollPanel({ month }: { readonly month: string }) {
+  const asked = useQuery({
+    queryKey: [...payrollKey, month],
+    queryFn: () => payrollMonth(month),
+  })
+
+  return (
+    <section aria-labelledby="payroll" className="flex flex-col gap-3">
+      <h2 id="payroll" className="m-0 text-[17px] font-semibold">
+        An die Lohnabrechnung
+      </h2>
+      {asked.isPending ? (
+        <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
+      ) : asked.isError ? (
+        <NoteBox tone="waiting">{sentenceOf(asked.error)}</NoteBox>
+      ) : (
+        <MonthOut key={month} view={asked.data} />
+      )}
+    </section>
+  )
+}
+
+function MonthOut({ view }: { readonly view: PayrollMonth }) {
+  const queries = useQueryClient()
+  const [asking, setAsking] = useState<'export' | 'withdraw' | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const { exported } = view
+
+  async function go(work: () => Promise<unknown>) {
+    setBusy(true)
+    setProblem(null)
+
+    try {
+      await work()
+      setAsking(null)
+    } catch (error) {
+      setProblem(sentenceOf(error))
+    } finally {
+      setBusy(false)
+      void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
+    }
+  }
+
+  return (
+    <>
+      {exported !== null ? (
+        <NoteBox tone="neutral">
+          {`Übergeben am ${date(exported.at.slice(0, 10))}. Was sich seitdem ändert, kommt als Nachtrag in den nächsten Monat.`}
+        </NoteBox>
+      ) : view.blocked !== null ? (
+        <NoteBox tone="neutral">{view.blocked}</NoteBox>
+      ) : null}
+      {(exported === null ? view.blocked === null : exported.files.length === 0) &&
+      view.gaps.length > 0 ? (
+        <NoteBox tone="waiting">
+          {`${view.gaps.join(' ')} Das steht unter `}
+          <Link to="/einstellungen/lohnabrechnung">Einstellungen, Lohnabrechnung</Link>.
+        </NoteBox>
+      ) : null}
+      {view.notes.length === 0 ? null : <NoteBox tone="waiting">{view.notes.join(' ')}</NoteBox>}
+      {view.unfiled.length === 0 ? null : (
+        <NoteBox tone="waiting">
+          {`Nicht dabei, weil keine Mitarbeiterakte zu ihrem Zugang gehört: ${view.unfiled
+            .map((each) => `${each.name} mit ${hoursText(each.minutes)}`)
+            .join(', ')}. Wer Lohn bekommt, braucht eine unter `}
+          <Link to="/mitarbeiter">Mitarbeiter</Link>.
+        </NoteBox>
+      )}
+      {view.people.length === 0 ? null : (
+        <Panel title={monthLabel(view.month)}>
+          <ul className="m-0 flex list-none flex-col p-0">
+            {view.people.map((person) => (
+              <PersonOut
+                key={person.personId}
+                person={person}
+                month={view.month}
+                open={exported === null && view.blocked === null}
+              />
+            ))}
+          </ul>
+        </Panel>
+      )}
+      <div className="flex flex-wrap gap-2.5">
+        {exported === null ? (
+          <Button
+            tone="primary"
+            icon={Check}
+            disabled={view.blocked !== null || view.gaps.length > 0}
+            onClick={() => {
+              setProblem(null)
+              setAsking('export')
+            }}
+          >
+            Monat übergeben
+          </Button>
+        ) : (
+          <>
+            {exported.files.map((name) => (
+              <ButtonLink
+                key={name}
+                href={payrollFileAddress(view.month, name)}
+                download
+                icon={Download}
+              >
+                {name}
+              </ButtonLink>
+            ))}
+            {exported.last ? (
+              <Button
+                icon={Undo2}
+                onClick={() => {
+                  setProblem(null)
+                  setAsking('withdraw')
+                }}
+              >
+                Übergabe zurücknehmen
+              </Button>
+            ) : null}
+          </>
+        )}
+      </div>
+      {asking === null ? null : (
+        <Dialog
+          title={asking === 'export' ? 'Monat übergeben' : 'Übergabe zurücknehmen'}
+          width={520}
+          onClose={
+            busy
+              ? () => undefined
+              : () => {
+                  setAsking(null)
+                }
+          }
+        >
+          <p className="m-0 text-[14px] leading-normal">
+            {asking === 'export'
+              ? `${monthLabel(view.month)} wird so festgehalten, wie er jetzt ist, und die Datei für die Lohnabrechnung steht bereit. Was sich danach ändert, kommt als Nachtrag in den nächsten Monat.`
+              : `Nur sinnvoll, solange die Datei für ${monthLabel(view.month)} noch niemand eingelesen hat. Danach lässt sich der Monat neu übergeben.`}
+          </p>
+          {problem === null ? null : (
+            <p role="alert" className="m-0 text-body font-semibold text-conflict">
+              {problem}
+            </p>
+          )}
+          <DialogActions>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setAsking(null)
+              }}
+            >
+              Abbrechen
+            </Button>
+            <Button
+              tone="primary"
+              icon={asking === 'export' ? Check : Undo2}
+              disabled={busy}
+              onClick={() => {
+                void go(() =>
+                  asking === 'export' ? exportPayroll(view.month) : withdrawPayroll(view.month),
+                )
+              }}
+            >
+              {asking === 'export' ? 'Übergeben' : 'Zurücknehmen'}
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
+    </>
+  )
+}
+
+function PersonOut({
+  person,
+  month,
+  open,
+}: {
+  readonly person: PayrollMonthPerson
+  readonly month: string
+  readonly open: boolean
+}) {
+  return (
+    <li className="flex flex-col gap-1.5 border-t border-row py-2.5 first:border-t-0 first:pt-0 last:pb-0">
+      <p className="m-0 text-[14px] font-semibold">
+        {person.name}
+        {person.personnelNumber === null ? null : (
+          <span className="ml-2 font-normal text-ink-muted">
+            {`Personalnummer ${String(person.personnelNumber)}`}
+          </span>
+        )}
+      </p>
+      {person.lines.length === 0 ? null : (
+        <p className="m-0 text-[13px] leading-normal">{payrollTexts(person.lines).join(' · ')}</p>
+      )}
+      {person.corrections.map((correction) => (
+        <p key={correction.month} className="m-0 text-[13px] leading-normal text-waiting">
+          {`Nachtrag für ${monthLabel(correction.month)}: ${payrollTexts(correction.lines, true).join(' · ')}`}
+        </p>
+      ))}
+      {person.balanceMinutes === null ? null : open ? (
+        <Payout key={person.payoutMinutes} person={person} month={month} />
+      ) : (
+        <p className="m-0 text-[13px] text-ink-muted">
+          {`Zeitkonto zum Monatsende ${balanceText(person.balanceMinutes)}`}
+        </p>
+      )}
+    </li>
+  )
+}
+
+const clock = (minutes: number): string =>
+  `${String(Math.floor(minutes / 60))}:${String(minutes % 60).padStart(2, '0')}`
+
+/** The overtime somebody is paid out: what is left stays on the account of time. */
+function Payout({
+  person,
+  month,
+}: {
+  readonly person: PayrollMonthPerson
+  readonly month: string
+}) {
+  const queries = useQueryClient()
+  const [typed, setTyped] = useState(person.payoutMinutes === 0 ? '' : clock(person.payoutMinutes))
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const left = balanceText(person.balanceMinutes ?? 0)
+
+  if ((person.balanceMinutes ?? 0) <= 0 && person.payoutMinutes === 0) {
+    return <p className="m-0 text-[13px] text-ink-muted">{`Zeitkonto zum Monatsende ${left}`}</p>
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+
+    const minutes = typed.trim() === '' ? 0 : typedMinutes(typed)
+
+    if (minutes === null) {
+      setProblem('Bitte Stunden eintragen, etwa 12:30 oder 12,5.')
+
+      return
+    }
+
+    setBusy(true)
+    setProblem(null)
+
+    try {
+      await setPayout(month, person.personId, minutes)
+      void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
+      void queries.invalidateQueries({ queryKey: ['time-account'] }).catch(() => undefined)
+    } catch (error) {
+      setProblem(sentenceOf(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      noValidate
+      className="flex flex-wrap items-end gap-3"
+      onSubmit={(event) => void save(event)}
+    >
+      <div className="w-[190px]">
+        <Field
+          label="Überstunden auszahlen"
+          aria-label={`Überstunden von ${person.name} auszahlen`}
+          numeric
+          unit="Std."
+          value={typed}
+          onChange={(event) => {
+            setTyped(event.target.value)
+            setProblem(null)
+          }}
+        />
+      </div>
+      <Button type="submit" size="small" disabled={busy}>
+        Übernehmen
+      </Button>
+      <p className="m-0 text-[13px] text-ink-muted">{`Auf dem Zeitkonto bleiben ${left}`}</p>
+      {problem === null ? null : (
+        <p role="alert" className="m-0 w-full text-[13px] font-semibold text-conflict">
+          {problem}
+        </p>
+      )}
+    </form>
+  )
+}

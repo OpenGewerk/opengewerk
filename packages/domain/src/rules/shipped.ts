@@ -8,6 +8,7 @@ import retention from './data/retention.json' with { type: 'json' }
 import { type RuleRecord, ruleSet, type RuleSet, stateHolidays } from '@opengewerk/platform-domain'
 import smallBusiness from './data/small-business.json' with { type: 'json' }
 import vat from './data/vat.json' with { type: 'json' }
+import wageSupplements from './data/wage-supplements.json' with { type: 'json' }
 import warranty from './data/warranty.json' with { type: 'json' }
 import workingTime from './data/working-time.json' with { type: 'json' }
 
@@ -55,6 +56,7 @@ export const rulePackages: readonly RulePackage[] = [
   // application reads them from (ADR 0018).
   stateHolidays as RulePackage,
   warranty as RulePackage,
+  wageSupplements as RulePackage,
   contract as RulePackage,
   retention as RulePackage,
 ]

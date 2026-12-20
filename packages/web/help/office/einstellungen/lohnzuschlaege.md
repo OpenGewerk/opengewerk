@@ -1,0 +1,11 @@
+# Lohnzuschläge
+
+Hier steht, was der Betrieb seinen Mitarbeitern zum Lohn dazu zahlt: Prozentsätze für Nacht, Sonntag, Feiertag und Notdiensteinsätze und einen Betrag je Tag auswärts. Was vereinbart ist, sagt der Arbeits- oder Tarifvertrag.
+
+- Ein leeres Feld heißt kein Zuschlag. Nur „Nacht, 0 bis 4 Uhr“ und „Weihnachten und 1. Mai“ folgen leer dem Satz für Nacht und Feiertag.
+- Die Nacht geht von 20 bis 6 Uhr, so wie das Steuerrecht sie zählt. Beginnt sie nach dem Tarifvertrag später, gibt es den Zuschlag erst ab dann.
+- Arbeitet jemand an einem Sonntag in der Nacht, zählen beide Zuschläge zusammen. Wo der Vertrag nur den höchsten zahlt, das Häkchen setzen.
+- Beim ersten Mal gelten die Angaben schon für den letzten Monat, damit er sich gleich abrechnen lässt.
+- Eine Änderung gilt ab dem Tag, der nach dem Speichern dasteht. Monate davor bleiben, wie sie waren.
+
+Die Stunden und Tage je Mitarbeiter stehen unter [Lohnvorbereitung](/lohn).

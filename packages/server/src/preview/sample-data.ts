@@ -1659,6 +1659,7 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
   await plantByHand(base, today)
   // Last, because a return that was handed in closes its month.
   await plantVatReturns(base, today)
+  await plantWages(base, today, renewal)
 }
 
 /**
@@ -2341,6 +2342,95 @@ async function plantAppointments(
     exdates: [addDays(monday, 14)],
     userIds: [lena],
   })
+}
+
+/**
+ * A month of wages (#347) for the board "Lohnvorbereitung": what the business
+ * pays on top, and in the month that is over a call on a Saturday night that
+ * went on past midnight, and two nights of the preview's own account away.
+ */
+async function plantWages(base: string, today: IsoDate, jobId: string): Promise<void> {
+  const first = addDays(`${today.slice(0, 7)}-01` as IsoDate, -20).slice(0, 7)
+  const weekdayOf = (on: IsoDate) => new Date(`${on}T00:00:00Z`).getUTCDay()
+  const nth = (weekday: number, from: number): IsoDate => {
+    let on = addDays(`${first}-01` as IsoDate, from)
+
+    while (weekdayOf(on) !== weekday) {
+      on = addDays(on, 1)
+    }
+
+    return on
+  }
+
+  for (const [key, value] of [
+    ['wage.night_basis_points', 2_500],
+    ['wage.night_late_basis_points', 4_000],
+    ['wage.sunday_basis_points', 5_000],
+    ['wage.holiday_basis_points', 12_500],
+    ['wage.high_holiday_basis_points', 15_000],
+    ['wage.away_day_cents', 1_000],
+    ['wage.away_night_cents', 3_000],
+  ] as const) {
+    await send(base, 'POST', '/settings/parameters', { key, from: `${first}-01`, value })
+  }
+
+  const saturday = nth(6, 7)
+  const values = {
+    kind: 'work',
+    jobId,
+    startedAt: berlinInstant(saturday, 20 * 60 + 30).toISOString(),
+    endedAt: berlinInstant(addDays(saturday, 1), 2 * 60).toISOString(),
+  }
+
+  await send(base, 'POST', '/sync', {
+    deviceId: 'vorschau-telefon',
+    operations: [
+      {
+        id: newId<'operation'>(),
+        entity: 'time_entries',
+        recordId: newId<'time-entry'>(),
+        kind: 'create',
+        baseVersion: null,
+        patches: Object.entries(values).map(([field, to]) => ({ field, from: null, to })),
+        recordedAt: new Date().toISOString(),
+      },
+    ],
+  })
+
+  const own = (
+    (await send(base, 'GET', '/people')) as unknown as { id: string; name: string }[]
+  ).find((person) => person.name === 'Anna Weber')
+
+  for (const night of [nth(2, 14), addDays(nth(2, 14), 1)]) {
+    await send(base, 'PUT', `/wages/people/${own?.id ?? ''}/nights/${night}`, {})
+  }
+
+  // What the payroll program knows the business by (#348); one number is missing on purpose.
+  await send(base, 'PUT', '/payroll/settings', {
+    program: 'lodas',
+    adviserNumber: 28547,
+    clientNumber: 17,
+    wageTypes: {
+      work: 440,
+      overtime: 441,
+      vacation: 450,
+      sickness: 451,
+      public_holiday: 452,
+      night: 460,
+      night_late: 461,
+      sunday: 462,
+      allowance_free: 470,
+    },
+  })
+
+  for (const [index, person] of (
+    (await send(base, 'GET', '/people')) as unknown as { id: string; name: string }[]
+  ).entries()) {
+    await send(base, 'PUT', `/payroll/people/${person.id}`, {
+      personnelNumber: 1001 + index,
+      salaried: person.name === 'Britta Kohm',
+    })
+  }
 }
 
 /**

@@ -51,6 +51,9 @@ const screens = {
   jobs: () => import('./screens/jobs.js'),
   serviceCall: () => import('./screens/service-call.js'),
   emergencySurcharges: () => import('./screens/emergency-surcharges.js'),
+  wageSupplements: () => import('./screens/wage-supplements.js'),
+  payrollSettings: () => import('./screens/payroll-settings.js'),
+  wages: () => import('./screens/wages.js'),
   onCall: () => import('./screens/on-call.js'),
   chart: () => import('./screens/chart.js'),
   journal: () => import('./screens/journal.js'),
@@ -173,6 +176,9 @@ const TaxScreen = lazyRouteComponent(screens.taxes, 'TaxScreen')
 const ChartScreen = lazyRouteComponent(screens.chart, 'ChartScreen')
 const JournalScreen = lazyRouteComponent(screens.journal, 'JournalScreen')
 const IncomeStatementScreen = lazyRouteComponent(screens.incomeStatements, 'IncomeStatementScreen')
+const WageSupplementsScreen = lazyRouteComponent(screens.wageSupplements, 'WageSupplementsScreen')
+const WagesScreen = lazyRouteComponent(screens.wages, 'WagesScreen')
+const PayrollSettingsScreen = lazyRouteComponent(screens.payrollSettings, 'PayrollSettingsScreen')
 const MonthlyAnalysisScreen = lazyRouteComponent(screens.monthlyAnalysis, 'MonthlyAnalysisScreen')
 const VatReturnsScreen = lazyRouteComponent(screens.vatReturns, 'VatReturnsScreen')
 const VatReturnScreen = lazyRouteComponent(screens.vatReturns, 'VatReturnScreen')
@@ -426,6 +432,8 @@ const routes = [
   createRoute({ getParentRoute: () => office, path: '/umsatzsteuer', component: VatReturnsScreen }),
   // The profit as receipts less expenses (#341); the server's path is /income-statements.
   createRoute({ getParentRoute: () => office, path: '/euer', component: IncomeStatementScreen }),
+  // The wages of a month (#347); the server's path is /wages.
+  createRoute({ getParentRoute: () => office, path: '/lohn', component: WagesScreen }),
   // The monthly business analysis (#343); the server's path is /monthly-analyses.
   createRoute({ getParentRoute: () => office, path: '/bwa', component: MonthlyAnalysisScreen }),
   createRoute({
@@ -626,6 +634,16 @@ const routes = [
     getParentRoute: () => office,
     path: '/einstellungen/notdienst',
     component: EmergencySurchargesScreen,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/einstellungen/lohnzuschlaege',
+    component: WageSupplementsScreen,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/einstellungen/lohnabrechnung',
+    component: PayrollSettingsScreen,
   }),
   createRoute({
     getParentRoute: () => office,

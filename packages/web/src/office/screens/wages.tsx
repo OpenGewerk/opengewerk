@@ -1,0 +1,410 @@
+import { addDays, hoursText, type IsoDate, supplementLabels } from '@opengewerk/domain'
+import {
+  Button,
+  Cell,
+  Column,
+  Field,
+  Panel,
+  SelectField,
+  TablePanel,
+} from '@opengewerk/platform-web'
+import { date, euros, today } from '@opengewerk/platform-web/format'
+import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
+import { type FormEvent, useState } from 'react'
+
+import { useMay } from '../../app/queries.js'
+import {
+  type PersonWages,
+  setNightAway,
+  type WageMonth,
+  wageMonth,
+  wagesKey,
+} from '../../session/wages.js'
+import { monthLabel, PayrollPanel } from './payroll-panel.js'
+import { sentenceOf } from './received-invoices.js'
+
+/**
+ * What a month brings beside the wage (#347, Feature-Gliederung 4.4): for
+ * each person the supplements and the days away, as the recorded time gives
+ * them, for whoever does the payroll. The nights away are entered here, for
+ * no entry says them. Board "Lohnvorbereitung" of the canvas.
+ */
+
+const percent = (basisPoints: number): string => `${(basisPoints / 100).toLocaleString('de-DE')} %`
+
+function shifted(month: string, by: number): string {
+  const [year = 0, number = 1] = month.split('-').map(Number)
+
+  return new Date(Date.UTC(year, number - 1 + by, 1)).toISOString().slice(0, 7)
+}
+
+export function WagesScreen() {
+  const mayRead = useMay('time.read')
+  // The month that is over: it is the one the payroll asks for.
+  const [month, setMonth] = useState(() => shifted(today().slice(0, 7), -1))
+  const asked = useQuery({
+    queryKey: [...wagesKey, month],
+    queryFn: () => wageMonth(month),
+    enabled: mayRead,
+  })
+  const to = (by: -1 | 1) => (
+    <Button
+      size="small"
+      icon={by < 0 ? ChevronLeft : ChevronRight}
+      onClick={() => {
+        setMonth(shifted(month, by))
+      }}
+    >
+      {monthLabel(shifted(month, by))}
+    </Button>
+  )
+
+  return (
+    <Screen>
+      <PageHead
+        title="Lohnvorbereitung"
+        sub="Zuschläge und Tage auswärts, aus der Zeiterfassung"
+        actions={
+          mayRead ? (
+            <div className="flex flex-wrap items-center gap-2.5" role="group" aria-label="Monat">
+              {to(-1)}
+              <strong className="text-[15px]" aria-live="polite">
+                {monthLabel(month)}
+              </strong>
+              {to(1)}
+            </div>
+          ) : null
+        }
+      />
+      {!mayRead ? (
+        <Empty>Die Lohnvorbereitung kommt aus den Arbeitszeiten aller Mitarbeiter.</Empty>
+      ) : asked.isPending ? (
+        <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
+      ) : asked.isError ? (
+        <Empty>{sentenceOf(asked.error)}</Empty>
+      ) : (
+        <Month key={month} view={asked.data} />
+      )}
+    </Screen>
+  )
+}
+
+function Month({ view }: { readonly view: WageMonth }) {
+  const mayWrite = useMay('absence.write')
+  const shown = view.people.filter(anythingOf)
+  const quiet = view.people.filter((person) => !anythingOf(person))
+
+  // Who left or has no access is in no list of the time, and still goes to the payroll.
+  if (view.people.length === 0) {
+    return (
+      <>
+        <Empty>
+          Noch keine Mitarbeiterakte mit einem Zugang. Angelegt werden sie unter „Mitarbeiter“.
+        </Empty>
+        {mayWrite ? <PayrollPanel month={view.month} /> : null}
+      </>
+    )
+  }
+
+  return (
+    <>
+      {view.policySet ? null : (
+        <NoteBox tone="neutral">
+          Der Betrieb hat noch keine Zuschläge und keine Auslöse eingestellt. Das geht unter{' '}
+          <Link to="/einstellungen/lohnzuschlaege">Einstellungen, Lohnzuschläge</Link>.
+        </NoteBox>
+      )}
+      {view.state !== null ? null : (
+        <NoteBox tone="waiting">
+          Ohne Bundesland ist kein Tag ein Feiertag. Es wird unter{' '}
+          <Link to="/einstellungen/feiertage">Einstellungen, Feiertage</Link> gewählt.
+        </NoteBox>
+      )}
+      {shown.map((person) => (
+        <Person key={person.personId} person={person} />
+      ))}
+      {quiet.length === 0 ? null : (
+        <p className="m-0 text-[13px] text-ink-muted">
+          {`Ohne Einträge in diesem Monat: ${quiet.map((person) => person.name).join(', ')}.`}
+        </p>
+      )}
+      {mayWrite ? <EnterNights people={view.people} month={view.month} /> : null}
+      {mayWrite ? <PayrollPanel month={view.month} /> : null}
+    </>
+  )
+}
+
+/** Whether the month brings anything for somebody; who has nothing is named in one line. */
+function anythingOf(person: PersonWages): boolean {
+  return (
+    person.workMinutes + person.travelMinutes > 0 ||
+    person.supplements.length + person.daysAway.length + person.nights.length > 0
+  )
+}
+
+function Person({ person }: { readonly person: PersonWages }) {
+  const paid = person.daysAway.reduce((sum, each) => sum + each.paidCents, 0)
+  const free = person.daysAway.reduce((sum, each) => sum + each.taxFreeCents, 0)
+  const allowance = person.daysAway.reduce((sum, each) => sum + each.allowanceCents, 0)
+
+  return (
+    <section aria-label={person.name} className="flex flex-col gap-3">
+      <h2 className="m-0 text-[17px] font-semibold">{person.name}</h2>
+      <p className="m-0 text-[13px] text-ink-muted">
+        {`Arbeit ${hoursText(person.workMinutes)}, Fahrt ${hoursText(person.travelMinutes)}`}
+      </p>
+      {person.supplements.length === 0 ? null : (
+        <TablePanel
+          caption={`Zuschläge, ${person.name}`}
+          cards={person.supplements.map((row) => ({
+            key: [row.kind, row.basisPoints, row.taxFreeBasisPoints].join(' '),
+            title: supplementLabels[row.kind],
+            sub: `${percent(row.basisPoints)}, steuerfrei bis ${percent(row.taxFreeBasisPoints)}`,
+            right: <span className="numeric">{hoursText(row.minutes)}</span>,
+          }))}
+        >
+          <thead>
+            <tr>
+              <Column>Zuschlag</Column>
+              <Column numeric>Stunden</Column>
+              <Column numeric>Satz</Column>
+              <Column numeric>Steuerfrei bis</Column>
+            </tr>
+          </thead>
+          <tbody>
+            {person.supplements.map((row) => (
+              <tr key={[row.kind, row.basisPoints, row.taxFreeBasisPoints].join(' ')}>
+                <Cell>{supplementLabels[row.kind]}</Cell>
+                <Cell numeric>{hoursText(row.minutes)}</Cell>
+                <Cell numeric>{percent(row.basisPoints)}</Cell>
+                <Cell numeric>{percent(row.taxFreeBasisPoints)}</Cell>
+              </tr>
+            ))}
+          </tbody>
+        </TablePanel>
+      )}
+      {person.daysAway.length === 0 ? null : (
+        <TablePanel
+          caption={`Tage auswärts, ${person.name}`}
+          note={
+            `Verpflegung steuerfrei bis ${euros(allowance)}` +
+            (paid === 0 ? '' : `; Auslöse ${euros(paid)}, davon steuerfrei ${euros(free)}`)
+          }
+          cards={person.daysAway.map((each) => ({
+            key: each.on,
+            title: date(each.on),
+            sub: `${stayOf(each)}${each.abroad ? ', im Ausland' : each.limited ? ', Dreimonatsfrist vorbei' : ''}`,
+            right: <span className="numeric">{euros(each.allowanceCents)}</span>,
+          }))}
+        >
+          <thead>
+            <tr>
+              <Column>Tag</Column>
+              <Column>Auswärts</Column>
+              <Column numeric>Verpflegung</Column>
+              <Column numeric>Auslöse</Column>
+              <Column numeric>davon steuerfrei</Column>
+            </tr>
+          </thead>
+          <tbody>
+            {person.daysAway.map((each) => (
+              <tr key={each.on}>
+                <Cell>{date(each.on)}</Cell>
+                <Cell>
+                  {stayOf(each)}
+                  {each.abroad || each.limited ? (
+                    <span className="block text-[12px] text-ink-faint">
+                      {each.abroad
+                        ? 'Im Ausland, eigene Pauschale in der Lohnabrechnung'
+                        : 'Länger als drei Monate am selben Ort'}
+                    </span>
+                  ) : null}
+                </Cell>
+                <Cell numeric>{euros(each.allowanceCents)}</Cell>
+                <Cell numeric>{euros(each.paidCents)}</Cell>
+                <Cell numeric>{euros(each.taxFreeCents)}</Cell>
+              </tr>
+            ))}
+          </tbody>
+        </TablePanel>
+      )}
+      {person.nights.length === 0 ? null : <Nights person={person} />}
+    </section>
+  )
+}
+
+function stayOf(each: PersonWages['daysAway'][number]): string {
+  return each.stay === 'whole'
+    ? 'ganzer Tag, zwei Übernachtungen'
+    : each.stay === 'edge'
+      ? 'An- oder Abreise mit Übernachtung'
+      : hoursText(each.minutes)
+}
+
+/** Changes nights of somebody one after the other, and says what went wrong. */
+function useNights() {
+  const queries = useQueryClient()
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function change(personId: string, nights: readonly string[], away: boolean) {
+    setBusy(true)
+    setProblem(null)
+
+    try {
+      for (const night of nights) {
+        await setNightAway(personId, night, away)
+      }
+
+      return true
+    } catch (error) {
+      setProblem(sentenceOf(error))
+
+      return false
+    } finally {
+      setBusy(false)
+      void queries.invalidateQueries({ queryKey: wagesKey }).catch(() => undefined)
+    }
+  }
+
+  return { busy, problem, setProblem, change }
+}
+
+function Problem({ text }: { readonly text: string | null }) {
+  return text === null ? null : (
+    <p role="alert" className="m-0 mt-2 text-[13px] font-semibold text-conflict">
+      {text}
+    </p>
+  )
+}
+
+/** The nights somebody spent away, each to take out again. */
+function Nights({ person }: { readonly person: PersonWages }) {
+  const mayWrite = useMay('absence.write')
+  const { busy, problem, change } = useNights()
+
+  return (
+    <div>
+      <ul
+        className="m-0 flex list-none flex-wrap items-center gap-2 p-0"
+        aria-label={`Übernachtungen, ${person.name}`}
+      >
+        <li className="text-[13px] text-ink-muted" aria-hidden>
+          Übernachtungen
+        </li>
+        {person.nights.map((night) => (
+          <li
+            key={night}
+            className={`flex min-h-control items-center rounded-control border border-line pl-2 text-[13px] ${mayWrite ? '' : 'pr-2'}`}
+          >
+            {`${date(night).slice(0, 6)} auf ${date(addDays(night, 1)).slice(0, 6)}`}
+            {mayWrite ? (
+              <button
+                type="button"
+                disabled={busy}
+                className="flex size-control cursor-pointer items-center justify-center text-ink-muted"
+                aria-label={`Übernachtung vom ${date(night)} entfernen`}
+                onClick={() => void change(person.personId, [night], false)}
+              >
+                <X size={14} aria-hidden />
+              </button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <Problem text={problem} />
+    </div>
+  )
+}
+
+/** Enters the nights of a job away: the office knows them, the recorded time does not. */
+function EnterNights({
+  people,
+  month,
+}: {
+  readonly people: readonly PersonWages[]
+  readonly month: string
+}) {
+  const { busy, problem, setProblem, change } = useNights()
+  const [person, setPerson] = useState('')
+  const [from, setFrom] = useState('')
+  const [until, setUntil] = useState('')
+
+  async function add(event: FormEvent) {
+    event.preventDefault()
+
+    const nights: string[] = []
+
+    for (
+      let on = from as IsoDate;
+      from !== '' && on < until && nights.length <= 31;
+      on = addDays(on, 1)
+    ) {
+      nights.push(on)
+    }
+
+    if (person === '') {
+      setProblem('Bitte wählen, wer auswärts übernachtet hat.')
+    } else if (from === '' || until === '') {
+      setProblem('Bitte den Tag der Anreise und den der Abreise eintragen.')
+    } else if (nights.length === 0) {
+      setProblem('Die Abreise liegt nach der Anreise.')
+    } else if (nights.length > 31) {
+      setProblem('Höchstens ein Monat auf einmal.')
+    } else if (!busy && (await change(person, nights, true))) {
+      setFrom('')
+      setUntil('')
+    }
+  }
+
+  const typed = (set: (value: string) => void) => (value: string) => {
+    set(value)
+    setProblem(null)
+  }
+
+  return (
+    <Panel title="Übernachtung auswärts eintragen">
+      <form
+        noValidate
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(event) => void add(event)}
+      >
+        <div className="w-full max-w-[260px]">
+          <SelectField
+            label="Person"
+            value={person}
+            options={[
+              { value: '', label: 'Bitte wählen' },
+              ...people.map((each) => ({ value: each.personId, label: each.name })),
+            ]}
+            onChange={typed(setPerson)}
+          />
+        </div>
+        <Field
+          label="Anreise"
+          type="date"
+          min={addDays(`${month}-01` as IsoDate, -1)}
+          value={from}
+          onChange={(event) => {
+            typed(setFrom)(event.target.value)
+          }}
+        />
+        <Field
+          label="Abreise"
+          type="date"
+          value={until}
+          onChange={(event) => {
+            typed(setUntil)(event.target.value)
+          }}
+        />
+        <Button type="submit" icon={Plus} disabled={busy}>
+          Eintragen
+        </Button>
+      </form>
+      <Problem text={problem} />
+    </Panel>
+  )
+}

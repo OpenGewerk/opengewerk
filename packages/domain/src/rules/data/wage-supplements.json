@@ -1,0 +1,149 @@
+{
+  "package": "wage-supplements",
+  "note": "Steuerfreie Zuschläge für Nacht-, Sonntags- und Feiertagsarbeit und Pauschalen für Verpflegung bei Auswärtstätigkeit, für die Lohnvorbereitung (#347). Gelesen am 20.12.2026 bei gesetze-im-internet.de (§ 3b, § 3 Nr. 16, § 9 Abs. 4 und 4a EStG, § 1 SvEV); wie Nacht und Feiertag zusammentreffen, sagt R 3b Abs. 3 LStR im Lohnsteuer-Handbuch 2026. Die Sätze sind Obergrenzen für das, was steuerfrei bleibt. Was der Betrieb zahlt, legt er selbst fest. Den Stundenlohn kennt OpenGewerk nicht, deshalb stehen die Grenzen von 50 Euro (Steuer) und 25 Euro (Sozialversicherung) hier nur für den Hinweis; rechnen muss sie das Lohnprogramm. Fachlich abgenommen ist das Paket noch nicht.",
+  "records": [
+    {
+      "key": "wage.tax_free_night",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "basis_points",
+      "value": 2500,
+      "source": "§ 3b Abs. 1 Nr. 1 EStG",
+      "note": "Nachtarbeit von 20 bis 6 Uhr."
+    },
+    {
+      "key": "wage.tax_free_night_late",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "basis_points",
+      "value": 4000,
+      "source": "§ 3b Abs. 3 Nr. 1 EStG",
+      "note": "Von 0 bis 4 Uhr, wenn die Nachtarbeit vor 0 Uhr begonnen hat."
+    },
+    {
+      "key": "wage.tax_free_sunday",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "basis_points",
+      "value": 5000,
+      "source": "§ 3b Abs. 1 Nr. 2 EStG"
+    },
+    {
+      "key": "wage.tax_free_holiday",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "basis_points",
+      "value": 12500,
+      "source": "§ 3b Abs. 1 Nr. 3 EStG",
+      "note": "Gesetzliche Feiertage und der 31. Dezember ab 14 Uhr. Ein Feiertag geht dem Sonntag vor."
+    },
+    {
+      "key": "wage.tax_free_high_holiday",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "basis_points",
+      "value": 15000,
+      "source": "§ 3b Abs. 1 Nr. 4 EStG",
+      "note": "24. Dezember ab 14 Uhr, 25. und 26. Dezember und 1. Mai."
+    },
+    {
+      "key": "wage.night_from",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "minutes",
+      "value": 1200,
+      "source": "§ 3b Abs. 2 Satz 2 EStG",
+      "note": "20 Uhr."
+    },
+    {
+      "key": "wage.night_until",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "minutes",
+      "value": 360,
+      "source": "§ 3b Abs. 2 Satz 2 EStG",
+      "note": "6 Uhr."
+    },
+    {
+      "key": "wage.night_late_until",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "minutes",
+      "value": 240,
+      "source": "§ 3b Abs. 3 EStG",
+      "note": "4 Uhr. Bis dahin zählt am Tag nach einem Sonn- oder Feiertag auch die Arbeit noch zu ihm, wenn sie vor 0 Uhr begonnen hat."
+    },
+    {
+      "key": "wage.eve_from",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "minutes",
+      "value": 840,
+      "source": "§ 3b Abs. 1 Nr. 3 und 4 EStG",
+      "note": "14 Uhr am 24. und am 31. Dezember."
+    },
+    {
+      "key": "wage.tax_free_hourly_wage",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "cents",
+      "value": 5000,
+      "source": "§ 3b Abs. 2 Satz 1 EStG",
+      "note": "Höchstens so viel Grundlohn je Stunde wird angesetzt."
+    },
+    {
+      "key": "wage.contribution_free_hourly_wage",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "cents",
+      "value": 2500,
+      "source": "§ 1 Abs. 1 Satz 1 Nr. 1 SvEV",
+      "note": "Darüber sind die Zuschläge beitragspflichtig."
+    },
+    {
+      "key": "wage.meal_full_day",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "cents",
+      "value": 2800,
+      "source": "§ 9 Abs. 4a Satz 3 Nr. 1 EStG, § 3 Nr. 16 EStG",
+      "note": "Ein ganzer Kalendertag auswärts."
+    },
+    {
+      "key": "wage.meal_part_day",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "cents",
+      "value": 1400,
+      "source": "§ 9 Abs. 4a Satz 3 Nr. 2 und 3 EStG, § 3 Nr. 16 EStG",
+      "note": "An- und Abreisetag mit Übernachtung, oder mehr als acht Stunden ohne."
+    },
+    {
+      "key": "wage.meal_part_day_after",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "minutes",
+      "value": 480,
+      "source": "§ 9 Abs. 4a Satz 3 Nr. 3 EStG",
+      "note": "Mehr als acht Stunden von der Wohnung und der ersten Tätigkeitsstätte weg."
+    },
+    {
+      "key": "wage.meal_months",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "months",
+      "value": 3,
+      "source": "§ 9 Abs. 4a Satz 6 EStG",
+      "note": "So lange gibt es die Pauschale an derselben Tätigkeitsstätte."
+    },
+    {
+      "key": "wage.meal_restart",
+      "validFrom": "2024-01-01",
+      "validUntil": null,
+      "unit": "days",
+      "value": 28,
+      "source": "§ 9 Abs. 4a Satz 7 EStG",
+      "note": "Nach vier Wochen Unterbrechung beginnen die drei Monate neu."
+    }
+  ]
+}

@@ -228,3 +228,31 @@ export const personWorkStates = pgTable(
     check('person_work_states_state_known', sql`${table.state} in (${known(federalStates)})`),
   ],
 )
+
+/**
+ * A night somebody spent away on a job (#347, Feature-Gliederung 4.4), by the
+ * day it began: what makes the day before and after it days of a journey
+ * (section 9 (4a) sentence 3 EStG). The recorded time does not say it, so
+ * whoever keeps absences enters it. Gone with the year, as the time of it.
+ */
+export const nightsAway = pgTable(
+  'nights_away',
+  {
+    id: primaryId<'night-away'>(),
+    ...tenantColumn,
+    personId: reference<'person'>('person_id').notNull(),
+    nightOf: date('night_of').notNull(),
+    ...timestamps,
+    ...syncColumns,
+  },
+  (table) => [
+    tenantIsolation(table.tenantId),
+    unique('nights_away_tenant_id_key').on(table.tenantId, table.id),
+    foreignKey({
+      columns: [table.tenantId, table.personId],
+      foreignColumns: [people.tenantId, people.id],
+      name: 'nights_away_of_somebody_here',
+    }),
+    uniqueIndex('nights_away_once').on(table.tenantId, table.personId, table.nightOf),
+  ],
+)

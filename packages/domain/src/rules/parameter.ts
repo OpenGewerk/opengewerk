@@ -1,3 +1,4 @@
+import { wageParameterProblem } from '../model/wage-month.js'
 import type { Id, IsoDate, TenantId } from '@opengewerk/platform-domain'
 import type { RuleUnit } from '@opengewerk/platform-domain'
 
@@ -133,6 +134,23 @@ export const tenantParameterKeys = [
    */
   'emergency.night_from_minute',
   'emergency.night_until_minute',
+  /**
+   * What the business pays on top of the wage (#347): the supplements for
+   * nights, Sundays, holidays and emergency calls, when its night is, whether
+   * several add up, and what it pays for a day away. Agreed with its people or
+   * by a collective agreement, and for the payroll alone.
+   */
+  'wage.night_basis_points',
+  'wage.night_late_basis_points',
+  'wage.sunday_basis_points',
+  'wage.holiday_basis_points',
+  'wage.high_holiday_basis_points',
+  'wage.emergency_basis_points',
+  'wage.night_from_minute',
+  'wage.night_until_minute',
+  'wage.only_highest',
+  'wage.away_day_cents',
+  'wage.away_night_cents',
 ] as const
 
 export type TenantParameterKey = (typeof tenantParameterKeys)[number]
@@ -165,6 +183,17 @@ export const tenantParameterNames: Readonly<Record<TenantParameterKey, string>> 
   'emergency.holiday_basis_points': 'den Notdienstzuschlag an Feiertagen',
   'emergency.night_from_minute': 'den Beginn der Nacht',
   'emergency.night_until_minute': 'das Ende der Nacht',
+  'wage.night_basis_points': 'den Nachtzuschlag',
+  'wage.night_late_basis_points': 'den Nachtzuschlag von 0 bis 4 Uhr',
+  'wage.sunday_basis_points': 'den Sonntagszuschlag',
+  'wage.holiday_basis_points': 'den Feiertagszuschlag',
+  'wage.high_holiday_basis_points': 'den Zuschlag an Weihnachten und am 1. Mai',
+  'wage.emergency_basis_points': 'den Zuschlag für einen Notdiensteinsatz',
+  'wage.night_from_minute': 'den Beginn der Nacht bei den Zuschlägen',
+  'wage.night_until_minute': 'das Ende der Nacht bei den Zuschlägen',
+  'wage.only_highest': 'mehrere Zuschläge zugleich',
+  'wage.away_day_cents': 'die Auslöse ohne Übernachtung',
+  'wage.away_night_cents': 'die Auslöse mit Übernachtung',
 }
 
 export const tenantParameterUnits: Readonly<Record<TenantParameterKey, RuleUnit>> = {
@@ -190,6 +219,17 @@ export const tenantParameterUnits: Readonly<Record<TenantParameterKey, RuleUnit>
   'emergency.holiday_basis_points': 'basis_points',
   'emergency.night_from_minute': 'minutes',
   'emergency.night_until_minute': 'minutes',
+  'wage.night_basis_points': 'basis_points',
+  'wage.night_late_basis_points': 'basis_points',
+  'wage.sunday_basis_points': 'basis_points',
+  'wage.holiday_basis_points': 'basis_points',
+  'wage.high_holiday_basis_points': 'basis_points',
+  'wage.emergency_basis_points': 'basis_points',
+  'wage.night_from_minute': 'minutes',
+  'wage.night_until_minute': 'minutes',
+  'wage.only_highest': 'flag',
+  'wage.away_day_cents': 'cents',
+  'wage.away_night_cents': 'cents',
 }
 
 /**
@@ -211,6 +251,10 @@ export function tenantParameterProblem(key: TenantParameterKey, value: number): 
 
   if (key === 'material.markup_basis_points') {
     return markupProblem(value)
+  }
+
+  if (key.startsWith('wage.') && tenantParameterUnits[key] !== 'flag') {
+    return wageParameterProblem(key, value)
   }
 
   if (key.startsWith('emergency.')) {
