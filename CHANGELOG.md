@@ -16,7 +16,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   mit dem nächsten. Überstunden bleiben auf dem Zeitkonto, bis sie jemand auszahlt; dann verlassen sie es zum
   Monatsende. Programm, Lohnarten und Personalnummern stehen unter „Einstellungen“,
   „Lohnabrechnung“. Einschränkung: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
-  eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen. Die Migration 0203
+  eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen. Fällt in einem
+  übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
+  Kalender nicht leeren. Die Migration 0203
   bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
   zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll.
 - Lohnvorbereitung: Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347). Unter „Lohnvorbereitung“ stehen

@@ -440,6 +440,32 @@ describe('what is missing before a month goes out', () => {
     expect(payrollNotes({ ...settings, program: 'csv' }, [two])).toEqual([])
   })
 
+  it('is a day that is none off any more, which the calendar of Lohn und Gehalt cannot be told', () => {
+    const [correction] = anna.corrections
+    // The 9th was a sickness, and is one no more; the 2nd stays a day of leave.
+    const cleared = {
+      ...anna,
+      corrections: [
+        {
+          ...correction!,
+          lines: [
+            of('work', { minutes: 480 }),
+            of('sickness', { on: day('2026-10-09'), minutes: -480, halfDays: -2, count: -1 }),
+          ],
+          now: correction!.now.filter((each) => each.kind !== 'sickness'),
+        },
+      ],
+    }
+    const program = { ...settings, program: 'lohn_und_gehalt' } as const
+
+    expect(payrollNotes(program, [cleared])).toEqual([
+      'Anna Weber hat an diesen Tagen nicht mehr Urlaub, Krankheit oder Feiertag: 09.10.2026. Die Datei kann einen Tag im Kalender von Lohn und Gehalt nicht leeren, bitte der Kanzlei dazu sagen.',
+    ])
+    // A day that changed and is still one off goes out anew, and needs no word.
+    expect(payrollNotes(program, [anna])).toEqual([])
+    expect(payrollNotes(settings, [cleared])).toEqual([])
+  })
+
   it('is no kind of pay for the days off of a salary', () => {
     expect(
       payrollGaps({ ...settings, wageTypes: {} }, [

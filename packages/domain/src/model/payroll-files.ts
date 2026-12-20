@@ -64,6 +64,7 @@ const decimal = (value: number, places = 2): string => value.toFixed(places).rep
 const hours = (minutes: number): string => decimal(Math.round((minutes * 100) / 60) / 100)
 const amount = (cents: number): string => decimal(cents / 100)
 const monthStart = (month: string): string => `01.${month.slice(5)}.${month.slice(0, 4)}`
+const germanDay = (on: IsoDate): string => `${on.slice(8)}.${on.slice(5, 7)}.${on.slice(0, 4)}`
 
 /** Every line ends with the line feed of Windows, the last one too. */
 const textOf = (all: readonly string[]): string => all.map((each) => `${each}\r\n`).join('')
@@ -166,8 +167,27 @@ export function payrollGaps(
 }
 
 /**
+ * The days a correction for Lohn und Gehalt leaves without any absence. Its
+ * calendar takes a day with a key and never without one, so that nothing in
+ * the file says such a day is an ordinary one again.
+ */
+function clearedDays({
+  lines,
+  now,
+}: Pick<PayrollPerson['corrections'][number], 'lines' | 'now'>): readonly IsoDate[] {
+  const daysOf = (own: readonly PayrollLine[]) =>
+    own.flatMap((each) =>
+      each.on !== null && calendarKeys[each.kind] !== undefined ? [each.on] : [],
+    )
+  const standing = new Set(daysOf(now))
+
+  return [...new Set(daysOf(lines))].filter((day) => !standing.has(day)).toSorted()
+}
+
+/**
  * What the files of DATEV cannot say, and somebody has to: a kind of pay has
- * one share there, and the hours of two would go into one sum.
+ * one share there, and the hours of two would go into one sum. And a day that
+ * is none off any more, for Lohn und Gehalt.
  */
 export function payrollNotes(
   settings: PayrollSettings | null,
@@ -177,7 +197,19 @@ export function payrollNotes(
     return []
   }
 
-  return payrollKinds.flatMap((kind) => {
+  const cleared =
+    settings.program !== 'lohn_und_gehalt'
+      ? []
+      : people.flatMap((person) => {
+          const days = person.corrections.flatMap(clearedDays)
+
+          return days.length === 0
+            ? []
+            : [
+                `${person.name} hat an diesen Tagen nicht mehr Urlaub, Krankheit oder Feiertag: ${days.map(germanDay).join(', ')}. Die Datei kann einen Tag im Kalender von Lohn und Gehalt nicht leeren, bitte der Kanzlei dazu sagen.`,
+              ]
+        })
+  const shared = payrollKinds.flatMap((kind) => {
     const shares = new Set(
       people.flatMap((person) =>
         linesOf(person)
@@ -197,6 +229,8 @@ export function payrollNotes(
             )}). Die Datei nennt je Lohnart nur die Stunden, bitte der Kanzlei dazu sagen.`,
         ]
   })
+
+  return [...shared, ...cleared]
 }
 
 /** The sum of each kind, for a program that takes a month in one number each. */
@@ -426,8 +460,7 @@ function tableFile(
   month: string,
   people: readonly PayrollPerson[],
 ): PayrollFile {
-  const day = (on: IsoDate | null) =>
-    on === null ? '' : `${on.slice(8)}.${on.slice(5, 7)}.${on.slice(0, 4)}`
+  const day = (on: IsoDate | null) => (on === null ? '' : germanDay(on))
   const row = (person: PayrollPerson, of: string, each: PayrollLine) =>
     [
       String(person.personnelNumber ?? ''),
