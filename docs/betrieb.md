@@ -1133,8 +1133,17 @@ Zwei Fälle lehnt der Lauf ab, statt sie stillschweigend zu übergehen:
   Update.
 
 Vor ein Update gehört eine Sicherung, siehe oben. Sie ist auch der Weg zurück,
-wenn eine Migration zwar durchläuft, das Ergebnis aber nicht stimmt. Zurück
-geht es in dieser Reihenfolge: zuerst die neue Fassung anhalten,
+wenn eine Migration zwar durchläuft, das Ergebnis aber nicht stimmt.
+
+**Was seit dieser Sicherung erfasst wurde, ist danach weg**, auch Festgeschriebenes
+wie Rechnungen, Zahlungen, Buchungen von Hand und vermerkte Voranmeldungen. Was
+schon beim Finanzamt oder bei einem Kunden liegt, bleibt dort gültig und muss
+hinterher wieder eingetragen werden. Deshalb gleich nach einem Update nachsehen,
+ob alles stimmt, und vor dem Weg zurück notieren, was seitdem dazugekommen ist.
+Rechnungen danach zuerst und in derselben Reihenfolge wieder festschreiben, damit
+jede ihre Nummer zurückbekommt: Der Zähler steht wieder auf dem Stand der Sicherung.
+
+Zurück geht es in dieser Reihenfolge: zuerst die neue Fassung anhalten,
 
 ```bash
 docker compose -f docker/compose.yaml stop app backup-schedule
