@@ -422,13 +422,22 @@ describe('a VAT return', () => {
       prepaymentLeftOut: { cents: 90_000 },
     })
     shown(<VatReturnScreen />)
-    expect(await screen.findByText(/ohne die Sondervorauszahlung von 900,00\s€/)).toBeTruthy()
+    // The whole sentence, so that no part of the way can go missing.
     expect(
-      await csvOf(
-        { ...view, prepaymentLeftOut: { cents: 90_000 } },
-        view.figures as NonNullable<typeof view.figures>,
-      ).text(),
-    ).toMatch(/900,00.*berichtigten Voranmeldung nachholen/)
+      await screen.findByText(
+        'Vermerkt ist diese Voranmeldung ohne die Sondervorauszahlung von 900,00 €, die sie nach den heutigen Einstellungen anrechnet. Bitte in ELSTER mit einer berichtigten Voranmeldung nachholen, Kennzahl 39.',
+      ),
+    ).toBeTruthy()
+    expect(
+      (
+        await csvOf(
+          { ...view, prepaymentLeftOut: { cents: 90_000 } },
+          view.figures as NonNullable<typeof view.figures>,
+        ).text()
+      ).replaceAll('\u00a0', ' '),
+    ).toContain(
+      'Vermerkt ohne die Sondervorauszahlung von 900,00 €, die sie nach den heutigen Einstellungen anrechnet: bitte in ELSTER mit einer berichtigten Voranmeldung nachholen, Kennzahl 39.',
+    )
   })
 
   it('says so as well where nobody entered the special prepayment it sets off by now', async () => {
@@ -441,7 +450,7 @@ describe('a VAT return', () => {
     shown(<VatReturnScreen />)
     expect(
       await screen.findByText(
-        /eingetragen ist noch keine\. Bitte unter.*berichtigten Voranmeldung nachholen, Kennzahl 39/,
+        'Vermerkt ist diese Voranmeldung ohne die Sondervorauszahlung, die sie nach den heutigen Einstellungen anrechnet, und eingetragen ist noch keine. Bitte unter „Einstellungen“, „Steuern“ eintragen und dann in ELSTER mit einer berichtigten Voranmeldung nachholen, Kennzahl 39.',
       ),
     ).toBeTruthy()
     expect(
@@ -449,8 +458,8 @@ describe('a VAT return', () => {
         { ...view, prepaymentLeftOut: { cents: null } },
         view.figures as NonNullable<typeof view.figures>,
       ).text(),
-    ).toMatch(
-      /eingetragen ist noch keine: bitte unter Einstellungen.*berichtigten Voranmeldung nachholen, Kennzahl 39/,
+    ).toContain(
+      'Vermerkt ohne die Sondervorauszahlung, die sie nach den heutigen Einstellungen anrechnet, und eingetragen ist noch keine: bitte unter Einstellungen, Steuern eintragen und dann in ELSTER mit einer berichtigten Voranmeldung nachholen, Kennzahl 39.',
     )
   })
 
@@ -462,7 +471,11 @@ describe('a VAT return', () => {
       prepaymentClosed: true,
     })
     shown(<VatReturnScreen />)
-    expect(await screen.findByText(/lässt sie sich nicht mehr nachtragen/)).toBeTruthy()
+    expect(
+      await screen.findByText(
+        'Diese Voranmeldung rechnet die Sondervorauszahlung für 2026 an. Eingetragen ist keine, und weil schon ein späterer Wert eingetragen ist, lässt sie sich nicht mehr nachtragen. Die Werte hier rechnen ohne sie; bitte in ELSTER selbst in Kennzahl 39 eintragen.',
+      ),
+    ).toBeTruthy()
   })
 
   it('is handed in with what the screen showed, and on a day after its period', async () => {
