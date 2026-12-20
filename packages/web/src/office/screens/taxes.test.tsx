@@ -820,6 +820,14 @@ describe('the VAT return in advance', () => {
     await person.clear(field)
     await person.type(field, '950')
     expect(await section.findByText(/Für 2026 nicht mehr möglich: Die Voranmeldung/)).toBeTruthy()
+
+    const save = section.getByRole<HTMLButtonElement>('button', {
+      name: 'Dauerfristverlängerung speichern',
+    })
+
+    expect(save.disabled).toBe(true)
+    await person.click(save)
+    expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
   })
 
   it('takes it also where the extension ended within that year', async () => {

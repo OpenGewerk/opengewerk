@@ -315,15 +315,38 @@ describe('a VAT return', () => {
     expect(screen.getByText(/Steuerfreie Umsätze 120,00\s€/)).toBeTruthy()
   })
 
-  it('puts into the file what the screen says beside the figures', async () => {
-    const noted = await csvOf(
-      { ...view, paymentPending: true, prepaymentMissing: true, bookedSince: '2026-09-14' },
+  it.each([
+    [
+      'a payment from before',
+      { paymentPending: true },
+      /Eine Zahlung von früher steht noch nicht im Journal/,
+    ],
+    [
+      'the prepayment',
+      { prepaymentMissing: true },
+      /rechnet die Sondervorauszahlung an, eingetragen ist noch keine/,
+    ],
+    [
+      'the difference',
+      { differs: true, roundingCents: -5_000 },
+      /Im Journal stehen 50,00\s€ weniger Umsatzsteuer/,
+    ],
+    [
+      'the first booking',
+      { bookedSince: '2026-09-14' },
+      /Die erste Buchung im Journal ist vom 14\.09\.2026/,
+    ],
+  ] as const)('puts the note on %s into the file, and no other', async (_, changed, note) => {
+    const text = await csvOf(
+      { ...view, ...changed },
       view.figures as NonNullable<typeof view.figures>,
     ).text()
 
-    expect(noted).toContain('Eine Zahlung von früher steht noch nicht im Journal')
-    expect(noted).toContain('rechnet die Sondervorauszahlung an, eingetragen ist noch keine')
-    expect(noted).toContain('Die erste Buchung im Journal ist vom 14.09.2026')
+    expect(text).toMatch(note)
+    expect(text.split('\r\n').filter((row) => row.startsWith('"Hinweis"'))).toHaveLength(1)
+  })
+
+  it('puts no note into the file where the screen shows none', async () => {
     expect(
       await csvOf(view, view.figures as NonNullable<typeof view.figures>).text(),
     ).not.toContain('Hinweis')
