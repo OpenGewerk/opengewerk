@@ -207,7 +207,14 @@ export function useNavigation(): readonly NavigationGroup[] {
         ...(readsJournal ? [{ to: '/buchungen', label: 'Journal', icon: BookOpen }] : []),
         // What others invoice the business for (#337), for whoever may read it.
         ...(readsIncoming
-          ? [{ to: '/eingangsrechnungen', label: 'Eingangsrechnungen', icon: Download }]
+          ? [
+              {
+                to: '/eingangsrechnungen',
+                label: 'Eingangsrechnungen',
+                icon: Download,
+                also: ['/e-rechnungen'],
+              },
+            ]
           : []),
         ...(readsPayments ? [{ to: '/offene-posten', label: 'Offene Posten', icon: Euro }] : []),
         // The cash book of #336, for whoever reads payments: cash paid on an invoice is a payment.

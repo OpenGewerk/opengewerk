@@ -64,6 +64,8 @@ const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
   'documents.taken_over': null,
   'early_start_requests.wording': null,
   'funding_programs.evidence': null,
+  // The steps of a cash discount of an invoice of a supplier (#338), figures and no file.
+  'incoming_invoices.discounts': null,
   'instance_settings.measures': null,
   'instance_settings.subprocessors': null,
   // The part of an invoice a cash discount granted with an allocation stands for (#329).

@@ -270,6 +270,13 @@ export const permissions = [
   'incoming_invoice.read',
   'incoming_invoice.write',
   /**
+   * Letting an incoming invoice through (#338): approving it books it and lets
+   * it be paid, turning it down or cancelling it takes that back. Apart from
+   * entering one, so that whoever types an invoice in need not be the one who
+   * decides that the business pays it. The owner and the bookkeeping have it.
+   */
+  'incoming_invoice.approve',
+  /**
    * Giving somebody access to what the business holds about them (#318,
    * Art. 15 and 20 DSGVO): recording the request, drawing the ZIP with
    * everything about a customer, a contact, a lead or somebody of the staff,
@@ -343,7 +350,7 @@ export const permissionLabel: Readonly<Record<Permission, string>> = {
   'document.issue': 'Belege festschreiben',
   'document.delete': 'Entwürfe anderer löschen',
   'payment.read': 'Zahlungseingänge ansehen',
-  'payment.write': 'Zahlungseingänge erfassen',
+  'payment.write': 'Zahlungen erfassen',
   'task.read': 'Aufgaben ansehen',
   'task.write': 'Aufgaben bearbeiten',
   'deadline.read': 'Fristen ansehen',
@@ -368,6 +375,7 @@ export const permissionLabel: Readonly<Record<Permission, string>> = {
   'journal.write': 'Buchen und Monate festschreiben',
   'incoming_invoice.read': 'Eingangsrechnungen ansehen',
   'incoming_invoice.write': 'Eingangsrechnungen aufnehmen',
+  'incoming_invoice.approve': 'Eingangsrechnungen freigeben und stornieren',
   'privacy.access': 'Auskünfte über Personen geben',
   'tenant.create': 'Weitere Betriebe anlegen',
   'push.write': 'Push-Nachrichten auf eigenen Geräten einschalten',
@@ -544,6 +552,7 @@ const bookkeepingPermissions: readonly Permission[] = [
   'journal.write',
   'incoming_invoice.read',
   'incoming_invoice.write',
+  'incoming_invoice.approve',
   // How the business is taxed, which the books follow; not setting it.
   'settings.read',
   // The office reads documents and customers from the device (#907).

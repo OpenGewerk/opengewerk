@@ -266,6 +266,15 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     ...ofPerson('created_by'),
     notPersonal: ['seller_name', 'file_name'],
   },
+  // The same invoice as the business enters and pays it (#338), with who
+  // entered, approved, paid and cancelled it. A supplier is a business, and a
+  // job on a part of it says what the job cost, not who the customer is.
+  incoming_invoices: {
+    ...ofPerson('created_by', 'decided_by'),
+    notPersonal: ['file_name', 'reason'],
+  },
+  incoming_invoice_positions: none,
+  incoming_payments: ofPerson('created_by', 'cancelled_by'),
   jobs: {
     about: ['customer'],
     columns: ['customer_id', 'site_id', 'installation_id', 'designation', 'description'],

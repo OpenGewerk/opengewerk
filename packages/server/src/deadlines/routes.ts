@@ -42,6 +42,8 @@ export interface BusinessDeadlineEntry extends Omit<DeadlineEntry, 'source'> {
     readonly contractId: string | null
     /** The inspection of a state a deadline follows (#1307), so the list asks for its day. */
     readonly stateDutyId: string | null
+    /** The invoice of a supplier to pay (#338), so the list leads to it. */
+    readonly incomingInvoiceId: string | null
   }
   readonly customer: { readonly id: CustomerId; readonly name: string } | null
   readonly siteId: SiteId | null
@@ -122,6 +124,8 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
             : null,
           stateDutyId:
             deadlineKinds.kind(row.kind)?.source === 'state_inspection' ? row.sourceId : null,
+          incomingInvoiceId:
+            deadlineKinds.kind(row.kind)?.source === 'payable' ? row.sourceId : null,
         },
         customer:
           row.customerId !== null && name !== undefined ? { id: row.customerId, name } : null,
@@ -153,6 +157,10 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
       : ['privacy.erasure_request']),
     // Whether an invoice is paid is for whoever may read payments (#327).
     ...(isAllowed(identity as Pick<Identity, 'rights'>, 'payment.read') ? [] : ['invoice.overdue']),
+    // What the business owes is for whoever may read the invoices it gets (#338).
+    ...(isAllowed(identity as Pick<Identity, 'rights'>, 'incoming_invoice.read')
+      ? []
+      : ['incoming_invoice.payment']),
   ],
   afterResponsible: handTaskOn,
   // The next inspection counts from the day of this one (#1307), which the

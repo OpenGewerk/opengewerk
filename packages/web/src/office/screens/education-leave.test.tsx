@@ -336,6 +336,48 @@ describe('the leave for further education of a person', () => {
     return screen.findAllByText('Bildungsurlaub')
   }
 
+  it('offers on the cards of a phone what the table offers (#1334)', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    signedInAs('office')
+    serverSays('GET', '/absences/people/p-anna?year=2026', {
+      ...year,
+      absences: [
+        course('a-open', '2026-11-30'),
+        {
+          ...course('a-in', '2026-11-30'),
+          state: 'approved',
+          firstDay: '2026-12-14',
+          answer: 'Viel Spaß',
+        },
+      ],
+    })
+    await personScreen()
+
+    const list = await screen.findByRole('list', { name: 'Abwesenheiten 2026' })
+
+    expect(
+      within(list)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label') ?? button.textContent),
+    ).toEqual([
+      'Ablehnen',
+      'Freigeben',
+      'Bildungsurlaub ab 14.12.2026 ändern',
+      'Bildungsurlaub ab 14.12.2026 entfernen',
+    ])
+    expect(within(list).getByText('„Viel Spaß“')).toBeTruthy()
+    expect(
+      within(list)
+        .getAllByText(/Zählt als Urlaub/)
+        .map((line) => line.textContent),
+    ).toEqual(['Zählt als Urlaub: Kein Urlaub', 'Zählt als Urlaub: Kein Urlaub'])
+  })
+
   it('offers to turn a course down in the table until its last day for an answer, and not after', async () => {
     signedInAs('office')
     serverSays('GET', '/absences/people/p-anna?year=2026', {

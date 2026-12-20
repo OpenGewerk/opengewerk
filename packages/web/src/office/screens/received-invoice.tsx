@@ -14,7 +14,7 @@ import { Button, Cell, Column, Panel, TablePanel } from '@opengewerk/platform-we
 import { date } from '@opengewerk/platform-web/format'
 import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
 import { useQuery } from '@tanstack/react-query'
-import { useParams } from '@tanstack/react-router'
+import { useNavigate, useParams } from '@tanstack/react-router'
 import { Download } from 'lucide-react'
 import { useState } from 'react'
 
@@ -124,7 +124,7 @@ export function termsInWords(terms: string, currency: string | null): string {
     .trim()
 }
 
-const back = { to: '/eingangsrechnungen', label: 'Eingangsrechnungen' }
+const back = { to: '/e-rechnungen', label: 'E-Rechnungen' }
 
 export function ReceivedInvoiceScreen() {
   const { invoiceId = '' } = useParams({ strict: false }) as { readonly invoiceId?: string }
@@ -153,6 +153,8 @@ export function ReceivedInvoiceScreen() {
 
 function InvoicePage({ view }: { readonly view: ReceivedInvoiceView }) {
   const author = useAuthorName()
+  const navigate = useNavigate()
+  const mayWrite = useMay('incoming_invoice.write')
   const [problem, setProblem] = useState<string | null>(null)
   const { invoice } = view
   const { currency } = invoice
@@ -179,14 +181,34 @@ function InvoicePage({ view }: { readonly view: ReceivedInvoiceView }) {
         badges={<Found count={view.findings.length} />}
         sub={`${view.sellerName ?? 'Ohne Namen'}, ${invoiceMoney(askedFor(view.grossCents, view.type), currency)}`}
         actions={
-          <Button
-            icon={Download}
-            onClick={() => {
-              void save(originalOf(view.id), view.fileName)
-            }}
-          >
-            Original herunterladen
-          </Button>
+          <>
+            <Button
+              icon={Download}
+              onClick={() => {
+                void save(originalOf(view.id), view.fileName)
+              }}
+            >
+              Original herunterladen
+            </Button>
+            {view.incomingInvoiceId !== null ? (
+              <Button
+                onClick={() => {
+                  void navigate({ to: `/eingangsrechnungen/${view.incomingInvoiceId ?? ''}` })
+                }}
+              >
+                Zur Eingangsrechnung
+              </Button>
+            ) : mayWrite ? (
+              <Button
+                tone="primary"
+                onClick={() => {
+                  void navigate({ to: `/eingangsrechnungen/neu?e-rechnung=${view.id}` })
+                }}
+              >
+                Als Eingangsrechnung erfassen
+              </Button>
+            ) : null}
+          </>
         }
       />
       {problem === null ? null : (

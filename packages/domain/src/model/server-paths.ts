@@ -45,6 +45,7 @@ export const serverPaths = [
   'cash-notes',
   // The e-invoices the business received (#337).
   'received-invoices',
+  'incoming-invoices',
   // Leave and sickness, and the public holidays they count with (#288).
   'absences',
   'holidays',

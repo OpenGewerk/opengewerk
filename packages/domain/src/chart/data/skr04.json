@@ -684,6 +684,7 @@
     {"purpose": "receivables", "number": "1200", "name": "Forderungen aus Lieferungen und Leistungen", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 3"},
     {"purpose": "input_vat_reduced", "number": "1401", "name": "Abziehbare Vorsteuer 7 %", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 5"},
     {"purpose": "input_vat_standard", "number": "1406", "name": "Abziehbare Vorsteuer 19 %", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 5"},
+    {"purpose": "input_vat_reverse_charge", "number": "1407", "name": "Abziehbare Vorsteuer nach § 13b UStG 19 %", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "NWB, ABC der Umsatzsteuer-Kontierung, 2. Aufl. 2021, Konten im SKR 04; in der Ausgabe 2026 noch nachzusehen"},
     {"purpose": "transit", "number": "1460", "name": "Geldtransit", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 5"},
     {"purpose": "cash", "number": "1600", "name": "Kasse", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 6"},
     {"purpose": "bank", "number": "1800", "name": "Bank", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 6"},
@@ -693,6 +694,7 @@
     {"purpose": "payables", "number": "3300", "name": "Verbindlichkeiten aus Lieferungen und Leistungen", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 11"},
     {"purpose": "output_vat_reduced", "number": "3801", "name": "Umsatzsteuer 7 %", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 13"},
     {"purpose": "output_vat_standard", "number": "3806", "name": "Umsatzsteuer 19 %", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 13"},
+    {"purpose": "output_vat_reverse_charge", "number": "3837", "name": "Umsatzsteuer nach § 13b UStG 19 %", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "NWB, ABC der Umsatzsteuer-Kontierung, 2. Aufl. 2021, Konten im SKR 04; in der Ausgabe 2026 noch nachzusehen"},
     {"purpose": "output_vat_not_due_reduced", "number": "3811", "name": "Umsatzsteuer nicht fällig 7 %", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 13"},
     {"purpose": "output_vat_not_due_standard", "number": "3816", "name": "Umsatzsteuer nicht fällig 19 %", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 13"},
     {"purpose": "vat_prepayments", "number": "3820", "name": "Umsatzsteuer-Vorauszahlungen", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 14"},
@@ -706,6 +708,7 @@
     {"purpose": "goods_reduced", "number": "5300", "name": "Wareneingang 7 % Vorsteuer", "automatic": "input_reduced", "validFrom": "2024-01-01", "validUntil": null, "source": "S. 19, AV"},
     {"purpose": "goods_standard", "number": "5400", "name": "Wareneingang 19 % Vorsteuer", "automatic": "input_standard", "validFrom": "2024-01-01", "validUntil": null, "source": "S. 19, AV"},
     {"purpose": "external_services", "number": "5900", "name": "Fremdleistungen", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 20"},
+    {"purpose": "construction_reverse_charge", "number": "5920", "name": "Bauleistungen eines im Inland ansässigen Unternehmers 19 % Vorsteuer und 19 % Umsatzsteuer", "automatic": "input_reverse_charge", "validFrom": "2024-01-01", "validUntil": null, "source": "S. 20, AV"},
     {"purpose": "bank_charges", "number": "6855", "name": "Nebenkosten des Geldverkehrs", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 24"},
     {"purpose": "interest_income", "number": "7100", "name": "Sonstige Zinsen und ähnliche Erträge", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 26"},
     {"purpose": "carryforward", "number": "9000", "name": "Saldenvorträge, Sachkonten", "automatic": null, "validFrom": "2024-01-01", "validUntil": null, "source": "S. 30"}

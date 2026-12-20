@@ -80,6 +80,7 @@ const nobody = {
 } as const
 
 const view: ReceivedInvoiceView = {
+  incomingInvoiceId: null,
   ...row,
   id: 'r-2',
   findingCount: 1,
@@ -334,7 +335,7 @@ describe('the list of received invoices', () => {
     )
     expect(await screen.findByText('„schon da.xml“ liegt schon vor.')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Ansehen' }).getAttribute('href')).toBe(
-      '/eingangsrechnungen/r-1',
+      '/e-rechnungen/r-1',
     )
     expect(screen.queryByText(/„Müller\.xml“/)).toBeNull()
 
@@ -398,7 +399,7 @@ describe('a received invoice', () => {
       'vom 01.12.2026 über 152,45 €, empfangen am 02.12.2026, 08:12.',
     )
     expect(screen.getByRole('link', { name: 'Ansehen' }).getAttribute('href')).toBe(
-      '/eingangsrechnungen/r-1',
+      '/e-rechnungen/r-1',
     )
   })
 

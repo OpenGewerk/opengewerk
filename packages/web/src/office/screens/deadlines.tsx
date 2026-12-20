@@ -15,6 +15,10 @@ function followsStateDuty(deadline: DeadlineView): boolean {
 
 /** Where the source of a deadline is found in the office. */
 function sourceHref(deadline: DeadlineView): string | null {
+  if (typeof deadline.source.incomingInvoiceId === 'string') {
+    return `/eingangsrechnungen/${deadline.source.incomingInvoiceId}`
+  }
+
   if (deadline.source.contractId !== null) {
     return `/wartungsvertraege/${deadline.source.contractId}`
   }

@@ -18,6 +18,7 @@ import {
   type ReceivedInvoiceRow,
   takeInvoiceIn,
 } from '../../session/received-invoices.js'
+import { InvoiceViews } from './invoice-views.js'
 
 /**
  * The e-invoices a business received (#337): the list, with the way to take
@@ -164,7 +165,7 @@ export function ReceivedInvoiceList() {
           ) : null
         }
       />
-      {!mayRead ? <Empty>{incomingInvoicesUnseen}</Empty> : null}
+      {!mayRead ? <Empty>{incomingInvoicesUnseen}</Empty> : <InvoiceViews current="files" />}
       {mayWrite && data?.scanned === false ? (
         <p className="m-0 text-[13px] leading-[1.4] text-ink-muted">{uncheckedFiles}</p>
       ) : null}
@@ -232,7 +233,7 @@ export function ReceivedInvoiceList() {
 export function ToInvoice({ id }: { readonly id: string }) {
   return (
     <Link
-      to="/eingangsrechnungen/$invoiceId"
+      to="/e-rechnungen/$invoiceId"
       params={{ invoiceId: id }}
       className="inline-flex items-center text-copper-text underline underline-offset-2 max-lg:min-h-10"
     >
@@ -254,7 +255,7 @@ function InvoicesTable({
 }) {
   const none = 'Noch keine E-Rechnung aufgenommen.'
   const seller = (row: ReceivedInvoiceRow, className: string) => (
-    <Link to="/eingangsrechnungen/$invoiceId" params={{ invoiceId: row.id }} className={className}>
+    <Link to="/e-rechnungen/$invoiceId" params={{ invoiceId: row.id }} className={className}>
       {row.sellerName ?? 'Ohne Namen'}
     </Link>
   )

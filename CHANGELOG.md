@@ -26,6 +26,27 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
   Prüfpflichten und Rauchwarnmelder aus dem amtlichen Text statt aus einer Abschrift; geändert hat sich an ihnen
   nichts. Fachlich abgenommen ist das alles noch nicht (#1296).
+- Eingangsrechnungen erfassen, freigeben und bezahlen (#338). Bisher endete der Weg einer Lieferantenrechnung in der
+  Ablage: OpenGewerk kannte die Forderungen des Betriebs, aber nicht, was er selbst schuldet. Eine empfangene E-Rechnung
+  wird jetzt ohne Tippen zur Eingangsrechnung, mit Nummer, Tagen, Skonto und einem Betrag je Steuersatz; den Lieferanten
+  kennt das Formular von der letzten Rechnung oder am Namen. Eine Rechnung auf Papier wird eingetragen und bekommt ihre
+  Datei dazu, ein PDF oder ein Bild. Jeder Betrag hat sein Konto, seine Steuer und wahlweise einen Auftrag. Das Formular
+  bietet nur Konten an, die zur Steuer passen. Wer freigeben darf, gibt die Rechnung frei, und damit ist sie gebucht:
+  Aufwand, Vorsteuer und Verbindlichkeit, bei einer Bauleistung nach § 13b UStG Umsatzsteuer und Vorsteuer zugleich, bei
+  einem Kleinunternehmer brutto. Gezählt wird die Vorsteuer ab dem Tag, an dem Leistung und Rechnung beide da sind. Die
+  Steuer nach § 13b entsteht schon mit dem Rechnungsdatum; kommt die Rechnung an einem späteren Tag, bekommt die Steuer
+  ihre eigene Buchung an ihrem Tag. Fehlt eine Pflichtangabe nach § 14 Abs. 4 UStG, steht das an der Rechnung, bis 250 Euro mit den Erleichterungen für
+  Kleinbeträge. Unter „Zu zahlen“ steht, was zuerst zu überweisen ist: nach dem letzten Tag mit Skonto, sonst nach der
+  Fälligkeit, und eine Frist erinnert daran. Überwiesen wird bei der Bank; die Zahlung trägt das Büro danach ein, auch in
+  Teilen. Das Skonto richtet sich nach dem Tag der Zahlung, nicht nach dem Tag, an dem sie eingetragen wird; mehrere
+  Zahlungen in der Frist teilen sich ein Skonto, und es mindert Aufwand und Vorsteuer. Eine falsche Zahlung und eine freigegebene Rechnung lassen sich
+  stornieren, die Buchungen werden mit Gegenbuchungen aufgehoben. Freigeben dürfen Inhaber und Buchhaltung, erfassen auch
+  das Büro; die Migration 0197 gibt diesen Rollen das neue Recht `incoming_invoice.approve` und legt die Tabellen an. Ihre
+  Rücknahme hält an, solange eine Rechnung erfasst ist. Die empfangenen E-Rechnungen stehen jetzt unter `/e-rechnungen`.
+  Das Recht `payment.write` heißt jetzt „Zahlungen erfassen“, denn es gilt für Eingänge und für Zahlungen an Lieferanten.
+  Einschränkungen: Gezahlt wird nur über die Bank, nicht aus der Kasse. Bei einer steuerfreien Lieferung aus einem anderen
+  Land der EU schuldet der Betrieb die Erwerbsteuer; das Formular weist darauf hin, buchen kann OpenGewerk sie noch nicht (#1325). Eine Rechnung in fremder Währung trägt das Büro in
+  Euro umgerechnet ein. Wird sie erst nach der Freigabe berichtigt, ist sie zu stornieren und neu zu erfassen.
 - E-Rechnungen empfangen (#337). Unter „Buchhaltung“ gibt es jetzt „Eingangsrechnungen“: Das Büro nimmt dort eine
   XRechnung in UBL oder CII oder ein ZUGFeRD-PDF auf, sieht sie in lesbarer Form und kann das Original Byte für Byte
   wieder herunterladen. Seit 2025 muss jeder Betrieb im Inland E-Rechnungen annehmen können, und wer das XML nur im
@@ -38,7 +59,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   vom selben Rechnungssteller in einer anderen Datei, weist die Ansicht darauf hin. Sehen und aufnehmen dürfen das
   Inhaber, Büro und Buchhaltung; die Migration 0196 gibt diesen Rollen die beiden neuen Rechte und legt die Tabelle
   `received_invoices` an. Ihre Rücknahme hält an, solange eine Rechnung aufgenommen ist. Einschränkung: UBL und das
-  Profil EXTENDED von ZUGFeRD werden nicht gegen ihr Schema gehalten. Zuordnen, freigeben und bezahlen kommt mit #338.
+  Profil EXTENDED von ZUGFeRD werden nicht gegen ihr Schema gehalten.
 - Prüfpflicht des Landes je Anlage (#1304). Hat ein Objekt zwei Anlagen derselben Art, etwa zwei Lüftungsanlagen aus
   verschiedenen Jahren, lässt sich die Pflicht mit dem Plus an der übernommenen für die weitere Anlage noch einmal
   übernehmen, mit eigener letzter Prüfung. Bisher gab es je Objekt und Anlagenart nur eine, obwohl die beiden an
@@ -262,6 +283,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Abwesenheiten einer Person bieten auf dem Telefon dieselben Handlungen an wie die Tabelle: Freigeben und Ablehnen an
+  einem Antrag, Ändern und Entfernen an einem Eintrag (#1334). Warum: auf den Karten fehlten die Knöpfe, und für Ändern
+  und Entfernen gab es dort keinen anderen Weg.
 - Die Löschung eines Kunden oder Leads rechnet jetzt selbst nach, ob er fällig ist (#1330). Bisher nahm sie den Tag,
   den der letzte Lauf der Fristen gespeichert hatte. Kam in der Minute seitdem ein neuer Kontakt dazu, etwa ein
   Auftrag, wurde er trotzdem gelöscht. Kommt beim automatischen Löschen ein solcher Kontakt dazwischen, geht es weiter,

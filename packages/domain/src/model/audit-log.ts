@@ -288,6 +288,11 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   cash_entries: ['number'],
   // An invoice somebody else wrote (#337), by who and its number.
   received_invoices: ['seller_name', 'number'],
+  // What the business owes (#338): the invoice by its number, a part by its
+  // account, a payment by its day.
+  incoming_invoices: ['number'],
+  incoming_invoice_positions: ['account'],
+  incoming_payments: ['paid_on', 'amount_cents'],
   // A defect by what is wrong, a step by the step (#311).
   defects: ['description'],
   defect_steps: ['step'],

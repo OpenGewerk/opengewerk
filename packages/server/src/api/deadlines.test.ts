@@ -589,6 +589,16 @@ describe('the settings of each kind', () => {
         responsible: 'lead',
         actions: ['task', 'reminder'],
       }),
+      // The invoices of suppliers (#338), due by what they say.
+      expect.objectContaining({
+        key: 'incoming_invoice.payment',
+        title: 'Rechnung eines Lieferanten zahlen',
+        source: 'payable',
+        intervalDays: null,
+        leadDays: 3,
+        responsible: 'lead',
+        actions: ['task'],
+      }),
       // The recurring inspection of the package Elektro (#301), for whoever signed the last protocol.
       expect.objectContaining({
         key: 'elektro.recurring_inspection',

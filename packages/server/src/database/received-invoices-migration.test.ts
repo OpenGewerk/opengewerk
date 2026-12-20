@@ -10,7 +10,10 @@ import { connect, resetToMigrated } from './test-database.js'
 
 /** The rollback of 0196 (#337), on a business with and without an invoice. */
 
-const rollback = readFileSync(join(migrationsFolder, 'down', '0196_received_invoices.sql'), 'utf8')
+const down = (name: string) => readFileSync(join(migrationsFolder, 'down', name), 'utf8')
+const rollback = down('0196_received_invoices.sql')
+// The invoices of #338 point at what came in, and are taken back before it.
+const later = down('0197_incoming_invoices.sql')
 const tenant = newId<'tenant'>()
 
 let admin: Pool
@@ -37,6 +40,7 @@ async function rolledBack(before: string) {
   try {
     await client.query('begin')
     await client.query(before)
+    await client.query(later)
     await client.query(rollback)
 
     const { rows } = await client.query<{ rights: string[]; left: string | null }>(

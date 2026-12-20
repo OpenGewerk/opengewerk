@@ -23,6 +23,10 @@
     "./received-invoice": {
       "types": "./dist/received-invoice.d.ts",
       "default": "./dist/received-invoice.js"
+    },
+    "./incoming-invoice": {
+      "types": "./dist/incoming-invoice.d.ts",
+      "default": "./dist/incoming-invoice.js"
     }
   },
   "scripts": {

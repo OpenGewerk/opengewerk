@@ -147,6 +147,9 @@ export type DeadlineAction = (typeof deadlineActions)[number]
  *   the office took over at a site (#1293), due an interval after its last
  *   inspection, or on the day it was taken over where none is known. A later
  *   last inspection moves it; removed, or with its site or customer, it drops.
+ * - `payable`: an approved invoice of a supplier on which something is still
+ *   to pay (#338), due on the last day with a cash discount while there is
+ *   one, and on its due day after that. Paid or cancelled, it drops.
  *
  * The three of the staff and the sites come only once they are due: a
  * deadline years ahead for every sickness, every year and every site would
@@ -174,6 +177,7 @@ export const deadlineSources = [
   'site',
   'receivable',
   'state_inspection',
+  'payable',
 ] as const
 
 export type DeadlineSource = (typeof deadlineSources)[number]
@@ -545,6 +549,15 @@ export const sourceWords: Readonly<Record<DeadlineSource, SourceWords>> = {
       hint: 'Fällig die Frist der Pflicht nach der letzten Prüfung, ohne bekannte letzte Prüfung am Tag der Übernahme.',
     },
     anchor: 'der letzten Prüfung',
+  },
+  // Due by what the invoice says, without an interval (#338).
+  payable: {
+    person: 'Der Inhaber',
+    interval: {
+      label: 'Fällig nach',
+      hint: 'Fällig am letzten Tag mit Skonto, danach an dem Tag, an dem die Rechnung zu zahlen ist.',
+    },
+    anchor: 'dem Rechnungsdatum',
   },
 }
 
