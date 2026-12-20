@@ -405,6 +405,14 @@ export async function fileVatReturn(
     )
   }
 
+  // Nothing typed is no answer yet: handed in so, the return would stand without what
+  // was paid ahead for good (section 48 (4) UStDV). An entered 0 is one.
+  if ((await setOffIn(tx, period)) === null) {
+    throw new VatReturnRefused(
+      'Diese Voranmeldung rechnet die Sondervorauszahlung an, eingetragen ist noch keine. Bitte zuerst unter „Einstellungen“, „Steuern“ eintragen, auch wenn es 0 € waren, und die Werte neu laden.',
+    )
+  }
+
   const closed = (await closedPeriodsOf(tx, period.year)).map((row) => row.month)
 
   for (const month of vatPeriodMonths(period).filter((each) => !closed.includes(each.month))) {
