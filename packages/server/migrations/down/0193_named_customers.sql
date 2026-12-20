@@ -6,6 +6,23 @@
 --   select number, "on", text, customer_id from cash_entries where customer_id is not null;
 --   select year, number, text, customer_id from journal_entries where customer_id is not null;
 --
+-- It stops while a line of the cash book names a customer. The version before
+-- counts no such line as a contact, and its deletion concept could take the
+-- file of a customer who was here last week. Only the operator can tell
+-- whether that matters, and takes the key out by hand then, as the superuser
+-- past the triggers.
+DO $$
+BEGIN
+	ALTER TABLE "cash_entries" NO FORCE ROW LEVEL SECURITY;
+
+	IF EXISTS (SELECT 1 FROM "cash_entries" WHERE "customer_id" IS NOT NULL) THEN
+		RAISE EXCEPTION 'Im Kassenbuch nennen Zeilen ihren Kunden. Die Fassung davor zählt sie nicht als Kontakt und könnte einen Kunden zu früh zum Löschen vorschlagen; die Rücknahme von 0193 bricht ab. Welche es sind, zeigt die Abfrage in der Rücknahme.';
+	END IF;
+
+	ALTER TABLE "cash_entries" FORCE ROW LEVEL SECURITY;
+END
+$$;
+
 -- The seal of 0180 first, which does not name the column, then the columns.
 CREATE OR REPLACE FUNCTION "journal_entry_sealed_once"() RETURNS trigger
 	LANGUAGE plpgsql
