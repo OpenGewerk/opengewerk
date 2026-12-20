@@ -1004,6 +1004,79 @@ describe('a VAT return handed in', () => {
     expect(await seen()).toBe(true)
   })
 
+  it('takes no special prepayment beside a filing that sets one off', async () => {
+    const of = await business('Elektro Gleichzeitig Angerechnet GmbH')
+
+    // Given up in the summer: June sets the 900 € off.
+    await set(of, 'vat_return.extension', 1)
+    await set(of, 'vat_return.extension', 0, '2026-07-01')
+    await set(of, 'vat_return.special_prepayment_cents', 90_000)
+
+    const figures = await readOff(of, '2026-06')
+    const holding = await admin.connect()
+    const waiting = async (count: number) => {
+      const { rows } = await holding.query<{ pid: number }>('select pg_backend_pid() as pid')
+
+      for (let tries = 0; tries < 200; tries += 1) {
+        const { rows: held } = await admin.query<{ waiting: number }>(
+          'select count(*)::int as waiting from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+          [rows[0]?.pid],
+        )
+
+        if ((held[0]?.waiting ?? 0) >= count) {
+          return
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+
+      throw new Error(`Not ${String(count)} waiting.`)
+    }
+
+    try {
+      // The lock both take first, held here until both wait for it: the filing in front.
+      await holding.query('begin')
+      await holding.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `vat-return-settings:${of.id}`,
+      ])
+
+      const filed = request(app.getHttpServer())
+        .post('/vat-returns/2026-06/filing')
+        .set('x-test-identity', of.owner)
+        .send({ filedOn: '2026-08-10', figures })
+        .then((answer) => answer)
+
+      await waiting(1)
+
+      const changed = request(app.getHttpServer())
+        .post('/settings/parameters')
+        .set('x-test-identity', of.owner)
+        .send({
+          key: 'vat_return.special_prepayment_cents',
+          from: '2026-08-01',
+          value: 130_000,
+          note: null,
+        })
+        .then((answer) => answer)
+
+      await waiting(2)
+      await holding.query('commit')
+
+      expect((await filed).status).toBe(201)
+
+      // Asked behind the filing, it sees June set the amount off.
+      const answer = await changed
+
+      expect([answer.status, said(answer.body as Body)]).toEqual([
+        400,
+        expect.stringContaining('schon angerechnet'),
+      ])
+    } finally {
+      await holding.query('rollback')
+      holding.release()
+    }
+  })
+
   it('waits for a change of the rhythm that is written beside it', async () => {
     const of = await business('Elektro Umstellung GmbH')
     const figures = await readOff(of, '2026-08')
