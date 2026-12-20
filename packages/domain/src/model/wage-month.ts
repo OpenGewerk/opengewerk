@@ -572,6 +572,9 @@ export function awayDaysOf(
       stay === 'none'
         ? gone - there.reduce((sum, [site, spent]) => sum + (over(site) ? spent : 0), 0) <= enough
         : place !== null && over(place)
+    // Abroad as soon as any work of the day was: the rate is that of the place reached last
+    // before midnight, and where that is at home, of the last place of work abroad (section 9
+    // (4a) sentence 5 EStG). A day with no entry between two nights is where somebody was.
     const elsewhere = [place, ...there.map(([site]) => site)].some(
       (site) => site !== null && abroad.has(site),
     )
