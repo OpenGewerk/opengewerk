@@ -7,7 +7,7 @@ import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
@@ -396,6 +396,31 @@ describe('the statement of a year', () => {
       on: '2026-05-04',
     })
     expect(await statement(of, 2026)).toEqual({ 112: 70_000, 140: 13_300, profit: 83_300 })
+
+    // And money of this year is of this one, also where it pays an invoice only in the next.
+    const { payment: late } = (await call('post', '/payments', of.owner, 201, {
+      customerId: of.customer,
+      receivedOn: '2026-12-10',
+      amountCents: 23_800,
+      shares: [],
+    })) as unknown as { payment: { id: string } }
+
+    const next = await invoice(20_000)
+
+    // No day still ahead can be entered, so that the new year has to have begun.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-05T12:00:00+01:00') })
+
+    try {
+      await call('post', `/payments/${late.id}/set-offs`, of.owner, 201, {
+        documentId: next,
+        amountCents: 23_800,
+        on: '2027-01-05',
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+
+    expect(await statement(of, 2026)).toEqual({ 112: 90_000, 140: 17_100, profit: 107_100 })
   })
 
   it('takes the cash book, and what the owner drew and put in', async () => {
