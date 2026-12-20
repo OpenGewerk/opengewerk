@@ -302,6 +302,7 @@ function VatReturnSection({
   // below. Before the first one, the sentence says from when that holds.
   const value = periodOn(rhythm, now) ?? latest
   const months = isVatReturnRhythm(value?.value) ? value.value : null
+  const monthly = periodOn(rhythm, now)?.value === 1
   const extended = periodOn(extension, now)?.value === 1
   const planned = plannedExtension(extension, now)
   const special = latestPeriod(prepayment)
@@ -322,7 +323,7 @@ function VatReturnSection({
                 ? ''
                 : !extended
                   ? ' Ohne Dauerfristverlängerung.'
-                  : months === 3
+                  : !monthly
                     ? ' Mit Dauerfristverlängerung.'
                     : ` Mit Dauerfristverlängerung, Sondervorauszahlung ${now.slice(0, 4)}: ${paid === null ? 'noch nicht eingetragen' : euros(paid)}.`) +
               (months === 0 || planned === null
@@ -355,7 +356,7 @@ function VatReturnSection({
               <ExtensionForm
                 // Not by the extension: saved first, it would take along what was typed after it.
                 key={`extension-${special?.id ?? ''}`}
-                monthly={periodOn(rhythm, now)?.value === 1}
+                monthly={monthly}
                 extension={extension}
                 prepayment={prepayment}
                 now={now}

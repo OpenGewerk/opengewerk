@@ -75,11 +75,17 @@ export type VatSource =
   | {
       /** An invoice of a supplier: what of it the business owes the tax for itself, taken back below nothing. */
       readonly kind: 'purchase'
-      readonly ownNetCents: OwnNet
+      readonly own: readonly OwnPart[]
     }
 
-/** Net by the tax the business owes itself (#1325). */
-export type OwnNet = Readonly<Partial<Record<OwnTax, number>>>
+/**
+ * A position with a tax the business owes itself (#1325). One by one, because
+ * each was booked with its own tax, rounded by itself.
+ */
+export interface OwnPart {
+  readonly tax: OwnTax
+  readonly netCents: number
+}
 
 /** A booking as the return reads it. */
 export interface VatBooking {
@@ -325,18 +331,29 @@ export function vatAmountsOf(
     add('small_business', wholeWork(chart, booking, 'revenue_small_business'))
 
     const back = booking.reversal ? -1 : 1
-    const own = booking.source?.kind === 'purchase' ? booking.source.ownNetCents : null
+    const own = booking.source?.kind === 'purchase' ? booking.source.own : null
     const ownTax = movedOn(chart, booking, 'output_vat_reverse_charge')
+    const partsOf = (tax: OwnTax) => (own ?? []).filter((part) => part.tax === tax)
     const netOf = (tax: OwnTax, moved: number) =>
-      own === null ? Math.round((moved * 10_000) / rates[ownTaxRates[tax]]) : back * (own[tax] ?? 0)
+      own === null
+        ? Math.round((moved * 10_000) / rates[ownTaxRates[tax]])
+        : back * partsOf(tax).reduce((sum, { netCents }) => sum + netCents, 0) || 0
     // Both kinds of section 13b book to one account, and the form has a line
     // for each: the tax on the services is theirs, the rest is the other's.
+    const services = partsOf('eu_service')
     const serviceNet = own === null ? 0 : netOf('eu_service', 0)
     const serviceTax =
-      (own?.reverse_charge ?? 0) === 0 && serviceNet !== 0
+      services.length !== 0 && partsOf('reverse_charge').length === 0
         ? ownTax
-        : // Rounded without its sign, so that a cancellation takes back the same.
-          Math.sign(serviceNet) * Math.round((Math.abs(serviceNet) * rates.standard) / 10_000)
+        : // Rounded as booked, each by itself, and without its sign, so that a
+          // cancellation takes back the same.
+          back *
+            services.reduce(
+              (sum, { netCents }) =>
+                sum +
+                Math.sign(netCents) * Math.round((Math.abs(netCents) * rates.standard) / 10_000),
+              0,
+            ) || 0
 
     owed.service.netCents += serviceNet
     owed.service.taxCents += serviceTax

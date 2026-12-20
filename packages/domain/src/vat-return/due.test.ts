@@ -395,7 +395,7 @@ describe('what suppliers bill', () => {
   const purchase = (lines: VatBooking['lines'], net: number, reversal = false): VatBooking => ({
     bookedOn: on,
     lines,
-    source: { kind: 'purchase', ownNetCents: { reverse_charge: net } },
+    source: { kind: 'purchase', own: [{ tax: 'reverse_charge', netCents: net }] },
     reversal,
   })
 
@@ -470,12 +470,12 @@ describe('what the business buys in the EU (#1325)', () => {
     }).lines,
     source: {
       kind: 'purchase',
-      ownNetCents: {
-        eu_standard: 100_050,
-        eu_reduced: 20_000,
-        eu_service: 5_900,
-        reverse_charge: 30_000,
-      },
+      own: [
+        { tax: 'eu_standard', netCents: 100_050 },
+        { tax: 'eu_reduced', netCents: 20_000 },
+        { tax: 'eu_service', netCents: 5_900 },
+        { tax: 'reverse_charge', netCents: 30_000 },
+      ],
     },
     reversal: false,
   })
@@ -506,7 +506,13 @@ describe('what the business buys in the EU (#1325)', () => {
     // 59,50 € at 19 % ends on half a cent, which a cancellation has to take back the same way.
     const half = {
       ...bought(true),
-      source: { kind: 'purchase', ownNetCents: { eu_service: 5_950, reverse_charge: 30_000 } },
+      source: {
+        kind: 'purchase',
+        own: [
+          { tax: 'eu_service', netCents: 5_950 },
+          { tax: 'reverse_charge', netCents: 30_000 },
+        ],
+      },
     } as const
 
     expect(due(half, reversed(half)).service).toEqual({ netCents: 0, taxCents: 0 })
@@ -515,6 +521,41 @@ describe('what the business buys in the EU (#1325)', () => {
       acquiredInputTaxCents: 0,
       service: { netCents: 0, taxCents: 0 },
       recipient: { netCents: 0, taxCents: 0 },
+    })
+  })
+})
+
+describe('services and work under section 13b on one invoice', () => {
+  it('have the tax each was booked with, position by position', () => {
+    // At 3 cents each books 1 cent: together the services are 2, and 19 % of their sum would be 1.
+    const positions = [
+      { account: '3123', tax: 'eu_service', netCents: 3, taxCents: 0 },
+      { account: '3123', tax: 'eu_service', netCents: 3, taxCents: 0 },
+      { account: '3120', tax: 'reverse_charge', netCents: 3, taxCents: 0 },
+    ] as const
+    const { lines } = purchasePosting('skr03', {
+      deducts: true,
+      rates: { standard: 1900, reduced: 700 },
+      creditNote: false,
+      bookedOn: on,
+      documentDate: on,
+      number: 'E-2',
+      positions: positions.map((position) => ({ ...position, jobId: null })),
+    })
+
+    expect(
+      due({
+        bookedOn: on,
+        lines,
+        source: {
+          kind: 'purchase',
+          own: positions.map(({ tax, netCents }) => ({ tax, netCents })),
+        },
+        reversal: false,
+      }),
+    ).toMatchObject({
+      service: { netCents: 6, taxCents: 2 },
+      recipient: { netCents: 3, taxCents: 1 },
     })
   })
 })
