@@ -13,6 +13,7 @@ import {
 import { inForce, shippedStateLaw } from '@opengewerk/domain/state-duty'
 import { newId } from '@opengewerk/platform-server'
 
+import { type CamtEntry, camtStatement } from '../bank/test-camt.js'
 import { ublCreditNote, ublInvoice } from '../purchase/test-received.js'
 import { previewColleagues, previewUser } from './preview-database.js'
 
@@ -44,9 +45,9 @@ async function send(base: string, method: string, path: string, body?: unknown):
   return answer
 }
 
-/** An e-invoice as the office takes one in, the file itself with its name (#337). */
-async function receivedInvoice(base: string, name: string, xml: string): Promise<string> {
-  const response = await fetch(new URL('/received-invoices', base), {
+/** A file the office reads in, as its bytes with its name. */
+async function takenIn(base: string, path: string, name: string, xml: string): Promise<Answer> {
+  const response = await fetch(new URL(path, base), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/octet-stream',
@@ -56,10 +57,15 @@ async function receivedInvoice(base: string, name: string, xml: string): Promise
   })
 
   if (!response.ok) {
-    throw new Error(`The sample data broke at POST /received-invoices: ${String(response.status)}`)
+    throw new Error(`The sample data broke at POST ${path}: ${String(response.status)}`)
   }
 
-  return idOf((await response.json()) as Answer)
+  return (await response.json()) as Answer
+}
+
+/** An e-invoice as the office takes one in (#337). */
+async function receivedInvoice(base: string, name: string, xml: string): Promise<string> {
+  return idOf(await takenIn(base, '/received-invoices', name, xml))
 }
 
 /**
@@ -1660,6 +1666,88 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
   // Last, because a return that was handed in closes its month.
   await plantVatReturns(base, today)
   await plantWages(base, today, renewal)
+  await plantBank(base, today)
+}
+
+/**
+ * The bank account of the board "Bank" (#333): a statement with one transaction
+ * for each way the office books one, with the numbers and the open amounts the
+ * preview has by now. The fee of last month is booked and left a rule, so the
+ * fee of this one is proposed.
+ */
+async function plantBank(base: string, today: IsoDate): Promise<void> {
+  const iban = 'DE02120300000000202051'
+  const { invoices } = (await send(base, 'GET', '/payments/open-items')) as unknown as {
+    invoices: { number: string; customerName: string; openCents: number }[]
+  }
+  const owed = (await send(base, 'GET', '/incoming-invoices/proposal')) as unknown as {
+    number: string
+    supplierName: string
+    openCents: number
+    creditNote: boolean
+  }[]
+  const on = (daysAgo: number) => addDays(today, -daysAgo)
+  const [first, second] = invoices
+  const bill = owed.find((each) => !each.creditNote)
+  const fee = (daysAgo: number): CamtEntry => ({
+    on: on(daysAgo),
+    cents: -1_290,
+    purpose: 'Entgelt für Kontoführung',
+  })
+  const read = (entries: readonly CamtEntry[]) =>
+    takenIn(base, '/bank/statements', 'Kontoauszug.xml', camtStatement(iban, entries))
+
+  await read([fee(33)])
+
+  const { transactions } = (await send(base, 'GET', '/bank?show=open&page=0')) as unknown as {
+    transactions: { id: string }[]
+  }
+
+  await send(base, 'POST', `/bank/transactions/${transactions[0]?.id ?? ''}/booking`, {
+    account: '4970',
+    text: 'Kontoführung',
+    remember: 'Kontoführung',
+  })
+  await read([
+    ...(first === undefined
+      ? []
+      : [
+          {
+            on: on(1),
+            cents: first.openCents,
+            name: first.customerName,
+            iban: 'DE89370400440532013000',
+            purpose: `Rechnung ${first.number}`,
+          },
+        ]),
+    ...(second === undefined
+      ? []
+      : [
+          {
+            on: on(1),
+            cents: second.openCents,
+            name: 'Immobilien Schneider',
+            purpose: 'Danke für die schnelle Arbeit',
+          },
+        ]),
+    ...(bill === undefined
+      ? []
+      : [
+          {
+            on: on(2),
+            cents: -bill.openCents,
+            name: bill.supplierName,
+            purpose: `RG ${bill.number}`,
+          },
+        ]),
+    fee(3),
+    {
+      on: on(4),
+      cents: -64_000,
+      name: 'Finanzkasse Musterstadt',
+      purpose: 'Einkommensteuer Vorauszahlung',
+    },
+  ])
 }
 
 /**

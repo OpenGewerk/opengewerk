@@ -362,11 +362,16 @@ export async function emptyCustomer(
   // What stays on the server goes.
   // A payment that booked into the journal stays with its bookings, which are
   // never removed and name no customer (#327); so do the two sides of a claim
-  // covered (#1318), or it would stand open again. The others go.
+  // covered (#1318), or it would stand open again, and one the bank has a
+  // transaction for (#333), which would stand open with the name it came with.
+  // The others go.
   const unbookedPaymentsOf = sql`(select p.id from payments p where p.customer_id = ${k}
     and not exists (select 1 from journal_entries j where j.payment_id = p.id)
     and not exists (select 1 from payment_allocations a
-                     where a.kind = 'claim' and (a.payment_id = p.id or a.claim_payment_id = p.id)))`
+                     where a.kind = 'claim' and (a.payment_id = p.id or a.claim_payment_id = p.id))
+    and not exists (select 1 from bank_links b
+                     where b.payment_id = p.id
+                        or b.allocation_id in (select a.id from payment_allocations a where a.payment_id = p.id)))`
   await take(
     'payment_allocations',
     sql`delete from payment_allocations where payment_id in ${unbookedPaymentsOf} returning id`,

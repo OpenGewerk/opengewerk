@@ -273,6 +273,12 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   overtime_payouts: ['month'],
   payroll_exports: ['month'],
   payroll_lines: ['for_month', 'kind'],
+  // The bank (#333): an account by its name, a transaction by its day and amount.
+  bank_accounts: ['name'],
+  bank_statements: ['file_name'],
+  bank_transactions: ['booked_on', 'amount_cents'],
+  bank_links: ['amount_cents'],
+  bank_rules: ['contains'],
   // A store by its name, what it keeps by the article, a booking by its kind (#298).
   stores: ['name'],
   store_articles: ['article_id'],

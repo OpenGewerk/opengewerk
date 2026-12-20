@@ -47,7 +47,7 @@ export function receivedFileName(header: string | undefined): string {
   const last = name.split(/[\\/]/).at(-1) ?? ''
   const plain = [...last.replace(/\p{C}/gu, '').trim()].slice(0, 255).join('')
 
-  return plain === '' ? 'Rechnung' : plain
+  return plain === '' ? 'Datei' : plain
 }
 
 export interface IncomingFile {
@@ -102,7 +102,7 @@ export class IncomingFiles {
       async (body) => {
         if (body === null) {
           throw new PayloadTooLargeException(
-            `Eine Rechnung darf höchstens ${String(largestFileBytes / 1_000_000)} MB groß sein.`,
+            `Die Datei darf höchstens ${String(largestFileBytes / 1_000_000)} MB groß sein.`,
           )
         }
 

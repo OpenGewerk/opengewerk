@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { shippedRoles } from '@opengewerk/domain'
 import { testDatabase } from '@opengewerk/platform-server/testing'
 import type { Pool } from 'pg'
@@ -34,6 +37,22 @@ export const {
   // the comparison with the building blocks covers them too.
   made: madeWithLists,
 })
+
+/**
+ * What takes back a migration and every one after it, the newest first, as
+ * somebody does who goes back to an older version. A later table that points
+ * at what a migration made then needs no line in the test of its rollback.
+ */
+export function rollbackTo(name: string): string {
+  const down = join(migrationsFolder, 'down')
+
+  return readdirSync(down)
+    .filter((file) => file >= name)
+    .sort()
+    .reverse()
+    .map((file) => readFileSync(join(down, file), 'utf8'))
+    .join('\n')
+}
 
 /** Something a statement can be sent through: a pool, or one connection of it. */
 interface Statements {

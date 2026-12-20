@@ -1429,6 +1429,13 @@
       "when": 1797728116682,
       "tag": "0203_payroll",
       "breakpoints": true
+    },
+    {
+      "idx": 204,
+      "version": "7",
+      "when": 1797729821302,
+      "tag": "0204_bank",
+      "breakpoints": true
     }
   ]
 }

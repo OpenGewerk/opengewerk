@@ -1,0 +1,444 @@
+import { addDays, type IsoDate } from '@opengewerk/platform-domain'
+
+/**
+ * Matching what a bank account shows with what the business has open (#333,
+ * Feature-Gliederung 4.8): for each transaction proposals with the reason they
+ * are made for, and a person books one of them with a click. Nothing is
+ * guessed: a proposal goes by a number in the text, an amount, a name or a
+ * rule of the business, and it says which.
+ */
+
+/** A transaction as the bank tells it, below nothing where money went out. */
+export interface BankTransaction {
+  readonly bookedOn: IsoDate
+  readonly amountCents: number
+  readonly name: string | null
+  readonly purpose: string
+}
+
+/** An invoice of a customer that is still open. */
+export interface OpenReceivable {
+  readonly documentId: string
+  readonly number: string
+  readonly customerId: string
+  readonly customerName: string
+  readonly openCents: number
+  /** The cash discount it still offers, with its last day. */
+  readonly discount: { readonly amountCents: number; readonly lastDay: IsoDate } | null
+}
+
+/** An approved invoice of a supplier that is still open, or a credit note of theirs. */
+export interface OpenPayable {
+  readonly invoiceId: string
+  readonly number: string
+  readonly supplierName: string
+  readonly creditNote: boolean
+  readonly openCents: number
+  /** The discount taken when all of it is paid on a day. */
+  readonly discountOn: (day: IsoDate) => number
+}
+
+/** Something booked on the bank account already that no transaction belongs to yet. */
+export interface RecordedOnBank {
+  readonly kind: 'payment' | 'refund' | 'incoming_payment' | 'entry'
+  readonly id: string
+  readonly on: IsoDate
+  /** Signed as the transaction: below nothing where money went out. */
+  readonly amountCents: number
+  readonly label: string
+}
+
+/** Cash taken to the bank or fetched there, by its line in the cash book. */
+export interface CashOnTheWay {
+  readonly number: number
+  readonly on: IsoDate
+  readonly amountCents: number
+}
+
+/** What the business books a returning transaction on. */
+export interface BankRule {
+  readonly id: string
+  /** A part of the name or the text of the bank, whatever its capitals. */
+  readonly contains: string
+  readonly direction: 'in' | 'out'
+  readonly account: string
+  readonly text: string
+}
+
+export interface ProposedShare {
+  readonly documentId: string
+  readonly number: string
+  readonly amountCents: number
+  readonly discountCents: number
+}
+
+export interface ProposedPayment {
+  readonly invoiceId: string
+  readonly number: string
+  readonly amountCents: number
+  readonly discountCents: number
+}
+
+export type BankProposal =
+  | {
+      readonly kind: 'recorded'
+      readonly recorded: Pick<RecordedOnBank, 'kind' | 'id' | 'label'>
+      readonly reason: string
+      readonly exact: true
+    }
+  | {
+      readonly kind: 'receivables'
+      readonly customerId: string
+      readonly customerName: string
+      readonly shares: readonly ProposedShare[]
+      /** What is left over and becomes credit of the customer. */
+      readonly restCents: number
+      readonly reason: string
+      /** Whether the amount is just what is open. */
+      readonly exact: boolean
+    }
+  | {
+      readonly kind: 'payables'
+      readonly supplierName: string
+      readonly payments: readonly ProposedPayment[]
+      readonly reason: string
+      readonly exact: boolean
+    }
+  | {
+      readonly kind: 'account'
+      readonly account: string
+      readonly text: string
+      readonly reason: string
+      readonly exact: true
+    }
+
+/** How far a payment somebody entered by hand may lie from the day of the bank. */
+const recordedWithinDays = 5
+
+/**
+ * What the text of a batch begins with whose parts do not add up to it, for
+ * a fee, say: it stays one transaction, of several payers and of none.
+ */
+export const batchPurpose = 'Sammelbuchung'
+
+const letters = (text: string): string => text.toUpperCase().replace(/[^\p{L}\p{N}]/gu, '')
+
+/**
+ * Whether a text names a number: all of its letters and digits in order, with
+ * at most two other characters between them, because a bank breaks its lines
+ * where it likes. It is not the beginning or the end of a longer number:
+ * "RE-2026-004" stands neither in "RE-2026-0042" nor in "RE-2026-004-1".
+ */
+export function namesNumber(text: string, number: string): boolean {
+  const own = letters(number)
+
+  // Three digits stand in half the texts of a bank.
+  if (own.length < 4) {
+    return false
+  }
+
+  const way = [...own].join('[^\\p{L}\\p{N}]{0,2}')
+  const before = /^\p{N}/u.test(own) ? '(?<![\\p{L}\\p{N}])' : ''
+
+  return new RegExp(`${before}${way}(?!-?\\p{N})`, 'u').test(text.toUpperCase())
+}
+
+const fillers = new Set([
+  'GMBH',
+  'UG',
+  'AG',
+  'KG',
+  'OHG',
+  'GBR',
+  'EK',
+  'CO',
+  'SE',
+  'UND',
+  'FAMILIE',
+  'HERR',
+  'FRAU',
+  'FIRMA',
+])
+
+/** The words of a name as a bank writes them, whose forms know no umlauts. */
+const wordsOf = (name: string): string[] =>
+  name
+    .toUpperCase()
+    .replaceAll('Ä', 'AE')
+    .replaceAll('Ö', 'OE')
+    .replaceAll('Ü', 'UE')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length > 1 && !fillers.has(word))
+
+/** Whether a name of the bank is one of the business's: each word of the shorter is in the longer. */
+export function sameName(one: string | null, other: string): boolean {
+  const [left, right] = [wordsOf(one ?? ''), wordsOf(other)].toSorted(
+    (first, second) => first.length - second.length,
+  )
+
+  return (
+    left !== undefined &&
+    right !== undefined &&
+    left.length > 0 &&
+    left.every((word) => right.includes(word))
+  )
+}
+
+/** One open item as the two sides have it in common. */
+interface Open {
+  readonly key: string
+  readonly number: string
+  readonly partner: string
+  readonly partnerName: string
+  readonly openCents: number
+  readonly discountCents: number
+}
+
+const sumOf = (items: readonly Open[], of: (item: Open) => number) =>
+  items.reduce((sum, item) => sum + of(item), 0)
+
+const named = (items: readonly Open[]) => items.map((item) => item.number).join(', ')
+
+interface Spread {
+  readonly items: readonly (Open & { readonly paid: number; readonly discount: number })[]
+  readonly rest: number
+  readonly exact: boolean
+  readonly how: string
+}
+
+/** An amount on open items of one partner: just right, less the discount, or as far as it goes. */
+function spreadOver(items: readonly Open[], amount: number): Spread {
+  const open = sumOf(items, (item) => item.openCents)
+
+  if (amount === open) {
+    return {
+      items: items.map((item) => ({ ...item, paid: item.openCents, discount: 0 })),
+      rest: 0,
+      exact: true,
+      how: 'der Betrag stimmt',
+    }
+  }
+
+  if (amount === open - sumOf(items, (item) => item.discountCents)) {
+    return {
+      items: items.map((item) => ({
+        ...item,
+        paid: item.openCents - item.discountCents,
+        discount: item.discountCents,
+      })),
+      rest: 0,
+      exact: true,
+      how: 'der Betrag stimmt abzüglich Skonto',
+    }
+  }
+
+  let left = amount
+  const filled = items.flatMap((item) => {
+    const paid = Math.min(left, item.openCents)
+
+    left -= paid
+
+    return paid > 0 ? [{ ...item, paid, discount: 0 }] : []
+  })
+
+  return {
+    items: filled,
+    rest: left,
+    exact: false,
+    how: amount < open ? 'es ist weniger als offen' : 'es ist mehr als offen',
+  }
+}
+
+/**
+ * The open items a transaction may be for, each with its reason: those whose
+ * number the text names, else those of the one with its name whose amount
+ * fits, else the only one with this amount.
+ */
+function candidates(
+  transaction: BankTransaction,
+  items: readonly Open[],
+): { readonly spread: Spread; readonly reason: string }[] {
+  const amount = Math.abs(transaction.amountCents)
+  const text = `${transaction.purpose} ${transaction.name ?? ''}`
+  const hit = items.filter((item) => namesNumber(text, item.number))
+  const partners = [...new Set(hit.map((item) => item.partner))]
+
+  if (hit.length > 0) {
+    return partners.map((partner) => {
+      const own = hit.filter((item) => item.partner === partner)
+      const spread = spreadOver(own, amount)
+
+      return {
+        spread,
+        reason: `${own.length === 1 ? 'Rechnung' : 'Rechnungen'} ${named(own)} im Verwendungszweck, ${spread.how}`,
+      }
+    })
+  }
+
+  const fits = (item: Open) =>
+    item.openCents === amount ||
+    (item.discountCents > 0 && item.openCents - item.discountCents === amount)
+  const byName = items.filter((item) => sameName(transaction.name, item.partnerName))
+  const right = byName.filter(fits)
+
+  if (right.length > 0) {
+    return right.map((item) => {
+      const spread = spreadOver([item], amount)
+
+      return { spread, reason: `Name passt, ${spread.how}` }
+    })
+  }
+
+  // All of one partner in one transfer, without a number in it.
+  if (
+    byName.length > 1 &&
+    new Set(byName.map((item) => item.partner)).size === 1 &&
+    sumOf(byName, (item) => item.openCents) === amount
+  ) {
+    return [
+      {
+        spread: spreadOver(byName, amount),
+        reason: 'Name passt, der Betrag stimmt mit allem, was offen ist',
+      },
+    ]
+  }
+
+  const alone = items.filter(fits)
+
+  return alone.length === 1
+    ? [
+        {
+          spread: { ...spreadOver(alone, amount), exact: false },
+          reason: 'Nur der Betrag passt, bitte prüfen',
+        },
+      ]
+    : []
+}
+
+export function bankProposals(
+  transaction: BankTransaction,
+  known: {
+    readonly receivables: readonly OpenReceivable[]
+    readonly payables: readonly OpenPayable[]
+    readonly recorded: readonly RecordedOnBank[]
+    readonly cash: readonly CashOnTheWay[]
+    readonly rules: readonly BankRule[]
+    /** The account of money in transit, where the cash book leaves what goes to the bank. */
+    readonly transitAccount: string | null
+  },
+): BankProposal[] {
+  const { bookedOn, amountCents } = transaction
+  const inflow = amountCents > 0
+  const ofSeveral = transaction.purpose.startsWith(batchPurpose)
+  const near = (on: IsoDate) =>
+    on >= addDays(bookedOn, -recordedWithinDays) && on <= addDays(bookedOn, recordedWithinDays)
+  const found: BankProposal[] = []
+
+  for (const each of known.recorded) {
+    if (each.amountCents === amountCents && near(each.on)) {
+      found.push({
+        kind: 'recorded',
+        recorded: { kind: each.kind, id: each.id, label: each.label },
+        reason: 'Schon gebucht, Betrag und Tag passen',
+        exact: true,
+      })
+    }
+  }
+
+  for (const line of known.cash) {
+    if (line.amountCents === amountCents && near(line.on) && known.transitAccount !== null) {
+      found.push({
+        kind: 'account',
+        account: known.transitAccount,
+        text: inflow ? 'Einzahlung aus der Kasse' : 'Abhebung für die Kasse',
+        reason: `Kassenbuch Nr. ${String(line.number)}, Betrag und Tag passen`,
+        exact: true,
+      })
+    }
+  }
+
+  if (inflow) {
+    const open = known.receivables.map((item) => ({
+      key: item.documentId,
+      number: item.number,
+      partner: item.customerId,
+      partnerName: item.customerName,
+      openCents: item.openCents,
+      discountCents:
+        item.discount !== null && bookedOn <= item.discount.lastDay
+          ? Math.min(item.discount.amountCents, item.openCents)
+          : 0,
+    }))
+
+    for (const { spread, reason } of candidates(transaction, open)) {
+      const [first] = spread.items
+
+      // The amount of a batch is of several payers: on one of them goes what fits, and nothing else.
+      if (first !== undefined && (spread.exact || !ofSeveral)) {
+        found.push({
+          kind: 'receivables',
+          customerId: first.partner,
+          customerName: first.partnerName,
+          shares: spread.items.map((item) => ({
+            documentId: item.key,
+            number: item.number,
+            amountCents: item.paid,
+            discountCents: item.discount,
+          })),
+          restCents: spread.rest,
+          reason,
+          exact: spread.exact,
+        })
+      }
+    }
+  }
+
+  // A credit note of a supplier comes in, an invoice of theirs goes out.
+  const owed = known.payables
+    .filter((item) => item.creditNote === inflow)
+    .map((item) => ({
+      key: item.invoiceId,
+      number: item.number,
+      partner: item.supplierName,
+      partnerName: item.supplierName,
+      openCents: item.openCents,
+      discountCents: inflow ? 0 : item.discountOn(bookedOn),
+    }))
+
+  for (const { spread, reason } of candidates(transaction, owed)) {
+    const [first] = spread.items
+
+    // More than is open stays nobody's: a supplier has no credit here.
+    if (first !== undefined && spread.rest === 0 && (spread.exact || !ofSeveral)) {
+      found.push({
+        kind: 'payables',
+        supplierName: first.partnerName,
+        payments: spread.items.map((item) => ({
+          invoiceId: item.key,
+          number: item.number,
+          amountCents: item.paid,
+          discountCents: item.discount,
+        })),
+        reason,
+        exact: spread.exact,
+      })
+    }
+  }
+
+  const words = `${transaction.name ?? ''} ${transaction.purpose}`.toUpperCase()
+
+  for (const rule of known.rules) {
+    if ((rule.direction === 'in') === inflow && words.includes(rule.contains.toUpperCase())) {
+      found.push({
+        kind: 'account',
+        account: rule.account,
+        text: rule.text,
+        reason: `Regel „${rule.contains}“`,
+        exact: true,
+      })
+    }
+  }
+
+  // What fits exactly goes before what asks for a look.
+  return found.toSorted((left, right) => Number(right.exact) - Number(left.exact))
+}

@@ -1,0 +1,327 @@
+import type { BankProposal } from '@opengewerk/domain'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { InRouter } from '../../app/in-router.js'
+import type { BankTransactionRow, BankView } from '../../session/bank.js'
+import { aTenantChoice } from '../../session/test-tenants.js'
+import { BankScreen, proposalText } from './bank.js'
+
+/** The bank account of the business (#333), on the screen. */
+
+vi.mock('@opengewerk/platform-web/sync', async (original) => ({
+  ...(await original<typeof import('@opengewerk/platform-web/sync')>()),
+  useSyncStatus: () => ({ online: true }),
+}))
+
+const invoice: BankProposal = {
+  kind: 'receivables',
+  customerId: 'c-1',
+  customerName: 'Familie Berg',
+  shares: [{ documentId: 'd-1', number: 'RE-1', amountCents: 116_620, discountCents: 2_380 }],
+  restCents: 0,
+  reason: 'Rechnung RE-1 im Verwendungszweck, der Betrag stimmt abzüglich Skonto',
+  exact: true,
+}
+
+const row = (change: Partial<BankTransactionRow> = {}): BankTransactionRow => ({
+  id: 't-1',
+  accountId: 'a-1',
+  bookedOn: '2026-11-20' as never,
+  amountCents: 116_620,
+  partnerName: 'Thomas Berg',
+  partnerIban: null,
+  purpose: 'RE-1',
+  ignored: false,
+  openCents: 116_620,
+  links: [],
+  proposals: [invoice],
+  ...change,
+})
+
+const view = (transactions: readonly BankTransactionRow[], change: Partial<BankView> = {}) => ({
+  accounts: [{ id: 'a-1', name: 'Girokonto', iban: 'DE02120300000000202051' }],
+  transactions,
+  total: 3,
+  openTotal: transactions.length,
+  rules: [],
+  chart: 'skr03' as const,
+  ...change,
+})
+
+let calls: { readonly method: string; readonly path: string; readonly body: unknown }[]
+let answers: Map<string, unknown>
+/** The names of the files the server takes for no statement. */
+let refused: Set<string>
+
+function signedInAs(rights: readonly string[]) {
+  answers.set('/api/auth/get-session', {
+    user: { id: 'u-1', email: 'buch@nord.example.de', name: 'Bea Buch' },
+    session: { activeTenantId: 't-1' },
+  })
+  answers.set('/auth/tenants', [aTenantChoice(['bookkeeping'], { rights: [...rights] })])
+}
+
+const shown = () =>
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <InRouter>
+        <BankScreen />
+      </InRouter>
+    </QueryClientProvider>,
+  )
+const sent = () =>
+  calls.filter((call) => call.method !== 'GET').map((call) => [call.method, call.path, call.body])
+
+beforeEach(() => {
+  calls = []
+  refused = new Set()
+  answers = new Map<string, unknown>([['/bank?show=open&page=0', view([row()])]])
+  signedInAs(['journal.read', 'journal.write', 'payment.read', 'incoming_invoice.read'])
+  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+
+    calls.push({
+      method,
+      path,
+      body:
+        typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : (init?.body ?? null),
+    })
+
+    if (refused.has(new Headers(init?.headers).get('X-File-Name') ?? '')) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ message: 'Das ist kein Kontoauszug.' }), { status: 422 }),
+      )
+    }
+
+    const answer = method === 'GET' ? answers.get(path) : (answers.get(`${method} ${path}`) ?? null)
+
+    return Promise.resolve(
+      method !== 'GET' && answer === null
+        ? new Response(null, { status: 204 })
+        : new Response(JSON.stringify(answer ?? {}), { status: answer === undefined ? 404 : 200 }),
+    )
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('a proposal', () => {
+  it('says what it books, with the discount and what is left over', () => {
+    const text = (proposal: BankProposal) => proposalText(proposal).replaceAll('\u00a0', ' ')
+
+    expect(text(invoice)).toBe('Zahlung von Familie Berg: RE-1 1.166,20 €, Skonto 23,80 €')
+    expect(text({ ...invoice, restCents: 500 })).toContain('; Guthaben 5,00 €')
+    expect(
+      text({ kind: 'account', account: '4970', text: 'Gebühr', reason: '', exact: true }),
+    ).toBe('Konto 4970, Gebühr')
+  })
+
+  it('is booked with one click, with its figures and nothing else', async () => {
+    shown()
+    await userEvent.click(await screen.findByRole('button', { name: 'Buchen' }))
+    await waitFor(() => {
+      expect(sent()).toEqual([
+        [
+          'POST',
+          '/bank/transactions/t-1/receivables',
+          {
+            customerId: 'c-1',
+            shares: [{ documentId: 'd-1', amountCents: 116_620, discountCents: 2_380 }],
+          },
+        ],
+      ])
+    })
+  })
+
+  it('that was recorded before is only put to the transaction', async () => {
+    answers.set(
+      '/bank?show=open&page=0',
+      view([
+        row({
+          proposals: [
+            {
+              kind: 'recorded',
+              recorded: { kind: 'payment', id: 'p-9', label: 'Familie Berg' },
+              reason: 'Schon gebucht, Betrag und Tag passen',
+              exact: true,
+            },
+          ],
+        }),
+      ]),
+    )
+    shown()
+    await userEvent.click(await screen.findByRole('button', { name: 'Zuordnen' }))
+    await waitFor(() => {
+      expect(sent()).toEqual([
+        ['POST', '/bank/transactions/t-1/links', { kind: 'payment', id: 'p-9' }],
+      ])
+    })
+  })
+})
+
+describe('by hand', () => {
+  it('a transaction goes on an account, and is remembered only where somebody asks for it', async () => {
+    answers.set(
+      '/bank?show=open&page=0',
+      view([row({ amountCents: -890, openCents: -890, proposals: [], partnerName: 'Volksbank' })]),
+    )
+    shown()
+
+    const user = userEvent.setup()
+    const open = async () => {
+      await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+      return within(screen.getByRole('dialog'))
+    }
+    const first = await open()
+
+    await user.click(first.getByRole('button', { name: 'Buchen' }))
+    expect(first.getByRole('alert').textContent).toContain('Konto und Text')
+    await user.type(first.getByLabelText(/^Konto/), '4970')
+    await user.type(first.getByLabelText(/^Text/), 'Gebühr')
+    await user.click(first.getByRole('button', { name: 'Buchen' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    const second = await open()
+
+    await user.type(second.getByLabelText(/^Konto/), '4970')
+    await user.type(second.getByLabelText(/^Text/), 'Gebühr')
+    await user.click(second.getByRole('checkbox'))
+    await user.click(second.getByRole('button', { name: 'Buchen' }))
+    await waitFor(() => {
+      expect(sent()).toEqual(
+        [null, 'Volksbank'].map((remember) => [
+          'POST',
+          '/bank/transactions/t-1/booking',
+          { account: '4970', text: 'Gebühr', remember },
+        ]),
+      )
+    })
+  })
+
+  it('pays an invoice of a supplier with no more than is open', async () => {
+    answers.set(
+      '/bank?show=open&page=0',
+      view([row({ amountCents: -20_000, openCents: -20_000, proposals: [] })]),
+    )
+    answers.set('/incoming-invoices/proposal', [
+      { id: 'i-1', number: 'RG-1', supplierName: 'Müller', creditNote: false, openCents: 11_900 },
+      { id: 'i-2', number: 'GS-1', supplierName: 'Müller', creditNote: true, openCents: 5_000 },
+    ])
+    shown()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+    const dialog = within(screen.getByRole('dialog'))
+
+    await user.selectOptions(dialog.getByLabelText('Buchen auf'), 'eine Eingangsrechnung')
+    await dialog.findByRole('option', { name: /RG-1/ })
+    // A credit note is settled by money that comes in.
+    expect(dialog.queryByRole('option', { name: /GS-1/ })).toBeNull()
+    await user.selectOptions(dialog.getByLabelText('Rechnung'), 's i-1')
+    await user.click(dialog.getByRole('button', { name: 'Buchen' }))
+    await waitFor(() => {
+      expect(sent()).toEqual([
+        [
+          'POST',
+          '/bank/transactions/t-1/payables',
+          { payments: [{ invoiceId: 'i-1', amountCents: 11_900, discountCents: 0 }] },
+        ],
+      ])
+    })
+  })
+})
+
+describe('what is done', () => {
+  it('offers no booking, and lets only go of what was booked before', async () => {
+    answers.set(
+      '/bank?show=open&page=0',
+      view([
+        row({
+          openCents: 0,
+          proposals: [],
+          links: [
+            { id: 'l-1', kind: 'payment', amountCents: 100, label: 'Berg', made: true },
+            { id: 'l-2', kind: 'entry', amountCents: 100, label: 'Miete', made: false },
+          ],
+        }),
+      ]),
+    )
+    shown()
+    await screen.findByText(/Zahlung von Berg/)
+    expect(screen.queryByRole('button', { name: 'Buchen' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Von Hand buchen' })).toBeNull()
+    expect(screen.getAllByRole('button', { name: /lösen$/ })).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Zuordnung zu Miete lösen' }))
+    await waitFor(() => {
+      expect(sent()).toEqual([['DELETE', '/bank/transactions/t-1/links/l-2', {}]])
+    })
+  })
+
+  it('says what a statement brought, and what was refused', async () => {
+    answers.set('POST /bank/statements', { added: 12, known: 3 })
+    shown()
+    await screen.findByRole('button', { name: 'Kontoauszug einlesen' })
+    await userEvent.upload(
+      screen.getByLabelText('Kontoauszüge auswählen'),
+      new File(['<Document/>'], 'auszug.xml', { type: 'application/xml' }),
+    )
+    expect((await screen.findByRole('status')).textContent).toBe(
+      '„auszug.xml“: 12 neue Umsätze, 3 waren schon da.',
+    )
+    // One refused stops nothing: the next one is read in all the same.
+    refused.add('kaputt.xml')
+    await userEvent.upload(screen.getByLabelText('Kontoauszüge auswählen'), [
+      new File(['x'], 'kaputt.xml', { type: 'application/xml' }),
+      new File(['<Document/>'], 'gut.xml', { type: 'application/xml' }),
+    ])
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toBe(
+        '„kaputt.xml“: Das ist kein Kontoauszug. „gut.xml“: 12 neue Umsätze, 3 waren schon da.',
+      )
+    })
+  })
+
+  it('leaves no empty page behind once its last transaction is booked', async () => {
+    const page = (number: number) => `/bank?show=open&page=${String(number)}`
+
+    answers.set(page(0), view([row()], { total: 51, openTotal: 51 }))
+    answers.set(page(1), view([row({ id: 't-51', partnerName: 'Letzter' })], { openTotal: 51 }))
+    shown()
+    await userEvent.click(await screen.findByRole('button', { name: 'Ältere' }))
+    await screen.findByText('Letzter')
+    answers.set(page(0), view([row()], { total: 51, openTotal: 50 }))
+    answers.set(page(1), view([], { total: 51, openTotal: 50 }))
+    await userEvent.click(screen.getByRole('button', { name: 'Buchen' }))
+    await screen.findByText('Thomas Berg')
+    expect(screen.queryByText(/Alles gebucht/)).toBeNull()
+  })
+})
+
+describe('who may', () => {
+  it('only read books nothing, and who may not read sees nothing and asks for nothing', async () => {
+    signedInAs(['journal.read'])
+    shown()
+    await screen.findByText('Thomas Berg')
+    expect(screen.queryByRole('button', { name: 'Buchen' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Kontoauszug einlesen' })).toBeNull()
+    cleanup()
+    calls = []
+    signedInAs(['payment.read'])
+    shown()
+    await screen.findByText(/wer das Journal ansehen darf/)
+    expect(calls.filter((call) => call.path.startsWith('/bank'))).toEqual([])
+  })
+})

@@ -1,0 +1,901 @@
+import { createHash } from 'node:crypto'
+
+import {
+  accountFor,
+  addDays,
+  type BankProposal,
+  bankProposals,
+  type BankRule,
+  type Chart,
+  type IsoDate,
+  type RecordedOnBank,
+  type TenantId,
+} from '@opengewerk/domain'
+import { databaseCode, isUuid, type TenantTransaction } from '@opengewerk/platform-server'
+import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm'
+
+import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
+import { book, BookingRefused } from '../database/journal.js'
+import {
+  bankAccounts,
+  bankLinks,
+  bankRules,
+  bankStatements,
+  bankTransactions,
+  cashEntries,
+  customers,
+  incomingInvoices,
+  incomingPayments,
+  journalEntries,
+  journalLines,
+  paymentAllocations,
+  payments,
+  suppliers,
+} from '../database/schema/index.js'
+import { openItems, recordPayment } from '../payments/payments.js'
+import { notRestricted } from '../privacy/customer-erasure.js'
+import { openPayables, payIncomingInvoice } from '../purchase/incoming-invoices.js'
+import type { ReadStatement, ReadTransaction } from './read-camt.js'
+
+/**
+ * The bank account against the books (#333, Feature-Gliederung 4.8): what a
+ * statement says is kept as it came, each transaction gets proposals, and
+ * booking one writes what a person would have written by hand, a payment, a
+ * payment to a supplier or a booking, with a link to the transaction. What of
+ * a transaction is booked follows from the links that still count, so that a
+ * payment reversed anywhere opens it again.
+ */
+
+/** Something the request cannot have, with the sentence that says why. */
+export class BankRefused extends Error {}
+
+const noChart =
+  'Der Betrieb hat noch keinen Kontenrahmen gewählt. Das geht unter Einstellungen, Kontenrahmen.'
+
+/** How many transactions one page of the list has. */
+export const bankPageSize = 50
+
+// --- Reading a statement -----------------------------------------------------
+
+/**
+ * What one transaction is recognized by in another statement: what the bank
+ * says about it, with its own number for it, and which of several alike in one
+ * statement it is. Two statements that overlap bring the same one once, also in
+ * one file. Without a number of the bank two alike of one day in two files
+ * cannot be told from the same one read twice, and count as that.
+ */
+function keyOf(each: ReadTransaction): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        each.bookedOn,
+        each.amountCents,
+        each.partnerName,
+        each.partnerIban,
+        each.purpose,
+        each.reference,
+        each.occurrence,
+      ]),
+    )
+    .digest('hex')
+}
+
+export interface ReadIn {
+  readonly added: number
+  /** Transactions an earlier statement had brought already. */
+  readonly known: number
+}
+
+/** Keeps the statements of a file: the account by its IBAN, and each transaction once. */
+export async function keepStatements(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  file: { readonly sha256: string; readonly name: string },
+  statements: readonly ReadStatement[],
+): Promise<ReadIn> {
+  await tx
+    .insert(bankStatements)
+    .values({ tenantId, fileSha256: file.sha256, fileName: file.name })
+    .onConflictDoNothing({ target: [bankStatements.tenantId, bankStatements.fileSha256] })
+
+  const [statement] = await tx
+    .select({ id: bankStatements.id })
+    .from(bankStatements)
+    .where(eq(bankStatements.fileSha256, file.sha256))
+
+  if (statement === undefined) {
+    throw new Error('The statement was taken in and is not readable afterwards.')
+  }
+
+  let added = 0
+  let total = 0
+
+  for (const read of statements) {
+    await tx
+      .insert(bankAccounts)
+      .values({
+        tenantId,
+        iban: read.iban,
+        name: `${read.bank ?? 'Konto'} …${read.iban.slice(-4)}`,
+      })
+      .onConflictDoNothing({ target: [bankAccounts.tenantId, bankAccounts.iban] })
+
+    const [account] = await tx
+      .select({ id: bankAccounts.id })
+      .from(bankAccounts)
+      .where(eq(bankAccounts.iban, read.iban))
+
+    if (account === undefined) {
+      throw new Error('The account of the statement was not written.')
+    }
+
+    const rows = read.transactions.map((each) => ({
+      tenantId,
+      accountId: account.id,
+      statementId: statement.id,
+      key: keyOf(each),
+      bookedOn: each.bookedOn,
+      valueOn: each.valueOn,
+      amountCents: each.amountCents,
+      partnerName: each.partnerName,
+      partnerIban: each.partnerIban,
+      purpose: each.purpose,
+    }))
+
+    total += rows.length
+
+    for (let start = 0; start < rows.length; start += 1_000) {
+      const written = await tx
+        .insert(bankTransactions)
+        .values(rows.slice(start, start + 1_000))
+        .onConflictDoNothing({
+          target: [bankTransactions.tenantId, bankTransactions.accountId, bankTransactions.key],
+        })
+        .returning({ id: bankTransactions.id })
+
+      added += written.length
+    }
+  }
+
+  return { added, known: total - added }
+}
+
+// --- What is booked of a transaction -----------------------------------------
+
+/** Whether what a link points at still counts, as SQL over `bank_links l`. */
+const counts = sql`(
+  (l.payment_id is not null and exists (select 1 from payments p where p.id = l.payment_id and p.reversed_at is null))
+  or (l.allocation_id is not null and exists (select 1 from payment_allocations a join payments p on p.id = a.payment_id
+        where a.id = l.allocation_id and (p.reversed_at is null or p.refunds_kept)))
+  or (l.incoming_payment_id is not null and exists (select 1 from incoming_payments i where i.id = l.incoming_payment_id and i.cancelled_at is null))
+  or (l.journal_entry_id is not null and not exists (select 1 from journal_entries r where r.reverses_id = l.journal_entry_id))
+)`
+
+/**
+ * The cents of a transaction that are booked. Its column is written out: in a
+ * select over one table drizzle leaves the name of the table away, and inside
+ * the parentheses `id` would be that of the link.
+ */
+const bookedCents = sql<string>`coalesce((select sum(l.amount_cents) from bank_links l
+  where l.transaction_id = bank_transactions.id and ${counts}), 0)`
+
+export interface BankLinkView {
+  readonly id: string
+  readonly kind: 'payment' | 'refund' | 'incoming_payment' | 'entry'
+  readonly amountCents: number
+  readonly label: string
+  /** Found booked already, and not made here: only this may be let go again here. */
+  readonly made: boolean
+}
+
+export interface BankTransactionView {
+  readonly id: string
+  readonly accountId: string
+  readonly bookedOn: IsoDate
+  readonly amountCents: number
+  readonly partnerName: string | null
+  readonly partnerIban: string | null
+  readonly purpose: string
+  readonly ignored: boolean
+  readonly openCents: number
+  readonly links: readonly BankLinkView[]
+  readonly proposals: readonly BankProposal[]
+}
+
+export interface BankView {
+  readonly accounts: readonly {
+    readonly id: string
+    readonly name: string
+    readonly iban: string
+  }[]
+  readonly transactions: readonly BankTransactionView[]
+  readonly total: number
+  readonly openTotal: number
+  readonly rules: readonly BankRule[]
+  /** Null before the business chose its chart: then nothing can be booked. */
+  readonly chart: Chart | null
+}
+
+/** A link, and whether it leads to a customer whose name is not to be shown any more. */
+type FoundLink = BankLinkView & { readonly hidden: boolean }
+
+const hiddenName = 'gesperrter oder gelöschter Kunde'
+
+async function linksOf(
+  tx: TenantTransaction,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, readonly FoundLink[]>> {
+  const found = new Map<string, FoundLink[]>()
+
+  if (ids.length === 0) {
+    return found
+  }
+
+  const { rows } = await tx.execute<{
+    id: string
+    transaction_id: string
+    amount_cents: number
+    made: boolean
+    kind: BankLinkView['kind']
+    label: string
+    hidden: boolean
+  }>(sql`
+    select l.id, l.transaction_id, l.amount_cents, l.made,
+           exists (select 1 from customers c
+                    where c.id = coalesce(
+                            (select p.customer_id from payments p where p.id = l.payment_id),
+                            (select p.customer_id from payment_allocations a join payments p on p.id = a.payment_id
+                              where a.id = l.allocation_id))
+                      and (c.deleted_at is not null or not ${notRestricted(sql`c.id`)})) as hidden,
+           case when l.payment_id is not null then 'payment' when l.allocation_id is not null then 'refund'
+                when l.incoming_payment_id is not null then 'incoming_payment' else 'entry' end as kind,
+           coalesce(
+             (select c.name from payments p join customers c on c.id = p.customer_id where p.id = l.payment_id),
+             (select c.name from payment_allocations a join payments p on p.id = a.payment_id
+                join customers c on c.id = p.customer_id where a.id = l.allocation_id),
+             (select i.number || ', ' || s.name from incoming_payments n join incoming_invoices i on i.id = n.invoice_id
+                join suppliers s on s.id = i.supplier_id where n.id = l.incoming_payment_id),
+             (select e.text from journal_entries e where e.id = l.journal_entry_id), '') as label
+      from bank_links l
+     where l.transaction_id in (${sql.join(
+       ids.map((id) => sql`${id}`),
+       sql`, `,
+     )}) and ${counts}
+     order by l.created_at, l.id`)
+
+  for (const row of rows) {
+    found.set(row.transaction_id, [
+      ...(found.get(row.transaction_id) ?? []),
+      {
+        id: row.id,
+        kind: row.kind,
+        amountCents: Number(row.amount_cents),
+        label: row.hidden ? hiddenName : row.label,
+        made: row.made,
+        hidden: row.hidden,
+      },
+    ])
+  }
+
+  return found
+}
+
+/** What was booked on the bank by hand since a day, and belongs to no transaction yet. */
+async function recordedSince(
+  tx: TenantTransaction,
+  since: IsoDate,
+  chart: Chart,
+  today: IsoDate,
+): Promise<RecordedOnBank[]> {
+  const free = (column: string, id: typeof payments.id | typeof paymentAllocations.id) =>
+    sql`not exists (select 1 from bank_links l where l.${sql.raw(column)} = ${id})`
+  const shownName = sql<string>`case when ${notRestricted(customers.id)} then ${customers.name}
+    else ${hiddenName} end`
+  const received = await tx
+    .select({
+      id: payments.id,
+      on: payments.receivedOn,
+      cents: payments.amountCents,
+      label: shownName,
+    })
+    .from(payments)
+    .innerJoin(customers, eq(customers.id, payments.customerId))
+    .where(
+      and(
+        eq(payments.account, 'bank'),
+        isNull(payments.reversedAt),
+        gte(payments.receivedOn, since),
+        free('payment_id', payments.id),
+      ),
+    )
+  const refunds = await tx
+    .select({
+      id: paymentAllocations.id,
+      on: paymentAllocations.allocatedOn,
+      cents: paymentAllocations.amountCents,
+      label: shownName,
+    })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .innerJoin(customers, eq(customers.id, payments.customerId))
+    .where(
+      and(
+        eq(paymentAllocations.kind, 'refund'),
+        // Reversed with its payment, a refund is no booking any more (`counts`).
+        or(isNull(payments.reversedAt), eq(payments.refundsKept, true)),
+        gte(paymentAllocations.allocatedOn, since),
+        free('allocation_id', paymentAllocations.id),
+      ),
+    )
+  const paid = await tx
+    .select({
+      id: incomingPayments.id,
+      on: incomingPayments.paidOn,
+      cents: incomingPayments.amountCents,
+      number: incomingInvoices.number,
+      creditNote: incomingInvoices.creditNote,
+      label: suppliers.name,
+    })
+    .from(incomingPayments)
+    .innerJoin(incomingInvoices, eq(incomingInvoices.id, incomingPayments.invoiceId))
+    .innerJoin(suppliers, eq(suppliers.id, incomingInvoices.supplierId))
+    .where(
+      and(
+        isNull(incomingPayments.cancelledAt),
+        gte(incomingPayments.paidOn, since),
+        sql`not exists (select 1 from bank_links l where l.incoming_payment_id = ${incomingPayments.id})`,
+        // One out of the cash went over no bank.
+        sql`not exists (select 1 from cash_entries c where c.incoming_payment_id = ${incomingPayments.id})`,
+      ),
+    )
+  const entries = await tx
+    .select({
+      id: journalEntries.id,
+      on: journalEntries.bookedOn,
+      label: journalEntries.text,
+      cents: sql<string>`sum(case when ${journalLines.side} = 'debit' then ${journalLines.amountCents} else -${journalLines.amountCents} end)`,
+    })
+    .from(journalEntries)
+    .innerJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
+    .where(
+      and(
+        eq(journalEntries.kind, 'manual'),
+        gte(journalEntries.bookedOn, since),
+        eq(journalLines.account, accountFor(chart, 'bank', today).number),
+        sql`not exists (select 1 from journal_entries r where r.reverses_id = ${journalEntries.id})`,
+        sql`not exists (select 1 from bank_links l where l.journal_entry_id = ${journalEntries.id})`,
+      ),
+    )
+    .groupBy(journalEntries.id, journalEntries.bookedOn, journalEntries.text)
+
+  return [
+    ...received.map((row) => ({
+      kind: 'payment' as const,
+      id: row.id,
+      on: row.on as IsoDate,
+      amountCents: row.cents,
+      label: row.label,
+    })),
+    ...refunds.map((row) => ({
+      kind: 'refund' as const,
+      id: row.id,
+      on: row.on as IsoDate,
+      amountCents: -row.cents,
+      label: row.label,
+    })),
+    ...paid.map((row) => ({
+      kind: 'incoming_payment' as const,
+      id: row.id,
+      on: row.on as IsoDate,
+      amountCents: row.creditNote ? row.cents : -row.cents,
+      label: `${row.number}, ${row.label}`,
+    })),
+    ...entries.map((row) => ({
+      kind: 'entry' as const,
+      id: row.id,
+      on: row.on as IsoDate,
+      amountCents: Number(row.cents),
+      label: row.label,
+    })),
+  ]
+}
+
+/** Cash taken to the bank or fetched there since a day, as the bank would show it. */
+async function cashSince(tx: TenantTransaction, since: IsoDate) {
+  const rows = await tx
+    .select({
+      number: cashEntries.number,
+      kind: cashEntries.kind,
+      on: cashEntries.on,
+      cents: cashEntries.amountCents,
+    })
+    .from(cashEntries)
+    .where(
+      and(
+        inArray(cashEntries.kind, ['to_bank', 'from_bank']),
+        gte(cashEntries.on, since),
+        sql`not exists (select 1 from cash_entries r where r.reverses_id = cash_entries.id)`,
+      ),
+    )
+
+  return rows.map((row) => ({
+    number: row.number,
+    on: row.on as IsoDate,
+    amountCents: row.kind === 'to_bank' ? Math.abs(row.cents) : -Math.abs(row.cents),
+  }))
+}
+
+async function rulesOf(tx: TenantTransaction): Promise<BankRule[]> {
+  return tx
+    .select({
+      id: bankRules.id,
+      contains: bankRules.contains,
+      direction: bankRules.direction,
+      account: bankRules.account,
+      text: bankRules.text,
+    })
+    .from(bankRules)
+    .orderBy(asc(bankRules.contains), asc(bankRules.id))
+}
+
+/** The list of transactions, the newest first, with proposals for those still open. */
+export async function bankView(
+  tx: TenantTransaction,
+  asked: { readonly open: boolean; readonly page: number },
+  today: IsoDate,
+): Promise<BankView> {
+  const chart = await chosenChartOf(tx)
+  const isOpen = sql`not ${bankTransactions.ignored} and ${bookedCents} <> ${bankTransactions.amountCents}`
+  const [all] = await tx.select({ n: sql<string>`count(*)` }).from(bankTransactions)
+  const [open] = await tx
+    .select({ n: sql<string>`count(*)` })
+    .from(bankTransactions)
+    .where(isOpen)
+  const rows = await tx
+    .select({
+      id: bankTransactions.id,
+      accountId: bankTransactions.accountId,
+      bookedOn: bankTransactions.bookedOn,
+      amountCents: bankTransactions.amountCents,
+      partnerName: bankTransactions.partnerName,
+      partnerIban: bankTransactions.partnerIban,
+      purpose: bankTransactions.purpose,
+      ignored: bankTransactions.ignored,
+      booked: bookedCents,
+    })
+    .from(bankTransactions)
+    .where(asked.open ? isOpen : undefined)
+    .orderBy(desc(bankTransactions.bookedOn), desc(bankTransactions.id))
+    .limit(bankPageSize)
+    .offset(asked.page * bankPageSize)
+  const links = await linksOf(
+    tx,
+    rows.map((row) => row.id),
+  )
+  const rules = await rulesOf(tx)
+  const oldest = rows.at(-1)?.bookedOn as IsoDate | undefined
+  const known =
+    chart === null || oldest === undefined
+      ? null
+      : {
+          receivables: (await openItems(tx, today)).invoices.flatMap((each) =>
+            each.number === null
+              ? []
+              : [
+                  {
+                    documentId: each.documentId,
+                    number: each.number,
+                    customerId: each.customerId,
+                    customerName: each.customerName,
+                    openCents: each.openCents,
+                    discount: each.cashDiscount,
+                  },
+                ],
+          ),
+          payables: await openPayables(tx),
+          recorded: await recordedSince(tx, addDays(oldest, -10), chart, today),
+          cash: await cashSince(tx, addDays(oldest, -10)),
+          rules,
+          transitAccount: accountFor(chart, 'transit', today).number,
+        }
+
+  return {
+    accounts: await tx
+      .select({ id: bankAccounts.id, name: bankAccounts.name, iban: bankAccounts.iban })
+      .from(bankAccounts)
+      .orderBy(asc(bankAccounts.name), asc(bankAccounts.id)),
+    total: Number(all?.n ?? 0),
+    openTotal: Number(open?.n ?? 0),
+    rules,
+    chart,
+    transactions: rows.map(({ booked, ...row }) => {
+      const own = links.get(row.id) ?? []
+      const openCents = row.ignored ? 0 : row.amountCents - Number(booked)
+
+      // Whose name is not shown, the bank does not tell either (Art. 18 DSGVO).
+      const hidden = own.some((each) => each.hidden)
+
+      return {
+        ...row,
+        ...(hidden ? { partnerName: null, partnerIban: null, purpose: '' } : {}),
+        bookedOn: row.bookedOn as IsoDate,
+        openCents,
+        links: own.map(({ id, kind, amountCents, label, made }) => ({
+          id,
+          kind,
+          amountCents,
+          label,
+          made,
+        })),
+        // Booked in part, somebody is at it by hand: what is left fits no proposal.
+        proposals:
+          known === null || openCents === 0 || own.length > 0
+            ? []
+            : bankProposals(
+                {
+                  bookedOn: row.bookedOn as IsoDate,
+                  amountCents: row.amountCents,
+                  name: row.partnerName,
+                  purpose: row.purpose,
+                },
+                known,
+              ),
+      }
+    }),
+  }
+}
+
+// --- Booking a transaction ---------------------------------------------------
+
+/** Holds a transaction and says what of it is still open; everything that books it goes through here. */
+async function heldOpen(tx: TenantTransaction, id: string) {
+  const [row] = isUuid(id)
+    ? await tx
+        .select()
+        .from(bankTransactions)
+        .where(eq(bankTransactions.id, id as never))
+        .for('update')
+    : []
+
+  if (!row) {
+    throw new BankRefused('Diesen Umsatz gibt es nicht.')
+  }
+
+  const [booked] = await tx
+    .select({ cents: bookedCents })
+    .from(bankTransactions)
+    .where(eq(bankTransactions.id, row.id))
+  const openCents = row.amountCents - Number(booked?.cents ?? 0)
+
+  if (row.ignored || openCents === 0) {
+    throw new BankRefused('Dieser Umsatz ist schon erledigt.')
+  }
+
+  return { ...row, bookedOn: row.bookedOn as IsoDate, openCents }
+}
+
+type LinkTarget =
+  | { readonly paymentId: string }
+  | { readonly allocationId: string }
+  | { readonly incomingPaymentId: string }
+  | { readonly journalEntryId: string }
+
+async function link(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  transactionId: string,
+  amountCents: number,
+  target: LinkTarget,
+  made: boolean,
+): Promise<void> {
+  await tx.insert(bankLinks).values({
+    tenantId,
+    transactionId: transactionId as never,
+    amountCents,
+    made,
+    ...(target as object),
+  })
+}
+
+/**
+ * Books a transaction as what a customer paid, on the invoices named; what is
+ * over becomes credit of the customer, as with every payment.
+ */
+export async function bookReceivables(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  id: string,
+  input: { readonly customerId?: unknown; readonly shares?: unknown },
+  today: IsoDate,
+): Promise<void> {
+  const row = await heldOpen(tx, id)
+
+  if (row.openCents < 0) {
+    throw new BankRefused('Geld, das hinausging, ist keine Zahlung eines Kunden.')
+  }
+
+  if ((await chosenChartOf(tx)) === null) {
+    throw new BankRefused(noChart)
+  }
+
+  const { payment } = await recordPayment(
+    tx,
+    tenantId,
+    {
+      customerId: input.customerId,
+      amountCents: row.openCents,
+      receivedOn: row.bookedOn,
+      shares: input.shares,
+    },
+    today,
+  )
+
+  await link(tx, tenantId, row.id, row.openCents, { paymentId: payment.id }, true)
+}
+
+/** Books a transaction as the payment of approved invoices of suppliers, or of their credit notes. */
+export async function bookPayables(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  id: string,
+  input: { readonly payments?: unknown },
+  today: IsoDate,
+): Promise<void> {
+  const row = await heldOpen(tx, id)
+  const wanted = Array.isArray(input.payments) ? (input.payments as readonly unknown[]) : []
+
+  if (wanted.length === 0 || wanted.length > 100) {
+    throw new BankRefused('Es fehlt, welche Eingangsrechnungen bezahlt wurden.')
+  }
+
+  let left = Math.abs(row.openCents)
+
+  for (const each of wanted) {
+    const { invoiceId, amountCents, discountCents } = (each ?? {}) as Record<string, unknown>
+    const [invoice] =
+      typeof invoiceId === 'string' && isUuid(invoiceId)
+        ? await tx
+            .select({ version: incomingInvoices.version, creditNote: incomingInvoices.creditNote })
+            .from(incomingInvoices)
+            .where(eq(incomingInvoices.id, invoiceId as never))
+            .for('update')
+        : []
+
+    if (!invoice) {
+      throw new BankRefused('Diese Eingangsrechnung gibt es nicht.')
+    }
+
+    if (invoice.creditNote !== row.openCents > 0) {
+      throw new BankRefused(
+        invoice.creditNote
+          ? 'Eine Gutschrift wird mit Geld beglichen, das hereinkommt.'
+          : 'Eine Rechnung wird mit Geld bezahlt, das hinausgeht.',
+      )
+    }
+
+    const paid = await payIncomingInvoice(
+      tx,
+      tenantId,
+      invoiceId as string,
+      { version: invoice.version, paidOn: row.bookedOn, amountCents, discountCents },
+      today,
+    )
+
+    if (paid === null) {
+      throw new BankRefused('Diese Eingangsrechnung gibt es nicht.')
+    }
+
+    left -= amountCents as number
+
+    if (left < 0) {
+      throw new BankRefused('Das ist mehr, als der Umsatz hergibt.')
+    }
+
+    await link(
+      tx,
+      tenantId,
+      row.id,
+      (row.openCents > 0 ? 1 : -1) * (amountCents as number),
+      { incomingPaymentId: paid.id },
+      true,
+    )
+  }
+}
+
+/**
+ * Books a transaction on an account, as a booking by hand: a fee, a tax paid,
+ * the rent, money the owner took. With `remember` the business keeps it as a
+ * rule, which proposes the same the next time.
+ */
+export async function bookOnAccount(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  id: string,
+  input: { readonly account?: unknown; readonly text?: unknown; readonly remember?: unknown },
+): Promise<void> {
+  const row = await heldOpen(tx, id)
+  const chart = await chosenChartOf(tx)
+  const account = typeof input.account === 'string' ? input.account.trim() : ''
+  const text = typeof input.text === 'string' ? input.text.trim() : ''
+
+  if (chart === null) {
+    throw new BankRefused(noChart)
+  }
+
+  if (!/^\d{4,8}$/.test(account) || text === '') {
+    throw new BankRefused('Es fehlt das Konto oder ein Text, wofür gebucht wird.')
+  }
+
+  const bookedOn = await firstOpenDayFrom(tx, chart, row.bookedOn)
+  const bank = accountFor(chart, 'bank', bookedOn).number
+
+  if (account === bank) {
+    throw new BankRefused('Das Gegenkonto ist nicht die Bank selbst.')
+  }
+
+  const amountCents = Math.abs(row.openCents)
+  const incoming = row.openCents > 0
+
+  try {
+    const entry = await book(tx, {
+      tenantId,
+      chart,
+      draft: {
+        kind: 'manual',
+        bookedOn,
+        documentDate: row.bookedOn,
+        text,
+        lines: [
+          { account: bank, side: incoming ? 'debit' : 'credit', amountCents, taxKey: null },
+          { account, side: incoming ? 'credit' : 'debit', amountCents, taxKey: null },
+        ],
+      },
+    })
+
+    await link(tx, tenantId, row.id, row.openCents, { journalEntryId: entry.id }, true)
+  } catch (error) {
+    if (error instanceof BookingRefused) {
+      throw new BankRefused(error.message)
+    }
+
+    throw error
+  }
+
+  if (input.remember !== undefined && input.remember !== null && input.remember !== '') {
+    const contains = typeof input.remember === 'string' ? input.remember.trim() : ''
+
+    if (contains.length < 3 || contains.length > 100) {
+      throw new BankRefused('Woran die Regel den Umsatz erkennt, hat 3 bis 100 Zeichen.')
+    }
+
+    await tx
+      .insert(bankRules)
+      .values({ tenantId, contains, direction: incoming ? 'in' : 'out', account, text })
+      .onConflictDoUpdate({
+        target: [bankRules.tenantId, bankRules.direction, bankRules.contains],
+        set: { account, text },
+      })
+  }
+}
+
+/** Puts a transaction to what is booked already, so that it is not booked twice. */
+export async function linkRecorded(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  id: string,
+  input: { readonly kind?: unknown; readonly id?: unknown },
+  today: IsoDate,
+): Promise<void> {
+  const row = await heldOpen(tx, id)
+  const chart = await chosenChartOf(tx)
+
+  if (chart === null) {
+    throw new BankRefused(noChart)
+  }
+
+  const found = (await recordedSince(tx, addDays(row.bookedOn, -30), chart, today)).find(
+    (each) => each.kind === input.kind && each.id === input.id,
+  )
+
+  if (found?.amountCents !== row.openCents) {
+    throw new BankRefused('Das passt nicht mehr zu diesem Umsatz. Bitte die Liste neu laden.')
+  }
+
+  await link(
+    tx,
+    tenantId,
+    row.id,
+    row.openCents,
+    found.kind === 'payment'
+      ? { paymentId: found.id }
+      : found.kind === 'refund'
+        ? { allocationId: found.id }
+        : found.kind === 'incoming_payment'
+          ? { incomingPaymentId: found.id }
+          : { journalEntryId: found.id },
+    false,
+  ).catch((error: unknown) => {
+    // `unique_violation`: somebody put it to another transaction at the same moment.
+    throw databaseCode(error) === '23505'
+      ? new BankRefused('Das ist inzwischen einem anderen Umsatz zugeordnet.')
+      : error
+  })
+}
+
+/** Lets go of what was only put to a transaction. What the transaction made is reversed where it stands. */
+export async function unlink(tx: TenantTransaction, id: string, linkId: string): Promise<void> {
+  const gone =
+    isUuid(id) && isUuid(linkId)
+      ? await tx
+          .delete(bankLinks)
+          .where(
+            and(
+              eq(bankLinks.id, linkId as never),
+              eq(bankLinks.transactionId, id as never),
+              eq(bankLinks.made, false),
+            ),
+          )
+          .returning({ id: bankLinks.id })
+      : []
+
+  if (gone.length === 0) {
+    throw new BankRefused('Lösen lässt sich nur, was vorher schon gebucht war.')
+  }
+}
+
+/** Marks a transaction that books nothing, or takes the mark back. */
+export async function setIgnored(
+  tx: TenantTransaction,
+  id: string,
+  ignored: boolean,
+): Promise<void> {
+  if (ignored) {
+    const row = await heldOpen(tx, id)
+
+    if (row.openCents !== row.amountCents) {
+      throw new BankRefused('Von diesem Umsatz ist schon etwas gebucht.')
+    }
+  }
+
+  const changed = isUuid(id)
+    ? await tx
+        .update(bankTransactions)
+        .set({ ignored })
+        .where(eq(bankTransactions.id, id as never))
+        .returning({ id: bankTransactions.id })
+    : []
+
+  if (changed.length === 0) {
+    throw new BankRefused('Diesen Umsatz gibt es nicht.')
+  }
+}
+
+export async function removeRule(tx: TenantTransaction, id: string): Promise<void> {
+  if (isUuid(id)) {
+    await tx.delete(bankRules).where(eq(bankRules.id, id as never))
+  }
+}
+
+export async function renameAccount(
+  tx: TenantTransaction,
+  id: string,
+  name: unknown,
+): Promise<void> {
+  const typed = typeof name === 'string' ? name.trim() : ''
+
+  if (typed === '' || typed.length > 100) {
+    throw new BankRefused('Ein Konto hat einen Namen mit bis zu 100 Zeichen.')
+  }
+
+  const changed = isUuid(id)
+    ? await tx
+        .update(bankAccounts)
+        .set({ name: typed })
+        .where(eq(bankAccounts.id, id as never))
+        .returning({ id: bankAccounts.id })
+    : []
+
+  if (changed.length === 0) {
+    throw new BankRefused('Dieses Konto gibt es nicht.')
+  }
+}

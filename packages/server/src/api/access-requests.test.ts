@@ -597,6 +597,47 @@ describe('the answer to a customer', () => {
     expect(html).not.toMatch(/Gerd|Wechselgeld|Saldovortrag/)
   })
 
+  // Booked on the wrong customer, reversed, and booked on the right one: the
+  // transaction names the right one, whom the answer to the other must not tell.
+  it('holds what the bank told about his payments, and nothing of one reversed (#333)', async () => {
+    const { customer } = await seidel()
+    const other = newId<'customer'>()
+    const [account, statement] = [newId<'bank-account'>(), newId<'bank-statement'>()]
+    const [his, theirs] = [newId<'bank-transaction'>(), newId<'bank-transaction'>()]
+    const [paid, wrong, right] = [newId<'payment'>(), newId<'payment'>(), newId<'payment'>()]
+    const file = 'd'.repeat(64)
+
+    await admin.query(
+      `begin; set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Boris Anders');
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at) values
+         ('${paid}', '${north}', '${customer}', 7000, current_date, 'outside', null, null),
+         ('${wrong}', '${north}', '${customer}', 5000, current_date, 'outside', current_date, now()),
+         ('${right}', '${north}', '${other}', 5000, current_date, 'outside', null, null);
+       insert into bank_accounts (id, tenant_id, iban, name)
+         values ('${account}', '${north}', 'DE02120300000000202051', 'Girokonto');
+       insert into files (tenant_id, sha256, size_bytes, media_type)
+         values ('${north}', '${file}', 10, 'application/xml');
+       insert into bank_statements (id, tenant_id, file_sha256, file_name)
+         values ('${statement}', '${north}', '${file}', 'auszug.xml');
+       insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, purpose) values
+         ('${his}', '${north}', '${account}', '${statement}', '${'1'.repeat(64)}', current_date, 7000, 'M. Seidel', 'Anzahlung Seidel'),
+         ('${theirs}', '${north}', '${account}', '${statement}', '${'2'.repeat(64)}', current_date, 5000, 'Boris Anders', 'Anzahlung Boris');
+       insert into bank_links (tenant_id, transaction_id, amount_cents, made, payment_id) values
+         ('${north}', '${his}', 7000, false, '${paid}'), ('${north}', '${theirs}', 5000, false, '${wrong}'),
+         ('${north}', '${theirs}', 5000, false, '${right}');
+       commit;`,
+    )
+
+    const id = (await record('customer', customer).expect(201)).body.request.id as string
+    const { json, text } = await answerOf(id)
+
+    expect(json.tables['bank_transactions']?.map((row) => row['purpose'])).toEqual([
+      'Anzahlung Seidel',
+    ])
+    expect(text).not.toContain('Boris')
+  })
+
   // A site of another customer came to him: its history in the answer says
   // that it hung on somebody before, and not on whom (opengewerk#1218).
   it('keeps the key of another customer out of the history of his rows', async () => {

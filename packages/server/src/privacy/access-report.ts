@@ -5,7 +5,7 @@ import {
   personalDataCatalogue,
   withheldAuditValue,
 } from '@opengewerk/domain'
-import { type TenantTransaction } from '@opengewerk/platform-server'
+import { idArray, type TenantTransaction } from '@opengewerk/platform-server'
 import { type SQL, sql } from 'drizzle-orm'
 
 /**
@@ -98,7 +98,14 @@ export const accessRoots: Readonly<Record<PersonalSubject, string>> = {
  * (`user_id`, `…_by`) is read by that column as well (`accountColumns`).
  */
 export const accessWays: Readonly<Record<PersonalSubject, readonly string[]>> = {
-  customer: ['audit_entries', 'mail_outbox', 'mail_subjects', 'secrets', 'sync_conflicts'],
+  customer: [
+    'audit_entries',
+    'bank_transactions',
+    'mail_outbox',
+    'mail_subjects',
+    'secrets',
+    'sync_conflicts',
+  ],
   contact: ['access_requests', 'audit_entries', 'communications', 'mail_outbox'],
   prospect: ['audit_entries', 'mail_outbox'],
   person: ['audit_entries', 'invitations', 'memberships'],
@@ -758,6 +765,29 @@ async function customerReport(
 
   reached.add('secrets', await rowsWhere(tx, schema, 'secrets', 'record_id', ids))
   reached.add('sync_conflicts', await rowsWhere(tx, schema, 'sync_conflicts', 'record_id', ids))
+  // What the bank told about its payments (#333): a link names the transaction,
+  // which names nobody here by a key. Only where the link still counts: booked
+  // on the wrong customer and reversed, the transaction is somebody else's.
+  const { rows: linked } = await tx.execute<{ transaction_id: string }>(sql`
+    select l.transaction_id
+      from bank_links l
+      left join payments p on p.id = l.payment_id
+      left join payment_allocations a on a.id = l.allocation_id
+      left join payments r on r.id = a.payment_id
+     where l.id = any(${idArray(ids)})
+       and ((p.id is not null and p.reversed_at is null)
+            or (r.id is not null and (r.reversed_at is null or r.refunds_kept)))`)
+
+  reached.add(
+    'bank_transactions',
+    await rowsWhere(
+      tx,
+      schema,
+      'bank_transactions',
+      'id',
+      linked.map((row) => row.transaction_id),
+    ),
+  )
   reached.add('mail_outbox', await mailsTo(tx, schema, [customer['email']]))
   // Which mails were about it when they were written, with the sites each
   // named then, its own or since another's (opengewerk#1215): keys alone. A

@@ -1,0 +1,306 @@
+import type { IsoDate } from '@opengewerk/platform-domain'
+import { describe, expect, it } from 'vitest'
+
+import {
+  bankProposals,
+  type BankTransaction,
+  namesNumber,
+  type OpenPayable,
+  type OpenReceivable,
+  sameName,
+} from './bank.js'
+
+/** The proposals for a transaction of a bank account (#333), with the reason for each. */
+
+const day = (on: string) => on as IsoDate
+const receivable = (number: string, openCents: number, change: Partial<OpenReceivable> = {}) => ({
+  documentId: `d-${number}`,
+  number,
+  customerId: 'c-berg',
+  customerName: 'Familie Berg',
+  openCents,
+  discount: null,
+  ...change,
+})
+const payable = (number: string, openCents: number, change: Partial<OpenPayable> = {}) => ({
+  invoiceId: `i-${number}`,
+  number,
+  supplierName: 'Elektro-Großhandel Müller GmbH & Co. KG',
+  creditNote: false,
+  openCents,
+  discountOn: () => 0,
+  ...change,
+})
+const nothing = {
+  receivables: [],
+  payables: [],
+  recorded: [],
+  cash: [],
+  rules: [],
+  transitAccount: '1360',
+}
+const came = (
+  amountCents: number,
+  purpose: string,
+  name: string | null = null,
+): BankTransaction => ({
+  bookedOn: day('2026-11-20'),
+  amountCents,
+  purpose,
+  name,
+})
+
+describe('a number in the text of a bank', () => {
+  it('is found across its breaks, and is not the part of a longer one', () => {
+    for (const text of [
+      'RE-2026-0042',
+      'Rechnung RE 2026 0042 vom 03.11.',
+      'RECHNUNGRE-2026-0042DANKE',
+      'RE-2026-0\n042',
+      're20260042',
+    ]) {
+      expect([text, namesNumber(text, 'RE-2026-0042')]).toEqual([text, true])
+    }
+
+    expect(namesNumber('RE-2026-00421', 'RE-2026-0042')).toBe(false)
+    expect(namesNumber('RE-2026-0042', 'RE-2026-004')).toBe(false)
+    expect(namesNumber('RE-2026-0042-1', 'RE-2026-0042')).toBe(false)
+    expect(namesNumber('RE-2026-0042 20.11.2026', 'RE-2026-0042')).toBe(true)
+    expect(namesNumber('Kundennr 9912345', '12345')).toBe(false)
+    expect(namesNumber('Beleg 12345.', '12345')).toBe(true)
+    // Three digits are in half the texts.
+    expect(namesNumber('Miete 123', '123')).toBe(false)
+  })
+})
+
+describe('a name', () => {
+  it('is the same whatever stands around it, and never an empty one', () => {
+    expect(sameName('BERG, THOMAS UND SABINE', 'Familie Berg')).toBe(true)
+    expect(sameName('Elektro-Grosshandel Mueller', 'Elektro-Großhandel Müller GmbH')).toBe(true)
+    expect(sameName('ELEKTRO-GROSSHANDEL MÜLLER GMBH', 'Elektro-Großhandel Müller GmbH')).toBe(true)
+    expect(sameName('Müller GmbH & Co. KG', 'Elektro Müller GmbH')).toBe(true)
+    expect(sameName('Bergmann', 'Familie Berg')).toBe(false)
+    expect(sameName(null, 'Familie Berg')).toBe(false)
+    expect(sameName('GmbH', 'GmbH & Co. KG')).toBe(false)
+  })
+})
+
+describe('money that came in', () => {
+  it('goes to the invoice its text names, with the amount right, less the discount, or not', () => {
+    const open = [
+      receivable('RE-2026-0042', 119_000, {
+        discount: { amountCents: 2_380, lastDay: day('2026-11-20') },
+      }),
+      receivable('RE-2026-0043', 119_000, { customerId: 'c-nord', customerName: 'Nordblick GmbH' }),
+    ]
+    const proposed = (amount: number, on = '2026-11-20') =>
+      bankProposals(
+        { ...came(amount, 'RE-2026-0042'), bookedOn: day(on) },
+        { ...nothing, receivables: open },
+      )
+
+    expect(proposed(119_000)).toEqual([
+      {
+        kind: 'receivables',
+        customerId: 'c-berg',
+        customerName: 'Familie Berg',
+        shares: [
+          {
+            documentId: 'd-RE-2026-0042',
+            number: 'RE-2026-0042',
+            amountCents: 119_000,
+            discountCents: 0,
+          },
+        ],
+        restCents: 0,
+        reason: 'Rechnung RE-2026-0042 im Verwendungszweck, der Betrag stimmt',
+        exact: true,
+      },
+    ])
+    expect(proposed(116_620)).toMatchObject([
+      {
+        shares: [{ amountCents: 116_620, discountCents: 2_380 }],
+        reason: 'Rechnung RE-2026-0042 im Verwendungszweck, der Betrag stimmt abzüglich Skonto',
+        exact: true,
+      },
+    ])
+    // A day late there is no discount any more, and it is a part of the amount.
+    expect(proposed(116_620, '2026-11-21')).toMatchObject([
+      { shares: [{ amountCents: 116_620, discountCents: 0 }], exact: false },
+    ])
+    expect(proposed(120_000)).toMatchObject([{ restCents: 1_000, exact: false }])
+  })
+
+  it('leaves nothing over to one of the payers of a batch', () => {
+    const known = { ...nothing, receivables: [receivable('RE-2026-0042', 11_900)] }
+    const text = 'RE-2026-0042; RE-2026-0043'
+
+    expect(bankProposals(came(49_850, text), known)).toMatchObject([{ restCents: 37_950 }])
+    expect(bankProposals(came(49_850, `Sammelbuchung: ${text}`), known)).toEqual([])
+    // Nor all of it to one whose invoice would take it, of a customer or of a supplier.
+    expect(
+      bankProposals(came(49_850, `Sammelbuchung: ${text}`), {
+        ...nothing,
+        receivables: [receivable('RE-2026-0042', 119_000)],
+      }),
+    ).toEqual([])
+    expect(
+      bankProposals(came(-49_850, 'Sammelbuchung: RG-88123; RG-9'), {
+        ...nothing,
+        payables: [payable('RG-88123', 119_000)],
+      }),
+    ).toEqual([])
+  })
+
+  it('pays several invoices at once, in their order where it is too little', () => {
+    const open = [receivable('RE-2026-0042', 10_000), receivable('RE-2026-0044', 20_000)]
+    const purpose = 'RE-2026-0042 + RE-2026-0044'
+
+    expect(bankProposals(came(30_000, purpose), { ...nothing, receivables: open })).toMatchObject([
+      {
+        shares: [
+          { documentId: 'd-RE-2026-0042', amountCents: 10_000 },
+          { documentId: 'd-RE-2026-0044', amountCents: 20_000 },
+        ],
+        exact: true,
+      },
+    ])
+    expect(bankProposals(came(15_000, purpose), { ...nothing, receivables: open })).toMatchObject([
+      { shares: [{ amountCents: 10_000 }, { amountCents: 5_000 }], exact: false },
+    ])
+  })
+
+  it('goes by the name and the amount without a number, and by the amount alone only once', () => {
+    const open = [
+      receivable('RE-2026-0042', 10_000),
+      receivable('RE-2026-0050', 33_300, { customerId: 'c-nord', customerName: 'Nordblick GmbH' }),
+      receivable('RE-2026-0051', 10_000, { customerId: 'c-nord', customerName: 'Nordblick GmbH' }),
+    ]
+    const proposed = (amount: number, name: string | null) =>
+      bankProposals(came(amount, 'Danke', name), { ...nothing, receivables: open })
+
+    expect(proposed(10_000, 'BERG THOMAS')).toMatchObject([
+      { customerId: 'c-berg', reason: 'Name passt, der Betrag stimmt', exact: true },
+    ])
+    expect(proposed(43_300, 'Nordblick GmbH')).toMatchObject([
+      {
+        customerId: 'c-nord',
+        shares: [
+          { documentId: 'd-RE-2026-0050', amountCents: 33_300 },
+          { documentId: 'd-RE-2026-0051', amountCents: 10_000 },
+        ],
+      },
+    ])
+    expect(proposed(33_300, null)).toMatchObject([
+      { reason: 'Nur der Betrag passt, bitte prüfen', exact: false },
+    ])
+    // Two invoices with this amount, and nothing to tell them apart.
+    expect(proposed(10_000, null)).toEqual([])
+    expect(proposed(12_345, 'Berg')).toEqual([])
+  })
+
+  it('may be the credit note of a supplier, and never one of their invoices', () => {
+    const payables = [payable('RG-88123', 5_000), payable('GS-1004', 5_000, { creditNote: true })]
+
+    expect(bankProposals(came(5_000, 'RG-88123 GS-1004'), { ...nothing, payables })).toMatchObject([
+      { kind: 'payables', payments: [{ invoiceId: 'i-GS-1004' }] },
+    ])
+  })
+})
+
+describe('money that went out', () => {
+  it('pays the invoice of a supplier, with the discount of its day, and no more than is open', () => {
+    const payables = [
+      payable('RG-88123', 15_245, { discountOn: (on) => (on <= '2026-11-20' ? 305 : 0) }),
+    ]
+    const proposed = (amount: number, on = '2026-11-20') =>
+      bankProposals(
+        { ...came(amount, 'RG-88123'), bookedOn: day(on) },
+        { ...nothing, payables, receivables: [receivable('RG-88123', 14_940)] },
+      )
+
+    expect(proposed(-14_940)).toMatchObject([
+      { kind: 'payables', payments: [{ amountCents: 14_940, discountCents: 305 }], exact: true },
+    ])
+    expect(proposed(-14_940, '2026-11-21')).toMatchObject([
+      { payments: [{ amountCents: 14_940, discountCents: 0 }], exact: false },
+    ])
+    // A supplier has no credit here: what is too much nobody is proposed.
+    expect(proposed(-20_000)).toEqual([])
+  })
+
+  it('that returns is booked by a rule of the business, for its own direction alone', () => {
+    const rules = [
+      { id: 'r-1', contains: 'Allianz', direction: 'out' as const, account: '4360', text: 'Kfz' },
+    ]
+
+    expect(
+      bankProposals(came(-9_900, 'Beitrag 11/2026', 'ALLIANZ VERSICHERUNG'), { ...nothing, rules }),
+    ).toEqual([
+      { kind: 'account', account: '4360', text: 'Kfz', reason: 'Regel „Allianz“', exact: true },
+    ])
+    expect(bankProposals(came(9_900, 'Erstattung Allianz'), { ...nothing, rules })).toEqual([])
+  })
+
+  it('has what fits for certain before what asks for a look', () => {
+    const rules = [
+      { id: 'r-1', contains: 'Miete', direction: 'in' as const, account: '2750', text: 'Miete' },
+    ]
+    const found = bankProposals(came(119_000, 'Miete Stellplatz', 'Unbekannt'), {
+      ...nothing,
+      receivables: [receivable('RE-9', 119_000)],
+      rules,
+    })
+
+    expect(found.map((each) => [each.kind, each.exact])).toEqual([
+      ['account', true],
+      ['receivables', false],
+    ])
+  })
+})
+
+describe('what is booked already', () => {
+  it('is not booked again: the payment somebody entered comes first', () => {
+    const recorded = [
+      {
+        kind: 'payment' as const,
+        id: 'p-1',
+        on: day('2026-11-17'),
+        amountCents: 10_000,
+        label: 'Familie Berg',
+      },
+      {
+        kind: 'payment' as const,
+        id: 'p-2',
+        on: day('2026-11-01'),
+        amountCents: 10_000,
+        label: 'Familie Berg',
+      },
+    ]
+    const found = bankProposals(came(10_000, 'RE-2026-0042'), {
+      ...nothing,
+      recorded,
+      receivables: [receivable('RE-2026-0042', 10_000)],
+    })
+
+    expect(found.map((each) => each.kind)).toEqual(['recorded', 'receivables'])
+    expect(found[0]).toMatchObject({ recorded: { id: 'p-1' } })
+    // The same amount the other way is another thing.
+    expect(bankProposals(came(-10_000, ''), { ...nothing, recorded })).toEqual([])
+  })
+
+  it('is cash on its way, which the cash book left in transit', () => {
+    const cash = [{ number: 12, on: day('2026-11-19'), amountCents: 50_000 }]
+
+    expect(bankProposals(came(50_000, 'SB-Einzahlung'), { ...nothing, cash })).toEqual([
+      {
+        kind: 'account',
+        account: '1360',
+        text: 'Einzahlung aus der Kasse',
+        reason: 'Kassenbuch Nr. 12, Betrag und Tag passen',
+        exact: true,
+      },
+    ])
+    expect(bankProposals(came(-50_000, 'Automat'), { ...nothing, cash })).toEqual([])
+  })
+})
