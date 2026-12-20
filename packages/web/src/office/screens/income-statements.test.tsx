@@ -181,6 +181,11 @@ describe('the profit of a year', () => {
     signedInAs(['payment.read'])
     shown()
     expect(await screen.findByText(/Sehen können sie Inhaber und Buchhaltung/)).toBeTruthy()
+    // The sentence stands before the rights came in: only once they did, nothing may follow.
+    await waitFor(() => {
+      expect(calls).toContain('/auth/tenants')
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
     expect(calls.some((path) => path.startsWith('/income-statements'))).toBe(false)
   })
 

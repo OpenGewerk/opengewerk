@@ -872,8 +872,16 @@ describe('the VAT return in advance', () => {
     const section = within(region(name))
     const person = userEvent.setup()
 
+    const save = section.getByRole<HTMLButtonElement>('button', {
+      name: 'Dauerfristverlängerung speichern',
+    })
+
     await person.clear(section.getByLabelText(/^Sondervorauszahlung 2026/))
-    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    // Open, so that no other lock hides what the click sends.
+    await waitFor(() => {
+      expect(save.disabled).toBe(false)
+    })
+    await person.click(save)
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
   })
