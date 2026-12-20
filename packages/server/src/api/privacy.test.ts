@@ -330,6 +330,25 @@ describe('deleting what is due (#317)', () => {
     expect((await overview()).erasures).toEqual([])
   })
 
+  it('names the day a lead went by in its protocol, as worked out when it went (#1330)', async () => {
+    await runDeadlinesOf({ database }, north, morning)
+    // A contact since, and long enough ago all the same.
+    await admin.query("update prospects set last_contact_on = '2021-03-04' where id = $1", [old])
+    await http()
+      .post('/privacy/erasures')
+      .set('x-test-identity', owner)
+      .send({ kind: 'prospect', ids: [old] })
+      .expect(201)
+
+    const { rows } = await admin.query<{ label: string; due: string }>(
+      'select label, due_on::text as due from erasures',
+    )
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.label).toContain('04.03.2021')
+    expect(rows[0]?.due).toBe('2022-03-04')
+  })
+
   it('refuses a lead somebody had contact with after the last pass of the deadlines (#1330)', async () => {
     await runDeadlinesOf({ database }, north, morning)
     await admin.query('update prospects set last_contact_on = current_date where id = $1', [old])

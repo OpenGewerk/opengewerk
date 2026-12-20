@@ -226,10 +226,9 @@ async function eraseProspects(
     }
 
     // Worked out again under the lock, for a contact since the last pass (#1330).
-    if (
-      deadline === undefined ||
-      addMonths(prospect.lastContactOn as IsoDate, contactMonths) > input.today
-    ) {
+    const dueOn = addMonths(prospect.lastContactOn as IsoDate, contactMonths)
+
+    if (deadline === undefined || dueOn > input.today) {
       throw new ErasureRefused('Ein ausgewählter Lead ist noch nicht zum Löschen fällig.')
     }
 
@@ -252,7 +251,8 @@ async function eraseProspects(
         kind: 'prospect',
         recordId: prospect.id,
         label,
-        dueOn: deadline.dueOn,
+        // The day it goes by, and not the one the last pass kept.
+        dueOn,
         automatic: input.automatic,
         redactions,
         // Set by `record_note_author` from the person of the transaction.
@@ -359,7 +359,8 @@ async function eraseCustomers(
           lastContactOn: standing.lastContactOn,
           requestedOn,
         }),
-        dueOn: deadline?.dueOn ?? requestedOn,
+        // The day it goes by, and not the one the last pass kept (#1330).
+        dueOn,
         automatic: input.automatic,
         redactions: 0,
         // Set by `record_note_author` from the person of the transaction.

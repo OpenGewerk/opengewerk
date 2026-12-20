@@ -1269,6 +1269,14 @@ describe('deleting a customer (#845)', () => {
 
     await record(customer).expect(201)
     expect((await erase(customer)).status).toBeLessThan(300)
+    // The protocol names the day it went by: that of the request, and not the one kept before.
+    expect(
+      (
+        await admin.query('select due_on::text as due from erasures where record_id = $1', [
+          customer,
+        ])
+      ).rows,
+    ).toEqual([{ due: today }])
   })
 
   it('lets nobody who does not lead open the locks for a customer', async () => {
