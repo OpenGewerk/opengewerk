@@ -28,7 +28,7 @@ import {
   educationLeaveRule,
 } from '@opengewerk/domain/education-leave'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
+import { and, asc, count as countRows, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 
 import {
   absences,
@@ -39,6 +39,7 @@ import {
 } from '../database/schema/index.js'
 import { todayInGermany } from '../today.js'
 import {
+  answerHolidays,
   askedOn,
   educationFacts,
   type EducationLeaveFacts,
@@ -266,6 +267,7 @@ async function withTerms<View extends AbsenceView>(
   views: readonly View[],
   rows: readonly Row[],
 ): Promise<View[]> {
+  const setting = await holidaySettingOf(tx)
   const out: View[] = []
 
   for (const view of views) {
@@ -280,19 +282,22 @@ async function withTerms<View extends AbsenceView>(
     // follow that law, and only an absence without one the state of today.
     const rule = isFederalState(row.lawState)
       ? educationLeaveRule(row.lawState, view.firstDay)
-      : (await ruleOfPerson(tx, person.id, view.firstDay)).rule
+      : (await ruleOfPerson(tx, person.id, view.firstDay, setting)).rule
     // By the law the request was asked for under, not the state of today.
     const arbitration =
       row.state === 'requested' &&
       row.answerBy !== null &&
       todayInGermany() <= row.answerBy &&
-      educationLeaveKnowsArbitration(isFederalState(row.lawState) ? row.lawState : null)
+      educationLeaveKnowsArbitration(
+        isFederalState(row.lawState) ? row.lawState : null,
+        view.firstDay,
+      )
 
     if (rule !== null) {
       out.push({
         ...view,
         terms: {
-          ...termsOf(rule, view, askedOn(row), person.joinedOn),
+          ...termsOf(rule, view, askedOn(row), person.joinedOn, setting),
           answerBy: row.answerBy,
           arbitration,
         },
@@ -319,12 +324,26 @@ async function withTerms<View extends AbsenceView>(
   return out
 }
 
-function holidayDaysAround(setting: HolidaySetting | null, years: readonly number[]): IsoDate[] {
+/** The public holidays of every year some absences touch, for saying how many fall into each. */
+function holidaysAround(
+  setting: HolidaySetting | null,
+  spans: readonly Pick<Span, 'firstDay' | 'lastDay'>[],
+): IsoDate[] {
   if (setting === null) {
     return []
   }
 
-  return years.flatMap((year) =>
+  const years = new Set<number>()
+
+  for (const span of spans) {
+    const last = Number(span.lastDay.slice(0, 4))
+
+    for (let year = Number(span.firstDay.slice(0, 4)); year <= last; year += 1) {
+      years.add(year)
+    }
+  }
+
+  return [...years].flatMap((year) =>
     holidaysIn(shippedRules, setting, year).map((holiday) => holiday.on),
   )
 }
@@ -374,7 +393,7 @@ async function yearOfPerson(
     isHoliday,
   })
   const inYear = rows.filter((row) => row.lastDay >= yearOf(year).from)
-  const holidays = holidayDaysAround(setting, [year - 1, year, year + 1])
+  const holidays = holidaysAround(setting, inYear)
   const today = todayInGermany()
   const day = today.startsWith(`${String(year)}-`) ? today : yearOf(year).from
 
@@ -403,15 +422,55 @@ export async function personYear(
   return yearOfPerson(tx, await personOf(tx, personId), year)
 }
 
+/** The year of whoever asks, with what they have after it. */
+export interface OwnYear extends PersonYear {
+  /**
+   * Their absences that begin after the year, whatever year that is: one
+   * asked for in December for the next year would otherwise show nowhere, and
+   * could not be taken back, until the year is over (#1297).
+   */
+  readonly later: readonly AbsenceView[]
+}
+
 /** The year of whoever asks, or nothing where they have no file in this business. */
 export async function ownYear(
   tx: TenantTransaction,
   userId: string,
   year: number,
-): Promise<PersonYear | null> {
+): Promise<OwnYear | null> {
   const person = await personOfUser(tx, userId)
 
-  return person === null ? null : yearOfPerson(tx, person, year)
+  return person === null
+    ? null
+    : { ...(await yearOfPerson(tx, person, year)), later: await laterOfPerson(tx, person, year) }
+}
+
+/** The absences of a person that begin after a year, each with what it counts. */
+async function laterOfPerson(
+  tx: TenantTransaction,
+  person: { readonly id: string; readonly joinedOn: IsoDate | null },
+  year: number,
+): Promise<readonly AbsenceView[]> {
+  const { to } = yearOf(year)
+  const rows = await absencesBetween(tx, [person.id], yearOf(year + 1).from, '9999-12-31')
+  const later = rows.filter((row) => row.firstDay > to)
+
+  if (later.length === 0) {
+    return []
+  }
+
+  const setting = await holidaySettingOf(tx)
+  const isHoliday = holidaysOf(setting)
+  const times = (await timesOf(tx, [person.id])).get(person.id) ?? []
+  const others = rows.map(spanOf)
+  const holidays = holidaysAround(setting, later)
+
+  return withTerms(
+    tx,
+    person,
+    later.map((row) => viewOf(row, { others, times, isHoliday }, holidays)),
+    later,
+  )
 }
 
 /** A request on the list of the office, with what is left after it and who is away at the same time. */
@@ -490,7 +549,7 @@ export async function overview(
           )
   const names = new Map(staff.map((person) => [person.id, person.name]))
   const spansOf = (personId: string) => rows.filter((row) => row.personId === personId).map(spanOf)
-  const holidays = holidayDaysAround(setting, [year, year + 1])
+  const holidays = holidaysAround(setting, open)
 
   const peopleOfYear = staff
     .map((person) => {
@@ -691,7 +750,7 @@ export async function enter(
   if (values.kind === 'education_leave') {
     // Under the lock of the person, which setting the state takes as well.
     await holdAbsencesOf(tx, person.id)
-    await refuseWithoutLaw(tx, person.id, values.firstDay)
+    await refuseWithoutLaw(tx, person.id, values.firstDay, await holidaySettingOf(tx))
   }
 
   await refuseOverlap(tx, person.id, { ...values, state: 'approved' })
@@ -759,7 +818,7 @@ export async function change(tx: TenantTransaction, id: string, input: AbsenceIn
       )
     }
 
-    await refuseWithoutLaw(tx, row.personId, values.firstDay)
+    await refuseWithoutLaw(tx, row.personId, values.firstDay, await holidaySettingOf(tx))
   }
 
   if (row.state !== 'rejected') {
@@ -895,6 +954,13 @@ export async function setEntitlement(
   return created
 }
 
+/**
+ * The most requests of one person that wait for the office at once. The list
+ * of the office works out for each what is left after it and who else is
+ * away, so that without an end to them one person could hold it up for all.
+ */
+export const mostOpenRequests = 50
+
 /** Leave whoever asks wants: requested, for the office to decide. */
 export async function requestLeave(
   tx: TenantTransaction,
@@ -912,8 +978,26 @@ export async function requestLeave(
 
   const values = checked(input, requestedKind(input.kind))
 
-  // The state is read under the lock of the person, which setting it takes as well.
+  // The state is read under the lock of the person, which setting it takes as
+  // well, and the open requests are counted under it.
   await holdAbsencesOf(tx, person.id)
+
+  const [waiting] = await tx
+    .select({ requests: countRows() })
+    .from(absences)
+    .where(
+      and(
+        eq(absences.personId, person.id),
+        eq(absences.state, 'requested'),
+        isNull(absences.deletedAt),
+      ),
+    )
+
+  if ((waiting?.requests ?? 0) >= mostOpenRequests) {
+    throw new AbsenceRefused(
+      `Du hast schon ${String(mostOpenRequests)} offene Anträge. Warte, bis das Büro entschieden hat, oder ziehe einen zurück.`,
+    )
+  }
 
   // The last day the office can turn a course down, and the state whose law
   // set it, the one the person works in now (#1294), kept with the request.
@@ -921,9 +1005,17 @@ export async function requestLeave(
   let lawState: string | null = null
 
   if (values.kind === 'education_leave') {
-    const rule = await refuseWithoutLaw(tx, person.id, values.firstDay)
+    // Read once: a change of it meanwhile would otherwise take the law from
+    // the state before and the holidays from the one after.
+    const setting = await holidaySettingOf(tx)
+    const rule = await refuseWithoutLaw(tx, person.id, values.firstDay, setting)
 
-    answerBy = educationLeaveAnswerBy(rule, todayInGermany(), values.firstDay)
+    answerBy = educationLeaveAnswerBy(
+      rule,
+      todayInGermany(),
+      values.firstDay,
+      answerHolidays(setting, rule),
+    )
     lawState = rule.state
   }
 
@@ -1162,13 +1254,13 @@ async function countFor(
     times,
     isHoliday,
   })
-  const holidays = holidayDaysAround(setting, [year, year + 1]).filter(
+  const holidays = holidaysAround(setting, [values]).filter(
     (on) => on >= values.firstDay && on <= values.lastDay,
   ).length
 
   if (kind === 'education_leave') {
     const facts = await educationFacts(tx, person, values.firstDay, except)
-    const { rule } = await ruleOfPerson(tx, person.id, values.firstDay)
+    const { rule } = await ruleOfPerson(tx, person.id, values.firstDay, setting)
     const inPeriod =
       facts.period === null
         ? 0
@@ -1184,7 +1276,8 @@ async function countFor(
       restAfterHalfDays: facts.restHalfDays - facts.requestedHalfDays - inPeriod,
       education: {
         facts,
-        terms: rule === null ? null : termsOf(rule, values, todayInGermany(), person.joinedOn),
+        terms:
+          rule === null ? null : termsOf(rule, values, todayInGermany(), person.joinedOn, setting),
       },
     }
   }

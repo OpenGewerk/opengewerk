@@ -922,6 +922,17 @@ function EducationFacts({
           {law.smallEmployer}
         </p>
       ) : null}
+      {(law?.refusals ?? []).length > 0 ? (
+        <div className="mt-2.5 rounded-[4px] bg-surface-sunken px-2.5 py-2 text-[13px] leading-[1.45]">
+          <p className="m-0">Ablehnen darf der Betrieb auch, wenn</p>
+          <ul className="m-0 mt-1 flex list-disc flex-col gap-1 pl-4">
+            {(law?.refusals ?? []).map((refusal) => (
+              <li key={refusal}>{refusal}.</li>
+            ))}
+          </ul>
+          <p className="m-0 mt-1.5 text-ink-muted">Ob das zutrifft, entscheidet der Betrieb.</p>
+        </div>
+      ) : null}
       {law?.note ? (
         <details className="mt-2.5 text-[13px] leading-[1.45]">
           <summary className="cursor-pointer text-ink-muted">Was das Gesetz noch sagt</summary>
@@ -932,7 +943,9 @@ function EducationFacts({
         {law === null
           ? education.stateName === null
             ? 'Bildungsurlaub richtet sich nach dem Land. Wo der Betrieb ist, steht unter Einstellungen, Feiertage.'
-            : `In ${education.stateName} gibt es keinen Bildungsurlaub nach einem Gesetz, das OpenGewerk kennt.`
+            : education.ahead
+              ? `Für ${education.stateName} kennt OpenGewerk ein Gesetz über Bildungsurlaub erst ab dem ${date(education.ahead.from)} (${education.ahead.law.source}). Für Tage ab dann lässt er sich schon vorher beantragen.`
+              : `In ${education.stateName} gibt es keinen Bildungsurlaub nach einem Gesetz, das OpenGewerk kennt.`
           : `${law.source}, an der amtlichen Quelle gelesen${law.reviewed ? ' und fachlich abgenommen' : ', fachlich noch nicht abgenommen'}. Die Tage gelten für fünf Arbeitstage in der Woche und folgen der vereinbarten Arbeitszeit.`}
       </p>
     </Panel>
@@ -984,8 +997,8 @@ function WorkStateDialog({
           onChange={setState}
         />
         <p className="m-0 text-[13px] leading-[1.45] text-ink-muted">
-          Bayern hat kein Gesetz über Bildungsurlaub; wer dort arbeitet, bekommt keinen. Sachsen
-          folgt, sobald sein Gesetz von 2027 amtlich gelesen ist.
+          Bayern hat kein Gesetz über Bildungsurlaub; wer dort arbeitet, bekommt keinen. In Sachsen
+          gibt es ihn erst ab dem 1. Januar 2027.
         </p>
         <Problem>{problem}</Problem>
         <DialogActions>

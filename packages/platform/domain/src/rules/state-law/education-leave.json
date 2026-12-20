@@ -1,6 +1,6 @@
 {
   "package": "state-education-leave",
-  "note": "Die bezahlte Freistellung für Weiterbildung nach den Gesetzen der Länder (Bildungsurlaub, Bildungszeit, Bildungsfreistellung): Tage je Zeitraum bei fünf Arbeitstagen in der Woche, wie der Zeitraum beginnt, die Wartezeit, wie lange vorher anzukündigen ist, wann ein Antrag ohne rechtzeitige Antwort als bewilligt gilt und unter wie vielen Beschäftigten kein Anspruch besteht. Bayern hat kein Gesetz. Sachsen hat am 04.02.2026 das Sächsische Qualifizierungszeitgesetz (SächsQZG) beschlossen, drei Tage im Jahr ab 2027; es steht nicht im Paket, bis es amtlich gelesen ist. Gerüst war die Übersicht des Landesamts für Soziales, Jugend und Versorgung Rheinland-Pfalz (Stand Oktober 2025); jedes Gesetz ist am 15.12.2026 an der amtlichen Quelle gegengelesen; das alte Gesetz von Rheinland-Pfalz nur in der Übersicht, das LBZG im Gesetzblatt. Fachlich abgenommen ist noch keines. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
+  "note": "Die bezahlte Freistellung für Weiterbildung nach den Gesetzen der Länder (Bildungsurlaub, Bildungszeit, Bildungsfreistellung): Tage je Zeitraum bei fünf Arbeitstagen in der Woche, wie der Zeitraum beginnt, die Wartezeit, wie lange vorher anzukündigen ist, wann ein Antrag ohne rechtzeitige Antwort als bewilligt gilt und unter wie vielen Beschäftigten kein Anspruch besteht. Bayern hat kein Gesetz. In Sachsen gibt es den Anspruch erst ab dem 01.01.2027. Gerüst war die Übersicht des Landesamts für Soziales, Jugend und Versorgung Rheinland-Pfalz (Stand Oktober 2025); jedes Gesetz ist am 15.12.2026 an der amtlichen Quelle gegengelesen, das von Sachsen, das alte von Rheinland-Pfalz und das alte von Niedersachsen am 19.12.2026, das LBZG im Gesetzblatt. Fachlich abgenommen ist noch keines. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
   "researched": "2026-12-15",
   "entries": [
     {
@@ -19,7 +19,50 @@
       "noticeWeeks": 9,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 4,
-      "noClaim": null
+      "deemedGrantedUnless": ["arbitration"],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "employees",
+          "comparison": "below",
+          "count": 10,
+          "per": 1,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": "01-01",
+          "partTime": [
+            {
+              "upToHours": 20,
+              "counts": 0.5
+            },
+            {
+              "upToHours": 30,
+              "counts": 0.75
+            }
+          ],
+          "withoutApprentices": true,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        },
+        {
+          "effect": "refusal",
+          "measure": "entitlement_share",
+          "comparison": "reached",
+          "count": 10,
+          "per": 100,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -37,7 +80,26 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 2,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "entitlement_share",
+          "comparison": "reached",
+          "count": 10,
+          "per": 100,
+          "employersOver": null,
+          "employersUpTo": 20,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -45,9 +107,9 @@
       "validFrom": "2024-01-01",
       "validUntil": null,
       "source": "§§ 22 bis 26 BbgEBG",
-      "law": "Brandenburgisches Erwachsenenbildungsgesetz (BbgEBG) vom 20. Dezember 2023, in Kraft seit 1. Januar 2024 (§ 39)",
+      "law": "Brandenburgisches Erwachsenenbildungsgesetz (BbgEBG) vom 20. Dezember 2023, in Kraft seit 1. Januar 2024 (§ 39), zuletzt geändert durch Artikel 18 des Gesetzes vom 27. November 2026 (GVBl. I Nr. 33)",
       "reviewed": false,
-      "note": "Zehn Arbeitstage in zwei aufeinander folgenden Kalenderjahren, gezählt ab dem Jahr der ersten Inanspruchnahme; Freistellung eines früheren Arbeitgebers im selben Jahr wird angerechnet. Ohne Ablehnung mit Gründen binnen zwei Wochen nach der Mitteilung gilt sie als erteilt. Abgelehnt werden kann auch, wenn die Tage im Jahr das Zweieinhalbfache, bei bis zu 20 Berechtigten das Eineinhalbfache der Berechtigten erreichen. Davor galt das Brandenburgische Weiterbildungsgesetz von 1993, es steht nicht im Paket.",
+      "note": "Zehn Arbeitstage in zwei aufeinander folgenden Kalenderjahren, gezählt ab dem Jahr der ersten Inanspruchnahme; Freistellung eines früheren Arbeitgebers im selben Jahr wird angerechnet. Ohne Ablehnung mit Gründen binnen zwei Wochen nach der Mitteilung gilt sie als erteilt. Abgelehnt werden kann auch, wenn die Tage im Jahr das Zweieinhalbfache, bei bis zu 20 Berechtigten das Eineinhalbfache der Berechtigten erreichen; nach § 26 Absatz 2 zusammengefasste Zeiten zählen dabei je Person mit höchstens zehn Tagen (§ 25 Absatz 3). Davor galt das Brandenburgische Weiterbildungsgesetz von 1993, es steht nicht im Paket.",
       "days": 10,
       "periodYears": 2,
       "periodStart": "first_leave",
@@ -55,7 +117,41 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 2,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 5,
+          "per": 2,
+          "employersOver": 20,
+          "employersUpTo": null,
+          "people": "entitled",
+          "countedOn": null,
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": 10,
+          "notAgainst": []
+        },
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 3,
+          "per": 2,
+          "employersOver": null,
+          "employersUpTo": 20,
+          "people": "entitled",
+          "countedOn": null,
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": 10,
+          "notAgainst": []
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -73,7 +169,10 @@
       "noticeWeeks": 4,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": []
     },
     {
       "key": "education_leave",
@@ -91,7 +190,10 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": []
     },
     {
       "key": "education_leave",
@@ -109,7 +211,26 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 3,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "people_share",
+          "comparison": "exceeded",
+          "count": 1,
+          "per": 3,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": ["apprentices"]
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -127,17 +248,51 @@
       "noticeWeeks": 8,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": true,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 5,
+          "per": 2,
+          "employersOver": 20,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        },
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 3,
+          "per": 2,
+          "employersOver": null,
+          "employersUpTo": 20,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        }
+      ]
     },
     {
       "key": "education_leave",
       "state": "DE-NI",
       "validFrom": "1991-01-25",
       "validUntil": "2026-12-31",
-      "source": "§§ 2 und 8 NBildUG",
+      "source": "§§ 2, 3 und 8 NBildUG",
       "law": "Niedersächsisches Bildungsurlaubsgesetz (NBildUG) in der Fassung vom 25. Januar 1991 (Nds. GVBl. S. 29), zuletzt geändert durch Gesetz vom 17. Dezember 1999 (Nds. GVBl. S. 430)",
       "reviewed": false,
-      "note": "Fünf Arbeitstage im Kalenderjahr, der Rest des Vorjahres im laufenden Jahr nutzbar, mit Zustimmung bis zu vier Jahre für eine zusammenhängende Veranstaltung. Mitteilung in der Regel mindestens vier Wochen vorher schriftlich; hat der Arbeitgeber eine rechtzeitig mitgeteilte Teilnahme nicht spätestens zwei Wochen vor Beginn schriftlich abgelehnt, gilt der Bildungsurlaub als bewilligt (§ 8 Abs. 4). Gilt bis 31.12.2026; danach das NBildZG.",
+      "note": "Fünf Arbeitstage im Kalenderjahr, der Rest des Vorjahres im laufenden Jahr nutzbar, mit Zustimmung bis zu vier Jahre für eine zusammenhängende Veranstaltung. Mitteilung in der Regel mindestens vier Wochen vorher schriftlich; hat der Arbeitgeber eine rechtzeitig mitgeteilte Teilnahme nicht spätestens zwei Wochen vor Beginn schriftlich abgelehnt, gilt der Bildungsurlaub als bewilligt (§ 8 Abs. 4). Abgelehnt werden kann auch, sobald die in Anspruch genommenen Tage im Jahr das Zweieinhalbfache der am 30. April Berechtigten erreichen (§ 3). Gilt bis 31.12.2026; danach das NBildZG.",
       "days": 5,
       "periodYears": 1,
       "periodStart": "calendar_year",
@@ -145,7 +300,26 @@
       "noticeWeeks": 4,
       "deemedGranted": "before_start",
       "deemedGrantedWeeks": 2,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 5,
+          "per": 2,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "entitled",
+          "countedOn": "04-30",
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -163,7 +337,26 @@
       "noticeWeeks": 8,
       "deemedGranted": "before_start",
       "deemedGrantedWeeks": 4,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 5,
+          "per": 2,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": "04-30",
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -181,20 +374,39 @@
       "noticeWeeks": 6,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 3,
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
       "noClaim": {
         "employees": 10,
         "comparison": "below"
-      }
+      },
+      "refusals": [
+        {
+          "effect": "no_claim",
+          "measure": "people_share",
+          "comparison": "reached",
+          "count": 10,
+          "per": 100,
+          "employersOver": null,
+          "employersUpTo": 50,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        }
+      ]
     },
     {
       "key": "education_leave",
       "state": "DE-RP",
       "validFrom": "1993-03-30",
       "validUntil": "2026-02-28",
-      "source": "BFG Rheinland-Pfalz",
+      "source": "§§ 2 und 5 BFG",
       "law": "Bildungsfreistellungsgesetz (BFG) vom 30. März 1993, zuletzt geändert durch Gesetz vom 19. Dezember 2012; außer Kraft mit dem Inkrafttreten des LBZG am 1. März 2026",
       "reviewed": false,
-      "note": "Zehn Arbeitstage in zwei Jahren ab dem 1. Januar eines ungeraden Jahres, verfallen danach. Abgelehnt werden kann, wenn die bewilligten Tage die Zahl der am 30. April Beschäftigten übersteigen; unter fünf Beschäftigten besteht kein Anspruch. Auszubildende: fünf Tage je Ausbildungsjahr für gesellschaftspolitische Weiterbildung. Gelesen nur in der Übersicht des Landesamts für Soziales, Jugend und Versorgung (Stand Oktober 2025); das Landesportal führt das abgelöste Gesetz nicht mehr.",
+      "note": "Zehn Arbeitstage für jeden Zeitraum zweier Kalenderjahre ab dem 1. Januar eines ungeraden Jahres; wer in einem geraden Jahr eintritt, hat in diesem Jahr fünf (§ 2 Abs. 1). Kein Anspruch bei einem Arbeitgeber, der in der Regel nicht mehr als fünf Personen ständig beschäftigt, Teilzeit anteilig (§ 2 Abs. 4). In der Regel mindestens sechs Wochen vorher schriftlich mit Nachweis der Anerkennung (§ 5 Abs. 1); abgelehnt werden kann, sobald die in Anspruch genommenen Tage im Jahr die Zahl der am 30. April Berechtigten erreichen (§ 5 Abs. 2), oder bei zwingenden Belangen, dann in der Regel mindestens drei Wochen vor Beginn (§ 5 Abs. 3); nach einer solchen Ablehnung geht der Anspruch in den nächsten Zeitraum über. Auszubildende: fünf Tage je Ausbildungsjahr für gesellschaftspolitische Weiterbildung. Gelesen in „Weiterbildung & Bildungsfreistellung in Rheinland-Pfalz, Gesetze und Verordnungen“ (masffj.rlp.de, Datei von 2024, Seiten 57 bis 60).",
       "days": 10,
       "periodYears": 2,
       "periodStart": "odd_year",
@@ -202,10 +414,29 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": true,
       "noClaim": {
         "employees": 5,
-        "comparison": "below"
-      }
+        "comparison": "at_most"
+      },
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 1,
+          "per": 1,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "entitled",
+          "countedOn": "04-30",
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -223,10 +454,29 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": true,
       "noClaim": {
         "employees": 5,
         "comparison": "at_most"
-      }
+      },
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 1,
+          "per": 1,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "entitled",
+          "countedOn": "04-30",
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -244,7 +494,63 @@
       "noticeWeeks": 6,
       "deemedGranted": "before_start",
       "deemedGrantedWeeks": 2,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "claimed_share",
+          "comparison": "exceeded",
+          "count": 1,
+          "per": 3,
+          "employersOver": null,
+          "employersUpTo": 9,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        }
+      ]
+    },
+    {
+      "key": "education_leave",
+      "state": "DE-SN",
+      "validFrom": "2027-01-01",
+      "validUntil": null,
+      "source": "§§ 2, 3 und 9 SächsQZG",
+      "law": "Sächsisches Qualifizierungszeitgesetz (SächsQZG) vom 4. Februar 2026 (SächsGVBl. S. 58)",
+      "reviewed": false,
+      "note": "Drei Arbeitstage im Kalenderjahr, nach mehr als sechs Monaten bei demselben Arbeitgeber; bei weniger als fünf Arbeitstagen in der Woche entsprechend weniger. Was ein früherer Arbeitgeber im Jahr schon gewährt hat, wird angerechnet. Spätestens zwölf Wochen vor Beginn schriftlich, elektronisch oder in Textform mit dem Nachweis der Anerkennung. Versagt werden kann bei dringenden betrieblichen Belangen, auch wenn im Kalenderjahr mehr als 25 Prozent der Beschäftigten Qualifizierungszeit nehmen, nicht bei Auszubildenden und dual Studierenden; die Versagung kommt schriftlich mit Gründen binnen vier Wochen nach der Mitteilung, sonst gilt die Freistellung als erteilt. Nach einer Versagung soll der Anspruch einmal ins nächste Kalenderjahr gehen, ein Rest nur, wenn das bis zum 31. Dezember angezeigt ist. Wer in der Regel 20 oder weniger Personen beschäftigt, bekommt auf Antrag 115 Euro je Tag erstattet (§ 7). Gelesen am 19.12.2026 in REVOSax.",
+      "days": 3,
+      "periodYears": 1,
+      "periodStart": "calendar_year",
+      "waitingMonths": 6,
+      "noticeWeeks": 12,
+      "deemedGranted": "after_request",
+      "deemedGrantedWeeks": 4,
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "people_share",
+          "comparison": "exceeded",
+          "count": 25,
+          "per": 100,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": ["apprentices", "dual_students"]
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -262,10 +568,29 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
       "noClaim": {
         "employees": 5,
         "comparison": "below"
-      }
+      },
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 1,
+          "per": 1,
+          "employersOver": null,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": "04-30",
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        }
+      ]
     },
     {
       "key": "education_leave",
@@ -283,7 +608,10 @@
       "noticeWeeks": 6,
       "deemedGranted": "never",
       "deemedGrantedWeeks": null,
-      "noClaim": null
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
+      "noClaim": null,
+      "refusals": []
     },
     {
       "key": "education_leave",
@@ -301,10 +629,59 @@
       "noticeWeeks": 8,
       "deemedGranted": "after_request",
       "deemedGrantedWeeks": 4,
+      "deemedGrantedUnless": [],
+      "halfInSecondYear": false,
       "noClaim": {
         "employees": 5,
         "comparison": "below"
-      }
+      },
+      "refusals": [
+        {
+          "effect": "refusal",
+          "measure": "days",
+          "comparison": "reached",
+          "count": 5,
+          "per": 1,
+          "employersOver": null,
+          "employersUpTo": 25,
+          "people": "employed",
+          "countedOn": null,
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        },
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 1,
+          "per": 2,
+          "employersOver": 25,
+          "employersUpTo": 50,
+          "people": "employed",
+          "countedOn": "01-01",
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        },
+        {
+          "effect": "refusal",
+          "measure": "days_per_person",
+          "comparison": "reached",
+          "count": 1,
+          "per": 1,
+          "employersOver": 50,
+          "employersUpTo": null,
+          "people": "employed",
+          "countedOn": "01-01",
+          "partTime": [],
+          "withoutApprentices": false,
+          "combinedUpToDays": null,
+          "notAgainst": []
+        }
+      ]
     }
   ]
 }

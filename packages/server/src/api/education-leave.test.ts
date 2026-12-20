@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
+import type { IsoDate } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -7,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { educationLeaveRule } from '@opengewerk/domain/education-leave'
 
+import { holidaysOf } from '../absences/absences.js'
 import { grantDeemedEducationLeave } from '../absences/education-leave.js'
 import { runDeadlineCycle } from '../deadlines/engine.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
@@ -178,11 +180,21 @@ describe('a request for leave for further education', () => {
 
     expect([asked['kind'], asked['state']]).toEqual(['education_leave', 'requested'])
 
-    // Four weeks from today in Baden-Württemberg, counted here on its own.
-    const fourWeeks = new Date(`${todayInGermany()}T12:00:00Z`)
+    // Four weeks from today in Baden-Württemberg, counted here on its own, and
+    // on to the next working day from a weekend or a holiday.
+    const isHoliday = holidaysOf({ state: 'DE-BW', local: [] })
+    const last = new Date(`${todayInGermany()}T12:00:00Z`)
 
-    fourWeeks.setUTCDate(fourWeeks.getUTCDate() + 28)
-    expect(await answerByOf(asked.id)).toBe(fourWeeks.toISOString().slice(0, 10))
+    last.setUTCDate(last.getUTCDate() + 28)
+
+    while (
+      [0, 6].includes(last.getUTCDay()) ||
+      isHoliday(last.toISOString().slice(0, 10) as IsoDate)
+    ) {
+      last.setUTCDate(last.getUTCDate() + 1)
+    }
+
+    expect(await answerByOf(asked.id)).toBe(last.toISOString().slice(0, 10))
 
     const listed = (
       (await get('/absences?year=2027', office))['requests'] as Record<string, unknown>[]
@@ -203,6 +215,143 @@ describe('a request for leave for further education', () => {
     })
 
     await send('delete', `/absences/mine/${asked.id}`, {}, anna)
+  })
+
+  it('keeps and shows as the last day for an answer none of the holidays of the business', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-03-01T09:00:00Z') })
+
+    try {
+      // Four weeks after the 1st of March 2027 is Easter Monday.
+      const counted = await get(
+        '/absences/mine/days?kind=education_leave&firstDay=2027-10-04&lastDay=2027-10-05',
+        anna,
+      )
+      const asked = await send('post', '/absences/mine', course('2027-10-04', '2027-10-05'), anna)
+
+      expect(counted).toMatchObject({ education: { terms: { answerBy: '2027-03-30' } } })
+      expect(await answerByOf(asked.id)).toBe('2027-03-30')
+      await send('delete', `/absences/mine/${asked.id}`, {}, anna)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('counts the holidays of the state whose law it is while the business has set none', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-03-01T09:00:00Z') })
+
+    try {
+      await admin.query('update holiday_settings set deleted_at = now()')
+      await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-BW' }, office)
+
+      const counted = await get(
+        '/absences/mine/days?kind=education_leave&firstDay=2027-10-04&lastDay=2027-10-05',
+        anna,
+      )
+      const asked = await send('post', '/absences/mine', course('2027-10-04', '2027-10-05'), anna)
+
+      // Four weeks after the 1st of March 2027 is Easter Monday.
+      expect(counted).toMatchObject({ education: { terms: { answerBy: '2027-03-30' } } })
+      expect(await answerByOf(asked.id)).toBe('2027-03-30')
+      await send('delete', `/absences/mine/${asked.id}`, {}, anna)
+    } finally {
+      await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+      await admin.query('update holiday_settings set deleted_at = null')
+      vi.useRealTimers()
+    }
+  })
+
+  it('takes the law and its holidays from one reading of where the business is', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-04-29T09:00:00Z') })
+    const holder = await admin.connect()
+
+    try {
+      // Holds the request between the two: after it read where the business
+      // is, before it knows whether the person has a state of their own.
+      await holder.query('begin')
+      await holder.query('lock table person_work_states in access exclusive mode')
+
+      const asking = send('post', '/absences/mine', course('2027-10-04', '2027-10-05'), anna)
+
+      await waitingForALock('select "state" from "person_work_states"')
+      await admin.query(`update holiday_settings set state = 'DE-HB'`)
+      await holder.query('commit')
+
+      const asked = await asking
+
+      // Four weeks after the 29th of April 2027 is Corpus Christi, a holiday
+      // in Baden-Württemberg and not in Bremen.
+      expect(await answerByOf(asked.id)).toBe('2027-05-28')
+      await send('delete', `/absences/mine/${asked.id}`, {}, anna)
+    } finally {
+      await holder.query('rollback')
+      holder.release()
+      await admin.query(`update holiday_settings set state = 'DE-BW'`)
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows the person what begins after the year, until they take it back, and nothing of others', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-19T09:00:00Z') })
+
+    // A colleague in the same business with days after the year as well.
+    const colleague = await send('post', '/people', { name: 'Ben Krause', joinedOn: '2024-01-01' })
+    const theirs = await send(
+      'post',
+      '/absences',
+      { personId: colleague.id, ...course('2027-02-01', '2027-02-05'), kind: 'sickness' },
+      office,
+    )
+
+    try {
+      const asked = await send('post', '/absences/mine', course('2027-06-07', '2027-06-08'), anna)
+      const leave = await send(
+        'post',
+        '/absences/mine',
+        { ...course('2028-01-03', '2028-01-07'), kind: 'vacation' },
+        anna,
+      )
+      const around = await send(
+        'post',
+        '/absences/mine',
+        { ...course('2026-12-30', '2027-01-04'), kind: 'vacation' },
+        anna,
+      )
+      // Over three years, whose middle one has holidays too.
+      const long = await send(
+        'post',
+        '/absences/mine',
+        { ...course('2028-12-01', '2030-01-31'), kind: 'vacation' },
+        anna,
+      )
+      const idsIn = (year: Record<string, unknown>, list: string) =>
+        (year[list] as { id: string }[]).map((one) => one.id)
+      const own = await get('/absences/mine?year=2026', anna)
+
+      expect(idsIn(own, 'later')).toEqual([asked.id, leave.id, long.id])
+      // What reaches into the next year began in this one, and stands there.
+      expect(idsIn(own, 'absences')).toContain(around.id)
+      expect(own['later']).toMatchObject([
+        // Four weeks after the 19th of December 2026 is a Saturday.
+        { kind: 'education_leave', leaveHalfDays: 4, terms: { answerBy: '2027-01-18' } },
+        // Epiphany 2028 is a Thursday.
+        { kind: 'vacation', leaveHalfDays: 8, holidays: 1 },
+        // Two of December 2028, twelve of 2029, two of January 2030.
+        { kind: 'vacation', holidays: 16 },
+      ])
+      expect(idsIn(await get('/absences/mine?year=2027', anna), 'later')).toEqual([
+        leave.id,
+        long.id,
+      ])
+
+      for (const one of [asked, leave, around, long]) {
+        await send('delete', `/absences/mine/${one.id}`, {}, anna)
+      }
+
+      expect(idsIn(await get('/absences/mine?year=2026', anna), 'later')).toEqual([])
+    } finally {
+      await takeOut(theirs.id)
+      vi.useRealTimers()
+    }
   })
 
   it('takes from its period only the days within it', async () => {
@@ -384,6 +533,18 @@ describe('the state a person works in', () => {
     ).toContain('§§ 3 bis 5 AWbG')
 
     await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+    // Baden-Württemberg names grounds to turn a request down, and no small employer (#1314).
+    expect(
+      (await get(`/absences/people/${annasFile}?year=2027`, office))['education'],
+    ).toMatchObject({
+      law: {
+        smallEmployer: null,
+        refusals: [
+          expect.stringContaining('weniger als 10 Personen') as unknown,
+          expect.stringContaining('10 % der Bildungszeit') as unknown,
+        ],
+      },
+    })
     expect(
       (await get(`/absences/people/${annasFile}?year=2027`, office))['education'],
     ).toMatchObject({ state: 'DE-BW', own: false })
@@ -412,6 +573,43 @@ describe('the state a person works in', () => {
       'In Bayern gibt es keinen Bildungsurlaub nach einem Gesetz, das OpenGewerk kennt.',
     ])
     await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
+  })
+
+  it('with a law still to come says from when it gives leave, and names the law', async () => {
+    await send('put', `/absences/people/${annasFile}/state`, { state: 'DE-SN' }, office)
+
+    expect((await get('/absences/mine?year=2026', anna))['education']).toMatchObject({
+      state: 'DE-SN',
+      law: null,
+      ahead: { from: '2027-01-01', law: { days: 3, noticeWeeks: 12 } },
+    })
+    expect((await get('/absences/mine?year=2027', anna))['education']).toMatchObject({
+      law: { days: 3 },
+      ahead: null,
+    })
+
+    const refusedFor = async (state: string, firstDay: string, lastDay: string) => {
+      await send('put', `/absences/people/${annasFile}/state`, { state }, office)
+
+      return (
+        await send(
+          'post',
+          '/absences',
+          { ...course(firstDay, lastDay), personId: annasFile },
+          office,
+          400,
+        )
+      ).message
+    }
+
+    expect(await refusedFor('DE-SN', '2026-03-02', '2026-03-03')).toBe(
+      'Für Sachsen kennt OpenGewerk ein Gesetz über Bildungsurlaub erst ab dem 01.01.2027.',
+    )
+    // Hessen had a law long before the version in the package, which is why
+    // the sentence says what is known and not since when there is a claim.
+    expect(await refusedFor('DE-HE', '2023-11-06', '2023-11-07')).toBe(
+      'Für Hessen kennt OpenGewerk ein Gesetz über Bildungsurlaub erst ab dem 01.01.2024.',
+    )
   })
 })
 

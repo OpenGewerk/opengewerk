@@ -62,6 +62,8 @@ export interface EducationLeaveLaw {
   readonly deemedGranted: 'after_request' | 'before_start' | 'never'
   readonly deemedGrantedWeeks: number | null
   readonly smallEmployer: string | null
+  /** Missing from a server of the version before (#1314). */
+  readonly refusals?: readonly string[]
   /** What the package says of the law beyond its numbers, shown as it is. */
   readonly note: string | null
 }
@@ -72,6 +74,8 @@ export interface EducationLeaveFacts {
   readonly stateName: string | null
   readonly own: boolean
   readonly law: EducationLeaveLaw | null
+  /** The first law still to come; missing from a server of the version before (#1297). */
+  readonly ahead?: { readonly from: IsoDate; readonly law: EducationLeaveLaw } | null
   readonly period: { readonly from: IsoDate; readonly to: IsoDate } | null
   readonly entitledHalfDays: number
   readonly approvedHalfDays: number
@@ -161,8 +165,14 @@ export function personYear(personId: string, year: number): Promise<PersonYear> 
   )
 }
 
-export function ownYear(year: number): Promise<PersonYear | null> {
-  return request<PersonYear | null>(`/absences/mine?year=${String(year)}`)
+/** One's own year, with what begins after it (#1297). */
+export interface OwnYear extends PersonYear {
+  /** Missing from a server of the version before. */
+  readonly later?: readonly AbsenceView[]
+}
+
+export function ownYear(year: number): Promise<OwnYear | null> {
+  return request<OwnYear | null>(`/absences/mine?year=${String(year)}`)
 }
 
 export function enterAbsence(

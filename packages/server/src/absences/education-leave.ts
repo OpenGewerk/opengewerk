@@ -21,6 +21,8 @@ import {
   educationLeavePeriod,
   type EducationLeaveRule,
   educationLeaveRule,
+  educationLeaveRuleAhead,
+  educationLeaveRefusals,
   educationLeaveSmallEmployer,
   educationLeaveStateName,
   educationLeaveWaitedOn,
@@ -67,6 +69,8 @@ export interface EducationLeaveLaw {
   readonly deemedGrantedWeeks: number | null
   /** The hint of a small employer with its paragraph, or nothing where the law has none. */
   readonly smallEmployer: string | null
+  /** The grounds with a number for turning a request down, after "wenn" (#1314). */
+  readonly refusals: readonly string[]
   /**
    * What the package says of the law beyond its numbers, as read at the
    * official source: reasons the employer may turn a course down, what holds
@@ -84,6 +88,8 @@ export interface EducationLeaveFacts {
   readonly own: boolean
   /** Nothing where the state has no such law. */
   readonly law: EducationLeaveLaw | null
+  /** The first law still to come, where the state has none on the day (#1297). */
+  readonly ahead: { readonly from: IsoDate; readonly law: EducationLeaveLaw } | null
   /** The period the day falls in; nothing in the year of entry where the law counts from the year after. */
   readonly period: { readonly from: IsoDate; readonly to: IsoDate } | null
   readonly entitledHalfDays: number
@@ -123,6 +129,7 @@ function lawOf(rule: EducationLeaveRule): EducationLeaveLaw {
     deemedGranted: rule.deemedGranted,
     deemedGrantedWeeks: rule.deemedGrantedWeeks,
     smallEmployer: educationLeaveSmallEmployer(rule),
+    refusals: educationLeaveRefusals(rule),
     note: rule.note ?? null,
   }
 }
@@ -182,17 +189,22 @@ function workingDaysOn(times: Parameters<typeof countAbsence>[1]['times'], on: I
   return time === null ? 0 : weekdays.filter((day) => time[weekdayMinutes[day]] > 0).length
 }
 
-/** The rule of a person's state on a day, or nothing. */
+/**
+ * The rule of a person's state on a day, or nothing. Where the business is
+ * comes from whoever asks: the last day for an answer follows its holidays as
+ * well, and read once for each, the two could be of different states.
+ */
 export async function ruleOfPerson(
   tx: TenantTransaction,
   personId: string,
   on: IsoDate,
+  setting: HolidaySetting | null,
 ): Promise<{
   readonly state: FederalState | null
   readonly own: boolean
   readonly rule: EducationLeaveRule | null
 }> {
-  const { state, own } = await stateOfPerson(tx, personId, await holidaySettingOf(tx))
+  const { state, own } = await stateOfPerson(tx, personId, setting)
 
   return { state, own, rule: state === null ? null : educationLeaveRule(state, on) }
 }
@@ -213,11 +225,13 @@ export async function educationFacts(
   const setting = await holidaySettingOf(tx)
   const { state, own } = await stateOfPerson(tx, person.id, setting)
   const rule = state === null ? null : educationLeaveRule(state, on)
+  const ahead = state === null ? null : educationLeaveRuleAhead(state, on)
   const nothing = {
     state,
     stateName: state === null ? null : educationLeaveStateName(state),
     own,
     law: null,
+    ahead: ahead === null ? null : { from: ahead.validFrom, law: lawOf(ahead) },
     period: null,
     entitledHalfDays: 0,
     approvedHalfDays: 0,
@@ -286,6 +300,7 @@ export async function educationFacts(
     stateName: educationLeaveStateName(state as FederalState),
     own,
     law: lawOf(rule),
+    ahead: null,
     period,
     entitledHalfDays: entitled,
     approvedHalfDays: approved,
@@ -300,12 +315,26 @@ export function askedOn(row: Pick<Row, 'createdAt'>): IsoDate {
   return berlinClock(row.createdAt).day
 }
 
+/**
+ * The days that are holidays for the last day for an answer: the ones where
+ * the business is, or, until it says so, those of the state whose law sets the
+ * day. A person may have a state of their own before the business has one, and
+ * without holidays the request would count as granted a day early.
+ */
+export function answerHolidays(
+  setting: HolidaySetting | null,
+  rule: EducationLeaveRule,
+): (on: IsoDate) => boolean {
+  return holidaysOf(setting ?? { state: rule.state, local: [] })
+}
+
 /** The terms of a request under a rule, asked on a day. */
 export function termsOf(
   rule: EducationLeaveRule,
   span: { readonly firstDay: IsoDate },
   asked: IsoDate,
   joinedOn: IsoDate | null,
+  setting: HolidaySetting | null,
 ): EducationLeaveTerms {
   const announceBy = educationLeaveAnnounceBy(rule, span.firstDay)
   const waitedOn = educationLeaveWaitedOn(rule, joinedOn)
@@ -313,7 +342,7 @@ export function termsOf(
   return {
     announceBy,
     late: asked > announceBy,
-    answerBy: educationLeaveAnswerBy(rule, asked, span.firstDay),
+    answerBy: educationLeaveAnswerBy(rule, asked, span.firstDay, answerHolidays(setting, rule)),
     early: waitedOn !== null && span.firstDay < waitedOn,
     source: rule.source,
     arbitration: false,
@@ -359,7 +388,7 @@ export async function recordArbitration(
   if (
     row.kind !== 'education_leave' ||
     row.state !== 'requested' ||
-    !educationLeaveKnowsArbitration(lawState)
+    !educationLeaveKnowsArbitration(lawState, row.firstDay as IsoDate)
   ) {
     throw new AbsenceRefused(
       'Eine Schiedsstelle lässt sich nur für einen offenen Antrag auf Bildungsurlaub in einem Land eintragen, dessen Gesetz sie kennt.',
@@ -404,10 +433,21 @@ export async function refuseWithoutLaw(
   tx: TenantTransaction,
   personId: string,
   firstDay: IsoDate,
+  setting: HolidaySetting | null,
 ): Promise<EducationLeaveRule> {
-  const { state, rule } = await ruleOfPerson(tx, personId, firstDay)
+  const { state, rule } = await ruleOfPerson(tx, personId, firstDay, setting)
 
   if (rule === null) {
+    const ahead = state === null ? null : educationLeaveRuleAhead(state, firstDay)
+
+    if (state !== null && ahead !== null) {
+      throw new AbsenceRefused(
+        // What the package knows, not since when there is a claim: for most
+        // states it holds the version that was read, and an older law before it.
+        `Für ${educationLeaveStateName(state)} kennt OpenGewerk ein Gesetz über Bildungsurlaub erst ab dem ${ahead.validFrom.split('-').reverse().join('.')}.`,
+      )
+    }
+
     throw new AbsenceRefused(
       state === null
         ? 'Bildungsurlaub richtet sich nach dem Land. Das Büro trägt unter „Einstellungen“, „Feiertage“ ein, wo der Betrieb ist.'

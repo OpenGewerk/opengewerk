@@ -23,6 +23,7 @@ import {
   daysForMe,
   ownYear,
   periodText,
+  type PersonYear,
   takeBackRequest,
 } from '../../session/absences.js'
 import { SiteHeader } from '../header.js'
@@ -61,7 +62,10 @@ function spanOf(absence: AbsenceView): string {
     return `${first}${absence.startsAtNoon ? ', ab Mittag' : absence.endsAtNoon ? ', bis Mittag' : ''}`
   }
 
-  return `${first.slice(0, 6)} bis ${last}`
+  // Over the turn of a year both years are named, or nobody knew when it begins.
+  return absence.firstDay.slice(0, 4) === absence.lastDay.slice(0, 4)
+    ? `${first.slice(0, 6)} bis ${last}`
+    : `${first} bis ${last}`
 }
 
 /** The line under an absence: how it counts for the person. */
@@ -101,7 +105,9 @@ export function LeaveCard() {
     return null
   }
 
-  const waiting = own.data.absences.find((absence) => absence.state === 'requested')
+  const waiting = [...own.data.absences, ...(own.data.later ?? [])].find(
+    (absence) => absence.state === 'requested',
+  )
 
   return (
     <Panel title="Urlaub">
@@ -206,7 +212,13 @@ export function OwnLeave() {
                 : '.'}
             </p>
           </Panel>
-          <OwnAbsences absences={data.absences} year={year} />
+          <OwnAbsences title={`Deine Abwesenheiten ${String(year)}`} absences={data.absences} />
+          {data.later === undefined || data.later.length === 0 ? null : (
+            <OwnAbsences
+              title={`Deine Abwesenheiten ab ${String(year + 1)}`}
+              absences={data.later}
+            />
+          )}
         </>
       ) : (
         <SiteText muted>Wird geladen.</SiteText>
@@ -228,11 +240,11 @@ export function OwnLeave() {
 }
 
 function OwnAbsences({
+  title,
   absences,
-  year,
 }: {
+  readonly title: string
   readonly absences: readonly AbsenceView[]
-  readonly year: number
 }) {
   const queries = useQueryClient()
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -248,7 +260,7 @@ function OwnAbsences({
   }
 
   return (
-    <Panel title={`Deine Abwesenheiten ${String(year)}`}>
+    <Panel title={title}>
       {absences.length === 0 ? (
         <SiteText muted size={15}>
           Noch keine.
@@ -358,6 +370,14 @@ function EducationTerms({
   )
 }
 
+/**
+ * The law leave for further education is asked for under: the one in force,
+ * or the first one still to come, since it is announced weeks before (#1297).
+ */
+function lawToAskUnder(own: PersonYear | null | undefined) {
+  return own?.education?.law ?? own?.education?.ahead?.law ?? null
+}
+
 export function SiteLeaveRequestScreen() {
   const year = Number(today().slice(0, 4))
   const own = useQuery({ queryKey: ownKey(year), queryFn: () => ownYear(year), retry: false })
@@ -365,7 +385,7 @@ export function SiteLeaveRequestScreen() {
   return (
     <SiteScreen gap={12}>
       <SiteHeader
-        title={own.data?.education?.law ? 'Abwesenheit beantragen' : 'Urlaub beantragen'}
+        title={lawToAskUnder(own.data) ? 'Abwesenheit beantragen' : 'Urlaub beantragen'}
         sub="Urlaub"
       />
       <LeaveRequest />
@@ -384,7 +404,8 @@ export function LeaveRequest() {
   const year = Number(today().slice(0, 4))
   const own = useQuery({ queryKey: ownKey(year), queryFn: () => ownYear(year), retry: false })
   // A server of the version before sends no `education`: then leave is all there is.
-  const law = own.data?.education?.law ?? null
+  const law = lawToAskUnder(own.data)
+  const ahead = own.data?.education?.ahead ?? null
   const [kind, setKind] = useState<'vacation' | 'education_leave'>('vacation')
   const [firstDay, setFirstDay] = useState<IsoDate>(today())
   const [lastDay, setLastDay] = useState<IsoDate>(today())
@@ -483,7 +504,7 @@ export function LeaveRequest() {
           />
           <KindChoice
             label="Bildungsurlaub"
-            sub={`${String(law.days)} Tage ${law.periodYears === 1 ? 'im Jahr' : 'in zwei Jahren'} nach dem Gesetz von ${own.data.education?.stateName ?? ''}`}
+            sub={`${String(law.days)} Tage ${law.periodYears === 1 ? 'im Jahr' : 'in zwei Jahren'} nach dem Gesetz von ${own.data.education?.stateName ?? ''}${ahead === null ? '' : `, ab dem ${date(ahead.from)}`}`}
             checked={kind === 'education_leave'}
             onChange={() => {
               setKind('education_leave')
@@ -516,9 +537,13 @@ export function LeaveRequest() {
               <b>{`${dayCount(count.data.leaveHalfDays ?? count.data.workingHalfDays)} Arbeitstage`}</b>
             </SiteText>
             <SiteText muted size={15}>
-              {asked === 'education_leave' && count.data.education
-                ? `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} von ${dayCount(count.data.education.facts.entitledHalfDays)} Tagen Bildungsurlaub${count.data.education.facts.period ? ` in ${periodText(count.data.education.facts.period)}` : ''}.`
-                : `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} Tage.`}
+              {asked === 'education_leave' &&
+              ahead !== null &&
+              count.data.education?.facts.law === null
+                ? `Bildungsurlaub gibt es hier ab dem ${date(ahead.from)}. Wähle Tage ab dann.`
+                : asked === 'education_leave' && count.data.education
+                  ? `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} von ${dayCount(count.data.education.facts.entitledHalfDays)} Tagen Bildungsurlaub${count.data.education.facts.period ? ` in ${periodText(count.data.education.facts.period)}` : ''}.`
+                  : `Danach bleiben dir ${dayCount(count.data.restAfterHalfDays)} Tage.`}
             </SiteText>
           </div>
         </Panel>

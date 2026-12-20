@@ -9,6 +9,23 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Gründe für eine Ablehnung, Ausnahmen von der Bewilligung und der halbe Anspruch im zweiten Jahr stehen im Regelpaket
+  zum Bildungsurlaub als Felder (#1314). Nennt das Gesetz eines Landes dafür eine Zahl, sagt die Akte einer Person
+  jetzt, wann der Betrieb ablehnen darf, zum Beispiel in Thüringen gestaffelt nach der Größe des Betriebs. Bisher stand das
+  nur im Text, den eine Anwendung nicht auswerten kann, und welches Land eine Schiedsstelle kennt, stand im Code. Die
+  Zahlen rechnet OpenGewerk nicht nach: Wie viele Beschäftigte zählen, weiß der Betrieb.
+- Bildungsurlaub in Sachsen ab dem 01.01.2027 (#1297). Das Sächsische Qualifizierungszeitgesetz gibt drei Tage im
+  Kalenderjahr, zum ersten Mal für 2027. Anzukündigen sind sie zwölf Wochen vorher, und ohne Ablehnung binnen vier Wochen
+  gelten sie als erteilt; beides rechnet OpenGewerk jetzt wie bei den anderen Ländern aus. Weil die Ankündigung so lange vorher
+  fällig ist, lässt sich ein Kurs für 2027 schon 2026 beantragen. Auf der Baustelle steht unter „Urlaub“ deshalb auch, was
+  erst im nächsten Jahr oder danach beginnt, und lässt sich dort zurückziehen; bisher war ein solcher Antrag bis zum
+  Jahreswechsel nicht zu sehen, auch einer auf Urlaub. Eine Person kann höchstens 50 offene Anträge zugleich haben, damit
+  die Liste des Büros schnell bleibt. In jedem Land, das die Wochen ab dem Antrag zählt, endet
+  die Frist für die Ablehnung außerdem nie an einem Wochenende oder Feiertag, sondern am nächsten Werktag (§ 193 BGB).
+  Sonst gälte ein Antrag zu früh als bewilligt. Bisher fehlte das Gesetz, weil das
+  amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
+  Prüfpflichten und Rauchwarnmelder aus dem amtlichen Text statt aus einer Abschrift; geändert hat sich an ihnen
+  nichts. Fachlich abgenommen ist das alles noch nicht (#1296).
 - Hinweis auf die Solarpflicht im Angebot einer PV-Anlage (#1295). Ein Angebot über eine PV-Anlage an einem Objekt in
   Deutschland hat jetzt eine Karte mit der Solarpflicht des Landes, gelesen aus dem Recht der Länder im Fundament. Sie
   steht neben dem festgeschriebenen Angebot und im Entwurf unter den Positionen, weil der Kopf des Entwurfs die ganze
@@ -21,7 +38,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   seiner Anlage oder seines Auftrags. Gespeichert wird der Anlass nicht, denn die Karte ist eine Information fürs
   Gespräch mit dem Kunden: Ob die Pflicht greift, entscheidet der Betrieb.
 - Bildungsurlaub als Art einer Abwesenheit (#1294). Neben Urlaub und Krankheit gibt es jetzt Bildungsurlaub in den
-  Ländern mit einem Gesetz; Bayern hat keines, Sachsen folgt, sobald sein Gesetz von 2027 amtlich gelesen ist. Was gilt,
+  Ländern mit einem Gesetz; Bayern hat keines, Sachsen erst ab 2027 (#1297). Was gilt,
   kommt aus dem Recht der Länder im Fundament: die Tage je Zeitraum, ob der Zeitraum ein oder zwei Jahre dauert und wo er
   beginnt, die Wartezeit, wie lange vorher anzukündigen ist und bis wann das Büro ablehnen kann. Maßgeblich ist das Land,
   in dem die Person arbeitet; vorgegeben ist das Land des Betriebs, und an den Abwesenheiten einer Person lässt sich ein
@@ -39,11 +56,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   nicht. Bisher musste ein Betrieb Bildungsurlaub als Urlaub oder gar nicht eintragen. Einschränkungen: Die Wartezeit
   zählt ab dem Eintritt in diesen Betrieb, nicht ab der ersten Arbeit in dem Land. Wo der Zeitraum mit dem ersten
   Bildungsurlaub beginnt (Brandenburg), folgen die Zeiträume danach ohne Lücke aufeinander. Ein Antrag, der erst nach
-  dem Tag gestellt wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Baden-Württemberg nennt den
-  Kleinbetrieb als Grund für eine Ablehnung, nicht als Ausschluss; das steht im Regelpaket nur als Text, den die Seite
-  unter „Was das Gesetz noch sagt“ zeigt (#1314). Dass dort die Bewilligung ohne Antwort entfällt, wenn die Schiedsstelle
+  dem Tag gestellt wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Nennt ein Gesetz Gründe für eine
+  Ablehnung mit einer Zahl, stehen sie in der Akte, etwa in Baden-Württemberg der Kleinbetrieb mit Stichtag und Zählung
+  der Teilzeit (#1314). Dass dort die Bewilligung ohne Antwort entfällt, wenn die Schiedsstelle
   angerufen ist, trägt das Büro am offenen Antrag ein, solange der letzte Tag für eine Antwort noch kommt: Danach gibt der
-  Lauf ihn nicht von selbst frei, und ablehnen bleibt möglich. Welche Länder das kennen, steht bis #1314 im Code. Fachlich abgenommen ist
+  Lauf ihn nicht von selbst frei, und ablehnen bleibt möglich. Fachlich abgenommen ist
   das Recht der Länder noch nicht, und die Seite sagt das.
 - Prüfpflichten des Landes und Rauchwarnmelder am Objekt (#1293). Ein Objekt kennt jetzt sein Bundesland, das die
   Postleitzahl setzt und das Büro ändern kann, und wahlweise die Gebäudeart eines Sonderbaus. Am Objekt stehen dann die
@@ -65,9 +82,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Anlagen nach dem Bauordnungsrecht, die Rauchwarnmelder der Landesbauordnungen, die Solarpflicht und der
   Bildungsurlaub, je Land mit Fundstelle, Gesetz und dem Tag, ab dem und bis zu dem es gilt. Bisher stand nur das
   Feiertagsrecht für alle Länder bereit, das Bauordnungsrecht nur für Baden-Württemberg in der Haustechnik. Gelesen
-  und gegengelesen ist an der amtlichen Quelle des Landes, mit zwei Ausnahmen, die der Eintrag selbst nennt: Prüfpflicht
-  und Rauchwarnmelder von Sachsen stehen aus einer Abschrift, das alte Bildungsfreistellungsgesetz von Rheinland-Pfalz
-  aus der Übersicht des Landesamts. Ob jemand eine Angabe fachlich abgenommen hat, sagt sie selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
+  und gegengelesen ist an der amtlichen Quelle des Landes. Ob jemand eine Angabe fachlich abgenommen hat, sagt sie selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
   mit festem Ende ausläuft, legt der Workflow „Regelpakete erneuern“ ein Issue an. Die Feiertage liest die
   Handwerkersoftware jetzt von dort; das übrige Recht hat einen eigenen Einstieg
   (`@opengewerk/platform-domain/state-law`), und was sie daraus macht, kommt mit #1293 bis #1295 in Phase 3.

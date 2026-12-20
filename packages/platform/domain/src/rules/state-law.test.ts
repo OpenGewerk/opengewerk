@@ -92,12 +92,10 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     )
   })
 
-  it('names leave for further education in every state with a law, and Bavaria and Saxony not yet', () => {
+  it('names leave for further education in every state with a law, which Bavaria has not', () => {
     const states = new Set(shippedStateLaw.educationLeave.map((entry) => entry.state))
 
-    expect([...states].sort()).toEqual(
-      federalStates.filter((state) => state !== 'DE-BY' && state !== 'DE-SN').sort(),
-    )
+    expect([...states].sort()).toEqual(federalStates.filter((state) => state !== 'DE-BY').sort())
   })
 
   it('answers with the version of the day: Lower Saxony changes who inspects on 1 September 2026', () => {
@@ -160,14 +158,17 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
 
   it('reads the size of a small employer as the law says it, fewer than or at most', () => {
     const [newer] = inForce(shippedStateLaw.educationLeave, 'DE-RP', '2026-03-01')
+    const [older] = inForce(shippedStateLaw.educationLeave, 'DE-RP', '2026-02-28')
     const [thuringia] = inForce(shippedStateLaw.educationLeave, 'DE-TH', today)
 
-    if (newer === undefined || thuringia === undefined) {
+    if (newer === undefined || older === undefined || thuringia === undefined) {
       throw new Error('Rhineland-Palatinate and Thuringia have leave for further education.')
     }
 
     expect(educationLeaveWithoutClaim(newer, 5)).toBe(true)
     expect(educationLeaveWithoutClaim(newer, 5.5)).toBe(false)
+    expect(educationLeaveWithoutClaim(older, 5)).toBe(true)
+    expect(educationLeaveWithoutClaim(older, 5.5)).toBe(false)
     expect(educationLeaveWithoutClaim(thuringia, 4.5)).toBe(true)
     expect(educationLeaveWithoutClaim(thuringia, 5)).toBe(false)
   })
@@ -487,5 +488,92 @@ describe('a package of state law is refused when an entry is wrong', () => {
         withEntries('educationLeave', [{ ...leave, periodYears: 1, periodStart: 'odd_year' }]),
       ),
     ).toThrow(/Zeitraum/)
+  })
+
+  it('refuses half a claim in a period that begins otherwise, and a way out of a grant nobody gets', () => {
+    expect(() =>
+      stateLawOf(
+        withEntries('educationLeave', [
+          { ...leave, periodYears: 1, periodStart: 'calendar_year', halfInSecondYear: true },
+        ]),
+      ),
+    ).toThrow(/halben Anspruch/)
+    expect(() =>
+      stateLawOf(
+        withEntries('educationLeave', [
+          {
+            ...leave,
+            deemedGranted: 'never',
+            deemedGrantedWeeks: null,
+            deemedGrantedUnless: ['arbitration'],
+          },
+        ]),
+      ),
+    ).toThrow(/Ausnahme von der Fiktion/)
+    expect(() =>
+      stateLawOf(withEntries('educationLeave', [{ ...leave, deemedGrantedUnless: ['weather'] }])),
+    ).toThrow(/weather ist keine Ausnahme/)
+  })
+
+  it('refuses a ground to turn leave down whose numbers mean nothing', () => {
+    const ground = {
+      effect: 'refusal',
+      measure: 'people_share',
+      comparison: 'exceeded',
+      count: 25,
+      per: 100,
+      employersOver: null,
+      employersUpTo: null,
+      people: 'employed',
+      countedOn: null,
+      partTime: [],
+      withoutApprentices: false,
+      combinedUpToDays: null,
+      notAgainst: [],
+    }
+    const withGround = (change: Record<string, unknown>) => () =>
+      stateLawOf(
+        withEntries('educationLeave', [{ ...leave, refusals: [{ ...ground, ...change }] }]),
+      )
+
+    expect(withGround({})).not.toThrow()
+    expect(withGround({ measure: 'days', count: 5, per: 1, combinedUpToDays: 10 })).not.toThrow()
+
+    for (const [change, said] of [
+      [{ effect: 'maybe' }, /keine Folge/],
+      [{ measure: 'mood' }, /nichts, was ein Grund zählt/],
+      [{ comparison: 'around' }, /kein Vergleich eines Grundes/],
+      [{ people: 'customers' }, /keine Personen/],
+      [{ withoutApprentices: 'maybe' }, /Auszubildende/],
+      [{ measure: 'days', count: 5, per: 1, combinedUpToDays: 2.5 }, /zusammengefasste Zeiten/],
+      [{ combinedUpToDays: undefined }, /zusammengefasste Zeiten/],
+      [{ combinedUpToDays: 10 }, /nur, wo Tage zählen/],
+      [{ notAgainst: ['trainers'] }, /keine Ausnahme von einem Grund/],
+      [{ notAgainst: ['apprentices', 'apprentices'] }, /steht doppelt da/],
+      [{ measure: 'claimed_share', count: 4, per: 3 }, /Anteil ist kleiner/],
+      [{ count: 0 }, /Schwelle/],
+      [{ per: 2.5 }, /Schwelle/],
+      [{ count: 100 }, /Anteil ist kleiner/],
+      [{ measure: 'days', count: 5, per: 2 }, /hat keinen Anteil/],
+      [{ comparison: 'below' }, /zählt nach unten/],
+      [{ measure: 'employees', comparison: 'reached', count: 10, per: 1 }, /zählt nach unten/],
+      [{ employersOver: 50, employersUpTo: 20 }, /endet vor ihrem Anfang/],
+      [{ employersUpTo: 2.5 }, /Größe des Arbeitgebers/],
+      [{ countedOn: '30.04.' }, /kein Stichtag/],
+      [{ countedOn: '13-01' }, /kein Stichtag/],
+      [{ countedOn: '02-30' }, /kein Stichtag/],
+      [{ partTime: [{ upToHours: 20, counts: 1.5 }] }, /Teilzeit/],
+      [
+        {
+          partTime: [
+            { upToHours: 30, counts: 0.75 },
+            { upToHours: 20, counts: 0.5 },
+          ],
+        },
+        /Teilzeit/,
+      ],
+    ] as const) {
+      expect(withGround(change), JSON.stringify(change)).toThrow(said)
+    }
   })
 })

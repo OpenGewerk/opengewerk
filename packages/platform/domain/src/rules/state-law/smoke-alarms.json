@@ -1,6 +1,6 @@
 {
   "package": "state-smoke-alarms",
-  "note": "Die Rauchwarnmelder nach den Bauordnungen der Länder: in welchen Räumen, ob auch außerhalb von Wohnungen, wer die Betriebsbereitschaft sichert und bis wann bestehende Wohnungen nachzurüsten waren, wo der Text die Frist noch nennt. Die Melder müssen überall so eingebaut oder angebracht und betrieben werden, dass Brandrauch frühzeitig erkannt und gemeldet wird. Am 15.12.2026 an der amtlichen Quelle jedes Landes gelesen, Sachsen als Abschrift; fachlich abgenommen ist noch keines. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
+  "note": "Die Rauchwarnmelder nach den Bauordnungen der Länder: in welchen Räumen, ob auch außerhalb von Wohnungen, wer die Betriebsbereitschaft sichert und bis wann bestehende Wohnungen nachzurüsten waren, wo der Text die Frist noch nennt. Die Melder müssen überall so eingebaut oder angebracht und betrieben werden, dass Brandrauch frühzeitig erkannt und gemeldet wird. Am 15.12.2026 an der amtlichen Quelle jedes Landes gelesen, Sachsen am 19.12.2026; fachlich abgenommen ist noch keines. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
   "researched": "2026-12-15",
   "entries": [
     {
@@ -131,7 +131,7 @@
       "source": "§ 48 Abs. 4 LBauO M-V",
       "law": "Landesbauordnung Mecklenburg-Vorpommern (LBauO M-V) in der Fassung der Bekanntmachung vom 15. Oktober 2015, zuletzt geändert durch Art. 15 des Gesetzes vom 8. Juli 2026 (GVOBl. M-V S. 719, 732)",
       "reviewed": false,
-      "note": "In Wohnungen Schlafräume und Kinderzimmer sowie Flure, die zu Aufenthaltsräumen führen. Wer die Betriebsbereitschaft sichert, regelt das Gesetz nicht. Die gelesene Gesamtausgabe gilt bis 13.01.2027; eine Änderung danach ist verkündet und gegenzulesen. Die Pflicht galt in der Regel schon vorher; ältere Fassungen stehen nicht im Paket, gültig ist der Eintrag ab der gelesenen Fassung.",
+      "note": "In Wohnungen Schlafräume und Kinderzimmer sowie Flure, die zu Aufenthaltsräumen führen. Wer die Betriebsbereitschaft sichert, regelt das Gesetz nicht. Am 19.12.2026 auch in der Einzelnorm ab 12.06.2026 gelesen, die kein Ende nennt: Abs. 4 ist darin unverändert. Die Pflicht galt in der Regel schon vorher; ältere Fassungen stehen nicht im Paket, gültig ist der Eintrag ab der gelesenen Fassung.",
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "unregulated",
@@ -206,7 +206,7 @@
       "source": "§ 47 Abs. 4 SächsBO",
       "law": "Sächsische Bauordnung (SächsBO) in der Fassung der Bekanntmachung vom 11. Mai 2016, rechtsbereinigt mit Stand vom 19. März 2024",
       "reviewed": false,
-      "note": "Aufenthaltsräume, in denen bestimmungsgemäß Personen schlafen, und Flure, die zu ihnen führen, in jedem Gebäude, soweit nicht eine automatische Rauchdetektion mit angemessener Alarmierung besteht. Gelesen als Abschrift, weil das amtliche Portal REVOSax am 15.12.2026 nichts auslieferte; amtlich gegenzulesen, auch auf Änderungen nach März 2024. Die Pflicht im Bestand mit der Frist bis 31.12.2023 kam mit der Änderung, die am 08.06.2022 in Kraft trat; davor galt sie für Neubauten, diese Fassung steht nicht im Paket.",
+      "note": "Aufenthaltsräume, in denen bestimmungsgemäß Personen schlafen, und Flure, die zu ihnen führen, in jedem Gebäude, soweit nicht eine automatische Rauchdetektion mit angemessener Alarmierung besteht. Am 19.12.2026 in REVOSax gegengelesen; die Fassung vom 19.03.2024 ist dort die geltende. Die Pflicht im Bestand mit der Frist bis 31.12.2023 kam mit der Änderung, die am 08.06.2022 in Kraft trat; davor galt sie für Neubauten, diese Fassung steht nicht im Paket.",
       "rooms": "sleeping_anywhere",
       "beyondDwellings": true,
       "readiness": "occupant_unless_owner",
@@ -221,7 +221,7 @@
       "source": "§ 47 Abs. 4 BauO LSA",
       "law": "Bauordnung des Landes Sachsen-Anhalt (BauO LSA) in der Fassung der Bekanntmachung vom 10. September 2013, zuletzt geändert durch Gesetz vom 17. Juni 2026 (GVBl. LSA S. 316)",
       "reviewed": false,
-      "note": "In Wohnungen Schlafräume und Kinderzimmer sowie Flure, über die Rettungswege aus Aufenthaltsräumen führen; auf Verlangen mit optischen Signalen für Menschen mit nachgewiesener Gehörlosigkeit. Die gelesene Gesamtausgabe gilt bis 19.01.2027; eine Änderung danach ist verkündet und gegenzulesen. Die Pflicht galt in der Regel schon vorher; ältere Fassungen stehen nicht im Paket, gültig ist der Eintrag ab der gelesenen Fassung.",
+      "note": "In Wohnungen Schlafräume und Kinderzimmer sowie Flure, über die Rettungswege aus Aufenthaltsräumen führen; auf Verlangen mit optischen Signalen für Menschen mit nachgewiesener Gehörlosigkeit. Am 19.12.2026 auch in der Einzelnorm ab 24.01.2026 gelesen, die kein Ende nennt: Abs. 4 ist darin unverändert. Die Pflicht galt in der Regel schon vorher; ältere Fassungen stehen nicht im Paket, gültig ist der Eintrag ab der gelesenen Fassung.",
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "unregulated",
@@ -251,7 +251,7 @@
       "source": "§ 51 Abs. 4 ThürBO",
       "law": "Thüringer Bauordnung (ThürBO) vom 2. Juli 2024 (GVBl. S. 298), zuletzt geändert durch Art. 7 des Gesetzes vom 6. Juli 2026 (GVBl. S. 150, 151)",
       "reviewed": false,
-      "note": "In Wohnungen Schlafräume und Kinderzimmer sowie Flure, die zu Aufenthaltsräumen führen, mit jeweils mindestens einem geeigneten Rauchwarnmelder. Die gelesene Gesamtausgabe gilt bis 19.01.2027; eine Änderung danach ist verkündet und gegenzulesen. Die Pflicht galt in der Regel schon vorher; ältere Fassungen stehen nicht im Paket, gültig ist der Eintrag ab der gelesenen Fassung.",
+      "note": "In Wohnungen Schlafräume und Kinderzimmer sowie Flure, die zu Aufenthaltsräumen führen, mit jeweils mindestens einem geeigneten Rauchwarnmelder. Am 19.12.2026 auch in der Fassung ab 24.07.2026 gelesen, die kein Ende nennt: Abs. 4 ist darin unverändert. Die Pflicht galt in der Regel schon vorher; ältere Fassungen stehen nicht im Paket, gültig ist der Eintrag ab der gelesenen Fassung.",
       "rooms": "dwelling_sleeping",
       "beyondDwellings": false,
       "readiness": "unregulated",
