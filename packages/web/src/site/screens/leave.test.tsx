@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -112,7 +112,7 @@ describe('one’s own leave on site', () => {
       })
     }
 
-    it('stands in a list of its own and can be taken back', async () => {
+    it('stands in a list of its own and goes from it once it is taken back', async () => {
       answering({ ...year, later })
       render(inQueries(<OwnLeave />))
 
@@ -121,10 +121,26 @@ describe('one’s own leave on site', () => {
 
       expect(within(list).getByText(/15\.03\. bis 17\.03\.2027/)).toBeTruthy()
       expect(screen.getByText('Deine Abwesenheiten 2026')).toBeTruthy()
+      // The server lists it no more from here on, and the screen asks it again.
+      const waiting = calls
+
+      answering({ ...year, later: [] })
+      calls = waiting
       await userEvent.click(within(list).getByRole('button', { name: 'Zurückziehen' }))
       expect(calls.filter((call) => call.startsWith('DELETE'))).toEqual([
         expect.stringMatching(/\/absences\/mine\/a1$/),
       ])
+      await waitFor(() => {
+        expect(screen.queryByText('Deine Abwesenheiten ab 2027')).toBeNull()
+      })
+    })
+
+    it('names the year it begins in as well, where it ends in another', async () => {
+      const over = { ...later[0], firstDay: '2027-12-27', lastDay: '2028-01-04' }
+
+      answering({ ...year, later: [over] })
+      render(inQueries(<OwnLeave />))
+      expect(await screen.findByText(/27\.12\.2027 bis 04\.01\.2028/)).toBeTruthy()
     })
 
     it('is named on "Zeiten" while it waits for the office', async () => {

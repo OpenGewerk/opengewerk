@@ -62,7 +62,10 @@ function spanOf(absence: AbsenceView): string {
     return `${first}${absence.startsAtNoon ? ', ab Mittag' : absence.endsAtNoon ? ', bis Mittag' : ''}`
   }
 
-  return `${first.slice(0, 6)} bis ${last}`
+  // Over the turn of a year both years are named, or nobody knew when it begins.
+  return absence.firstDay.slice(0, 4) === absence.lastDay.slice(0, 4)
+    ? `${first.slice(0, 6)} bis ${last}`
+    : `${first} bis ${last}`
 }
 
 /** The line under an absence: how it counts for the person. */
