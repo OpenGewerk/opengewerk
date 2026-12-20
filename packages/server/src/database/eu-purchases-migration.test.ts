@@ -58,7 +58,7 @@ async function written(tax: string, order: 'before' | 'after') {
 
 describe('the rollback of the purchases in the EU', () => {
   it('takes their taxes where there is none, and leaves the others', async () => {
-    for (const tax of ['eu_standard', 'eu_reduced', 'eu_service']) {
+    for (const tax of ['eu_standard', 'eu_reduced', 'eu_zero', 'eu_service']) {
       await expect(written(tax, 'after')).rejects.toMatchObject({
         constraint: 'incoming_invoice_positions_tax_known',
       })
@@ -67,7 +67,10 @@ describe('the rollback of the purchases in the EU', () => {
     await expect(written('reverse_charge', 'after')).resolves.toBeUndefined()
   })
 
-  it.each(['eu_standard', 'eu_reduced', 'eu_service'])('stops while there is %s', async (tax) => {
-    await expect(written(tax, 'before')).rejects.toThrow(/Rücknahme von 0201 bricht ab/)
-  })
+  it.each(['eu_standard', 'eu_reduced', 'eu_zero', 'eu_service'])(
+    'stops while there is %s',
+    async (tax) => {
+      await expect(written(tax, 'before')).rejects.toThrow(/Rücknahme von 0201 bricht ab/)
+    },
+  )
 })

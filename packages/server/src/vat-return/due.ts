@@ -419,7 +419,7 @@ async function ownPartsOf(
 
   const owedOn = (parts: readonly IncomingPosition[], sign: 1 | -1): readonly OwnPart[] =>
     parts.flatMap(({ tax, netCents }) =>
-      isOwnTax(tax) ? [{ tax, netCents: sign * netCents }] : [],
+      isOwnTax(tax) || tax === 'eu_zero' ? [{ tax, netCents: sign * netCents }] : [],
     )
 
   for (const invoice of invoices) {

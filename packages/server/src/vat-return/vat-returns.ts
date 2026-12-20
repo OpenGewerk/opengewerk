@@ -164,6 +164,7 @@ async function dueOn(tx: TenantTransaction, period: VatReturnPeriod): Promise<Is
 export async function vatReturnsOf(tx: TenantTransaction, year: number, today: IsoDate) {
   const filed = await filedIn(tx, year)
   const since = await bookedSince(tx)
+  const { last: off } = await setOffPeriodOf(tx, year, filed)
   const periods = []
 
   for (const period of await periodsOf(tx, year, filed)) {
@@ -181,6 +182,8 @@ export async function vatReturnsOf(tx: TenantTransaction, year: number, today: I
       payableCents: row?.payableCents ?? null,
       /** Whether it was handed in with the special prepayment set off: no later one is. */
       setOff: row !== undefined && (row.figures as VatFigures).specialPrepaymentCents !== 0,
+      /** Whether it is the one that sets the special prepayment off, by the settings as they are. */
+      setsOff: off !== null && vatPeriodKey(off) === vatPeriodKey(period),
     })
   }
 
@@ -201,15 +204,7 @@ async function setOffIn(tx: TenantTransaction, period: VatReturnPeriod): Promise
     return 0
   }
 
-  let last: VatReturnPeriod | null = null
-  let monthly = false
-
-  for (const each of await periodsOf(tx, period.year, filed)) {
-    if (await flagOn(tx, 'vat_return.extension', vatPeriodDays(each).until)) {
-      last = each
-      monthly = monthly || each.months === 1
-    }
-  }
+  const { last, monthly } = await setOffPeriodOf(tx, period.year, filed)
 
   if (last === null || vatPeriodKey(last) !== vatPeriodKey(period)) {
     return 0
@@ -226,8 +221,53 @@ async function setOffIn(tx: TenantTransaction, period: VatReturnPeriod): Promise
     return paid.value
   }
 
-  // Only who returns a month by itself pays one (section 47 (1) UStDV).
+  // Only who returns a month by itself pays one (section 47 (1) UStDV); one
+  // entered all the same is set off, as paid.
   return monthly ? null : 0
+}
+
+/**
+ * The return that sets the special prepayment of a year off, by the settings
+ * as they are: the last one the extension holds for (section 48 (4) UStDV),
+ * and whether a month is returned by itself, for only then is one paid
+ * (section 47 (1) UStDV). The page of the settings asks the list for it, so
+ * that both go by one rule.
+ */
+async function setOffPeriodOf(
+  tx: TenantTransaction,
+  year: number,
+  filed: Awaited<ReturnType<typeof filedIn>>,
+): Promise<{ readonly last: VatReturnPeriod | null; readonly monthly: boolean }> {
+  let last: VatReturnPeriod | null = null
+  let monthly = false
+
+  for (const each of await periodsOf(tx, year, filed)) {
+    if (await flagOn(tx, 'vat_return.extension', vatPeriodDays(each).until)) {
+      last = each
+      // Who returns every quarter pays none, also where a change within a
+      // quarter makes the list keep its months one by one: the rhythm says.
+      monthly =
+        monthly ||
+        (each.months === 1 &&
+          (await parameterAt(tx, 'vat_return.months', vatPeriodDays(each).until))?.value === 1)
+    }
+  }
+
+  return { last, monthly }
+}
+
+/**
+ * Whether a special prepayment from after a day is entered: values only go
+ * forward, so the one of the year of that day can then no longer be.
+ */
+async function prepaymentAfter(tx: TenantTransaction, day: IsoDate): Promise<boolean> {
+  const { rows } = await tx.execute<{ later: boolean }>(sql`
+    select exists (
+      select 1 from tenant_parameters
+       where key = 'vat_return.special_prepayment_cents' and valid_from > ${day}
+    ) as later`)
+
+  return rows[0]?.later === true
 }
 
 /**
@@ -308,6 +348,14 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
   const found = form === null || amounts === null ? null : vatReturnOf(form, amounts)
   const closed = (await closedPeriodsOf(tx, period.year)).map((row) => row.month)
   const since = await bookedSince(tx)
+  const due = (await periodsOf(tx, period.year, rows)).some(
+    (each) => vatPeriodKey(each) === vatPeriodKey(period),
+  )
+  // Handed in without it, it is still not set off: the note on ELSTER stays.
+  const setOff = await setOffIn(tx, period)
+  const unpaid = setOff === null
+  const missing = filed === undefined && unpaid
+  const unenterable = unpaid && (await prepaymentAfter(tx, until))
 
   return {
     key: vatPeriodKey(period),
@@ -332,7 +380,26 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
         amounts.acquired.reduced,
       ].some((cents) => cents !== 0),
     /** Whether it would set the special prepayment of the year off, and none is entered. */
-    prepaymentMissing: filed === undefined && (await setOffIn(tx, period)) === null,
+    /** Whether the business returns this period at all, as the list has it: the server takes no other. */
+    due,
+    prepaymentMissing: missing,
+    /**
+     * Whether it sets one off that is not entered and can no longer be, for one of
+     * a later year is: it goes into ELSTER by hand, also once handed in so.
+     */
+    prepaymentClosed: unenterable,
+    /**
+     * Handed in without a special prepayment it sets off by now, after a later
+     * change of the settings: that one is for a corrected return in ELSTER. The
+     * cents are null where none is entered yet, and it can still be.
+     */
+    prepaymentLeftOut:
+      filed !== undefined &&
+      (filed.figures as VatFigures).specialPrepaymentCents === 0 &&
+      setOff !== 0 &&
+      !unenterable
+        ? { cents: setOff }
+        : null,
     /** Whether a payment from before the journal is still to be booked, and may be missing here. */
     paymentPending: filed === undefined && (await paymentsPending(tx, until)),
     figures:
@@ -406,8 +473,10 @@ export async function fileVatReturn(
   }
 
   // Nothing typed is no answer yet: handed in so, the return would stand without what
-  // was paid ahead for good (section 48 (4) UStDV). An entered 0 is one.
-  if ((await setOffIn(tx, period)) === null) {
+  // was paid ahead for good (section 48 (4) UStDV). An entered 0 is one. Where
+  // one of a later year is entered already, this one can no longer be, and the
+  // return goes without it: into ELSTER by hand, as the page says.
+  if ((await setOffIn(tx, period)) === null && !(await prepaymentAfter(tx, until))) {
     throw new VatReturnRefused(
       'Diese Voranmeldung rechnet die Sondervorauszahlung an, eingetragen ist noch keine. Bitte zuerst unter „Einstellungen“, „Steuern“ eintragen, auch wenn es 0 € waren, und die Werte neu laden.',
     )

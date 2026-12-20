@@ -411,6 +411,26 @@ describe('what suppliers bill', () => {
     })
   })
 
+  it('brings goods from the EU at the zero rate with their base and no tax (#1347)', () => {
+    const zero = [{ account: '3100', tax: 'eu_zero', netCents: 30_050, taxCents: 0 }] as never
+    const { lines } = purchasePosting('skr03', { ...booked, ...options, positions: zero })
+    const at = (reversal: boolean): VatBooking => ({
+      bookedOn: on,
+      lines,
+      source: { kind: 'purchase', own: [{ tax: 'eu_zero', netCents: 30_050 }] },
+      reversal,
+    })
+
+    expect(due(at(false))).toMatchObject({
+      acquired: { standard: 0, reduced: 0, zero: 30_050 },
+      outputTaxCents: 0,
+      inputTaxCents: 0,
+      acquiredInputTaxCents: 0,
+    })
+    // Cancelled, it is taken back.
+    expect(due(at(true)).acquired.zero).toBe(-30_050)
+  })
+
   it('leaves a small business the tax under section 13b, and no deduction', () => {
     const { lines } = purchasePosting('skr03', {
       ...booked,
@@ -485,7 +505,7 @@ describe('what the business buys in the EU (#1325)', () => {
 
     expect(result).toMatchObject({
       outputTaxCents: 0,
-      acquired: { standard: 100_050, reduced: 20_000 },
+      acquired: { standard: 100_050, reduced: 20_000, zero: 0 },
       acquiredInputTaxCents: 19_010 + 1_400,
       service: { netCents: 5_900, taxCents: 1_121 },
       recipient: { netCents: 30_000, taxCents: 5_700 },
@@ -497,7 +517,7 @@ describe('what the business buys in the EU (#1325)', () => {
 
   it('leaves a small business the tax, and goes back with a cancellation', () => {
     expect(due(bought(false))).toMatchObject({
-      acquired: { standard: 100_050, reduced: 20_000 },
+      acquired: { standard: 100_050, reduced: 20_000, zero: 0 },
       acquiredInputTaxCents: 0,
       service: { netCents: 5_900, taxCents: 1_121 },
       recipient: { netCents: 30_000, taxCents: 5_700 },
@@ -517,7 +537,7 @@ describe('what the business buys in the EU (#1325)', () => {
 
     expect(due(half, reversed(half)).service).toEqual({ netCents: 0, taxCents: 0 })
     expect(due(bought(true), reversed(bought(true)))).toMatchObject({
-      acquired: { standard: 0, reduced: 0 },
+      acquired: { standard: 0, reduced: 0, zero: 0 },
       acquiredInputTaxCents: 0,
       service: { netCents: 0, taxCents: 0 },
       recipient: { netCents: 0, taxCents: 0 },

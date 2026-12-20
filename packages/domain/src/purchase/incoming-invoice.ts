@@ -49,6 +49,9 @@ export const incomingInvoiceStateLabels: Readonly<Record<IncomingInvoiceState, s
  * - `eu_standard`, `eu_reduced`: goods from another country of the EU, free of
  *   tax there (#1325): the business owes the tax on the acquisition and
  *   deducts it (sections 1a and 15 (1) no. 3 UStG). No invoice says the rate,
+ * - `eu_zero`: such goods at the zero rate of section 12 (3) UStG, which only
+ *   a business that runs the system itself buys so (#1347): no tax, but the
+ *   base goes into the return all the same (field 90),
  * - `eu_service`: a service from there, such as software, under section 13b (1),
  * - `none`: nothing shown and nothing owed: a small business, a tax-free
  *   supply, the zero rate.
@@ -59,6 +62,7 @@ export const incomingTaxes = [
   'reverse_charge',
   'eu_standard',
   'eu_reduced',
+  'eu_zero',
   'eu_service',
   'none',
 ] as const
@@ -86,6 +90,8 @@ export function incomingTaxLabel(tax: IncomingTax, rates: TaxRates | null): stri
       return `EU-Einkauf ${rate('standard')}, wir schulden die Steuer`
     case 'eu_reduced':
       return `EU-Einkauf ${rate('reduced')}, wir schulden die Steuer`
+    case 'eu_zero':
+      return 'EU-Einkauf 0 % (§ 12 Abs. 3 UStG)'
     case 'eu_service':
       return 'EU-Leistung, wir schulden die Steuer'
     case 'none':
@@ -294,6 +300,10 @@ export function incomingInvoiceProblem(
       return 'Schuldet der Betrieb die Steuer für einen Einkauf in der EU selbst, weist die Rechnung keine aus. Weist sie eine aus, gehört diese Auswahl nicht dazu.'
     }
 
+    if (position.tax === 'eu_zero' && position.taxCents !== 0) {
+      return 'Zum Nullsteuersatz weist auch eine Rechnung aus der EU keine Umsatzsteuer aus.'
+    }
+
     if (position.tax === 'none' && position.taxCents !== 0) {
       return 'Ohne Umsatzsteuer steht auch keine in der Rechnung.'
     }
@@ -356,6 +366,7 @@ const automaticFor: Readonly<Record<IncomingTax, AutomaticTax | null>> = {
   reverse_charge: 'input_reverse_charge',
   eu_standard: 'input_acquisition',
   eu_reduced: 'input_acquisition',
+  eu_zero: null,
   eu_service: 'input_reverse_charge',
   none: null,
 }
@@ -458,6 +469,8 @@ export function proposedAccount(chart: Chart, tax: IncomingTax, day: IsoDate): s
     reverse_charge: 'construction_reverse_charge',
     eu_standard: 'goods_acquisition_standard',
     eu_reduced: 'goods_acquisition_reduced',
+    // No account of the charts is for it; one without a tax of its own, as for none.
+    eu_zero: 'external_services',
     eu_service: 'services_eu',
     none: 'external_services',
   }
@@ -811,7 +824,7 @@ export function suggestionOf(
       ? `Die Rechnung lautet auf ${invoice.currency}. OpenGewerk bucht nur in Euro, die Beträge bitte umgerechnet eintragen.`
       : null,
     invoice.taxes.some((tax) => tax.category === 'K')
-      ? 'Die Ware kommt aus einem anderen Land der EU und ist dort steuerfrei. Die Erwerbsteuer (§ 1a UStG) schuldet ihr selbst. Vorgeschlagen ist der allgemeine Steuersatz; gilt für die Ware der ermäßigte, bitte ändern.'
+      ? 'Die Ware kommt aus einem anderen Land der EU und ist dort steuerfrei. Die Erwerbsteuer (§ 1a UStG) schuldet ihr selbst. Vorgeschlagen ist der allgemeine Steuersatz; gilt für die Ware der ermäßigte oder, für die eigene Photovoltaikanlage, der Nullsteuersatz, bitte ändern.'
       : null,
     // The file says the country and not the kind of work: what is done at a
     // property here falls under section 13b (2), not (1), whoever does it.

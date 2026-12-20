@@ -83,7 +83,8 @@ export type VatSource =
  * each was booked with its own tax, rounded by itself.
  */
 export interface OwnPart {
-  readonly tax: OwnTax
+  /** Goods at the zero rate owe nothing, and the return asks for their base all the same. */
+  readonly tax: OwnTax | 'eu_zero'
   readonly netCents: number
 }
 
@@ -309,7 +310,7 @@ export function vatAmountsOf(
   const owed = {
     service: { netCents: 0, taxCents: 0 },
     recipient: { netCents: 0, taxCents: 0 },
-    acquired: { standard: 0, reduced: 0 },
+    acquired: { standard: 0, reduced: 0, zero: 0 },
   }
   const add = (group: ReturnedTurnover, cents: number) => {
     if (cents !== 0) {
@@ -333,7 +334,7 @@ export function vatAmountsOf(
     const back = booking.reversal ? -1 : 1
     const own = booking.source?.kind === 'purchase' ? booking.source.own : null
     const ownTax = movedOn(chart, booking, 'output_vat_reverse_charge')
-    const partsOf = (tax: OwnTax) => (own ?? []).filter((part) => part.tax === tax)
+    const partsOf = (tax: OwnPart['tax']) => (own ?? []).filter((part) => part.tax === tax)
     const netOf = (tax: OwnTax, moved: number) =>
       own === null
         ? Math.round((moved * 10_000) / rates[ownTaxRates[tax]])
@@ -367,6 +368,9 @@ export function vatAmountsOf(
       'eu_reduced',
       movedOn(chart, booking, 'output_vat_acquisition_reduced'),
     )
+    // Nothing is booked for it to be found by: the base is the parts' alone.
+    owed.acquired.zero +=
+      back * partsOf('eu_zero').reduce((sum, { netCents }) => sum + netCents, 0) || 0
     sums.acquiredInput -= movedOn(chart, booking, 'input_vat_acquisition_standard')
     sums.acquiredInput -= movedOn(chart, booking, 'input_vat_acquisition_reduced')
     sums.input -= movedOn(chart, booking, 'input_vat_standard')

@@ -92,7 +92,7 @@ export interface VatPeriodAmounts {
   /** Services from another country of the EU, as well (section 13b (1) UStG, #1325). */
   readonly service: { readonly netCents: number; readonly taxCents: number }
   /** Goods from another country of the EU, net by rate (section 1a UStG, #1325). */
-  readonly acquired: { readonly standard: number; readonly reduced: number }
+  readonly acquired: { readonly standard: number; readonly reduced: number; readonly zero: number }
   /** Input tax of invoices, and that of the work under section 13b. */
   readonly inputTaxCents: number
   readonly recipientInputTaxCents: number
@@ -156,6 +156,7 @@ export function vatReturnOf(form: VatForm, amounts: VatPeriodAmounts): VatReturn
   taxes.set('47', amounts.service.taxCents)
   bases.set('89', amounts.acquired.standard)
   bases.set('93', amounts.acquired.reduced)
+  bases.set('90', amounts.acquired.zero)
   taxes.set('66', amounts.inputTaxCents)
   taxes.set('61', amounts.acquiredInputTaxCents)
   taxes.set('67', amounts.recipientInputTaxCents)

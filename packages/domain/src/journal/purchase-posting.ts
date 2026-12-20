@@ -74,6 +74,7 @@ const inputVatOf: Readonly<Record<IncomingTax, AccountPurpose | null>> = {
   reverse_charge: 'input_vat_reverse_charge',
   eu_standard: 'input_vat_acquisition_standard',
   eu_reduced: 'input_vat_acquisition_reduced',
+  eu_zero: null,
   eu_service: 'input_vat_reverse_charge',
   none: null,
 }

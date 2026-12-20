@@ -50,7 +50,10 @@ const view: VatReturnView = {
   smallBusiness: false,
   cashAccounting: false,
   owesAsRecipient: true,
+  due: true,
   prepaymentMissing: false,
+  prepaymentClosed: false,
+  prepaymentLeftOut: null,
   paymentPending: false,
   figures: {
     form: 'USt 1 A 2026',
@@ -110,6 +113,7 @@ const year: VatReturnsOfYear = {
       filedOn: null,
       payableCents: null,
       setOff: false,
+      setsOff: false,
     },
     {
       key: '2026-05',
@@ -121,6 +125,7 @@ const year: VatReturnsOfYear = {
       filedOn: '2026-06-09',
       payableCents: -31_822,
       setOff: false,
+      setsOff: false,
     },
     {
       key: '2026-08',
@@ -132,6 +137,7 @@ const year: VatReturnsOfYear = {
       filedOn: null,
       payableCents: null,
       setOff: false,
+      setsOff: false,
     },
     {
       key: '2026-09',
@@ -143,6 +149,7 @@ const year: VatReturnsOfYear = {
       filedOn: null,
       payableCents: null,
       setOff: false,
+      setsOff: false,
     },
     {
       key: '2026-10',
@@ -154,6 +161,7 @@ const year: VatReturnsOfYear = {
       filedOn: null,
       payableCents: null,
       setOff: false,
+      setsOff: false,
     },
     {
       key: '2026-11',
@@ -165,6 +173,7 @@ const year: VatReturnsOfYear = {
       filedOn: null,
       payableCents: null,
       setOff: false,
+      setsOff: false,
     },
   ],
 }
@@ -327,6 +336,11 @@ describe('a VAT return', () => {
       /rechnet die Sondervorauszahlung an, eingetragen ist noch keine/,
     ],
     [
+      'the prepayment that can no longer be entered, also once handed in',
+      { prepaymentClosed: true },
+      /Nachtragen lässt sie sich nicht mehr/,
+    ],
+    [
       'the difference',
       { differs: true, roundingCents: -5_000 },
       /Im Journal stehen 50,00\s€ weniger Umsatzsteuer/,
@@ -360,16 +374,95 @@ describe('a VAT return', () => {
         /Zahlung von früher steht noch nicht im Journal.*nichts\s+übertragen/s,
       ),
     ).toBeTruthy()
+    // The server would not take it either.
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Abgabe vermerken' }).disabled,
+    ).toBe(true)
   })
 
   it('says where it should set a special prepayment off that nobody entered', async () => {
     serverSays('GET', '/vat-returns/2026-09', { ...view, prepaymentMissing: true })
     shown(<VatReturnScreen />)
     expect(
+      (await screen.findByRole<HTMLButtonElement>('button', { name: 'Abgabe vermerken' })).disabled,
+    ).toBe(true)
+    expect(
       await screen.findByText(
         /rechnet die Sondervorauszahlung für 2026 an, eingetragen ist noch keine/,
       ),
     ).toBeTruthy()
+  })
+
+  it('is handed in without the special prepayment where it can no longer be entered', async () => {
+    serverSays('GET', '/vat-returns/2026-09', {
+      ...view,
+      prepaymentMissing: true,
+      prepaymentClosed: true,
+    })
+    shown(<VatReturnScreen />)
+    expect(await screen.findByText(/lässt sie sich nicht mehr nachtragen/)).toBeTruthy()
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Abgabe vermerken' }).disabled,
+    ).toBe(false)
+  })
+
+  it('offers no filing of a period the business returns no return for', async () => {
+    serverSays('GET', '/vat-returns/2026-09', { ...view, due: false })
+    shown(<VatReturnScreen />)
+    expect(
+      (await screen.findByRole<HTMLButtonElement>('button', { name: 'Abgabe vermerken' })).disabled,
+    ).toBe(true)
+  })
+
+  it('says where a return handed in leaves out the special prepayment it sets off by now', async () => {
+    serverSays('GET', '/vat-returns/2026-09', {
+      ...view,
+      state: 'filed',
+      filed: { on: '2026-10-10', by: null, at: '2026-10-10T09:00:00.000Z' },
+      prepaymentLeftOut: { cents: 90_000 },
+    })
+    shown(<VatReturnScreen />)
+    expect(await screen.findByText(/ohne die Sondervorauszahlung von 900,00\s€/)).toBeTruthy()
+    expect(
+      await csvOf(
+        { ...view, prepaymentLeftOut: { cents: 90_000 } },
+        view.figures as NonNullable<typeof view.figures>,
+      ).text(),
+    ).toMatch(/900,00.*berichtigten Voranmeldung nachholen/)
+  })
+
+  it('says so as well where nobody entered the special prepayment it sets off by now', async () => {
+    serverSays('GET', '/vat-returns/2026-09', {
+      ...view,
+      state: 'filed',
+      filed: { on: '2026-10-10', by: null, at: '2026-10-10T09:00:00.000Z' },
+      prepaymentLeftOut: { cents: null },
+    })
+    shown(<VatReturnScreen />)
+    expect(
+      await screen.findByText(
+        /eingetragen ist noch keine\. Bitte unter.*berichtigten Voranmeldung nachholen, Kennzahl 39/,
+      ),
+    ).toBeTruthy()
+    expect(
+      await csvOf(
+        { ...view, prepaymentLeftOut: { cents: null } },
+        view.figures as NonNullable<typeof view.figures>,
+      ).text(),
+    ).toMatch(
+      /eingetragen ist noch keine: bitte unter Einstellungen.*berichtigten Voranmeldung nachholen, Kennzahl 39/,
+    )
+  })
+
+  it('keeps saying so once it is handed in without it', async () => {
+    serverSays('GET', '/vat-returns/2026-09', {
+      ...view,
+      state: 'filed',
+      filed: { on: '2026-10-10', by: null, at: '2026-10-10T09:00:00.000Z' },
+      prepaymentClosed: true,
+    })
+    shown(<VatReturnScreen />)
+    expect(await screen.findByText(/lässt sie sich nicht mehr nachtragen/)).toBeTruthy()
   })
 
   it('is handed in with what the screen showed, and on a day after its period', async () => {

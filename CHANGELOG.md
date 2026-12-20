@@ -44,12 +44,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Einkäufe in der EU mit der Steuer, die der Betrieb selbst schuldet (#1325). Eine Eingangsrechnung kennt jetzt
   „EU-Einkauf“ zu 19 % und 7 % für Ware und „EU-Leistung“ für Software, Werbung und Ähnliches. OpenGewerk bucht die
   Steuer auf beiden Seiten, als Schuld und als Vorsteuer, und beim Kleinunternehmer als Teil des Aufwands. In der
-  Voranmeldung stehen sie in ihren eigenen Kennzahlen: 89, 93 und 61 für Ware, 46, 47 und 67 für Leistungen. Bisher fehlte
-  die Erwerbsteuer in den Büchern, und eine Leistung aus der EU ließ sich nur wie eine Bauleistung eintragen und
-  stand dann in der falschen Zeile. Eine E-Rechnung mit der Kategorie K lässt sich ohne Tippen erfassen; den Satz schlägt
-  OpenGewerk vor, denn auf der Rechnung steht er nicht. Die Migration 0201 bringt die drei neuen Arten, ihre
+  Voranmeldung stehen sie in ihren eigenen Kennzahlen: 89, 93 und 61 für Ware, 46, 47 und 67 für Leistungen. Bisher
+  fehlte die Erwerbsteuer in den Büchern, und eine Leistung aus der EU ließ sich nur wie eine Bauleistung eintragen und
+  stand dann in der falschen Zeile. Eine E-Rechnung mit der Kategorie K lässt sich ohne Tippen erfassen; den Satz
+  schlägt OpenGewerk vor, denn auf der Rechnung steht er nicht. Die Migration 0201 bringt die drei neuen Arten, ihre
   Rücknahme hält an, solange eine Rechnung eine davon hat. Einschränkung: Stehen Ware und Leistung auf einer Rechnung,
-  zählt die Steuer für beide am Tag der Leistung, bei der Ware also höchstens einen Monat zu früh.
+  zählt die Steuer für beide am Tag der Leistung, bei der Ware also höchstens einen Monat zu früh. Ware zum
+  Nullsteuersatz, etwa für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert steht in
+  Kennzahl 90 der Voranmeldung (#1347).
 - Eingangsrechnungen bar aus der Kasse bezahlen (#1324). Wer im Baumarkt Schrauben bar bezahlt, konnte die Rechnung
   bisher erfassen, aber nicht aus der Kasse bezahlen, und das Kassenbuch stimmte nicht mit der Kasse überein. Jetzt
   fragt die Zahlung, ob über die Bank oder bar bezahlt wurde, und das Kassenbuch bekommt die Zeile mit Lieferant und

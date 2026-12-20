@@ -79,6 +79,7 @@ describe('an incoming invoice', () => {
     [{ positions: [{ ...position, taxCents: 700 }] }, /passt nicht zum Satz/],
     [{ positions: [{ ...position, tax: 'reverse_charge' }] }, /keine Umsatzsteuer aus/],
     [{ positions: [{ ...position, tax: 'eu_standard' }] }, /gehört diese Auswahl nicht dazu/],
+    [{ positions: [{ ...position, tax: 'eu_zero' }] }, /Nullsteuersatz weist/],
     [{ positions: [{ ...position, tax: 'none' }] }, /steht auch keine/],
     [{ discounts: [{ until: '2026-10-01', hundredths: 200, baseCents: null }] }, /Skontofrist/],
     [
@@ -195,6 +196,9 @@ describe('the account of a part', () => {
     expect(refused('3425', 'eu_standard')).toBeNull()
     expect(refused('3420', 'eu_reduced')).toBeNull()
     expect(refused('3123', 'eu_service')).toBeNull()
+    // At the zero rate no account reckons a tax: one for goods from the EU would book 19 %.
+    expect(refused('3100', 'eu_zero')).toBeNull()
+    expect(refused('3425', 'eu_zero')).toMatch(/rechnet seine Steuer selbst/)
     expect(refused('3120', 'eu_service')).toMatch(/rechnet seine Steuer selbst/)
     expect(refused('3123', 'reverse_charge')).toMatch(/rechnet seine Steuer selbst/)
     // Both accounts for goods from the EU reckon one kind of tax, each at its own rate.

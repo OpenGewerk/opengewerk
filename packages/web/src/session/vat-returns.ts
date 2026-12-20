@@ -31,6 +31,8 @@ export interface VatReturnsOfYear {
     readonly payableCents: number | null
     /** Whether it was handed in with the special prepayment set off: no later one is. */
     readonly setOff: boolean
+    /** Whether it is the one that sets the special prepayment off, by the settings as they are. */
+    readonly setsOff: boolean
   })[]
 }
 
@@ -57,7 +59,19 @@ export interface VatReturnView extends PeriodView {
   /** Whether it owes tax as a recipient, which a small business returns as well. */
   readonly owesAsRecipient: boolean
   /** Whether it would set the special prepayment of the year off, and none is entered. */
+  /** Whether the business returns this period at all, as the list has it: the server takes no other. */
+  readonly due: boolean
   readonly prepaymentMissing: boolean
+  /**
+   * Whether it sets one off that is not entered and can no longer be, for one of
+   * a later year is: it goes into ELSTER by hand, also once handed in so.
+   */
+  readonly prepaymentClosed: boolean
+  /**
+   * Handed in without a special prepayment it sets off by now: for a corrected
+   * return in ELSTER. The cents are null where none is entered yet.
+   */
+  readonly prepaymentLeftOut: { readonly cents: number | null } | null
   /** Whether a payment from before the journal is still to be booked, and may be missing here. */
   readonly paymentPending: boolean
   readonly figures: VatFigures | null

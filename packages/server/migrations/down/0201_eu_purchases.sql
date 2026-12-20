@@ -6,7 +6,7 @@
 LOCK TABLE "incoming_invoice_positions" IN ACCESS EXCLUSIVE MODE;--> statement-breakpoint
 DO $$
 BEGIN
-	IF EXISTS (SELECT 1 FROM "incoming_invoice_positions" WHERE "tax" in ('eu_standard', 'eu_reduced', 'eu_service')) THEN
+	IF EXISTS (SELECT 1 FROM "incoming_invoice_positions" WHERE "tax" in ('eu_standard', 'eu_reduced', 'eu_zero', 'eu_service')) THEN
 		RAISE EXCEPTION 'Es gibt Eingangsrechnungen mit einem Einkauf in der EU. Die Rücknahme von 0201 bricht ab.';
 	END IF;
 END
