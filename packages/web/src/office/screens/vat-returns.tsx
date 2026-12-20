@@ -340,7 +340,7 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
       ) : null}
       {shown && view.prepaymentMissing ? (
         <NoteBox tone="waiting" icon={TriangleAlert}>
-          {`Diese Voranmeldung rechnet die Sondervorauszahlung für ${view.from.slice(0, 4)} an, eingetragen ist noch keine. Das geht unter „Einstellungen“, „Steuern“. Wer keine gezahlt hat, trägt dort 0 ein.`}
+          {`Diese Voranmeldung rechnet die Sondervorauszahlung für ${view.from.slice(0, 4)} an, eingetragen ist noch keine. Das geht unter „Einstellungen“, „Steuern“. Wer keine gezahlt hat, trägt dort 0 ein. Vorher lässt sich die Abgabe nicht vermerken.`}
         </NoteBox>
       ) : null}
       {shown ? <Figures figures={figures} /> : null}

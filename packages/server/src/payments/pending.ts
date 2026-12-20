@@ -1,6 +1,6 @@
 import { type IsoDate, receivesPayments, type TenantId } from '@opengewerk/domain'
 import { type Database, everyTenant, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, eq, isNull, lte } from 'drizzle-orm'
+import { and, eq, isNull, gte, lte } from 'drizzle-orm'
 
 import { documents, paymentAllocations, payments } from '../database/schema/index.js'
 import { bookPendingPayments, completeOldSplits } from './payments.js'
@@ -48,12 +48,17 @@ export async function bookPendingPaymentsEverywhere(
 }
 
 /**
- * Whether a payment from before the journal, received until a day, is not
+ * Whether a payment from before the journal, received until a day (and from
+ * one, where given), is not
  * booked yet (`bookPendingPayments`): what is read off the journal may miss
  * it. The start of the server tries again each time, and one that keeps failing
  * says why in the log of the server.
  */
-export async function paymentsPending(tx: TenantTransaction, until: IsoDate): Promise<boolean> {
+export async function paymentsPending(
+  tx: TenantTransaction,
+  until: IsoDate,
+  from?: IsoDate,
+): Promise<boolean> {
   const [waiting] = await tx
     .select({ id: payments.id })
     .from(payments)
@@ -62,6 +67,7 @@ export async function paymentsPending(tx: TenantTransaction, until: IsoDate): Pr
         eq(payments.journal, 'pending'),
         isNull(payments.reversedAt),
         lte(payments.receivedOn, until),
+        from === undefined ? undefined : gte(payments.receivedOn, from),
       ),
     )
     .limit(1)
@@ -76,7 +82,11 @@ export async function paymentsPending(tx: TenantTransaction, until: IsoDate): Pr
  * invoice that takes payments gets one; to another the start never gives it,
  * and nothing is missing that would come.
  */
-export async function splitsPending(tx: TenantTransaction, until: IsoDate): Promise<boolean> {
+export async function splitsPending(
+  tx: TenantTransaction,
+  until: IsoDate,
+  from?: IsoDate,
+): Promise<boolean> {
   // The kinds there are, not the rows: a limit would keep one that counts out.
   const rows = await tx
     .selectDistinct({ kind: documents.kind })
@@ -88,6 +98,7 @@ export async function splitsPending(tx: TenantTransaction, until: IsoDate): Prom
         eq(payments.journal, 'outside'),
         isNull(payments.reversedAt),
         lte(payments.receivedOn, until),
+        from === undefined ? undefined : gte(payments.receivedOn, from),
         eq(paymentAllocations.kind, 'invoice'),
         isNull(paymentAllocations.split),
         eq(documents.status, 'issued'),

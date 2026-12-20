@@ -565,6 +565,23 @@ describe('the periods of a business', () => {
     expect(await missing(quarterly, '2026-Q4')).toBe(false)
   })
 
+  it('take no return that would set off a special prepayment nobody entered', async () => {
+    const of = await business('Elektro Vorauszahlung Fehlt GmbH')
+    const filing = async (status: number) =>
+      call('post', '/vat-returns/2026-06/filing', of.owner, status, {
+        filedOn: '2026-08-10',
+        figures: await readOff(of, '2026-06'),
+      })
+
+    // Given up in the summer, June sets it off.
+    await set(of, 'vat_return.extension', 1)
+    await set(of, 'vat_return.extension', 0, '2026-07-01')
+    expect(said(await filing(422))).toContain('eingetragen ist noch keine')
+    // Nothing paid is an answer as well.
+    await set(of, 'vat_return.special_prepayment_cents', 0)
+    await filing(201)
+  })
+
   it('leave no month out where the rhythm changes within a quarter', async () => {
     const monthly = await business('Elektro Wechsel Monat GmbH', { months: 3 })
     const quarterly = await business('Elektro Wechsel Quartal GmbH')
@@ -855,6 +872,37 @@ describe('a VAT return handed in', () => {
         splitsPending(tx, '2026-05-20' as IsoDate),
       ),
     ).toBe(false)
+  })
+
+  it('warns in a statement only of payments of its year', async () => {
+    const of = await business('Elektro Vorjahr GmbH', { cash: true })
+    const seen = async () =>
+      ((await call('get', '/income-statements/2026', of.owner, 200)) as { pending: boolean })
+        .pending
+    const received = async (on: string, journal: 'pending' | 'outside') =>
+      (
+        await admin.query<{ id: string }>(
+          `insert into payments (tenant_id, customer_id, amount_cents, received_on, journal)
+             values ($1, $2, 11900, $3, $4) returning id`,
+          [of.id, of.customer, on, journal],
+        )
+      ).rows[0]?.id
+
+    // Money of December counts in that year, and is missing from no statement of the next.
+    await received('2025-12-20', 'pending')
+    expect(await seen()).toBe(false)
+
+    const { id } = await invoice(of, [{ cents: 10_000 }])
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ($1, $2, 'invoice', $3, 11900, '2025-12-21')`,
+      [of.id, await received('2025-12-21', 'outside'), id],
+    )
+    expect(await seen()).toBe(false)
+
+    // Of January it is missing.
+    await received('2026-01-05', 'pending')
+    expect(await seen()).toBe(true)
   })
 
   it('waits for a change of the rhythm that is written beside it', async () => {
