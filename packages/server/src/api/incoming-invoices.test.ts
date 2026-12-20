@@ -18,6 +18,7 @@ import {
 } from '../database/test-database.js'
 import { untilWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
+import { taskStillDue } from '../notifications/notify.js'
 import { ublInvoice } from '../purchase/test-received.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -544,6 +545,31 @@ describe('the paper of an incoming invoice', () => {
     ).rejects.toMatchObject({ code: '23514' })
   })
 
+  it('waits for its invoice before it writes anything, as every step of an invoice does', async () => {
+    const { id } = await entered()
+    const other = await admin.connect()
+
+    try {
+      await other.query('begin')
+      await other.query('select 1 from incoming_invoices where id = $1 for update', [id])
+
+      const sent = sendFile(
+        `/incoming-invoices/${id}/file?version=1`,
+        `${pdf} gewartet`,
+        'x.pdf',
+      ).then(({ status }) => status)
+
+      await untilWaiting(admin, sent)
+      // Whoever holds the invoice writes on: that would wait for the file in turn.
+      await other.query('update suppliers set name = name where id = $1', [supplier])
+      await other.query('commit')
+      expect(await sent).toBe(201)
+    } finally {
+      await other.query('rollback')
+      other.release()
+    }
+  })
+
   it('rolls back the file and upload rows when there is no such invoice', async () => {
     const counts = async () =>
       (
@@ -988,6 +1014,45 @@ describe('an incoming invoice paid', () => {
     expect(await balances()).toEqual({})
   })
 
+  it('may be cancelled in any order where the holidays were set anew since', async () => {
+    const holidays = async (state: string) => {
+      await admin.query('delete from holiday_settings where tenant_id = $1', [north.id])
+      await admin.query('insert into holiday_settings (tenant_id, state) values ($1, $2)', [
+        north.id,
+        state,
+      ])
+    }
+
+    // The 18th of November is a day off in Saxony, and the discount goes on for a day.
+    await holidays('DE-SN')
+
+    try {
+      const { id } = await approved({ discounts: [{ until: '2026-11-18', hundredths: 200 }] })
+      const pay = async (version: number, amountCents: number, discountCents: number) =>
+        String(
+          (
+            await call('post', `/incoming-invoices/${id}/payments`, 201, {
+              version,
+              paidOn: '2026-11-19',
+              amountCents,
+              discountCents,
+            })
+          )['id'],
+        )
+      const payments = [await pay(2, 58_310, 1_190), await pay(3, 58_310, 1_190)]
+
+      await holidays('DE-BY')
+
+      for (const payment of payments) {
+        await call('post', `/incoming-invoices/${id}/payments/${payment}/cancellation`, 200)
+      }
+
+      expect(await one(id)).toMatchObject({ openCents: 119_000 })
+    } finally {
+      await admin.query('delete from holiday_settings where tenant_id = $1', [north.id])
+    }
+  })
+
   it('requires cancelling the payment that took the shared discount first', async () => {
     const { id } = await approved()
     const pay = (version: number, amountCents: number, discountCents: number) =>
@@ -1184,9 +1249,17 @@ describe('the deadline of an invoice to pay', () => {
           (row) => row['id'] === id,
         )
 
+      // Said alike in what to pay, in the list and on the invoice itself.
+      const listed = async () =>
+        ((await call('get', '/incoming-invoices', 200))['invoices'] as Body[])[0]
+
       expect(await proposed()).toMatchObject({ payBy: '2026-11-19', overdue: false })
+      expect(await listed()).toMatchObject({ id, overdue: false })
+      expect(await one(id)).toMatchObject({ overdue: false })
       vi.setSystemTime(new Date('2026-11-20T09:00:00Z'))
       expect(await proposed()).toMatchObject({ payBy: '2026-11-19', overdue: true })
+      expect(await listed()).toMatchObject({ id, overdue: true })
+      expect(await one(id)).toMatchObject({ overdue: true })
     } finally {
       await admin.query('delete from holiday_settings where tenant_id = $1', [north.id])
     }
@@ -1252,6 +1325,9 @@ describe('the deadline of an invoice to pay', () => {
       .set('x-test-identity', owner)
       .send({ responsibleUserId: 'pay-tech' })
       .expect(422)
+      .expect(({ body }) => {
+        expect(said(body as Body)).toContain('darf nicht sehen, worum es bei dieser Frist geht')
+      })
     // Nor to the person of the settings, once nobody in particular answers for it.
     await request(app.getHttpServer())
       .patch(`/deadlines/${String(deadline?.['id'])}`)
@@ -1259,6 +1335,23 @@ describe('the deadline of an invoice to pay', () => {
       .send({ responsibleUserId: null })
       .expect(200)
     expect(await pulled(true)).toMatchObject({ assigneeUserId: 'pay-owner' })
+
+    // The mail of the day it is due names the same, and goes to nobody without the right either.
+    const mailed = () =>
+      database.forTenant({ tenantId: north.id }, (tx) =>
+        taskStillDue(tx, north.id, {
+          kind: 'task_due',
+          taskId: String(taskId) as never,
+          dueOn: '2026-10-26',
+        }),
+      )
+    const given = (userId: string) =>
+      admin.query('update tasks set assignee_user_id = $1 where id = $2', [userId, taskId])
+
+    expect(await mailed()).toMatchObject({ assignee: 'pay-owner' })
+    await given('pay-tech')
+    expect(await mailed()).toBeNull()
+    await given('pay-owner')
 
     // An older payment task may outlive its deadline after the due date moves.
     await admin.query(
@@ -1268,12 +1361,21 @@ describe('the deadline of an invoice to pay', () => {
     await admin.query('update deadlines set task_id = null where task_id = $1', [taskId])
     expect(await pulled(true)).toMatchObject({ title: 'Lieferant bezahlen: Müller, R-4711' })
     expect(await pulled(false)).toBeUndefined()
+    await given('pay-tech')
+    expect(await mailed()).toBeNull()
   })
 
   it('opens again once a payment is taken back, also where it was marked done by hand', async () => {
     vi.setSystemTime(new Date('2026-10-23T09:00:00Z'))
 
-    const { id } = await approved({ dueOn: '2026-10-26', discounts: [] })
+    // All on one day, the invoice too: no day tells the engine that it is owed again.
+    const { id } = await approved({
+      issuedOn: '2026-10-23',
+      suppliedOn: '2026-10-23',
+      receivedOn: '2026-10-23',
+      dueOn: '2026-10-26',
+      discounts: [],
+    })
     const run = () => runDeadlinesOf({ database }, north.id, new Date())
     const found = async () =>
       (

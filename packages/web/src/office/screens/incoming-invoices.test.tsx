@@ -72,6 +72,7 @@ const row: IncomingInvoiceRow = {
   state: 'entered',
   version: 3,
   openCents: null,
+  overdue: false,
 }
 
 const view: IncomingInvoiceView = {
@@ -218,7 +219,9 @@ describe('the invoices of suppliers', () => {
     serverSays('GET', '/incoming-invoices?page=0', {
       invoices: [
         row,
-        { ...row, id: 'i-2', state: 'approved', openCents: 15_245, dueOn: '2026-10-08' },
+        { ...row, id: 'i-2', state: 'approved', openCents: 15_245, overdue: true },
+        // Due on a day off before today: the server says whether the day after it is over.
+        { ...row, id: 'i-6', state: 'approved', openCents: 15_245, dueOn: '2026-10-08' },
         { ...row, id: 'i-3', state: 'approved', openCents: 0 },
         { ...row, id: 'i-4', state: 'approved', openCents: 15_245, creditNote: true, dueOn: null },
         { ...row, id: 'i-5', state: 'rejected' },
@@ -234,6 +237,7 @@ describe('the invoices of suppliers', () => {
     expect(rows.slice(1).map(said)).toEqual([
       expect.stringMatching(/RG-88123.*152,45 €Zu prüfen$/),
       expect.stringMatching(/152,45 €152,45 €Überfällig$/),
+      expect.stringMatching(/152,45 €152,45 €Freigegeben$/),
       expect.stringMatching(/152,45 €0,00 €Bezahlt$/),
       expect.stringMatching(/Gutschrift.*ohne-152,45 €-152,45 €Freigegeben$/),
       expect.stringMatching(/Abgelehnt$/),
@@ -469,10 +473,13 @@ describe('entering an invoice', () => {
     await person.type(await input(/^Leistung am/), '2020-12-31')
     expect(tax().value).toBe('16,00')
 
+    // Typed, though it says what the form proposed.
     await person.clear(tax())
-    await person.type(tax(), '15,99')
+    await person.type(tax(), '16,00')
     await person.clear(await input(/^Leistung am/))
-    expect(tax().value).toBe('15,99')
+    expect(tax().value).toBe('16,00')
+    await person.type(await input(/^Netto/), '{Backspace}1')
+    expect(tax().value).toBe('19,00')
   })
 
   it('changes one with the count its form was opened with', async () => {

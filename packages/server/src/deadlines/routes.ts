@@ -8,7 +8,7 @@ import type {
   TaskId,
   TenantId,
 } from '@opengewerk/domain'
-import { endsWithItsRecord, type Identity, isAllowed } from '@opengewerk/domain'
+import { endsWithItsRecord, type Identity } from '@opengewerk/domain'
 import {
   type DeadlineEntry,
   type DeadlineKindEntry,
@@ -22,7 +22,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { ApplicationDeadlineColumns } from '../database/schema/deadlines.js'
 import { customers, deadlines, tasks } from '../database/schema/index.js'
 import { type DeadlineRow, taskOfTheDay, waitsForTheDay } from './engine.js'
-import { mayAnswer, rightOfKind } from './may-answer.js'
+import { kindsHiddenFrom, mayAnswer } from './may-answer.js'
 import { deadlineKinds } from './registry.js'
 
 /** One deadline as the office of a business reads it in the list "Fristen". */
@@ -135,10 +135,7 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
   kindFields: (kind) => ({ trade: kind.trade }),
   // Whoever may not read what a deadline is about sees none of it, and does
   // not answer for it either: the task it makes names the same.
-  hiddenFrom: (identity) =>
-    [...rightOfKind]
-      .filter(([, right]) => !isAllowed(identity as Pick<Identity, 'rights'>, right))
-      .map(([kind]) => kind),
+  hiddenFrom: (identity) => kindsHiddenFrom(identity as Pick<Identity, 'rights'>),
   mayAnswer,
   afterResponsible: handTaskOn,
   // The next inspection counts from the day of this one (#1307), which the
@@ -172,6 +169,8 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
     }
   },
   sentences: {
+    outsideThePlace:
+      'Diese Person darf nicht sehen, worum es bei dieser Frist geht. Bitte jemanden wählen, der es darf.',
     notAColleague:
       'Die Person aus responsibleUserId arbeitet nicht in diesem Betrieb oder ist gesperrt.',
   },

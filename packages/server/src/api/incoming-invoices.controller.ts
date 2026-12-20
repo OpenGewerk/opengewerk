@@ -127,7 +127,7 @@ export class IncomingInvoicesController {
     }
 
     return this.database.readingTenant(identity, (tx) =>
-      incomingInvoicesOf(tx, Number(asked), wanted),
+      incomingInvoicesOf(tx, Number(asked), wanted, todayInGermany()),
     )
   }
 
@@ -186,7 +186,9 @@ export class IncomingInvoicesController {
   @RequiresPermission('incoming_invoice.read')
   async one(@CurrentIdentity() identity: RequestIdentity, @Param('invoiceId') invoiceId: string) {
     const invoice = await answered(() =>
-      this.database.readingTenant(identity, (tx) => incomingInvoice(tx, invoiceId)),
+      this.database.readingTenant(identity, (tx) =>
+        incomingInvoice(tx, invoiceId, todayInGermany()),
+      ),
     )
 
     // Whether a paper put to it is checked for viruses, for whoever is about to (#340).
@@ -250,18 +252,11 @@ export class IncomingInvoicesController {
     )
 
     return answered(() =>
-      this.database.forTenant(identity, async (tx) => {
-        await fileRowFor(tx, identity.tenantId, blob, file.mediaType)
-
-        const attached = await attachIncomingFile(tx, invoiceId, Number(version), file)
-
-        // Within the transaction: the file it wrote goes with it.
-        if (attached === null) {
-          throw new NotFoundException(gone)
-        }
-
-        return attached
-      }),
+      this.database.forTenant(identity, (tx) =>
+        attachIncomingFile(tx, invoiceId, Number(version), file, () =>
+          fileRowFor(tx, identity.tenantId, blob, file.mediaType),
+        ),
+      ),
     )
   }
 
@@ -269,7 +264,9 @@ export class IncomingInvoicesController {
   @RequiresPermission('incoming_invoice.read')
   async file(@CurrentIdentity() identity: RequestIdentity, @Param('invoiceId') invoiceId: string) {
     const invoice = await answered(() =>
-      this.database.readingTenant(identity, (tx) => incomingInvoice(tx, invoiceId)),
+      this.database.readingTenant(identity, (tx) =>
+        incomingInvoice(tx, invoiceId, todayInGermany()),
+      ),
     )
 
     if (invoice.fileSha256 === null || invoice.fileName === null) {

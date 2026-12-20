@@ -1190,9 +1190,7 @@ export const openPayables: SourceQuery<DeadlineValues> = async (tx, only) =>
           {
             sourceId: invoice.id,
             sourceLabel: `${invoice.supplierName}, ${invoice.number}`,
-            // Counted anew once a payment is taken back: marked done by hand
-            // before, the deadline would stay so while the invoice is owed again.
-            anchorOn: invoice.owedAgainOn ?? (invoice.issuedOn as IsoDate),
+            anchorOn: invoice.issuedOn as IsoDate,
             namedDueOn: invoice.payBy,
             naturalUserId: null,
             values: aboutNoCustomer,

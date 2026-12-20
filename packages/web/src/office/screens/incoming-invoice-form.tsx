@@ -117,6 +117,8 @@ interface Part {
   readonly tax: IncomingTax
   readonly net: string
   readonly taxed: string
+  /** Whether the tax is the proposal of the form, which follows the day and the net amount. */
+  readonly proposed: boolean
   readonly jobId: string
 }
 
@@ -144,6 +146,8 @@ function partsOf(start: IncomingInvoiceForm, before: IncomingInvoiceView | null)
     tax: position.tax,
     net: position.netCents === null ? '' : centsAsInput(position.netCents),
     taxed: position.taxCents === null ? '' : centsAsInput(position.taxCents),
+    // As the invoice shows it.
+    proposed: false,
   })
 
   if (before !== null) {
@@ -169,6 +173,7 @@ function partsOf(start: IncomingInvoiceForm, before: IncomingInvoiceView | null)
           tax: 'standard',
           net: '',
           taxed: '',
+          proposed: true,
           jobId: '',
         },
       ]
@@ -262,11 +267,7 @@ function InvoiceForm({
     const at = ratesOf(issued, supplied)
 
     setParts((all) =>
-      all.map((part) =>
-        part.taxed === taxOn(part.net, part.tax)
-          ? { ...part, taxed: taxOn(part.net, part.tax, at) }
-          : part,
-      ),
+      all.map((part) => (part.proposed ? { ...part, taxed: taxOn(part.net, part.tax, at) } : part)),
     )
   }
   const positions: readonly IncomingPosition[] = parts.map((part) => ({
@@ -484,6 +485,7 @@ function InvoiceForm({
                         tax,
                         account: start.proposed?.[tax] ?? part.account,
                         taxed: taxOn(part.net, tax),
+                        proposed: true,
                       })
                     }}
                   />
@@ -514,6 +516,7 @@ function InvoiceForm({
                       change(part.key, {
                         net: event.target.value,
                         taxed: taxOn(event.target.value, part.tax),
+                        proposed: true,
                       })
                     }}
                   />
@@ -524,7 +527,7 @@ function InvoiceForm({
                     disabled={part.tax === 'reverse_charge' || part.tax === 'none'}
                     value={part.taxed}
                     onChange={(event) => {
-                      change(part.key, { taxed: event.target.value })
+                      change(part.key, { taxed: event.target.value, proposed: false })
                     }}
                   />
                   <SelectField
@@ -564,6 +567,7 @@ function InvoiceForm({
                       tax: 'standard',
                       net: '',
                       taxed: '',
+                      proposed: true,
                       jobId: all.at(-1)?.jobId ?? '',
                     },
                   ])

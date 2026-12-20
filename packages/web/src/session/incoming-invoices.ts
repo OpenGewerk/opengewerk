@@ -32,6 +32,8 @@ export interface IncomingInvoiceRow {
   readonly version: number
   /** What is left to pay, or null while nothing is owed yet, or no more. */
   readonly openCents: number | null
+  /** Whether its day to pay is over: due on a day off, that is the next working day. */
+  readonly overdue: boolean
 }
 
 /** An approved invoice in the order to pay them. */
@@ -40,7 +42,6 @@ export interface ProposedPayment extends IncomingInvoiceRow {
   readonly discountCents: number
   readonly discountUntil: IsoDate | null
   readonly payBy: IsoDate | null
-  readonly overdue: boolean
 }
 
 export interface IncomingPaymentView {

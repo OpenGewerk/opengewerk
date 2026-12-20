@@ -205,6 +205,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Zuständig für eine Frist kann nur noch jemand sein, der sehen darf, worum es geht (#338). Das gilt für Zahlungen an
+  Lieferanten, überfällige Rechnungen, Auskunfts- und Löschanfragen und die Löschfristen. Steht in den Einstellungen
+  jemand ohne das passende Recht, übergeht OpenGewerk die Person und nimmt den Nächsten, zuletzt den Inhaber. Bisher
+  bekam so jemand eine Aufgabe, deren Frist ihm die Liste nicht zeigt.
 - Die Meldung eines Funds des Virenscanners per Mail und Push ist robuster (#1303). Mail und Push aller Inhaber
   starten nebeneinander, damit kein Push hinter einer wartenden Mail kurz vor Mitternacht verfällt. Lässt sich der Name
   des Absenders nicht lesen, steht in Aufgabe und Mail „Jemand“, statt dass die Meldung ganz ausfällt. Ein Betrieb ohne
@@ -395,6 +399,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Eine Aufgabe, deren Frist jemand nicht sehen darf, kommt nicht mehr auf sein Gerät und nicht mehr als Mail am Tag der
+  Fälligkeit (#338). Bisher stand die Aufgabe „Auskunft beantworten“ mit dem Tag der Anfrage auch beim Büro, dem die Liste
+  der Fristen sie verbirgt. Den Namen der Person nannte sie nicht.
 - Vite 8.4.4 statt 8.3.3. Bis 8.3.6 konnte eine Anfrage an den Entwicklungsserver fremden Code ausführen
   (GHSA-p4f5-76q4-ffq7), wenn jemand ihn mit `--host` oder `server.host` ins Netz gestellt hat. OpenGewerk selbst
   startet ihn nie so, und das Abbild enthält Vite nicht. Betroffen sein konnte nur, wer am Code arbeitet. Dazu `semver`

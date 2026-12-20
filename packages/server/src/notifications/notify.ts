@@ -49,7 +49,7 @@ import {
   sites,
   tasks,
 } from '../database/schema/index.js'
-import { mayAnswer } from '../deadlines/may-answer.js'
+import { kindsHiddenFrom, mayAnswer, rightsOf, tasksOfKinds } from '../deadlines/may-answer.js'
 import { deadlineKinds } from '../deadlines/registry.js'
 import { ensureShippedInstructions } from '../documents/instructions.js'
 import { contentOf, frozenContent, issuerOf } from '../documents/content.js'
@@ -516,7 +516,19 @@ export async function taskStillDue(
     return null
   }
 
-  return task
+  // Nor anybody who may not see what it is about, as on their device (#338).
+  const hidden = kindsHiddenFrom({
+    rights: (await rightsOf(tx, [task.assignee])).get(task.assignee) ?? [],
+  })
+  const [kept] =
+    hidden.length === 0
+      ? []
+      : await tx
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(and(eq(tasks.id, task.id), tasksOfKinds(hidden)))
+
+  return kept ? null : task
 }
 
 export async function taskDue(

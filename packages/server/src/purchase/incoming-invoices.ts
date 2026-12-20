@@ -52,6 +52,7 @@ import {
   incomingPayments,
 } from '../database/schema/incoming-invoices.js'
 import {
+  deadlines,
   jobs,
   journalEntries,
   journalLines,
@@ -60,6 +61,7 @@ import {
   suppliers,
 } from '../database/schema/index.js'
 import { parameterAt } from '../database/parameters.js'
+import { incomingPaymentKind } from '../deadlines/may-answer.js'
 
 /**
  * Incoming invoices (#338): entered from an e-invoice or a paper, approved and
@@ -363,12 +365,17 @@ export async function supplierOfReceived(
   return named.length === 1 ? (named[0]?.id ?? null) : null
 }
 
-/** The paper of an invoice nobody sent as an e-invoice, kept with it until it is decided. */
+/**
+ * The paper of an invoice nobody sent as an e-invoice, kept with it until it
+ * is decided. `keep` writes the row of the file, after the invoice is locked
+ * as every step of it locks it first.
+ */
 export async function attachIncomingFile(
   tx: TenantTransaction,
   id: string,
   version: unknown,
   file: { readonly sha256: string; readonly name: string },
+  keep: () => Promise<unknown>,
 ): Promise<{ readonly id: string } | null> {
   const row = await held(tx, id, version)
 
@@ -384,6 +391,7 @@ export async function attachIncomingFile(
     )
   }
 
+  await keep()
   await tx
     .update(incomingInvoices)
     .set({ fileSha256: file.sha256, fileName: file.name, version: row.version + 1 })
@@ -1007,23 +1015,31 @@ export async function cancelIncomingPayment(
   }
 
   // One paid later may have taken the discount this one earned and left out.
-  const remaining = (await livingPayments(tx, [invoice.id])).filter(
-    (each) => each.id !== payment.id,
-  )
+  // Where that fitted no more before, after the holidays were set anew, either goes.
+  const payments = await livingPayments(tx, [invoice.id])
+  const steps = incomingDiscountSteps(invoice, holidaysOf(await holidaySettingOf(tx)))
+  const covered = (counted: typeof payments) =>
+    incomingDiscountCovered({ grossCents: invoice.grossCents, steps, payments: counted })
 
-  if (
-    remaining.some((each) => each.discountCents > 0) &&
-    !incomingDiscountCovered({
-      grossCents: invoice.grossCents,
-      steps: incomingDiscountSteps(invoice, holidaysOf(await holidaySettingOf(tx))),
-      payments: remaining,
-    })
-  ) {
+  if (covered(payments) && !covered(payments.filter((each) => each.id !== payment.id))) {
     throw new IncomingInvoiceRefused(
       'Eine andere Zahlung hat das Skonto mitgenommen, das auf diese entfiel. Bitte zuerst die andere stornieren, dann diese.',
     )
   }
 
+  // Marked done by hand, its deadline would stay so while the invoice is owed
+  // again; dropped, the engine opens it anew. Ahead of the booking, for the
+  // engine takes the two in this order as well.
+  await tx
+    .update(deadlines)
+    .set({ status: 'dropped', closedBy: null, updatedAt: new Date() })
+    .where(
+      and(
+        eq(deadlines.kind, incomingPaymentKind),
+        eq(deadlines.sourceId, invoice.id as never),
+        eq(deadlines.status, 'done'),
+      ),
+    )
   await reversed(tx, identity.tenantId, payment.journalEntryId)
   await tx
     .update(incomingPayments)
@@ -1066,11 +1082,23 @@ async function openBy(
   )
 }
 
+/** The day an invoice is to be paid: due on a day off, on the next working day (section 193 BGB). */
+const payableUntil = (dueOn: string | null, holiday: (on: IsoDate) => boolean) =>
+  dueOn === null ? null : cashDiscountLastDay(dueOn as IsoDate, holiday)
+
+/** Whether that day is over, said alike in every list and on the invoice itself. */
+function isOverdue(dueOn: string | null, holiday: (on: IsoDate) => boolean, today: IsoDate) {
+  const until = payableUntil(dueOn, holiday)
+
+  return until !== null && until < today
+}
+
 /** A page of the invoices, the newest first, all of them or those in one state. */
 export async function incomingInvoicesOf(
   tx: TenantTransaction,
   page: number,
   state: InvoiceRow['state'] | null,
+  today: IsoDate,
 ) {
   const rows = await tx
     .select(listed)
@@ -1082,17 +1110,19 @@ export async function incomingInvoicesOf(
     .offset(page * incomingInvoicesPerPage)
   const shown = rows.slice(0, incomingInvoicesPerPage)
   const open = await openBy(tx, shown)
+  const holiday = holidaysOf(await holidaySettingOf(tx))
 
   return {
     invoices: shown.map((row) => ({
       ...row,
+      overdue: isOverdue(row.dueOn, holiday, today),
       openCents: row.state === 'approved' ? (open.get(row.id) ?? 0) : null,
     })),
     more: rows.length > incomingInvoicesPerPage,
   }
 }
 
-export async function incomingInvoice(tx: TenantTransaction, id: string) {
+export async function incomingInvoice(tx: TenantTransaction, id: string, today: IsoDate) {
   const [row] = isUuid(id)
     ? await tx
         .select({ invoice: incomingInvoices, supplierName: suppliers.name })
@@ -1134,13 +1164,16 @@ export async function incomingInvoice(tx: TenantTransaction, id: string) {
     .where(eq(incomingPayments.invoiceId, row.invoice.id))
     .orderBy(asc(incomingPayments.paidOn), asc(incomingPayments.createdAt))
 
+  const holiday = holidaysOf(await holidaySettingOf(tx))
+
   return {
     ...invoice,
     supplierName: row.supplierName,
+    overdue: isOverdue(invoice.dueOn, holiday, today),
     positions,
     payments,
     // Each discount with its last day and its cents, for the day of a payment.
-    discountSteps: incomingDiscountSteps(invoice, holidaysOf(await holidaySettingOf(tx))),
+    discountSteps: incomingDiscountSteps(invoice, holiday),
     openCents:
       invoice.state === 'approved'
         ? openOfIncoming(
@@ -1180,14 +1213,7 @@ export async function paymentProposal(tx: TenantTransaction, today: IsoDate, onl
     .as('settled')
   const openCents = sql<string>`${incomingInvoices.grossCents} - coalesce(${settled.cents}, 0)`
   const rows = await tx
-    .select({
-      ...listed,
-      openCents: openCents.mapWith(Number),
-      // The last day a payment on it was taken back: from then on it is owed anew.
-      owedAgainOn: sql<IsoDate | null>`(
-        select max((back.cancelled_at at time zone 'Europe/Berlin')::date)::text
-          from incoming_payments back where back.invoice_id = ${incomingInvoices.id})`,
-    })
+    .select({ ...listed, openCents: openCents.mapWith(Number) })
     .from(incomingInvoices)
     .innerJoin(suppliers, eq(suppliers.id, incomingInvoices.supplierId))
     .leftJoin(settled, eq(settled.invoiceId, incomingInvoices.id))
@@ -1209,8 +1235,7 @@ export async function paymentProposal(tx: TenantTransaction, today: IsoDate, onl
     .map((row) => {
       const steps = row.creditNote ? [] : incomingDiscountSteps(row, holiday)
       const discount = discountOnDay(steps, today)
-      // Due on a weekend or a holiday, it is paid on the next working day (section 193 BGB).
-      const due = row.dueOn === null ? null : cashDiscountLastDay(row.dueOn as IsoDate, holiday)
+      const due = payableUntil(row.dueOn, holiday)
 
       return {
         ...row,
@@ -1222,7 +1247,7 @@ export async function paymentProposal(tx: TenantTransaction, today: IsoDate, onl
         discountUntil: discount?.lastDay ?? null,
         // Due before the discount ends, it is paid by the day it is due.
         payBy: [discount?.lastDay ?? null, due].filter((day) => day !== null).toSorted()[0] ?? null,
-        overdue: due !== null && due < today,
+        overdue: isOverdue(row.dueOn, holiday, today),
       }
     })
     .sort((left, right) => (left.payBy ?? '9999').localeCompare(right.payBy ?? '9999'))

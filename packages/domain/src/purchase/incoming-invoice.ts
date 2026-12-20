@@ -337,25 +337,14 @@ export function positionProblem(
 
     const { kind } = rangeOf(chart, account)
 
-    if (kind !== 'expense' && kind !== 'asset') {
+    if (
+      kind !== 'expense' &&
+      !(
+        kind === 'asset' &&
+        boughtAssets[chart].some(([from, to]) => from <= account && account <= to)
+      )
+    ) {
       return `Auf das Konto ${account} gehört keine Eingangsrechnung, sondern auf ein Aufwandskonto oder eine Anlage.`
-    }
-
-    // The accounts of money and of claims are assets too, and no invoice goes there.
-    if (
-      (['cash', 'bank', 'transit', 'receivables'] as const).some(
-        (purpose) => accountFor(chart, purpose, day).number === account,
-      ) ||
-      inputVatPurposes.some((purpose) => accountFor(chart, purpose, day).number === account)
-    ) {
-      return `Auf das Konto ${account} bucht OpenGewerk selbst, eine Eingangsrechnung gehört dort nicht hin.`
-    }
-
-    if (
-      kind === 'asset' &&
-      !boughtAssets[chart].some(([from, to]) => from <= account && account <= to)
-    ) {
-      return `Das Konto ${account} ist eines für Geld, Forderungen oder die Vorsteuer. Eine Eingangsrechnung gehört auf ein Aufwandskonto oder eine Anlage.`
     }
 
     const automatic = automaticOf(chart, account, day)

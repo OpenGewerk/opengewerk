@@ -1,6 +1,6 @@
 import type { IncomingInvoiceState } from '@opengewerk/domain/incoming-invoice'
 import { Button, cardLink, Cell, Column, Status, TablePanel } from '@opengewerk/platform-web'
-import { date, euros, today } from '@opengewerk/platform-web/format'
+import { date, euros } from '@opengewerk/platform-web/format'
 import { Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
 import { type QueryClient, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
@@ -101,7 +101,7 @@ interface Asked {
 export function StandOf({
   invoice,
 }: {
-  readonly invoice: Pick<IncomingInvoiceRow, 'state' | 'openCents' | 'dueOn'>
+  readonly invoice: Pick<IncomingInvoiceRow, 'state' | 'openCents' | 'overdue'>
 }) {
   if (invoice.state !== 'approved') {
     const said: Readonly<Record<Exclude<IncomingInvoiceState, 'approved'>, ReactNode>> = {
@@ -117,7 +117,7 @@ export function StandOf({
     return <Status tone="done">Bezahlt</Status>
   }
 
-  return invoice.dueOn !== null && invoice.dueOn < today() ? (
+  return invoice.overdue ? (
     <Status tone="conflict">Überfällig</Status>
   ) : (
     <Status tone="done">Freigegeben</Status>
