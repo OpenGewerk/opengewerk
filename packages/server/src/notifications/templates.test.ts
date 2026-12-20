@@ -8,7 +8,7 @@ import {
 } from '@opengewerk/domain'
 import { describe, expect, it } from 'vitest'
 
-import { documentMessage, instanceUpdatedMessage } from './templates.js'
+import { documentMessage, instanceUpdatedMessage, leaveRequestPush } from './templates.js'
 
 /**
  * The message a document goes out with, as far as it names the document: the
@@ -179,6 +179,20 @@ describe('the message of the cancellation of a reminder (#1261)', () => {
     expect(sent.body).toContain('das Storno einer Mahnung MA-2026-0003 vom 21.09.2026.')
     expect(sent.body).not.toContain('über')
   })
+})
+
+describe('the push message about leave', () => {
+  it.each([
+    ['2031-12-22', '2031-12-23', '22.12. bis 23.12.2031'],
+    ['2031-12-27', '2032-01-04', '27.12.2031 bis 04.01.2032'],
+  ])(
+    'names the days from %s to %s, and both years over the turn of one',
+    (firstDay, lastDay, said) => {
+      expect(
+        leaveRequestPush({ firstDay, lastDay, startsAtNoon: false, endsAtNoon: false }).body,
+      ).toBe(said)
+    },
+  )
 })
 
 describe('the mail about an update of the instance (#1093)', () => {
