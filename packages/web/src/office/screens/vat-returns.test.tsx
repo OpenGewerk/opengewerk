@@ -439,13 +439,19 @@ describe('a VAT return', () => {
       prepaymentLeftOut: { cents: null },
     })
     shown(<VatReturnScreen />)
-    expect(await screen.findByText(/eingetragen ist noch keine\. Bitte unter/)).toBeTruthy()
+    expect(
+      await screen.findByText(
+        /eingetragen ist noch keine\. Bitte unter.*berichtigten Voranmeldung nachholen, Kennzahl 39/,
+      ),
+    ).toBeTruthy()
     expect(
       await csvOf(
         { ...view, prepaymentLeftOut: { cents: null } },
         view.figures as NonNullable<typeof view.figures>,
       ).text(),
-    ).toMatch(/eingetragen ist noch keine: bitte unter Einstellungen/)
+    ).toMatch(
+      /eingetragen ist noch keine: bitte unter Einstellungen.*berichtigten Voranmeldung nachholen, Kennzahl 39/,
+    )
   })
 
   it('keeps saying so once it is handed in without it', async () => {
