@@ -695,12 +695,19 @@ export function suggestionOf(
           {
             tax: kind,
             netCents: tax.taxableCents,
-            taxCents: kind === 'standard' || kind === 'reduced' ? (tax.taxCents ?? 0) : 0,
+            // Not said by the file, it is for somebody to enter and not nothing.
+            taxCents: kind === 'standard' || kind === 'reduced' ? tax.taxCents : 0,
           },
         ],
   )
+  const unsaid = positions.some((each) => each.taxCents === null)
   const gross = incomingTotals(
-    positions.map((each) => ({ ...each, account: '', jobId: null })),
+    positions.map((each) => ({
+      ...each,
+      taxCents: each.taxCents ?? 0,
+      account: '',
+      jobId: null,
+    })),
   ).grossCents
   const { grossCents, payableCents } = invoice.totals
   // Taken as they are, the amounts of another currency would pass for euros.
@@ -718,8 +725,11 @@ export function suggestionOf(
     groups.some(({ tax, kind }) => kind !== null && (tax.taxableCents ?? 0) <= 0)
       ? 'Ein Betrag der Rechnung liegt nicht über null. Die Beträge bitte selbst eintragen.'
       : null,
+    unsaid && !foreign
+      ? 'Zu einem Steuersatz nennt die Rechnung keine Umsatzsteuer. Den Betrag bitte selbst eintragen.'
+      : null,
     // Where parts are left out, the sum differs for a reason named already.
-    positions.length === groups.length && grossCents !== null && gross !== grossCents
+    !unsaid && positions.length === groups.length && grossCents !== null && gross !== grossCents
       ? 'Die Summe der Steuersätze ergibt nicht den Betrag der Rechnung. Die Beträge bitte prüfen.'
       : null,
     grossCents !== null && payableCents !== null && payableCents !== grossCents

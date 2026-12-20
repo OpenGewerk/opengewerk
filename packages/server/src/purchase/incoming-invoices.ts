@@ -326,6 +326,10 @@ export async function supplierOfReceived(
   tx: TenantTransaction,
   receivedInvoiceId: string,
 ): Promise<string | null> {
+  if (!isUuid(receivedInvoiceId)) {
+    return null
+  }
+
   const [received] = await tx
     .select({ sellerKey: receivedInvoices.sellerKey, sellerName: receivedInvoices.sellerName })
     .from(receivedInvoices)
@@ -656,6 +660,12 @@ export async function approveIncomingInvoice(
 
   const positions = await positionsOfInvoice(tx, row.id)
   const taxation = await taxationOf(tx, row)
+  // Without what an invoice has to show, its tax is not deducted: once the
+  // corrected one is there, this one is cancelled and entered anew. A credit
+  // note takes tax back whatever it shows (section 17 UStG).
+  const withheld =
+    !row.creditNote &&
+    missingParticulars(new Set(row.particulars), row.grossCents, positions).length > 0
   const bookedOn = await firstOpenDayFrom(tx, chart, day)
   const taxedOn = await firstOpenDayFrom(tx, chart, ownTaxDay(days))
   const owesTax = positions.some(
@@ -678,6 +688,7 @@ export async function approveIncomingInvoice(
         creditNote: row.creditNote,
         positions,
         ...taxation,
+        withheld,
         part,
       }),
     })
@@ -797,11 +808,11 @@ export async function cancelIncomingInvoice(
 // --- Paying --------------------------------------------------------------------------------
 
 /**
- * Whether the tax of an approved invoice was deducted, read off its bookings:
+ * What of the tax of an approved invoice was deducted, read off its bookings:
  * the setting may have changed since, back to a day before it, and a discount
  * takes back what was booked and not what would be today.
  */
-async function wasDeducted(tx: TenantTransaction, chart: Chart, row: InvoiceRow): Promise<boolean> {
+async function wasDeducted(tx: TenantTransaction, chart: Chart, row: InvoiceRow) {
   const lines = await tx
     .select({ account: journalLines.account, bookedOn: journalEntries.bookedOn })
     .from(journalLines)
@@ -813,11 +824,17 @@ async function wasDeducted(tx: TenantTransaction, chart: Chart, row: InvoiceRow)
       ),
     )
 
-  return lines.some((line) =>
-    inputVatPurposes.some(
-      (purpose) => accountFor(chart, purpose, line.bookedOn as IsoDate).number === line.account,
-    ),
-  )
+  const on = (purposes: readonly (typeof inputVatPurposes)[number][]) =>
+    lines.some((line) =>
+      purposes.some(
+        (purpose) => accountFor(chart, purpose, line.bookedOn as IsoDate).number === line.account,
+      ),
+    )
+
+  return {
+    deducts: on(inputVatPurposes),
+    withheld: !on(['input_vat_standard', 'input_vat_reduced']),
+  }
 }
 
 async function livingPayments(tx: TenantTransaction, invoiceIds: readonly string[]) {
@@ -946,7 +963,7 @@ export async function payIncomingInvoice(
       from: 'bank',
       positions: await positionsOfInvoice(tx, row.id),
       ...(await taxationOf(tx, row)),
-      deducts: await wasDeducted(tx, chart, row),
+      ...(await wasDeducted(tx, chart, row)),
     }),
   })
   const [written] = await tx

@@ -267,14 +267,16 @@ function Proposal() {
   const payBy = (row: ProposedPayment) =>
     row.payBy === null ? (
       <Without />
-    ) : row.overdue && row.discountUntil === null ? (
-      <span className="font-semibold text-conflict">
-        {date(row.payBy)}
-        <span className="block text-[12px] font-normal">überfällig</span>
-      </span>
     ) : (
       <>
-        {date(row.payBy)}
+        {row.overdue ? (
+          <span className="font-semibold text-conflict">
+            {date(row.payBy)}
+            <span className="block text-[12px] font-normal">überfällig</span>
+          </span>
+        ) : (
+          date(row.payBy)
+        )}
         {row.discountUntil === null ? null : (
           <span className="block text-[12px] text-ink-faint">
             {`mit Skonto${row.dueOn === null ? '' : `, sonst ${date(row.dueOn)}`}`}

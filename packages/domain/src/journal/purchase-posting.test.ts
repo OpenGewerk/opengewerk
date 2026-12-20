@@ -119,6 +119,20 @@ describe('the booking of an incoming invoice', () => {
     ])
   })
 
+  it('deducts the tax an invoice shows only with all it has to show, and that of section 13b always', () => {
+    const positions = [part('reverse_charge', 10_000), part('standard', 1_000, 190)]
+
+    expect(
+      purchasePosting('skr03', { ...booked, ...usual, positions, withheld: true }).lines,
+    ).toEqual([
+      debit('3120', 10_000),
+      debit('1577', 1_900),
+      credit('1787', 1_900),
+      credit('1600', 11_190),
+      debit('3400', 1_190),
+    ])
+  })
+
   it('books the tax of section 13b on its own where it arises on another day', () => {
     const positions = [part('reverse_charge', 10_000), part('standard', 1_000, 190)]
     const of = (which: 'asked' | 'own_tax', deducts: boolean) =>

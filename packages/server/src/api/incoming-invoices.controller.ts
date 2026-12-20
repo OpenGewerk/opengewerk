@@ -54,7 +54,14 @@ import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import { IncomingFiles, served } from './incoming-file.js'
 
 /** What the paper of an invoice may be: what a scanner or a telephone makes of it. */
-const papers = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic'])
+const papers = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+])
 
 const gone = 'Diese Eingangsrechnung gibt es nicht.'
 

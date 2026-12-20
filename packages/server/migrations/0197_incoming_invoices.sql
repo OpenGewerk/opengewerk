@@ -190,6 +190,11 @@ CREATE FUNCTION "incoming_payment_settled"() RETURNS trigger
 AS $$
 BEGIN
 	IF tg_op = 'INSERT' THEN
+		-- Behind whoever cancels it at the moment, as with its positions.
+		PERFORM 1 FROM public.incoming_invoices
+		WHERE tenant_id = new.tenant_id AND id = new.invoice_id
+		FOR SHARE;
+
 		IF new.cancelled_at IS NULL AND new.cancelled_by IS NULL AND NOT EXISTS (
 			SELECT 1 FROM public.incoming_invoices
 			WHERE tenant_id = new.tenant_id AND id = new.invoice_id AND state <> 'approved'

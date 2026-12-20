@@ -103,7 +103,10 @@ function textOf(label: string, number: string): string {
  *
  * Where the business deducts no tax, as a small business itself, the tax it
  * pays is part of what it paid for; under section 13b it then owes the tax
- * and has nothing to set against it.
+ * and has nothing to set against it. `withheld` does the same to the tax the
+ * invoice shows alone: that one is deducted only with an invoice that shows
+ * what it has to (section 15 (1) sentence 1 no. 1 UStG), the one under section
+ * 13b without any.
  *
  * `part` is what of it is booked: what the supplier asks for, the tax under
  * section 13b that goes with it, or both at once.
@@ -114,7 +117,11 @@ function bookParts(
   day: IsoDate,
   positions: readonly IncomingPosition[],
   sign: 1 | -1,
-  options: { readonly deducts: boolean; readonly reverseChargeBasisPoints: number },
+  options: {
+    readonly deducts: boolean
+    readonly withheld?: boolean
+    readonly reverseChargeBasisPoints: number
+  },
   part: 'both' | 'asked' | 'own_tax' = 'both',
 ): void {
   const account = (purpose: AccountPurpose) => accountFor(chart, purpose, day).number
@@ -128,7 +135,7 @@ function bookParts(
         : 0
     const tax = own ? owed : part === 'own_tax' ? 0 : position.taxCents
     const vat = inputVatOf[position.tax]
-    const deducted = options.deducts && vat !== null ? tax : 0
+    const deducted = options.deducts && (own || !options.withheld) && vat !== null ? tax : 0
 
     balance.add(position.account, sign * (asked + owed - deducted))
 
@@ -156,6 +163,8 @@ export function purchasePosting(
     readonly positions: readonly IncomingPosition[]
     /** Whether the business deducts input tax: no small business itself. */
     readonly deducts: boolean
+    /** Whether the tax the invoice shows waits for an invoice that shows all it has to. */
+    readonly withheld?: boolean
     /** The rate of section 13b on the day, in basis points. */
     readonly reverseChargeBasisPoints: number
     readonly part?: 'both' | 'asked' | 'own_tax'
@@ -232,6 +241,7 @@ export function purchasePaymentPosting(
     readonly discountCents: number
     readonly positions: readonly IncomingPosition[]
     readonly deducts: boolean
+    readonly withheld?: boolean
     readonly reverseChargeBasisPoints: number
   },
 ): JournalEntryDraft {

@@ -259,6 +259,8 @@ describe('the invoices of suppliers', () => {
       },
       proposed,
       { ...proposed, id: 'i-7', creditNote: true, discountCents: 0, discountUntil: null },
+      // Due before its discount ends: overdue, and the discount is there still.
+      { ...proposed, id: 'i-8', payBy: '2026-10-07', dueOn: '2026-10-07', overdue: true },
     ])
     shown(<IncomingInvoicesScreen />)
 
@@ -268,8 +270,9 @@ describe('the invoices of suppliers', () => {
     expect(rows[0]).toContain('06.10.2026überfällig')
     expect(rows[1]).toContain('19.10.2026mit Skonto, sonst 07.11.2026')
     expect(rows[1]).toContain('152,45 €-3,05 €149,40 €')
-    // The money of a credit note comes in: 152,45 + 149,40 - 152,45.
-    expect(said(table.closest('section') ?? undefined)).toContain('Zu zahlen, mit Skonto149,40 €')
+    expect(rows[3]).toContain('07.10.2026überfälligmit Skonto, sonst 07.10.2026')
+    // The money of a credit note comes in: 152,45 + 149,40 - 152,45 + 149,40.
+    expect(said(table.closest('section') ?? undefined)).toContain('Zu zahlen, mit Skonto298,80 €')
   })
 
   it('are nothing to whoever may not see them', async () => {
@@ -518,9 +521,10 @@ describe('an invoice of a supplier', () => {
 
     const person = userEvent.setup()
 
-    expect((await screen.findByText(/Auf der Rechnung fehlt/)).textContent).toContain(
-      'Tag oder Monat der Lieferung oder Leistung',
-    )
+    const lacking = (await screen.findByText(/Auf der Rechnung fehlt/)).textContent
+
+    expect(lacking).toContain('Tag oder Monat der Lieferung oder Leistung')
+    expect(lacking).toContain('deshalb bucht die Freigabe sie nicht')
     await person.click(screen.getByRole('button', { name: 'Freigeben und buchen' }))
 
     const question = await screen.findByRole('alertdialog')

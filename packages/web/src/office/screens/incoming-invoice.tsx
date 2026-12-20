@@ -208,7 +208,7 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
       {invoice.missing.length === 0 ? null : (
         <NoteBox tone="waiting" icon={TriangleAlert}>
           {`Auf der Rechnung fehlt: ${invoice.missing.map((each) => invoiceParticularLabels[each]).join('; ')}. ` +
-            'Ohne das erkennt das Finanzamt die Vorsteuer nicht an; der Lieferant kann die Rechnung berichtigen.'}
+            withoutParticulars(invoice)}
         </NoteBox>
       )}
       {invoice.reason === null ? null : (
@@ -389,6 +389,17 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
       ) : null}
     </Screen>
   )
+}
+
+/** What follows from a particular that is missing, for the tax and for what to do. */
+function withoutParticulars(invoice: IncomingInvoiceView): string {
+  if (invoice.creditNote || invoice.positions.every((position) => position.taxCents === 0)) {
+    return 'Der Lieferant kann die Rechnung berichtigen.'
+  }
+
+  return invoice.state === 'entered'
+    ? 'Ohne das erkennt das Finanzamt die Vorsteuer nicht an, deshalb bucht die Freigabe sie nicht. Besser vorher eine berichtigte Rechnung anfordern.'
+    : 'Ohne das erkennt das Finanzamt die Vorsteuer nicht an, deshalb ist sie nicht gebucht. Kommt die berichtigte Rechnung, diese stornieren und neu erfassen.'
 }
 
 function Positions({ invoice }: { readonly invoice: IncomingInvoiceView }) {

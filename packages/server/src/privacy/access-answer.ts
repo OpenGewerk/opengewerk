@@ -311,6 +311,7 @@ function extensionOf(mediaType: string, name: string): string {
     'image/png': '.png',
     'image/webp': '.webp',
     'image/heic': '.heic',
+    'image/heif': '.heif',
     'application/xml': '.xml',
     'text/xml': '.xml',
   }

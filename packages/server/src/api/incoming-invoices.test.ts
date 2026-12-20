@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { addDays, type TenantId } from '@opengewerk/domain'
+import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
 import { Database, type FileScanner, FileStore, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -95,7 +96,7 @@ const invoice = (change: Body = {}) => ({
   receivedOn: '2026-10-05',
   dueOn: '2026-11-02',
   discounts: [{ until: '2026-10-12', hundredths: 200 }],
-  particulars: ['seller', 'issued_on', 'number', 'supply', 'rates'],
+  particulars: [...invoiceParticulars],
   positions: [part()],
   ...change,
 })
@@ -195,6 +196,7 @@ afterAll(async () => {
 describe('an incoming invoice entered', () => {
   it('waits with its values, its parts and the job they belong to, and books nothing yet', async () => {
     const { id } = await entered({
+      particulars: ['seller', 'issued_on', 'number', 'supply', 'rates'],
       positions: [part({ jobId: job }), part({ account: '3100', netCents: 5_000, taxCents: 950 })],
     })
 
@@ -341,6 +343,10 @@ describe('an incoming invoice entered with what cannot be', () => {
 })
 
 describe('the form of an incoming invoice', () => {
+  it('knows no e-invoice by what is no identifier', async () => {
+    await call('get', '/incoming-invoices/form?received=foo', 404, {}, office)
+  })
+
   it('offers the accounts an invoice may go to, each with the taxes it takes', async () => {
     const form = await call('get', '/incoming-invoices/form', 200, {}, office)
     const accounts = new Map(
@@ -571,6 +577,20 @@ describe('the paper of an incoming invoice', () => {
     }
   })
 
+  it('may be a photo of a telephone in either of its formats', async () => {
+    for (const brand of ['heic', 'mif1']) {
+      const { id } = await entered({ number: `Foto ${brand}` })
+      const photo = Buffer.concat([
+        Buffer.from([0, 0, 0, 24]),
+        Buffer.from(`ftyp${brand}`),
+        Buffer.alloc(4),
+        Buffer.from(`${brand}miaf`),
+      ])
+
+      await sendFile(`/incoming-invoices/${id}/file?version=1`, photo, 'Foto.heic').expect(201)
+    }
+  })
+
   it('rolls back the file and upload rows when there is no such invoice', async () => {
     const counts = async () =>
       (
@@ -630,6 +650,25 @@ describe('an incoming invoice approved', () => {
 
     // The day it came, when the supply was made and the invoice was there.
     expect(rows).toEqual([{ day: '2026-10-05', text: 'Eingangsrechnung R-4711' }])
+  })
+
+  it('deducts no tax of an invoice that lacks what it has to show, nor takes any back with the discount', async () => {
+    const { id } = await approved({ particulars: ['seller', 'issued_on', 'number'] })
+
+    // All of it is expense: the corrected invoice is entered in its place.
+    expect(await balances()).toEqual({ '1600': -119_000, '3400': 119_000 })
+    await call('post', `/incoming-invoices/${id}/payments`, 201, {
+      version: 2,
+      paidOn: '2026-10-12',
+      amountCents: 116_620,
+      discountCents: 2_380,
+    })
+    expect(await balances()).toEqual({ '1200': -116_620, '3400': 116_620 })
+  })
+
+  it('takes the tax of a credit note back, whatever the credit note shows', async () => {
+    await approved({ creditNote: true, discounts: [], particulars: ['seller'] })
+    expect(await balances()).toEqual({ '1576': -19_000, '1600': 119_000, '3400': -100_000 })
   })
 
   it('books the tax of section 13b on both sides', async () => {
@@ -817,6 +856,34 @@ describe('an incoming invoice paid', () => {
     expect((await balances())['1200']).toBe(-116_620)
   })
 
+  it('is not written on an invoice somebody is cancelling', async () => {
+    const { id } = await approved()
+    const other = await admin.connect()
+
+    try {
+      await other.query('begin')
+      await other.query(
+        `update incoming_invoices
+            set state = 'cancelled', reason = 'x', version = version + 1
+          where id = $1`,
+        [id],
+      )
+
+      const paid = admin.query(
+        `insert into incoming_payments (tenant_id, invoice_id, paid_on, amount_cents, discount_cents, journal_entry_id)
+         select tenant_id, id, '2026-10-12', 1, 0, journal_entry_id from incoming_invoices where id = $1`,
+        [id],
+      )
+
+      await whileWaiting(admin, paid, other)
+      await other.query('commit')
+      await expect(paid).rejects.toMatchObject({ code: '23514' })
+    } finally {
+      await other.query('rollback')
+      other.release()
+    }
+  })
+
   it('takes one discount between the payments of its parts, and not one with each', async () => {
     const { id } = await approved()
     const pay = (version: number, amountCents: number, discountCents: number, status: number) =>
@@ -970,6 +1037,29 @@ describe('an incoming invoice paid', () => {
     })
     await admin.query("delete from tenant_parameters where key = 'small_business.claimed'")
     expect(await balances()).toEqual({ '1200': -116_620, '1576': 18_620, '3400': 98_000 })
+  })
+
+  it('takes no tax back with the discount that a small business never deducted', async () => {
+    await call('post', '/settings/parameters', 201, {
+      key: 'small_business.claimed',
+      from: '2026-01-01',
+      value: 1,
+    })
+
+    const { id } = await approved({
+      positions: [part({ account: '3120', tax: 'reverse_charge', taxCents: 0 })],
+    })
+
+    // It owes the tax of section 13b, and has nothing to set against it.
+    expect(await balances()).toEqual({ '1600': -100_000, '1787': -19_000, '3120': 119_000 })
+    await call('post', `/incoming-invoices/${id}/payments`, 201, {
+      version: 2,
+      paidOn: '2026-10-12',
+      amountCents: 98_000,
+      discountCents: 2_000,
+    })
+    await admin.query("delete from tenant_parameters where key = 'small_business.claimed'")
+    expect(await balances()).toEqual({ '1200': -98_000, '1787': -18_620, '3120': 116_620 })
   })
 
   it('is paid in parts, and no more than is open', async () => {

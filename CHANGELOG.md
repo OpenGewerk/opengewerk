@@ -37,7 +37,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Steuer nach § 13b entsteht schon mit dem Rechnungsdatum, nicht vor der Leistung und spätestens am Ende des Monats
   danach; gehört sie damit zu einem anderen Tag als der Rest, bekommt sie ihre eigene Buchung. Ist ihr Monat
   festgeschrieben, steht sie im ersten offenen. Fehlt eine Pflichtangabe nach § 14 Abs. 4 UStG, steht das an der Rechnung,
-  bis 250 Euro mit den Erleichterungen für Kleinbeträge, die bei § 13b nicht gelten. Unter „Zu zahlen“ steht, was zuerst zu
+  bis 250 Euro mit den Erleichterungen für Kleinbeträge, die bei § 13b nicht gelten. Ihre Vorsteuer
+  wird erst mit einer vollständigen Rechnung abgezogen, bis dahin ist der ganze Betrag Aufwand. Unter „Zu zahlen“ steht, was zuerst zu
   überweisen ist: nach dem letzten Tag mit Skonto, sonst nach der Fälligkeit. Eine Frist erinnert daran, und ihre Aufgabe
   bekommt nur, wer Eingangsrechnungen sehen darf. Überwiesen wird bei der Bank; die Zahlung trägt das Büro danach ein, auch in
   Teilen. Das Skonto richtet sich nach dem Tag der Zahlung, nicht nach dem Tag, an dem sie eingetragen wird; mehrere

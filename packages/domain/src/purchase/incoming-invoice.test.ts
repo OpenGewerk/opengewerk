@@ -97,6 +97,18 @@ describe('an incoming invoice', () => {
   })
 })
 
+describe('an e-invoice that does not say its tax', () => {
+  it('leaves the amount to whoever enters it, instead of taking none for it', () => {
+    const { positions, notes } = suggestionOf(
+      { ...received, taxes: received.taxes.map((tax) => ({ ...tax, taxCents: null })) },
+      rates,
+    )
+
+    expect(positions).toEqual([{ tax: 'standard', netCents: 10_000, taxCents: null }])
+    expect(notes).toEqual([expect.stringContaining('keine Umsatzsteuer')])
+  })
+})
+
 describe('the rates of an invoice', () => {
   it('are those of the day of its supply, not those of today', () => {
     expect(incomingRatesOn('2026-10-05')).toEqual({ standard: 1900, reduced: 700 })
