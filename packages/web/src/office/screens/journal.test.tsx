@@ -58,6 +58,12 @@ function mount() {
  */
 const fixed = new Date('2026-11-15T10:00:00Z')
 
+vi.mock('@opengewerk/platform-web/sync', async (original) => ({
+  ...(await original<typeof import('@opengewerk/platform-web/sync')>()),
+  useRecords: (entity: string) =>
+    entity === 'customers' ? [{ id: 'c-1', name: 'Berg, Familie' }] : [],
+}))
+
 /** The month of today, the one before and their paths, as the screen asks them. */
 const now = today(fixed)
 const thisMonth = { year: Number(now.slice(0, 4)), month: Number(now.slice(5, 7)) }
@@ -95,6 +101,7 @@ function monthView(
         bookedOn: day,
         documentDate: day,
         text: 'Saldovortrag Bank',
+        customerId: null,
         reverses: null,
         reversedBy: null,
         lines: [
@@ -125,6 +132,7 @@ function monthView(
         bookedOn: day,
         documentDate: day,
         text: 'Saldovortrag Kasse',
+        customerId: null,
         reverses: null,
         reversedBy: { year: month.year, number: 3 },
         lines: [
@@ -209,6 +217,27 @@ describe('the journal', () => {
     expect(screen.queryByRole('button', { name: 'Eröffnungsbuchung' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
     expect(screen.queryByRole('button', { name: `${labelOf(lastMonth)} festschreiben` })).toBeNull()
+  })
+
+  it('shows the customer an opening booking is about (#1291)', async () => {
+    signedInAs()
+    serverSays(
+      'GET',
+      pathOf(thisMonth),
+      monthView(thisMonth, {
+        entries: monthView(thisMonth).entries.map((entry) =>
+          entry.id === 'e-1' ? { ...entry, customerId: 'c-1' } : entry,
+        ),
+      }),
+    )
+    mount()
+
+    // At the one that names him, and not at the other.
+    const named = await screen.findByText(/Eröffnungsbuchung, Berg, Familie/)
+    const entry = named.closest('tr, li')
+
+    expect(entry?.textContent).toContain('Saldovortrag Bank')
+    expect(screen.getAllByText(/Berg, Familie/)).toHaveLength(1)
   })
 
   it('sends an opening booking with its lines in cents, and shows the month it went into', async () => {

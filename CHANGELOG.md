@@ -26,6 +26,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
   Prüfpflichten und Rauchwarnmelder aus dem amtlichen Text statt aus einer Abschrift; geändert hat sich an ihnen
   nichts. Fachlich abgenommen ist das alles noch nicht (#1296).
+- Kunde an einer Zeile im Kassenbuch und an einer Eröffnungsbuchung (#1291). Bei einer Einlage, einer Entnahme, einer
+  Bareinnahme ohne Rechnung und einer Eröffnungsbuchung im Journal lässt sich jetzt der Kunde wählen, um den es geht.
+  Bisher hatten diese Einträge nur einen freien Text, und ein Name darin, etwa „Rückgabe an Familie Berg“, stand in
+  keiner Auskunft nach Art. 15 DSGVO. Mit dem Kunden findet die Auskunft den Eintrag samt seinem Storno, bei einer
+  Eröffnungsbuchung auch ihre Konten und Beträge. Das Formular sagt, dass Namen nicht in den Text gehören, weil er sich
+  später nicht mehr ändern lässt. Der Kunde steht danach in der Zeile, außer er ist nach einer Löschanfrage gesperrt
+  oder gelöscht; einen solchen nimmt ein neuer Eintrag nicht an. Eine Zeile im Kassenbuch zählt als Kontakt
+  für die Löschfrist, solange sie nicht storniert ist, so wie eine Zahlung. Wird der Kunde gelöscht, bleibt der Eintrag mit seinem Text
+  stehen, denn Kassenbuch und Journal werden aufbewahrt und nie geändert. Einschränkung: Einträge von vor dem Update
+  nennen keinen Kunden und bekommen auch keinen mehr; ein Name, der dort im Text steht, fehlt weiter in der Auskunft.
+  Die Migration 0193 bringt dafür `cash_entries.customer_id` und `journal_entries.customer_id`.
 - Hinweis auf die Solarpflicht im Angebot einer PV-Anlage (#1295). Ein Angebot über eine PV-Anlage an einem Objekt in
   Deutschland hat jetzt eine Karte mit der Solarpflicht des Landes, gelesen aus dem Recht der Länder im Fundament. Sie
   steht neben dem festgeschriebenen Angebot und im Entwurf unter den Positionen, weil der Kopf des Entwurfs die ganze

@@ -17,6 +17,7 @@ import {
 } from 'drizzle-orm/pg-core'
 
 import { chartChoices, ownAccounts } from './charts.js'
+import { customers } from './customers.js'
 import { documents } from './documents.js'
 import { paymentAllocations, payments } from './payments.js'
 
@@ -65,6 +66,12 @@ export const journalEntries = pgTable(
      */
     paymentId: reference<'payment'>('payment_id'),
     allocationId: reference<'payment-allocation'>('allocation_id'),
+    /**
+     * The customer an opening booking is about (#1291): its text is typed by
+     * hand and tied to nobody otherwise. Every other booking reaches its
+     * customer by its document or its payment.
+     */
+    customerId: reference<'customer'>('customer_id'),
     /** The booking a reversal cancels. */
     reversesId: reference<'journal-entry'>('reverses_id'),
     /**
@@ -113,6 +120,7 @@ export const journalEntries = pgTable(
       ),
     index('journal_entries_booked_idx').on(table.tenantId, table.bookedOn),
     index('journal_entries_payment_idx').on(table.tenantId, table.paymentId),
+    index('journal_entries_customer_idx').on(table.tenantId, table.customerId),
     foreignKey({
       columns: [table.tenantId, table.chart],
       foreignColumns: [chartChoices.tenantId, chartChoices.chart],
@@ -133,6 +141,15 @@ export const journalEntries = pgTable(
       foreignColumns: [paymentAllocations.tenantId, paymentAllocations.id],
       name: 'journal_entries_allocation_in_tenant',
     }).onDelete('restrict'),
+    foreignKey({
+      columns: [table.tenantId, table.customerId],
+      foreignColumns: [customers.tenantId, customers.id],
+      name: 'journal_entries_customer_in_tenant',
+    }).onDelete('restrict'),
+    check(
+      'journal_entries_customer_of_opening',
+      sql`${table.customerId} is null or ${table.kind} = 'opening'`,
+    ),
     check(
       'journal_entries_allocation_with_payment',
       sql`${table.allocationId} is null or ${table.paymentId} is not null`,

@@ -21,6 +21,8 @@ export interface JournalEntryView {
   readonly bookedOn: string
   readonly documentDate: string
   readonly text: string
+  /** The customer an opening is about (#1291), as long as he is in the lists. */
+  readonly customerId: string | null
   /** The booking a reversal cancels. */
   readonly reverses: string | null
   /** The reversal that cancels this booking, in whichever month it stands. */
@@ -62,6 +64,8 @@ export function bookOpening(draft: {
   readonly bookedOn: string
   readonly text: string
   readonly lines: readonly JournalLineDraft[]
+  /** The customer the text is about, if it is about one (#1291). */
+  readonly customerId?: string
 }): Promise<JournalView> {
   return request<JournalView>(`${path}/opening`, { method: 'POST', body: JSON.stringify(draft) })
 }

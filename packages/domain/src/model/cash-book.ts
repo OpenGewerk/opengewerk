@@ -63,6 +63,18 @@ export function cashEntryTakesOut(kind: Exclude<CashEntryKind, 'reversal'>): boo
   return kind === 'withdrawal' || kind === 'to_bank'
 }
 
+/**
+ * The kinds of line that may name a customer (#1291): the ones without an
+ * invoice, a payment or a note, whose text is tied to nobody otherwise. Only
+ * by the customer named here does an answer under Art. 15 DSGVO find them.
+ */
+const kindsWithCustomer: readonly unknown[] = ['receipt', 'contribution', 'withdrawal']
+
+/** Whether a line of a kind may name a customer. */
+export function cashEntryNamesCustomer(kind: unknown): boolean {
+  return kindsWithCustomer.includes(kind)
+}
+
 /** How cash taken without an invoice is taxed. */
 export const cashReceiptTaxes = ['standard', 'reduced', 'small_business', 'tax_free'] as const
 
@@ -94,6 +106,8 @@ export interface CashEntry {
   readonly paymentId: string | null
   /** The note of the technician the money came with. */
   readonly noteId: string | null
+  /** The customer a line without an invoice is about (#1291). */
+  readonly customerId: string | null
   /** The line a reversal cancels, and the one that cancelled this line. */
   readonly reverses: string | null
   readonly reversedBy: string | null
@@ -168,10 +182,11 @@ export function cashEntryProblem(
     readonly amountCents: unknown
     readonly text: unknown
     readonly tax?: unknown
+    readonly customerId?: unknown
   },
   today: IsoDate,
 ): string | null {
-  const { kind, on, amountCents, text, tax } = entry
+  const { kind, on, amountCents, text, tax, customerId } = entry
 
   if (!writtenCashEntryKinds.includes(kind as WrittenCashEntryKind)) {
     return 'Diese Art von Eintrag gibt es im Kassenbuch nicht.'
@@ -218,6 +233,10 @@ export function cashEntryProblem(
     }
   } else if (tax !== undefined && tax !== null) {
     return 'Eine Umsatzsteuer hat nur eine Bareinnahme ohne Rechnung.'
+  }
+
+  if (customerId !== undefined && customerId !== null && !cashEntryNamesCustomer(kind)) {
+    return 'Einen Kunden nennt nur eine Einlage, eine Entnahme oder eine Bareinnahme ohne Rechnung.'
   }
 
   return null

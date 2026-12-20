@@ -28,6 +28,7 @@ import { parameterAt } from '../database/parameters.js'
 import {
   cashEntries,
   cashNotes,
+  customers,
   documents,
   jobs,
   journalEntries,
@@ -45,7 +46,11 @@ import {
   reversePayment,
   setOffClaim,
 } from '../payments/payments.js'
-import { customerRestricted, notRestricted } from '../privacy/customer-erasure.js'
+import {
+  customerRestricted,
+  namedCustomerProblem,
+  notRestricted,
+} from '../privacy/customer-erasure.js'
 
 /**
  * The cash book of #336 (decided by Moritz on 15.12.2026): every movement of
@@ -240,6 +245,7 @@ function asEntry(row: EntryRow, reversedBy: string | null): CashEntry {
     tax: (row.tax as CashReceiptTax | null) ?? null,
     paymentId: row.paymentId ?? null,
     noteId: row.noteId ?? null,
+    customerId: row.customerId ?? null,
     reverses: row.reversesId ?? null,
     reversedBy,
   }
@@ -258,6 +264,7 @@ async function writeLine(
     readonly tax?: CashReceiptTax | null
     readonly paymentId?: string | null
     readonly noteId?: string | null
+    readonly customerId?: string | null
     readonly reversesId?: string | null
     readonly journalEntryId?: string | null
     readonly number: number
@@ -276,6 +283,7 @@ async function writeLine(
       tax: line.tax ?? null,
       paymentId: (line.paymentId ?? null) as never,
       noteId: (line.noteId ?? null) as never,
+      customerId: (line.customerId ?? null) as never,
       reversesId: line.reversesId ?? null,
       journalEntryId: line.journalEntryId ?? null,
     })
@@ -353,6 +361,8 @@ export async function writeCashEntry(
     readonly text: unknown
     readonly tax?: unknown
     readonly documentId?: unknown
+    /** The customer a line without an invoice is about (#1291). */
+    readonly customerId?: unknown
     /**
      * Drawn by the form once: a line sent again after a lost answer is
      * written once, and the answer is the line written the first time.
@@ -372,6 +382,7 @@ export async function writeCashEntry(
   const magnitude = input.amountCents as number
   const text = (input.text as string).trim()
   const tax = kind === 'receipt' ? (input.tax as CashReceiptTax) : null
+  const customerId = input.customerId ?? null
   const chart = await chartOrRefuse(tx)
 
   await holdCashBook(tx, tenantId)
@@ -422,6 +433,8 @@ export async function writeCashEntry(
         earlier.amountCents !== amountCents ||
         earlier.text !== text ||
         (earlier.tax ?? null) !== tax ||
+        (earlier.customerId ?? null) !==
+          (typeof customerId === 'string' ? customerId.toLowerCase() : customerId) ||
         (kind === 'invoice' &&
           String(paid?.documentId ?? '').toLowerCase() !== String(input.documentId).toLowerCase())
       ) {
@@ -435,6 +448,14 @@ export async function writeCashEntry(
   }
 
   await balanceOrRefuse(tx, chart, [{ on, amountCents }])
+
+  if (customerId !== null) {
+    const unnamed = await namedCustomerProblem(tx, customerId)
+
+    if (unnamed !== null) {
+      throw new CashBookRefused(unnamed)
+    }
+  }
 
   const number = await nextNumber(tx)
 
@@ -524,6 +545,7 @@ export async function writeCashEntry(
       amountCents,
       text,
       tax,
+      customerId: customerId as string | null,
       journalEntryId,
       number,
     }),
@@ -1118,6 +1140,21 @@ export async function cashBookOf(
             )
         ).map((row) => row.id as string),
   )
+  // The customers the lines of the month name (#1291), as far as one of them
+  // is not restricted: he goes from every list (#1169), the line stays.
+  const named = [
+    ...new Set(ofMonth.flatMap((row) => (row.customerId === null ? [] : [row.customerId]))),
+  ]
+  const shown = new Set(
+    named.length === 0
+      ? []
+      : (
+          await tx
+            .select({ id: customers.id })
+            .from(customers)
+            .where(and(inArray(customers.id, named), notRestricted(customers.id)))
+        ).map((row) => row.id as string),
+  )
   const textOf = (row: EntryRow) =>
     row.paymentId !== null &&
     restricted.has(row.paymentId) &&
@@ -1153,6 +1190,7 @@ export async function cashBookOf(
 
   const lines: CashBookLine[] = ofMonth.map((row) => ({
     ...asEntry(row, reversedBy.get(row.id) ?? null),
+    customerId: row.customerId !== null && shown.has(row.customerId) ? row.customerId : null,
     text: textOf(row),
     label: cashEntryKindLabels[row.kind as CashEntryKind],
     invoiceNumber: row.paymentId === null ? null : (invoiceOf.get(row.paymentId) ?? null),

@@ -13,7 +13,7 @@ import {
   shippedRules,
   type TenantId,
 } from '@opengewerk/domain'
-import { type TenantTransaction } from '@opengewerk/platform-server'
+import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import {
   auditEntries,
   auditRedactions,
@@ -251,7 +251,10 @@ export async function customerStandings(
       (select max(p.received_on) from payments p
         where p.customer_id = c.id and p.reversed_at is null),
       (select max(a.allocated_on) from payment_allocations a join payments p on p.id = a.payment_id
-        where p.customer_id = c.id and p.reversed_at is null and a.kind = 'refund')
+        where p.customer_id = c.id and p.reversed_at is null and a.kind = 'refund'),
+      (select max(e."on") from cash_entries e
+        where e.customer_id = c.id
+          and not exists (select 1 from cash_entries r where r.reverses_id = e.id))
     )::text as last_contact_on
       from customers c
      where c.id = any(${keyList})`)
@@ -706,6 +709,37 @@ export async function customerRestricted(
     .limit(1)
 
   return found !== undefined
+}
+
+/**
+ * What keeps a text of the books from naming a customer (#1291), as a
+ * sentence, or null. Holds him for the rest of the transaction, shared:
+ * erasing, restricting or marking him deleted at the same moment waits for the
+ * line, or the line waits and finds him gone or restricted. Marking him
+ * deleted changes no key, so a key share would let it pass.
+ */
+export async function namedCustomerProblem(
+  tx: TenantTransaction,
+  customerId: unknown,
+): Promise<string | null> {
+  const [customer] =
+    typeof customerId === 'string' && isUuid(customerId)
+      ? await tx
+          .select({ deletedAt: customers.deletedAt })
+          .from(customers)
+          .where(eq(customers.id, customerId as CustomerId))
+          .for('share')
+      : []
+
+  if (!customer || customer.deletedAt !== null) {
+    return 'Diesen Kunden gibt es nicht.'
+  }
+
+  // Restricted on a request for deletion (Art. 18 DSGVO), nothing new is
+  // written down about him.
+  return (await customerRestricted(tx, customerId as string))
+    ? 'Dieser Kunde ist nach einer Löschanfrage gesperrt. Ein neuer Eintrag nennt ihn nicht mehr.'
+    : null
 }
 
 /**

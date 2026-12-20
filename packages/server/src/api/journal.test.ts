@@ -35,6 +35,7 @@ interface Entry {
   readonly number: number
   readonly kind: string
   readonly text: string
+  readonly customerId: string | null
   readonly reverses: string | null
   readonly reversedBy: { year: number; number: number } | null
   readonly lines: readonly {
@@ -165,6 +166,79 @@ describe('the journal', () => {
         name: 'Saldenvorträge, Sachkonten',
       }),
     ])
+  })
+
+  it('names the customer an opening booking is about, as long as he is in the lists (#1291)', async () => {
+    const customerOf = async (tenant: string) => {
+      const id = newId<'customer'>()
+
+      await admin.query(
+        "insert into customers (id, tenant_id, kind, name) values ($1, $2, 'private', 'Familie Berg')",
+        [id, tenant],
+      )
+
+      return id as string
+    }
+    const customerId = await customerOf(north.id)
+    const gone = await customerOf(north.id)
+    const book = (body: object) =>
+      http()
+        .post('/journal/opening')
+        .set('x-test-identity', owner)
+        .send({ ...opening('2025-12-01', 4_200), text: 'Anzahlung Familie Berg', ...body })
+    const shown = async () =>
+      (await month(2025, 12)).entries.map((entry) => [entry.kind, entry.customerId])
+
+    await admin.query('update customers set deleted_at = now() where id = $1', [gone])
+
+    for (const other of [await customerOf(south.id), newId(), gone, 'Familie Berg', 7]) {
+      const refused = await book({ customerId: other }).expect(409)
+
+      expect(refused.body.message).toBe('Diesen Kunden gibt es nicht.')
+    }
+
+    expect(await shown()).toEqual([])
+
+    const view = (await book({ customerId }).expect(201)).body as View
+
+    await book({}).expect(201)
+    // Its reversal is found by the booking it cancels and names nobody itself.
+    await http()
+      .post(`/journal/${view.entries[0]?.id ?? ''}/reversal`)
+      .set('x-test-identity', owner)
+      .send({ bookedOn: '2025-12-02' })
+      .expect(201)
+    expect(await shown()).toEqual([
+      ['opening', customerId],
+      ['opening', null],
+      ['reversal', null],
+    ])
+
+    // Restricted on a request for deletion, he goes from the journal too.
+    const recording = await admin.connect()
+
+    try {
+      await recording.query('begin')
+      await recording.query("select set_config('app.user_id', 'lena', true)")
+      await recording.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         values ($1, $2, '2025-12-03', 'letter', 'restricted', now(), '2026-01-03', 'lena')`,
+        [north.id, customerId],
+      )
+      await recording.query('commit')
+    } catch (error) {
+      await recording.query('rollback')
+      throw error
+    } finally {
+      recording.release()
+    }
+
+    expect(await shown()).toEqual([
+      ['opening', null],
+      ['opening', null],
+      ['reversal', null],
+    ])
+    expect((await book({ customerId }).expect(409)).body.message).toContain('gesperrt')
   })
 
   it('refuses before the database what does not hold, in the words of the rule', async () => {

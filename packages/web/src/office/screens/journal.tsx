@@ -23,6 +23,7 @@ import { Check, ChevronLeft, ChevronRight, Lock, Plus, Trash2, X } from 'lucide-
 import { type FormEvent, Fragment, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { NamedCustomerField, useCustomerNames } from '../named-customer.js'
 import {
   bookOpening,
   closeMonth,
@@ -299,6 +300,10 @@ function EntriesTable({
   readonly onReverse: (entry: JournalEntryView) => void
 }) {
   const caption = `Buchungen im ${view.period.label}`
+  const nameOf = useCustomerNames()
+  // What a booking is, and the customer an opening is about (#1291).
+  const kindOf = (entry: JournalEntryView) =>
+    [entry.kindLabel, nameOf(entry.customerId ?? null)].filter(Boolean).join(', ')
 
   if (view.entries.length === 0) {
     return <Empty>{`Im ${view.period.label} ist nichts gebucht.`}</Empty>
@@ -336,7 +341,7 @@ function EntriesTable({
         title: `${String(entry.number)} · ${entry.text}`,
         sub: (
           <>
-            {`${date(entry.bookedOn)}, ${entry.kindLabel}`}
+            {`${date(entry.bookedOn)}, ${kindOf(entry)}`}
             {entry.lines.map((line, index) => (
               <span key={index} className="block">
                 {`${line.account} ${line.name ?? ''}: ${line.sideLabel} ${euros(line.amountCents)}`}
@@ -377,7 +382,7 @@ function EntriesTable({
                   {index === 0 ? (
                     <>
                       <span className="font-medium">{entry.text}</span>
-                      <span className="block text-[12px] text-ink-faint">{entry.kindLabel}</span>
+                      <span className="block text-[12px] text-ink-faint">{kindOf(entry)}</span>
                     </>
                   ) : null}
                 </Cell>
@@ -422,6 +427,7 @@ function OpeningDialog({
   const queries = useQueryClient()
   const [bookedOn, setBookedOn] = useState(() => today())
   const [text, setText] = useState('')
+  const [customerId, setCustomerId] = useState('')
   const [lines, setLines] = useState<readonly LineDraft[]>([
     { account: '', side: 'debit', amount: '' },
     { account: '9000', side: 'credit', amount: '' },
@@ -468,6 +474,7 @@ function OpeningDialog({
           side: line.side,
           amountCents: amounts[index] ?? 0,
         })),
+        ...(customerId === '' ? {} : { customerId }),
       })
       await took(queries, view)
       onBooked(monthOf(bookedOn))
@@ -508,6 +515,7 @@ function OpeningDialog({
               }}
             />
           </div>
+          <NamedCustomerField value={customerId} textLabel="Text" onChange={setCustomerId} />
           {lines.map((line, index) => (
             <div
               key={index}

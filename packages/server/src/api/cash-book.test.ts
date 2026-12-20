@@ -54,6 +54,7 @@ interface Line {
   readonly text: string
   readonly reversedBy: string | null
   readonly paymentId: string | null
+  readonly customerId: string | null
   readonly invoiceNumber: string | null
   readonly balanceCents: number
 }
@@ -238,6 +239,27 @@ async function note(
   }
 }
 
+/** Restricts the customer of a business on a request for deletion (Art. 18 DSGVO, #1169). */
+async function restrict(of: Business): Promise<void> {
+  const office = await admin.connect()
+
+  try {
+    await office.query('begin')
+    await office.query("select set_config('app.user_id', 'jonas', true)")
+    await office.query(
+      `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+       values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'jonas')`,
+      [of.id, of.customerId, today],
+    )
+    await office.query('commit')
+  } catch (error) {
+    await office.query('rollback')
+    throw error
+  } finally {
+    office.release()
+  }
+}
+
 let north: Business
 let south: Business
 
@@ -340,6 +362,88 @@ describe('the cash book', () => {
     await write(other, line)
     await write(other, { ...line, key: (first.body as { id: string }).id })
     expect((await book(other)).lines).toHaveLength(2)
+  })
+
+  it('names the customer a line without an invoice is about, and no other line does (#1291)', async () => {
+    const of = await business('Elektro Fünfunddreißig GmbH')
+    const line = {
+      kind: 'withdrawal',
+      on: today,
+      amountCents: 1_000,
+      text: 'Rückgabe Pfand',
+      customerId: of.customerId,
+      key: newId(),
+    }
+    const named = async () =>
+      (await book(of)).lines.map((item) => [item.kind, item.text, item.customerId])
+
+    await write(of, {
+      kind: 'contribution',
+      on: yesterday,
+      amountCents: 10_000,
+      text: 'Wechselgeld',
+    })
+
+    expect((await write(of, line)).body).toMatchObject({ customerId: of.customerId })
+    // Sent again it is the same line, also with the customer spelled in
+    // capitals; about nobody, it is another one.
+    await write(of, { ...line, customerId: of.customerId.toUpperCase() })
+    await write(of, { ...line, customerId: null }, 422)
+    expect(await named()).toEqual([
+      ['contribution', 'Wechselgeld', null],
+      ['withdrawal', 'Rückgabe Pfand', of.customerId],
+    ])
+
+    // A customer of another business, none at all, and a kind that names none.
+    for (const body of [
+      { ...line, customerId: south.customerId },
+      { ...line, customerId: newId() },
+      { ...line, customerId: 'Familie Berg' },
+      { ...line, customerId: 7 },
+      { ...line, kind: 'to_bank' },
+    ]) {
+      await write(of, { ...body, key: newId() }, 422)
+    }
+
+    // Restricted on a request for deletion he goes from the book, the line
+    // stays, and no new one names him.
+    await restrict(of)
+    expect(await named()).toEqual([
+      ['contribution', 'Wechselgeld', null],
+      ['withdrawal', 'Rückgabe Pfand', null],
+    ])
+
+    const refused = await write(of, { ...line, key: newId() }, 422)
+
+    expect((refused.body as { message: string }).message).toContain('gesperrt')
+    expect(await named()).toHaveLength(2)
+  })
+
+  it('names no customer marked deleted in a new line, also one deleted at the same moment (#1291)', async () => {
+    const of = await business('Elektro Sechsunddreißig GmbH')
+    const line = {
+      kind: 'contribution',
+      on: today,
+      amountCents: 500,
+      text: 'Fundsache',
+      customerId: of.customerId,
+    }
+    const deleting = heldOpen(database, of.id, (tx) =>
+      tx.execute(sql`update customers set deleted_at = now() where id = ${of.customerId}`),
+    )
+
+    await deleting.open
+
+    const writing = Promise.resolve(
+      http().post('/cash-book').set('x-test-identity', of.office).send(line),
+    )
+
+    await untilWaiting(admin, writing)
+    deleting.release()
+    await deleting.done
+    expect((await writing).status).toBe(422)
+    await write(of, line, 422)
+    expect((await book(of)).lines).toEqual([])
   })
 
   it('refuses a line that leaves the cash below nothing on any day, also one written for an earlier day', async () => {
@@ -1117,27 +1221,6 @@ describe('cash noted at a job', () => {
       expect((await book(of)).notes).toEqual([])
     },
   )
-
-  /** Restricts the customer of a business on a request for deletion (Art. 18 DSGVO, #1169). */
-  async function restrict(of: Business): Promise<void> {
-    const office = await admin.connect()
-
-    try {
-      await office.query('begin')
-      await office.query("select set_config('app.user_id', 'jonas', true)")
-      await office.query(
-        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
-         values ($1, $2, $3, 'letter', 'restricted', now(), $3, 'jonas')`,
-        [of.id, of.customerId, today],
-      )
-      await office.query('commit')
-    } catch (error) {
-      await office.query('rollback')
-      throw error
-    } finally {
-      office.release()
-    }
-  }
 
   /** What the payments of a business put on each invoice, and what they took in all. */
   async function spreadOf(of: Business) {

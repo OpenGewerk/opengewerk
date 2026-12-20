@@ -1352,6 +1352,13 @@
       "when": 1797491832877,
       "tag": "0192_kept_refunds",
       "breakpoints": true
+    },
+    {
+      "idx": 193,
+      "version": "7",
+      "when": 1797689696616,
+      "tag": "0193_named_customers",
+      "breakpoints": true
     }
   ]
 }

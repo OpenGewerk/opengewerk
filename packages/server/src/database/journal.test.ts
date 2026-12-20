@@ -293,6 +293,47 @@ describe('a booking', () => {
     expect(refused).toMatchObject({ code: changedNot })
   })
 
+  it('takes no other customer at its seal, not from the owner either (#1291)', async () => {
+    const tenant = await business()
+    const { rows: named } = await admin.query<{ id: string }>(
+      `insert into customers (tenant_id, kind, name) values ($1, 'private', 'Berg'), ($1, 'private', 'Weber')
+       returning id`,
+      [tenant],
+    )
+    const sealed = (seal: string) =>
+      asOwner(async (client) => {
+        const { rows } = await client.query<{ id: string }>(
+          `insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text, customer_id)
+           values ($1, 'skr03', 'opening', '2026-01-01', '2026-01-01', 'Offen', $2) returning id`,
+          [tenant, named[0]?.id],
+        )
+        const id = rows[0]?.id
+
+        await client.query(
+          `insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+           values ($1, $2, 1, '1000', 'debit', 50), ($1, $2, 2, '9000', 'credit', 50)`,
+          [tenant, id],
+        )
+        await client.query(`update journal_entries set posted_at = now()${seal} where id = $1`, [
+          id,
+        ])
+
+        return id
+      })
+
+    for (const other of [`, customer_id = '${String(named[1]?.id)}'`, ', customer_id = null']) {
+      expect(await refusedBy(sealed(other)), other).toMatchObject({ code: changedNot })
+    }
+
+    // Sealed as it was entered, it keeps the one it names.
+    const { rows: kept } = await admin.query(
+      'select customer_id, posted_at is not null as posted from journal_entries where id = $1',
+      [await sealed('')],
+    )
+
+    expect(kept).toEqual([{ customer_id: named[0]?.id, posted: true }])
+  })
+
   it('does not commit unsealed, and takes no line after its seal', async () => {
     const tenant = await business()
     const unsealed = await refusedBy(

@@ -308,6 +308,7 @@ beforeEach(async () => {
   rendererThere = true
   await admin.query(
     `begin; set local session_replication_role = replica;
+     delete from cash_entries; delete from journal_lines; delete from journal_entries;
      delete from access_requests; delete from deadlines; delete from tasks; delete from mail_outbox;
      delete from maintenance_contracts; delete from installations;
      delete from job_notes; delete from communications; delete from attachment_versions; delete from attachments;
@@ -509,6 +510,81 @@ describe('the answer to a customer', () => {
     expect(text).not.toContain(south)
     // Its contact is a person of its own, with an answer of its own.
     expect(text).not.toContain('paul@')
+  })
+
+  // Lines of the books somebody typed, tied to nobody by an invoice or a
+  // payment: the answer finds the ones that name him, with their reversals.
+  it('holds the lines of the cash book and the opening bookings that name him (#1291)', async () => {
+    const { customer } = await seidel()
+    const other = (
+      await admin.query<{ id: string }>(
+        "select id from customers where tenant_id = $1 and name like 'Gerd Nachbar%'",
+        [north],
+      )
+    ).rows[0]?.id as string
+    const cash = (body: object) =>
+      http()
+        .post('/cash-book')
+        .set('x-test-identity', owner)
+        .send({ kind: 'contribution', on: today, amountCents: 5_000, ...body })
+        .expect(201)
+    const open = (text: string, customerId: string | null) =>
+      http()
+        .post('/journal/opening')
+        .set('x-test-identity', owner)
+        .send({
+          chart: 'skr03',
+          bookedOn: today,
+          text,
+          lines: [
+            { account: '1200', side: 'debit', amountCents: 700 },
+            { account: '9000', side: 'credit', amountCents: 700 },
+          ],
+          customerId,
+        })
+        .expect(201)
+
+    await admin.query(
+      "insert into chart_choices (tenant_id, chart) values ($1, 'skr03') on conflict do nothing",
+      [north],
+    )
+
+    const line = await cash({ text: 'Pfand Martina', customerId: customer })
+
+    await http()
+      .post(`/cash-book/${(line.body as { id: string }).id}/reversal`)
+      .set('x-test-identity', owner)
+      .expect(201)
+    await cash({ text: 'Pfand Gerd', customerId: other })
+    await cash({ text: 'Wechselgeld' })
+
+    await open('Anzahlung Martina', customer)
+    await open('Anzahlung Gerd', other)
+    await open('Saldovortrag Bank', null)
+
+    const id = (await record('customer', customer).expect(201)).body.request.id as string
+    const { json, html, text } = await answerOf(id)
+
+    expect((json.tables['cash_entries'] ?? []).map((row) => [row['kind'], row['text']])).toEqual([
+      ['contribution', 'Pfand Martina'],
+      ['reversal', 'Storno von Nr. 1'],
+    ])
+    expect((json.tables['journal_entries'] ?? []).map((row) => row['text'])).toEqual([
+      'Anzahlung Martina',
+    ])
+    // Of his booking, and not of the two others on the same accounts.
+    const { rows: bookings } = await admin.query<{ id: string }>(
+      "select id from journal_entries where text = 'Anzahlung Martina'",
+    )
+
+    expect((json.tables['journal_lines'] ?? []).map((row) => row['entry_id'])).toEqual([
+      bookings[0]?.id,
+      bookings[0]?.id,
+    ])
+    expect(html).toContain('Pfand Martina')
+    expect(html).toContain('Anzahlung Martina')
+    expect(text).not.toMatch(/Gerd|Wechselgeld|Saldovortrag/)
+    expect(html).not.toMatch(/Gerd|Wechselgeld|Saldovortrag/)
   })
 
   // A site of another customer came to him: its history in the answer says
