@@ -280,6 +280,26 @@ const automaticFor: Readonly<Record<IncomingTax, AutomaticTax | null>> = {
 }
 
 /**
+ * The assets an invoice of a supplier may go to: what the business goes on
+ * using, its stocks with what was paid on them ahead, and what belongs to a
+ * later period. Every other asset is money, a claim or the tax deducted,
+ * which something else books, also on an account of the business's own.
+ */
+const boughtAssets: Readonly<Record<Chart, readonly (readonly [from: string, to: string])[]>> = {
+  skr03: [
+    ['0000', '0599'],
+    ['0980', '0989'],
+    ['1510', '1519'],
+    ['3970', '3989'],
+  ],
+  skr04: [
+    ['0100', '0999'],
+    ['1000', '1199'],
+    ['1900', '1949'],
+  ],
+}
+
+/**
  * Why a part cannot be booked on its account, or null: the account is kept by
  * the business, takes an expense or something it goes on using, and does not
  * reckon another tax by itself.
@@ -297,22 +317,27 @@ export function positionProblem(
       return `Das Konto ${account} führt dieser Betrieb nicht.`
     }
 
-    const { kind, from, euer } = rangeOf(chart, account)
+    const { kind } = rangeOf(chart, account)
 
     if (kind !== 'expense' && kind !== 'asset') {
       return `Auf das Konto ${account} gehört keine Eingangsrechnung, sondern auf ein Aufwandskonto oder eine Anlage.`
     }
 
-    // These chart ranges cover money, receivables and other clearing accounts.
-    // Fixed assets, inventories and prepaid expenses remain available.
+    // The accounts of money and of claims are assets too, and no invoice goes there.
     if (
-      euer === 'input_tax' ||
-      (kind === 'asset' &&
-        (chart === 'skr03'
-          ? (from >= '0996' && from <= '1599') || from === '9940'
-          : from >= '1200' && from <= '1894'))
+      (['cash', 'bank', 'transit', 'receivables'] as const).some(
+        (purpose) => accountFor(chart, purpose, day).number === account,
+      ) ||
+      inputVatPurposes.some((purpose) => accountFor(chart, purpose, day).number === account)
     ) {
       return `Auf das Konto ${account} bucht OpenGewerk selbst, eine Eingangsrechnung gehört dort nicht hin.`
+    }
+
+    if (
+      kind === 'asset' &&
+      !boughtAssets[chart].some(([from, to]) => from <= account && account <= to)
+    ) {
+      return `Das Konto ${account} ist eines für Geld, Forderungen oder die Vorsteuer. Eine Eingangsrechnung gehört auf ein Aufwandskonto oder eine Anlage.`
     }
 
     const automatic = automaticOf(chart, account, day)

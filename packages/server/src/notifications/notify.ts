@@ -49,6 +49,7 @@ import {
   sites,
   tasks,
 } from '../database/schema/index.js'
+import { mayAnswer } from '../deadlines/may-answer.js'
 import { deadlineKinds } from '../deadlines/registry.js'
 import { ensureShippedInstructions } from '../documents/instructions.js'
 import { contentOf, frozenContent, issuerOf } from '../documents/content.js'
@@ -1044,10 +1045,14 @@ export async function deadlineStillDue(
     return null
   }
 
-  const recipient = await responsibleFor(tx, tenantId, kind, setting, {
-    responsibleUserId: task?.assignee ?? deadline.responsibleUserId,
-    naturalUserId: deadline.naturalUserId,
-  })
+  const recipient = await responsibleFor(
+    tx,
+    tenantId,
+    kind,
+    setting,
+    { ...deadline, responsibleUserId: task?.assignee ?? deadline.responsibleUserId },
+    mayAnswer,
+  )
   const [customer] = deadline.customerId
     ? await tx
         .select({ name: customers.name })

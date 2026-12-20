@@ -112,6 +112,7 @@ const view: IncomingInvoiceView = {
     { until: '2026-10-19', hundredths: 200, baseCents: null, lastDay: '2026-10-19', cents: 305 },
   ],
   missing: ['supplied_on'],
+  scanned: true,
 }
 
 const form: IncomingInvoiceForm = {
@@ -689,6 +690,12 @@ describe('an invoice of a supplier', () => {
     })
 
     expect(amount.value).toBe('49,40')
+  })
+
+  it('says that a paper is not checked for viruses where nothing checks it', async () => {
+    serverSays('GET', '/incoming-invoices/i-1', { ...view, scanned: false })
+    shown(<IncomingInvoiceScreen />)
+    expect(await screen.findByText(/nicht auf Viren/)).toBeDefined()
   })
 
   it('takes a paper while it waits, and names it', async () => {

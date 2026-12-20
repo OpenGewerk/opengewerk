@@ -42,7 +42,7 @@ import {
 } from '../database/schema/index.js'
 import { readRights } from '../database/read-rights.js'
 import { sync } from '../database/sync.js'
-import { incomingPaymentKind } from '../deadlines/payment-access.js'
+import { incomingPaymentKind } from '../deadlines/may-answer.js'
 import { siteAccessDelivery } from '../secrets/site-access.js'
 import { answerFor } from './database-errors.js'
 
@@ -373,7 +373,7 @@ export function syncRoutes(key: SecretKey | null): SyncRoutes<Identity, Permissi
         const scoped = scope ? narrowedTo(scope, entity) : undefined
 
         if (entity === 'tasks' && !invoicesRead) {
-          // Old payment tasks may still name the supplier after a deadline moves.
+          // Such a task names the supplier. One whose deadline moved on hangs on none.
           return and(
             scoped,
             sql`not exists (

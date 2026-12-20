@@ -15,6 +15,7 @@ import {
   paymentProposal,
   type ProposedPayment,
 } from '../../session/incoming-invoices.js'
+import { receivedInvoicesKey } from '../../session/received-invoices.js'
 import { InvoiceViews, invoiceViewOf } from './invoice-views.js'
 import { incomingInvoicesUnseen } from './received-invoices.js'
 
@@ -28,6 +29,8 @@ import { incomingInvoicesUnseen } from './received-invoices.js'
 export function incomingChanged(queries: QueryClient): void {
   void queries.invalidateQueries({ queryKey: incomingInvoicesKey }).catch(() => undefined)
   void queries.invalidateQueries({ queryKey: ['journal'] }).catch(() => undefined)
+  // An e-invoice says what it was entered as.
+  void queries.invalidateQueries({ queryKey: receivedInvoicesKey }).catch(() => undefined)
 }
 
 /** A credit note gives money back: its amounts stand below nothing. */

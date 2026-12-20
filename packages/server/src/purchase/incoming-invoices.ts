@@ -1,12 +1,12 @@
 import {
   accountFor,
+  cashDiscountLastDay,
   type Chart,
   chartData,
-  type IsoDate,
   isCalendarDay,
-  type JournalEntryId,
+  type IsoDate,
   type JobId,
-  cashDiscountLastDay,
+  type JournalEntryId,
   shippedNumbers,
   type SupplierId,
   type TenantId,
@@ -15,16 +15,16 @@ import {
   discountOnDay,
   discountWithin,
   type IncomingDiscount,
-  incomingDiscountSteps,
   incomingDiscountCovered,
+  incomingDiscountSteps,
   type IncomingInvoiceId,
   incomingInvoiceProblem,
-  incomingRates,
-  incomingRatesOn,
-  incomingTaxDay,
   type IncomingInvoiceValues,
   type IncomingPosition,
+  incomingRates,
+  incomingRatesOn,
   type IncomingTax,
+  incomingTaxDay,
   incomingTaxes,
   incomingTotals,
   inputVatPurposes,
@@ -1006,6 +1006,7 @@ export async function cancelIncomingPayment(
     throw new IncomingInvoiceRefused('Diese Zahlung ist schon storniert.')
   }
 
+  // One paid later may have taken the discount this one earned and left out.
   const remaining = (await livingPayments(tx, [invoice.id])).filter(
     (each) => each.id !== payment.id,
   )
@@ -1019,7 +1020,7 @@ export async function cancelIncomingPayment(
     })
   ) {
     throw new IncomingInvoiceRefused(
-      'Das verbleibende Skonto wäre zu hoch. Bitte zuerst die abhängigen Zahlungen stornieren.',
+      'Eine andere Zahlung hat das Skonto mitgenommen, das auf diese entfiel. Bitte zuerst die andere stornieren, dann diese.',
     )
   }
 
@@ -1179,7 +1180,14 @@ export async function paymentProposal(tx: TenantTransaction, today: IsoDate, onl
     .as('settled')
   const openCents = sql<string>`${incomingInvoices.grossCents} - coalesce(${settled.cents}, 0)`
   const rows = await tx
-    .select({ ...listed, openCents: openCents.mapWith(Number) })
+    .select({
+      ...listed,
+      openCents: openCents.mapWith(Number),
+      // The last day a payment on it was taken back: from then on it is owed anew.
+      owedAgainOn: sql<IsoDate | null>`(
+        select max((back.cancelled_at at time zone 'Europe/Berlin')::date)::text
+          from incoming_payments back where back.invoice_id = ${incomingInvoices.id})`,
+    })
     .from(incomingInvoices)
     .innerJoin(suppliers, eq(suppliers.id, incomingInvoices.supplierId))
     .leftJoin(settled, eq(settled.invoiceId, incomingInvoices.id))
@@ -1201,6 +1209,7 @@ export async function paymentProposal(tx: TenantTransaction, today: IsoDate, onl
     .map((row) => {
       const steps = row.creditNote ? [] : incomingDiscountSteps(row, holiday)
       const discount = discountOnDay(steps, today)
+      // Due on a weekend or a holiday, it is paid on the next working day (section 193 BGB).
       const due = row.dueOn === null ? null : cashDiscountLastDay(row.dueOn as IsoDate, holiday)
 
       return {

@@ -6,6 +6,7 @@ import {
   berlinClock,
   erasureKindWords,
   type IsoDate,
+  roles,
   syncEntities,
   type TenantId,
 } from '@opengewerk/domain'
@@ -279,9 +280,10 @@ beforeAll(async () => {
   ])
   await admin.query(
     `insert into tenant_roles (tenant_id, key, label, rights, leads, second_factor) values
-       ($1, 'owner', 'Inhaber', '{}', true, false), ($1, 'office', 'Büro', '{}', false, false),
-       ($1, 'technician', 'Monteur', '{}', false, false), ($2, 'owner', 'Inhaber', '{}', true, false)`,
-    [north, south],
+       ($1, 'owner', 'Inhaber', $3, true, false), ($1, 'office', 'Büro', $4, false, false),
+       ($1, 'technician', 'Monteur', $5, false, false), ($2, 'owner', 'Inhaber', $3, true, false)`,
+    // Their rights as well: a task goes only to whoever may read what it names.
+    [north, south, roles.owner.permissions, roles.office.permissions, roles.technician.permissions],
   )
   await admin.query(
     `insert into auth_users (id, name, email) values

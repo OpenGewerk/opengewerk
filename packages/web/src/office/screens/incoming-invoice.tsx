@@ -28,6 +28,7 @@ import { berlinMoment } from '../../app/appointments.js'
 import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
+import { uncheckedFiles } from '../../app/unchecked-files.js'
 import {
   approveIncomingInvoice,
   attachIncomingFile,
@@ -295,6 +296,11 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
                       {invoice.fileName === null ? 'Datei hinzufügen' : 'Ersetzen'}
                     </Button>
                   </>
+                ) : null}
+                {waits && mayWrite && !invoice.scanned ? (
+                  <span className="basis-full text-[13px] leading-[1.4] text-ink-muted">
+                    {uncheckedFiles}
+                  </span>
                 ) : null}
               </span>
             )}

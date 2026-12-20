@@ -10,6 +10,7 @@ import {
 
 import { chartLabels } from '../chart/chart.js'
 import { journalEntryKindLabels, journalSideLabels } from '../journal/journal.js'
+import { incomingInvoiceStateLabels, incomingTaxLabels } from '../purchase/incoming-invoice.js'
 import type { VatRate } from '../rules/tax.js'
 import { accessRequestStatusLabel, accessSubjectLabel } from './access-request.js'
 import { applianceMobilityLabel } from './appliance.js'
@@ -171,6 +172,9 @@ export const valueWords: Readonly<Record<string, Readonly<Record<string, Words>>
   // What a booking is and on which side a line stands (#321).
   journal_entries: { chart: chartLabels, kind: journalEntryKindLabels },
   journal_lines: { side: journalSideLabels },
+  // Where an invoice of a supplier stands, and the tax of a part of it (#338).
+  incoming_invoices: { state: incomingInvoiceStateLabels },
+  incoming_invoice_positions: { tax: incomingTaxLabels },
   // Copper and aluminium by name (#462).
   supplier_article_metals: { metal: metalNames },
   supplier_metal_prices: { metal: metalNames },

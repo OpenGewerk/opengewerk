@@ -166,6 +166,11 @@ DECLARE
 	v_tenant uuid := CASE WHEN tg_op = 'DELETE' THEN old.tenant_id ELSE new.tenant_id END;
 	v_invoice uuid := CASE WHEN tg_op = 'DELETE' THEN old.invoice_id ELSE new.invoice_id END;
 BEGIN
+	-- Behind whoever decides on it at the moment: the state it has afterwards counts.
+	PERFORM 1 FROM public.incoming_invoices
+	WHERE tenant_id = v_tenant AND id = v_invoice
+	FOR SHARE;
+
 	IF tg_op <> 'UPDATE' AND NOT EXISTS (
 		SELECT 1 FROM public.incoming_invoices
 		WHERE tenant_id = v_tenant AND id = v_invoice AND state <> 'entered'

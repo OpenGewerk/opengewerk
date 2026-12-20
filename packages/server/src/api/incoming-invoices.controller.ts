@@ -184,10 +184,13 @@ export class IncomingInvoicesController {
 
   @Get(':invoiceId')
   @RequiresPermission('incoming_invoice.read')
-  one(@CurrentIdentity() identity: RequestIdentity, @Param('invoiceId') invoiceId: string) {
-    return answered(() =>
+  async one(@CurrentIdentity() identity: RequestIdentity, @Param('invoiceId') invoiceId: string) {
+    const invoice = await answered(() =>
       this.database.readingTenant(identity, (tx) => incomingInvoice(tx, invoiceId)),
     )
+
+    // Whether a paper put to it is checked for viruses, for whoever is about to (#340).
+    return { ...invoice, scanned: this.files.scanned }
   }
 
   @Post()
@@ -252,6 +255,7 @@ export class IncomingInvoicesController {
 
         const attached = await attachIncomingFile(tx, invoiceId, Number(version), file)
 
+        // Within the transaction: the file it wrote goes with it.
         if (attached === null) {
           throw new NotFoundException(gone)
         }

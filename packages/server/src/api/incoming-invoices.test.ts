@@ -725,6 +725,34 @@ describe('an incoming invoice approved', () => {
     }
   })
 
+  it('takes no part somebody adds while it is approved', async () => {
+    const { id } = await entered()
+    const other = await admin.connect()
+
+    try {
+      await other.query('begin')
+      await other.query(
+        `update incoming_invoices
+            set state = 'rejected', reason = 'x', decided_by = 'x', decided_at = now(), version = version + 1
+          where id = $1`,
+        [id],
+      )
+
+      const added = admin.query(
+        `insert into incoming_invoice_positions (tenant_id, invoice_id, position, account, tax, net_cents, tax_cents)
+         values ($1, $2, 9, '3400', 'none', 1, 0)`,
+        [north.id, id],
+      )
+
+      await untilWaiting(admin, added)
+      await other.query('commit')
+      await expect(added).rejects.toMatchObject({ code: '23514' })
+    } finally {
+      await other.query('rollback')
+      other.release()
+    }
+  })
+
   it('is cancelled with a reason, which takes its booking back', async () => {
     const { id } = await approved()
 
@@ -979,7 +1007,7 @@ describe('an incoming invoice paid', () => {
       )
     const before = await balances()
 
-    expect(said(await cancel(first, 422))).toContain('zuerst die abhängigen Zahlungen stornieren')
+    expect(said(await cancel(first, 422))).toContain('zuerst die andere stornieren')
     expect(await balances()).toEqual(before)
     expect(await one(id)).toMatchObject({ openCents: 0, version: 4 })
     await cancel(second, 200)
@@ -1214,9 +1242,17 @@ describe('the deadline of an invoice to pay', () => {
 
     expect(await pulled(true)).toMatchObject({
       assigneeUserId: 'pay-owner',
-      title: 'Rechnung eines Lieferanten zahlen',
+      title: 'Lieferant bezahlen: Elektro Großhandel Müller, R-4711',
     })
     expect(await pulled(false)).toBeUndefined()
+
+    // Nor is it handed to somebody without the right in the list.
+    await request(app.getHttpServer())
+      .patch(`/deadlines/${String(deadline?.['id'])}`)
+      .set('x-test-identity', owner)
+      .send({ responsibleUserId: 'pay-tech' })
+      .expect(422)
+    expect(await pulled(true)).toMatchObject({ assigneeUserId: 'pay-owner' })
 
     // An older payment task may outlive its deadline after the due date moves.
     await admin.query(
@@ -1226,6 +1262,41 @@ describe('the deadline of an invoice to pay', () => {
     await admin.query('update deadlines set task_id = null where task_id = $1', [taskId])
     expect(await pulled(true)).toMatchObject({ title: 'Lieferant bezahlen: Müller, R-4711' })
     expect(await pulled(false)).toBeUndefined()
+  })
+
+  it('opens again once a payment is taken back, also where it was marked done by hand', async () => {
+    vi.setSystemTime(new Date('2026-10-23T09:00:00Z'))
+
+    const { id } = await approved({ dueOn: '2026-10-26', discounts: [] })
+    const run = () => runDeadlinesOf({ database }, north.id, new Date())
+    const found = async () =>
+      (
+        await admin.query<{ id: string; status: string }>(
+          'select id, status from deadlines where source_id = $1',
+          [id],
+        )
+      ).rows[0]
+
+    await run()
+    await call('post', `/deadlines/${String((await found())?.id)}/done`, 201, {
+      dueOn: '2026-10-26',
+    })
+
+    const payment = await call('post', `/incoming-invoices/${id}/payments`, 201, {
+      version: 2,
+      paidOn: '2026-10-23',
+      amountCents: 119_000,
+    })
+
+    await run()
+    expect((await found())?.status).toBe('done')
+    await call(
+      'post',
+      `/incoming-invoices/${id}/payments/${String(payment['id'])}/cancellation`,
+      200,
+    )
+    await run()
+    expect((await found())?.status).toBe('open')
   })
 })
 

@@ -6,10 +6,12 @@ import {
   discountOnDay,
   discountsOfTerms,
   discountWithin,
+  incomingDiscountCovered,
   incomingDiscountSteps,
-  type IncomingInvoiceValues,
   incomingInvoiceProblem,
+  type IncomingInvoiceValues,
   type IncomingPosition,
+  incomingRatesOn,
   missingParticulars,
   openOfIncoming,
   particularsOf,
@@ -93,6 +95,14 @@ describe('an incoming invoice', () => {
   })
 })
 
+describe('the rates of an invoice', () => {
+  it('are those of the day of its supply, not those of today', () => {
+    expect(incomingRatesOn('2026-10-05')).toEqual({ standard: 1900, reduced: 700 })
+    expect(incomingRatesOn('2020-09-30')).toEqual({ standard: 1600, reduced: 500 })
+    expect(incomingRatesOn('1950-01-01')).toBeNull()
+  })
+})
+
 describe('the account of a part', () => {
   const day = '2026-10-05'
   const refused = (account: string, tax: IncomingPosition['tax'], own: readonly string[] = []) =>
@@ -123,6 +133,28 @@ describe('the account of a part', () => {
     }
     for (const account of [equipment, expense]) {
       expect(positionProblem(chart, { account, tax: 'standard' }, own, day), account).toBeNull()
+    }
+  })
+
+  it('is no money, no claim and no input tax on an account of the business either', () => {
+    for (const account of ['1210', '1370', '1410', '1505', '1530', '1575', '1590']) {
+      expect(refused(account, 'standard', [account]), account).not.toBeNull()
+    }
+
+    // What it goes on using, what belongs to a later year, what it paid ahead and its stocks.
+    for (const account of ['0027', '0599', '0980', '0989', '1510', '1519', '3970', '3989']) {
+      expect(refused(account, 'standard', [account]), account).toBeNull()
+    }
+
+    const four = (account: string) =>
+      positionProblem('skr04', { account, tax: 'standard' }, new Set([account]), day)
+
+    for (const account of ['1210', '1400', '1406', '1460', '1600', '1810', '1890']) {
+      expect(four(account), account).not.toBeNull()
+    }
+
+    for (const account of ['0135', '0999', '1000', '1180', '1199', '1900', '1949']) {
+      expect(four(account), account).toBeNull()
     }
   })
 
@@ -203,6 +235,16 @@ describe('the discount of a supplier', () => {
     // Where more came off before than was earned, nothing is left, and never less.
     expect(discountWithin(of([paid(50_000, 3_000)]), '2026-10-21', 1_000)).toBe(0)
     expect(discountBeside(of([paid(50_000, 3_000)]), '2026-10-21', 1_000)).toBe(0)
+  })
+
+  it('is earned by the payments that are left once one is taken back, or not', () => {
+    // The rest took what the first payment had left out; without the first it took too much.
+    expect(incomingDiscountCovered(of([paid(50_000, 0), paid(66_620, 2_380)]))).toBe(true)
+    expect(incomingDiscountCovered(of([paid(66_620, 2_380)]))).toBe(false)
+    // Each with its own share, either may go.
+    expect(incomingDiscountCovered(of([paid(50_000, 1_020)]))).toBe(true)
+    expect(incomingDiscountCovered(of([paid(66_620, 1_360)]))).toBe(true)
+    expect(incomingDiscountCovered(of([]))).toBe(true)
   })
 
   it('goes by the discount of the day of each payment, whichever was entered first', () => {

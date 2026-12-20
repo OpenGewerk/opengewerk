@@ -34,14 +34,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   bietet nur Konten an, die zur Steuer passen. Wer freigeben darf, gibt die Rechnung frei, und damit ist sie gebucht:
   Aufwand, Vorsteuer und Verbindlichkeit, bei einer Bauleistung nach § 13b UStG Umsatzsteuer und Vorsteuer zugleich, bei
   einem Kleinunternehmer brutto. Gezählt wird die Vorsteuer ab dem Tag, an dem Leistung und Rechnung beide da sind. Die
-  Steuer nach § 13b entsteht schon mit dem Rechnungsdatum; kommt die Rechnung an einem späteren Tag, bekommt die Steuer
-  ihre eigene Buchung an ihrem Tag. Fehlt eine Pflichtangabe nach § 14 Abs. 4 UStG, steht das an der Rechnung, bis 250 Euro mit den Erleichterungen für
-  Kleinbeträge. Unter „Zu zahlen“ steht, was zuerst zu überweisen ist: nach dem letzten Tag mit Skonto, sonst nach der
-  Fälligkeit, und eine Frist erinnert daran. Überwiesen wird bei der Bank; die Zahlung trägt das Büro danach ein, auch in
+  Steuer nach § 13b entsteht schon mit dem Rechnungsdatum, nicht vor der Leistung und spätestens am Ende des Monats
+  danach; gehört sie damit zu einem anderen Tag als der Rest, bekommt sie ihre eigene Buchung. Ist ihr Monat
+  festgeschrieben, steht sie im ersten offenen. Fehlt eine Pflichtangabe nach § 14 Abs. 4 UStG, steht das an der Rechnung,
+  bis 250 Euro mit den Erleichterungen für Kleinbeträge, die bei § 13b nicht gelten. Unter „Zu zahlen“ steht, was zuerst zu
+  überweisen ist: nach dem letzten Tag mit Skonto, sonst nach der Fälligkeit. Eine Frist erinnert daran, und ihre Aufgabe
+  bekommt nur, wer Eingangsrechnungen sehen darf. Überwiesen wird bei der Bank; die Zahlung trägt das Büro danach ein, auch in
   Teilen. Das Skonto richtet sich nach dem Tag der Zahlung, nicht nach dem Tag, an dem sie eingetragen wird; mehrere
   Zahlungen in der Frist teilen sich ein Skonto, und es mindert Aufwand und Vorsteuer. Eine falsche Zahlung und eine freigegebene Rechnung lassen sich
   stornieren, die Buchungen werden mit Gegenbuchungen aufgehoben. Freigeben dürfen Inhaber und Buchhaltung, erfassen auch
-  das Büro; die Migration 0197 gibt diesen Rollen das neue Recht `incoming_invoice.approve` und legt die Tabellen an. Ihre
+  das Büro; die Migration 0197 gibt Inhabern und Buchhaltung das neue Recht `incoming_invoice.approve` und legt die Tabellen an. Ihre
   Rücknahme hält an, solange eine Rechnung erfasst ist. Die empfangenen E-Rechnungen stehen jetzt unter `/e-rechnungen`.
   Das Recht `payment.write` heißt jetzt „Zahlungen erfassen“, denn es gilt für Eingänge und für Zahlungen an Lieferanten.
   Einschränkungen: Gezahlt wird nur über die Bank, nicht aus der Kasse. Bei einer steuerfreien Lieferung aus einem anderen
