@@ -12,6 +12,8 @@ import {
   type IncomingInvoiceValues,
   type IncomingPosition,
   incomingRatesOn,
+  incomingTaxDay,
+  incomingTaxLabel,
   missingParticulars,
   openOfIncoming,
   particularsOf,
@@ -100,6 +102,19 @@ describe('the rates of an invoice', () => {
     expect(incomingRatesOn('2026-10-05')).toEqual({ standard: 1900, reduced: 700 })
     expect(incomingRatesOn('2020-09-30')).toEqual({ standard: 1600, reduced: 500 })
     expect(incomingRatesOn('1950-01-01')).toBeNull()
+
+    // Supplied in the last days of the lower rates, and billed after them.
+    const late = incomingTaxDay({ issuedOn: '2021-01-05', suppliedOn: '2020-12-31' })
+
+    expect(incomingRatesOn(late)).toEqual({ standard: 1600, reduced: 500 })
+    expect(incomingTaxDay({ issuedOn: '2021-01-05', suppliedOn: null })).toBe('2021-01-05')
+  })
+
+  it('are in the words of the tax, which names them without a figure where no day is known', () => {
+    expect(incomingTaxLabel('standard', incomingRatesOn('2026-10-05'))).toBe('19 %')
+    expect(incomingTaxLabel('standard', incomingRatesOn('2020-09-30'))).toBe('16 %')
+    expect(incomingTaxLabel('reduced', incomingRatesOn('2020-09-30'))).toBe('5 %')
+    expect(incomingTaxLabel('standard', null)).toBe('Regelsatz')
   })
 })
 

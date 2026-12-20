@@ -53,11 +53,32 @@ export const incomingTaxes = ['standard', 'reduced', 'reverse_charge', 'none'] a
 
 export type IncomingTax = (typeof incomingTaxes)[number]
 
-export const incomingTaxLabels: Readonly<Record<IncomingTax, string>> = {
-  standard: '19 %',
-  reduced: '7 %',
-  reverse_charge: '§ 13b UStG, wir schulden die Steuer',
-  none: 'Keine Umsatzsteuer',
+/** The two rates of the tax, in basis points. */
+interface TaxRates {
+  readonly standard: number
+  readonly reduced: number
+}
+
+/**
+ * The tax of a part in words, with the figure of the rates it goes by
+ * (`incomingRatesOn` of its day). Without them the rate is named and not
+ * numbered: which figure it had depends on the day.
+ */
+export function incomingTaxLabel(tax: IncomingTax, rates: TaxRates | null): string {
+  const rate = (of: keyof TaxRates) =>
+    rates === null
+      ? { standard: 'Regelsatz', reduced: 'Ermäßigt' }[of]
+      : `${(rates[of] / 100).toLocaleString('de-DE')} %`
+
+  switch (tax) {
+    case 'standard':
+    case 'reduced':
+      return rate(tax)
+    case 'reverse_charge':
+      return '§ 13b UStG, wir schulden die Steuer'
+    case 'none':
+      return 'Keine Umsatzsteuer'
+  }
 }
 
 /** A part of an invoice: one account, one tax, and the job it belongs to. */
@@ -122,10 +143,7 @@ export function incomingTotals(positions: readonly IncomingPosition[]): {
 const roundingCents = 50
 
 /** The rates of the tax on a day, in basis points. */
-export function incomingRates(day: IsoDate): {
-  readonly standard: number
-  readonly reduced: number
-} {
+export function incomingRates(day: IsoDate): TaxRates {
   return {
     standard: shippedRules.valueAt('vat.standard', 'basis_points', day),
     reduced: shippedRules.valueAt('vat.reduced', 'basis_points', day),
@@ -133,7 +151,7 @@ export function incomingRates(day: IsoDate): {
 }
 
 /** The rates on a day somebody typed or a file says, or null where no rule reaches back to it. */
-export function incomingRatesOn(day: IsoDate): ReturnType<typeof incomingRates> | null {
+export function incomingRatesOn(day: IsoDate): TaxRates | null {
   try {
     return incomingRates(day)
   } catch (error) {
@@ -236,7 +254,7 @@ export function incomingInvoiceProblem(
       const expected = Math.round((position.netCents * rates[position.tax]) / 10_000)
 
       if (Math.abs(position.taxCents - expected) > roundingCents) {
-        return `Die Umsatzsteuer passt nicht zum Satz: ${incomingTaxLabels[position.tax]} auf den Nettobetrag ist etwas anderes.`
+        return `Die Umsatzsteuer passt nicht zum Satz: ${incomingTaxLabel(position.tax, rates)} auf den Nettobetrag ist etwas anderes.`
       }
     }
   }
@@ -343,7 +361,7 @@ export function positionProblem(
     const automatic = automaticOf(chart, account, day)
 
     if (automatic !== null && automatic !== automaticFor[tax]) {
-      return `Das Konto ${account} rechnet seine Steuer selbst, und zwar eine andere als „${incomingTaxLabels[tax]}“.`
+      return `Das Konto ${account} rechnet seine Steuer selbst, und zwar eine andere als „${incomingTaxLabel(tax, incomingRatesOn(day))}“.`
     }
   } catch (error) {
     if (error instanceof ChartError) {

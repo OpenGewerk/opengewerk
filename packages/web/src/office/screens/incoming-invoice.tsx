@@ -3,7 +3,9 @@ import {
   discountBeside,
   discountOnDay,
   discountWithin,
-  incomingTaxLabels,
+  incomingRatesOn,
+  incomingTaxDay,
+  incomingTaxLabel,
   invoiceParticularLabels,
 } from '@opengewerk/domain/incoming-invoice'
 import {
@@ -390,6 +392,8 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
 }
 
 function Positions({ invoice }: { readonly invoice: IncomingInvoiceView }) {
+  const rates = incomingRatesOn(incomingTaxDay(invoice))
+
   return (
     <TablePanel
       caption="Beträge"
@@ -401,7 +405,7 @@ function Positions({ invoice }: { readonly invoice: IncomingInvoiceView }) {
       cards={invoice.positions.map((position, index) => ({
         key: String(index),
         title: `Konto ${position.account}`,
-        sub: `${incomingTaxLabels[position.tax]}${position.jobDesignation === null ? '' : `, ${position.jobDesignation}`}`,
+        sub: `${incomingTaxLabel(position.tax, rates)}${position.jobDesignation === null ? '' : `, ${position.jobDesignation}`}`,
         right: <span className="numeric font-semibold">{euros(position.netCents)}</span>,
       }))}
     >
@@ -422,7 +426,7 @@ function Positions({ invoice }: { readonly invoice: IncomingInvoiceView }) {
         {invoice.positions.map((position, index) => (
           <tr key={String(index)}>
             <Cell>{position.account}</Cell>
-            <Cell>{incomingTaxLabels[position.tax]}</Cell>
+            <Cell>{incomingTaxLabel(position.tax, rates)}</Cell>
             <Cell numeric>{euros(position.netCents)}</Cell>
             <Cell numeric>{euros(position.taxCents)}</Cell>
             <Cell className="[overflow-wrap:anywhere]">

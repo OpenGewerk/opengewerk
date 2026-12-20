@@ -725,7 +725,7 @@ describe('an incoming invoice approved', () => {
     }
   })
 
-  it('takes no part somebody adds while it is approved', async () => {
+  it('takes no part somebody adds while it is being decided on', async () => {
     const { id } = await entered()
     const other = await admin.connect()
 
@@ -1252,6 +1252,12 @@ describe('the deadline of an invoice to pay', () => {
       .set('x-test-identity', owner)
       .send({ responsibleUserId: 'pay-tech' })
       .expect(422)
+    // Nor to the person of the settings, once nobody in particular answers for it.
+    await request(app.getHttpServer())
+      .patch(`/deadlines/${String(deadline?.['id'])}`)
+      .set('x-test-identity', owner)
+      .send({ responsibleUserId: null })
+      .expect(200)
     expect(await pulled(true)).toMatchObject({ assigneeUserId: 'pay-owner' })
 
     // An older payment task may outlive its deadline after the due date moves.

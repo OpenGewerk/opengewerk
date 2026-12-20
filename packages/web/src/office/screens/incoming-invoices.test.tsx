@@ -448,6 +448,33 @@ describe('entering an invoice', () => {
     )
   })
 
+  it('takes its own proposal of the tax along to another day, and leaves what was typed', async () => {
+    shown(<NewIncomingInvoiceScreen />)
+
+    const person = userEvent.setup()
+    const input = async (label: RegExp) =>
+      screen.findByLabelText<HTMLInputElement>(label, {
+        selector: 'input:not([type=checkbox])',
+      })
+    const tax = () => screen.getByLabelText<HTMLInputElement>('Steuer')
+
+    await person.type(await input(/^Rechnungsdatum/), '2020-12-31')
+    await person.type(await input(/^Netto/), '100,00')
+    expect(tax().value).toBe('16,00')
+    expect(screen.getByRole('option', { name: '16 %' })).toBeDefined()
+    await person.clear(await input(/^Rechnungsdatum/))
+    await person.type(await input(/^Rechnungsdatum/), '2021-01-05')
+    expect(tax().value).toBe('19,00')
+    // Supplied before, at the rate of then.
+    await person.type(await input(/^Leistung am/), '2020-12-31')
+    expect(tax().value).toBe('16,00')
+
+    await person.clear(tax())
+    await person.type(tax(), '15,99')
+    await person.clear(await input(/^Leistung am/))
+    expect(tax().value).toBe('15,99')
+  })
+
   it('changes one with the count its form was opened with', async () => {
     serverSays('PUT', '/incoming-invoices/i-1', { id: 'i-1' })
     shown(<EditIncomingInvoiceScreen />)

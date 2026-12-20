@@ -6,7 +6,7 @@ import {
   type IncomingPosition,
   type IncomingTax,
   incomingTaxes,
-  incomingTaxLabels,
+  incomingTaxLabel,
   incomingTotals,
   type InvoiceParticular,
   invoiceParticularLabels,
@@ -236,21 +236,38 @@ function InvoiceForm({
     setProblem(null)
     setParts((all) => all.map((part) => (part.key === key ? { ...part, ...next } : part)))
   }
-  const taxDay = incomingTaxDay({
-    issuedOn: issuedOn as IsoDate,
-    suppliedOn: suppliedOn === '' ? null : (suppliedOn as IsoDate),
-  })
-  const rates = isCalendarDay(taxDay) ? incomingRatesOn(taxDay) : start.rates
+  /** The rates the server holds the invoice against: of its supply, else of its own day. */
+  const ratesOf = (issued: string, supplied: string) => {
+    const day = incomingTaxDay({
+      issuedOn: issued as IsoDate,
+      suppliedOn: supplied === '' ? null : (supplied as IsoDate),
+    })
+
+    return isCalendarDay(day) ? incomingRatesOn(day) : start.rates
+  }
+  const rates = ratesOf(issuedOn, suppliedOn)
 
   /** The tax a net amount comes to at the rate of the day, as a proposal for the field beside it. */
-  const taxOn = (net: string, tax: IncomingTax) => {
+  const taxOn = (net: string, tax: IncomingTax, at = rates) => {
     const cents = parseEuros(net)
 
     return tax === 'standard' || tax === 'reduced'
-      ? cents === null || rates === null
+      ? cents === null || at === null
         ? ''
-        : centsAsInput(Math.round((cents * rates[tax]) / 10_000))
+        : centsAsInput(Math.round((cents * at[tax]) / 10_000))
       : centsAsInput(0)
+  }
+  /** Another day may have another rate: what the form proposed follows, what somebody typed stays. */
+  const taxFollows = (issued: string, supplied: string) => {
+    const at = ratesOf(issued, supplied)
+
+    setParts((all) =>
+      all.map((part) =>
+        part.taxed === taxOn(part.net, part.tax)
+          ? { ...part, taxed: taxOn(part.net, part.tax, at) }
+          : part,
+      ),
+    )
   }
   const positions: readonly IncomingPosition[] = parts.map((part) => ({
     account: part.account,
@@ -409,11 +426,22 @@ function InvoiceForm({
         </Panel>
         <Panel title="Tage">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Day label="Rechnungsdatum" required value={issuedOn} onChange={setIssuedOn} />
+            <Day
+              label="Rechnungsdatum"
+              required
+              value={issuedOn}
+              onChange={(value) => {
+                setIssuedOn(value)
+                taxFollows(value, suppliedOn)
+              }}
+            />
             <Day
               label="Leistung am"
               value={suppliedOn}
-              onChange={setSuppliedOn}
+              onChange={(value) => {
+                setSuppliedOn(value)
+                taxFollows(issuedOn, value)
+              }}
               hint="Bei einem Zeitraum sein letzter Tag."
             />
             <Day
@@ -447,7 +475,7 @@ function InvoiceForm({
                     value={part.tax}
                     options={incomingTaxes.map((tax) => ({
                       value: tax,
-                      label: incomingTaxLabels[tax],
+                      label: incomingTaxLabel(tax, rates),
                     }))}
                     onChange={(value) => {
                       const tax = value as IncomingTax
