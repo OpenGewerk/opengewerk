@@ -15,3 +15,4 @@ Hier steht, was ein Monat gebracht und gekostet hat: Umsatz, Material und Fremdl
 - Vormonat und Vorjahr stehen daneben, sobald es dafür Buchungen gibt. Am Telefon zeigt die Seite nur den Monat und die Summe seit Januar; im PDF steht alles.
 - Der Aufbau ist der von OpenGewerk. Seine Zeilen sind die üblichen einer kurzfristigen Erfolgsrechnung, die Reihenfolge kann von der Auswertung der Steuerberatung abweichen.
 - Wird eine Eingangsrechnung erst später freigegeben, ändert sich der Monat, in den sie gehört, solange er nicht festgeschrieben ist.
+- Steht über den Zahlen, dass Zahlungen von früher noch nicht vollständig nachgebucht sind, können Beträge in dieser Auswertung fehlen, auch in den Summen seit Januar. OpenGewerk versucht es bei jedem Start des Servers. Bleibt der Hinweis nach einem Neustart stehen, nennt das Protokoll des Servers den Grund.

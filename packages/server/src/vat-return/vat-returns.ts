@@ -24,13 +24,14 @@ import {
   type VatReturnPeriod,
 } from '@opengewerk/domain'
 import { isUniqueViolation, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, isNull, lte, min, sql } from 'drizzle-orm'
+import { asc, eq, min, sql } from 'drizzle-orm'
 
 import { holidaySettingOf, holidaysOf } from '../absences/absences.js'
 import { chosenChartOf } from '../database/document-bookings.js'
 import { closedPeriodsOf, closePeriod } from '../database/journal.js'
 import { parameterAt } from '../database/parameters.js'
-import { journalEntries, payments, vatReturns } from '../database/schema/index.js'
+import { journalEntries, vatReturns } from '../database/schema/index.js'
+import { paymentsPending } from '../payments/pending.js'
 import { untaxedPaymentsOf, vatBookingsOf } from './due.js'
 
 /**
@@ -178,6 +179,8 @@ export async function vatReturnsOf(tx: TenantTransaction, year: number, today: I
       state: stateOf(period, row !== undefined, since, today),
       filedOn: row?.filedOn ?? null,
       payableCents: row?.payableCents ?? null,
+      /** Whether it was handed in with the special prepayment set off: no later one is. */
+      setOff: row !== undefined && (row.figures as VatFigures).specialPrepaymentCents !== 0,
     })
   }
 
@@ -227,6 +230,19 @@ async function setOffIn(tx: TenantTransaction, period: VatReturnPeriod): Promise
   return monthly ? null : 0
 }
 
+/**
+ * Its settings and a return handed in, one after the other: a filing reads the
+ * rhythm before it closes months, and a change of it beside would leave a month
+ * filed that is part of a quarter by then. Taken before anything else, also
+ * before the year of the journal, which takes the lock of the log first: the
+ * settings are logged as they are written.
+ */
+export async function lockVatSettings(tx: TenantTransaction, tenantId: TenantId): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`vat-return-settings:${tenantId}`}, 0))`,
+  )
+}
+
 /** What fell due in a period, and what of it is set off. */
 async function amountsIn(
   tx: TenantTransaction,
@@ -266,9 +282,26 @@ const figuresOf = (found: VatReturn, specialPrepaymentCents: number): VatFigures
  */
 export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod, today: IsoDate) {
   const { from, until } = vatPeriodDays(period)
-  const filed = (await filedIn(tx, period.year)).find(
-    (row) => row.month === period.month && row.months === period.months,
-  )
+  const rows = await filedIn(tx, period.year)
+  const filed = rows.find((row) => row.month === period.month && row.months === period.months)
+  // A month of a quarter handed in, or a quarter with a month of it: the page is
+  // the one handed in, which the server would not take a second time.
+  const covering =
+    filed === undefined
+      ? rows.find(
+          (row) =>
+            row.month <= period.month + period.months - 1 &&
+            period.month <= row.month + row.months - 1,
+        )
+      : undefined
+
+  if (covering !== undefined) {
+    return vatReturnOn(
+      tx,
+      { year: period.year, month: covering.month, months: covering.months === 3 ? 3 : 1 },
+      today,
+    )
+  }
   const chart = await chosenChartOf(tx)
   const form = vatFormOf(period.year)
   const amounts = chart === null ? null : await amountsIn(tx, chart, period)
@@ -300,6 +333,8 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
       ].some((cents) => cents !== 0),
     /** Whether it would set the special prepayment of the year off, and none is entered. */
     prepaymentMissing: filed === undefined && (await setOffIn(tx, period)) === null,
+    /** Whether a payment from before the journal is still to be booked, and may be missing here. */
+    paymentPending: filed === undefined && (await paymentsPending(tx, until)),
     figures:
       filed !== undefined
         ? (filed.figures as VatFigures)
@@ -349,7 +384,9 @@ export async function fileVatReturn(
     )
   }
 
-  // One filing after the other, and none beside the closing of a month.
+  // One filing after the other, none beside a change of the settings, and none
+  // beside the closing of a month.
+  await lockVatSettings(tx, tenantId)
   await tx.execute(sql`select lock_journal_year(${tenantId}::uuid, ${period.year})`)
 
   // Asked for by a page from before the rhythm was changed, it would close its
@@ -362,23 +399,9 @@ export async function fileVatReturn(
     )
   }
 
-  // Payments from before the journal are booked at the start of the server. One
-  // that failed is tried again at the next, and would find its month closed.
-  const [waiting] = await tx
-    .select({ id: payments.id })
-    .from(payments)
-    .where(
-      and(
-        eq(payments.journal, 'pending'),
-        isNull(payments.reversedAt),
-        lte(payments.receivedOn, until),
-      ),
-    )
-    .limit(1)
-
-  if (waiting !== undefined) {
+  if (await paymentsPending(tx, until)) {
     throw new VatReturnRefused(
-      'Eine Zahlung von früher steht noch nicht im Journal. OpenGewerk bucht sie beim nächsten Start des Servers nach. Danach bitte die Werte neu laden.',
+      'Eine Zahlung von früher steht noch nicht im Journal. OpenGewerk versucht bei jedem Start des Servers, sie nachzubuchen; danach bitte die Werte neu laden. Bleibt es dabei, nennt das Protokoll des Servers den Grund.',
     )
   }
 

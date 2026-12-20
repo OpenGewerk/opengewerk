@@ -50,7 +50,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Seite zum Weitergeben, mit denselben Vergleichen und den Beträgen, die in keine Zeile gehören. Löhne und Abschreibungen zählen nur, wenn sie von Hand gebucht sind; die Seite und das PDF sagen
   es. Sehen können sie Inhaber und Buchhaltung.
 - Einnahmenüberschussrechnung aus der Buchhaltung und Buchungen von Hand (#341). Unter „EÜR“ steht der Gewinn eines
-  Jahres in den Zeilen und Kennzahlen der Anlage EÜR, zum Übertragen in ELSTER und als CSV. Es zählt der Tag, an dem
+  Jahres in den Zeilen und Kennzahlen der Anlage EÜR, zum Übertragen in ELSTER, als CSV und als PDF. Es zählt der Tag, an dem
   Geld fließt: eine Rechnung im Jahr ihrer Zahlung, eine Eingangsrechnung mit dem Teil, der überwiesen ist.
   Umsatzsteuer, die in den ersten zehn Tagen eines Jahres fällig ist und bezahlt wird, zählt zum Jahr davor. Nicht
   abziehbare Beträge stehen daneben und mindern den Gewinn nicht. Was keine Rechnung hat, bucht der Betrieb jetzt im
@@ -67,7 +67,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   buchen. Was eine Rechnungskorrektur dem Kunden gutschreibt, bleibt Einnahme, bis es zurückgezahlt ist, und Storniertes
   zählt in keinem Jahr. Wie die Voranmeldung trägt die EÜR „Vorschau, nicht abgabefertig“. Zahlungen, die vor dem
   Kontenrahmen eingegangen sind, stehen nicht im Journal, zählen hier aber mit; den Teil der Rechnung, den sie bezahlt
-  haben, trägt der erste Start nach dem Update nach.
+  haben, trägt der erste Start nach dem Update nach, und bis dahin sagt es ein Hinweis.
 - Umsatzsteuer-Voranmeldung aus dem Journal (#342). Bisher rechnete der Betrieb sie außerhalb von OpenGewerk, obwohl
   jede Steuer schon gebucht war. Unter „Umsatzsteuer“ stehen jetzt die Voranmeldungen eines Jahres mit dem Tag, bis zu
   dem sie abzugeben sind, und jede zeigt ihre Beträge so, wie der Vordruck des Finanzamts sie ordnet: Zeile, Kennzahl,
@@ -76,7 +76,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   gemeldeten Werte, wie sie waren. Ist in der Zwischenzeit etwas gebucht worden, sagt es die Seite, statt andere Werte
   festzuhalten, als jemand abgelesen hat. Das gilt auch für Beträge, die in keine Kennzahl gehören, und für eine
   Zahlung, die erfasst wird, während jemand ihren Monat festschreibt: Sie wird abgelehnt und lässt sich gleich noch
-  einmal erfassen, sonst stünde sie in keiner Voranmeldung. Ein Storno, eine Buchung von Hand und das Festschreiben
+  einmal erfassen, sonst stünde sie in keiner Voranmeldung. Steht eine Zahlung von früher noch nicht im Journal, sagen es Voranmeldung, EÜR und BWA, und vermerkt wird erst danach. Ein Storno, eine Buchung von Hand und das Festschreiben
   brachen bisher manchmal ab, wenn im selben Moment jemand eine Zahlung erfasste; jetzt warten sie kurz aufeinander
   (#1342). Ein Umsatz zählt bei Soll-Versteuerung mit der Leistung, bei Ist-Versteuerung mit der Zahlung, eine Anzahlung
   immer mit dem Geld. Monat oder Quartal, Dauerfristverlängerung und Sondervorauszahlung stehen unter „Einstellungen“,

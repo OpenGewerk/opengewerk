@@ -3,7 +3,7 @@ import { Button, Cell, Column, Panel, TablePanel } from '@opengewerk/platform-we
 import { euros, today } from '@opengewerk/platform-web/format'
 import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 
 import { csvFile, inCsv } from '../../app/csv.js'
@@ -11,12 +11,14 @@ import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
 import {
   type IncomeLineView,
+  incomeStatementPdf,
   incomeStatementsKey,
   type IncomeYear,
   incomeYear,
 } from '../../session/income-statements.js'
 import { Fact, Facts } from '../layout.js'
 import { ReportPreview } from '../report-preview.js'
+import { ReportButton } from './appliances.js'
 import { sentenceOf } from './received-invoices.js'
 
 /**
@@ -81,6 +83,9 @@ export function IncomeStatementScreen() {
                 {to(year + 1)}
               </div>
               {shown === null || asked.isError ? null : (
+                <ReportButton href={incomeStatementPdf(year)}>Als PDF</ReportButton>
+              )}
+              {shown === null || asked.isError ? null : (
                 <Button
                   icon={Download}
                   onClick={() => {
@@ -122,6 +127,13 @@ function Statement({ year }: { readonly year: Filled }) {
   return (
     <>
       <ReportPreview />
+      {year.pending ? (
+        <NoteBox tone="waiting" icon={TriangleAlert}>
+          Zahlungen von früher sind noch nicht vollständig nachgebucht und können hier fehlen.
+          OpenGewerk versucht es bei jedem Start des Servers. Bleibt der Hinweis nach einem Neustart
+          stehen, nennt das Protokoll des Servers den Grund.
+        </NoteBox>
+      ) : null}
       <NoteBox tone="neutral">
         Bezahlt wird nicht alles über Rechnungen: Löhne, Versicherungen, die Umsatzsteuer an das
         Finanzamt und Abschreibungen stehen nur hier, wenn sie im Journal von Hand gebucht sind. Für
@@ -249,9 +261,19 @@ function Lines({
 }
 
 /** The statement as a file, a field to a line. */
-export function csvOf({ year, form, statement }: Filled): Blob {
+export function csvOf({ year, form, statement, pending }: Filled): Blob {
   return csvFile([
     [`Einnahmenüberschussrechnung ${String(year)}`, form.name, reportPreview?.label ?? ''],
+    ...(pending
+      ? [
+          [
+            'Hinweis',
+            '',
+            'Zahlungen von früher sind noch nicht vollständig nachgebucht und können hier fehlen.',
+            '',
+          ],
+        ]
+      : []),
     ['Zeile', 'Kennzahl', 'Bezeichnung', 'Betrag in Euro'],
     ...statement.lines.flatMap((line) => [
       ...(line.cents === 0 ? [] : [[String(line.line), line.field, line.label, inCsv(line.cents)]]),

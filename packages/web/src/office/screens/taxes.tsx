@@ -18,7 +18,7 @@ import { type ReactNode, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
-import { proposedPrepayment, vatReturnsKey } from '../../session/vat-returns.js'
+import { proposedPrepayment, vatReturnsKey, vatReturnsOf } from '../../session/vat-returns.js'
 
 /** The claim of section 27 (38) number 2 UStG, the transition of 2027. */
 const transitionKey = 'e_invoice.transition_claimed'
@@ -576,6 +576,14 @@ function ExtensionForm({
     queryFn: () => proposedPrepayment(year),
     enabled: withPrepayment,
   }).data?.proposed
+  const returned =
+    useQuery({
+      queryKey: [...vatReturnsKey, 'year', year],
+      queryFn: () => vatReturnsOf(year),
+      enabled: withPrepayment,
+    }).data?.periods.some(
+      ({ until, state, setOff }) => state === 'filed' && (until === setOffOn || setOff),
+    ) === true
   // Nothing typed is no answer yet. A prepayment of 0 € is one.
   const cents = typed.trim() === '' ? 0 : parseEuros(typed)
   const answered = typed.trim() !== '' || paid !== null
@@ -585,7 +593,9 @@ function ExtensionForm({
       ? 'Die Sondervorauszahlung ist ein Betrag in Euro, auf dem Bescheid oder der Anmeldung für dieses Jahr.'
       : entering && setOffOn !== null && prepaidFrom > setOffOn
         ? `Für ${String(year)} nicht mehr möglich: Eine spätere Sondervorauszahlung ist schon eingetragen.`
-        : null
+        : entering && returned
+          ? `Für ${String(year)} nicht mehr möglich: Die Voranmeldung, die sie anrechnet, ist schon vermerkt.`
+          : null
   const saving = useSaving(async () => {
     const set = (key: TenantParameterKey, on: IsoDate, value: number) =>
       setParameter({ key, from: on, value, note: null })

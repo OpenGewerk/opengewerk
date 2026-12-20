@@ -29,6 +29,8 @@ export interface VatReturnsOfYear {
     readonly filedOn: IsoDate | null
     /** What was to be paid, once it was handed in; below nothing what came back. */
     readonly payableCents: number | null
+    /** Whether it was handed in with the special prepayment set off: no later one is. */
+    readonly setOff: boolean
   })[]
 }
 
@@ -56,6 +58,8 @@ export interface VatReturnView extends PeriodView {
   readonly owesAsRecipient: boolean
   /** Whether it would set the special prepayment of the year off, and none is entered. */
   readonly prepaymentMissing: boolean
+  /** Whether a payment from before the journal is still to be booked, and may be missing here. */
+  readonly paymentPending: boolean
   readonly figures: VatFigures | null
   /** What the journal holds of tax beyond the form, from dropping the cents of the bases. */
   readonly roundingCents: number
