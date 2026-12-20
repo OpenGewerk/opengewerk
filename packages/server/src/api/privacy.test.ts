@@ -11,6 +11,7 @@ import { erasures } from '../database/schema/index.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { ApiModule } from './api.module.js'
+import { holdQuery } from './test-hold.js'
 import { testIdentities as identities } from './test-identity.js'
 
 /**
@@ -361,6 +362,34 @@ describe('deleting what is due (#317)', () => {
 
     expect(refusal(answer)).toContain('noch nicht zum Löschen fällig')
     expect(await prospectExists(old)).toBe(true)
+  })
+
+  it('tries a lead again that a contact kept from going by itself, once it is due on the same day (#1330)', async () => {
+    const contactOn = async (day: string) =>
+      admin.query('update prospects set last_contact_on = $2 where id = $1', [old, day])
+    const { rows } = await admin.query<{ day: string }>(
+      'select last_contact_on::text as day from prospects where id = $1',
+      [old],
+    )
+
+    await http().put('/privacy/automations/prospect').set('x-test-identity', owner).expect(200)
+
+    // Between the list of what is due and the lock of the lead.
+    const locking = holdQuery((text) => text.startsWith('select id from prospects where id ='))
+    const pass = runDeadlinesOf({ database }, north, morning).then(
+      () => 'went through',
+      (error: unknown) => String(error),
+    )
+
+    await locking.reached
+    await contactOn('2099-01-01')
+    locking.release()
+    expect(await pass).toContain('noch nicht zum Löschen fällig')
+    expect(await prospectExists(old)).toBe(true)
+
+    await contactOn(rows[0]?.day ?? '')
+    await runDeadlinesOf({ database }, north, morning)
+    expect(await prospectExists(old)).toBe(false)
   })
 
   it('refuses a lead that became a customer after it fell due, until the next pass lets it drop', async () => {

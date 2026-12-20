@@ -168,6 +168,15 @@ async function dueDeadlinesOf(tx: TenantTransaction, kind: ErasureKind, today: I
 export class ErasureRefused extends Error {}
 
 /**
+ * A record that is not due as worked out under its lock, though the last pass
+ * of the deadlines said so (#1330): a contact came in between, or somebody set
+ * more months. By hand a refusal like any other. The pass fails on it, so that
+ * its claim of the deadline rolls back: kept, the claim would hold off the
+ * deletion for good once the same day is the due one again.
+ */
+export class ErasureNotDue extends ErasureRefused {}
+
+/**
  * A record of the staff that changed while it was deleted, after it was read
  * again (opengewerk#1033): a correction of a record of time that came in
  * between, which the deletion of the record it corrects runs into. Nothing
@@ -229,7 +238,7 @@ async function eraseProspects(
     const dueOn = addMonths(prospect.lastContactOn as IsoDate, contactMonths)
 
     if (deadline === undefined || dueOn > input.today) {
-      throw new ErasureRefused('Ein ausgewählter Lead ist noch nicht zum Löschen fällig.')
+      throw new ErasureNotDue('Ein ausgewählter Lead ist noch nicht zum Löschen fällig.')
     }
 
     const label = prospectErasureLabel(prospect)
@@ -345,7 +354,7 @@ async function eraseCustomers(
       dueOn === null ||
       dueOn > input.today
     ) {
-      throw new ErasureRefused('Ein ausgewählter Kunde ist noch nicht zum Löschen fällig.')
+      throw new ErasureNotDue('Ein ausgewählter Kunde ist noch nicht zum Löschen fällig.')
     }
 
     const [line] = await tx
@@ -1173,7 +1182,7 @@ export async function eraseByItself(
   } catch (error) {
     // A lead that became a customer or is gone since the pass found it is
     // nothing to delete: the deadline drops with the next pass.
-    if (error instanceof ErasureRefused) {
+    if (error instanceof ErasureRefused && !(error instanceof ErasureNotDue)) {
       return []
     }
 
