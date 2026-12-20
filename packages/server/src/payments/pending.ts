@@ -1,6 +1,8 @@
-import type { TenantId } from '@opengewerk/domain'
-import { type Database, everyTenant } from '@opengewerk/platform-server'
+import { type IsoDate, receivesPayments, type TenantId } from '@opengewerk/domain'
+import { type Database, everyTenant, type TenantTransaction } from '@opengewerk/platform-server'
+import { and, eq, isNull, lte } from 'drizzle-orm'
 
+import { documents, paymentAllocations, payments } from '../database/schema/index.js'
 import { bookPendingPayments, completeOldSplits } from './payments.js'
 
 const reason = 'payment.pending'
@@ -43,4 +45,55 @@ export async function bookPendingPaymentsEverywhere(
   }
 
   return booked
+}
+
+/**
+ * Whether a payment from before the journal, received until a day, is not
+ * booked yet (`bookPendingPayments`): what is read off the journal may miss
+ * it. The start of the server tries again each time, and one that keeps failing
+ * says why in the log of the server.
+ */
+export async function paymentsPending(tx: TenantTransaction, until: IsoDate): Promise<boolean> {
+  const [waiting] = await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.journal, 'pending'),
+        isNull(payments.reversedAt),
+        lte(payments.receivedOn, until),
+      ),
+    )
+    .limit(1)
+
+  return waiting !== undefined
+}
+
+/**
+ * Whether a payment from before the chart, received until a day, has an
+ * allocation without the part of its invoice it pays (`completeOldSplits`):
+ * the statement of income counts receipts by that part. Only an issued
+ * invoice that takes payments gets one; to another the start never gives it,
+ * and nothing is missing that would come.
+ */
+export async function splitsPending(tx: TenantTransaction, until: IsoDate): Promise<boolean> {
+  // The kinds there are, not the rows: a limit would keep one that counts out.
+  const rows = await tx
+    .selectDistinct({ kind: documents.kind })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .innerJoin(documents, eq(documents.id, paymentAllocations.documentId))
+    .where(
+      and(
+        eq(payments.journal, 'outside'),
+        isNull(payments.reversedAt),
+        lte(payments.receivedOn, until),
+        eq(paymentAllocations.kind, 'invoice'),
+        isNull(paymentAllocations.split),
+        eq(documents.status, 'issued'),
+        isNull(documents.deletedAt),
+      ),
+    )
+
+  return rows.some(({ kind }) => receivesPayments(kind))
 }

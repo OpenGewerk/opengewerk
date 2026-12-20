@@ -80,11 +80,11 @@ describe('what came in', () => {
       { place: 'vat_received', account: null, cents: 19_000 },
     ])
     // Back again, it takes the same off.
-    expect(receivedMovements(split, 'standard', -1)[0]).toEqual({
-      place: 'taxable_revenue',
-      account: null,
-      cents: -100_000,
-    })
+    expect(receivedMovements(split, 'standard', -1)).toEqual([
+      { place: 'taxable_revenue', account: null, cents: -100_000 },
+      { place: 'tax_free_revenue', account: null, cents: -50_000 },
+      { place: 'vat_received', account: null, cents: -19_000 },
+    ])
   })
 
   it('is one gross amount of a small business, and tax free under section 13b', () => {

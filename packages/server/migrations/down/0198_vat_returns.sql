@@ -28,4 +28,25 @@ CREATE OR REPLACE FUNCTION "lock_journal_year"(p_tenant uuid, p_year integer) RE
 	SET search_path = pg_catalog, public, pg_temp
 AS $$
 	SELECT pg_advisory_xact_lock(hashtextextended('journal-year:' || p_tenant::text || ':' || p_year::text, 0));
+$$;--> statement-breakpoint
+-- The closing of a month as 0165 has it.
+CREATE OR REPLACE FUNCTION "journal_period_as_closed"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	PERFORM public.lock_journal_year(new.tenant_id, new.year);
+
+	IF (make_date(new.year, new.month, 1) + interval '1 month')::date
+		> (now() AT TIME ZONE 'Europe/Berlin')::date
+	THEN
+		RAISE EXCEPTION 'Ein Monat wird erst festgeschrieben, wenn er vorbei ist.'
+			USING ERRCODE = 'OG019';
+	END IF;
+
+	new.locked_by := nullif(current_setting('app.user_id', true), '');
+	new.locked_at := now();
+
+	RETURN new;
+END;
 $$;

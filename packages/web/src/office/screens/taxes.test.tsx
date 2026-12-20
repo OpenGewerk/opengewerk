@@ -82,6 +82,10 @@ beforeEach(() => {
 
   serverSays('GET', '/settings/parameters', [])
 
+  for (const year of [2025, 2026]) {
+    serverSays('GET', `/vat-returns?year=${String(year)}`, { year, chart: 'skr03', periods: [] })
+  }
+
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
 
@@ -738,6 +742,84 @@ describe('the VAT return in advance', () => {
         },
       ])
     })
+  })
+
+  it('takes no other amount once the return that sets it off was handed in', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1, '2025-01-01'),
+      period('vat_return.extension', 1, '2025-01-01'),
+      period('vat_return.special_prepayment_cents', 90_000, '2025-01-01'),
+    ])
+    serverSays('GET', '/vat-returns?year=2025', {
+      year: 2025,
+      chart: 'skr03',
+      periods: [
+        {
+          key: '2025-12',
+          label: 'Dezember 2025',
+          from: '2025-12-01',
+          until: '2025-12-31',
+          dueOn: '2026-02-10',
+          state: 'filed',
+          filedOn: '2026-02-03',
+          payableCents: -90_000,
+        },
+      ],
+    })
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    await person.selectOptions(section.getByLabelText('Vorauszahlung für das Jahr'), '2025')
+
+    const field = section.getByLabelText(/^Sondervorauszahlung 2025/)
+
+    await person.clear(field)
+    await person.type(field, '950')
+    expect(await section.findByText(/Für 2025 nicht mehr möglich: Die Voranmeldung/)).toBeTruthy()
+    expect(
+      section.getByRole<HTMLButtonElement>('button', { name: 'Dauerfristverlängerung speichern' })
+        .disabled,
+    ).toBe(true)
+  })
+
+  it('takes no other amount once a return of the year set one off already', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+      period('vat_return.special_prepayment_cents', 90_000),
+    ])
+    serverSays('GET', '/vat-returns?year=2026', {
+      year: 2026,
+      chart: 'skr03',
+      periods: [
+        {
+          key: '2026-06',
+          label: 'Juni 2026',
+          from: '2026-06-01',
+          until: '2026-06-30',
+          dueOn: '2026-08-10',
+          state: 'filed',
+          filedOn: '2026-08-03',
+          payableCents: -90_000,
+          setOff: true,
+        },
+      ],
+    })
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const field = section.getByLabelText(/^Sondervorauszahlung 2026/)
+    const person = userEvent.setup()
+
+    await person.clear(field)
+    await person.type(field, '950')
+    expect(await section.findByText(/Für 2026 nicht mehr möglich: Die Voranmeldung/)).toBeTruthy()
   })
 
   it('takes it also where the extension ended within that year', async () => {

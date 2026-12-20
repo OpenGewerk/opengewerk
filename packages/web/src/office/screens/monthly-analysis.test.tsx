@@ -34,6 +34,7 @@ const november: MonthlyAnalysisView = {
     row('preliminary', 'Vorläufiges Ergebnis', true, 667_000, 667),
   ],
   outside: [],
+  pending: false,
 }
 
 let calls: string[]
@@ -99,6 +100,15 @@ describe('the analysis of a month', () => {
     expect(screen.getByRole('link', { name: 'Als PDF' }).getAttribute('href')).toBe(
       '/monthly-analyses/2026-11/pdf',
     )
+    expect(screen.queryByText(/noch nicht vollständig nachgebucht/)).toBeNull()
+  })
+
+  it('says where a payment from before may be missing in it', async () => {
+    answers.set('/monthly-analyses/2026-11', { ...november, pending: true })
+    shown()
+    expect(
+      await screen.findByText(/Zahlungen von früher sind noch nicht vollständig nachgebucht/),
+    ).toBeTruthy()
   })
 
   it('names what has no row with the spans it moved in, also where this year has none of it', async () => {

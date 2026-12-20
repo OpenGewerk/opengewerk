@@ -403,6 +403,21 @@ describe('the days away', () => {
         ],
       ).map((each) => each.abroad),
     ).toEqual([false, false])
+    // On that day itself an hour of work abroad decides, also where the day ends at home.
+    expect(
+      away(
+        [
+          work(['2026-10-06', '06:00'], ['2026-10-06', '07:00'], { siteId: 's-9' }),
+          work(['2026-10-06', '08:00'], ['2026-10-06', '16:00']),
+        ],
+        [],
+        {},
+        [
+          { siteId: 's-9', on: day('2026-10-06'), abroad: true },
+          { siteId: 's-1', on: day('2026-10-06') },
+        ],
+      ).map((each) => [each.on, each.abroad, each.allowanceCents]),
+    ).toEqual([['2026-10-06', true, 0]])
     expect(days([{ siteId: 's-9', on: day('2026-09-29'), abroad: true }])).toEqual([
       ['2026-10-01', false, true, 0],
       ['2026-10-02', false, true, 0],

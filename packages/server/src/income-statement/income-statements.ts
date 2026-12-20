@@ -24,6 +24,7 @@ import { eq, sql } from 'drizzle-orm'
 import { chosenChartOf } from '../database/document-bookings.js'
 import { parameterAt } from '../database/parameters.js'
 import { ownAccounts } from '../database/schema/index.js'
+import { paymentsPending, splitsPending } from '../payments/pending.js'
 import { givenBackOf } from '../vat-return/due.js'
 
 /**
@@ -208,6 +209,9 @@ async function dueInJanuary(tx: TenantTransaction, year: number): Promise<boolea
   )
 }
 
+/** The statement of a year as it goes to the screen and into the PDF. */
+export type IncomeStatementYear = Awaited<ReturnType<typeof incomeStatementIn>>
+
 /** The statement of a year, or without figures where its form is not on board. */
 export async function incomeStatementIn(tx: TenantTransaction, year: number) {
   const chart = await chosenChartOf(tx)
@@ -216,7 +220,7 @@ export async function incomeStatementIn(tx: TenantTransaction, year: number) {
   const until = `${String(year)}-12-31` as IsoDate
 
   if (chart === null || form === null) {
-    return { year, chart, form: null, statement: null }
+    return { year, chart, form: null, statement: null, pending: false }
   }
 
   const statement = incomeStatementOf(form, [
@@ -245,6 +249,8 @@ export async function incomeStatementIn(tx: TenantTransaction, year: number) {
       withdrawals: form.withdrawals,
       contributions: form.contributions,
     },
+    /** Whether payments from before are still to be booked or worked out, and may be missing. */
+    pending: (await paymentsPending(tx, until)) || (await splitsPending(tx, until)),
     statement: {
       ...statement,
       outside: statement.outside.map(({ account, cents }) => ({

@@ -1,7 +1,7 @@
 import { roles } from '@opengewerk/domain'
 import { today } from '@opengewerk/platform-web/format'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -351,18 +351,21 @@ describe('the journal', () => {
     serverSays('POST', '/journal/m-1/reversal', cancelled)
     await userEvent.click(await screen.findByRole('button', { name: 'Stornieren' }))
     serverSays('GET', path, cancelled)
-    await userEvent.click(
-      within(await screen.findByRole('dialog', { name: 'Buchung stornieren' })).getByRole(
-        'button',
-        { name: 'Stornieren' },
-      ),
-    )
+
+    const reversing = within(await screen.findByRole('dialog', { name: 'Buchung stornieren' }))
+    // Another day than the booking's, and that one goes out.
+    const other = day.replace(/-01$/, '-02')
+
+    expect(other).not.toBe(day)
+    fireEvent.change(reversing.getByLabelText(/Buchungsdatum/), { target: { value: other } })
+    await userEvent.click(reversing.getByRole('button', { name: 'Stornieren' }))
     await waitFor(() => {
       expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
         '/journal/manual',
         '/journal/m-1/reversal',
       ])
     })
+    expect(calls.filter((call) => call.method === 'POST')[1]?.body).toEqual({ bookedOn: other })
     expect(await screen.findByText('Storniert mit 8')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
   })
