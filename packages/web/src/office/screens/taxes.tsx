@@ -192,6 +192,14 @@ function periodOn(periods: readonly ParameterPeriod[], on: IsoDate): ParameterPe
   )
 }
 
+/** The special prepayment entered for a year: the newest of that year, whatever is there for the next. */
+function prepaymentOf(periods: readonly ParameterPeriod[], year: number): number | null {
+  return (
+    latestPeriod(periods.filter(({ validFrom }) => validFrom.startsWith(String(year))))?.value ??
+    null
+  )
+}
+
 /** What is entered for the extension from a later day on, where that is something else than today. */
 function plannedExtension(
   periods: readonly ParameterPeriod[],
@@ -305,8 +313,7 @@ function VatReturnSection({
   const monthly = periodOn(rhythm, now)?.value === 1
   const extended = periodOn(extension, now)?.value === 1
   const planned = plannedExtension(extension, now)
-  const special = latestPeriod(prepayment)
-  const paid = special !== null && special.validFrom >= yearStart(now) ? special.value : null
+  const paid = prepaymentOf(prepayment, Number(now.slice(0, 4)))
 
   return (
     <Panel title="Umsatzsteuer-Voranmeldung">
@@ -355,8 +362,9 @@ function VatReturnSection({
             {months === 1 || months === 3 || latest?.value === 1 || latest?.value === 3 ? (
               <ExtensionForm
                 // Not by the extension: saved first, it would take along what was typed after it.
-                key={`extension-${special?.id ?? ''}`}
+                key={`extension-${latestPeriod(prepayment)?.id ?? ''}`}
                 monthly={monthly}
+                rhythm={rhythm}
                 extension={extension}
                 prepayment={prepayment}
                 now={now}
@@ -462,20 +470,29 @@ function RhythmForm({
 
 function ExtensionForm({
   monthly,
+  rhythm,
   extension,
   prepayment,
   now,
 }: {
   readonly monthly: boolean
+  readonly rhythm: readonly ParameterPeriod[]
   readonly extension: readonly ParameterPeriod[]
   readonly prepayment: readonly ParameterPeriod[]
   readonly now: IsoDate
 }) {
   const extended = latestPeriod(extension)?.value === 1
-  const latest = latestPeriod(prepayment)
-  // Paid anew every year, so the one of the year before is none yet.
-  const paid = latest !== null && latest.validFrom >= yearStart(now) ? latest.value : null
-  const year = Number(now.slice(0, 4))
+  const thisYear = Number(now.slice(0, 4))
+  const lastYearsEnd = `${String(thisYear - 1)}-12-31` as IsoDate
+  // The return of December is due in the year after, and sets off what was
+  // paid for its own year: whoever comes here in January enters that one.
+  const lastYearToo =
+    periodOn(rhythm, lastYearsEnd)?.value === 1 &&
+    periodOn(extension, lastYearsEnd)?.value === 1 &&
+    (latestStart(prepayment) ?? lastYearsEnd) <= lastYearsEnd
+  const [year, setYear] = useState(thisYear)
+  // Paid anew every year, so the one of the year before is none for this.
+  const paid = prepaymentOf(prepayment, year)
   const [wanted, setWanted] = useState(extended ? 'yes' : 'no')
   const [chosenDay, setChosenDay] = useState<string | null>(null)
   const [typed, setTyped] = useState(() => (paid === null ? '' : centsAsInput(paid)))
@@ -496,7 +513,8 @@ function ExtensionForm({
         : null
   // Given up from next year on, it still runs this year, and its prepayment with it.
   const running = periodOn(extension, now)?.value === 1
-  const withPrepayment = monthly && (wanted === 'yes' || (running && !changing))
+  const withPrepayment =
+    year !== thisYear || (monthly && (wanted === 'yes' || (running && !changing)))
   const proposed = useQuery({
     queryKey: [...vatReturnsKey, 'special-prepayment', year],
     queryFn: () => proposedPrepayment(year),
@@ -520,7 +538,7 @@ function ExtensionForm({
     if (withPrepayment && answered && (cents ?? 0) !== paid) {
       await set(
         'vat_return.special_prepayment_cents',
-        proposedFrom(prepayment, yearStart(now)),
+        proposedFrom(prepayment, `${String(year)}-01-01` as IsoDate),
         cents ?? 0,
       )
     }
@@ -569,6 +587,22 @@ function ExtensionForm({
             problem={dayProblem ?? undefined}
             onChange={(event) => {
               setChosenDay(event.target.value)
+            }}
+          />
+        ) : null}
+        {lastYearToo ? (
+          <SelectField
+            label="Vorauszahlung für das Jahr"
+            value={String(year)}
+            options={[thisYear, thisYear - 1].map((each) => ({
+              value: String(each),
+              label: String(each),
+            }))}
+            onChange={(next) => {
+              const entered = prepaymentOf(prepayment, Number(next))
+
+              setYear(Number(next))
+              setTyped(entered === null ? '' : centsAsInput(entered))
             }}
           />
         ) : null}

@@ -34,8 +34,9 @@ import { givenBackOf } from '../vat-return/due.js'
  */
 
 /**
- * Payments of customers by the part of the invoice each paid, and their
- * reversals. What a Rechnungskorrektur takes off a paid invoice stays with the
+ * Payments of customers by the part of the invoice each paid. One that was
+ * reversed counts in no year, as with suppliers: it was recorded by mistake
+ * (`reversePayment`). What a Rechnungskorrektur takes off a paid invoice stays with the
  * business as the customer's credit, so it goes off the income only with the
  * money: paid back, or set off against another invoice (#330).
  */
@@ -49,8 +50,6 @@ async function receivedIn(
     payment_id: string
     split: BilledAmount | null
     gave_back: boolean
-    in_year: boolean
-    back_in_year: boolean
     treatment: TaxTreatment | null
     reminder: boolean | null
     /** Of the invoices this payment was released from, by their id. */
@@ -58,8 +57,6 @@ async function receivedIn(
   }>(sql`
     select a.id, a.payment_id, a.split, a.returned_split is not null as gave_back,
            d.tax_treatment as treatment, d.kind = 'dunning_notice' as reminder,
-           a.allocated_on between ${from} and ${until} as in_year,
-           coalesce(p.reversed_on between ${from} and ${until}, false) as back_in_year,
            case when a.returned_split is not null then (
              select jsonb_object_agg(c.id, c.tax_treatment)
                from payment_allocations r
@@ -70,7 +67,7 @@ async function receivedIn(
       join payments p on p.tenant_id = a.tenant_id and p.id = a.payment_id
       left join documents d on d.tenant_id = a.tenant_id and d.id = a.document_id
      where a.kind <> 'release' and (a.split is not null or a.returned_split is not null)
-       and (a.allocated_on between ${from} and ${until} or p.reversed_on between ${from} and ${until})`)
+       and p.reversed_at is null and a.allocated_on between ${from} and ${until}`)
   const givenBack = await givenBackOf(
     tx,
     new Set(rows.filter((row) => row.gave_back).map((row) => row.payment_id)),
@@ -81,20 +78,15 @@ async function receivedIn(
 
   return rows.flatMap((row) => {
     const { split, treatment } = row
-    const moved = (sign: 1 | -1): readonly IncomeMovement[] => [
+
+    return [
       ...(split === null || treatment === null
         ? []
-        : receivedMovements(split, row.reminder && small ? 'small_business' : treatment, sign)),
+        : receivedMovements(split, row.reminder && small ? 'small_business' : treatment, 1)),
       ...(givenBack.get(row.id) ?? []).flatMap((part) =>
-        receivedMovements(
-          part.split,
-          row.released?.[part.documentId] ?? 'standard',
-          sign === 1 ? -1 : 1,
-        ),
+        receivedMovements(part.split, row.released?.[part.documentId] ?? 'standard', -1),
       ),
     ]
-
-    return [...(row.in_year ? moved(1) : []), ...(row.back_in_year ? moved(-1) : [])]
   })
 }
 

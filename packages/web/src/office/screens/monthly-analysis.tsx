@@ -139,7 +139,16 @@ function Analysis({ view }: { readonly view: MonthlyAnalysisView }) {
           : {
               note: `Ohne Zeile: ${view.outside
                 .map(({ account, name, cents }) =>
-                  [account, name, euros(-cents.total)].filter((each) => each !== null).join(' '),
+                  [
+                    account,
+                    name,
+                    (['month', ...spans] as const)
+                      .filter((span) => cents[span] !== 0)
+                      .map((span) => `${headings[span]} ${euros(-cents[span])}`)
+                      .join(', '),
+                  ]
+                    .filter((each) => each !== null)
+                    .join(' '),
                 )
                 .join('; ')}`,
             })}

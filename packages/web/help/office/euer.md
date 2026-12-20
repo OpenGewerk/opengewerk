@@ -19,6 +19,7 @@ Hier steht der Gewinn des Betriebs für ein Jahr als Einnahmenüberschussrechnun
 - Nicht abziehbare Beträge, etwa 30 % einer Bewirtung oder die Gewerbesteuer, stehen in einer eigenen Spalte und mindern den Gewinn nicht.
 - Steuern vom Einkommen und Spenden haben keine Zeile. Sind sie gebucht, stehen sie unten unter „Ohne Zeile“.
 - Zahlt ein Kunde zu viel oder ohne Rechnung, zählt dieses Guthaben erst mit der Rechnung, der es zugeordnet wird. Steht zum Jahreswechsel eines offen, bitte mit der Steuerberatung klären.
-- Entsteht das Guthaben durch eine Rechnungskorrektur, bleibt das Geld Einnahme, bis es zurückgezahlt oder mit einer anderen Rechnung verrechnet ist.
+- Entsteht das Guthaben durch eine Rechnungskorrektur, bleibt das Geld Einnahme, bis es zurückgezahlt wird. Wird es mit einer anderen Rechnung verrechnet, zählt es dort weiter.
+- Eine stornierte Zahlung zählt in keinem Jahr, auch wenn das Storno erst im neuen Jahr kommt. Ein Storno ist für falsch erfasste Zahlungen da; Geld, das wirklich zurückgeht, bitte als Rückzahlung erfassen.
 - Ausgaben aus der Kasse und die private Nutzung eines Firmenwagens bucht OpenGewerk noch nicht. Beides fehlt hier und gehört von Hand in ELSTER.
 - Eine GmbH gibt keine EÜR ab, sie bilanziert.

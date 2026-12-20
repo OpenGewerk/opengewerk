@@ -321,7 +321,8 @@ export async function givenBackOf(
   for (const paymentId of paymentIds) {
     const own = rows.filter((row) => row.paymentId === paymentId)
     // The id of a release runs with the time. That of a refund or a setting off
-    // comes from the key of its request and says nothing of it.
+    // comes from the key of its request and says nothing of it; its time was
+    // taken while the payment was held (`asWritten`).
     const given = own
       .filter((row) => row.kind !== 'release')
       .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())

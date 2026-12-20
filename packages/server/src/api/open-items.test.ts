@@ -1560,9 +1560,11 @@ describe('a payment from before the open items', () => {
     const harz = await business('Elektro Harz GmbH', { chart: 'skr03', cash: true })
     const invoice = await issued(harz)
     const legacy = newId<'payment'>()
+    // A year whose form is on board, whenever this runs.
+    const received = '2026-09-20'
     const receipts = async () => {
       const answer = await http()
-        .get(`/income-statements/${today.slice(0, 4)}`)
+        .get('/income-statements/2026')
         .set('x-test-identity', as(harz.id, 'owner'))
         .expect(200)
       const { statement } = answer.body as { statement: { incomeCents: number } }
@@ -1574,12 +1576,12 @@ describe('a payment from before the open items', () => {
     await admin.query(
       `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
          values ($1, $2, $3, 100000, $4, 'outside')`,
-      [legacy, harz.id, harz.customerId, today],
+      [legacy, harz.id, harz.customerId, received],
     )
     await admin.query(
       `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
          values ($1, $2, 'invoice', $3, 100000, $4)`,
-      [harz.id, legacy, invoice.id, today],
+      [harz.id, legacy, invoice.id, received],
     )
     expect(await receipts()).toBe(0)
 

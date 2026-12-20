@@ -173,8 +173,9 @@ describe('the statement of a year', () => {
       140: 19_000,
       profit: 169_000,
     })
+    // Taken back in the year after, it goes out of the year it stood in: it was a mistake.
     await admin.query(
-      "update payments set reversed_on = '2026-02-01', reversed_at = now() where id = $1",
+      "update payments set reversed_on = '2027-01-04', reversed_at = now() where id = $1",
       [payment.id],
     )
     expect(await statement(of, 2026)).toEqual({ profit: 0 })

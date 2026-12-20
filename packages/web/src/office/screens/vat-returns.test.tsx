@@ -440,6 +440,16 @@ describe('a VAT return', () => {
       ...view,
       state: 'before',
       bookedSince: '2026-10-05',
+      figures: {
+        form: 'USt 1 A 2026',
+        lines: [],
+        outputTaxCents: 0,
+        inputTaxCents: 0,
+        dueCents: 0,
+        specialPrepaymentCents: 0,
+        payableCents: 0,
+        unplaced: [],
+      },
     })
 
     const { unmount } = shown(<VatReturnScreen />)

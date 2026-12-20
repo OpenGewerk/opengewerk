@@ -292,21 +292,19 @@ describe('the journal', () => {
 
   it('books by hand against any account, and takes such a booking back (#341)', async () => {
     const day = `${String(thisMonth.year)}-${String(thisMonth.month).padStart(2, '0')}-01`
-    const view = monthView(thisMonth)
+    const path = `/journal?year=${String(thisMonth.year)}&month=${String(thisMonth.month)}`
+    const booked = monthView(thisMonth, {
+      entries: monthView(thisMonth).entries.map((entry) => ({
+        ...entry,
+        id: 'm-1',
+        kind: 'manual' as const,
+        kindLabel: 'Buchung von Hand',
+      })),
+    })
 
     signedInAs()
-    serverSays('POST', '/journal/manual', view)
-    serverSays(
-      'GET',
-      `/journal?year=${String(thisMonth.year)}&month=${String(thisMonth.month)}`,
-      monthView(thisMonth, {
-        entries: view.entries.map((entry) => ({
-          ...entry,
-          kind: 'manual' as const,
-          kindLabel: 'Buchung von Hand',
-        })),
-      }),
-    )
+    serverSays('POST', '/journal/manual', booked)
+    serverSays('GET', path, monthView(thisMonth, { entries: [] }))
     mount()
     await userEvent.click(await screen.findByRole('button', { name: 'Buchung erfassen' }))
 
@@ -321,6 +319,8 @@ describe('the journal', () => {
     await userEvent.type(within(debit!).getByLabelText(/Betrag/), '2.500')
     await userEvent.type(within(credit!).getByLabelText('Konto'), '1200')
     await userEvent.type(within(credit!).getByLabelText(/Betrag/), '2.500')
+    expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
+    serverSays('GET', path, booked)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Buchen' }))
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
@@ -338,7 +338,21 @@ describe('the journal', () => {
         ],
       },
     })
-    expect(await screen.findByRole('button', { name: 'Stornieren' })).toBeTruthy()
+
+    serverSays('POST', '/journal/m-1/reversal', booked)
+    await userEvent.click(await screen.findByRole('button', { name: 'Stornieren' }))
+    await userEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Buchung stornieren' })).getByRole(
+        'button',
+        { name: 'Stornieren' },
+      ),
+    )
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
+        '/journal/manual',
+        '/journal/m-1/reversal',
+      ])
+    })
   })
 
   it('keeps the dialog open with the sentence of the server when it refuses', async () => {
