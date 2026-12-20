@@ -11,7 +11,7 @@ const nothing: VatPeriodAmounts = {
   recipientInputTaxCents: 0,
   specialPrepaymentCents: 0,
   service: { netCents: 0, taxCents: 0 },
-  acquired: { standard: 0, reduced: 0 },
+  acquired: { standard: 0, reduced: 0, zero: 0 },
   acquiredInputTaxCents: 0,
   unplaced: {},
 }
@@ -85,16 +85,18 @@ describe('the VAT return of a period', () => {
   it('puts goods and services from the EU into lines of their own (#1325)', () => {
     expect(
       fields({
-        acquired: { standard: 100_050, reduced: 20_000 },
+        acquired: { standard: 100_050, reduced: 20_000, zero: 0 },
         acquiredInputTaxCents: 20_410,
         service: { netCents: 5_900, taxCents: 1_121 },
         recipientInputTaxCents: 1_121,
       }),
     ).toEqual({ 89: 1_000, 93: 200, 61: 20_410, 46: 59, 47: 1_121, 67: 1_121 })
+    // At the zero rate of section 12 (3) UStG only the base, in line 27 (#1347).
+    expect(fields({ acquired: { standard: 0, reduced: 0, zero: 30_050 } })).toEqual({ 90: 300 })
     // The tax comes from whole euros and the deduction from the cent: 10 cents come back.
     expect(
       returned({
-        acquired: { standard: 100_050, reduced: 20_000 },
+        acquired: { standard: 100_050, reduced: 20_000, zero: 0 },
         acquiredInputTaxCents: 20_410,
       }).payableCents,
     ).toBe(19_000 + 1_400 - 20_410)

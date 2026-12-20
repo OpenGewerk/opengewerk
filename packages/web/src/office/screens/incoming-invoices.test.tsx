@@ -137,6 +137,7 @@ const form: IncomingInvoiceForm = {
     reverse_charge: '3120',
     eu_standard: '3425',
     eu_reduced: '3420',
+    eu_zero: '3100',
     eu_service: '3123',
     none: '4940',
   },
