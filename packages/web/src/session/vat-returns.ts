@@ -67,8 +67,11 @@ export interface VatReturnView extends PeriodView {
    * a later year is: it goes into ELSTER by hand, also once handed in so.
    */
   readonly prepaymentClosed: boolean
-  /** Handed in without a special prepayment it sets off by now: for a corrected return in ELSTER. */
-  readonly prepaymentLeftOutCents: number | null
+  /**
+   * Handed in without a special prepayment it sets off by now: for a corrected
+   * return in ELSTER. The cents are null where none is entered yet.
+   */
+  readonly prepaymentLeftOut: { readonly cents: number | null } | null
   /** Whether a payment from before the journal is still to be booked, and may be missing here. */
   readonly paymentPending: boolean
   readonly figures: VatFigures | null

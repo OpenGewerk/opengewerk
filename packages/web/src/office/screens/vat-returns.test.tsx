@@ -53,7 +53,7 @@ const view: VatReturnView = {
   due: true,
   prepaymentMissing: false,
   prepaymentClosed: false,
-  prepaymentLeftOutCents: null,
+  prepaymentLeftOut: null,
   paymentPending: false,
   figures: {
     form: 'USt 1 A 2026',
@@ -419,16 +419,33 @@ describe('a VAT return', () => {
       ...view,
       state: 'filed',
       filed: { on: '2026-10-10', by: null, at: '2026-10-10T09:00:00.000Z' },
-      prepaymentLeftOutCents: 90_000,
+      prepaymentLeftOut: { cents: 90_000 },
     })
     shown(<VatReturnScreen />)
     expect(await screen.findByText(/ohne die Sondervorauszahlung von 900,00\s€/)).toBeTruthy()
     expect(
       await csvOf(
-        { ...view, prepaymentLeftOutCents: 90_000 },
+        { ...view, prepaymentLeftOut: { cents: 90_000 } },
         view.figures as NonNullable<typeof view.figures>,
       ).text(),
-    ).toMatch(/berichtigten Voranmeldung nachholen/)
+    ).toMatch(/900,00.*berichtigten Voranmeldung nachholen/)
+  })
+
+  it('says so as well where nobody entered the special prepayment it sets off by now', async () => {
+    serverSays('GET', '/vat-returns/2026-09', {
+      ...view,
+      state: 'filed',
+      filed: { on: '2026-10-10', by: null, at: '2026-10-10T09:00:00.000Z' },
+      prepaymentLeftOut: { cents: null },
+    })
+    shown(<VatReturnScreen />)
+    expect(await screen.findByText(/eingetragen ist noch keine\. Bitte unter/)).toBeTruthy()
+    expect(
+      await csvOf(
+        { ...view, prepaymentLeftOut: { cents: null } },
+        view.figures as NonNullable<typeof view.figures>,
+      ).text(),
+    ).toMatch(/eingetragen ist noch keine: bitte unter Einstellungen/)
   })
 
   it('keeps saying so once it is handed in without it', async () => {

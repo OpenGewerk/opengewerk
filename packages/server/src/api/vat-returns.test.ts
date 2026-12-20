@@ -607,20 +607,43 @@ describe('the periods of a business', () => {
     const of = await business('Elektro Rückwirkend GmbH')
 
     await set(of, 'vat_return.extension', 1)
-    await set(of, 'vat_return.special_prepayment_cents', 90_000)
     await call('post', '/vat-returns/2026-06/filing', of.owner, 201, {
       filedOn: '2026-07-10',
       figures: await readOff(of, '2026-06'),
     })
     expect(await call('get', '/vat-returns/2026-06', of.owner, 200)).toMatchObject({
-      prepaymentLeftOutCents: null,
+      prepaymentLeftOut: null,
     })
-    // Given up from July after all: June is the one that sets it off.
+    // Given up from July after all: June is the one that sets it off, and none is entered yet.
     await set(of, 'vat_return.extension', 0, '2026-07-01')
     expect(await call('get', '/vat-returns/2026-06', of.owner, 200)).toMatchObject({
       state: 'filed',
-      prepaymentLeftOutCents: 90_000,
+      prepaymentLeftOut: { cents: null },
     })
+    await set(of, 'vat_return.special_prepayment_cents', 90_000)
+    expect(await call('get', '/vat-returns/2026-06', of.owner, 200)).toMatchObject({
+      prepaymentLeftOut: { cents: 90_000 },
+    })
+  })
+
+  it('set a special prepayment off that is entered, also where only quarters are returned', async () => {
+    const of = await business('Elektro Quartal Gezahlt GmbH', { months: 3 })
+
+    await set(of, 'vat_return.extension', 1)
+    await set(of, 'vat_return.extension', 0, '2026-07-01')
+    // Not asked for, but entered: the last quarter with the extension sets it off.
+    expect(await fields(of, '2026-Q2')).toEqual({ 83: 0 })
+    await set(of, 'vat_return.special_prepayment_cents', 90_000)
+    expect(await fields(of, '2026-Q2')).toEqual({ 39: 90_000, 83: -90_000 })
+    expect(
+      (
+        (await call('get', '/vat-returns?year=2026', of.owner, 200)) as {
+          periods: { key: string; setsOff: boolean }[]
+        }
+      ).periods
+        .filter(({ setsOff }) => setsOff)
+        .map(({ key }) => key),
+    ).toEqual(['2026-Q2'])
   })
 
   it('ask no special prepayment of whom returns every quarter, also in months kept one by one', async () => {
