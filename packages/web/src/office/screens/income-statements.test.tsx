@@ -8,6 +8,12 @@ import type { IncomeYear } from '../../session/income-statements.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import { csvOf, IncomeStatementScreen } from './income-statements.js'
 
+// The button of the PDF asks whether the device is online, which is no question here.
+vi.mock('@opengewerk/platform-web/sync', async (original) => ({
+  ...(await original<typeof import('@opengewerk/platform-web/sync')>()),
+  useSyncStatus: () => ({ online: true }),
+}))
+
 /** The profit as receipts less expenses (EÜR, #341) on the screen and as a file. */
 
 const line = (
@@ -53,6 +59,7 @@ const year = {
     contributionsCents: 0,
     outside: [{ account: '2380', name: 'Spenden', cents: 4_000 }],
   },
+  pending: false,
 } as const satisfies IncomeYear
 
 let calls: string[]
@@ -124,6 +131,25 @@ describe('the profit of a year', () => {
     expect(screen.getByText(/nicht abgabefertig/)).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Betriebseinnahmen' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Raumkosten und Grundstücke' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Als PDF' }).getAttribute('href')).toBe(
+      '/income-statements/2026/pdf',
+    )
+    expect(screen.queryByText(/noch nicht vollständig nachgebucht/)).toBeNull()
+  })
+
+  it('says so in the file as well, where payments from before may be missing', async () => {
+    const text = await csvOf({ ...year, pending: true }).text()
+
+    expect(text).toContain('Zahlungen von früher sind noch nicht vollständig nachgebucht')
+    expect(await csvOf(year).text()).not.toContain('nachgebucht')
+  })
+
+  it('says where payments from before may be missing in it', async () => {
+    answers.set('/income-statements/2026', { ...year, pending: true })
+    shown()
+    expect(
+      await screen.findByText(/Zahlungen von früher sind noch nicht vollständig nachgebucht/),
+    ).toBeTruthy()
   })
 
   it('saves no figures from before once they could not be read afresh', async () => {

@@ -4,7 +4,7 @@ import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import type { TenantId } from '@opengewerk/domain'
 import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
-import { Database, newId } from '@opengewerk/platform-server'
+import { Database, newId, type Renderer } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -21,6 +21,13 @@ import { invoiceable, readyToInvoice } from './test-invoice.js'
  */
 
 let admin: Pool
+let printed = ''
+
+const standIn: Renderer = (job) => {
+  printed = job.html
+
+  return Promise.resolve(new TextEncoder().encode('%PDF-1.7 stand-in'))
+}
 let database: Database
 let app: INestApplication
 
@@ -111,7 +118,7 @@ beforeAll(async () => {
   database = Database.connect(applicationDatabaseUrl())
 
   const built = await Test.createTestingModule({
-    imports: [ApiModule.create(database, identities)],
+    imports: [ApiModule.create(database, identities, { renderer: standIn })],
   }).compile()
 
   app = built.createNestApplication()
@@ -477,6 +484,43 @@ describe('the statement of a year', () => {
 
     await call('post', `/cash-book/${String(rows[0]?.id)}/reversal`, of.owner, 201)
     expect(await statement(of, 2026)).toEqual({ 112: 10_000, 140: 1_900, profit: 11_900 })
+  })
+
+  it('goes out as a PDF with the lines of the form, said to be a preview', async () => {
+    const of = await business('Elektro & Partner GmbH')
+    const http = () => request(app.getHttpServer())
+
+    await byHand(of, '2026-11-30', '4120', '1200', 80_000)
+
+    const pdf = await http()
+      .get('/income-statements/2026/pdf')
+      .set('x-test-identity', of.owner)
+      .expect(200)
+
+    expect(pdf.headers['content-type']).toBe('application/pdf')
+    expect(pdf.headers['cache-control']).toBe('no-store')
+    expect(printed).toContain('Einnahmenüberschussrechnung 2026')
+    expect(printed).toContain('Elektro &amp; Partner GmbH')
+    expect(printed).toContain('Vorschau, nicht abgabefertig')
+    expect(printed).toContain('<td>Verlust</td><td class="amount">-800,00</td>')
+
+    // The line of the wages with its number and field, as the screen has it.
+    const { statement } = (await call('get', '/income-statements/2026', of.owner, 200)) as {
+      statement: { lines: { line: number; field: string; label: string; cents: number }[] }
+    }
+    const wages = statement.lines.find(({ cents }) => cents === 80_000)
+
+    expect(printed).toContain(
+      `<tr><td>${String(wages?.line)}</td><td>${String(wages?.field)}</td><td>${String(wages?.label)}</td><td class="amount">800,00</td></tr>`,
+    )
+    expect(printed).not.toContain('nachgebucht')
+
+    await http()
+      .get('/income-statements/2026/pdf')
+      .set('x-test-identity', as(of.id, 'office'))
+      .expect(403)
+    await http().get('/income-statements/2027/pdf').set('x-test-identity', of.owner).expect(404)
+    await http().get('/income-statements/1999/pdf').set('x-test-identity', of.owner).expect(404)
   })
 
   it('has no figures for a year without its form, and is for whoever reads the journal', async () => {

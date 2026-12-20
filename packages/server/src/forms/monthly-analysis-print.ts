@@ -104,6 +104,7 @@ ${body}
 </tbody>
 </table>
 <p class="note">Vorläufig: Abschreibungen, Löhne und andere Kosten ohne Rechnung stehen nur hier, soweit sie gebucht sind. Nicht von einer Steuerberatung geprüft.</p>
+${analysis.pending ? '<p class="note">Eine Zahlung von früher ist noch nicht nachgebucht und kann hier fehlen.</p>' : ''}
 </body>
 </html>`,
     footerHtml: reportFooter(`${title}, ${business}`),

@@ -46,6 +46,8 @@ export interface IncomeYear {
     readonly contributions: SumLine
   } | null
   readonly statement: IncomeStatementView | null
+  /** Whether payments from before are still to be booked or worked out, and may be missing. */
+  readonly pending: boolean
 }
 
 export const incomeStatementsKey = ['income-statements'] as const
@@ -53,3 +55,6 @@ export const incomeStatementsKey = ['income-statements'] as const
 export function incomeYear(year: number): Promise<IncomeYear> {
   return request(`/income-statements/${String(year)}`)
 }
+
+/** Where the PDF of a year comes from; the server prints it. */
+export const incomeStatementPdf = (year: number): string => `/income-statements/${String(year)}/pdf`

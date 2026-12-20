@@ -51,6 +51,7 @@ const view: VatReturnView = {
   cashAccounting: false,
   owesAsRecipient: true,
   prepaymentMissing: false,
+  paymentPending: false,
   figures: {
     form: 'USt 1 A 2026',
     lines: [
@@ -108,6 +109,7 @@ const year: VatReturnsOfYear = {
       state: 'before',
       filedOn: null,
       payableCents: null,
+      setOff: false,
     },
     {
       key: '2026-05',
@@ -118,6 +120,7 @@ const year: VatReturnsOfYear = {
       state: 'filed',
       filedOn: '2026-06-09',
       payableCents: -31_822,
+      setOff: false,
     },
     {
       key: '2026-08',
@@ -128,6 +131,7 @@ const year: VatReturnsOfYear = {
       state: 'open',
       filedOn: null,
       payableCents: null,
+      setOff: false,
     },
     {
       key: '2026-09',
@@ -138,6 +142,7 @@ const year: VatReturnsOfYear = {
       state: 'open',
       filedOn: null,
       payableCents: null,
+      setOff: false,
     },
     {
       key: '2026-10',
@@ -148,6 +153,7 @@ const year: VatReturnsOfYear = {
       state: 'running',
       filedOn: null,
       payableCents: null,
+      setOff: false,
     },
     {
       key: '2026-11',
@@ -158,6 +164,7 @@ const year: VatReturnsOfYear = {
       state: 'running',
       filedOn: null,
       payableCents: null,
+      setOff: false,
     },
   ],
 }
@@ -308,6 +315,30 @@ describe('a VAT return', () => {
     expect(screen.getByText(/Steuerfreie Umsätze 120,00\s€/)).toBeTruthy()
   })
 
+  it('puts into the file what the screen says beside the figures', async () => {
+    const noted = await csvOf(
+      { ...view, paymentPending: true, prepaymentMissing: true, bookedSince: '2026-09-14' },
+      view.figures as NonNullable<typeof view.figures>,
+    ).text()
+
+    expect(noted).toContain('Eine Zahlung von früher steht noch nicht im Journal')
+    expect(noted).toContain('rechnet die Sondervorauszahlung an, eingetragen ist noch keine')
+    expect(noted).toContain('Die erste Buchung im Journal ist vom 14.09.2026')
+    expect(
+      await csvOf(view, view.figures as NonNullable<typeof view.figures>).text(),
+    ).not.toContain('Hinweis')
+  })
+
+  it('says where a payment from before the journal may be missing in it', async () => {
+    serverSays('GET', '/vat-returns/2026-09', { ...view, paymentPending: true })
+    shown(<VatReturnScreen />)
+    expect(
+      await screen.findByText(
+        /Zahlung von früher steht noch nicht im Journal.*nichts\s+übertragen/s,
+      ),
+    ).toBeTruthy()
+  })
+
   it('says where it should set a special prepayment off that nobody entered', async () => {
     serverSays('GET', '/vat-returns/2026-09', { ...view, prepaymentMissing: true })
     shown(<VatReturnScreen />)
@@ -407,6 +438,28 @@ describe('a VAT return', () => {
       expect(screen.queryByRole('button', { name: 'Als CSV speichern' })).toBeNull()
     })
     expect(screen.queryByRole('button', { name: 'Abgabe vermerken' })).toBeNull()
+  })
+
+  it('reads nothing afresh when the window comes back, also where the figures are stale', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 0 } } })
+    const read = () =>
+      calls.filter((call) => call.path === '/vat-returns/2026-09' && call.method === 'GET').length
+
+    render(
+      <QueryClientProvider client={client}>
+        <InRouter>
+          <VatReturnScreen />
+        </InRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('button', { name: 'Abgabe vermerken' })
+    act(() => {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(read()).toBe(1)
+    focusManager.setFocused(undefined)
   })
 
   it('keeps the figures while somebody is in ELSTER, and reads them afresh when opened again', async () => {

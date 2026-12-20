@@ -51,6 +51,27 @@ describe('the analysis of a month', () => {
     ])
   })
 
+  it('keeps every span apart: the month, the one before, the years and the sums', () => {
+    const spans = (cents: number) => ({
+      month: cents,
+      before: 2 * cents,
+      yearBefore: 3 * cents,
+      total: 4 * cents,
+      totalBefore: 5 * cents,
+    })
+    const { rows } = monthlyAnalysisOf('skr03', [
+      { account: '8400', debitCents: spans(-1_000) },
+      { account: '4120', debitCents: spans(100) },
+    ])
+    const of = (key: string) => rows.find((row) => row.key === key)?.cents
+
+    expect([of('revenue'), of('personnel'), of('preliminary')]).toEqual([
+      spans(1_000),
+      spans(100),
+      spans(900),
+    ])
+  })
+
   it('comes to what all income and cost together come to, for every account of both charts', () => {
     for (const chart of charts) {
       const ranges = chartData(chart).ranges.filter(

@@ -257,11 +257,11 @@ function expectedOf(chart: Chart, reference: ReferenceCase): ReadonlyMap<string,
 
 describe('the bookings against reference cases (#323)', () => {
   for (const reference of cases) {
-    it.each(charts)(`${reference.key}: ${reference.title}, %s`, (chart) => {
+    it.each(charts)(`${reference.key}, %s`, (chart) => {
       const balances = balancesOf(chart, reference)
 
       for (const [account, cents] of expectedOf(chart, reference)) {
-        expect([account, balances.get(account) ?? 0]).toEqual([account, cents])
+        expect([account, balances.get(account) ?? 0], reference.title).toEqual([account, cents])
       }
     })
   }

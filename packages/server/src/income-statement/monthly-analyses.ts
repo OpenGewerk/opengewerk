@@ -16,6 +16,7 @@ import { eq, sql } from 'drizzle-orm'
 
 import { chosenChartOf } from '../database/document-bookings.js'
 import { ownAccounts } from '../database/schema/index.js'
+import { paymentsPending } from '../payments/pending.js'
 
 /** The monthly business analysis (BWA, #343) out of the journal of a business. */
 
@@ -28,7 +29,15 @@ export async function monthlyAnalysisIn(tx: TenantTransaction, { year, month }: 
   const period = { year, month, label: periodLabel({ year, month }) }
 
   if (chart === null) {
-    return { period, chart, chartLabel: null, shown: [] as AnalysisSpan[], rows: [], outside: [] }
+    return {
+      period,
+      chart,
+      chartLabel: null,
+      shown: [] as AnalysisSpan[],
+      rows: [],
+      outside: [],
+      pending: false,
+    }
   }
 
   const spans: Readonly<Record<AnalysisSpan, readonly [IsoDate, IsoDate]>> = {
@@ -86,6 +95,8 @@ export async function monthlyAnalysisIn(tx: TenantTransaction, { year, month }: 
       (span) => span === 'month' || span === 'total' || (first !== null && first <= spans[span][1]),
     ),
     rows: analysis.rows.map((row) => ({ ...row, share: analysisShare(analysis, row) })),
+    /** Whether a payment from before the journal is still to be booked, and may be missing. */
+    pending: await paymentsPending(tx, spans.month[1]),
     outside: analysis.outside.map(({ account, cents }) => ({
       account,
       cents,

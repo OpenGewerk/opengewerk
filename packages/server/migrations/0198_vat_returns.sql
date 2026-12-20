@@ -105,6 +105,30 @@ BEGIN
 	PERFORM pg_advisory_xact_lock(hashtextextended('journal-year:' || p_tenant::text || ':' || p_year::text, 0));
 END;
 $$;--> statement-breakpoint
+-- As 0165 has it, but for the moment of the closing: that of the closing itself,
+-- once it has the lock, and not the beginning of its transaction. A payment at
+-- 0 % books no tax and finds its month by that moment. One that was through
+-- while the closing still waited came before it, and belongs to the month.
+CREATE OR REPLACE FUNCTION "journal_period_as_closed"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	PERFORM public.lock_journal_year(new.tenant_id, new.year);
+
+	IF (make_date(new.year, new.month, 1) + interval '1 month')::date
+		> (now() AT TIME ZONE 'Europe/Berlin')::date
+	THEN
+		RAISE EXCEPTION 'Ein Monat wird erst festgeschrieben, wenn er vorbei ist.'
+			USING ERRCODE = 'OG019';
+	END IF;
+
+	new.locked_by := nullif(current_setting('app.user_id', true), '');
+	new.locked_at := clock_timestamp();
+
+	RETURN new;
+END;
+$$;--> statement-breakpoint
 -- The month an allocation counts in: its own, or the first after it that was
 -- open when its transaction began, as `journalDays` reads it later. Closed
 -- since then, the closing did not see this row, and no later month would.
