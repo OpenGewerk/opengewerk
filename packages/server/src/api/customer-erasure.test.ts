@@ -13,7 +13,7 @@ import { Database, newId } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { restrictedOut } from '../database/device-scope.js'
 import { untilWaiting, whileWaiting } from '../database/test-locks.js'
@@ -24,7 +24,7 @@ import { recordPayment } from '../payments/payments.js'
 import { eraseRecords, erasureReason, finishingLeadersOnly } from '../privacy/erasure.js'
 import { ApiModule } from './api.module.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
-import { holdQuery } from './test-hold.js'
+import { type HeldQuery, holdQuery } from './test-hold.js'
 import { testIdentities as identities } from './test-identity.js'
 import { inTheMorningOf } from '../deadlines/test-clock.js'
 
@@ -1378,6 +1378,15 @@ describe('deleting a customer (#845)', () => {
     expect(await tracesOf(family)).toEqual(['sites.city', 'sites.designation', 'sites.street'])
   })
 
+  /** How often a customer went by itself; the row stays, emptied: invoices of his are still to be kept. */
+  const goneByItself = async (customer: string) =>
+    (
+      await admin.query(
+        "select 1 from erasures where kind = 'customer' and record_id = $1 and automatic",
+        [customer],
+      )
+    ).rowCount
+
   it('tries a customer again that a job kept from going by itself, once the job is gone (#1330)', async () => {
     const { customer } = await vossberg()
     const job = newId<'job'>()
@@ -1410,7 +1419,8 @@ describe('deleting a customer (#845)', () => {
        commit;`,
     )
     locking.release()
-    expect(await pass).toContain('Ein Auftrag ist noch offen')
+    // Once it holds him, the pass asks again what is due (#1310), and leaves alone what is not.
+    expect(await pass).toBe('went through')
     expect(await deleted()).toBe(0)
 
     await admin.query(
@@ -1418,6 +1428,123 @@ describe('deleting a customer (#845)', () => {
     )
     await runDeadlinesOf({ database }, north, inTheMorningOf(today))
     expect(await deleted()).toBe(1)
+  })
+
+  it('goes by itself for a customer a job kept when the business switched it on, once the job is gone (#1335)', async () => {
+    const { customer } = await vossberg()
+    const job = newId<'job'>()
+    const pass = () => runDeadlinesOf({ database }, north, inTheMorningOf(today))
+
+    // Proposed, and then kept by a new job: his deadline drops.
+    await pass()
+    await admin.query(
+      `begin; set local app.user_id = 'bruno';
+       insert into jobs (id, tenant_id, customer_id, kind, designation)
+         values ('${job}', '${north}', '${customer}', 'project', 'Doch noch etwas');
+       commit;`,
+    )
+    await pass()
+    expect(
+      (await admin.query('select status from deadlines where source_id = $1', [customer])).rows,
+    ).toEqual([{ status: 'dropped' }])
+
+    await http().put('/privacy/automations/customer').set('x-test-identity', owner).expect(200)
+    await admin.query(
+      `begin; set local session_replication_role = replica; delete from jobs where id = '${job}'; commit;`,
+    )
+    await pass()
+    expect(await goneByItself(customer)).toBe(1)
+  })
+
+  it('goes by itself for a customer whose deadline was done when the business switched it on, once it is open again (#1335)', async () => {
+    const { customer } = await vossberg()
+    const pass = () => runDeadlinesOf({ database }, north, inTheMorningOf(today))
+
+    await pass()
+
+    const { rows } = await admin.query<{ id: string; due_on: string }>(
+      'select id, due_on::text from deadlines where source_id = $1',
+      [customer],
+    )
+    const deadline = `/deadlines/${String(rows[0]?.id)}`
+
+    await http()
+      .post(`${deadline}/done`)
+      .set('x-test-identity', owner)
+      .send({ dueOn: rows[0]?.due_on })
+      .expect(201)
+    await http().put('/privacy/automations/customer').set('x-test-identity', owner).expect(200)
+    await pass()
+    expect(await goneByItself(customer)).toBe(0)
+
+    await http().post(`${deadline}/reopen`).set('x-test-identity', owner).expect(201)
+    await pass()
+    expect(await goneByItself(customer)).toBe(1)
+  })
+
+  /** Until a statement waits for the one held, and for no other. */
+  const heldUpBy = (held: HeldQuery) =>
+    vi.waitFor(async () => {
+      const waiting = await admin.query(
+        'select 1 from pg_stat_activity where $1 = any (pg_blocking_pids(pid))',
+        [held.holder()],
+      )
+
+      expect(waiting.rowCount).toBe(1)
+    })
+
+  it('is switched on while somebody deletes a customer by hand, and neither fails (#1335)', async () => {
+    const { customer } = await vossberg()
+
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
+
+    // The line of the protocol is written, and with it the write locks are taken.
+    const held = holdQuery((text) =>
+      /^update "?deadlines"? set "?source_label"?/i.test(text.trim()),
+    )
+    const deleted = http()
+      .post('/privacy/erasures')
+      .set('x-test-identity', owner)
+      .send({ kind: 'customer', ids: [customer] })
+      .then((answer) => answer.status)
+
+    await held.reached
+
+    const switched = http()
+      .put('/privacy/automations/customer')
+      .set('x-test-identity', owner)
+      .then((answer) => answer.status)
+
+    await heldUpBy(held).finally(held.release)
+    expect(await deleted).toBe(201)
+    expect(await switched).toBe(200)
+  })
+
+  it('is switched on while a pass is about to claim a deadline, and neither fails (#1335)', async () => {
+    const { customer } = await vossberg()
+    const pass = () => runDeadlinesOf({ database }, north, inTheMorningOf(today))
+
+    // The deadlines first, at an hour before any is claimed.
+    await runDeadlinesOf({ database }, north, new Date(`${today}T02:00:00Z`))
+
+    const held = holdQuery((text) => /^update "deadlines" set "reminded_for"/.test(text))
+    const switched = http()
+      .put('/privacy/automations/customer')
+      .set('x-test-identity', owner)
+      .then((answer) => answer.status)
+
+    await held.reached
+
+    const going = pass().then(
+      () => 'went through',
+      (error: unknown) => String(error),
+    )
+
+    await heldUpBy(held).finally(held.release)
+    expect(await switched).toBe(200)
+    expect(await going).toBe('went through')
+    await pass()
+    expect(await goneByItself(customer)).toBe(1)
   })
 
   // A mail to the customer checks its key onto him with a share lock and then

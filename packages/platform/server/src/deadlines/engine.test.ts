@@ -323,6 +323,71 @@ describe('a source the application has', () => {
     expect((await deadlinesOf(north.id))[0]).toMatchObject({ status: 'open', closedAt: null })
   })
 
+  // Read in one transaction and reminded of in the next: what changed between
+  // the two is nothing to remind of (opengewerk#1310).
+  it.each([
+    ['gone', null, { dropped: 1 }],
+    ['moved to another day', '2037-03-20', { moved: 1 }],
+  ] as const)(
+    'reminds of nothing whose source is %s since the pass read it',
+    async (_, day, next) => {
+      const parcel = { arrivedOn: '2037-03-02', takenInBy: 'tom', number: 'P-0042' } as const
+      const asked: (string | undefined)[] = []
+      const changing = engine({
+        sources: {
+          parcel: (tx, only) => {
+            asked.push(only)
+
+            return parcelSource(tx)
+          },
+          door: doorSource,
+        },
+        // The last thing before the engine claims a deadline.
+        lockAhead: async () => {
+          if (day === null) {
+            parcels.get(north.id)?.delete(parcelOne)
+          } else {
+            parcels.get(north.id)?.set(parcelOne, { ...parcel, arrivedOn: day })
+          }
+
+          await Promise.resolve()
+        },
+      })
+
+      parcels.get(north.id)?.set(parcelOne, parcel)
+      expect(await runDeadlinesOf(changing, north.id, at('2037-03-08'))).toMatchObject({
+        created: 1,
+        reminded: 0,
+      })
+      expect(noted).toEqual([])
+      expect((await deadlinesOf(north.id))[0]).toMatchObject({ status: 'open', remindedFor: null })
+      // Every source for the pass, this one alone for its reminder.
+      expect(asked).toEqual([undefined, parcelOne])
+      expect(await runDeadlinesOf(engine(), north.id, at('2037-03-08'))).toMatchObject(next)
+    },
+  )
+
+  it('tells the application of an open deadline that moved to another day, as it was and as it is (opengewerk#1310)', async () => {
+    const moved: unknown[] = []
+    const telling = engine({
+      afterMoved: async (_tx, before, after) => {
+        moved.push([before.dueOn, before.remindedFor, after.dueOn, after.remindedFor])
+        await Promise.resolve()
+      },
+    })
+    const parcel = { arrivedOn: '2037-03-02', takenInBy: 'tom', number: 'P-0042' } as const
+
+    parcels.get(north.id)?.set(parcelOne, parcel)
+    await runDeadlinesOf(telling, north.id, at('2037-03-08'))
+    // Another name moves nothing.
+    parcels.get(north.id)?.set(parcelOne, { ...parcel, label: 'Paket am Empfang' })
+    expect(await runDeadlinesOf(telling, north.id, at('2037-03-08'))).toMatchObject({ moved: 1 })
+    expect(moved).toEqual([])
+    parcels.get(north.id)?.set(parcelOne, { ...parcel, arrivedOn: '2037-03-12' })
+    await runDeadlinesOf(telling, north.id, at('2037-03-08'))
+    expect(moved).toEqual([['2037-03-09', '2037-03-09', '2037-03-19', '2037-03-09']])
+  })
+
   it('follows a change in what it hangs on, when nothing else changed', async () => {
     parcels
       .get(north.id)

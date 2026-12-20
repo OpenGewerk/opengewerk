@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
@@ -15,7 +15,7 @@ import {
   type DeadlineView,
 } from './deadline-requests.js'
 import { DeadlineSettingsScreen } from './deadline-settings.js'
-import { DeadlineListScreen } from './deadlines.js'
+import { DeadlineListScreen, type DeadlineOwnDone } from './deadlines.js'
 
 /**
  * The list of deadlines and their settings, in an application that is
@@ -118,10 +118,11 @@ function asked(path: string): number {
   return server.heard.filter((call) => call.method === 'GET' && call.path === path).length
 }
 
-function list(table?: boolean) {
+function list(table?: boolean, ownDone?: DeadlineOwnDone<ProbeDeadline>) {
   inScreen(
     <DeadlineListScreen<ProbeDeadline, DeadlineKindView>
       {...(table === undefined ? {} : { table })}
+      {...(ownDone === undefined ? {} : { ownDone })}
       rights={{ read: 'deadlines.read', write: 'deadlines.write' }}
       words={{
         sub: 'Was am Empfang fällig wird.',
@@ -248,6 +249,104 @@ describe('the list of deadlines', () => {
     expect(within(table).getByText('überfällig')).toBeTruthy()
     expect(screen.getByText('2 offen')).toBeTruthy()
     expect(screen.getByText('Was am Empfang fällig wird.')).toBeTruthy()
+  })
+
+  it('asks for the record of the application instead of "Erledigt", where a deadline ends with one', async () => {
+    server.answer(
+      'GET',
+      firstPage,
+      aPage([aDeadline(), aDeadline({ id: 'd-2', parcelNumber: 'P-9', source: { label: 'P-9' } })]),
+    )
+    const ends = vi.fn<(deadline: ProbeDeadline) => void>()
+    const ownDone = (label: string | null): DeadlineOwnDone<ProbeDeadline> => ({
+      applies: (deadline) => deadline.parcelNumber === 'P-9',
+      label,
+      dialog: (deadline, on) => (
+        <div role="dialog" aria-label={`Unterschrift zu ${String(deadline.parcelNumber)}`}>
+          <button
+            type="button"
+            onClick={() => {
+              ends(deadline)
+              on.onDone()
+              on.onClose()
+            }}
+          >
+            Unterschrieben
+          </button>
+        </div>
+      ),
+    })
+
+    list(undefined, ownDone('Unterschrift'))
+
+    const table = await screen.findByRole('table', { name: 'Fristen' })
+    const user = userEvent.setup()
+
+    expect(within(table).getAllByRole('button', { name: 'Erledigt' })).toHaveLength(1)
+    await user.click(within(table).getByRole('button', { name: 'Unterschrift' }))
+
+    const before = asked(firstPage)
+
+    // At the screen and not in the row, whose cell would set its text.
+    expect(within(table).queryByRole('dialog')).toBeNull()
+    await user.click(await screen.findByRole('button', { name: 'Unterschrieben' }))
+
+    expect(ends).toHaveBeenCalledWith(expect.objectContaining({ id: 'd-2' }))
+    expect(afterChange).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => {
+      expect(asked(firstPage)).toBeGreaterThan(before)
+    })
+    expect(server.heard.filter((call) => call.method === 'POST')).toEqual([])
+  })
+
+  it('asks for that record from the card of the deadline as well, which then closes', async () => {
+    server.answer('GET', firstPage, aPage([aDeadline({ parcelNumber: 'P-9' })]))
+    list(undefined, {
+      applies: () => true,
+      label: 'Unterschrift',
+      dialog: (_deadline, on) => (
+        <button
+          type="button"
+          onClick={() => {
+            on.onDone()
+            on.onClose()
+          }}
+        >
+          Unterschrieben
+        </button>
+      ),
+    })
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: /^Frist zu .* ändern$/ }))
+
+    const card = screen.getByRole('button', { name: 'Speichern' }).closest('section')
+
+    if (card === null) {
+      throw new Error('The card of the deadline is no section')
+    }
+
+    expect(within(card).queryByRole('button', { name: 'Als erledigt markieren' })).toBeNull()
+    await user.click(within(card).getByRole('button', { name: 'Unterschrift' }))
+    await user.click(await screen.findByRole('button', { name: 'Unterschrieben' }))
+
+    expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull()
+    expect(afterChange).toHaveBeenCalledOnce()
+  })
+
+  it('offers neither for a deadline whose record the person may not write', async () => {
+    server.answer('GET', firstPage, aPage([aDeadline({ parcelNumber: 'P-9' })]))
+    list(undefined, { applies: () => true, label: null, dialog: () => null })
+
+    const table = await screen.findByRole('table', { name: 'Fristen' })
+
+    expect(
+      within(table)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Ändern'])
   })
 
   it('asks the server for a page narrowed by the kind, the filters of the application, the person and the search', async () => {
@@ -517,8 +616,138 @@ describe('the list of deadlines', () => {
     const user = userEvent.setup()
     await user.click(within(table).getByRole('button', { name: 'Erledigt' }))
 
-    await screen.findByRole('alert')
+    // Said where everybody sees it, and the list read again.
+    expect((await screen.findByRole('alert')).className).not.toContain('sr-only')
     expect(afterChange).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(asked(firstPage)).toBe(2)
+    })
+  })
+
+  it.each(['in its row', 'on its card'])(
+    'still says that a deadline was refused %s once it is behind what is loaded',
+    async (where) => {
+      server.answer('GET', firstPage, aPage([aDeadline()]))
+      server.answer('POST', '/deadlines/d-1/done', { message: 'Die Frist ist jetzt später.' }, 409)
+      list()
+
+      const user = userEvent.setup()
+
+      if (where === 'on its card') {
+        await user.click(
+          await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }),
+        )
+      }
+
+      const table = await screen.findByRole('table', { name: 'Fristen' })
+
+      // Moved far back, it is on none of the pages the list has.
+      server.answer('GET', firstPage, aPage([]))
+      await user.click(
+        where === 'on its card'
+          ? screen.getByRole('button', { name: 'Als erledigt markieren' })
+          : within(table).getByRole('button', { name: 'Erledigt' }),
+      )
+
+      await waitFor(() => {
+        expect(screen.queryByRole('table', { name: 'Fristen' })).toBeNull()
+      })
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        'Abholung eines Pakets, Paket P-0042: Die Frist ist jetzt später.',
+      )
+      // Gone with the next thing somebody does.
+      await user.type(screen.getByLabelText('Fristen durchsuchen'), 'x')
+      expect(screen.queryByRole('alert')).toBeNull()
+    },
+  )
+
+  it('shows the day a deadline moved to on its card, once it was refused for the old one', async () => {
+    server.answer('GET', firstPage, aPage([aDeadline({ dueOn: '2037-03-09' })]))
+    server.answer('POST', '/deadlines/d-1/done', { message: 'Die Frist ist jetzt später.' }, 409)
+    list()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    expect(screen.getByText('09.03.2037', { selector: 'strong' })).toBeTruthy()
+    server.answer('GET', firstPage, aPage([aDeadline({ dueOn: '2037-03-16' })]))
+    await user.click(screen.getByRole('button', { name: 'Als erledigt markieren' }))
+
+    expect(await screen.findByText('16.03.2037', { selector: 'strong' })).toBeTruthy()
+    expect(screen.getByText('Die Frist ist jetzt später.')).toBeTruthy()
+    expect(afterChange).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Als erledigt markieren' }))
+    await waitFor(() => {
+      expect(
+        server.heard.filter((call) => call.method === 'POST').map((call) => call.body),
+      ).toEqual([{ dueOn: '2037-03-09' }, { dueOn: '2037-03-16' }])
+    })
+  })
+
+  it('sends only what was changed on the card, also after somebody else changed the deadline', async () => {
+    const own = { ownLeadDays: 2, ownResponsibleUserId: 'u-1' }
+    const theirs = { ownLeadDays: 9, ownResponsibleUserId: 'u-2' }
+    const user = userEvent.setup()
+    const sent = () =>
+      server.heard.filter((call) => call.method === 'PATCH').map((call) => call.body)
+    /** The card, read again behind a refusal with what somebody else chose meanwhile. */
+    const reread = async () => {
+      server.answer('GET', firstPage, aPage([aDeadline(theirs)]))
+      await user.click(screen.getByRole('button', { name: 'Als erledigt markieren' }))
+      await screen.findByText('Die Frist ist jetzt später.')
+    }
+
+    server.answer('GET', firstPage, aPage([aDeadline(own)]))
+    server.answer('POST', '/deadlines/d-1/done', { message: 'Die Frist ist jetzt später.' }, 409)
+    server.answer('PATCH', '/deadlines/d-1', aDeadline())
+    list()
+    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    await user.clear(screen.getByLabelText('Vorlauf in Tagen'))
+    await user.type(screen.getByLabelText('Vorlauf in Tagen'), '5')
+    await reread()
+    // The field nobody touched shows who is responsible by now.
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLSelectElement>('Verantwortlich').value).toBe('u-2')
+    })
+    expect(screen.getByLabelText<HTMLInputElement>('Vorlauf in Tagen').value).toBe('5')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent()).toEqual([{ leadDays: 5 }])
+    })
+
+    // The other way round, with the person chosen and the lead moved by somebody else.
+    server.answer('GET', firstPage, aPage([aDeadline(own)]))
+    cleanup()
+    list()
+    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    await user.selectOptions(screen.getByLabelText('Verantwortlich'), '')
+    await reread()
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Vorlauf in Tagen').value).toBe('9')
+    })
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent()).toEqual([{ leadDays: 5 }, { responsibleUserId: null }])
+    })
+  })
+
+  it('offers no lead on the card of a kind that waits for its day (opengewerk#1335)', async () => {
+    server.answer('GET', '/deadlines/kinds', [{ ...pickup, waitsForTheDay: true }, doors])
+    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 4 })]))
+    server.answer('PATCH', '/deadlines/d-1', aDeadline())
+    list()
+
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    expect(screen.queryByLabelText('Vorlauf in Tagen')).toBeNull()
+    // The one set before stays as it is.
+    await user.selectOptions(screen.getByLabelText('Verantwortlich'), 'u-1')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(server.heard.find((call) => call.method === 'PATCH')?.body).toEqual({
+        responsibleUserId: 'u-1',
+      })
+    })
   })
 
   it('lets the application follow up once the card of a deadline is saved', async () => {
@@ -606,6 +835,16 @@ describe('the settings of the deadlines', () => {
         )?.body,
       ).toEqual({ leadDays: null, intervalMonths: 3, responsibleUserId: null, reminder: null })
     })
+  })
+
+  it('offer no lead for a kind that waits for its day (opengewerk#1335)', async () => {
+    server.answer('GET', '/settings/deadlines', [pickup, { ...doors, waitsForTheDay: true }])
+    settings()
+
+    const card = (await screen.findByLabelText('Prüfung alle')).closest('section')
+
+    expect(within(card as HTMLElement).queryByLabelText('Vorlauf')).toBeNull()
+    expect(screen.getAllByLabelText('Vorlauf')).toHaveLength(1)
   })
 
   it('refuses an interval in months out of bounds before anything is sent', async () => {

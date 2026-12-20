@@ -324,28 +324,37 @@ export function customerTitleOf(
   return taskTitleOf({ ...kind, taskTitle: kind.customerTitle ?? kind.title }, source, site)
 }
 
+/**
+ * Whether the deadlines of a kind end with a record at their source and by
+ * nothing else (#1307): the next inspection the ordinance of a state asks for
+ * counts from the day of the last one. Marked done without that day, the
+ * deadline would stay done and remind of no inspection ever again. Its task
+ * says only that somebody arranged it.
+ */
+export function endsWithItsRecord(kind: Pick<DeadlineKind, 'source'>): boolean {
+  return kind.source === 'state_inspection'
+}
+
 /** Whether the tasks of a kind are shared by the deadlines of a site, as `{objekt}` says. */
 export function sharesTasksBySite(kind: Pick<DeadlineKind, 'taskTitle'>): boolean {
   return kind.taskTitle.includes('{objekt}') && !kind.taskTitle.includes('{quelle}')
 }
 
+export interface SourceWords {
+  /** The person the source names, as the default of "Verantwortlich". */
+  readonly person: string
+  /** The field of an interval, and the sentence under it. */
+  readonly interval: { readonly label: string; readonly hint: string }
+  /** The day the interval counts from, after "nach": "dem Festschreiben". */
+  readonly anchor: string
+}
+
 /**
  * The words the office reads about each source: who it names, what its
- * interval counts from, and the day that interval starts on.
+ * interval counts from, and the day that interval starts on. Read by
+ * `wordsOfSource` where the source comes from the server.
  */
-export const sourceWords: Readonly<
-  Record<
-    DeadlineSource,
-    {
-      /** The person the source names, as the default of "Verantwortlich". */
-      readonly person: string
-      /** The field of an interval, and the sentence under it. */
-      readonly interval: { readonly label: string; readonly hint: string }
-      /** The day the interval counts from, after "nach": "dem Festschreiben". */
-      readonly anchor: string
-    }
-  >
-> = {
+export const sourceWords: Readonly<Record<DeadlineSource, SourceWords>> = {
   quote: {
     person: 'Wer das Angebot festgeschrieben hat',
     interval: {
@@ -539,11 +548,30 @@ export const sourceWords: Readonly<
   },
 }
 
+/**
+ * The words about a source as the server names it (#1309). A page that has
+ * been open since before an update does not know a source the new version
+ * brought: its deadline opens, is given to somebody and is done all the same,
+ * in words that fit any source, until the page is loaded again.
+ */
+export function wordsOfSource(source: string): SourceWords {
+  return Object.hasOwn(sourceWords, source)
+    ? sourceWords[source as DeadlineSource]
+    : {
+        person: 'Wen die Quelle nennt',
+        interval: {
+          label: 'Fällig nach',
+          hint: 'Woher diese Frist kommt, kennt die geöffnete Seite noch nicht. Neu geladen, steht es hier.',
+        },
+        anchor: 'dem Beginn',
+      }
+}
+
 /** Who a kind gives a deadline to when nobody has said otherwise, in those words. */
 export function defaultResponsibleLabel(
   kind: Pick<DeadlineKind, 'responsible' | 'source'>,
 ): string {
-  return kind.responsible === 'lead' ? 'Der Inhaber' : sourceWords[kind.source].person
+  return kind.responsible === 'lead' ? 'Der Inhaber' : wordsOfSource(kind.source).person
 }
 
 const actionWords: Readonly<Record<DeadlineAction, string>> = {
@@ -564,7 +592,10 @@ const actionWords: Readonly<Record<DeadlineAction, string>> = {
  */
 export function actionsSentence(actions: readonly DeadlineAction[]): string {
   const own = actions.filter((action) => action !== 'customer_reminder')
-  const words = own.map((action) => actionWords[action])
+  // One a newer server brought, like a source (`wordsOfSource`).
+  const words = own.map((action) =>
+    Object.hasOwn(actionWords, action) ? actionWords[action] : 'eine weitere Handlung',
+  )
   const listed =
     words.length <= 1
       ? (words[0] ?? (own.length < actions.length ? '' : 'nichts'))

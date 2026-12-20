@@ -1,4 +1,4 @@
-import { actionsSentence, defaultResponsibleLabel, sourceWords } from '@opengewerk/domain'
+import { actionsSentence, defaultResponsibleLabel, wordsOfSource } from '@opengewerk/domain'
 import { Status } from '@opengewerk/platform-web'
 import { DeadlineSettingsScreen as FoundationDeadlineSettingsScreen } from '@opengewerk/platform-web/office'
 
@@ -21,7 +21,7 @@ export function DeadlineSettingsScreen() {
       rights={{ write: 'settings.write' }}
       usePeople={usePeople}
       responsibleLabel={defaultResponsibleLabel}
-      intervalWords={(kind) => sourceWords[kind.source].interval}
+      intervalWords={(kind) => wordsOfSource(kind.source).interval}
       actionsSentence={(kind) => actionsSentence(kind.actions)}
       badge={(kind) =>
         kind.trade ? <Status tone="neutral">{tradeTitles[kind.trade] ?? kind.trade}</Status> : null

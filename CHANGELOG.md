@@ -26,6 +26,22 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
   Prüfpflichten und Rauchwarnmelder aus dem amtlichen Text statt aus einer Abschrift; geändert hat sich an ihnen
   nichts. Fachlich abgenommen ist das alles noch nicht (#1296).
+- Prüfpflicht des Landes je Anlage (#1304). Hat ein Objekt zwei Anlagen derselben Art, etwa zwei Lüftungsanlagen aus
+  verschiedenen Jahren, lässt sich die Pflicht mit dem Plus an der übernommenen für die weitere Anlage noch einmal
+  übernehmen, mit eigener letzter Prüfung. Bisher gab es je Objekt und Anlagenart nur eine, obwohl die beiden an
+  verschiedenen Tagen geprüft werden. Dieselbe Anlage bekommt die Pflicht nur einmal, auch wenn zwei Leute den Vorschlag
+  zugleich offen haben. Die Migration 0195 ändert dafür den Index; ihre Rücknahme hält an, solange ein Objekt die Pflicht
+  für mehrere Anlagen hat.
+- Die Frist einer Prüfung nach Landesrecht fragt nach dem Tag der Prüfung (#1307). In der Liste der Fristen steht dort
+  „Geprüft“ statt „Erledigt“; der Tag wird die letzte Prüfung am Objekt, und die Frist rückt sofort auf die nächste vor.
+  Warum: Die nächste Prüfung zählt ab der letzten. Wurde die Frist erledigt, ohne dass jemand am Objekt den Tag eintrug,
+  kam nie wieder eine Erinnerung. Die Aufgabe „Prüfung veranlassen“ schließt die Frist deshalb auch nicht mehr: Ist sie
+  erledigt, ist die Prüfung beauftragt, aber noch nicht gemacht.
+- Hinweis der Verordnung an einer übernommenen Prüfpflicht (#1308). Manche Prüfverordnungen sagen zu einer Anlage noch
+  etwas dazu, etwa dass in Berlin bei der Sicherheitsbeleuchtung nur bestimmte Sachkundige prüfen dürfen. Der Vorschlag am
+  Objekt zeigte das schon, nach der Übernahme war es weg. Jetzt wird der Hinweis mit übernommen und steht in beiden
+  Dialogen, so wie er am Tag der Übernahme lautete; ändert sich die Verordnung später, bleibt die Pflicht, wie sie ist.
+  Pflichten von vor dem Update haben keinen Hinweis. Die Migration 0194 bringt dafür `site_state_duties.system_note`.
 - Kunde an einer Zeile im Kassenbuch und an einer Eröffnungsbuchung (#1291). Bei einer Einlage, einer Entnahme, einer
   Bareinnahme ohne Rechnung und einer Eröffnungsbuchung im Journal lässt sich jetzt der Kunde wählen, um den es geht.
   Bisher hatten diese Einträge nur einen freien Text, und ein Name darin, etwa „Rückgabe an Familie Berg“, stand in
@@ -85,9 +101,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   wo eine Postleitzahl in zwei Ländern liegt, bleibt das Land offen, bis das Büro es wählt. Codes von Großempfängern
   zählen dabei nicht, und ein Code, der über die Grenze eines Stadtstaats reicht, bleibt ebenfalls offen. Eine Pflicht
   hängt wahlweise an einer Anlage des Objekts; wird die Anlage gelöscht oder an ein anderes Objekt verschoben, erinnert
-  die Pflicht ohne sie weiter. Je Objekt, Eintrag der Verordnung und Anlagenart gibt es vorerst eine Pflicht, mehrere
-  Anlagen derselben Art mit eigenem Prüftermin kommen mit #1304. Erledigt das Büro eine solche Frist, erinnert die nächste
-  erst, wenn es am Objekt die neue letzte Prüfung einträgt; dass das Erledigen danach fragt, kommt mit #1307. Fachlich abgenommen ist das Landesrecht noch nicht, und
+  die Pflicht ohne sie weiter. Mehrere Anlagen derselben Art haben je ihren eigenen Prüftermin (#1304), und
+  erledigt ist eine solche Frist mit dem Tag der Prüfung (#1307). Fachlich abgenommen ist das Landesrecht noch nicht, und
   die Karte sagt das.
 - Das Recht der Länder für alle 16 Länder im Fundament (#1292, ADR 0018): die gesetzlichen Feiertage, die Prüfung technischer
   Anlagen nach dem Bauordnungsrecht, die Rauchwarnmelder der Landesbauordnungen, die Solarpflicht und der
@@ -241,6 +256,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   automatische Löschen eingeschaltet hat, den Betrieb nicht mehr, warten die Fristen wie bisher unter „Datenschutz“, bis
   jemand sie bestätigt oder das automatische Löschen neu einschaltet. Ein eingestellter Vorlauf zieht eine Löschung nicht
   vor, und die Liste der Fristen nennt deshalb den Tag der Löschung selbst.
+- Das automatische Löschen lässt nichts Fälliges mehr für immer stehen (#1335). War eine Löschfrist gerade entfallen oder
+  erledigt, als jemand das automatische Löschen einschaltete, etwa weil den Kunden ein Auftrag hielt, galt sie später als
+  schon behandelt, und er wurde nie gelöscht. Dasselbe passierte, wenn sich eine Krankheit, ein Jahr, eine Akte oder ein
+  Objekt genau beim Löschen änderte. Beides holt jetzt der nächste Lauf nach. Einen Vorlauf bieten Einstellungen und Liste
+  für Löschfristen nicht mehr an, weil er nichts bewirkt.
 - Kommt auf eine Buchung keine Antwort, fragt das nächste Formular an derselben Stelle danach (#1318). Riss die Verbindung ab oder wurde die
   Seite verlassen, während die Anfrage noch lief, wusste das neu geöffnete Formular davon nichts. Wer alles noch einmal
   eingab, buchte das Geld womöglich zweimal. Jetzt nennt das Formular die offene Anfrage und lässt die Wahl: „Noch einmal
@@ -285,6 +305,20 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   das Kassenbuch beim Öffnen gezeigt hat, und `POST /cash-notes/:id/taking` lehnt jede andere ab. Warum: Nach dem Storno ist
   der Vermerk wieder offen, und der alte Dialog buchte ihn bisher auf dieselbe Rechnung, auch wenn gerade die falsch
   war. Eine Seite, die noch von vor dem Update offen ist, nennt keine Fassung und muss einmal neu geladen werden.
+- Eine Frist, deren Quelle erst mit einem Update dazukam, öffnet auch in einer Seite, die noch von davor offen ist (#1309).
+  Für eine unbekannte Quelle stehen jetzt allgemeine Worte da, und die Frist lässt sich ansehen, zuweisen und erledigen.
+  Warum: Die Seite lädt nach einem Update zwar von selbst neu, aber erst beim nächsten Wechsel der Seite oder wenn niemand
+  hinsieht. Bis dahin brach die Karte der Frist beim Öffnen ab. Dasselbe gilt für eine unbekannte Handlung unter
+  „Einstellungen“, die bisher als „undefined“ da stand.
+- Drei Stellen an der Fristen-Engine (#1310). „Erledigt“ gilt jetzt für den Tag, den die Liste zeigt: Ist die Frist
+  inzwischen auf einen anderen Tag gewandert, lehnt der Server ab, und die Liste zeigt den neuen Tag. Bisher erledigte
+  ein Klick in einer älteren Ansicht den neuen Termin mit, ohne dass ihn jemand gesehen hatte. Wandert eine offene Frist,
+  schließt sich die Aufgabe des alten Tags, und der neue Tag bekommt seine eigene; vorher blieb die alte Aufgabe offen,
+  auch wenn der Anlass später entfiel. Rückt die Frist auf ihren alten Tag zurück, ist dessen Aufgabe wieder offen. Aufgaben, die vor dem Update so stehen geblieben sind, schließt erst ein Mensch.
+  Und kurz vor einer Erinnerung fragt die Engine noch einmal nach, ob es den Anlass noch gibt, damit keine Mail für
+  etwas hinausgeht, das gerade gelöscht wurde. Eine Ablehnung in der Liste steht jetzt sichtbar neben dem Knopf, oder mit dem
+  Namen der Frist über der Liste, wenn die Frist inzwischen weiter hinten steht; bisher las sie nur ein Screenreader vor. Eine Seite, die noch von vor dem Update offen ist, muss zum Erledigen einmal neu
+  geladen werden.
 - Ein Urlaub, den eine Krankheit nur mittags berührt, zählt keinen halben Tag mehr als krank ab (#1312). Warum: Ab
   Mittag Urlaub und bis Mittag krank teilen keinen halben Tag, gezählt wurde aber, wie viele Hälften jede belegt, nicht
   welche. Jetzt zählt nur dieselbe Hälfte, beim Urlaub wie beim Bildungsurlaub.

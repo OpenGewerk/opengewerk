@@ -2,11 +2,14 @@ import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import type { TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
+import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { runDeadlinesOf } from '../deadlines/engine.js'
+import { deadlineSourceQueries } from '../deadlines/sources.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -40,6 +43,25 @@ async function post(path: string, body: Record<string, unknown>, who = office())
 
 function refusal(answer: { body: unknown }): string {
   return String((answer.body as { message?: string }).message)
+}
+
+/** Until a session waits for a lock the one with this process holds. */
+async function behind(pid: number): Promise<void> {
+  for (let tries = 0; tries < 250; tries += 1) {
+    const waiting = await admin.query(
+      `select 1 from pg_stat_activity
+        where wait_event_type = 'Lock' and $1 = any(pg_blocking_pids(pid))`,
+      [pid],
+    )
+
+    if ((waiting.rowCount ?? 0) > 0) {
+      return
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+
+  throw new Error('No session came to wait')
 }
 
 /** What the dialog shows for the market in Cologne, a shop in North Rhine-Westphalia. */
@@ -150,6 +172,27 @@ describe('taking an inspection of a state over at a site', () => {
     expect(listed.body).toEqual([expect.objectContaining({ systemKind: 'fire_alarm' })])
   })
 
+  it('keeps what the ordinance adds about the installation, for whoever reads the duty later (#1308)', async () => {
+    const note = /im Krankenhaus nur die dem Krankenhausbetrieb dienenden/
+    const answer = await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...fireAlarm, systemKind: 'electrical_installation' })
+      .expect(201)
+
+    expect(answer.body).toMatchObject({ systemNote: expect.stringMatching(note) as unknown })
+
+    // As it was taken over: what the package says later does not reach it.
+    await admin.query("update site_state_duties set system_note = 'Stand von damals'")
+
+    const listed = await http()
+      .get(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .expect(200)
+
+    expect(listed.body).toEqual([expect.objectContaining({ systemNote: 'Stand von damals' })])
+  })
+
   it('is due at once without a last inspection', async () => {
     const answer = await http()
       .post(`/sites/${market}/state-duties`)
@@ -157,7 +200,11 @@ describe('taking an inspection of a state over at a site', () => {
       .send(fireAlarm)
       .expect(201)
 
-    expect(answer.body).toMatchObject({ lastInspectedOn: null, dueOn: todayInGermany() })
+    expect(answer.body).toMatchObject({
+      lastInspectedOn: null,
+      dueOn: todayInGermany(),
+      systemNote: null,
+    })
   })
 
   it('follows the state the office chose over the postal code', async () => {
@@ -298,6 +345,72 @@ describe('taking an inspection of a state over at a site', () => {
     expect(listed.body).toHaveLength(1)
   })
 
+  it('is taken over once for each installation where the office asks for a further one (#1304)', async () => {
+    const second = await post('/installations', {
+      siteId: market,
+      kind: 'meter_cabinet',
+      designation: 'Unterverteilung, Lager',
+    })
+
+    await post(`/sites/${market}/state-duties`, { ...fireAlarm, installationId: cabinet })
+
+    // Two people had the suggestion open: the second one is told, whatever it names.
+    for (const installationId of [second, null]) {
+      const twice = await http()
+        .post(`/sites/${market}/state-duties`)
+        .set('x-test-identity', office())
+        .send({ ...fireAlarm, installationId })
+        .expect(409)
+
+      expect(refusal(twice)).toBe('Diese Prüfpflicht ist am Objekt schon übernommen.')
+    }
+
+    const unnamed = await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...fireAlarm, further: true })
+      .expect(422)
+
+    expect(refusal(unnamed)).toContain('Wähle die weitere Anlage')
+
+    const further = await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({
+        ...fireAlarm,
+        installationId: second,
+        lastInspectedOn: '2025-02-20',
+        further: true,
+      })
+      .expect(201)
+
+    expect(further.body).toMatchObject({
+      installation: 'Unterverteilung, Lager',
+      dueOn: '2028-02-20',
+    })
+
+    const again = await http()
+      .post(`/sites/${market}/state-duties`)
+      .set('x-test-identity', office())
+      .send({ ...fireAlarm, installationId: second, further: true })
+      .expect(409)
+
+    expect(refusal(again)).toBe('Für diese Anlage ist die Prüfpflicht schon übernommen.')
+  })
+
+  it('takes a suggestion over once, however many ask at the same moment', async () => {
+    const answers = await Promise.all(
+      [cabinet, null, cabinet, null].map((installationId) =>
+        http()
+          .post(`/sites/${market}/state-duties`)
+          .set('x-test-identity', office())
+          .send({ ...fireAlarm, installationId }),
+      ),
+    )
+
+    expect(answers.map((answer) => answer.status).sort()).toEqual([201, 409, 409, 409])
+  })
+
   it('hangs a duty on an installation of the same site only', async () => {
     await http()
       .post(`/sites/${market}/state-duties`)
@@ -410,22 +523,7 @@ describe('taking an inspection of a state over at a site', () => {
         .send(fireAlarm)
         .then((response) => response)
 
-      let waiting = false
-
-      for (let tries = 0; tries < 100 && !waiting; tries += 1) {
-        const behind = await admin.query(
-          `select 1 from pg_stat_activity
-            where wait_event_type = 'Lock' and $1 = any(pg_blocking_pids(pid))`,
-          [rows[0]?.pid ?? 0],
-        )
-        waiting = (behind.rowCount ?? 0) > 0
-
-        if (!waiting) {
-          await new Promise((resolve) => setTimeout(resolve, 50))
-        }
-      }
-
-      expect(waiting).toBe(true)
+      await behind(rows[0]?.pid ?? 0)
       await holder.query('commit')
       // It judges the site as it is after the change, not the shop it read before.
       expect((await answer).status).toBe(409)
@@ -547,6 +645,32 @@ describe('changing a duty taken over', () => {
     expect(answer.body).toMatchObject({ intervalMonths: 24 })
   })
 
+  it('hangs no two duties of a kind on one installation, and leaves one without (#1304)', async () => {
+    const second = await post('/installations', {
+      siteId: market,
+      kind: 'meter_cabinet',
+      designation: 'Unterverteilung, Lager',
+    })
+    const first = await post(`/sites/${market}/state-duties`, fireAlarm)
+    const other = await post(`/sites/${market}/state-duties`, {
+      ...fireAlarm,
+      installationId: second,
+      further: true,
+    })
+    const hang = (id: string, installationId: string | null) =>
+      http()
+        .patch(`/sites/${market}/state-duties/${id}`)
+        .set('x-test-identity', office())
+        .send({ installationId })
+
+    expect(refusal(await hang(first, second).expect(409))).toBe(
+      'Für diese Anlage ist die Prüfpflicht schon übernommen.',
+    )
+    expect(refusal(await hang(other, null).expect(409))).toContain('Ohne bestimmte Anlage')
+    await hang(first, cabinet).expect(200)
+    await hang(other, null).expect(200)
+  })
+
   it('finds no duty through another site', async () => {
     const id = await post(`/sites/${market}/state-duties`, fireAlarm)
 
@@ -559,6 +683,146 @@ describe('changing a duty taken over', () => {
       .delete(`/sites/${elsewhere}/state-duties/${id}`)
       .set('x-test-identity', office())
       .expect(404)
+  })
+})
+
+describe('an inspection made (#1307)', () => {
+  const inspected = (id: string, body: Record<string, unknown>, who = office()) =>
+    http()
+      .post(`/sites/${market}/state-duties/${id}/inspections`)
+      .set('x-test-identity', who)
+      .send(body)
+
+  it('becomes the last one, from which the next counts', async () => {
+    const id = await post(`/sites/${market}/state-duties`, {
+      ...fireAlarm,
+      lastInspectedOn: '2023-06-18',
+    })
+
+    expect(
+      (await inspected(id, { inspectedOn: '2026-05-04', dueOn: '2026-06-18' }).expect(201)).body,
+    ).toMatchObject({ lastInspectedOn: '2026-05-04', dueOn: '2029-05-04' })
+
+    // Somebody else had the dialog open for the same inspection.
+    expect(
+      refusal(await inspected(id, { inspectedOn: '2026-05-05', dueOn: '2026-06-18' }).expect(409)),
+    ).toContain('hat sich seitdem etwas geändert')
+  })
+
+  it('counts from the day it was made, also where that is the day the duty was taken over', async () => {
+    const id = await post(`/sites/${market}/state-duties`, fireAlarm)
+    const today = todayInGermany()
+    // The 29th of February has no like three years later.
+    const next = `${String(Number(today.slice(0, 4)) + 3)}${today.slice(4).replace('-02-29', '-02-28')}`
+
+    const answer = await inspected(id, { inspectedOn: today, dueOn: today }).expect(201)
+
+    expect(answer.body).toMatchObject({ lastInspectedOn: today, dueOn: next })
+  })
+
+  it('ends its deadline in place of "Erledigt", which then shows the next day at once', async () => {
+    const id = await post(`/sites/${market}/state-duties`, {
+      ...fireAlarm,
+      lastInspectedOn: '2023-06-18',
+    })
+    const inList = async () => {
+      const answer = await http()
+        .get('/deadlines?status=open')
+        .set('x-test-identity', office())
+        .expect(200)
+
+      return (
+        answer.body as {
+          rows: { id: string; dueOn: string; source: { stateDutyId: string | null } }[]
+        }
+      ).rows.find((row) => row.source.stateDutyId === id)
+    }
+
+    await runDeadlinesOf({ database }, north.id, new Date('2026-12-19T08:00:00Z'))
+
+    const deadline = await inList()
+
+    expect(deadline).toMatchObject({ dueOn: '2026-06-18', siteId: market })
+
+    const done = await http()
+      .post(`/deadlines/${String(deadline?.id)}/done`)
+      .set('x-test-identity', office())
+      .send({ dueOn: '2026-06-18' })
+      .expect(422)
+
+    expect(refusal(done)).toContain('mit dem Tag der Prüfung erledigt')
+
+    await inspected(id, { inspectedOn: '2026-05-04', dueOn: '2026-06-18' }).expect(201)
+    expect(await inList()).toMatchObject({ id: deadline?.id, dueOn: '2029-05-04' })
+  })
+
+  // A pass holds the deadlines it writes before it waits for the write locks
+  // of the business, so the route may not take those first.
+  it('waits for a pass of the engine that is about to write its deadline, and neither fails', async () => {
+    const id = await post(`/sites/${market}/state-duties`, {
+      ...fireAlarm,
+      lastInspectedOn: '2023-06-18',
+    })
+    const now = new Date('2026-12-19T08:00:00Z')
+
+    await runDeadlinesOf({ database }, north.id, now)
+    // Another name at the site: the next pass writes it into the deadline.
+    await admin.query(`update sites set designation = 'Markt Lindenthal Nord' where id = $1`, [
+      market,
+    ])
+
+    let asked = 0
+    let answer: Promise<request.Response> | undefined
+    const whilePlanning = {
+      ...deadlineSourceQueries,
+      state_inspection: async (
+        ...[tx, only]: Parameters<typeof deadlineSourceQueries.state_inspection>
+      ) => {
+        // Planned once more under the locks: the inspection is recorded then.
+        if (only === undefined && (asked += 1) === 2) {
+          const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)
+
+          answer = inspected(id, { inspectedOn: '2026-05-04', dueOn: '2026-06-18' }).then(
+            (response) => response,
+          )
+          await behind(rows[0]?.pid ?? 0)
+        }
+
+        return deadlineSourceQueries.state_inspection(tx, only)
+      },
+    }
+
+    await runDeadlinesOf({ database, sources: whilePlanning }, north.id, now)
+    expect((await answer)?.status).toBe(201)
+
+    const { rows } = await admin.query(
+      'select due_on::text as due, source_label as label from deadlines where source_id = $1',
+      [id],
+    )
+
+    expect(rows).toEqual([
+      { due: '2029-05-04', label: 'Brandmeldeanlagen am Objekt Markt Lindenthal Nord' },
+    ])
+  })
+
+  it('is refused without a day, without what was due, and not after the last one', async () => {
+    const id = await post(`/sites/${market}/state-duties`, {
+      ...fireAlarm,
+      lastInspectedOn: '2023-06-18',
+    })
+    const due = { dueOn: '2026-06-18' }
+
+    for (const [body, said] of [
+      [due, 'Es fehlt der Tag der Prüfung.'],
+      [{ ...due, inspectedOn: '2999-01-01' }, 'liegt in der Zukunft'],
+      [{ ...due, inspectedOn: '2023-06-18' }, 'schon eine Prüfung vom 18.06.2023'],
+      [{ inspectedOn: '2026-05-04' }, 'Lade die Seite neu'],
+    ] as const) {
+      expect(refusal(await inspected(id, body).expect(422))).toContain(said)
+    }
+
+    await inspected(id, { ...due, inspectedOn: '2026-05-04' }, technician()).expect(403)
+    await inspected(id, { ...due, inspectedOn: '2026-05-04' }, office(south.id)).expect(404)
   })
 })
 

@@ -33,13 +33,14 @@ import {
   missingPermission,
 } from '@opengewerk/domain'
 import { Database } from '@opengewerk/platform-server'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import {
   customers,
   deadlines,
   erasureAutomations,
   erasureRequests,
+  sites,
 } from '../database/schema/index.js'
 import { restrictCustomer } from '../privacy/customer-erasure.js'
 import { finishErasedAccounts } from '../privacy/staff-erasure.js'
@@ -437,6 +438,26 @@ export class PrivacyController {
         throw new ForbiddenException(leadersOnly)
       }
 
+      const ofTheKind = eq(deadlines.kind, erasureKindWords[kind].deadline)
+
+      // Before the first logged change, in the order of a pass of the engine
+      // (`lockAheadOfWrites`) and of a deletion by hand: the customers and the
+      // sites, then the deadlines. Any other way round two would wait for each other.
+      await tx.execute(sql`
+        select id from ${customers}
+         where id in (select ${deadlines.customerId} from ${deadlines} where ${ofTheKind})
+         order by id for key share`)
+      await tx.execute(sql`
+        select id from ${sites}
+         where id in (select ${deadlines.siteId} from ${deadlines} where ${ofTheKind})
+         order by id for key share`)
+      await tx
+        .select({ id: deadlines.id })
+        .from(deadlines)
+        .where(ofTheKind)
+        .orderBy(deadlines.id)
+        .for('no key update')
+
       await tx
         .insert(erasureAutomations)
         .values({ tenantId: identity.tenantId, kind, createdBy: identity.userId })
@@ -445,9 +466,9 @@ export class PrivacyController {
       await tx
         .update(deadlines)
         .set({ remindedFor: null, updatedAt: new Date() })
-        .where(
-          and(eq(deadlines.kind, erasureKindWords[kind].deadline), eq(deadlines.status, 'open')),
-        )
+        // Whatever its state (#1335): dropped or done, and open again on the
+        // same day, it would pass for seen to.
+        .where(ofTheKind)
 
       return automationsOf(tx)
     })

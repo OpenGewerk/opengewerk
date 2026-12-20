@@ -6,12 +6,13 @@ import { sql } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { untilWaiting, whileWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { ApiModule } from './api.module.js'
+import { holdQuery } from './test-hold.js'
 import { testIdentities as identities } from './test-identity.js'
 import { inTheMorningOf } from '../deadlines/test-clock.js'
 
@@ -1331,6 +1332,72 @@ describe('deleting a site (#848)', () => {
 
     expect(rows).toEqual([{ automatic: true, created_by: 'lena' }])
     expect(await tracesOf(family)).toEqual([])
+  })
+
+  it('tries a site again by itself whose job closed only now, once that is taken back (#1335)', async () => {
+    const { customer, site } = await hollberg()
+    const closed = (on: string) =>
+      admin.query(
+        `begin; set local session_replication_role = replica;
+         update jobs set closed_at = '${on}' where site_id = '${site}'; commit;`,
+      )
+    const erased = async () =>
+      (
+        await admin.query(
+          "select 1 from erasures where kind = 'site' and record_id = $1 and automatic",
+          [site],
+        )
+      ).rowCount
+
+    await deleteCustomer(customer)
+    await http().put('/privacy/automations/site').set('x-test-identity', owner).expect(200)
+
+    // The pass has claimed the deadline, and the deletion asks next what is due.
+    const held = holdQuery((text) => /from tasks t\s+where t\.site_id/.test(text))
+    const going = pass(noon()).then(
+      () => 'went through',
+      (error: unknown) => String(error),
+    )
+
+    await held.reached
+    await closed(new Date().toISOString()).finally(held.release)
+    expect(await going).toContain('nicht mehr da oder nicht zum Löschen fällig')
+    expect(await erased()).toBe(0)
+
+    await closed('1993-07-01')
+    await pass(noon())
+    expect(await erased()).toBe(1)
+  })
+
+  it('is switched on while somebody deletes a site by hand, and neither fails (#1335)', async () => {
+    const { customer, site } = await hollberg()
+
+    await deleteCustomer(customer)
+    await pass()
+
+    // The line of the protocol is written, and with it the write locks are taken.
+    const held = holdQuery((text) => /^update deadlines set source_label/.test(text.trim()))
+    const deleted = eraseSites([site]).then((answer) => answer.status)
+
+    await held.reached
+
+    const switched = http()
+      .put('/privacy/automations/site')
+      .set('x-test-identity', owner)
+      .then((answer) => answer.status)
+
+    await vi
+      .waitFor(async () => {
+        const waiting = await admin.query(
+          'select 1 from pg_stat_activity where $1 = any (pg_blocking_pids(pid))',
+          [held.holder()],
+        )
+
+        expect(waiting.rowCount).toBe(1)
+      })
+      .finally(held.release)
+    expect(await deleted).toBe(201)
+    expect(await switched).toBe(200)
   })
 
   // A conflict of the sync keeps values of its record, the operator of a

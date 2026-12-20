@@ -53,6 +53,8 @@ export interface DeadlineKindView {
   readonly intervalDays: number | null
   readonly intervalMonths?: number | null
   readonly leadDays: number
+  /** A kind that waits for its day: a lead would do nothing. */
+  readonly waitsForTheDay?: boolean
   readonly setting: {
     readonly intervalDays: number | null
     readonly intervalMonths?: number | null
@@ -172,8 +174,14 @@ export function changeDeadline(
   return request(`/deadlines/${id}`, { method: 'PATCH', body: JSON.stringify(change) })
 }
 
-export function markDeadlineDone(id: string): Promise<{ readonly id: string }> {
-  return request(`/deadlines/${id}/done`, { method: 'POST' })
+/** Done for the day the list shows; moved to another one since, the server refuses. */
+export function markDeadlineDone(
+  deadline: Pick<DeadlineView, 'id' | 'dueOn'>,
+): Promise<{ readonly id: string }> {
+  return request(`/deadlines/${deadline.id}/done`, {
+    method: 'POST',
+    body: JSON.stringify({ dueOn: deadline.dueOn }),
+  })
 }
 
 export function reopenDeadline(id: string): Promise<{ readonly id: string }> {

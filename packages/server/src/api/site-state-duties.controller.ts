@@ -13,6 +13,7 @@ import {
 import type { InstallationId, IsoDate, SiteId, SiteStateDutyId } from '@opengewerk/domain'
 import {
   lastInspectionProblem,
+  newInspectionProblem,
   type SiteBuildingKind,
   siteFederalState,
   stateDutyDueOn,
@@ -29,6 +30,7 @@ import {
 import { and, asc, eq, isNull } from 'drizzle-orm'
 
 import { installations, sites, siteStateDuties } from '../database/schema/index.js'
+import { lockInspectionDeadline, moveInspectionDeadline } from '../deadlines/state-inspection.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
@@ -42,6 +44,11 @@ export interface SiteStateDutyEntry extends Omit<DutyRow, 'tenantId' | 'deletedA
 }
 
 const taken = 'Diese Prüfpflicht ist am Objekt schon übernommen.'
+const takenForInstallation = 'Für diese Anlage ist die Prüfpflicht schon übernommen.'
+const takenWithoutInstallation =
+  'Ohne bestimmte Anlage ist die Prüfpflicht am Objekt schon übernommen. Wähle eine Anlage.'
+const inspectedSince =
+  'An dieser Prüfpflicht hat sich seitdem etwas geändert. Lade die Seite neu und sieh sie dir noch einmal an.'
 const unshown =
   'Die Übernahme nennt nicht, für welches Bundesland, welche Fassung und welche Gebäudeart der Vorschlag angezeigt wurde.'
 const changedSince =
@@ -79,6 +86,17 @@ function object(body: unknown): Readonly<Record<string, unknown>> {
     : {}
 }
 
+/** The refusal of a second duty for the same installation, or for none; any other error as it came. */
+function alreadyTaken(error: unknown): unknown {
+  if (isUniqueViolation(error, 'site_state_duties_one_installation')) {
+    return new ConflictException(takenForInstallation)
+  }
+
+  return isUniqueViolation(error, 'site_state_duties_one_without_installation')
+    ? new ConflictException(takenWithoutInstallation)
+    : error
+}
+
 /** A last inspection as sent: absent stays absent, an empty text is none. */
 function lastInspection(value: unknown, today: IsoDate): IsoDate | null {
   const day = value === '' || value === undefined ? null : value
@@ -108,13 +126,14 @@ function interval(value: unknown): number | null {
 
 /**
  * The site of the address, held against its deletion. A taking over holds it
- * against any change (`share`): its state and kind decide the duty, and a
- * change of either in the meantime waits until the duty is written.
+ * against any change (`no key update`): its state and kind decide the duty,
+ * and a change of either in the meantime waits until the duty is written; so
+ * does another taking over at the site, which has to see this one (#1304).
  */
 async function livingSite(
   tx: TenantTransaction,
   siteId: string,
-  hold: 'key share' | 'share' = 'key share',
+  hold: 'key share' | 'no key update' = 'key share',
 ) {
   if (!isUuid(siteId)) {
     throw new NotFoundException()
@@ -258,7 +277,7 @@ export class SiteStateDutiesController {
 
     try {
       return await this.database.forTenant(identity, async (tx) => {
-        const site = await livingSite(tx, siteId, 'share')
+        const site = await livingSite(tx, siteId, 'no key update')
         const state = siteFederalState(site)
 
         if (state === null) {
@@ -305,7 +324,37 @@ export class SiteStateDutiesController {
           throw new ConflictException(changedSince)
         }
 
+        // A suggestion is taken over once. What the site has already comes
+        // once more only where the office asked for a further installation
+        // (#1304), and not because two of them had the suggestion open.
+        if (sent['further'] !== true) {
+          const [kept] = await tx
+            .select({ id: siteStateDuties.id })
+            .from(siteStateDuties)
+            .where(
+              and(
+                eq(siteStateDuties.siteId, site.id),
+                eq(siteStateDuties.state, judged.duty.state),
+                eq(siteStateDuties.ruleKey, judged.duty.ruleKey),
+                eq(siteStateDuties.systemKind, judged.duty.systemKind),
+                isNull(siteStateDuties.deletedAt),
+              ),
+            )
+            .limit(1)
+
+          if (kept) {
+            throw new ConflictException(taken)
+          }
+        }
+
         const installation = await installationOf(tx, site.id, sent['installationId'])
+
+        if (sent['further'] === true && installation === null) {
+          throw new UnprocessableEntityException(
+            'Wähle die weitere Anlage, für die du die Prüfpflicht übernimmst.',
+          )
+        }
+
         const [created] = await tx
           .insert(siteStateDuties)
           .values({
@@ -325,9 +374,7 @@ export class SiteStateDutiesController {
         return entry(created, installation ?? null)
       })
     } catch (error) {
-      throw isUniqueViolation(error, 'site_state_duties_one_living')
-        ? new ConflictException(taken)
-        : error
+      throw alreadyTaken(error)
     }
   }
 
@@ -346,8 +393,7 @@ export class SiteStateDutiesController {
   ): Promise<SiteStateDutyEntry> {
     const sent = object(body)
     const today = todayInGermany()
-
-    return this.database.forTenant(identity, async (tx) => {
+    const changed = this.database.forTenant(identity, async (tx) => {
       const site = await livingSite(tx, siteId)
       const duty = await livingDuty(tx, site.id, id)
       const changes: Partial<typeof siteStateDuties.$inferInsert> = {}
@@ -403,6 +449,68 @@ export class SiteStateDutiesController {
       }
 
       return entry(updated, await hungOn(tx, updated))
+    })
+
+    return changed.catch((error: unknown) => {
+      throw alreadyTaken(error)
+    })
+  }
+
+  /**
+   * An inspection made (#1307): its day becomes the last one of the duty, and
+   * the deadline moves to the next right away instead of with the next pass of
+   * the engine, so that the list it was typed into shows it. The request names
+   * the day that was due, as the dialog showed it: of two people who record
+   * the same inspection, the second is told.
+   */
+  @Post(':id/inspections')
+  @RequiresPermission('site.write')
+  async inspected(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('siteId') siteId: string,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<SiteStateDutyEntry> {
+    const sent = object(body)
+    const today = todayInGermany()
+
+    if (typeof sent['dueOn'] !== 'string') {
+      throw new UnprocessableEntityException(
+        'Für welche Fälligkeit die Prüfung ist, kam nicht mit. Lade die Seite neu und versuche es noch einmal.',
+      )
+    }
+
+    return this.database.forTenant(identity, async (tx) => {
+      const site = await livingSite(tx, siteId)
+      const duty = await livingDuty(tx, site.id, id)
+
+      if (entry(duty, null).dueOn !== sent['dueOn']) {
+        throw new ConflictException(inspectedSince)
+      }
+
+      const day = sent['inspectedOn']
+      const problem = newInspectionProblem(day, duty.lastInspectedOn as IsoDate | null, today)
+
+      if (problem !== null) {
+        throw new UnprocessableEntityException(problem)
+      }
+
+      const deadline = await lockInspectionDeadline(tx, duty.id)
+      const [updated] = await tx
+        .update(siteStateDuties)
+        .set({ lastInspectedOn: day as IsoDate })
+        .where(eq(siteStateDuties.id, duty.id))
+        .returning()
+
+      if (!updated) {
+        throw new NotFoundException()
+      }
+
+      const answer = entry(updated, await hungOn(tx, updated))
+
+      await moveInspectionDeadline(tx, deadline, day as IsoDate, answer.dueOn)
+
+      return answer
     })
   }
 

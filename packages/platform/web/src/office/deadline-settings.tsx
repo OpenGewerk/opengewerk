@@ -199,7 +199,8 @@ function KindCard<Kind extends DeadlineKindView>({
       })),
   ]
   const words = counted === null ? null : props.intervalWords(kind)
-  const fields = (counted === null ? 2 : 3) + (reminds ? 1 : 0)
+  const fields =
+    1 + (counted === null ? 0 : 1) + (kind.waitsForTheDay === true ? 0 : 1) + (reminds ? 1 : 0)
 
   return (
     <Panel title={kind.title} roomy action={props.badge?.(kind) ?? null}>
@@ -223,21 +224,23 @@ function KindCard<Kind extends DeadlineKindView>({
               {...('problem' in readInterval ? { problem: readInterval.problem } : {})}
             />
           )}
-          <Field
-            label="Vorlauf"
-            numeric
-            inputMode="numeric"
-            unit="Tage"
-            className="sm:max-w-[96px]"
-            value={lead}
-            disabled={!mayWrite}
-            onChange={(event) => {
-              setLead(event.target.value)
-              setSaved(false)
-            }}
-            hint="So viele Tage vor der Fälligkeit wird erinnert."
-            {...('problem' in readLead ? { problem: readLead.problem } : {})}
-          />
+          {kind.waitsForTheDay === true ? null : (
+            <Field
+              label="Vorlauf"
+              numeric
+              inputMode="numeric"
+              unit="Tage"
+              className="sm:max-w-[96px]"
+              value={lead}
+              disabled={!mayWrite}
+              onChange={(event) => {
+                setLead(event.target.value)
+                setSaved(false)
+              }}
+              hint="So viele Tage vor der Fälligkeit wird erinnert."
+              {...('problem' in readLead ? { problem: readLead.problem } : {})}
+            />
+          )}
           <SelectField
             label="Verantwortlich"
             value={responsible}

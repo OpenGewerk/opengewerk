@@ -1,4 +1,4 @@
-import type { TenantId } from '@opengewerk/domain'
+import type { IsoDate, SiteStateDutyId, TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -11,6 +11,7 @@ import {
   shipRoles,
 } from '../database/test-database.js'
 import { type DeadlineRow, runDeadlinesOf } from './engine.js'
+import { lockInspectionDeadline, moveInspectionDeadline } from './state-inspection.js'
 
 /**
  * The inspections of a state's ordinance taken over at a site as deadlines
@@ -67,6 +68,18 @@ async function kept(tenant: TenantId = north): Promise<DeadlineRow[]> {
   return database.forTenant({ tenantId: tenant }, (tx) => tx.select().from(deadlines))
 }
 
+/** The deadline moved as the route moves it when an inspection is recorded. */
+async function recorded(duty: string, inspectedOn: IsoDate, dueOn: IsoDate): Promise<void> {
+  await database.forTenant({ tenantId: north }, async (tx) =>
+    moveInspectionDeadline(
+      tx,
+      await lockInspectionDeadline(tx, duty as SiteStateDutyId),
+      inspectedOn,
+      dueOn,
+    ),
+  )
+}
+
 beforeAll(async () => {
   admin = await connect()
   await resetToMigrated()
@@ -77,6 +90,14 @@ beforeAll(async () => {
     'Elektro Süd GmbH',
   ])
   await shipRoles(admin, north, south)
+  // The owner, whom the kind gives its deadlines and their tasks to.
+  await admin.query(
+    "insert into auth_users (id, name, email) values ('olga', 'Olga Inhaberin', 'olga@example.de')",
+  )
+  await admin.query(
+    "insert into memberships (tenant_id, user_id, roles) values ($1, 'olga', '{owner}')",
+    [north],
+  )
   database = Database.connect(applicationDatabaseUrl())
 })
 
@@ -182,6 +203,105 @@ describe('an inspection of a state taken over at a site', () => {
 
     expect(await kept()).toEqual([
       expect.objectContaining({ anchorOn: '2026-06-01', dueOn: '2029-06-01', status: 'open' }),
+    ])
+  })
+
+  it('waits for its day when its task is done, which only says that somebody arranged it (#1307)', async () => {
+    await aDuty({ last: null })
+    await runDeadlinesOf({ database }, north, early)
+
+    const [row] = await kept()
+    const done = await admin.query(
+      `update tasks set status = 'done' where id = $1 returning status`,
+      [row?.taskId],
+    )
+
+    expect(done.rows).toEqual([{ status: 'done' }])
+    await runDeadlinesOf({ database }, north, early)
+    expect(await kept()).toEqual([expect.objectContaining({ status: 'open', closedAt: null })])
+  })
+
+  it('moves to the next day at once when the inspection is recorded, with its task closed (#1307)', async () => {
+    // Without a last inspection the anchor is the day taken over, which is the
+    // day of this inspection as well: only the day due moves.
+    const duty = await aDuty({ last: null })
+
+    await runDeadlinesOf({ database }, north, early)
+
+    const [before] = await kept()
+
+    await recorded(duty, '2026-12-15', '2029-12-15')
+
+    expect(await kept()).toEqual([
+      expect.objectContaining({
+        id: before?.id,
+        anchorOn: '2026-12-15',
+        dueOn: '2029-12-15',
+        status: 'open',
+      }),
+    ])
+    expect(
+      (await admin.query('select status from tasks where id = $1', [before?.taskId])).rows,
+    ).toEqual([{ status: 'done' }])
+
+    // The next pass finds it where the duty says.
+    await admin.query(
+      `update site_state_duties set last_inspected_on = '2026-12-15' where id = $1`,
+      [duty],
+    )
+    expect(await runDeadlinesOf({ database }, north, early)).toMatchObject({
+      created: 0,
+      moved: 0,
+      reopened: 0,
+      reminded: 0,
+    })
+  })
+
+  it('has its task open again when an inspection recorded by mistake is taken back at the site', async () => {
+    const duty = await aDuty({ last: '2023-12-01' })
+
+    await runDeadlinesOf({ database }, north, early)
+
+    const [before] = await kept()
+    const taskOf = async () =>
+      (await admin.query('select status from tasks where id = $1', [before?.taskId])).rows
+
+    await recorded(duty, '2026-12-14', '2029-12-14')
+    expect(await taskOf()).toEqual([{ status: 'done' }])
+
+    // The duty keeps the day from before, as the office puts it right there.
+    expect(await runDeadlinesOf({ database }, north, early)).toMatchObject({ moved: 1 })
+    expect(await kept()).toEqual([
+      expect.objectContaining({ dueOn: '2026-12-01', status: 'open', remindedFor: '2026-12-01' }),
+    ])
+    expect(await taskOf()).toEqual([{ status: 'open' }])
+  })
+
+  it('has the task of a day open again that an inspection recorded brings it back to', async () => {
+    const duty = await aDuty({ last: '2023-12-01' })
+
+    await runDeadlinesOf({ database }, north, early)
+
+    const [before] = await kept()
+    const taskOf = async () =>
+      (await admin.query('select status from tasks where id = $1', [before?.taskId])).rows
+
+    expect(before).toMatchObject({ dueOn: '2026-12-01', remindedFor: '2026-12-01' })
+    await recorded(duty, '2023-11-20', '2026-11-20')
+    expect(await taskOf()).toEqual([{ status: 'done' }])
+    await recorded(duty, '2023-12-01', '2026-12-01')
+    expect(await taskOf()).toEqual([{ status: 'open' }])
+  })
+
+  it('opens again when the inspection is recorded, done as it was by the version before', async () => {
+    const duty = await aDuty({})
+
+    await runDeadlinesOf({ database }, north, early)
+    await admin.query(`update deadlines set status = 'done', closed_at = now()`)
+    await recorded(duty, '2026-12-14', '2029-12-14')
+
+    expect(await kept()).toEqual([
+      expect.objectContaining({ dueOn: '2029-12-14', status: 'open', closedAt: null }),
     ])
   })
 

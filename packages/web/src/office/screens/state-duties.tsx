@@ -14,6 +14,7 @@ import {
   type SmokeAlarmReadiness,
   type SmokeAlarmRooms,
   stateDutyLongestInterval,
+  stateDutyOnceMore,
   type StateDutySuggestion,
   stateDutySuggestions,
   type StateLawInspector,
@@ -37,7 +38,7 @@ import {
 } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
 import { FactList } from '@opengewerk/platform-web/office'
-import { maybeText, text } from '@opengewerk/platform-web/sync'
+import { maybeText, text, useRecord } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { type FormEvent, useId, useState } from 'react'
@@ -45,6 +46,7 @@ import { type FormEvent, useId, useState } from 'react'
 import { useMay } from '../../app/queries.js'
 import {
   changeDuty,
+  recordInspection,
   removeDuty,
   type SiteStateDutyEntry,
   stateDuties,
@@ -131,6 +133,8 @@ export function StateDutiesPanel({
     readonly suggestion: StateDutySuggestion
     readonly state: FederalState | null
     readonly buildingKind: SiteBuildingKind | null
+    /** The duties of the kind the site has already, where a further installation gets one (#1304). */
+    readonly beside?: readonly SiteStateDutyEntry[]
   } | null>(null)
   const [changing, setChanging] = useState<{ readonly duty: SiteStateDutyEntry } | null>(null)
   const [all, setAll] = useState(false)
@@ -196,6 +200,50 @@ export function StateDutiesPanel({
         </p>
       </Panel>
     ) : null
+  }
+
+  /** The duties at this site of the same entry and kind of installation, this one among them. */
+  const besides = (duty: SiteStateDutyEntry) =>
+    taken.filter(
+      (other) =>
+        other.state === duty.state &&
+        other.ruleKey === duty.ruleKey &&
+        other.systemKind === duty.systemKind,
+    )
+  /** Its kind, and its installation where the site has more than one of the kind. */
+  const dutyName = (duty: SiteStateDutyEntry) => {
+    const kind = stateLawInstallationKindLabels[duty.systemKind]
+
+    return besides(duty).length > 1 && duty.installation !== null
+      ? `${kind}, ${duty.installation}`
+      : kind
+  }
+  /** Opens the dialog of a further installation, at the first duty of its kind and while one is left. */
+  const further = (duty: SiteStateDutyEntry) => {
+    const beside = besides(duty)
+    const suggestion =
+      state === null
+        ? null
+        : stateDutyOnceMore(shippedStateLaw.inspections, state.state, buildingKind, day, duty)
+
+    if (
+      suggestion === null ||
+      beside[0] !== duty ||
+      installationsLeft(installations, beside).length === 0
+    ) {
+      return null
+    }
+
+    return (
+      <IconButton
+        label={`${stateLawInstallationKindLabels[duty.systemKind]} für eine weitere Anlage übernehmen`}
+        onClick={() => {
+          setTaking({ suggestion, state: state?.state ?? null, buildingKind, beside })
+        }}
+      >
+        <Plus size={15} aria-hidden="true" />
+      </IconButton>
+    )
   }
 
   const row = (suggestion: StateDutySuggestion, index: number, last: boolean) => {
@@ -311,14 +359,17 @@ export function StateDutiesPanel({
                 </span>
               </div>
               {writes ? (
-                <IconButton
-                  label={`${stateLawInstallationKindLabels[duty.systemKind]} bearbeiten`}
-                  onClick={() => {
-                    setChanging({ duty })
-                  }}
-                >
-                  <Pencil size={15} aria-hidden="true" />
-                </IconButton>
+                <div className="flex gap-0.5">
+                  {further(duty)}
+                  <IconButton
+                    label={`${dutyName(duty)} bearbeiten`}
+                    onClick={() => {
+                      setChanging({ duty })
+                    }}
+                  >
+                    <Pencil size={15} aria-hidden="true" />
+                  </IconButton>
+                </div>
               ) : null}
             </li>
           ))}
@@ -334,7 +385,7 @@ export function StateDutiesPanel({
                 <Column className="w-[80px]">Frist</Column>
                 <Column className="w-[110px]">Letzte Prüfung</Column>
                 <Column className="w-[96px] text-right">Nächste</Column>
-                {writes ? <Column className="w-[40px]">{''}</Column> : null}
+                {writes ? <Column className="w-[84px]">{''}</Column> : null}
               </tr>
             </thead>
             <tbody>
@@ -357,14 +408,17 @@ export function StateDutiesPanel({
                   <Cell className="numeric text-right">{date(duty.dueOn)}</Cell>
                   {writes ? (
                     <Cell>
-                      <IconButton
-                        label={`${stateLawInstallationKindLabels[duty.systemKind]} bearbeiten`}
-                        onClick={() => {
-                          setChanging({ duty })
-                        }}
-                      >
-                        <Pencil size={15} aria-hidden="true" />
-                      </IconButton>
+                      <div className="flex justify-end gap-0.5">
+                        {further(duty)}
+                        <IconButton
+                          label={`${dutyName(duty)} bearbeiten`}
+                          onClick={() => {
+                            setChanging({ duty })
+                          }}
+                        >
+                          <Pencil size={15} aria-hidden="true" />
+                        </IconButton>
+                      </div>
                     </Cell>
                   ) : null}
                 </tr>
@@ -448,6 +502,7 @@ export function StateDutiesPanel({
           buildingKind={taking.buildingKind}
           suggestion={taking.suggestion}
           installations={installations}
+          beside={taking.beside ?? []}
           onClose={() => {
             const open = taking
             setTaking((now) => (now === open ? null : now))
@@ -495,6 +550,11 @@ function inspectorText(inspector: StateLawInspector, skilled: boolean): string {
   return skilled && inspector !== 'skilled_person' ? `${who}; wiederkehrend auch Sachkundige` : who
 }
 
+/** What the ordinance adds about the installation or its inspector (#1308), if anything. */
+function noteFact(note: string | null) {
+  return note === null ? [] : [{ label: 'Hinweis', value: note }]
+}
+
 function installationOptions(installations: readonly RecordState[]) {
   return [
     { value: '', label: 'Keine bestimmte Anlage' },
@@ -503,6 +563,25 @@ function installationOptions(installations: readonly RecordState[]) {
       label: text(installation, 'designation'),
     })),
   ]
+}
+
+/** The installations of a site none of these duties hangs on yet (#1304). */
+function installationsLeft(
+  installations: readonly RecordState[],
+  duties: readonly SiteStateDutyEntry[],
+): readonly RecordState[] {
+  const covered = new Set(duties.map((duty) => duty.installationId as string | null))
+
+  return installations.filter((installation) => !covered.has(String(installation['id'])))
+}
+
+/** "Schon übernommen für Lüftung Verkaufsraum.", or without an installation. */
+function besideText(duties: readonly SiteStateDutyEntry[]): string {
+  const named = duties.flatMap((duty) => (duty.installation === null ? [] : [duty.installation]))
+
+  return named.length === 0
+    ? 'Schon übernommen ohne bestimmte Anlage.'
+    : `Schon übernommen für ${new Intl.ListFormat('de').format(named)}.`
 }
 
 /** Months as typed, or null where nothing or no whole number is. */
@@ -544,7 +623,9 @@ function nextText(last: string, months: number | null): string {
  * and without an interval): the interval, who may inspect and the source as the
  * ordinance says them, optionally an installation of the site, and the day of
  * the last inspection, from which the next follows; without one it is due at
- * once. Where the ordinance names no interval, the office sets it.
+ * once. Where the ordinance names no interval, the office sets it. With
+ * `beside`, the duties of the kind the site has already, it is for a further
+ * installation, which then has to be named (#1304).
  */
 function TakeOverDialog({
   siteId,
@@ -552,6 +633,7 @@ function TakeOverDialog({
   buildingKind,
   suggestion,
   installations,
+  beside,
   onClose,
 }: {
   readonly siteId: string
@@ -559,13 +641,16 @@ function TakeOverDialog({
   readonly buildingKind: SiteBuildingKind | null
   readonly suggestion: StateDutySuggestion
   readonly installations: readonly RecordState[]
+  readonly beside: readonly SiteStateDutyEntry[]
   readonly onClose: () => void
 }) {
   const queries = useQueryClient()
   const own = suggestion.system.intervalMonths === null
+  const further = beside.length > 0
   const [installation, setInstallation] = useState('')
   const [last, setLast] = useState('')
-  const [months, setMonths] = useState('')
+  // For a further installation, the interval the office set for the one before.
+  const [months, setMonths] = useState(own && beside[0] ? String(beside[0].intervalMonths) : '')
   const [problem, setProblem] = useState<string | null>(null)
   // While a request runs, nothing else is sent; a failure frees it again.
   const [busy, setBusy] = useState(false)
@@ -592,6 +677,7 @@ function TakeOverDialog({
         installationId: installation === '' ? null : installation,
         lastInspectedOn: last === '' ? null : (last as IsoDate),
         intervalMonths: own ? interval : null,
+        ...(further ? { further: true } : {}),
       })
       await queries.invalidateQueries({ queryKey: dutiesKey(siteId) })
       onClose()
@@ -602,7 +688,11 @@ function TakeOverDialog({
   }
 
   return (
-    <Dialog title={`Prüfpflicht übernehmen: ${label}`} onClose={onClose} width={600}>
+    <Dialog
+      title={`${further ? 'Für eine weitere Anlage übernehmen' : 'Prüfpflicht übernehmen'}: ${label}`}
+      onClose={onClose}
+      width={600}
+    >
       <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>
         <FactList
           keyWidth={110}
@@ -620,6 +710,7 @@ function TakeOverDialog({
                 suggestion.system.recurringBySkilledPerson === true,
               ),
             },
+            ...noteFact(suggestion.system.note ?? null),
             { label: 'Aufbewahrung', value: retentionText(suggestion.entry.retentionYears) },
             { label: 'Fundstelle', value: suggestion.entry.source },
           ]}
@@ -632,9 +723,21 @@ function TakeOverDialog({
         ) : null}
         <SelectField
           label="Anlage"
+          starred={further}
           value={installation}
-          options={installationOptions(installations)}
-          hint="Wahlweise eine Anlage des Objekts, an der die Prüfung hängt."
+          options={
+            further
+              ? [
+                  { value: '', label: 'Bitte wählen' },
+                  ...installationOptions(installationsLeft(installations, beside)).slice(1),
+                ]
+              : installationOptions(installations)
+          }
+          hint={
+            further
+              ? `${besideText(beside)} Jede Anlage hat ihre eigene letzte Prüfung.`
+              : 'Wahlweise eine Anlage des Objekts, an der die Prüfung hängt.'
+          }
           onChange={setInstallation}
         />
         <div className="flex flex-wrap gap-3">
@@ -685,6 +788,7 @@ function TakeOverDialog({
             icon={Check}
             disabled={
               busy ||
+              (further && installation === '') ||
               (own && (interval === null || interval < 1 || interval > stateDutyLongestInterval))
             }
           >
@@ -790,6 +894,8 @@ function ChangeDialog({
               label: 'Prüfen dürfen',
               value: inspectorText(duty.inspector, duty.recurringBySkilledPerson),
             },
+            // As it was taken over, not as the package says it today.
+            ...noteFact(duty.systemNote ?? null),
             { label: 'Aufbewahrung', value: retentionText(duty.retentionYears) },
             { label: 'Fundstelle', value: duty.source },
             { label: 'Übernommen am', value: date(duty.takenOverOn) },
@@ -878,6 +984,159 @@ function ChangeDialog({
       >
         {`Die Frist zu ${label} entfällt. Im Verlauf des Objekts bleibt die Änderung stehen.`}
       </Confirm>
+    </Dialog>
+  )
+}
+
+/**
+ * The day of an inspection just made, asked for where the list of deadlines
+ * says "Erledigt" for the others (#1307, after the board "Fristen: Prüfung
+ * nach Landesrecht eintragen"): it becomes the last inspection of the duty,
+ * and the deadline moves to the next one.
+ */
+export function RecordInspectionDialog({
+  siteId,
+  dutyId,
+  onDone,
+  onClose,
+}: {
+  readonly siteId: string
+  readonly dutyId: string
+  readonly onDone: () => void
+  readonly onClose: () => void
+}) {
+  const queries = useQueryClient()
+  const site = useRecord('sites', siteId)
+  const customer = useRecord('customers', site ? String(site['customerId']) : undefined)
+  const duties = useQuery({
+    queryKey: dutiesKey(siteId),
+    queryFn: () => stateDuties(siteId),
+    retry: false,
+    // The day that is due has to be the one of now, not of an earlier visit,
+    // and then the one shown: a day somebody else recorded meanwhile would
+    // pass for the one this inspection is for.
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  const [on, setOn] = useState('')
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  // Not what an earlier visit left behind where the duties did not arrive this time.
+  const fetched =
+    duties.isFetchedAfterMount && duties.isSuccess
+      ? duties.data.find((one) => String(one.id) === dutyId)
+      : undefined
+  const [opened, setOpened] = useState(fetched)
+
+  // The duty as the form first showed it, whoever else reads it again.
+  if (opened === undefined && fetched !== undefined) {
+    setOpened(fetched)
+  }
+
+  const duty = opened ?? fetched
+  const missing =
+    duties.isFetchedAfterMount && !duties.isError && duty === undefined
+      ? 'Diese Prüfpflicht gibt es am Objekt nicht mehr.'
+      : null
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+
+    if (busy || duty === undefined || on === '') {
+      return
+    }
+
+    setBusy(true)
+
+    try {
+      await recordInspection(siteId, dutyId, { inspectedOn: on as IsoDate, dueOn: duty.dueOn })
+      await queries.invalidateQueries({ queryKey: dutiesKey(siteId) })
+      onDone()
+      onClose()
+    } catch (error) {
+      setBusy(false)
+      setProblem(problemOf(error))
+    }
+  }
+
+  return (
+    <Dialog
+      title={
+        duty === undefined
+          ? 'Prüfung eintragen'
+          : `Prüfung eintragen: ${stateLawInstallationKindLabels[duty.systemKind]}`
+      }
+      onClose={onClose}
+      width={600}
+    >
+      <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>
+        {duty === undefined ? null : (
+          <FactList
+            keyWidth={110}
+            facts={[
+              {
+                label: 'Objekt',
+                value: [
+                  site ? text(site, 'designation') : null,
+                  customer ? text(customer, 'name') : null,
+                ]
+                  .filter((part) => part !== null)
+                  .join(' · '),
+              },
+              ...(duty.installation === null
+                ? []
+                : [{ label: 'Anlage', value: duty.installation }]),
+              { label: 'Frist', value: monthsText(duty.intervalMonths) },
+              // Somebody else may have recorded the same one already.
+              {
+                label: 'Letzte Prüfung',
+                value: duty.lastInspectedOn === null ? 'nicht bekannt' : date(duty.lastInspectedOn),
+              },
+              {
+                label: 'Prüfen dürfen',
+                value: inspectorText(duty.inspector, duty.recurringBySkilledPerson),
+              },
+            ]}
+          />
+        )}
+        <div className="flex flex-wrap gap-3">
+          <div className="w-[170px]">
+            <Field
+              label="Geprüft am"
+              starred
+              required
+              type="date"
+              max={today()}
+              value={on}
+              hint="Wird die letzte Prüfung am Objekt."
+              onChange={(event) => {
+                setOn(event.target.value)
+              }}
+            />
+          </div>
+          <div className="w-[170px]">
+            <Field
+              label="Nächste Prüfung"
+              readOnly
+              value={on === '' || duty === undefined ? '' : nextText(on, duty.intervalMonths)}
+              hint="Bis dahin ruht die Frist."
+            />
+          </div>
+        </div>
+        <Problem>{problem ?? (duties.isError ? problemOf(duties.error) : missing)}</Problem>
+        <DialogActions>
+          <Button onClick={onClose}>Abbrechen</Button>
+          <Button
+            type="submit"
+            tone="primary"
+            icon={Check}
+            disabled={busy || duty === undefined || on === ''}
+          >
+            Eintragen
+          </Button>
+        </DialogActions>
+      </form>
     </Dialog>
   )
 }

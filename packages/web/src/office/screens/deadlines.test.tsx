@@ -3,8 +3,8 @@ import 'fake-indexeddb/auto'
 import type { RoleKey } from '@opengewerk/domain'
 import { openLocalStore, SyncProvider } from '@opengewerk/platform-web/sync'
 import { TestServer } from '@opengewerk/platform-web/testing'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -40,8 +40,10 @@ function serverSays(method: string, path: string, body: unknown, status = 200): 
   answers.set(`${method} ${path}`, { status, body })
 }
 
+let queries: QueryClient
+
 function inQueries(node: ReactNode) {
-  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
   return (
     <QueryClientProvider client={queries}>
@@ -219,8 +221,205 @@ describe('the list "Fristen"', () => {
 
     await waitFor(() => {
       expect(
-        calls.some((call) => call.method === 'POST' && call.path === '/deadlines/d-1/done'),
-      ).toBe(true)
+        calls.filter((call) => call.path === '/deadlines/d-1/done').map((call) => call.body),
+      ).toEqual([{ dueOn: '2026-09-29' }])
+    })
+  })
+
+  it('asks for the day of an inspection of a state instead of "Erledigt", and records it at the site (#1307)', async () => {
+    signedInAs('office')
+    const inspection = aDeadline({
+      id: 'd-7',
+      kind: 'state_inspection.recurring',
+      kindTitle: 'Prüfung nach Landesrecht',
+      dueOn: '2026-09-29',
+      source: {
+        label: 'Brandmeldeanlagen am Objekt Markt Lindenthal',
+        documentId: null,
+        installationId: 'i-1',
+        contractId: null,
+        stateDutyId: 'duty-1',
+      },
+      siteId: 's-1',
+    })
+
+    serverSays('GET', '/deadlines?status=open&limit=50', aPage([inspection, aDeadline()]))
+    const duty = {
+      id: 'duty-1',
+      siteId: 's-1',
+      installationId: 'i-1',
+      installation: 'Brandmeldezentrale, Technikraum',
+      state: 'DE-NW',
+      ruleKey: 'technical_installations',
+      systemKind: 'fire_alarm',
+      intervalMonths: 36,
+      inspector: 'certified_expert',
+      recurringBySkilledPerson: false,
+      lastInspectedOn: '2023-09-29',
+      dueOn: '2026-09-29',
+    }
+
+    serverSays('GET', '/sites/s-1/state-duties', [duty])
+    serverSays('POST', '/sites/s-1/state-duties/duty-1/inspections', {}, 201)
+    render(inQueries(<DeadlineListScreen />))
+
+    const table = await screen.findByRole('table', { name: 'Fristen' })
+    const user = userEvent.setup()
+
+    // Kept at its site, also where it hangs on an installation.
+    expect(
+      within(table)
+        .getByRole('link', { name: 'Brandmeldeanlagen am Objekt Markt Lindenthal' })
+        .getAttribute('href'),
+    ).toBe('/objekte/s-1')
+    expect(within(table).getAllByRole('button', { name: 'Erledigt' })).toHaveLength(1)
+    await user.click(within(table).getByRole('button', { name: 'Geprüft' }))
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Prüfung eintragen: Brandmeldeanlagen',
+    })
+
+    expect(within(dialog).getByText('Brandmeldezentrale, Technikraum')).toBeTruthy()
+    expect(within(dialog).getByText('29.09.2023')).toBeTruthy()
+    expect(
+      within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Eintragen' }).disabled,
+    ).toBe(true)
+    await user.type(within(dialog).getByLabelText(/Geprüft am/), '2026-09-18')
+
+    // Somebody else records it meanwhile. Back from another window, and where
+    // another screen reads the same duties again, the dialog still sends the
+    // day it showed, and the server says that it is over.
+    serverSays('GET', '/sites/s-1/state-duties', [
+      { ...duty, lastInspectedOn: '2026-09-17', dueOn: '2029-09-17' },
+    ])
+    await act(async () => {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+      focusManager.setFocused(undefined)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    await act(() => queries.refetchQueries({ type: 'active' }))
+    expect(
+      calls.filter((call) => call.method === 'GET' && call.path === '/sites/s-1/state-duties')
+        .length,
+    ).toBeGreaterThan(1)
+    expect(within(dialog).getByText('29.09.2023')).toBeTruthy()
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Nächste Prüfung').value).toBe(
+      '18.09.2029',
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Eintragen' }))
+
+    await waitFor(() => {
+      expect(
+        calls
+          .filter((call) => call.path === '/sites/s-1/state-duties/duty-1/inspections')
+          .map((call) => call.body),
+      ).toEqual([{ inspectedOn: '2026-09-18', dueOn: '2026-09-29' }])
+    })
+    expect(calls.some((call) => call.path === '/deadlines/d-7/done')).toBe(false)
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+  })
+
+  describe('the dialog for an inspection of a state (#1307)', () => {
+    const of = (number: string) =>
+      aDeadline({
+        id: `d-${number}`,
+        kind: 'state_inspection.recurring',
+        kindTitle: 'Prüfung nach Landesrecht',
+        dueOn: '2026-09-29',
+        source: {
+          label: `Prüfung ${number}`,
+          documentId: null,
+          installationId: `i-${number}`,
+          contractId: null,
+          stateDutyId: `duty-${number}`,
+        },
+        siteId: 's-1',
+      })
+    const duty = (number: string) => ({
+      id: `duty-${number}`,
+      siteId: 's-1',
+      installationId: `i-${number}`,
+      installation: `Zentrale ${number}`,
+      state: 'DE-NW',
+      ruleKey: 'technical_installations',
+      systemKind: 'fire_alarm',
+      intervalMonths: 36,
+      inspector: 'certified_expert',
+      recurringBySkilledPerson: false,
+      lastInspectedOn: '2023-09-29',
+      dueOn: '2026-09-29',
+    })
+    const opened = async (number: string) => {
+      const row = (await screen.findByRole('link', { name: `Prüfung ${number}` })).closest('tr')
+
+      if (row === null) {
+        throw new Error('The deadline stands in no row')
+      }
+
+      await userEvent.setup().click(within(row).getByRole('button', { name: 'Geprüft' }))
+
+      return screen.findByRole('dialog')
+    }
+
+    beforeEach(() => {
+      signedInAs('office')
+      serverSays('GET', '/deadlines?status=open&limit=50', aPage([of('7'), of('8')]))
+      serverSays('GET', '/sites/s-1/state-duties', [duty('7'), duty('8')])
+    })
+
+    it('offers nothing it knew from before where the duties do not arrive', async () => {
+      render(inQueries(<DeadlineListScreen />))
+
+      const first = await opened('7')
+
+      expect(await within(first).findByText('Zentrale 7')).toBeTruthy()
+      await userEvent.setup().click(within(first).getByRole('button', { name: 'Abbrechen' }))
+      serverSays('GET', '/sites/s-1/state-duties', { message: 'Gerade nicht.' }, 503)
+
+      const again = await opened('7')
+
+      expect(await within(again).findByText(/Gerade nicht/)).toBeTruthy()
+      expect(within(again).queryByText('Zentrale 7')).toBeNull()
+      await userEvent.setup().type(within(again).getByLabelText(/Geprüft am/), '2026-09-18')
+      await userEvent.setup().click(within(again).getByRole('button', { name: 'Eintragen' }))
+      expect(calls.filter((call) => call.method === 'POST')).toEqual([])
+    })
+
+    it('stays open when the answer to the one before comes late', async () => {
+      const answering = globalThis.fetch
+      let release: () => void = () => {}
+
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        if (init?.method === 'POST' && path.endsWith('/duty-7/inspections')) {
+          await new Promise<void>((resolve) => {
+            release = resolve
+          })
+        }
+
+        return answering(path, init)
+      })
+      serverSays('POST', '/sites/s-1/state-duties/duty-7/inspections', {}, 201)
+      render(inQueries(<DeadlineListScreen />))
+
+      const first = await opened('7')
+
+      await within(first).findByText('Zentrale 7')
+      await userEvent.setup().type(within(first).getByLabelText(/Geprüft am/), '2026-09-18')
+      await userEvent.setup().click(within(first).getByRole('button', { name: 'Eintragen' }))
+      await userEvent.setup().click(within(first).getByRole('button', { name: 'Abbrechen' }))
+
+      const second = await opened('8')
+
+      await within(second).findByText('Zentrale 8')
+      await act(async () => {
+        release()
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      })
+      expect(calls.some((call) => call.path.endsWith('/duty-7/inspections'))).toBe(true)
+      expect(within(screen.getByRole('dialog')).getByText('Zentrale 8')).toBeTruthy()
     })
   })
 
@@ -305,6 +504,57 @@ describe('the list "Fristen"', () => {
 
     expect(await screen.findByText('Fristen sehen darf dieser Zugang nicht.')).toBeTruthy()
     expect(calls.some((call) => call.path.startsWith('/deadlines'))).toBe(false)
+  })
+})
+
+// A server updated while this page stayed open names a source, and an action,
+// that the page does not know (#1309).
+describe('a kind of deadline from a newer server', () => {
+  const ofTomorrow = {
+    ...followUp,
+    key: 'tomorrow.kind',
+    title: 'Frist von morgen',
+    source: 'tomorrow',
+    actions: ['task', 'tomorrow'],
+  } as unknown as DeadlineKindView
+
+  it('opens in the list, and is given a lead and a person like any other', async () => {
+    signedInAs('office')
+    serverSays('GET', '/deadlines/kinds', [followUp, ofTomorrow])
+    serverSays(
+      'GET',
+      '/deadlines?status=open&limit=50',
+      aPage([aDeadline({ kind: 'tomorrow.kind', kindTitle: 'Frist von morgen' })]),
+    )
+    serverSays('PATCH', '/deadlines/d-1', { id: 'd-1' })
+    render(inQueries(<DeadlineListScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Frist zu Angebot A-2026-0091 ändern' }),
+    )
+    expect(await screen.findByText('Frist: Frist von morgen, A-2026-0091')).toBeTruthy()
+    expect(screen.getByText(/14 Tage nach dem Beginn am 15\.09\.2026/)).toBeTruthy()
+    await user.type(screen.getByLabelText('Vorlauf in Tagen'), '3')
+    await user.selectOptions(screen.getByLabelText('Verantwortlich'), 'u-2')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({
+        leadDays: 3,
+        responsibleUserId: 'u-2',
+      })
+    })
+  })
+
+  it('stands in the settings with its interval and what it does', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/deadlines', [ofTomorrow])
+    render(inQueries(<DeadlineSettingsScreen />))
+
+    expect(await screen.findByText('Frist von morgen')).toBeTruthy()
+    expect((screen.getByLabelText('Fällig nach') as HTMLInputElement).value).toBe('14')
+    expect(screen.getByText(/eine Aufgabe und eine weitere Handlung/)).toBeTruthy()
   })
 })
 

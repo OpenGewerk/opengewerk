@@ -96,6 +96,24 @@ export interface DeadlineListWords {
   readonly emptyOpen: string
 }
 
+/**
+ * What ends a deadline in place of "Erledigt", where the application asks for
+ * a record at its source: the day of an inspection, from which the next one
+ * counts (opengewerk#1307). Without `label` nothing is offered, for whoever
+ * may read the deadline and not write that record.
+ */
+export interface DeadlineOwnDone<View extends DeadlineView> {
+  readonly applies: (deadline: View) => boolean
+  readonly label: string | null
+  /** The dialog of the application; `onDone` reads the list again. */
+  readonly dialog: (deadline: View, on: DeadlineOwnDoneEnds) => ReactNode
+}
+
+export interface DeadlineOwnDoneEnds {
+  readonly onDone: () => void
+  readonly onClose: () => void
+}
+
 /** What the application hands the list of deadlines. */
 export interface DeadlineListProps<View extends DeadlineView, Kind extends DeadlineKindView> {
   /** The rights of the application that read the deadlines and decide about them. */
@@ -117,6 +135,8 @@ export interface DeadlineListProps<View extends DeadlineView, Kind extends Deadl
   readonly filters?: readonly DeadlineListFilter[]
   /** What the card of a deadline says beside the day it is due: the record it hangs on, for one. */
   readonly cardFacts?: (deadline: View) => ReactNode
+  /** What ends some deadlines in place of "Erledigt"; left out, every one is marked done. */
+  readonly ownDone?: DeadlineOwnDone<View>
   /** Who answers for a deadline of a kind when nobody has said otherwise, in words. */
   readonly responsibleLabel: (kind: Kind) => string
   /** The day an interval counts from, after "nach": "dem Festschreiben". */
@@ -169,6 +189,15 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   const [search, setSearch] = useState('')
   const [narrowing, setNarrowing] = useState<Readonly<Record<string, string>>>({})
   const [editing, setEditing] = useState<string | null>(null)
+  // The deadline whose own ending is asked for (`ownDone`), as it was when it
+  // was opened. Its dialog belongs to the screen: in a row it would take on
+  // the look of its cell, and go with the row when the list is read again.
+  const [ending, setEnding] = useState<View | null>(null)
+  // What the server refused last. Its line says so as long as it is there:
+  // moved to a later day, the deadline may be behind what is loaded, and the
+  // refusal would go with it and look like a success.
+  const [refusal, setRefusal] = useState<Refusal<View> | null>(null)
+  const refresh = useRefresh(props.afterChange)
   const wanted = useDeferredValue(search.trim())
   const { people } = props.usePeople()
 
@@ -214,8 +243,11 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   const narrow = (change: () => void) => {
     change()
     setEditing(null)
+    setRefusal(null)
   }
 
+  const unseen =
+    refusal !== null && !rows.some((row) => row.id === refusal.deadline.id) ? refusal : null
   const opened = rows.find((row) => row.id === editing) ?? null
   const openedKind =
     opened && Array.isArray(kinds.data)
@@ -251,6 +283,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               placeholder={props.words.searchPlaceholder}
               onChange={(event) => {
                 setSearch(event.target.value)
+                setRefusal(null)
               }}
               className="h-8 w-[260px] rounded-control border border-line-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 max-lg:w-full"
             />
@@ -261,6 +294,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
                 onPress={() => {
                   setStatus(filter.value)
                   setEditing(null)
+                  setRefusal(null)
                 }}
               >
                 {filter.label}
@@ -314,17 +348,38 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
             />
           </div>
 
+          {unseen === null || pages.isFetching ? null : (
+            <p role="alert" className="m-0 text-[13px] text-conflict">
+              {`${unseen.deadline.kindTitle}, ${props.source.name(unseen.deadline)}: ${unseen.said}`}
+            </p>
+          )}
           {opened && openedKind ? (
             <DeadlineCard
               key={opened.id}
               deadline={opened}
               kind={openedKind}
               props={props}
+              onEnd={() => {
+                setEnding(opened)
+              }}
+              onRefused={setRefusal}
               onClose={() => {
                 setEditing(null)
               }}
             />
           ) : null}
+          {ending === null
+            ? null
+            : props.ownDone?.dialog(ending, {
+                onDone: () => {
+                  refresh()
+                  setEditing((id) => (id === ending.id ? null : id))
+                },
+                // Only itself: an answer that comes late finds another one open by then.
+                onClose: () => {
+                  setEnding((now) => (now === ending ? null : now))
+                },
+              })}
 
           {pages.isPending ? (
             <p className="text-[13px] text-ink-muted">Wird geladen.</p>
@@ -338,6 +393,8 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               empty={rows.length === 0 && !narrowed ? status : null}
               selected={editing}
               onEdit={setEditing}
+              onEnd={setEnding}
+              onRefused={setRefusal}
               props={props}
               footer={
                 first?.total === null && !pages.hasNextPage ? null : (
@@ -416,6 +473,8 @@ function DeadlineTable<View extends DeadlineView, Kind extends DeadlineKindView>
   empty,
   selected,
   onEdit,
+  onEnd,
+  onRefused,
   props,
   footer,
 }: {
@@ -424,6 +483,8 @@ function DeadlineTable<View extends DeadlineView, Kind extends DeadlineKindView>
   readonly empty: DeadlineFilter | null
   readonly selected: string | null
   readonly onEdit: (id: string) => void
+  readonly onEnd: (deadline: View) => void
+  readonly onRefused: (refusal: Refusal<View> | null) => void
   readonly props: DeadlineListProps<View, Kind>
   /** How many of how many are shown, and the way to the next page; null for none. */
   readonly footer: ReactNode
@@ -443,7 +504,15 @@ function DeadlineTable<View extends DeadlineView, Kind extends DeadlineKindView>
   }
 
   const actions = (deadline: View) =>
-    writes ? <RowActions deadline={deadline} onEdit={onEdit} props={props} /> : null
+    writes ? (
+      <RowActions
+        deadline={deadline}
+        onEdit={onEdit}
+        onEnd={onEnd}
+        onRefused={onRefused}
+        props={props}
+      />
+    ) : null
 
   return (
     <TablePanel
@@ -550,27 +619,47 @@ function DeadlineTable<View extends DeadlineView, Kind extends DeadlineKindView>
   )
 }
 
+/** What the server refused, with the deadline it was about as the page showed it. */
+interface Refusal<View extends DeadlineView> {
+  readonly deadline: View
+  readonly said: string
+}
+
 /** The buttons of a row: open it for a change, and done or back again. */
 function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
   deadline,
   onEdit,
+  onEnd,
+  onRefused,
   props,
 }: {
   readonly deadline: View
   readonly onEdit: (id: string) => void
+  readonly onEnd: (deadline: View) => void
+  readonly onRefused: (refusal: Refusal<View> | null) => void
   readonly props: DeadlineListProps<View, Kind>
 }) {
   const refresh = useRefresh(props.afterChange)
+  const reread = useRefresh(undefined)
   const [trouble, setTrouble] = useState<string | null>(null)
+  const own = ownDoneOf(deadline, props)
   const settle = useMutation({
     mutationFn: () =>
-      deadline.status === 'done' ? reopenDeadline(deadline.id) : markDeadlineDone(deadline.id),
+      deadline.status === 'done' ? reopenDeadline(deadline.id) : markDeadlineDone(deadline),
+    onMutate: () => {
+      onRefused(null)
+    },
     onSuccess: () => {
       setTrouble(null)
       refresh()
     },
     onError: (error) => {
-      setTrouble(saidWhy(error, 'Das ließ sich nicht speichern.'))
+      const said = saidWhy(error, 'Das ließ sich nicht speichern.')
+
+      setTrouble(said)
+      onRefused({ deadline, said })
+      // Refused, the deadline is another one than the list shows.
+      reread()
     },
   })
 
@@ -579,7 +668,7 @@ function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
   }
 
   return (
-    <span className="inline-flex items-center justify-end gap-1">
+    <span className="inline-flex flex-wrap items-center justify-end gap-1">
       {deadline.status === 'open' ? (
         <Button
           size="small"
@@ -591,23 +680,44 @@ function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
           Ändern
         </Button>
       ) : null}
-      <Button
-        size="small"
-        icon={deadline.status === 'done' ? RotateCcw : undefined}
-        disabled={settle.isPending}
-        onClick={() => {
-          settle.mutate()
-        }}
-      >
-        {deadline.status === 'done' ? 'Wieder öffnen' : 'Erledigt'}
-      </Button>
+      {own === null ? (
+        <Button
+          size="small"
+          icon={deadline.status === 'done' ? RotateCcw : undefined}
+          disabled={settle.isPending}
+          onClick={() => {
+            settle.mutate()
+          }}
+        >
+          {deadline.status === 'done' ? 'Wieder öffnen' : 'Erledigt'}
+        </Button>
+      ) : own.label === null ? null : (
+        <Button
+          size="small"
+          onClick={() => {
+            onEnd(deadline)
+          }}
+        >
+          {own.label}
+        </Button>
+      )}
       {trouble ? (
-        <span role="alert" className="sr-only">
+        <span role="alert" className="basis-full text-[12px] leading-[1.35] text-conflict">
           {trouble}
         </span>
       ) : null}
     </span>
   )
+}
+
+/** What ends this deadline in place of "Erledigt", while it is open; null where nothing does. */
+function ownDoneOf<View extends DeadlineView, Kind extends DeadlineKindView>(
+  deadline: View,
+  props: DeadlineListProps<View, Kind>,
+): DeadlineOwnDone<View> | null {
+  return deadline.status === 'open' && props.ownDone?.applies(deadline) === true
+    ? props.ownDone
+    : null
 }
 
 /** How far the due day lies after the anchor, in the unit of the kind, for the card. */
@@ -640,20 +750,28 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   deadline,
   kind,
   props,
+  onEnd,
+  onRefused,
   onClose,
 }: {
   readonly deadline: View
   readonly kind: Kind
   readonly props: DeadlineListProps<View, Kind>
+  readonly onEnd: () => void
+  readonly onRefused: (refusal: Refusal<View> | null) => void
   readonly onClose: () => void
 }) {
   const refresh = useRefresh(props.afterChange)
+  const reread = useRefresh(undefined)
   const { me, people } = props.usePeople()
-  const [lead, setLead] = useState(
-    deadline.ownLeadDays === null ? '' : String(deadline.ownLeadDays),
-  )
-  const [responsible, setResponsible] = useState(deadline.ownResponsibleUserId ?? '')
+  // Null until somebody touches the field: until then it shows the deadline as
+  // it is now, which may be another one than the card was opened with.
+  const [ownLead, setOwnLead] = useState<string | null>(null)
+  const [ownResponsible, setOwnResponsible] = useState<string | null>(null)
+  const lead = ownLead ?? (deadline.ownLeadDays === null ? '' : String(deadline.ownLeadDays))
+  const responsible = ownResponsible ?? deadline.ownResponsibleUserId ?? ''
   const [trouble, setTrouble] = useState<string | null>(null)
+  const own = ownDoneOf(deadline, props)
 
   const typed = lead.trim()
   const leadDays = typed === '' ? null : Number(typed)
@@ -681,13 +799,22 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
     },
   })
   const done = useMutation({
-    mutationFn: () => markDeadlineDone(deadline.id),
+    mutationFn: () => markDeadlineDone(deadline),
+    onMutate: () => {
+      onRefused(null)
+    },
     onSuccess: () => {
       refresh()
       onClose()
     },
     onError: (error) => {
-      setTrouble(saidWhy(error, 'Die Frist ließ sich nicht als erledigt markieren.'))
+      const said = saidWhy(error, 'Die Frist ließ sich nicht als erledigt markieren.')
+
+      setTrouble(said)
+      onRefused({ deadline, said })
+      // Due on another day by now: the card shows that day, and a second try
+      // is for it and not for the old one again.
+      reread()
     },
   })
 
@@ -711,22 +838,24 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
         {props.cardFacts?.(deadline) ?? null}
       </div>
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-        <Field
-          label="Vorlauf in Tagen"
-          numeric
-          inputMode="numeric"
-          value={lead}
-          placeholder={String(kindLead)}
-          onChange={(event) => {
-            setLead(event.target.value)
-          }}
-          hint={`Leer: die Vorgabe der Art, zurzeit ${String(kindLead)} Tage. Erinnert wird so viele Tage vor der Fälligkeit.`}
-          {...(problem ? { problem } : {})}
-        />
+        {kind.waitsForTheDay === true ? null : (
+          <Field
+            label="Vorlauf in Tagen"
+            numeric
+            inputMode="numeric"
+            value={lead}
+            placeholder={String(kindLead)}
+            onChange={(event) => {
+              setOwnLead(event.target.value)
+            }}
+            hint={`Leer: die Vorgabe der Art, zurzeit ${String(kindLead)} Tage. Erinnert wird so viele Tage vor der Fälligkeit.`}
+            {...(problem ? { problem } : {})}
+          />
+        )}
         <SelectField
           label="Verantwortlich"
           value={responsible}
-          onChange={setResponsible}
+          onChange={setOwnResponsible}
           options={options}
           hint={`Die Vorgabe der Art: ${label.replace(/^\S/, (first) => first.toLocaleLowerCase('de'))}.`}
         />
@@ -737,15 +866,26 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
         </p>
       ) : null}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button
-          icon={Check}
-          disabled={done.isPending}
-          onClick={() => {
-            done.mutate()
-          }}
-        >
-          Als erledigt markieren
-        </Button>
+        {own === null ? (
+          <Button
+            icon={Check}
+            disabled={done.isPending}
+            onClick={() => {
+              done.mutate()
+            }}
+          >
+            Als erledigt markieren
+          </Button>
+        ) : own.label === null ? null : (
+          <Button
+            icon={Check}
+            onClick={() => {
+              onEnd()
+            }}
+          >
+            {own.label}
+          </Button>
+        )}
         <div className="grow" />
         <Button onClick={onClose}>Abbrechen</Button>
         <Button

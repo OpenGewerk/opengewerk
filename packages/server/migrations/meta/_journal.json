@@ -1359,6 +1359,20 @@
       "when": 1797689696616,
       "tag": "0193_named_customers",
       "breakpoints": true
+    },
+    {
+      "idx": 194,
+      "version": "7",
+      "when": 1797692806918,
+      "tag": "0194_duty_note",
+      "breakpoints": true
+    },
+    {
+      "idx": 195,
+      "version": "7",
+      "when": 1797694495389,
+      "tag": "0195_state_duty_installations",
+      "breakpoints": true
     }
   ]
 }

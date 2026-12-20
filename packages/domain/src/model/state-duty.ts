@@ -93,6 +93,12 @@ export interface SiteStateDuty {
   readonly intervalFromOrdinance: boolean
   readonly inspector: StateLawInspector
   readonly recurringBySkilledPerson: boolean
+  /**
+   * What the ordinance adds about the installation or who may inspect it, in
+   * the words of the package on the day (#1308); null where it adds nothing,
+   * and for a duty taken over before this was kept.
+   */
+  readonly systemNote: string | null
   readonly retentionYears: number | null
   readonly source: string
   readonly law: string
@@ -185,6 +191,31 @@ export function stateDutySuggestions(
 }
 
 /**
+ * A duty the site already has, taken over once more for a further
+ * installation of the same kind (#1304): two ventilation systems that went
+ * into operation at different times are inspected on different days. What the
+ * ordinance in force on the day says counts, not what the duty kept; null
+ * where it asks this no more, or the site lies in another state by now.
+ */
+export function stateDutyOnceMore(
+  entries: readonly StateLawInspection[],
+  state: FederalState,
+  buildingKind: SiteBuildingKind | null,
+  on: IsoDate,
+  duty: Pick<SiteStateDuty, 'state' | 'ruleKey' | 'systemKind'>,
+): StateDutySuggestion | null {
+  if (duty.state !== state) {
+    return null
+  }
+
+  return (
+    stateDutySuggestions(entries, state, buildingKind, on, []).find(
+      (one) => one.entry.key === duty.ruleKey && one.system.kind === duty.systemKind,
+    ) ?? null
+  )
+}
+
+/**
  * What the office sends to take a suggestion over, judged against the entry
  * in force on the day (#1293). Answers the duty to keep, or the sentence why
  * not: an entry the state does not have on that day, a kind of building the
@@ -265,6 +296,7 @@ export function stateDutyFrom(
       intervalFromOrdinance: system.intervalMonths !== null,
       inspector: system.inspector,
       recurringBySkilledPerson: system.recurringBySkilledPerson === true,
+      systemNote: system.note ?? null,
       retentionYears: entry.retentionYears,
       source: entry.source,
       law: entry.law,
@@ -300,6 +332,31 @@ export function lastInspectionProblem(value: unknown, today: IsoDate): string | 
   }
 
   return value < earliestInspection ? 'Die letzte Prüfung liegt vor 1950.' : null
+}
+
+/**
+ * What is wrong with the day of an inspection just made, or null when nothing
+ * is (#1307): a day the calendar has, not after today, and after the last one
+ * known, since an older one is no news and moves nothing on.
+ */
+export function newInspectionProblem(
+  value: unknown,
+  last: IsoDate | null,
+  today: IsoDate,
+): string | null {
+  if (value === null || value === undefined || value === '') {
+    return 'Es fehlt der Tag der Prüfung.'
+  }
+
+  const problem = lastInspectionProblem(value, today)
+
+  if (problem !== null) {
+    return problem.replace('Die letzte Prüfung', 'Der Tag der Prüfung')
+  }
+
+  return last !== null && (value as string) <= last
+    ? `Am Objekt steht schon eine Prüfung vom ${last.split('-').reverse().join('.')}. Eine neue liegt danach; die eingetragene änderst du am Objekt.`
+    : null
 }
 
 /** How a span of months reads: "3 Jahre", "18 Monate", "1 Monat". */

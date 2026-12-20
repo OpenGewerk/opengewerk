@@ -712,6 +712,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       interval_from_ordinance: 'Frist aus der Verordnung',
       inspector: 'Prüfen dürfen',
       recurring_by_skilled_person: 'Wiederkehrend durch Sachkundige',
+      system_note: 'Hinweis der Verordnung',
       retention_years: 'Aufbewahrung in Jahren',
       source: 'Fundstelle',
       law: 'Rechtsgrundlage',

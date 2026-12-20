@@ -1780,6 +1780,47 @@ describe('what of the staff is due (#846)', () => {
     ).toBe(0)
   })
 
+  it('tries a sickness again by itself whose last day was corrected in between, once it is as before (#1335)', async () => {
+    const dennis = await kraft()
+    const id = dennis.oldSickness
+    const lastDay = async () =>
+      (
+        await admin.query<{ last_day: string }>(
+          'select last_day::text from absences where id = $1',
+          [id],
+        )
+      ).rows[0]?.last_day
+    const correct = (day: string | undefined) =>
+      admin.query('update absences set last_day = $2 where id = $1', [id, day])
+
+    await pass()
+    await http().put('/privacy/automations/sickness').set('x-test-identity', owner).expect(200)
+
+    const before = await lastDay()
+    const { rows } = await admin.query<{ id: string }>(
+      'select id from deadlines where source_id = $1',
+      [id],
+    )
+    // The pass has asked its source again, and is about to claim the deadline.
+    const claim = holdQuery(
+      (text, values) =>
+        /^update "deadlines" set [^]*"reminded_for" = /.test(text) && values.includes(rows[0]?.id),
+    )
+    const going = noonPass().then(
+      () => 'went through',
+      (error: unknown) => reasonsOf(error).map(String).join(),
+    )
+
+    expect(await Promise.race([claim.reached.then(() => 'held'), going])).toBe('held')
+    await correct(addDays(today, -100)).finally(claim.release)
+    expect(await going).toContain('nicht mehr da oder nicht zum Löschen fällig')
+    expect(await lastDay()).toBe(addDays(today, -100))
+
+    await correct(before)
+    await noonPass()
+    expect(await lastDay()).toBeUndefined()
+  })
+
   it('writes no line for a year that another deletion emptied meanwhile (#1033)', async () => {
     const dennis = await kraft(false)
     const key = staffYearKey(dennis.person, oldYear)
