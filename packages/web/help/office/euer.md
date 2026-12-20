@@ -5,7 +5,7 @@ Hier steht der Gewinn des Betriebs für ein Jahr als Einnahmenüberschussrechnun
 ## Schritt für Schritt
 
 1. Das Jahr oben wählen.
-2. Prüfen, ob alles ohne Rechnung gebucht ist: Löhne, Versicherungen, Bankgebühren, die Umsatzsteuer an das Finanzamt und die Abschreibungen. Das geht im [Journal](/buchungen) mit „Buchung erfassen“, an dem Tag, an dem das Geld fließt.
+2. Prüfen, ob alles ohne Rechnung gebucht ist: Löhne, Versicherungen, Bankgebühren, die Umsatzsteuer an das Finanzamt und die Abschreibungen. Das geht im [Journal](/buchungen) mit „Buchung erfassen“: eine Zahlung an dem Tag, an dem das Geld fließt, eine Abschreibung zum Ende des Jahres, wie unten beschrieben.
 3. In ELSTER die Anlage EÜR desselben Jahres öffnen und die Beträge bei den gleichen Kennzahlen eintragen. Summen und Gewinn müssen am Ende übereinstimmen.
 4. Mit „Als PDF“ oder „Als CSV speichern“ die Zahlen zum Weitergeben mitnehmen. Beide tragen den Hinweis „Vorschau, nicht abgabefertig“.
 
@@ -23,5 +23,5 @@ Hier steht der Gewinn des Betriebs für ein Jahr als Einnahmenüberschussrechnun
 - Entsteht das Guthaben durch eine Rechnungskorrektur, bleibt das Geld Einnahme, bis es zurückgezahlt wird. Wird es mit einer anderen Rechnung verrechnet, zählt es dort weiter.
 - Was storniert ist, zählt in keinem Jahr, auch wenn das Storno erst im neuen Jahr kommt. Das gilt für Zahlungen, Zeilen im Kassenbuch und Buchungen von Hand. Ein Storno ist für falsch Erfasstes da; Geld, das wirklich zurückgeht, bitte als Rückzahlung erfassen.
 - Eine bar bezahlte Ausgabe steht hier, sobald ihre Rechnung unter [Eingangsrechnungen](/eingangsrechnungen) aus der Kasse bezahlt ist. Die private Nutzung eines Firmenwagens bucht OpenGewerk noch nicht; sie gehört von Hand in ELSTER.
-- Steht über den Zahlen, dass Zahlungen von früher noch nicht vollständig nachgebucht sind, fehlen sie hier. OpenGewerk versucht es bei jedem Start des Servers. Bleibt der Hinweis nach einem Neustart stehen, nennt das Protokoll des Servers den Grund.
+- Steht über den Zahlen, dass Zahlungen von früher noch nicht vollständig nachgebucht sind, können Beträge hier fehlen. OpenGewerk versucht es bei jedem Start des Servers. Bleibt der Hinweis nach einem Neustart stehen, nennt das Protokoll des Servers den Grund.
 - Eine GmbH gibt keine EÜR ab, sie bilanziert.

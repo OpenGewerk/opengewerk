@@ -592,6 +592,18 @@ describe('the periods of a business', () => {
       periods: { key: string; setOff: boolean }[]
     }
 
+    // Handed in so, the amount of the year stays as it was set off; the next year's goes.
+    expect(
+      said(
+        await call('post', '/settings/parameters', of.owner, 400, {
+          key: 'vat_return.special_prepayment_cents',
+          from: '2026-09-01',
+          value: 130_000,
+        }),
+      ),
+    ).toContain('schon angerechnet')
+    await set(of, 'vat_return.special_prepayment_cents', 140_000, '2027-01-01')
+
     expect(periods.filter(({ key }) => ['2026-05', '2026-06'].includes(key))).toMatchObject([
       { key: '2026-05', setOff: false, setsOff: false },
       { key: '2026-06', setOff: true, setsOff: true },
@@ -1455,6 +1467,14 @@ describe('a VAT return handed in', () => {
       'post',
       '/vat-returns/2026-05/filing',
       JSON.stringify({ userId: 'test', tenantId: of.id, roles: [], rights: ['journal.write'] }),
+      403,
+      body,
+    )
+    // Who may read but not book would close its months.
+    await call(
+      'post',
+      '/vat-returns/2026-05/filing',
+      JSON.stringify({ userId: 'test', tenantId: of.id, roles: [], rights: ['journal.read'] }),
       403,
       body,
     )

@@ -770,7 +770,7 @@ describe('the VAT return in advance', () => {
           state: 'filed',
           filedOn: '2026-02-03',
           payableCents: -90_000,
-          setOff: false,
+          setOff: true,
           setsOff: true,
         },
       ],
@@ -787,7 +787,11 @@ describe('the VAT return in advance', () => {
 
     await person.clear(field)
     await person.type(field, '950')
-    expect(await section.findByText(/Für 2025 nicht mehr möglich: Die Voranmeldung/)).toBeTruthy()
+    expect(
+      await section.findByText(
+        /Für 2025 nicht mehr möglich: Eine vermerkte Voranmeldung hat sie schon angerechnet/,
+      ),
+    ).toBeTruthy()
     expect(
       section.getByRole<HTMLButtonElement>('button', { name: 'Dauerfristverlängerung speichern' })
         .disabled,
@@ -815,6 +819,18 @@ describe('the VAT return in advance', () => {
           filedOn: '2026-08-03',
           payableCents: -90_000,
           setOff: true,
+          setsOff: false,
+        },
+        {
+          key: '2026-12',
+          label: 'Dezember 2026',
+          from: '2026-12-01',
+          until: '2026-12-31',
+          dueOn: '2027-02-10',
+          state: 'before',
+          filedOn: null,
+          payableCents: null,
+          setOff: false,
           setsOff: true,
         },
       ],
@@ -828,7 +844,11 @@ describe('the VAT return in advance', () => {
 
     await person.clear(field)
     await person.type(field, '950')
-    expect(await section.findByText(/Für 2026 nicht mehr möglich: Die Voranmeldung/)).toBeTruthy()
+    expect(
+      await section.findByText(
+        /Für 2026 nicht mehr möglich: Eine vermerkte Voranmeldung hat sie schon angerechnet/,
+      ),
+    ).toBeTruthy()
 
     const save = section.getByRole<HTMLButtonElement>('button', {
       name: 'Dauerfristverlängerung speichern',
@@ -839,6 +859,100 @@ describe('the VAT return in advance', () => {
     expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
   })
 
+  it('saves no 0 where somebody only empties the field', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+      period('vat_return.special_prepayment_cents', 90_000),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    const save = section.getByRole<HTMLButtonElement>('button', {
+      name: 'Dauerfristverlängerung speichern',
+    })
+
+    await person.clear(section.getByLabelText(/^Sondervorauszahlung 2026/))
+    // Open, so that no other lock hides what the click sends.
+    await waitFor(() => {
+      expect(save.disabled).toBe(false)
+    })
+    await person.click(save)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
+  })
+
+  it('takes no amount while nobody knows whether a return of the year set one off', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+    ])
+    serverSays('GET', '/vat-returns?year=2026', { message: 'Der Server antwortet nicht.' }, 500)
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    await person.type(section.getByLabelText(/^Sondervorauszahlung 2026/), '950')
+    expect(
+      await section.findByText(/Die Voranmeldungen für 2026 ließen sich nicht laden/),
+    ).toBeTruthy()
+    expect(
+      section.getByRole<HTMLButtonElement>('button', { name: 'Dauerfristverlängerung speichern' })
+        .disabled,
+    ).toBe(true)
+  })
+
+  it('takes a first amount where the return that sets it off by now was handed in without one', async () => {
+    signedInAs('owner')
+    // June was handed in before the extension was given up from July after all.
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1, '2026-01-01'),
+      { ...period('vat_return.extension', 1, '2026-01-01'), validUntil: '2026-06-30' },
+      period('vat_return.extension', 0, '2026-07-01'),
+    ])
+    serverSays('GET', '/vat-returns?year=2026', {
+      year: 2026,
+      chart: 'skr03',
+      periods: [
+        {
+          key: '2026-06',
+          label: 'Juni 2026',
+          from: '2026-06-01',
+          until: '2026-06-30',
+          dueOn: '2026-08-10',
+          state: 'filed',
+          filedOn: '2026-07-10',
+          payableCents: 0,
+          setOff: false,
+          setsOff: true,
+        },
+      ],
+    })
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const field = section.getByLabelText(/^Sondervorauszahlung 2026/)
+    const person = userEvent.setup()
+
+    await person.clear(field)
+    await person.type(field, '950')
+    await waitFor(() => {
+      expect(
+        section.getByRole<HTMLButtonElement>('button', { name: 'Dauerfristverlängerung speichern' })
+          .disabled,
+      ).toBe(false)
+    })
+    expect(section.queryByText(/nicht mehr möglich/)).toBeNull()
+  })
+
   it('goes by the return the server names as the one that sets it off', async () => {
     signedInAs('owner')
     // Quarters from July, the third handed in, free of returns from December: November sets it off.
@@ -847,6 +961,8 @@ describe('the VAT return in advance', () => {
       { ...period('vat_return.months', 3, '2026-07-01'), validUntil: '2026-11-30' },
       period('vat_return.months', 0, '2026-12-01'),
       period('vat_return.extension', 1, '2026-01-01'),
+      // From October: by the day of September it would stand behind the return.
+      period('vat_return.special_prepayment_cents', 90_000, '2026-10-01'),
     ])
     const listed = (key: string, until: string, state: string, setsOff: boolean) => ({
       key,
