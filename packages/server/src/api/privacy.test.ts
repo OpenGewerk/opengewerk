@@ -393,24 +393,23 @@ describe('deleting what is due (#317)', () => {
   })
 
   it('waits for the day a lead is due, whatever lead time is set for the kind (#1330)', async () => {
-    const before = new Date('2026-09-20T08:00:00Z')
-
     await http().put('/privacy/automations/prospect').set('x-test-identity', owner).expect(200)
     await admin.query(
       "insert into deadline_settings (tenant_id, kind, lead_days) values ($1, 'privacy.prospect_erasure', 30)",
       [north],
     )
-    // Ten days early and within the thirty: nothing happens, and nothing is spent.
-    await runDeadlinesOf({ database }, north, before)
+    // Within the thirty days, up to the day before: nothing happens, and nothing is spent.
+    await runDeadlinesOf({ database }, north, new Date('2026-09-20T08:00:00Z'))
+    await runDeadlinesOf({ database }, north, new Date('2026-09-29T08:00:00Z'))
     expect(await prospectExists(old)).toBe(true)
 
-    const { rows } = await admin.query<{ reminded: string | null }>(
-      'select reminded_for::text as reminded from deadlines where source_id = $1',
+    const { rows } = await admin.query<{ due: string; reminded: string | null }>(
+      'select due_on::text as due, reminded_for::text as reminded from deadlines where source_id = $1',
       [old],
     )
 
-    expect(rows).toEqual([{ reminded: null }])
-    await runDeadlinesOf({ database }, north, morning)
+    expect(rows).toEqual([{ due: '2026-09-30', reminded: null }])
+    await runDeadlinesOf({ database }, north, new Date('2026-09-30T08:00:00Z'))
     expect(await prospectExists(old)).toBe(false)
   })
 
