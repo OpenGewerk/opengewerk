@@ -249,8 +249,11 @@ export async function incomeStatementIn(tx: TenantTransaction, year: number) {
       withdrawals: form.withdrawals,
       contributions: form.contributions,
     },
-    /** Whether payments from before are still to be booked or worked out, and may be missing. */
-    pending: (await paymentsPending(tx, until)) || (await splitsPending(tx, until)),
+    /**
+     * Whether payments from before are still to be booked or worked out, and may be missing.
+     * Only those of the year: the money of another counts in its own (section 11 EStG).
+     */
+    pending: (await paymentsPending(tx, until, from)) || (await splitsPending(tx, until, from)),
     statement: {
       ...statement,
       outside: statement.outside.map(({ account, cents }) => ({
