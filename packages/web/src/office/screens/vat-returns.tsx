@@ -351,6 +351,11 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
             : `Diese Voranmeldung rechnet die Sondervorauszahlung für ${view.from.slice(0, 4)} an, eingetragen ist noch keine. Das geht unter „Einstellungen“, „Steuern“. Wer keine gezahlt hat, trägt dort 0 ein. Vorher lässt sich die Abgabe nicht vermerken.`}
         </NoteBox>
       ) : null}
+      {shown && view.prepaymentLeftOutCents !== null ? (
+        <NoteBox tone="waiting" icon={TriangleAlert}>
+          {`Vermerkt ist diese Voranmeldung ohne die Sondervorauszahlung von ${euros(view.prepaymentLeftOutCents)}, die sie nach den heutigen Einstellungen anrechnet. Bitte in ELSTER mit einer berichtigten Voranmeldung nachholen, Kennzahl 39.`}
+        </NoteBox>
+      ) : null}
       {shown ? <Figures figures={figures} /> : null}
       {shown ? (
         <Panel title="Grundlage">
@@ -546,6 +551,7 @@ export function csvOf(
     | 'paymentPending'
     | 'prepaymentMissing'
     | 'prepaymentClosed'
+    | 'prepaymentLeftOutCents'
     | 'differs'
     | 'roundingCents'
     | 'bookedSince'
@@ -560,6 +566,8 @@ export function csvOf(
       (view.prepaymentClosed
         ? 'Diese Voranmeldung rechnet die Sondervorauszahlung an. Nachtragen lässt sie sich nicht mehr, die Werte rechnen ohne sie; bitte in ELSTER selbst in Kennzahl 39 eintragen.'
         : 'Diese Voranmeldung rechnet die Sondervorauszahlung an, eingetragen ist noch keine.'),
+    view.prepaymentLeftOutCents !== null &&
+      `Vermerkt ohne die Sondervorauszahlung von ${euros(view.prepaymentLeftOutCents)}, die sie nach den heutigen Einstellungen anrechnet: bitte in ELSTER mit einer berichtigten Voranmeldung nachholen, Kennzahl 39.`,
     view.differs &&
       `Im Journal stehen ${euros(Math.abs(view.roundingCents))} ${view.roundingCents > 0 ? 'mehr' : 'weniger'} Umsatzsteuer, als der Vordruck ergibt.`,
     view.bookedSince !== null &&

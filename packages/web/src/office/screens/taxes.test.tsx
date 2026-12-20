@@ -770,6 +770,8 @@ describe('the VAT return in advance', () => {
           state: 'filed',
           filedOn: '2026-02-03',
           payableCents: -90_000,
+          setOff: false,
+          setsOff: true,
         },
       ],
     })
@@ -813,6 +815,7 @@ describe('the VAT return in advance', () => {
           filedOn: '2026-08-03',
           payableCents: -90_000,
           setOff: true,
+          setsOff: true,
         },
       ],
     })
@@ -834,6 +837,54 @@ describe('the VAT return in advance', () => {
     expect(save.disabled).toBe(true)
     await person.click(save)
     expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
+  })
+
+  it('goes by the return the server names as the one that sets it off', async () => {
+    signedInAs('owner')
+    // Quarters from July, the third handed in, free of returns from December: November sets it off.
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 1, '2026-01-01'), validUntil: '2026-06-30' },
+      { ...period('vat_return.months', 3, '2026-07-01'), validUntil: '2026-11-30' },
+      period('vat_return.months', 0, '2026-12-01'),
+      period('vat_return.extension', 1, '2026-01-01'),
+    ])
+    const listed = (key: string, until: string, state: string, setsOff: boolean) => ({
+      key,
+      label: key,
+      from: `${until.slice(0, 8)}01`,
+      until,
+      dueOn: until,
+      state,
+      filedOn: state === 'filed' ? until : null,
+      payableCents: null,
+      setOff: false,
+      setsOff,
+    })
+    serverSays('GET', '/vat-returns?year=2026', {
+      year: 2026,
+      chart: 'skr03',
+      periods: [
+        listed('2026-Q3', '2026-09-30', 'filed', false),
+        listed('2026-10', '2026-10-31', 'open', false),
+        listed('2026-11', '2026-11-30', 'open', true),
+      ],
+    })
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const field = section.getByLabelText(/^Sondervorauszahlung 2026/)
+    const person = userEvent.setup()
+
+    await person.clear(field)
+    await person.type(field, '950')
+    await waitFor(() => {
+      expect(
+        section.getByRole<HTMLButtonElement>('button', { name: 'Dauerfristverlängerung speichern' })
+          .disabled,
+      ).toBe(false)
+    })
+    expect(section.queryByText(/nicht mehr möglich/)).toBeNull()
   })
 
   it('takes it also where the extension ended within that year', async () => {

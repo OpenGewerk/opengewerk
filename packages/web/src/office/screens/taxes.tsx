@@ -578,13 +578,20 @@ function ExtensionForm({
     queryFn: () => proposedPrepayment(year),
     enabled: withPrepayment,
   }).data?.proposed
+  const listed = useQuery({
+    queryKey: [...vatReturnsKey, 'year', year],
+    queryFn: () => vatReturnsOf(year),
+    enabled: withPrepayment,
+  }).data?.periods
+  // As saved, the list names the return that sets it off, by the rule the server
+  // goes by. Reckoned here for a change about to be saved, and where it names none.
+  const setOffDay =
+    changing || listed === undefined
+      ? setOffOn
+      : (listed.find((each) => each.setsOff)?.until ?? setOffOn)
   const returned =
-    useQuery({
-      queryKey: [...vatReturnsKey, 'year', year],
-      queryFn: () => vatReturnsOf(year),
-      enabled: withPrepayment,
-    }).data?.periods.some(
-      ({ until, state, setOff }) => state === 'filed' && (until === setOffOn || setOff),
+    listed?.some(
+      ({ until, state, setOff }) => state === 'filed' && (until === setOffDay || setOff),
     ) === true
   // Nothing typed is no answer yet. A prepayment of 0 € is one.
   const cents = typed.trim() === '' ? 0 : parseEuros(typed)
@@ -593,7 +600,7 @@ function ExtensionForm({
   const problem =
     withPrepayment && (cents === null || cents < 0)
       ? 'Die Sondervorauszahlung ist ein Betrag in Euro, auf dem Bescheid oder der Anmeldung für dieses Jahr.'
-      : entering && setOffOn !== null && prepaidFrom > setOffOn
+      : entering && setOffDay !== null && prepaidFrom > setOffDay
         ? `Für ${String(year)} nicht mehr möglich: Eine spätere Sondervorauszahlung ist schon eingetragen.`
         : entering && returned
           ? `Für ${String(year)} nicht mehr möglich: Die Voranmeldung, die sie anrechnet, ist schon vermerkt.`

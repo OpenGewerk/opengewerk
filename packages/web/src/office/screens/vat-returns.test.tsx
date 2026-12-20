@@ -53,6 +53,7 @@ const view: VatReturnView = {
   due: true,
   prepaymentMissing: false,
   prepaymentClosed: false,
+  prepaymentLeftOutCents: null,
   paymentPending: false,
   figures: {
     form: 'USt 1 A 2026',
@@ -112,6 +113,7 @@ const year: VatReturnsOfYear = {
       filedOn: null,
       payableCents: null,
       setOff: false,
+      setsOff: false,
     },
     {
       key: '2026-05',
@@ -123,6 +125,7 @@ const year: VatReturnsOfYear = {
       filedOn: '2026-06-09',
       payableCents: -31_822,
       setOff: false,
+      setsOff: false,
     },
     {
       key: '2026-08',
@@ -134,6 +137,7 @@ const year: VatReturnsOfYear = {
       filedOn: null,
       payableCents: null,
       setOff: false,
+      setsOff: false,
     },
     {
       key: '2026-09',
@@ -145,6 +149,7 @@ const year: VatReturnsOfYear = {
       filedOn: null,
       payableCents: null,
       setOff: false,
+      setsOff: false,
     },
     {
       key: '2026-10',
@@ -156,6 +161,7 @@ const year: VatReturnsOfYear = {
       filedOn: null,
       payableCents: null,
       setOff: false,
+      setsOff: false,
     },
     {
       key: '2026-11',
@@ -167,6 +173,7 @@ const year: VatReturnsOfYear = {
       filedOn: null,
       payableCents: null,
       setOff: false,
+      setsOff: false,
     },
   ],
 }
@@ -407,11 +414,28 @@ describe('a VAT return', () => {
     ).toBe(true)
   })
 
+  it('says where a return handed in leaves out the special prepayment it sets off by now', async () => {
+    serverSays('GET', '/vat-returns/2026-09', {
+      ...view,
+      state: 'filed',
+      filed: { on: '2026-10-10', by: null, at: '2026-10-10T09:00:00.000Z' },
+      prepaymentLeftOutCents: 90_000,
+    })
+    shown(<VatReturnScreen />)
+    expect(await screen.findByText(/ohne die Sondervorauszahlung von 900,00\s€/)).toBeTruthy()
+    expect(
+      await csvOf(
+        { ...view, prepaymentLeftOutCents: 90_000 },
+        view.figures as NonNullable<typeof view.figures>,
+      ).text(),
+    ).toMatch(/berichtigten Voranmeldung nachholen/)
+  })
+
   it('keeps saying so once it is handed in without it', async () => {
     serverSays('GET', '/vat-returns/2026-09', {
       ...view,
       state: 'filed',
-      filedOn: '2026-10-10',
+      filed: { on: '2026-10-10', by: null, at: '2026-10-10T09:00:00.000Z' },
       prepaymentClosed: true,
     })
     shown(<VatReturnScreen />)

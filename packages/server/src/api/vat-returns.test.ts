@@ -538,8 +538,8 @@ describe('the periods of a business', () => {
     }
 
     expect(periods.filter(({ key }) => ['2026-05', '2026-06'].includes(key))).toMatchObject([
-      { key: '2026-05', setOff: false },
-      { key: '2026-06', setOff: true },
+      { key: '2026-05', setOff: false, setsOff: false },
+      { key: '2026-06', setOff: true, setsOff: true },
     ])
   })
 
@@ -600,6 +600,26 @@ describe('the periods of a business', () => {
       state: 'filed',
       prepaymentMissing: false,
       prepaymentClosed: true,
+    })
+  })
+
+  it('say where a return handed in now leaves out the special prepayment it sets off', async () => {
+    const of = await business('Elektro Rückwirkend GmbH')
+
+    await set(of, 'vat_return.extension', 1)
+    await set(of, 'vat_return.special_prepayment_cents', 90_000)
+    await call('post', '/vat-returns/2026-06/filing', of.owner, 201, {
+      filedOn: '2026-07-10',
+      figures: await readOff(of, '2026-06'),
+    })
+    expect(await call('get', '/vat-returns/2026-06', of.owner, 200)).toMatchObject({
+      prepaymentLeftOutCents: null,
+    })
+    // Given up from July after all: June is the one that sets it off.
+    await set(of, 'vat_return.extension', 0, '2026-07-01')
+    expect(await call('get', '/vat-returns/2026-06', of.owner, 200)).toMatchObject({
+      state: 'filed',
+      prepaymentLeftOutCents: 90_000,
     })
   })
 
