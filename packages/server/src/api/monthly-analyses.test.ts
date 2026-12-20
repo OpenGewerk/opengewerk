@@ -162,10 +162,11 @@ describe('the analysis of a month', () => {
       .expect(200)
 
     const cellsOf = (label: string) =>
-      new RegExp(`<tr><td>${label}</td>(.*)</tr>`)
-        .exec(printed)?.[1]
-        ?.replaceAll(/<td class="amount">|<\/td>$/g, '')
-        .split('</td>')
+      [
+        ...(
+          printed.split('\n').find((line) => line.startsWith(`<tr><td>${label}</td>`)) ?? ''
+        ).matchAll(/<td class="amount">([^<]*)</g),
+      ].map((cell) => cell[1])
 
     expect(printed).toContain(
       '<th class="amount">Januar 2026</th><th class="amount">%</th><th class="amount">Dezember 2025</th><th class="amount">Januar 2025</th>',

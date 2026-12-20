@@ -764,6 +764,19 @@ describe('the VAT return in advance', () => {
     expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
   })
 
+  it('does not miss the prepayment of a year in which nothing is returned yet', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1, '2027-01-01'),
+      period('vat_return.extension', 1),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    expect(
+      within(region(name)).getByText(/ab dem 01\.01\.2027\. Mit Dauerfristverlängerung\.$/),
+    ).toBeTruthy()
+  })
+
   it('is read by the office, and set by the owner alone', async () => {
     signedInAs('office')
     serverSays('GET', '/settings/parameters', [
