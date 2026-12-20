@@ -11,6 +11,7 @@ import {
   type InvoiceParticular,
   invoiceParticularLabels,
   invoiceParticulars,
+  isOwnTax,
   type SuggestedPosition,
 } from '@opengewerk/domain/incoming-invoice'
 import { Button, Field, Panel, SelectField } from '@opengewerk/platform-web'
@@ -524,7 +525,7 @@ function InvoiceForm({
                     label="Steuer"
                     numeric
                     inputMode="decimal"
-                    disabled={part.tax === 'reverse_charge' || part.tax === 'none'}
+                    disabled={part.tax === 'none' || isOwnTax(part.tax)}
                     value={part.taxed}
                     onChange={(event) => {
                       change(part.key, { taxed: event.target.value, proposed: false })

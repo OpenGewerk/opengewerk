@@ -9,6 +9,22 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Einkäufe in der EU mit der Steuer, die der Betrieb selbst schuldet (#1325). Eine Eingangsrechnung kennt jetzt
+  „EU-Einkauf“ zu 19 % und 7 % für Ware und „EU-Leistung“ für Software, Werbung und Ähnliches. OpenGewerk bucht die
+  Steuer auf beiden Seiten, als Schuld und als Vorsteuer, und beim Kleinunternehmer als Teil des Aufwands. In der
+  Voranmeldung stehen sie in ihren eigenen Kennzahlen: 89, 93 und 61 für Ware, 46, 47 und 67 für Leistungen. Bisher fehlte
+  die Erwerbsteuer in den Büchern, und eine Leistung aus der EU ließ sich nur wie eine Bauleistung eintragen und
+  stand dann in der falschen Zeile. Eine E-Rechnung mit der Kategorie K lässt sich ohne Tippen erfassen; den Satz schlägt
+  OpenGewerk vor, denn auf der Rechnung steht er nicht. Die Migration 0201 bringt die drei neuen Arten, ihre
+  Rücknahme hält an, solange eine Rechnung eine davon hat.
+- Eingangsrechnungen bar aus der Kasse bezahlen (#1324). Wer im Baumarkt Schrauben bar bezahlt, konnte die Rechnung
+  bisher erfassen, aber nicht aus der Kasse bezahlen, und das Kassenbuch stimmte nicht mit der Kasse überein. Jetzt
+  fragt die Zahlung, ob über die Bank oder bar bezahlt wurde, und das Kassenbuch bekommt die Zeile mit Lieferant und
+  Nummer in derselben Transaktion. Reicht der Bestand nicht, sagt die Ablehnung, wie viel in der Kasse ist. Storniert
+  wird nur im Kassenbuch, danach ist die Rechnung wieder offen. Wer freigeben und Zahlungen erfassen darf, erledigt den
+  kleinen Einkauf mit „Freigeben und bar bezahlen“ in einem Schritt. Die Migration 0200 bringt dafür
+  `cash_entries.incoming_payment_id`; ihre Rücknahme hält an, solange so eine Zeile im Kassenbuch steht. Auslagen
+  eines Mitarbeiters gehören nicht dazu, dieses Geld kam nicht aus der Kasse.
 - Gründe für eine Ablehnung, Ausnahmen von der Bewilligung und der halbe Anspruch im zweiten Jahr stehen im Regelpaket
   zum Bildungsurlaub als Felder (#1314). Nennt das Gesetz eines Landes dafür eine Zahl, sagt die Akte einer Person
   jetzt, wann der Betrieb ablehnen darf, zum Beispiel in Thüringen gestaffelt nach der Größe des Betriebs. Bisher stand das
@@ -45,9 +61,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   ihre Zeile, Erlöse zu 0 % stehen bei den umsatzsteuerfreien, und die Steuer auf einen Einkauf in der EU zählt nicht
   mehr als Einnahme. Einschränkungen: Hinterlegt ist der Vordruck für 2026. Andere Zahlungen um den Jahreswechsel, die
   sich regelmäßig wiederholen, ordnet OpenGewerk nicht um, Guthaben von Kunden zählen erst mit einer Rechnung, eine
-  Buchung von Hand zählt an ihrem Tag, auch wenn das Geld erst später fließt, und Ausgaben aus der Kasse und die private
-  Nutzung eines Firmenwagens lassen sich noch nicht buchen. Was eine Rechnungskorrektur dem Kunden gutschreibt, bleibt
-  Einnahme, bis es zurückgezahlt oder verrechnet ist. Wie
+  Buchung von Hand zählt an ihrem Tag, auch wenn das Geld erst später fließt, und die private Nutzung eines Firmenwagens
+  lässt sich noch nicht buchen. Was eine Rechnungskorrektur dem Kunden gutschreibt, bleibt Einnahme, bis es zurückgezahlt
+  oder verrechnet ist. Wie
   die Voranmeldung trägt die EÜR „Vorschau, nicht abgabefertig“.
   Zahlungen, die vor dem Kontenrahmen eingegangen sind, stehen nicht im Journal, zählen hier aber mit; den Teil der
   Rechnung, den sie bezahlt haben, trägt der erste Start nach dem Update nach. Nicht nachgetragen werden solche, die vor
@@ -70,9 +86,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   jeder Voranmeldung steht „Vorschau, nicht abgabefertig“, bis eine Steuerberatung die Auswertung geprüft hat. Sehen
   können sie Inhaber und Buchhaltung. Die Migration 0198 legt die Tabelle der abgegebenen Voranmeldungen an; ihre
   Rücknahme hält an, solange eine vermerkt ist. Einschränkungen: Hinterlegt ist der Vordruck für 2026, für ein anderes
-  Jahr zeigt OpenGewerk keine Kennzahlen; der für 2027 kommt mit #1326. Der Einkauf in der EU fehlt, bis er gebucht wird
-  (#1325), und für einen steuerfreien Umsatz ohne Rechnung, etwa aus dem Kassenbuch, nennt die Seite den Betrag und
-  keine Zeile.
+  Jahr zeigt OpenGewerk keine Kennzahlen; der für 2027 kommt mit #1326. Für einen steuerfreien Umsatz ohne Rechnung,
+  etwa aus dem Kassenbuch, nennt die Seite den Betrag und keine Zeile.
 - Die Buchhaltung wird gegen Fälle mit Quelle und gegen ganze Betriebe geprüft (#323). Für jede Belegart und jede
   Steuergruppe steht ein Buchungssatz mit seiner Fundstelle in den Tests, aus einem Fachbeitrag oder, wo es keinen gab,
   nach Gesetz und Kontenrahmen. Dazu erzeugen sie zufällige Betriebe mit Rechnungen, Zahlungen und Stornos und rechnen
@@ -100,8 +115,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   das Büro; die Migration 0197 gibt Inhabern und Buchhaltung das neue Recht `incoming_invoice.approve` und legt die Tabellen an. Ihre
   Rücknahme hält an, solange eine Rechnung erfasst ist. Die empfangenen E-Rechnungen stehen jetzt unter `/e-rechnungen`.
   Das Recht `payment.write` heißt jetzt „Zahlungen erfassen“, denn es gilt für Eingänge und für Zahlungen an Lieferanten.
-  Einschränkungen: Gezahlt wird nur über die Bank, nicht aus der Kasse. Bei einer steuerfreien Lieferung aus einem anderen
-  Land der EU schuldet der Betrieb die Erwerbsteuer; das Formular weist darauf hin, buchen kann OpenGewerk sie noch nicht (#1325). Eine Rechnung in fremder Währung trägt das Büro in
+  Einschränkungen: Eine Rechnung in fremder Währung trägt das Büro in
   Euro umgerechnet ein. Wird sie erst nach der Freigabe berichtigt, ist sie zu stornieren und neu zu erfassen.
 - E-Rechnungen empfangen (#337). Unter „Buchhaltung“ gibt es jetzt „Eingangsrechnungen“: Das Büro nimmt dort eine
   XRechnung in UBL oder CII oder ein ZUGFeRD-PDF auf, sieht sie in lesbarer Form und kann das Original Byte für Byte

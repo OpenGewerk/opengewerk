@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   NotFoundException,
@@ -13,6 +14,7 @@ import {
   Req,
   UnprocessableEntityException,
 } from '@nestjs/common'
+import { isAllowed, missingPermission } from '@opengewerk/domain'
 import {
   incomingInvoiceStates,
   incomingRatesOn,
@@ -28,6 +30,7 @@ import {
 } from '@opengewerk/platform-server'
 import type { Request } from 'express'
 
+import { CashBookRefused, payIncomingInvoiceInCash } from '../cash-book/cash-book.js'
 import { BookingRefused } from '../database/journal.js'
 import {
   approveIncomingInvoice,
@@ -92,7 +95,11 @@ async function answered<T>(work: () => Promise<T | null>): Promise<T> {
       throw new ConflictException(error.message)
     }
 
-    if (error instanceof IncomingInvoiceRefused || error instanceof BookingRefused) {
+    if (
+      error instanceof IncomingInvoiceRefused ||
+      error instanceof BookingRefused ||
+      error instanceof CashBookRefused
+    ) {
       throw new UnprocessableEntityException(error.message)
     }
 
@@ -337,15 +344,36 @@ export class IncomingInvoicesController {
     @Param('invoiceId') invoiceId: string,
     @Body() body: unknown,
   ) {
+    const { from, approve, ...payment } = pick(body, [
+      'version',
+      'paidOn',
+      'amountCents',
+      'discountCents',
+      'from',
+      'approve',
+    ])
+
+    // Let through and paid at a counter in one step (#1324): both rights, then.
+    if (approve === true && !isAllowed(identity, 'incoming_invoice.approve')) {
+      throw new ForbiddenException(missingPermission('incoming_invoice.approve'))
+    }
+
+    if ((from ?? 'bank') !== 'bank' && from !== 'cash') {
+      throw new UnprocessableEntityException('Bezahlt wird über die Bank oder aus der Kasse.')
+    }
+
     return answered(() =>
       this.database.forTenant(identity, (tx) =>
-        payIncomingInvoice(
-          tx,
-          identity.tenantId,
-          invoiceId,
-          pick(body, ['version', 'paidOn', 'amountCents', 'discountCents']),
-          todayInGermany(),
-        ),
+        from === 'cash'
+          ? payIncomingInvoiceInCash(
+              tx,
+              identity,
+              invoiceId,
+              payment,
+              todayInGermany(),
+              approve === true,
+            )
+          : payIncomingInvoice(tx, identity.tenantId, invoiceId, payment, todayInGermany()),
       ),
     )
   }

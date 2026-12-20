@@ -1,3 +1,4 @@
+import type { IsoDate } from '@opengewerk/platform-domain'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
@@ -5,6 +6,7 @@ import { accountFor, type AccountPurpose, type Chart } from '../chart/chart.js'
 import {
   type IncomingPosition,
   type IncomingTax,
+  incomingTaxes,
   incomingTotals,
   proposedAccount,
 } from '../purchase/incoming-invoice.js'
@@ -26,7 +28,7 @@ import {
 
 const day = '2026-10-05'
 const booked = { bookedOn: day, documentDate: '2026-10-02', number: 'R-4711' } as const
-const usual = { creditNote: false, deducts: true, reverseChargeBasisPoints: 1900 } as const
+const usual = { creditNote: false, deducts: true, rates: { standard: 1900, reduced: 700 } } as const
 
 const part = (
   tax: IncomingTax,
@@ -62,7 +64,9 @@ describe('the day an incoming invoice is booked on', () => {
 
 describe('the day the tax under section 13b arises', () => {
   const on = (issuedOn: string, suppliedOn: string | null) =>
-    ownTaxDay({ issuedOn, suppliedOn } as Parameters<typeof ownTaxDay>[0])
+    ownTaxDay({ issuedOn, suppliedOn } as Parameters<typeof ownTaxDay>[0], [
+      { tax: 'reverse_charge' },
+    ])
 
   it('is the one of the invoice, whenever it came', () => {
     expect(on('2026-09-28', '2026-09-25')).toBe('2026-09-28')
@@ -150,6 +154,56 @@ describe('the booking of an incoming invoice', () => {
     })
     // A small business deducts none: the tax it owes is part of what it bought.
     expect(of('own_tax', false).lines).toEqual([debit('3120', 1_900), credit('1787', 1_900)])
+  })
+
+  it('books goods from the EU with the tax of their rate on both sides, and a service as section 13b (#1325)', () => {
+    const of = (tax: IncomingTax, account: string, deducts = true) =>
+      purchasePosting('skr03', {
+        ...booked,
+        ...usual,
+        deducts,
+        positions: [part(tax, 10_000, 0, account)],
+      }).lines
+
+    expect(of('eu_standard', '3425')).toEqual([
+      debit('3425', 10_000),
+      debit('1574', 1_900),
+      credit('1774', 1_900),
+      credit('1600', 10_000),
+    ])
+    expect(of('eu_reduced', '3420')).toEqual([
+      debit('3420', 10_000),
+      debit('1572', 700),
+      credit('1772', 700),
+      credit('1600', 10_000),
+    ])
+    expect(of('eu_service', '3123')).toEqual([
+      debit('3123', 10_000),
+      debit('1577', 1_900),
+      credit('1787', 1_900),
+      credit('1600', 10_000),
+    ])
+    // A small business owes it all the same, as part of what the goods cost.
+    expect(of('eu_standard', '3425', false)).toEqual([
+      debit('3425', 11_900),
+      credit('1774', 1_900),
+      credit('1600', 10_000),
+    ])
+    expect(
+      purchasePosting('skr03', {
+        ...booked,
+        ...usual,
+        positions: [part('eu_standard', 10_000, 0, '3425')],
+        part: 'own_tax',
+      }).text,
+    ).toBe('Erwerbsteuer zu R-4711')
+  })
+
+  it('owes the tax of a service from the EU with the service, whenever it was billed (#1325)', () => {
+    const days = { issuedOn: '2026-11-04' as IsoDate, suppliedOn: '2026-10-31' as IsoDate }
+
+    expect(ownTaxDay(days, [{ tax: 'eu_service' }])).toBe('2026-10-31')
+    expect(ownTaxDay(days, [{ tax: 'eu_standard' }])).toBe('2026-11-04')
   })
 
   it('makes the tax part of the expense for a small business, which deducts none', () => {
@@ -270,19 +324,19 @@ describe('the payment of an incoming invoice', () => {
 })
 
 describe('incoming invoices and their payments, for any amounts', () => {
-  const rates = { standard: 1900, reduced: 700, reverse_charge: 0, none: 0 } as const
+  const shown: Readonly<Partial<Record<IncomingTax, number>>> = { standard: 1900, reduced: 700 }
   const positions = (chart: Chart) =>
     fc.array(
       fc
         .record({
-          tax: fc.constantFrom<IncomingTax>('standard', 'reduced', 'reverse_charge', 'none'),
+          tax: fc.constantFrom<IncomingTax>(...incomingTaxes),
           netCents: fc.integer({ min: 1, max: 50_000_000 }),
         })
         .map(({ tax, netCents }) => ({
           account: proposedAccount(chart, tax, day),
           tax,
           netCents,
-          taxCents: Math.round((netCents * rates[tax]) / 10_000),
+          taxCents: Math.round((netCents * (shown[tax] ?? 0)) / 10_000),
           jobId: null,
         })),
       { minLength: 1, maxLength: 6 },
@@ -302,7 +356,7 @@ describe('incoming invoices and their payments, for any amounts', () => {
       fc.property(any, ({ chart, positions, creditNote, deducts, discount }) => {
         const { grossCents } = incomingTotals(positions)
         const discountCents = creditNote ? 0 : Math.round((grossCents * discount) / 10_000)
-        const options = { ...booked, creditNote, deducts, reverseChargeBasisPoints: 1900 }
+        const options = { ...booked, creditNote, deducts, rates: { standard: 1900, reduced: 700 } }
         const entries = [
           purchasePosting(chart, { ...options, positions }),
           purchasePaymentPosting(chart, {
@@ -351,13 +405,18 @@ describe('incoming invoices and their payments, for any amounts', () => {
 
         expect(balance('payables')).toBe(0)
 
-        // Under section 13b what is owed and what is deducted are one amount.
-        if (deducts) {
-          expect(balance('input_vat_reverse_charge') + balance('output_vat_reverse_charge')).toBe(0)
-        } else {
+        // What the business owes itself and what it deducts of it are one amount.
+        for (const [input, output] of [
+          ['input_vat_reverse_charge', 'output_vat_reverse_charge'],
+          ['input_vat_acquisition_standard', 'output_vat_acquisition_standard'],
+          ['input_vat_acquisition_reduced', 'output_vat_acquisition_reduced'],
+        ] as const) {
+          expect(deducts ? balance(input) + balance(output) : balance(input)).toBe(0)
+        }
+
+        if (!deducts) {
           expect(balance('input_vat_standard')).toBe(0)
           expect(balance('input_vat_reduced')).toBe(0)
-          expect(balance('input_vat_reverse_charge')).toBe(0)
         }
       }),
     )

@@ -242,7 +242,7 @@ function asAllocation(row: AllocationRow): PaymentAllocation {
 
 const format = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })
 
-function euros(cents: number): string {
+export function euros(cents: number): string {
   return format.format(cents / 100)
 }
 

@@ -17,6 +17,7 @@ import {
   DialogActions,
   Field,
   Panel,
+  SelectField,
   TablePanel,
 } from '@opengewerk/platform-web'
 import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
@@ -31,6 +32,7 @@ import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
 import { uncheckedFiles } from '../../app/unchecked-files.js'
+import { cashBookKey } from '../../session/cash-book.js'
 import {
   approveIncomingInvoice,
   attachIncomingFile,
@@ -82,7 +84,7 @@ export function IncomingInvoiceScreen() {
 }
 
 type Asking =
-  | { readonly kind: 'approve' | 'reject' | 'cancel' | 'pay' }
+  | { readonly kind: 'approve' | 'reject' | 'cancel' | 'pay' | 'buy' }
   | { readonly kind: 'take back'; readonly payment: IncomingPaymentView }
 
 function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
@@ -167,6 +169,17 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
                 >
                   Ablehnen
                 </Button>
+                {mayPay ? (
+                  <Button
+                    onClick={() => {
+                      setAsking({ kind: 'buy' })
+                    }}
+                  >
+                    {invoice.creditNote
+                      ? 'Freigeben und bar erhalten'
+                      : 'Freigeben und bar bezahlen'}
+                  </Button>
+                ) : null}
                 <Button
                   tone="primary"
                   icon={Check}
@@ -374,16 +387,25 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
           }}
         />
       ) : null}
-      {asking?.kind === 'pay' ? (
+      {asking?.kind === 'pay' || asking?.kind === 'buy' ? (
         <PayDialog
+          key={asking.kind}
           invoice={invoice}
+          approving={asking.kind === 'buy'}
           refusal={problem}
           busy={busy}
           onClose={close}
           onGiven={(payment) => {
             void step(() =>
-              payIncomingInvoice(invoice.id, { ...payment, version: invoice.version }),
-            ).then(closeOnYes)
+              payIncomingInvoice(invoice.id, {
+                ...payment,
+                version: invoice.version,
+                ...(asking.kind === 'buy' ? { approve: true as const } : {}),
+              }),
+            ).then((made) => {
+              void queries.invalidateQueries({ queryKey: cashBookKey }).catch(() => undefined)
+              closeOnYes(made)
+            })
           }}
         />
       ) : null}
@@ -495,6 +517,15 @@ function Payments({
               </span>
               {payment.cancelledAt !== null ? (
                 <span className="text-[13px] text-ink-faint">storniert</span>
+              ) : payment.cashNumber !== null ? (
+                // Its line is cancelled in the cash book, and the payment with it (#1324).
+                <span className="text-[13px] text-ink-faint">
+                  {`Bar, im `}
+                  <Link to="/kassenbuch" className="text-copper-text underline underline-offset-2">
+                    Kassenbuch
+                  </Link>
+                  {` Nr. ${String(payment.cashNumber)}`}
+                </span>
               ) : mayCancel ? (
                 <Button
                   size="small"
@@ -588,26 +619,32 @@ function ReasonDialog({
 /**
  * Records what was paid, with the discount of the day it was paid on: a
  * transfer in time may be recorded days after it. A part of the invoice takes
- * its part of the discount along.
+ * its part of the discount along. Out of the cash it gets its line in the cash
+ * book (#1324), and a purchase at a counter is let through in the same step.
  */
 function PayDialog({
   invoice,
+  approving,
   refusal,
   busy,
   onClose,
   onGiven,
 }: {
   readonly invoice: IncomingInvoiceView
+  readonly approving: boolean
   readonly refusal: string | null
   readonly busy: boolean
   readonly onClose: () => void
   readonly onGiven: (payment: {
+    readonly from: 'bank' | 'cash'
     readonly paidOn: string
     readonly amountCents: number
     readonly discountCents: number
   }) => void
 }) {
-  const open = invoice.openCents ?? 0
+  // Nothing is paid on one that waits: all of it is open.
+  const open = invoice.openCents ?? (approving ? invoice.grossCents : 0)
+  const [from, setFrom] = useState<'bank' | 'cash'>(approving ? 'cash' : 'bank')
   const [taking, setTaking] = useState(true)
   const [typed, setTyped] = useState<string | null>(null)
   const [paidOn, setPaidOn] = useState<string>(() => today())
@@ -653,20 +690,47 @@ function PayDialog({
     setProblem(found)
 
     if (found === null && cents !== null && !busy) {
-      onGiven({ paidOn, amountCents: cents, discountCents })
+      onGiven({ from, paidOn, amountCents: cents, discountCents })
     }
   }
 
   return (
     <Dialog
-      title={invoice.creditNote ? 'Eingang erfassen' : 'Zahlung erfassen'}
+      title={
+        approving
+          ? invoice.creditNote
+            ? 'Freigeben und bar erhalten'
+            : 'Freigeben und bar bezahlen'
+          : invoice.creditNote
+            ? 'Eingang erfassen'
+            : 'Zahlung erfassen'
+      }
       onClose={onClose}
       width={520}
     >
       <form noValidate className="flex flex-col gap-3" onSubmit={submit}>
         <p className="m-0 text-[14px] leading-normal">
-          {`${invoice.creditNote ? 'Gutschrift' : 'Rechnung'} ${invoice.number} von ${invoice.supplierName}, offen ${euros(open)}. Gebucht wird über die Bank.`}
+          {`${invoice.creditNote ? 'Gutschrift' : 'Rechnung'} ${invoice.number} von ${invoice.supplierName}, offen ${euros(open)}. ` +
+            (approving
+              ? 'Sie wird freigegeben und gebucht, und das Kassenbuch bekommt ihre Zeile.'
+              : from === 'cash'
+                ? 'Das Kassenbuch bekommt ihre Zeile.'
+                : 'Gebucht wird über die Bank.')}
         </p>
+        {approving ? null : (
+          <SelectField
+            label={invoice.creditNote ? 'Das Geld kam' : 'Bezahlt'}
+            value={from}
+            options={[
+              { value: 'bank', label: invoice.creditNote ? 'auf die Bank' : 'über die Bank' },
+              { value: 'cash', label: invoice.creditNote ? 'in die Kasse' : 'bar aus der Kasse' },
+            ]}
+            onChange={(value) => {
+              setFrom(value as 'bank' | 'cash')
+              setProblem(null)
+            }}
+          />
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field
             label="Betrag in Euro"
@@ -723,7 +787,11 @@ function PayDialog({
             Abbrechen
           </Button>
           <Button type="submit" tone="primary" icon={Check} disabled={busy}>
-            {invoice.creditNote ? 'Eingang buchen' : 'Zahlung buchen'}
+            {approving
+              ? 'Freigeben und buchen'
+              : invoice.creditNote
+                ? 'Eingang buchen'
+                : 'Zahlung buchen'}
           </Button>
         </DialogActions>
       </form>

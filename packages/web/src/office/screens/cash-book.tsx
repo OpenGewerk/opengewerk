@@ -48,6 +48,7 @@ import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
 import { NamedCustomerField, useCustomerNames } from '../named-customer.js'
 import { UnansweredBookings } from '../unanswered-bookings.js'
+import { incomingChanged } from './incoming-invoices.js'
 import { openItemsKey, paymentsChanged } from './open-items.js'
 
 /**
@@ -126,6 +127,8 @@ function ignore(): void {
 /** The cash book and everything a line in it moves, read afresh after a change. */
 function cashChanged(queries: QueryClient): void {
   void queries.invalidateQueries({ queryKey: cashBookKey }).catch(() => undefined)
+  // The reversal of what a supplier got opens his invoice again (#1324).
+  incomingChanged(queries)
   paymentsChanged(queries)
 }
 
@@ -371,7 +374,7 @@ function textOfLine(line: CashBookLine, customer: string | null): string {
     return line.text
   }
 
-  const parts = [line.invoiceNumber, customer, line.text].filter(
+  const parts = [line.invoiceNumber, line.supplierName, customer, line.text].filter(
     (part): part is string => part !== null && part !== '',
   )
 
@@ -658,7 +661,8 @@ function LineRows({
 
 const kindHint =
   'Rechnung bar bezahlt gleicht die Rechnung aus wie eine Zahlung unter „Offene Posten“, nur in die Kasse. ' +
-  'Was ohne Rechnung bar eingenommen wird, steht unter „Bareinnahme ohne Rechnung“.'
+  'Was ohne Rechnung bar eingenommen wird, steht unter „Bareinnahme ohne Rechnung“. Eine Rechnung, die der Betrieb bar ' +
+  'bezahlt, wird unter „Eingangsrechnungen“ erfasst und dort aus der Kasse bezahlt.'
 
 const receiptHint =
   'Ohne Rechnung ist die Notiz der Nachweis, wofür das Geld kam; die Einzelaufzeichnungen, etwa Kassenzettel, ' +
@@ -1144,7 +1148,8 @@ function ReverseDialog({
           'bleibt stehen. Ist aus der Zahlung einer Zeile schon Guthaben zurückgezahlt, bleibt die Rückzahlung stehen und ' +
           'wird eine Forderung an den Kunden; buchte sie mit einer Rechnungskorrektur Umsatzsteuer oder Erlös, wird nicht storniert. Deckt die Zahlung eine ' +
           'Forderung an den Kunden, ist die danach wieder offen. Würde ' +
-          'der Bestand nach einer Zeile unter null fallen, wird nicht storniert. Eine Rückzahlung, die schon überwiesen, aber ' +
+          'der Bestand nach einer Zeile unter null fallen, wird nicht storniert. Die Rechnung eines Lieferanten ist danach ' +
+          'wieder offen. Eine Rückzahlung, die schon überwiesen, aber ' +
           'noch nicht erfasst ist, zuerst erfassen.'}
     </Confirm>
   )

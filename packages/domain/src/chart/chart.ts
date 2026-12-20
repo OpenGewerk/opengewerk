@@ -357,10 +357,16 @@ export const accountPurposes = [
   'input_vat_standard',
   /** The tax of section 13b the business deducts from what it owes itself (#338). */
   'input_vat_reverse_charge',
+  /** The tax on goods from another country of the EU, deducted from what the business owes (#1325). */
+  'input_vat_acquisition_reduced',
+  'input_vat_acquisition_standard',
   'output_vat_reduced',
   'output_vat_standard',
   /** The tax the business owes for a supply it got under section 13b (#338). */
   'output_vat_reverse_charge',
+  /** The tax the business owes for goods from another country of the EU (#1325). */
+  'output_vat_acquisition_reduced',
+  'output_vat_acquisition_standard',
   'output_vat_not_due_reduced',
   'output_vat_not_due_standard',
   'vat_prepayments',
@@ -370,8 +376,12 @@ export const accountPurposes = [
   'external_services',
   /** Construction work of a subcontractor under section 13b (#338). */
   'construction_reverse_charge',
+  /** A service from another country of the EU, such as software (#1325). */
+  'services_eu',
   'goods_reduced',
   'goods_standard',
+  'goods_acquisition_reduced',
+  'goods_acquisition_standard',
   'bank_charges',
   /** Default interest, the flat sum of section 288 (5) BGB and dunning fees (#328). */
   'interest_income',
@@ -395,9 +405,13 @@ export const accountPurposeLabels: Readonly<Record<AccountPurpose, string>> = {
   input_vat_reduced: 'Vorsteuer 7 %',
   input_vat_standard: 'Vorsteuer 19 %',
   input_vat_reverse_charge: 'Vorsteuer nach § 13b UStG',
+  input_vat_acquisition_reduced: 'Vorsteuer aus Einkauf in der EU 7 %',
+  input_vat_acquisition_standard: 'Vorsteuer aus Einkauf in der EU 19 %',
   output_vat_reduced: 'Umsatzsteuer 7 %',
   output_vat_standard: 'Umsatzsteuer 19 %',
   output_vat_reverse_charge: 'Umsatzsteuer nach § 13b UStG',
+  output_vat_acquisition_reduced: 'Umsatzsteuer aus Einkauf in der EU 7 %',
+  output_vat_acquisition_standard: 'Umsatzsteuer aus Einkauf in der EU 19 %',
   output_vat_not_due_reduced: 'Umsatzsteuer 7 %, noch nicht fällig',
   output_vat_not_due_standard: 'Umsatzsteuer 19 %, noch nicht fällig',
   vat_prepayments: 'Umsatzsteuer-Vorauszahlungen',
@@ -406,8 +420,11 @@ export const accountPurposeLabels: Readonly<Record<AccountPurpose, string>> = {
   private_contributions: 'Privateinlagen',
   external_services: 'Fremdleistungen',
   construction_reverse_charge: 'Bauleistungen nach § 13b UStG',
+  services_eu: 'Leistungen aus der EU',
   goods_reduced: 'Wareneingang 7 %',
   goods_standard: 'Wareneingang 19 %',
+  goods_acquisition_reduced: 'Einkauf in der EU 7 %',
+  goods_acquisition_standard: 'Einkauf in der EU 19 %',
   bank_charges: 'Nebenkosten des Geldverkehrs',
   interest_income: 'Sonstige Zinsen und ähnliche Erträge',
   revenue_tax_free: 'Erlöse steuerfrei',

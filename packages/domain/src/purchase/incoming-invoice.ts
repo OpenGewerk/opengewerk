@@ -45,19 +45,25 @@ export const incomingInvoiceStateLabels: Readonly<Record<IncomingInvoiceState, s
  *
  * - `standard`, `reduced`: shown on the invoice, and deducted (section 15 UStG),
  * - `reverse_charge`: none shown, the business owes it itself and deducts it
- *   as well (section 13b UStG), for a construction work by a subcontractor,
+ *   as well (section 13b (2) UStG), for a construction work by a subcontractor,
+ * - `eu_standard`, `eu_reduced`: goods from another country of the EU, free of
+ *   tax there (#1325): the business owes the tax on the acquisition and
+ *   deducts it (sections 1a and 15 (1) no. 3 UStG). No invoice says the rate,
+ * - `eu_service`: a service from there, such as software, under section 13b (1),
  * - `none`: nothing shown and nothing owed: a small business, a tax-free
  *   supply, the zero rate.
  */
-export const incomingTaxes = ['standard', 'reduced', 'reverse_charge', 'none'] as const
+export const incomingTaxes = [
+  'standard',
+  'reduced',
+  'reverse_charge',
+  'eu_standard',
+  'eu_reduced',
+  'eu_service',
+  'none',
+] as const
 
 export type IncomingTax = (typeof incomingTaxes)[number]
-
-/** The two rates of the tax, in basis points. */
-interface TaxRates {
-  readonly standard: number
-  readonly reduced: number
-}
 
 /**
  * The tax of a part in words, with the figure of the rates it goes by
@@ -76,9 +82,47 @@ export function incomingTaxLabel(tax: IncomingTax, rates: TaxRates | null): stri
       return rate(tax)
     case 'reverse_charge':
       return '§ 13b UStG, wir schulden die Steuer'
+    case 'eu_standard':
+      return `EU-Einkauf ${rate('standard')}, wir schulden die Steuer`
+    case 'eu_reduced':
+      return `EU-Einkauf ${rate('reduced')}, wir schulden die Steuer`
+    case 'eu_service':
+      return 'EU-Leistung, wir schulden die Steuer'
     case 'none':
       return 'Keine Umsatzsteuer'
   }
+}
+
+/** The taxes no invoice shows, for the business owes them itself, with the rate of each. */
+export const ownTaxRates = {
+  reverse_charge: 'standard',
+  eu_standard: 'standard',
+  eu_reduced: 'reduced',
+  eu_service: 'standard',
+} as const satisfies Partial<Record<IncomingTax, 'standard' | 'reduced'>>
+
+export type OwnTax = keyof typeof ownTaxRates
+
+export const ownTaxes = Object.keys(ownTaxRates) as readonly OwnTax[]
+
+export function isOwnTax(tax: IncomingTax): tax is OwnTax {
+  return tax in ownTaxRates
+}
+
+/** The rates of a day, in basis points. */
+export interface TaxRates {
+  readonly standard: number
+  readonly reduced: number
+}
+
+/** What the business owes itself for a part of an invoice. */
+export function ownTaxCents(
+  position: Pick<IncomingPosition, 'tax' | 'netCents'>,
+  rates: TaxRates,
+): number {
+  return isOwnTax(position.tax)
+    ? Math.round((position.netCents * rates[ownTaxRates[position.tax]]) / 10_000)
+    : 0
 }
 
 /** A part of an invoice: one account, one tax, and the job it belongs to. */
@@ -86,7 +130,7 @@ export interface IncomingPosition {
   readonly account: string
   readonly tax: IncomingTax
   readonly netCents: number
-  /** As the invoice shows it; nothing for `reverse_charge` and `none`. */
+  /** As the invoice shows it; nothing for what the business owes itself, and for `none`. */
   readonly taxCents: number
   readonly jobId: string | null
 }
@@ -246,6 +290,10 @@ export function incomingInvoiceProblem(
       return 'Nach § 13b UStG weist die Rechnung keine Umsatzsteuer aus. Weist sie eine aus, braucht ihr eine berichtigte.'
     }
 
+    if (isOwnTax(position.tax) && position.taxCents !== 0) {
+      return 'Schuldet der Betrieb die Steuer für einen Einkauf in der EU selbst, weist die Rechnung keine aus. Weist sie eine aus, gehört diese Auswahl nicht dazu.'
+    }
+
     if (position.tax === 'none' && position.taxCents !== 0) {
       return 'Ohne Umsatzsteuer steht auch keine in der Rechnung.'
     }
@@ -289,11 +337,26 @@ export function incomingInvoiceProblem(
   return null
 }
 
+/**
+ * Whether an account is the one for the other tax. DATEV keeps five numbers
+ * for goods at each rate, 3420 to 3424 and 3425 to 3429, and an own account
+ * may have any of them.
+ */
+function isOneOf(account: string, other: string, tax: IncomingTax): boolean {
+  const first = Number(other)
+  const numbers = tax === 'eu_standard' || tax === 'eu_reduced' ? 5 : 1
+
+  return Number(account) >= first && Number(account) < first + numbers
+}
+
 /** The automatic tax an account may have for a part with this tax. */
 const automaticFor: Readonly<Record<IncomingTax, AutomaticTax | null>> = {
   standard: 'input_standard',
   reduced: 'input_reduced',
   reverse_charge: 'input_reverse_charge',
+  eu_standard: 'input_acquisition',
+  eu_reduced: 'input_acquisition',
+  eu_service: 'input_reverse_charge',
   none: null,
 }
 
@@ -315,6 +378,17 @@ const boughtAssets: Readonly<Record<Chart, readonly (readonly [from: string, to:
     ['1000', '1199'],
     ['1900', '1949'],
   ],
+}
+
+/**
+ * The account for the other of two taxes whose automatic is one: goods at the
+ * other rate, and services from the EU beside construction work.
+ */
+const accountOfTheOther: Readonly<Partial<Record<IncomingTax, AccountPurpose>>> = {
+  reverse_charge: 'services_eu',
+  eu_standard: 'goods_acquisition_reduced',
+  eu_reduced: 'goods_acquisition_standard',
+  eu_service: 'construction_reverse_charge',
 }
 
 /**
@@ -349,7 +423,12 @@ export function positionProblem(
 
     const automatic = automaticOf(chart, account, day)
 
-    if (automatic !== null && automatic !== automaticFor[tax]) {
+    const other = accountOfTheOther[tax]
+
+    if (
+      (automatic !== null && automatic !== automaticFor[tax]) ||
+      (other !== undefined && isOneOf(account, accountFor(chart, other, day).number, tax))
+    ) {
       return `Das Konto ${account} rechnet seine Steuer selbst, und zwar eine andere als „${incomingTaxLabel(tax, incomingRatesOn(day))}“.`
     }
   } catch (error) {
@@ -367,6 +446,8 @@ export const inputVatPurposes = [
   'input_vat_standard',
   'input_vat_reduced',
   'input_vat_reverse_charge',
+  'input_vat_acquisition_reduced',
+  'input_vat_acquisition_standard',
 ] as const satisfies readonly AccountPurpose[]
 
 /** The account OpenGewerk proposes for a tax, where it ships one that fits. */
@@ -375,6 +456,9 @@ export function proposedAccount(chart: Chart, tax: IncomingTax, day: IsoDate): s
     standard: 'goods_standard',
     reduced: 'goods_reduced',
     reverse_charge: 'construction_reverse_charge',
+    eu_standard: 'goods_acquisition_standard',
+    eu_reduced: 'goods_acquisition_reduced',
+    eu_service: 'services_eu',
     none: 'external_services',
   }
 
@@ -531,16 +615,15 @@ const neededOnSmall: ReadonlySet<InvoiceParticular> = new Set([
 ])
 
 /**
- * The particulars an invoice lacks. Under section 13b the relief for a small
- * invoice does not hold (section 33 sentence 3 UStDV).
+ * The particulars an invoice lacks. Where the business owes the tax itself the
+ * relief for a small invoice does not hold (section 33 sentence 3 UStDV).
  */
 export function missingParticulars(
   shown: ReadonlySet<InvoiceParticular>,
   grossCents: number,
   positions: readonly Pick<IncomingPosition, 'tax'>[],
 ): readonly InvoiceParticular[] {
-  const small =
-    grossCents <= smallInvoiceCents && positions.every((each) => each.tax !== 'reverse_charge')
+  const small = grossCents <= smallInvoiceCents && positions.every((each) => !isOwnTax(each.tax))
 
   return invoiceParticulars.filter(
     (each) => !shown.has(each) && (!small || neededOnSmall.has(each)),
@@ -605,22 +688,30 @@ export interface IncomingSuggestion {
   readonly notes: readonly string[]
 }
 
+/** The countries of the EU beside Germany, as an invoice writes them (ISO 3166-1). */
+const otherMemberStates: ReadonlySet<string> = new Set(
+  'AT BE BG CY CZ DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK'.split(' '),
+)
+
 /**
- * The tax of one group of EN 16931: S by its rate, AE under section 13b, the
- * others without. Null where it has none here: another rate, and a supply from
- * another country of the EU (K), whose tax the business owes itself (section
- * 1a UStG) and OpenGewerk does not book yet.
+ * The tax of one group of EN 16931: S by its rate, AE under section 13b, from
+ * a seller in another country of the EU as a service from there, K as goods
+ * from there, the others without. Null for a rate that is none here. K says no
+ * rate: the usual one is proposed, with a note.
  */
 function taxOfGroup(
   tax: ReceivedInvoice['taxes'][number],
   rates: { readonly standard: number; readonly reduced: number },
+  sellerCountry: string | null,
 ): IncomingTax | null {
   if (tax.category === 'AE') {
-    return 'reverse_charge'
+    return sellerCountry !== null && otherMemberStates.has(sellerCountry)
+      ? 'eu_service'
+      : 'reverse_charge'
   }
 
   if (tax.category === 'K') {
-    return null
+    return 'eu_standard'
   }
 
   if (tax.category !== 'S') {
@@ -687,7 +778,10 @@ export function suggestionOf(
   invoice: ReceivedInvoice,
   rates: { readonly standard: number; readonly reduced: number },
 ): IncomingSuggestion {
-  const groups = invoice.taxes.map((tax) => ({ tax, kind: taxOfGroup(tax, rates) }))
+  const groups = invoice.taxes.map((tax) => ({
+    tax,
+    kind: taxOfGroup(tax, rates, invoice.seller.country),
+  }))
   const positions = groups.flatMap(({ tax, kind }) =>
     kind === null || tax.taxableCents === null || tax.taxableCents <= 0
       ? []
@@ -717,9 +811,14 @@ export function suggestionOf(
       ? `Die Rechnung lautet auf ${invoice.currency}. OpenGewerk bucht nur in Euro, die Beträge bitte umgerechnet eintragen.`
       : null,
     invoice.taxes.some((tax) => tax.category === 'K')
-      ? 'Die Rechnung kommt aus einem anderen Land der EU und ist dort steuerfrei. Die Erwerbsteuer (§ 1a UStG) schuldet ihr selbst, und OpenGewerk bucht sie noch nicht. So eine Rechnung bitte mit der Steuerberatung klären.'
+      ? 'Die Ware kommt aus einem anderen Land der EU und ist dort steuerfrei. Die Erwerbsteuer (§ 1a UStG) schuldet ihr selbst. Vorgeschlagen ist der allgemeine Steuersatz; gilt für die Ware der ermäßigte, bitte ändern.'
       : null,
-    groups.some(({ tax, kind }) => kind === null && tax.category !== 'K')
+    // The file says the country and not the kind of work: what is done at a
+    // property here falls under section 13b (2), not (1), whoever does it.
+    groups.some(({ kind }) => kind === 'eu_service')
+      ? 'Die Rechnung kommt aus einem anderen Land der EU, vorgeschlagen ist „EU-Leistung“. Geht es um Arbeiten an einem Gebäude oder Grundstück in Deutschland, bitte „§ 13b UStG“ wählen.'
+      : null,
+    groups.some(({ kind }) => kind === null)
       ? 'Ein Steuersatz der Rechnung ist weder der allgemeine noch der ermäßigte. Die Beträge bitte selbst eintragen.'
       : null,
     groups.some(({ tax, kind }) => kind !== null && (tax.taxableCents ?? 0) <= 0)

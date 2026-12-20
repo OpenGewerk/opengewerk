@@ -20,5 +20,5 @@ Hier steht der Gewinn des Betriebs für ein Jahr als Einnahmenüberschussrechnun
 - Steuern vom Einkommen und Spenden haben keine Zeile. Sind sie gebucht, stehen sie unten unter „Ohne Zeile“.
 - Zahlt ein Kunde zu viel oder ohne Rechnung, zählt dieses Guthaben erst mit der Rechnung, der es zugeordnet wird. Steht zum Jahreswechsel eines offen, bitte mit der Steuerberatung klären.
 - Entsteht das Guthaben durch eine Rechnungskorrektur, bleibt das Geld Einnahme, bis es zurückgezahlt oder mit einer anderen Rechnung verrechnet ist.
-- Ausgaben aus der Kasse und die private Nutzung eines Firmenwagens bucht OpenGewerk noch nicht. Beides fehlt hier und gehört von Hand in ELSTER.
+- Eine bar bezahlte Ausgabe steht hier, sobald ihre Rechnung unter [Eingangsrechnungen](/eingangsrechnungen) aus der Kasse bezahlt ist. Die private Nutzung eines Firmenwagens bucht OpenGewerk noch nicht; sie gehört von Hand in ELSTER.
 - Eine GmbH gibt keine EÜR ab, sie bilanziert.

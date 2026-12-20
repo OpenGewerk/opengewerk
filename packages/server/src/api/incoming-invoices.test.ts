@@ -178,7 +178,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await admin.query(
     `begin; set local session_replication_role = replica;
-     delete from incoming_payments; delete from incoming_invoice_positions; delete from incoming_invoices;
+     delete from cash_entries; delete from incoming_payments; delete from incoming_invoice_positions; delete from incoming_invoices;
      delete from journal_lines; delete from journal_entries; delete from journal_periods;
      commit;`,
   )
@@ -708,6 +708,29 @@ describe('an incoming invoice approved', () => {
       '1600': -100_000,
       '1787': -19_000,
       '3120': 100_000,
+    })
+  })
+
+  it('books goods and a service from the EU with the tax the business owes itself (#1325)', async () => {
+    await approved({
+      suppliedOn: '2026-10-05',
+      positions: [
+        part({ account: '3425', tax: 'eu_standard', taxCents: 0 }),
+        part({ account: '3420', tax: 'eu_reduced', netCents: 10_000, taxCents: 0 }),
+        part({ account: '3123', tax: 'eu_service', netCents: 5_900, taxCents: 0 }),
+      ],
+    })
+    expect(await balances()).toEqual({
+      '1572': 700,
+      '1574': 19_000,
+      '1577': 1_121,
+      '1600': -115_900,
+      '1772': -700,
+      '1774': -19_000,
+      '1787': -1_121,
+      '3123': 5_900,
+      '3420': 10_000,
+      '3425': 100_000,
     })
   })
 
@@ -1549,6 +1572,168 @@ describe('the deadline of an invoice to pay', () => {
     )
     await run()
     expect(await found()).toMatchObject({ status: 'open', task: 'open' })
+  })
+})
+
+describe('an invoice paid out of the cash', () => {
+  const cash = (cents: number, on = '2026-11-01') =>
+    call('post', '/cash-book', 201, {
+      key: newId<'cash-entry'>(),
+      kind: 'contribution',
+      on,
+      amountCents: cents,
+      text: '',
+    })
+  const pay = (id: string, status: number, change: Body = {}, who?: string) =>
+    call(
+      'post',
+      `/incoming-invoices/${id}/payments`,
+      status,
+      { version: 2, paidOn: '2026-11-02', amountCents: 119_000, from: 'cash', ...change },
+      ...(who === undefined ? [] : [who]),
+    )
+  const book = async (month = '2026-11') =>
+    (await call('get', `/cash-book?month=${month}`, 200)) as {
+      lines: Body[]
+      todayCents: number
+    }
+
+  it('stands in the cash book with the supplier and its number, and in no bank', async () => {
+    await cash(150_000)
+
+    const { id } = await approved()
+
+    await pay(id, 201)
+    expect((await book()).lines).toMatchObject([
+      { number: 1, kind: 'contribution' },
+      {
+        number: 2,
+        kind: 'supplier',
+        on: '2026-11-02',
+        amountCents: -119_000,
+        balanceCents: 31_000,
+        invoiceNumber: 'R-4711',
+        supplierName: 'Elektro Großhandel Müller',
+      },
+    ])
+    expect(await balances()).toMatchObject({ '1000': 31_000, '1576': 19_000, '3400': 100_000 })
+    expect((await balances())['1200']).toBeUndefined()
+    expect(await one(id)).toMatchObject({ openCents: 0, payments: [{ cashNumber: 2 }] })
+  })
+
+  it('is refused with what the cash holds, and nothing is paid', async () => {
+    await cash(100_000)
+
+    const { id } = await approved()
+
+    expect(said(await pay(id, 422))).toMatch(/am 02\.11\.2026 unter null.*1\.000,00\s€ darin/)
+    expect(await one(id)).toMatchObject({ openCents: 119_000, payments: [], version: 2 })
+    expect((await book()).lines).toHaveLength(1)
+    expect(said(await pay(id, 422, { from: 'till' }))).toContain('über die Bank oder aus der Kasse')
+  })
+
+  it('takes the discount of its day, and goes back by its line alone', async () => {
+    await cash(150_000, '2026-10-01')
+
+    const { id } = await approved()
+    const payment = await pay(id, 201, {
+      paidOn: '2026-10-09',
+      amountCents: 116_620,
+      discountCents: 2_380,
+    })
+    const line = (await book('2026-10')).lines[1] as { id: string; amountCents: number }
+
+    expect(line.amountCents).toBe(-116_620)
+    expect(
+      said(
+        await call(
+          'post',
+          `/incoming-invoices/${id}/payments/${String(payment['id'])}/cancellation`,
+          422,
+        ),
+      ),
+    ).toContain('im Kassenbuch, mit der Zeile Nr. 2')
+
+    await call('post', `/cash-book/${line.id}/reversal`, 201)
+    expect((await book()).todayCents).toBe(150_000)
+    expect(await balances()).toMatchObject({ '1000': 150_000, '1600': -119_000, '3400': 100_000 })
+
+    const open = await one(id)
+
+    expect(open).toMatchObject({ openCents: 119_000, payments: [{ cancelledBy: 'test' }] })
+
+    // The account moves on the day of the line that takes it back.
+    const { rows } = await admin.query<{ same: boolean }>(
+      `select bool_and(j.booked_on = c."on") as same
+         from cash_entries c, journal_entries j
+        where c.kind = 'reversal' and j.kind = 'reversal'`,
+    )
+
+    expect(rows).toEqual([{ same: true }])
+  })
+
+  it('brings the money of a credit note into the cash', async () => {
+    const { id } = await approved({ creditNote: true, discounts: [] })
+
+    await pay(id, 201)
+    expect((await book()).lines).toMatchObject([{ kind: 'supplier', amountCents: 119_000 }])
+  })
+
+  it('is let through and paid in one step by whoever may do both, or not at all', async () => {
+    await cash(100_000)
+
+    const { id } = await entered()
+    const step = { version: 1, approve: true }
+
+    await pay(id, 403, step, office)
+    expect(said(await pay(id, 422, step))).toContain('unter null')
+    // Too little in the cash: not let through either.
+    expect(await one(id)).toMatchObject({ state: 'entered', version: 1 })
+    await cash(50_000)
+    await pay(id, 201, step)
+    expect(await one(id)).toMatchObject({ state: 'approved', openCents: 0, decidedBy: 'test' })
+    expect((await book()).lines).toHaveLength(3)
+  })
+
+  it('stays in the cash book while a later payment holds the discount it had left out', async () => {
+    await cash(150_000)
+
+    const { id } = await approved()
+    const paidOn = '2026-10-12'
+
+    await cash(50_000, paidOn)
+    await pay(id, 201, { paidOn, amountCents: 50_000, discountCents: 0 })
+    await pay(id, 201, {
+      version: 3,
+      paidOn,
+      amountCents: 66_620,
+      discountCents: 2_380,
+      from: 'bank',
+    })
+
+    const line = (await book('2026-10')).lines.find((each) => each['kind'] === 'supplier')
+
+    expect(said(await call('post', `/cash-book/${String(line?.['id'])}/reversal`, 422))).toContain(
+      'zuerst die andere stornieren',
+    )
+    expect(await one(id)).toMatchObject({ openCents: 0 })
+  })
+
+  it('is paid once, where two pay it at the same moment', async () => {
+    await cash(300_000)
+
+    const { id } = await approved()
+    const answers = await Promise.all(
+      [1, 2].map(() =>
+        request(app.getHttpServer())
+          .post(`/incoming-invoices/${id}/payments`)
+          .set('x-test-identity', owner)
+          .send({ version: 2, paidOn: '2026-11-02', amountCents: 119_000, from: 'cash' }),
+      ),
+    )
+
+    expect(answers.map(({ status }) => status).sort()).toEqual([201, 409])
+    expect((await book()).lines).toHaveLength(2)
   })
 })
 

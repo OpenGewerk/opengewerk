@@ -27,6 +27,7 @@ export const cashEntryKinds = [
   'from_bank',
   'to_bank',
   'handover',
+  'supplier',
   'reversal',
 ] as const
 
@@ -40,12 +41,14 @@ export const cashEntryKindLabels: Readonly<Record<CashEntryKind, string>> = {
   from_bank: 'Abhebung von der Bank',
   to_bank: 'Einzahlung auf die Bank',
   handover: 'Geld vom Monteur',
+  supplier: 'Rechnung eines Lieferanten',
   reversal: 'Storno',
 }
 
 /**
  * The kinds the office writes with the form. Money from a technician comes
- * with the note it takes, and a reversal with the line it cancels.
+ * with the note it takes, what a supplier got with the payment of his invoice
+ * (#1324), and a reversal with the line it cancels.
  */
 export const writtenCashEntryKinds = [
   'invoice',
@@ -59,7 +62,7 @@ export const writtenCashEntryKinds = [
 export type WrittenCashEntryKind = (typeof writtenCashEntryKinds)[number]
 
 /** Whether a kind puts money into the cash or takes it out. */
-export function cashEntryTakesOut(kind: Exclude<CashEntryKind, 'reversal'>): boolean {
+export function cashEntryTakesOut(kind: WrittenCashEntryKind): boolean {
   return kind === 'withdrawal' || kind === 'to_bank'
 }
 
@@ -106,6 +109,8 @@ export interface CashEntry {
   readonly paymentId: string | null
   /** The note of the technician the money came with. */
   readonly noteId: string | null
+  /** The payment of a supplier's invoice the line is part of (#1324). */
+  readonly incomingPaymentId: string | null
   /** The customer a line without an invoice is about (#1291). */
   readonly customerId: string | null
   /** The line a reversal cancels, and the one that cancelled this line. */
@@ -120,7 +125,7 @@ export interface CashMovement {
 }
 
 /**
- * The first day on which the cash would hold less than nothing after one of
+ * The first moment the cash would hold less than nothing, after one of
  * its movements, or null when there is none. The days in any order; within a
  * day the movements in the order the book counts them, the openings first and
  * then the lines by number, a new line last. The book shows the balance after
@@ -129,27 +134,41 @@ export interface CashMovement {
  * With `added`, the movements a write adds among them: judged is only what
  * comes from the first of them on, so that a balance below nothing from
  * earlier openings in the journal, which the book took over as they were,
- * holds no new line up that leaves it no worse.
+ * holds no new line up that leaves it no worse. `withoutCents` is what the
+ * cash holds at that moment without them.
  */
-export function firstDayBelowNothing(
+export function firstBelowNothing(
   movements: readonly CashMovement[],
   added?: ReadonlySet<CashMovement>,
-): IsoDate | null {
+): { readonly on: IsoDate; readonly withoutCents: number } | null {
   // Sorted by day only: a stable sort keeps the order within a day.
   const ordered = [...movements].sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0))
   let balance = 0
+  let addedCents = 0
   let judged = added === undefined
 
   for (const movement of ordered) {
     balance += movement.amountCents
-    judged ||= added?.has(movement) === true
+
+    if (added?.has(movement) === true) {
+      addedCents += movement.amountCents
+      judged = true
+    }
 
     if (judged && balance < 0) {
-      return movement.on
+      return { on: movement.on, withoutCents: balance - addedCents }
     }
   }
 
   return null
+}
+
+/** The day of `firstBelowNothing` alone. */
+export function firstDayBelowNothing(
+  movements: readonly CashMovement[],
+  added?: ReadonlySet<CashMovement>,
+): IsoDate | null {
+  return firstBelowNothing(movements, added)?.on ?? null
 }
 
 /** The balance after the movements up to and including a day. */

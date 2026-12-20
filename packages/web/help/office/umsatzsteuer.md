@@ -18,7 +18,7 @@ Hier stehen die Umsatzsteuer-Voranmeldungen des Betriebs, Feld für Feld wie im 
 - Zeiträume vor der ersten Buchung im Journal kommen aus der bisherigen Buchhaltung. Sie stehen ohne Mahnung in der Liste. Beginnt das Journal mitten in einem Zeitraum, sagt die Seite, ab welchem Tag.
 - „Abgabe vermerken“ lässt sich nicht zurücknehmen. Was danach noch für diesen Zeitraum kommt, bucht OpenGewerk in den ersten offenen Monat.
 - Die Sondervorauszahlung für die Dauerfristverlängerung wird in der letzten Voranmeldung des Jahres angerechnet, für die sie gilt, meist im Dezember, in Kennzahl 39. Sie wird jedes Jahr neu berechnet und deshalb jedes Jahr neu eingetragen. Wer die Verlängerung mitten im Jahr aufgibt, trägt ein, ab wann; dann rechnet die letzte Voranmeldung davor an.
-- Ein Kleinunternehmer gibt in der Regel keine Voranmeldung ab. Schuldet er selbst Steuer, etwa nach § 13b UStG für einen Subunternehmer, muss er es doch.
+- Ein Kleinunternehmer gibt in der Regel keine Voranmeldung ab. Schuldet er selbst Steuer, etwa nach § 13b UStG für einen Subunternehmer oder für einen Einkauf in der EU, muss er es doch.
 - Für manche Beträge kennt OpenGewerk die Zeile nicht, zum Beispiel für steuerfreie Bareinnahmen. Sie stehen dann in einem Hinweis über den Zeilen und gehören von Hand an ihre Stelle.
-- Den Einkauf in der EU (innergemeinschaftlicher Erwerb) bucht OpenGewerk noch nicht. Er fehlt in der Voranmeldung.
+- Einkäufe in der EU stehen in eigenen Zeilen: Ware bei den Kennzahlen 89 und 93, Leistungen bei 46 und 47. Die Vorsteuer dazu steht bei 61 und 67. Neufahrzeuge und Photovoltaik zum Nullsteuersatz aus der EU kennt OpenGewerk noch nicht.
 - Kommt in ELSTER noch etwas von Hand dazu, hält „Abgabe vermerken“ trotzdem nur die Werte von hier fest. Die übertragene Anmeldung bitte aufheben.

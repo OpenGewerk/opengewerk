@@ -50,6 +50,8 @@ export interface IncomingPaymentView {
   readonly amountCents: number
   readonly discountCents: number
   readonly cancelledAt: string | null
+  /** The line of the cash book, for one that was paid out of the cash (#1324). */
+  readonly cashNumber: number | null
 }
 
 export interface IncomingInvoiceView extends IncomingInvoiceRow {
@@ -203,6 +205,9 @@ export function payIncomingInvoice(
     readonly paidOn: string
     readonly amountCents: number
     readonly discountCents: number
+    readonly from: 'bank' | 'cash'
+    /** Lets the invoice through in the same step (#1324). */
+    readonly approve?: true
   },
 ): Promise<unknown> {
   return request(`${one(id)}/payments`, { method: 'POST', body: JSON.stringify(payment) })

@@ -87,11 +87,16 @@ export interface VatPeriodAmounts {
   readonly outputTaxCents: number
   /** How many taxes it is the sum of, each rounded to the cent: one per booking and rate. */
   readonly roundedTaxes: number
-  /** Work the business owes the tax for itself (section 13b (5) UStG). */
+  /** Work the business owes the tax for itself (section 13b (2) and (5) UStG). */
   readonly recipient: { readonly netCents: number; readonly taxCents: number }
+  /** Services from another country of the EU, as well (section 13b (1) UStG, #1325). */
+  readonly service: { readonly netCents: number; readonly taxCents: number }
+  /** Goods from another country of the EU, net by rate (section 1a UStG, #1325). */
+  readonly acquired: { readonly standard: number; readonly reduced: number }
   /** Input tax of invoices, and that of the work under section 13b. */
   readonly inputTaxCents: number
   readonly recipientInputTaxCents: number
+  readonly acquiredInputTaxCents: number
   /** The special prepayment set off in the last period of the year (section 48 (4) UStDV). */
   readonly specialPrepaymentCents: number
   /** Amounts on accounts the return has no place for yet, by group. */
@@ -147,7 +152,12 @@ export function vatReturnOf(form: VatForm, amounts: VatPeriodAmounts): VatReturn
 
   bases.set('84', amounts.recipient.netCents)
   taxes.set('85', amounts.recipient.taxCents)
+  bases.set('46', amounts.service.netCents)
+  taxes.set('47', amounts.service.taxCents)
+  bases.set('89', amounts.acquired.standard)
+  bases.set('93', amounts.acquired.reduced)
   taxes.set('66', amounts.inputTaxCents)
+  taxes.set('61', amounts.acquiredInputTaxCents)
   taxes.set('67', amounts.recipientInputTaxCents)
   taxes.set('39', amounts.specialPrepaymentCents)
 

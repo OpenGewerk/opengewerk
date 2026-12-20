@@ -1,7 +1,14 @@
 import type { IsoDate } from '@opengewerk/platform-domain'
 
 import { accountFor, type AccountPurpose, type Chart } from '../chart/chart.js'
-import type { IncomingPosition, IncomingTax } from '../purchase/incoming-invoice.js'
+import {
+  type IncomingPosition,
+  type IncomingTax,
+  isOwnTax,
+  type OwnTax,
+  ownTaxCents,
+  type TaxRates,
+} from '../purchase/incoming-invoice.js'
 import { type JournalEntryDraft, type JournalLine, journalTextLength } from './journal.js'
 
 /**
@@ -32,20 +39,25 @@ export function purchaseBookingDay(invoice: {
 }
 
 /**
- * The day the tax under section 13b arises that the business owes itself: with
- * the invoice, and no later than the end of the month after the one of the
- * supply (section 13b (2) UStG). When the invoice came does not matter, for it
- * is deducted without one (section 15 (1) sentence 1 no. 4 UStG). An invoice
- * written before the supply counts from the supply.
+ * The day the tax arises that the business owes itself: with the invoice, and
+ * no later than the end of the month after the one of the supply (section 13b
+ * (2) UStG, and section 13 (1) no. 6 UStG for goods from the EU). When the
+ * invoice came does not matter, for it is deducted without one (section 15 (1)
+ * sentence 1 nos. 3 and 4 UStG). An invoice written before the supply counts
+ * from the supply, and so does a service from the EU whenever it was billed
+ * (section 13b (1) UStG), and what is billed with it.
  */
-export function ownTaxDay(invoice: {
-  readonly issuedOn: IsoDate
-  readonly suppliedOn: IsoDate | null
-}): IsoDate {
+export function ownTaxDay(
+  invoice: {
+    readonly issuedOn: IsoDate
+    readonly suppliedOn: IsoDate | null
+  },
+  positions: readonly Pick<IncomingPosition, 'tax'>[],
+): IsoDate {
   const { issuedOn } = invoice
   const suppliedOn = invoice.suppliedOn ?? issuedOn
 
-  if (issuedOn <= suppliedOn) {
+  if (issuedOn <= suppliedOn || positions.some((each) => each.tax === 'eu_service')) {
     return suppliedOn
   }
 
@@ -60,8 +72,21 @@ const inputVatOf: Readonly<Record<IncomingTax, AccountPurpose | null>> = {
   standard: 'input_vat_standard',
   reduced: 'input_vat_reduced',
   reverse_charge: 'input_vat_reverse_charge',
+  eu_standard: 'input_vat_acquisition_standard',
+  eu_reduced: 'input_vat_acquisition_reduced',
+  eu_service: 'input_vat_reverse_charge',
   none: null,
 }
+
+/** The account for what the business owes itself. */
+export const ownTaxPurposes: Readonly<Record<OwnTax, AccountPurpose>> = {
+  reverse_charge: 'output_vat_reverse_charge',
+  eu_standard: 'output_vat_acquisition_standard',
+  eu_reduced: 'output_vat_acquisition_reduced',
+  eu_service: 'output_vat_reverse_charge',
+}
+
+const isAcquisition = (tax: IncomingTax) => tax === 'eu_standard' || tax === 'eu_reduced'
 
 interface Booked {
   readonly bookedOn: IsoDate
@@ -102,14 +127,14 @@ function textOf(label: string, number: string): string {
  * lessens what was bought and the tax that was deducted (section 17 UStG).
  *
  * Where the business deducts no tax, as a small business itself, the tax it
- * pays is part of what it paid for; under section 13b it then owes the tax
- * and has nothing to set against it. `withheld` does the same to the tax the
+ * pays is part of what it paid for; the tax it owes itself it then owes and
+ * has nothing to set against it. `withheld` does the same to the tax the
  * invoice shows alone: that one is deducted only with an invoice that shows
- * what it has to (section 15 (1) sentence 1 no. 1 UStG), the one under section
- * 13b without any.
+ * what it has to (section 15 (1) sentence 1 no. 1 UStG), the one it owes
+ * itself without any (nos. 3 and 4).
  *
- * `part` is what of it is booked: what the supplier asks for, the tax under
- * section 13b that goes with it, or both at once.
+ * `part` is what of it is booked: what the supplier asks for, the tax the
+ * business owes itself that goes with it, or both at once.
  */
 function bookParts(
   balance: Balance,
@@ -117,25 +142,19 @@ function bookParts(
   day: IsoDate,
   positions: readonly IncomingPosition[],
   sign: 1 | -1,
-  options: {
-    readonly deducts: boolean
-    readonly withheld?: boolean
-    readonly reverseChargeBasisPoints: number
-  },
+  options: { readonly deducts: boolean; readonly withheld?: boolean; readonly rates: TaxRates },
   part: 'both' | 'asked' | 'own_tax' = 'both',
 ): void {
   const account = (purpose: AccountPurpose) => accountFor(chart, purpose, day).number
 
   for (const position of positions) {
-    const own = position.tax === 'reverse_charge'
+    const own = isOwnTax(position.tax) ? position.tax : null
     const asked = part === 'own_tax' ? 0 : position.netCents + position.taxCents
-    const owed =
-      own && part !== 'asked'
-        ? Math.round((position.netCents * options.reverseChargeBasisPoints) / 10_000)
-        : 0
-    const tax = own ? owed : part === 'own_tax' ? 0 : position.taxCents
+    const owed = part === 'asked' ? 0 : ownTaxCents(position, options.rates)
+    const tax = own !== null ? owed : part === 'own_tax' ? 0 : position.taxCents
     const vat = inputVatOf[position.tax]
-    const deducted = options.deducts && (own || !options.withheld) && vat !== null ? tax : 0
+    const deducted =
+      options.deducts && (own !== null || !options.withheld) && vat !== null ? tax : 0
 
     balance.add(position.account, sign * (asked + owed - deducted))
 
@@ -143,8 +162,8 @@ function bookParts(
       balance.add(account(vat), sign * deducted)
     }
 
-    if (owed !== 0) {
-      balance.add(account('output_vat_reverse_charge'), -sign * owed)
+    if (own !== null && owed !== 0) {
+      balance.add(account(ownTaxPurposes[own]), -sign * owed)
     }
 
     balance.add(account('payables'), -sign * asked)
@@ -152,8 +171,8 @@ function bookParts(
 }
 
 /**
- * The booking of an approved invoice or credit note. Where the tax under
- * section 13b arises on another day than the invoice is booked on, the two are
+ * The booking of an approved invoice or credit note. Where the tax the business
+ * owes itself arises on another day than the invoice is booked on, the two are
  * bookings of their own: `asked` for the one, `own_tax` for the other.
  */
 export function purchasePosting(
@@ -165,8 +184,8 @@ export function purchasePosting(
     readonly deducts: boolean
     /** Whether the tax the invoice shows waits for an invoice that shows all it has to. */
     readonly withheld?: boolean
-    /** The rate of section 13b on the day, in basis points. */
-    readonly reverseChargeBasisPoints: number
+    /** The rates of the day the tax it owes itself arises. */
+    readonly rates: TaxRates
     readonly part?: 'both' | 'asked' | 'own_tax'
   },
 ): JournalEntryDraft {
@@ -188,7 +207,9 @@ export function purchasePosting(
     documentDate: booked.documentDate,
     text: textOf(
       booked.part === 'own_tax'
-        ? 'Steuer nach § 13b UStG zu'
+        ? booked.positions.some((each) => isOwnTax(each.tax) && !isAcquisition(each.tax))
+          ? 'Steuer nach § 13b UStG zu'
+          : 'Erwerbsteuer zu'
         : booked.creditNote
           ? 'Gutschrift des Lieferanten'
           : 'Eingangsrechnung',
@@ -242,7 +263,7 @@ export function purchasePaymentPosting(
     readonly positions: readonly IncomingPosition[]
     readonly deducts: boolean
     readonly withheld?: boolean
-    readonly reverseChargeBasisPoints: number
+    readonly rates: TaxRates
   },
 ): JournalEntryDraft {
   const account = (purpose: AccountPurpose) => accountFor(chart, purpose, booked.bookedOn).number

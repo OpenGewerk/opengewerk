@@ -126,11 +126,20 @@ const form: IncomingInvoiceForm = {
   ],
   accounts: [
     { number: '3120', name: 'Bauleistungen § 13b', taxes: ['reverse_charge'] },
+    { number: '3425', name: 'Innergemeinschaftlicher Erwerb 19 %', taxes: ['eu_standard'] },
     { number: '3300', name: 'Wareneingang 7 %', taxes: ['reduced'] },
     { number: '3400', name: 'Wareneingang 19 %', taxes: ['standard'] },
     { number: '4940', name: 'Zeitschriften, Bücher', taxes: ['standard', 'reduced', 'none'] },
   ],
-  proposed: { standard: '3400', reduced: '3300', reverse_charge: '3120', none: '4940' },
+  proposed: {
+    standard: '3400',
+    reduced: '3300',
+    reverse_charge: '3120',
+    eu_standard: '3425',
+    eu_reduced: '3420',
+    eu_service: '3123',
+    none: '4940',
+  },
   suggestion: null,
 }
 
@@ -405,6 +414,12 @@ describe('entering an invoice', () => {
     )
     expect(screen.getByLabelText<HTMLInputElement>('Steuer').value).toBe('19,02')
 
+    // Goods from the EU (#1325) come without a tax, on the account for them.
+    await person.selectOptions(screen.getByLabelText('Umsatzsteuer'), 'eu_standard')
+    expect(screen.getByLabelText<HTMLInputElement>('Steuer').value).toBe('0,00')
+    expect(screen.getByLabelText<HTMLInputElement>('Steuer').disabled).toBe(true)
+    expect(screen.getByLabelText<HTMLSelectElement>(/^Konto/).value).toBe('3425')
+
     // Under section 13b the invoice shows no tax, and another account takes it.
     await person.selectOptions(screen.getByLabelText('Umsatzsteuer'), 'reverse_charge')
     expect(screen.getByLabelText<HTMLInputElement>('Steuer').value).toBe('0,00')
@@ -625,6 +640,7 @@ describe('an invoice of a supplier', () => {
     expect(amount.value).toBe('152,45')
     await person.click(dialog.getByRole('checkbox'))
     expect(await book()).toEqual({
+      from: 'bank',
       version: 3,
       paidOn: '2026-10-19',
       amountCents: 14_940,
@@ -671,6 +687,7 @@ describe('an invoice of a supplier', () => {
     await person.clear(amount)
     await person.type(amount, '100')
     expect(await book()).toEqual({
+      from: 'bank',
       version: 3,
       paidOn: '2026-10-12',
       amountCents: 10_000,
@@ -716,6 +733,7 @@ describe('an invoice of a supplier', () => {
           amountCents: 14_940,
           discountCents: 0,
           cancelledAt: null,
+          cashNumber: null,
         },
       ],
     })
@@ -732,6 +750,7 @@ describe('an invoice of a supplier', () => {
       amountCents: 10_000,
       discountCents,
       cancelledAt,
+      cashNumber: null,
     })
     const { amount } = await paying('2026-10-12', {
       openCents: 5_245,
@@ -746,6 +765,78 @@ describe('an invoice of a supplier', () => {
     serverSays('GET', '/incoming-invoices/i-1', { ...view, scanned: false })
     shown(<IncomingInvoiceScreen />)
     expect(await screen.findByText(/nicht auf Viren/)).toBeDefined()
+  })
+
+  it('is paid out of the cash, where its line is then cancelled (#1324)', async () => {
+    const { person, dialog, book } = await paying('2026-10-20')
+
+    await person.selectOptions(dialog.getByLabelText('Bezahlt'), 'cash')
+    expect(dialog.getByText(/Das Kassenbuch bekommt ihre Zeile/)).toBeTruthy()
+    serverSays('GET', '/incoming-invoices/i-1', {
+      ...view,
+      state: 'approved',
+      openCents: 0,
+      version: 4,
+      payments: [
+        {
+          id: 'z-1',
+          paidOn: '2026-10-20',
+          amountCents: 15_245,
+          discountCents: 0,
+          cancelledAt: null,
+          cashNumber: 12,
+        },
+      ],
+    })
+    expect(await book()).toEqual({
+      from: 'cash',
+      version: 3,
+      paidOn: '2026-10-20',
+      amountCents: 15_245,
+      discountCents: 0,
+    })
+
+    const payments = within(await screen.findByRole('list', { name: 'Zahlungen' }))
+
+    expect(payments.getByText(/Nr\. 12/)).toBeTruthy()
+    expect(payments.getByRole('link', { name: 'Kassenbuch' }).getAttribute('href')).toBe(
+      '/kassenbuch',
+    )
+    expect(payments.queryByRole('button')).toBeNull()
+  })
+
+  it('is let through and paid at a counter in one step, by whoever may do both (#1324)', async () => {
+    serverSays('POST', '/incoming-invoices/i-1/payments', { id: 'z-1' }, 201)
+    shown(<IncomingInvoiceScreen />)
+
+    const person = userEvent.setup()
+    const buy = 'Freigeben und bar bezahlen'
+
+    await person.click(await screen.findByRole('button', { name: buy }))
+
+    const dialog = within(await screen.findByRole('dialog', { name: buy }))
+
+    expect(dialog.queryByLabelText('Bezahlt')).toBeNull()
+    // Nothing is paid on it yet, so all of it is open, less the discount of today.
+    expect(dialog.getByLabelText<HTMLInputElement>(/^Betrag in Euro/).value).toBe('149,40')
+    await person.click(dialog.getByRole('button', { name: 'Freigeben und buchen' }))
+    await waitFor(() => {
+      expect(sent('POST', '/incoming-invoices/i-1/payments')).toEqual([
+        {
+          from: 'cash',
+          approve: true,
+          version: 3,
+          paidOn: '2026-10-09',
+          amountCents: 14_940,
+          discountCents: 305,
+        },
+      ])
+    })
+    cleanup()
+    signedInAs(['incoming_invoice.read', 'incoming_invoice.approve'])
+    shown(<IncomingInvoiceScreen />)
+    await screen.findByRole('button', { name: 'Ablehnen' })
+    expect(screen.queryByRole('button', { name: buy })).toBeNull()
   })
 
   it('takes a paper while it waits, and names it', async () => {
@@ -772,7 +863,13 @@ describe('an invoice of a supplier', () => {
     {
       rights: everything,
       state: 'entered' as const,
-      offers: ['Ändern', 'Ablehnen', 'Freigeben und buchen', 'Datei hinzufügen'],
+      offers: [
+        'Ändern',
+        'Ablehnen',
+        'Freigeben und bar bezahlen',
+        'Freigeben und buchen',
+        'Datei hinzufügen',
+      ],
     },
     {
       rights: ['incoming_invoice.read', 'payment.write'],
