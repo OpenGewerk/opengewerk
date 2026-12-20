@@ -24,6 +24,7 @@ import { recordPayment } from '../payments/payments.js'
 import { eraseRecords, erasureReason, finishingLeadersOnly } from '../privacy/erasure.js'
 import { ApiModule } from './api.module.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
+import { holdQuery } from './test-hold.js'
 import { testIdentities as identities } from './test-identity.js'
 import { inTheMorningOf } from '../deadlines/test-clock.js'
 
@@ -1375,6 +1376,48 @@ describe('deleting a customer (#845)', () => {
 
     expect(rows).toEqual([{ automatic: true, created_by: 'lena' }])
     expect(await tracesOf(family)).toEqual(['sites.city', 'sites.designation', 'sites.street'])
+  })
+
+  it('tries a customer again that a job kept from going by itself, once the job is gone (#1330)', async () => {
+    const { customer } = await vossberg()
+    const job = newId<'job'>()
+    // His row stays, emptied: invoices of his are still to be kept.
+    const deleted = async () =>
+      (
+        await admin.query(
+          "select 1 from erasures where kind = 'customer' and record_id = $1 and automatic",
+          [customer],
+        )
+      ).rowCount
+
+    await http().put('/privacy/automations/customer').set('x-test-identity', owner).expect(200)
+
+    // Between the list of what is due and the lock of the customer.
+    const locking = holdQuery(
+      (text, values) =>
+        text.startsWith('select id from customers where id =') && values.includes(customer),
+    )
+    const pass = runDeadlinesOf({ database }, north, inTheMorningOf(today)).then(
+      () => 'went through',
+      (error: unknown) => String(error),
+    )
+
+    await locking.reached
+    await admin.query(
+      `begin; set local app.user_id = 'bruno';
+       insert into jobs (id, tenant_id, customer_id, kind, designation)
+         values ('${job}', '${north}', '${customer}', 'project', 'Doch noch etwas');
+       commit;`,
+    )
+    locking.release()
+    expect(await pass).toContain('Ein Auftrag ist noch offen')
+    expect(await deleted()).toBe(0)
+
+    await admin.query(
+      `begin; set local session_replication_role = replica; delete from jobs where id = '${job}'; commit;`,
+    )
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
+    expect(await deleted()).toBe(1)
   })
 
   // A mail to the customer checks its key onto him with a share lock and then

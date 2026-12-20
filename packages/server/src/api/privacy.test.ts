@@ -392,6 +392,28 @@ describe('deleting what is due (#317)', () => {
     expect(await prospectExists(old)).toBe(false)
   })
 
+  it('waits for the day a lead is due, whatever lead time is set for the kind (#1330)', async () => {
+    const before = new Date('2026-09-20T08:00:00Z')
+
+    await http().put('/privacy/automations/prospect').set('x-test-identity', owner).expect(200)
+    await admin.query(
+      "insert into deadline_settings (tenant_id, kind, lead_days) values ($1, 'privacy.prospect_erasure', 30)",
+      [north],
+    )
+    // Ten days early and within the thirty: nothing happens, and nothing is spent.
+    await runDeadlinesOf({ database }, north, before)
+    expect(await prospectExists(old)).toBe(true)
+
+    const { rows } = await admin.query<{ reminded: string | null }>(
+      'select reminded_for::text as reminded from deadlines where source_id = $1',
+      [old],
+    )
+
+    expect(rows).toEqual([{ reminded: null }])
+    await runDeadlinesOf({ database }, north, morning)
+    expect(await prospectExists(old)).toBe(false)
+  })
+
   it('refuses a lead that became a customer after it fell due, until the next pass lets it drop', async () => {
     await runDeadlinesOf({ database }, north, morning)
     await http()

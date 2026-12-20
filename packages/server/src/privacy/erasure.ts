@@ -169,10 +169,10 @@ export class ErasureRefused extends Error {}
 
 /**
  * A record that is not due as worked out under its lock, though the last pass
- * of the deadlines said so (#1330): a contact came in between, or somebody set
- * more months. By hand a refusal like any other. The pass fails on it, so that
- * its claim of the deadline rolls back: kept, the claim would hold off the
- * deletion for good once the same day is the due one again.
+ * of the deadlines said so (#1330): a contact or a job came in between, or
+ * somebody set more months. By hand a refusal like any other. The pass fails
+ * on it once, so that its claim of the deadline rolls back: kept, the claim
+ * would hold off the deletion for good once the same day is the due one again.
  */
 export class ErasureNotDue extends ErasureRefused {}
 
@@ -334,7 +334,7 @@ async function eraseCustomers(
     const [hold] = standing.holds
 
     if (hold !== undefined) {
-      throw new ErasureRefused(`Ein ausgewählter Kunde bleibt noch: ${customerHoldSentence(hold)}`)
+      throw new ErasureNotDue(`Ein ausgewählter Kunde bleibt noch: ${customerHoldSentence(hold)}`)
     }
 
     const deadline = due.get(key)

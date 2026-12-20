@@ -131,6 +131,7 @@ function bound(
   return {
     database: job.database,
     table: deadlines,
+    waitsForTheDay: (kind) => (kind.actions as readonly string[]).includes('erasure'),
     registry: job.registry ?? deadlineKinds,
     sources: (job.sources ?? deadlineSourceQueries) as Readonly<
       Record<DeadlineKind['source'], SourceQuery<DeadlineValues>>
