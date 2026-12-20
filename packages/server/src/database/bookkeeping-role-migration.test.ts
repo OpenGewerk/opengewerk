@@ -122,11 +122,12 @@ describe('the businesses from before 0187', () => {
 
   it('keep the rows they had as they were, but for what a later migration adds', async () => {
     const rows = await rolesOf(withRoles)
-    // 0196 gives the invoices others write to whoever handles them (#337).
+    // 0196 gives the invoices others write to whoever handles them (#337), and
+    // 0197 their approval to the owner (#338).
     const incoming = ['incoming_invoice.read', 'incoming_invoice.write']
 
     expect(rows.slice(0, 3).map(({ key, rights }) => ({ key, rights }))).toEqual([
-      { key: 'owner', rights: ['journal.read', ...incoming] },
+      { key: 'owner', rights: ['journal.read', ...incoming, 'incoming_invoice.approve'] },
       { key: 'office', rights: ['payment.read', ...incoming] },
       { key: 'technician', rights: ['job.read'] },
     ])

@@ -34,6 +34,8 @@ export interface ReceivedInvoiceRow {
 export interface ReceivedInvoiceView extends ReceivedInvoiceRow {
   readonly findings: readonly InvoiceFinding[]
   readonly fileSha256: string
+  /** The invoice it was entered as (#338), while that one counts. */
+  readonly incomingInvoiceId: string | null
   /** Other invoices of the same seller with the same number. */
   readonly sameNumber: readonly {
     readonly id: string

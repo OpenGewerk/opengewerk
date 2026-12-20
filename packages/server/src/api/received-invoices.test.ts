@@ -17,7 +17,7 @@ import { finalInvoice } from '../documents/test-samples.js'
 import { zugferdPdf } from '../documents/zugferd.js'
 import { ublCreditNote, ublInvoice } from '../purchase/test-received.js'
 import { ApiModule } from './api.module.js'
-import { receivedFileName } from './received-invoices.controller.js'
+import { receivedFileName } from './incoming-file.js'
 import { binary } from './test-binary.js'
 import { as, testIdentities as identities } from './test-identity.js'
 

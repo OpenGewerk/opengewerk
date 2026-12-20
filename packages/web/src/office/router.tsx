@@ -56,6 +56,9 @@ const screens = {
   journal: () => import('./screens/journal.js'),
   openItems: () => import('./screens/open-items.js'),
   cashBook: () => import('./screens/cash-book.js'),
+  incomingInvoice: () => import('./screens/incoming-invoice.js'),
+  incomingInvoiceForm: () => import('./screens/incoming-invoice-form.js'),
+  incomingInvoices: () => import('./screens/incoming-invoices.js'),
   receivedInvoice: () => import('./screens/received-invoice.js'),
   receivedInvoices: () => import('./screens/received-invoices.js'),
   dunning: () => import('./screens/dunning.js'),
@@ -168,6 +171,19 @@ const ChartScreen = lazyRouteComponent(screens.chart, 'ChartScreen')
 const JournalScreen = lazyRouteComponent(screens.journal, 'JournalScreen')
 const OpenItemsScreen = lazyRouteComponent(screens.openItems, 'OpenItemsScreen')
 const CashBookScreen = lazyRouteComponent(screens.cashBook, 'CashBookScreen')
+const IncomingInvoicesScreen = lazyRouteComponent(
+  screens.incomingInvoices,
+  'IncomingInvoicesScreen',
+)
+const IncomingInvoiceScreen = lazyRouteComponent(screens.incomingInvoice, 'IncomingInvoiceScreen')
+const NewIncomingInvoiceScreen = lazyRouteComponent(
+  screens.incomingInvoiceForm,
+  'NewIncomingInvoiceScreen',
+)
+const EditIncomingInvoiceScreen = lazyRouteComponent(
+  screens.incomingInvoiceForm,
+  'EditIncomingInvoiceScreen',
+)
 const ReceivedInvoiceList = lazyRouteComponent(screens.receivedInvoices, 'ReceivedInvoiceList')
 const ReceivedInvoiceScreen = lazyRouteComponent(screens.receivedInvoice, 'ReceivedInvoiceScreen')
 const DunningScreen = lazyRouteComponent(screens.dunning, 'DunningScreen')
@@ -402,15 +418,36 @@ const routes = [
   // The open items (#327), for whoever reads payments; the server's path is /payments.
   createRoute({ getParentRoute: () => office, path: '/offene-posten', component: OpenItemsScreen }),
   createRoute({ getParentRoute: () => office, path: '/kassenbuch', component: CashBookScreen }),
-  // The e-invoices the business received (#337); the server's path is /received-invoices.
+  // What the business owes its suppliers (#338); the server's path is /incoming-invoices.
   createRoute({
     getParentRoute: () => office,
     path: '/eingangsrechnungen',
-    component: ReceivedInvoiceList,
+    component: IncomingInvoicesScreen,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/eingangsrechnungen/neu',
+    component: NewIncomingInvoiceScreen,
   }),
   createRoute({
     getParentRoute: () => office,
     path: '/eingangsrechnungen/$invoiceId',
+    component: IncomingInvoiceScreen,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/eingangsrechnungen/$invoiceId/bearbeiten',
+    component: EditIncomingInvoiceScreen,
+  }),
+  // The e-invoices the business received (#337); the server's path is /received-invoices.
+  createRoute({
+    getParentRoute: () => office,
+    path: '/e-rechnungen',
+    component: ReceivedInvoiceList,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/e-rechnungen/$invoiceId',
     component: ReceivedInvoiceScreen,
   }),
   createRoute({ getParentRoute: () => office, path: '/mahnwesen', component: DunningScreen }),

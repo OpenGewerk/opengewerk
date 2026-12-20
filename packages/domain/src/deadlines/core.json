@@ -219,6 +219,18 @@
       "responsible": "lead",
       "actions": ["task", "reminder"],
       "taskTitle": "Prüfung nach Landesrecht veranlassen: {quelle}"
+    },
+    {
+      "key": "incoming_invoice.payment",
+      "trade": null,
+      "title": "Rechnung eines Lieferanten zahlen",
+      "about": "Kommt aus jeder freigegebenen Eingangsrechnung, auf der noch etwas zu zahlen ist: fällig am letzten Tag mit Skonto, und ist der vorbei, an dem Tag, an dem die Rechnung zu zahlen ist. Rechtzeitig davor entsteht eine Aufgabe, sie zu überweisen. Ist die Zahlung an der Rechnung erfasst oder die Rechnung storniert, entfällt die Frist. Die Frist sieht nur, wer Eingangsrechnungen ansehen darf.",
+      "source": "payable",
+      "intervalDays": null,
+      "leadDays": 3,
+      "responsible": "lead",
+      "actions": ["task"],
+      "taskTitle": "Lieferant bezahlen: {quelle}"
     }
   ]
 }

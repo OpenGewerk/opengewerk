@@ -723,6 +723,10 @@ function AbsencesTable({
                   {absenceStateLabel(absence.kind, absence.state)}
                 </Status>
               </span>
+              <span className="mt-1 block text-[12px]">Zählt als Urlaub: {counted(absence)}</span>
+              {absence.answer ? (
+                <span className="mt-1 block text-[12px]">{`„${absence.answer}“`}</span>
+              ) : null}
               {absence.state === 'requested' && absence.arbitrationAt ? (
                 <span className="mt-1 block text-[12px] text-ink-muted">
                   Schiedsstelle angerufen
@@ -735,8 +739,10 @@ function AbsencesTable({
                     : 'Gilt als bewilligt'}
                 </span>
               ) : null}
+              {absence.state === 'requested' ? tools(absence) : null}
             </>
           ),
+          actions: absence.state === 'requested' ? undefined : tools(absence),
         }))}
         note={
           data.education?.law === null || data.education === undefined

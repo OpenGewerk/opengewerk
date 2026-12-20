@@ -41,6 +41,7 @@ import { grantDeemedEducationLeave } from '../absences/education-leave.js'
 import { forgetEarlierMarks } from '../notifications/infected-file.js'
 import { notifyPush } from '../notifications/occasions.js'
 import { todayInGermany } from '../today.js'
+import { mayAnswer } from './may-answer.js'
 import { deadlineKinds } from './registry.js'
 import { deadlineSourceQueries, type DeadlineValues } from './sources.js'
 
@@ -180,6 +181,7 @@ function bound(
   return {
     database: job.database,
     table: deadlines,
+    mayAnswer,
     waitsForTheDay,
     registry,
     sources: (job.sources ?? deadlineSourceQueries) as Readonly<

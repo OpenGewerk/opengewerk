@@ -6,8 +6,9 @@ import {
 } from '@opengewerk/domain/received-invoice'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import type { TenantId } from '@opengewerk/domain'
-import { and, desc, eq, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 
+import { incomingInvoices } from '../database/schema/incoming-invoices.js'
 import { receivedInvoices } from '../database/schema/received-invoices.js'
 import { type ReadFile, schemaFindings } from './receive-invoice.js'
 
@@ -166,6 +167,8 @@ export async function receivedInvoice(
       readonly findings: readonly InvoiceFinding[]
       readonly fileSha256: string
       readonly sameNumber: readonly SameNumber[]
+      /** The invoice it was entered as (#338), while that one counts. */
+      readonly incomingInvoiceId: string | null
     })
   | null
 > {
@@ -210,5 +213,15 @@ export async function receivedInvoice(
           )
           .orderBy(receivedInvoices.receivedAt)
 
-  return { ...shown, sameNumber }
+  const [entered] = await tx
+    .select({ id: incomingInvoices.id })
+    .from(incomingInvoices)
+    .where(
+      and(
+        eq(incomingInvoices.receivedInvoiceId, row.id),
+        inArray(incomingInvoices.state, ['entered', 'approved']),
+      ),
+    )
+
+  return { ...shown, sameNumber, incomingInvoiceId: entered?.id ?? null }
 }

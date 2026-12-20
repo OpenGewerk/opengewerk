@@ -55,6 +55,8 @@ const screens: Words = {
   prospects: '/leads/',
   // A defect opened from its log (#967).
   defects: '/maengel/',
+  received_invoices: '/e-rechnungen/',
+  incoming_invoices: '/eingangsrechnungen/',
 }
 
 /** The label of the link to a record, "Zum Kunden". */
@@ -64,6 +66,8 @@ const links: Words = {
   installations: 'Zur Anlage',
   jobs: 'Zum Auftrag',
   documents: 'Zum Beleg',
+  received_invoices: 'Zur E-Rechnung',
+  incoming_invoices: 'Zur Eingangsrechnung',
   distribution_boards: 'Zum Verteiler',
   circuits: 'Zum Stromkreis',
   inverters: 'Zum Wechselrichter',
