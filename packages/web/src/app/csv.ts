@@ -3,10 +3,11 @@ export const inCsv = (cents: number): string => (cents / 100).toFixed(2).replace
 
 /**
  * A cell as text, never as a formula: a table program runs what begins with one
- * of these, a name somebody typed included. An amount stays a number.
+ * of these, a name somebody typed included, also behind a line break (OWASP).
+ * An amount stays a number.
  */
 export function csvCell(cell: string): string {
-  return /^[=+\-@\t\r]/.test(cell) && !/^-?\d+(,\d+)?$/.test(cell) ? `'${cell}` : cell
+  return /^[=+\-@\t\r\n]/.test(cell) && !/^-?\d+(,\d+)?$/.test(cell) ? `'${cell}` : cell
 }
 
 /** Rows as a CSV file, the way a table program in German opens it. */

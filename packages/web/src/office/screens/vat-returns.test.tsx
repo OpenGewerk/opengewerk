@@ -262,6 +262,11 @@ describe('the VAT returns of a year', () => {
     signedInAs(['payment.read'])
     shown(<VatReturnsScreen />)
     expect(await screen.findByText(/Sehen können sie Inhaber und Buchhaltung/)).toBeTruthy()
+    // The sentence stands before the rights came in: only once they did, nothing may follow.
+    await waitFor(() => {
+      expect(calls.some((call) => call.path === '/auth/tenants')).toBe(true)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
     expect(calls.some((call) => call.path.startsWith('/vat-returns'))).toBe(false)
   })
 
