@@ -260,6 +260,12 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     about: ['customer', 'person'],
     columns: ['text', 'payment_id', 'customer_id', 'created_by'],
   },
+  // An invoice a supplier wrote (#337) and who took it in. The seller is kept
+  // as a business; a person at it stands in the file, which is kept as it came.
+  received_invoices: {
+    ...ofPerson('created_by'),
+    notPersonal: ['seller_name', 'file_name'],
+  },
   jobs: {
     about: ['customer'],
     columns: ['customer_id', 'site_id', 'installation_id', 'designation', 'description'],

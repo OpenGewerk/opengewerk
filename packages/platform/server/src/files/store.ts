@@ -141,7 +141,13 @@ export class FileStore implements FileStorage {
       await rename(temporary, target)
     } catch (error) {
       await rm(temporary, { force: true })
-      throw error
+
+      // Two puts of the same bytes at once: Windows refuses to move a file
+      // onto one that was just put there. What stands under this name is
+      // complete and has the same content, so there is nothing left to do.
+      if (!(await exists(target))) {
+        throw error
+      }
     }
 
     return blob

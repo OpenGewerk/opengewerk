@@ -56,6 +56,8 @@ const screens = {
   journal: () => import('./screens/journal.js'),
   openItems: () => import('./screens/open-items.js'),
   cashBook: () => import('./screens/cash-book.js'),
+  receivedInvoice: () => import('./screens/received-invoice.js'),
+  receivedInvoices: () => import('./screens/received-invoices.js'),
   dunning: () => import('./screens/dunning.js'),
   dunningLevels: () => import('./screens/dunning-levels.js'),
   letterhead: () => import('./screens/letterhead.js'),
@@ -166,6 +168,8 @@ const ChartScreen = lazyRouteComponent(screens.chart, 'ChartScreen')
 const JournalScreen = lazyRouteComponent(screens.journal, 'JournalScreen')
 const OpenItemsScreen = lazyRouteComponent(screens.openItems, 'OpenItemsScreen')
 const CashBookScreen = lazyRouteComponent(screens.cashBook, 'CashBookScreen')
+const ReceivedInvoiceList = lazyRouteComponent(screens.receivedInvoices, 'ReceivedInvoiceList')
+const ReceivedInvoiceScreen = lazyRouteComponent(screens.receivedInvoice, 'ReceivedInvoiceScreen')
 const DunningScreen = lazyRouteComponent(screens.dunning, 'DunningScreen')
 const TextSnippetScreen = lazyRouteComponent(screens.textSnippets, 'TextSnippetScreen')
 const GridOperatorList = lazyRouteComponent(screens.gridOperators, 'GridOperatorList')
@@ -398,6 +402,17 @@ const routes = [
   // The open items (#327), for whoever reads payments; the server's path is /payments.
   createRoute({ getParentRoute: () => office, path: '/offene-posten', component: OpenItemsScreen }),
   createRoute({ getParentRoute: () => office, path: '/kassenbuch', component: CashBookScreen }),
+  // The e-invoices the business received (#337); the server's path is /received-invoices.
+  createRoute({
+    getParentRoute: () => office,
+    path: '/eingangsrechnungen',
+    component: ReceivedInvoiceList,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/eingangsrechnungen/$invoiceId',
+    component: ReceivedInvoiceScreen,
+  }),
   createRoute({ getParentRoute: () => office, path: '/mahnwesen', component: DunningScreen }),
   createRoute({
     getParentRoute: () => office,

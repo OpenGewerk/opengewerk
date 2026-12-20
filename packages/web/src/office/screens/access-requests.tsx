@@ -24,7 +24,7 @@ import {
   TablePanel,
 } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
-import { type RequestedFile, RequestRefused } from '@opengewerk/platform-web/sync'
+import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import clsx from 'clsx'
@@ -32,6 +32,7 @@ import { Check, Download, Plus, Shield } from 'lucide-react'
 import { type FormEvent, type KeyboardEvent, type ReactNode, useId, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { saveFile } from '../../app/save-file.js'
 import {
   accessRequests,
   accessRequestsKey,
@@ -50,20 +51,6 @@ export const accessNote = `Eine Auskunft gibt es zu einer erfassten Anfrage. Das
 
 function saidWhy(error: unknown, fallback: string): string {
   return error instanceof RequestRefused ? error.message : fallback
-}
-
-/** Hands the file to the browser to save, under the name the server gave it. */
-export function saveFile(file: RequestedFile, fallback: string): void {
-  const address = URL.createObjectURL(file.content)
-  const link = document.createElement('a')
-
-  link.href = address
-  link.download = file.name ?? fallback
-  link.click()
-  // The browser has taken the file once the click is through.
-  setTimeout(() => {
-    URL.revokeObjectURL(address)
-  }, 0)
 }
 
 /** The name of whom a request is about, a link to the file where there is one. */

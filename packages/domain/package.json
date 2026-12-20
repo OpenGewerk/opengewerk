@@ -19,6 +19,10 @@
     "./education-leave": {
       "types": "./dist/education-leave.d.ts",
       "default": "./dist/education-leave.js"
+    },
+    "./received-invoice": {
+      "types": "./dist/received-invoice.d.ts",
+      "default": "./dist/received-invoice.js"
     }
   },
   "scripts": {

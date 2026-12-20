@@ -816,6 +816,13 @@ const crossings: readonly {
             values (${own.tenant}, 93, 'contribution', '2026-09-01', 100, ${other.journalEntry})`,
   },
   {
+    // An e-invoice taken in names the file it came as (#337).
+    key: 'received_invoices_file_in_tenant',
+    write: (own, other) =>
+      sql`insert into received_invoices (tenant_id, file_sha256, file_name, container, syntax, findings)
+            values (${own.tenant}, ${other.fileHash}, 'Rechnung.xml', 'xml', 'ubl', '[]'::jsonb)`,
+  },
+  {
     // The customer a line without an invoice is about (#1291).
     key: 'cash_entries_customer_in_tenant',
     write: (own, other) =>

@@ -66,6 +66,7 @@ import { DocumentFiles } from './document-files.js'
 import { DocumentInstructionsController } from './document-instructions.controller.js'
 import { DunningController } from './dunning.controller.js'
 import { CashBookController, CashNotesController } from './cash-book.controller.js'
+import { ReceivedInvoicesController } from './received-invoices.controller.js'
 import { OpenPaymentsController, PaymentsController } from './payments.controller.js'
 import { DocumentLinesController, DocumentTotalsController } from './document-lines.controller.js'
 import { RecurringInvoicesController } from './recurring-invoices.controller.js'
@@ -401,6 +402,8 @@ export class ApiModule {
         // The cash book of #336.
         CashBookController,
         CashNotesController,
+        // The e-invoices others write to the business (#337).
+        ReceivedInvoicesController,
         ...syncing.controllers,
         SettingsController,
         ReportFieldsController,

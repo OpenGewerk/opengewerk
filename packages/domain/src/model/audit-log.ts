@@ -286,6 +286,8 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   // The cash book of #336: a note by its amount, a line by its number.
   cash_notes: ['amount_cents'],
   cash_entries: ['number'],
+  // An invoice somebody else wrote (#337), by who and its number.
+  received_invoices: ['seller_name', 'number'],
   // A defect by what is wrong, a step by the step (#311).
   defects: ['description'],
   defect_steps: ['step'],

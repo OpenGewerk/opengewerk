@@ -28,11 +28,11 @@ await checkWidths({
    */
   scannedOnly: [[/^\/anlagen\/([^/]+)$/, (id) => `/m/anlagen/${id}`]],
   /**
-   * More kinds of page than the foundation stops at: with the page of the
-   * record of the processing and its dialog (#319) the office has more than
-   * 120, and the walk would stop before the last of them.
+   * More kinds of page than the foundation stops at: with the screens of the
+   * bookkeeping (#337 and what follows it) the office has more than 160, and
+   * the walk would stop before the last of them.
    */
-  mostKinds: 160,
+  mostKinds: 260,
 
   /**
    * The buttons that open a form without an address of its own, or go to one

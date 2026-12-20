@@ -152,6 +152,28 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       created_by: 'Vermerkt von',
     },
   },
+  // An e-invoice received (#337), written once.
+  received_invoices: {
+    label: 'Empfangene E-Rechnung',
+    fields: {
+      file_sha256: 'Prüfsumme der Datei',
+      file_name: 'Dateiname',
+      container: 'Dateiart',
+      syntax: 'Format',
+      type: 'Rechnungsart',
+      number: 'Rechnungsnummer',
+      number_key: 'Rechnungsnummer zum Vergleichen',
+      seller_name: 'Rechnungssteller',
+      seller_key: 'Rechnungssteller zum Vergleichen',
+      issued_on: 'Rechnungsdatum',
+      due_on: 'Fällig am',
+      currency: 'Währung',
+      gross_cents: 'Gesamtbetrag',
+      payable_cents: 'Zahlbetrag',
+      findings: 'Ergebnis der Prüfung',
+      received_at: 'Empfangen am',
+    },
+  },
   customer_dunning: {
     label: 'Mahnart eines Kunden',
     fields: { customer_id: 'Kunde', mode: 'Mahnen' },

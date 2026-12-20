@@ -191,6 +191,7 @@ describe('the navigation of the office', () => {
       // The journal, the owner's alone for now (#321), and the open items (#327).
       'Buchhaltung',
       'Journal',
+      'Eingangsrechnungen',
       'Offene Posten',
       'Kassenbuch',
       'Mahnwesen',
@@ -223,6 +224,7 @@ describe('the navigation of the office', () => {
       'Abwesenheiten',
       // The office reads and records payments (#189), so it keeps the open items (#327).
       'Buchhaltung',
+      'Eingangsrechnungen',
       'Offene Posten',
       'Kassenbuch',
       'Mahnwesen',

@@ -122,6 +122,41 @@ function compiled(): XsdValidator {
   return validator
 }
 
+/** The most faults of the schema named for one file: the first says most of it. */
+const mostFaults = 5
+
+/**
+ * What the schema says against a document, by line, with the names of the
+ * elements and without their namespaces; nothing for one that holds. For the
+ * invoices somebody else wrote (#337), which are kept all the same: the faults
+ * are told and nobody is refused.
+ */
+export function ciiSchemaFaults(document: XmlDocument): readonly string[] {
+  try {
+    compiled().validate(document)
+
+    return []
+  } catch (error) {
+    if (error instanceof XmlValidateError) {
+      return error.details.slice(0, mostFaults).map(
+        (detail) =>
+          // Cut first: the message repeats what the file holds, up to 64 KB.
+          // Cut last by whole characters, half of one being no text.
+          `Zeile ${String(detail.line)}: ${[
+            ...detail.message
+              .slice(0, 1_000)
+              .replace(/\{[^}]*\}/g, '')
+              .trim(),
+          ]
+            .slice(0, 300)
+            .join('')}`,
+      )
+    }
+
+    throw error
+  }
+}
+
 /**
  * Holds an e-invoice against the schema, says what is wrong if anything is,
  * and hands back the checked document the way it is stored: indented, one

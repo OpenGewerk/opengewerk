@@ -69,6 +69,19 @@ describe('the file store', () => {
     expect(everything()).toHaveLength(1)
   })
 
+  it('stores it once when it is put many times in the same moment', async () => {
+    for (let round = 0; round < 10; round += 1) {
+      const bytes = new TextEncoder().encode(`Round ${String(round)}`)
+      const stored = await Promise.all(Array.from({ length: 8 }, () => store.put(bytes)))
+
+      expect(new Set(stored.map((blob) => blob.sha256)).size).toBe(1)
+      await expect(store.get(stored[0]?.sha256 ?? '')).resolves.toEqual(bytes)
+    }
+
+    // No temporary file of a put that came second stays either.
+    expect(everything()).toHaveLength(10)
+  })
+
   it('leaves no temporary file behind', async () => {
     await store.put(contents)
     await store.put(new TextEncoder().encode('ein anderes Dokument'))
