@@ -1143,6 +1143,14 @@ ob alles stimmt, und vor dem Weg zurück notieren, was seitdem dazugekommen ist.
 Rechnungen danach zuerst und in derselben Reihenfolge wieder festschreiben, damit
 jede ihre Nummer zurückbekommt: Der Zähler steht wieder auf dem Stand der Sicherung.
 
+Manches davon kennt die alte Fassung vielleicht noch gar nicht, etwa Buchungen
+von Hand oder vermerkte Voranmeldungen. Es bleibt dann bis zum nächsten Update
+außerhalb von OpenGewerk und wird erst danach wieder eingetragen. Vor dem Weg
+zurück deshalb jede vermerkte Voranmeldung als CSV speichern, Buchungen von Hand
+mit Tag, Konten, Betrag und Text notieren und den jetzigen Stand noch einmal mit
+`backup.sh` sichern, wie unter "Sicherung und Rückspielen". Dieses Archiv gehört
+auf ein anderes Gerät; zurückspielen lässt es sich nur mit der neuen Fassung.
+
 Zurück geht es in dieser Reihenfolge: zuerst die neue Fassung anhalten,
 
 ```bash
