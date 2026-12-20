@@ -17,6 +17,7 @@ import {
 } from '@opengewerk/domain'
 import { discountShares, type IncomingPosition } from '@opengewerk/domain/incoming-invoice'
 import type { TenantTransaction } from '@opengewerk/platform-server'
+import { auditEntries } from '@opengewerk/platform-server/schema'
 import { and, asc, eq, gte, isNotNull, isNull, lte, or, type SQL, sql } from 'drizzle-orm'
 import { alias, type PgColumn } from 'drizzle-orm/pg-core'
 
@@ -320,7 +321,19 @@ export async function givenBackOf(
       ),
     )
     // Here and not below: a Date holds milliseconds, the database more.
-    .orderBy(asc(paymentAllocations.createdAt), asc(paymentAllocations.id))
+    // First its place in the log of the business, written under its chain and so
+    // in the order the writings happened: also for a row from before `asWritten`,
+    // whose time is the start of its transaction and may stand before one that
+    // went first. The first entry only, so that no row comes twice.
+    .orderBy(
+      sql`(select min(${auditEntries.sequence}) from ${auditEntries}
+            where ${auditEntries.tenantId} = ${paymentAllocations.tenantId}
+              and ${auditEntries.tableName} = 'payment_allocations'
+              and ${auditEntries.recordId} = ${paymentAllocations.id}
+              and ${auditEntries.operation} = 'insert') asc nulls last`,
+      asc(paymentAllocations.createdAt),
+      asc(paymentAllocations.id),
+    )
 
   for (const paymentId of paymentIds) {
     const own = rows.filter((row) => row.paymentId === paymentId)

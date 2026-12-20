@@ -319,7 +319,13 @@ describe('the fields of a VAT return', () => {
 
 describe('what goes back at 0 %', () => {
   /** Takes cents off an invoice, on a day. */
-  async function corrected(of: Business, documentId: string, cents: number, on: string) {
+  async function corrected(
+    of: Business,
+    documentId: string,
+    cents: number,
+    on: string,
+    vatRate = 'zero',
+  ) {
     const { id } = (await call('post', `/documents/${documentId}/corrections`, of.office, 201)) as {
       id: string
     }
@@ -330,10 +336,63 @@ describe('what goes back at 0 %', () => {
       quantityMilli: 1000,
       unit: 'flat_rate',
       unitPriceCents: -cents,
-      vatRate: 'zero',
+      vatRate,
     })
     await call('post', `/documents/${id}/issue`, of.office, 201)
   }
+
+  it('gives each refund the releases it used up, also where its time is from before', async () => {
+    const of = await business('Solar Reihenfolge GmbH', { cash: true })
+    const standard = await invoice(of, [{ cents: 10_000 }])
+    const zero = await invoice(of, [{ cents: 10_000, vatRate: 'zero' }])
+    const { payment } = (await call('post', '/payments', of.office, 201, {
+      customerId: of.customer,
+      receivedOn: '2026-10-05',
+      amountCents: 21_900,
+      shares: [
+        { documentId: standard.id, amountCents: 11_900 },
+        { documentId: zero.id, amountCents: 10_000 },
+      ],
+    })) as unknown as { payment: { id: string } }
+
+    await corrected(of, standard.id, 1_000, '2026-10-20', 'standard')
+    await corrected(of, zero.id, 1_000, '2026-10-21')
+    // Used up in this order: the release at 19 % first, then the one at 0 %.
+    await call('post', `/payments/${payment.id}/refunds`, of.office, 201, {
+      amountCents: 1_190,
+      on: '2026-11-03',
+    })
+    await call('post', `/payments/${payment.id}/refunds`, of.office, 201, {
+      amountCents: 1_000,
+      on: '2026-12-03',
+    })
+
+    const months = async () => [await fields(of, '2026-11'), await fields(of, '2026-12')]
+    const asWritten = await months()
+
+    expect(asWritten).toEqual([
+      { 81: -10, 83: -190 },
+      { 87: -10, 83: 0 },
+    ])
+
+    // Stamped as a row from before the time of writing: begun first, written last.
+    const stamping = await admin.connect()
+
+    try {
+      await stamping.query('begin')
+      await stamping.query('set local session_replication_role = replica')
+      await stamping.query(
+        "update payment_allocations set created_at = created_at - interval '1 hour' where payment_id = $1 and kind = 'refund' and allocated_on = '2026-12-03'",
+        [payment.id],
+      )
+      await stamping.query('commit')
+    } finally {
+      await stamping.query('rollback')
+      stamping.release()
+    }
+
+    expect(await months()).toEqual(asWritten)
+  })
 
   it('comes off with a claim it covers as with the money', async () => {
     const of = await business('Solar Forderung GmbH', { cash: true })
