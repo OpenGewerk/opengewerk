@@ -203,6 +203,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   per Push davon erfahren hat, hält die neue Tabelle `infected_file_marks` bis zum nächsten Tag fest, unabhängig von der
   E-Mail und von den Geräten (Migration `0189_infected_file_messages`). Warum: Wer gerade nicht in OpenGewerk schaut,
   erfuhr von einem Fund bisher erst später.
+- An jedem Pull Request steht jetzt, wie viel des Codes die Tests durchlaufen, verglichen mit `main` (#1340). Die CI misst
+  alle sieben Pakete und meldet GitHub einen gemeinsamen Bericht. Warum: Bisher sagte ein grüner Lauf nur, dass die
+  vorhandenen Tests stimmen; dass zu neuem Code gar keiner gehört, fiel erst beim Lesen auf. Gemessen wird in eigenen Jobs
+  neben den Tests, weil das Messen den Code bremst und einige Tests eine Zeitschranke halten. Auf dem eigenen Rechner geht
+  es je Paket mit `--coverage`. Pull Requests aus Forks und von Dependabot bleiben ohne Zahl, ihr Token darf nichts melden.
 
 ### Geändert
 
