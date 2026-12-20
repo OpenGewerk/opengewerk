@@ -245,6 +245,24 @@ interface Job {
   readonly cancelled: boolean
 }
 
+/**
+ * Whether what is paid or granted on an invoice so far carries the tax of each
+ * rate in its proportion, worked out here and not by what splits it: to less
+ * than a cent, so that a share that comes out even is met exactly.
+ */
+function inProportion(billed: BilledAmount, parts: readonly BilledAmount[]): void {
+  const settled = parts.reduce((sum, part) => sum + part.grossCents, 0)
+
+  for (const { rate, taxCents } of billed.byRate) {
+    const taken = parts
+      .flatMap((part) => part.byRate)
+      .filter((each) => each.rate === rate)
+      .reduce((sum, each) => sum + each.taxCents, 0)
+
+    expect(Math.abs(taken - (taxCents * settled) / billed.grossCents)).toBeLessThan(1)
+  }
+}
+
 /** Books a job, and returns what it books with what it adds to what is owed. */
 function bookedJob(chart: Chart, cashAccounting: boolean, job: Job) {
   const drafts: JournalEntryDraft[] = []
@@ -272,6 +290,9 @@ function bookedJob(chart: Chart, cashAccounting: boolean, job: Job) {
     cents: number,
   ): BilledAmount => {
     const split = splitOf(billed, others, cents)
+
+    inProportion(billed, [...others, split])
+
     const withPayment = cashAccounting || kind === 'progress_invoice'
     const booking = allocationBookingOf({
       kind,
@@ -434,6 +455,7 @@ function bookedJob(chart: Chart, cashAccounting: boolean, job: Job) {
       const discount = splitOf(rest, splits, granted)
 
       splits.push(discount)
+      inProportion(rest, splits)
       book(
         combinedPosting(
           null,
@@ -649,6 +671,10 @@ function booksOf({ chart, cashAccounting, jobs, reminders, cash }: Business) {
       if (posting.tax === 'standard' || posting.tax === 'reduced') {
         const tax = taxInGross(amountCents, posting.basisPoints)
 
+        // To the nearest cent of what the rate makes of the gross.
+        expect(
+          Math.abs(tax - (amountCents * posting.basisPoints) / (10_000 + posting.basisPoints)),
+        ).toBeLessThanOrEqual(0.5)
         grow(owed.due, posting.tax, tax)
         grow(owed.revenue, revenueOfRate[posting.tax], amountCents - tax)
         grow(owed.returned, returnedAs[posting.tax], amountCents - tax)

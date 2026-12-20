@@ -74,6 +74,8 @@ const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
   'payment_allocations.returned_split': null,
   // The part of an invoice an allocation of a payment pays (#327), figures and no file.
   'payment_allocations.split': null,
+  // What the files of a month were written with (#348): numbers of the tax firm.
+  'payroll_exports.settings': null,
   // The number of each kind of pay in the payroll program (#348), and no file.
   'payroll_settings.wage_types': null,
   // The protocols of a handover, by their ids.

@@ -370,6 +370,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     'amount_cents',
     'count',
     'salaried',
+    'personnel_number',
   ),
   person_work_states: ofPerson('person_id', 'state'),
   // What the record of the processing says (#319): the business, its data

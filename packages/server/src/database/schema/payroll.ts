@@ -1,4 +1,10 @@
-import { type PayrollKind, payrollKinds, payrollPrograms, type WageTypes } from '@opengewerk/domain'
+import {
+  type PayrollKind,
+  payrollKinds,
+  payrollPrograms,
+  type PayrollSettings,
+  type WageTypes,
+} from '@opengewerk/domain'
 import {
   primaryId,
   reference,
@@ -127,6 +133,8 @@ export const payrollExports = pgTable(
     id: primaryId<'payroll-export'>(),
     ...tenantColumn,
     month: date('month').notNull(),
+    /** What the files were written with, so that they come out the same once it is set otherwise. */
+    settings: jsonb('settings').$type<PayrollSettings>().notNull(),
     ...timestamps,
     ...syncColumns,
   },
@@ -165,6 +173,8 @@ export const payrollLines = pgTable(
     count: integer('count').notNull(),
     /** How the person was paid when it went out, so that a change to it is none to this month. */
     salaried: boolean('salaried').notNull(),
+    /** The number the person had in the program then, for the same reason. */
+    personnelNumber: integer('personnel_number'),
     ...timestamps,
     ...syncColumns,
   },

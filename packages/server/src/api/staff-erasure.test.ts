@@ -2540,6 +2540,65 @@ describe('the file of somebody who left', () => {
     ).toBe(1)
   })
 
+  it('takes out of the log what went before it: a month taken back, a payout and a night taken out again (#348)', async () => {
+    const dennis = await kraft(false)
+    const rows = { old: newId<'person'>(), other: newId<'person'>() }
+    // As the application does it, with the log: written, and gone again.
+    const passing = async (key: string, year: number) => {
+      await admin.query(
+        `insert into payroll_exports (id, tenant_id, month, settings) values ($1, $2, $3, '{}')`,
+        [key, north, `${String(year)}-03-01`],
+      )
+      await admin.query(
+        `insert into payroll_lines (id, tenant_id, export_id, person_id, for_month, kind, on_day, minutes, count, salaried, personnel_number)
+           values ($1, $2, $1, $3, $4, 'sickness', $5, 480, 1, false, 4711)`,
+        [key, north, dennis.person, `${String(year)}-03-01`, `${String(year)}-03-09`],
+      )
+      await admin.query(
+        'insert into overtime_payouts (id, tenant_id, person_id, month, minutes) values ($1, $2, $3, $4, 90)',
+        [key, north, dennis.person, `${String(year)}-03-01`],
+      )
+      await admin.query(
+        'insert into nights_away (id, tenant_id, person_id, night_of) values ($1, $2, $3, $4)',
+        [key, north, dennis.person, `${String(year)}-03-10`],
+      )
+
+      for (const table of ['payroll_lines', 'payroll_exports', 'overtime_payouts', 'nights_away']) {
+        await admin.query(`delete from ${table} where id = $1`, [key])
+      }
+    }
+    // By table, so that none covers for another.
+    const said = async (key: string) => {
+      const { rows: found } = await admin.query<{ table_name: string; n: number }>(
+        `select table_name, count(*)::int as n from audit_entries
+          where table_name in ('payroll_lines', 'overtime_payouts', 'nights_away') and record_id = $1
+            and (old_value is not null or new_value is not null)
+          group by table_name order by table_name`,
+        [key],
+      )
+
+      return found
+    }
+
+    await passing(rows.old, oldYear)
+    // Of a year nothing is left of, so that it is never due itself.
+    await passing(rows.other, oldYear - 1)
+
+    const other = await said(rows.other)
+
+    expect(await said(rows.old)).toHaveLength(3)
+    expect(other).toHaveLength(3)
+
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+    expect(await said(rows.old)).toEqual([])
+    expect(await said(rows.other)).toEqual(other)
+
+    await pass()
+    await erase('person', [dennis.person]).expect(201)
+    expect(await said(rows.other)).toEqual([])
+  })
+
   it('loses the name with the last year, and with it the answer about the place and the name of the account; nothing of the person is left', async () => {
     // Only the old year is kept: nothing came after, no sickness either.
     const dennis = await kraft(false)

@@ -327,7 +327,7 @@ interface Worked {
   readonly view: PayrollMonth
   readonly people: readonly WorkedOut[]
   /** Everybody who was here in the month, also with nothing to tell. */
-  readonly here: readonly Pick<PayrollMember, 'personId' | 'salaried'>[]
+  readonly here: readonly Omit<PayrollMember, 'name'>[]
   readonly settings: PayrollSettings | null
 }
 
@@ -354,7 +354,6 @@ async function timeWithoutFile(
 /** A month as it stands: as it went out, or worked out from what is recorded now. */
 async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): Promise<Worked> {
   const days = daysOfMonth(month)
-  const settings = await settingsOf(tx)
   const exports = await tx
     .select()
     .from(payrollExports)
@@ -362,6 +361,8 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     .limit(120)
   const own = exports.find((each) => each.month === days.from)
   const last = exports[0]
+  // A month that went out keeps what its files were written with.
+  const settings = own?.settings ?? (await settingsOf(tx))
   // The months that went out before, as far back as a change is still told.
   const before = exports
     // A month that went out shows what went out with it, however long ago.
@@ -439,6 +440,8 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
         daysAway: wage?.daysAway ?? [],
       })
     }
+    const ownRow =
+      own && kept.find((row) => row.personId === member.personId && row.exportId === own.id)
     // What went out with this month stands as it went out, whatever came after.
     const corrections =
       own === undefined
@@ -477,7 +480,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     found.push({
       personId: member.personId,
       name: member.name,
-      personnelNumber: member.personnelNumber,
+      personnelNumber: (ownRow ?? member).personnelNumber,
       salaried: salariedIn(month),
       balanceMinutes: balance,
       payoutMinutes: payoutOf(member.personId, month),
@@ -522,7 +525,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
           (each.joinedOn === null || each.joinedOn <= days.to) &&
           (each.leftOn === null || each.leftOn >= days.from),
       )
-      .map(({ personId, salaried }) => ({ personId, salaried })),
+      .map(({ personId, personnelNumber, salaried }) => ({ personId, personnelNumber, salaried })),
     view: {
       month,
       program: settings?.program ?? null,
@@ -598,7 +601,7 @@ export async function exportPayroll(
 ): Promise<void> {
   await holdExports(tx)
 
-  const { view, people: listed, here } = await workedOut(tx, month, today)
+  const { view, settings, people: listed, here } = await workedOut(tx, month, today)
 
   if (view.exported !== null) {
     throw new PayrollRefused('Dieser Monat ist schon übergeben.')
@@ -610,23 +613,28 @@ export async function exportPayroll(
     throw new PayrollRefused(reason)
   }
 
+  if (settings === null) {
+    throw new Error('A month goes out with settings, the gaps were empty.')
+  }
+
   const [made] = await tx
     .insert(payrollExports)
-    .values({ tenantId, month: firstDay(month) })
+    .values({ tenantId, month: firstDay(month), settings })
     .returning({ id: payrollExports.id })
 
   if (made === undefined) {
     throw new Error('The export of the payroll was not written.')
   }
 
-  const rows: (typeof payrollLines.$inferInsert)[] = here.map(({ personId, salaried }) => ({
+  const rows: (typeof payrollLines.$inferInsert)[] = here.map((member) => ({
     tenantId,
     exportId: made.id,
-    personId: personId as PersonId,
+    personId: member.personId as PersonId,
     forMonth: firstDay(month),
     kind: 'person',
     count: 1,
-    salaried,
+    salaried: member.salaried,
+    personnelNumber: member.personnelNumber,
   }))
 
   for (const person of listed) {
@@ -645,6 +653,7 @@ export async function exportPayroll(
           amountCents: line.cents,
           count: line.count,
           salaried: each.salaried,
+          personnelNumber: person.personnelNumber,
         })),
       )
     }

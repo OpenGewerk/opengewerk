@@ -1,7 +1,9 @@
 -- A month for the payroll (#348): which program it goes to and the numbers of
 -- the tax firm there, the number of each person, the overtime paid out, and
 -- each month that went out with its lines, for what changes later is told as
--- a difference to them.
+-- a difference to them. A month that went out keeps the settings and the
+-- numbers of the persons its files were written with: set otherwise later, the
+-- files of that month would no longer be the ones the tax firm has.
 --
 -- A line is written once with its export. The application deletes lines with
 -- the last month taken back and with the year of a person, and changes none.
@@ -30,6 +32,7 @@ CREATE TABLE "payroll_exports" (
 	"id" uuid PRIMARY KEY DEFAULT uuidv7() NOT NULL,
 	"tenant_id" uuid NOT NULL,
 	"month" date NOT NULL,
+	"settings" jsonb NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"version" integer DEFAULT 1 NOT NULL,
@@ -56,6 +59,7 @@ CREATE TABLE "payroll_lines" (
 	"amount_cents" integer DEFAULT 0 NOT NULL,
 	"count" integer NOT NULL,
 	"salaried" boolean NOT NULL,
+	"personnel_number" integer,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"version" integer DEFAULT 1 NOT NULL,

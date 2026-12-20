@@ -101,6 +101,25 @@ describe('the analysis of a month', () => {
     )
   })
 
+  it('names what has no row with the spans it moved in, also where this year has none of it', async () => {
+    answers.set('/monthly-analyses/2026-11', {
+      ...november,
+      outside: [
+        {
+          account: '8500',
+          name: 'Provisionen',
+          cents: { month: 0, before: -12_300, yearBefore: 0, total: -45_600, totalBefore: 0 },
+        },
+      ],
+    })
+    shown()
+    expect(
+      await screen.findByText(
+        /Ohne Zeile: 8500 Provisionen Vormonat 123,00\s€, seit Januar 456,00\s€$/,
+      ),
+    ).toBeTruthy()
+  })
+
   it('has no PDF without a chart, and is asked for by nobody who may not read it', async () => {
     const { unmount } = shown()
 

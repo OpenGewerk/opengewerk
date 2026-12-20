@@ -904,6 +904,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
     label: 'Monat an die Lohnabrechnung',
     fields: {
       month: 'Monat',
+      settings: 'Angaben für das Programm',
     },
   },
   payroll_lines: {
@@ -920,6 +921,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       amount_cents: 'Betrag',
       count: 'Anzahl',
       salaried: 'Gehalt statt Stundenlohn',
+      personnel_number: 'Personalnummer',
     },
   },
   nights_away: {

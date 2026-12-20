@@ -49,7 +49,7 @@ async function tableAfter(
 
     if (there === 'a month that went out') {
       await client.query(
-        "insert into payroll_exports (tenant_id, month) values ($1, '2026-11-01')",
+        "insert into payroll_exports (tenant_id, month, settings) values ($1, '2026-11-01', '{}')",
         [tenant],
       )
     }

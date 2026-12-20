@@ -2283,7 +2283,7 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
     incomingInvoice: await entered('E-1', 'entered', null),
     approvedInvoice,
     payrollExport: await one(
-      "insert into payroll_exports (tenant_id, month) values ($1, '2026-09-01')",
+      "insert into payroll_exports (tenant_id, month, settings) values ($1, '2026-09-01', '{}')",
       [tenant],
     ),
     incomingPayment: await one(

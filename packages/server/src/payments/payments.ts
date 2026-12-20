@@ -761,6 +761,7 @@ async function allocate(
       discountCents,
       discountSplit,
       returnedSplit: returnedSplitOf(returned),
+      ...(returned.length === 0 ? {} : { createdAt: asWritten }),
     })
     .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
@@ -935,6 +936,13 @@ async function returnedOf(
 
   return parts
 }
+
+/**
+ * When an allocation that gives back was written, and not when its request
+ * began: the payment is locked by then, so this runs in the order in which the
+ * releases were used up, which the VAT return goes by (`givenBackOf`).
+ */
+const asWritten = sql<Date>`clock_timestamp()`
 
 /** The parts given back as one, to keep at the allocation; null for none. */
 function returnedSplitOf(parts: readonly ReturnedPart[]): BilledAmount | null {
@@ -1828,6 +1836,7 @@ export async function refundCredit(
       amountCents,
       allocatedOn: on,
       returnedSplit: returnedSplitOf(returned),
+      ...(returned.length === 0 ? {} : { createdAt: asWritten }),
     })
     .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
@@ -1973,6 +1982,7 @@ export async function setOffClaim(
       allocatedOn: on,
       claimPaymentId: claimed.id,
       returnedSplit: returnedSplitOf(returned),
+      ...(returned.length === 0 ? {} : { createdAt: asWritten }),
     })
     .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()

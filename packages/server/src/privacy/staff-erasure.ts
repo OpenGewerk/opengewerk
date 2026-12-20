@@ -400,6 +400,54 @@ async function fileGone(tx: TenantTransaction, personId: string): Promise<boolea
 }
 
 /**
+ * Whose rows can go before their year does (#347, #348): a night or a payout
+ * taken out again, the lines of a month taken back. By table, the field with
+ * the day it counts in.
+ */
+const takenBack: Readonly<Record<string, string>> = {
+  nights_away: 'night_of',
+  overtime_payouts: 'month',
+  payroll_lines: 'for_month',
+}
+
+/**
+ * The rows of a person that went before the deletion came, found by the change
+ * log, which still holds their values: a sickness with its day, the number in
+ * the payroll. Those of a year go with it, and with the name every one there
+ * is, for a year nothing else was left of is never due itself.
+ */
+async function goneBefore(
+  tx: TenantTransaction,
+  personId: string,
+  year: number | null,
+): Promise<StaffTouched[]> {
+  const touched: StaffTouched[] = []
+
+  for (const [table, day] of Object.entries(takenBack)) {
+    const ofYear =
+      year === null
+        ? sql``
+        : sql`and exists (
+            select 1 from audit_entries d
+             where d.tenant_id = p.tenant_id and d.table_name = p.table_name
+               and d.record_id = p.record_id and d.field = ${day}
+               and left(coalesce(d.new_value, d.old_value), 4) = ${String(year)})`
+
+    touched.push(
+      await taken(
+        tx,
+        table,
+        sql`select distinct p.record_id as id from audit_entries p
+             where p.table_name = ${table} and p.field = 'person_id'
+               and coalesce(p.new_value, p.old_value) = ${personId} ${ofYear}`,
+      ),
+    )
+  }
+
+  return touched
+}
+
+/**
  * Takes the name of a person whose file went and of whom no year is kept any
  * more: the empty file keeps its key and the key of the account, and the
  * answers about recording the place go, which nothing needs once no record of
@@ -420,6 +468,7 @@ async function takeName(
                  deleted_at = coalesce(deleted_at, now()), updated_at = now()
            where id = ${personId} returning id`,
     ),
+    ...(await goneBefore(tx, personId, null)),
   ]
 
   if (userId !== null) {
@@ -763,6 +812,7 @@ export async function takeStaffYear(
       'payroll_lines',
       sql`delete from payroll_lines where id = any(${uuids(held.payrollLines)}) returning id`,
     ),
+    ...(await goneBefore(tx, year.personId, year.year)),
   )
 
   // Nothing of the year left that came in after it was read: the year has one

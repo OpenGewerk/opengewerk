@@ -281,6 +281,36 @@ describe('a month', () => {
     await call('get', '/payroll/months/2026-10/files/LODAS_17_2026-10.txt', 404)
   })
 
+  it('that went out is the same file once the program and the numbers are others', async () => {
+    const file = () =>
+      request(app.getHttpServer())
+        .get('/payroll/months/2026-09/files/LODAS_17_2026-09.txt')
+        .set('x-test-identity', office)
+        .expect(200)
+    const { text } = await file()
+
+    await call(
+      'put',
+      '/payroll/settings',
+      204,
+      { program: 'csv', adviserNumber: null, clientNumber: null, wageTypes: {} },
+      owner,
+    )
+    await call('put', `/payroll/people/${jonas}`, 204, { personnelNumber: 2_002 })
+    expect(await month('2026-09')).toMatchObject({
+      program: 'lodas',
+      gaps: [],
+      exported: { files: ['LODAS_17_2026-09.txt'] },
+      person: { personnelNumber: 1_001 },
+    })
+    expect((await file()).text).toBe(text)
+    // What goes out next goes by what holds now.
+    expect((await month('2026-10')).person).toMatchObject({ personnelNumber: 2_002 })
+
+    await call('put', '/payroll/settings', 204, settings, owner)
+    await call('put', `/payroll/people/${jonas}`, 204, { personnelNumber: 1_001 })
+  })
+
   it('that went out stays as it was, and what changes is told with the next one', async () => {
     await absent('sickness', '2026-09-14')
     expect(short((await month('2026-09')).person?.lines)).toEqual([

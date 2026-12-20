@@ -8,6 +8,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { refundCredit } from '../payments/payments.js'
 import { untaxedPaymentsOf } from '../vat-return/due.js'
 import { ApiModule } from './api.module.js'
 import { waitingFor } from './test-hold.js'
@@ -409,6 +410,37 @@ describe('what goes back at 0 %', () => {
       on: '2026-11-03',
     })
     expect(await fields(of, '2026-11')).toEqual({ 87: -1_000, 83: 0 })
+  })
+
+  it('goes by the order the payment was held in, not by the one the requests began in', async () => {
+    const of = await business('Solar Reihenfolge GmbH')
+    const { id } = await invoice(of, [{ cents: 900_000, vatRate: 'zero' }])
+    const { payment } = (await paid(of, id, 900_000, '2026-10-05')) as unknown as {
+      payment: { id: string }
+    }
+
+    await corrected(of, id, 100_000, '2026-10-20')
+    await database.forTenant({ tenantId: of.id, userId: 'test' }, async (tx) => {
+      // This one began first and writes last.
+      await call('post', `/payments/${payment.id}/refunds`, of.office, 201, {
+        amountCents: 10_000,
+        on: '2026-11-03',
+      })
+      await refundCredit(
+        tx,
+        of.id,
+        payment.id,
+        { amountCents: 20_000, on: '2026-11-04' },
+        '2026-11-04' as IsoDate,
+      )
+    })
+
+    const { rows } = await admin.query<{ amount_cents: number }>(
+      "select amount_cents from payment_allocations where payment_id = $1 and kind = 'refund' order by created_at",
+      [payment.id],
+    )
+
+    expect(rows.map((row) => row.amount_cents)).toEqual([10_000, 20_000])
   })
 
   it('counts each part with its own invoice, where one payment paid two', async () => {

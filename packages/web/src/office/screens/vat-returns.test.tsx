@@ -379,6 +379,25 @@ describe('a VAT return', () => {
     expect(sent()[1]).toMatchObject({ figures: view.figures })
   })
 
+  it('shows no figures from before once they could not be read afresh', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={client}>
+        <InRouter>
+          <VatReturnScreen />
+        </InRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('button', { name: 'Als CSV speichern' })
+    serverSays('GET', '/vat-returns/2026-09', { message: 'Der Server antwortet nicht.' }, 500)
+    await act(() => client.invalidateQueries({ queryKey: ['vat-returns'] }))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Als CSV speichern' })).toBeNull()
+    })
+    expect(screen.queryByRole('button', { name: 'Abgabe vermerken' })).toBeNull()
+  })
+
   it('keeps the figures while somebody is in ELSTER, and reads them afresh when opened again', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } })
     const read = () =>
@@ -440,6 +459,16 @@ describe('a VAT return', () => {
       ...view,
       state: 'before',
       bookedSince: '2026-10-05',
+      figures: {
+        form: 'USt 1 A 2026',
+        lines: [],
+        outputTaxCents: 0,
+        inputTaxCents: 0,
+        dueCents: 0,
+        specialPrepaymentCents: 0,
+        payableCents: 0,
+        unplaced: [],
+      },
     })
 
     const { unmount } = shown(<VatReturnScreen />)
