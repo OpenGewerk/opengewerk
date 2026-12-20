@@ -3730,6 +3730,37 @@ async function allocationBooked(tx: TenantTransaction, allocationId: string): Pr
 }
 
 /**
+ * Works out the part of its invoice that payments from before #327 pay where
+ * they stay outside the journal, received before the business chose its chart:
+ * nothing else fills it in, and the income statement counts receipts by it
+ * (#341), whether they are booked or not. Run once per business at the start
+ * of the server, as `bookPendingPayments`; afterwards none is left to find.
+ */
+export async function completeOldSplits(tx: TenantTransaction): Promise<void> {
+  const invoiceIds = await tx
+    .selectDistinct({ id: paymentAllocations.documentId })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(
+      and(
+        eq(payments.journal, 'outside'),
+        isNull(payments.reversedAt),
+        eq(paymentAllocations.kind, 'invoice'),
+        isNull(paymentAllocations.split),
+      ),
+    )
+    .orderBy(asc(paymentAllocations.documentId))
+
+  for (const { id } of invoiceIds) {
+    const invoice = await invoiceFor(tx, id as DocumentId, { lock: true })
+
+    if (typeof invoice !== 'string') {
+      await settledSplits(tx, invoice, await activeAllocationsOf(tx, invoice.id))
+    }
+  }
+}
+
+/**
  * Books the payments of a business that were recorded before #327 once it
  * kept a journal (migration 0167 left them `pending`), and works out the part
  * of its invoice each of their allocations pays. In the order they came in,

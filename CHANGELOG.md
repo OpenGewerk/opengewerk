@@ -47,6 +47,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   sich regelmäßig wiederholen, ordnet OpenGewerk nicht um, Guthaben von Kunden zählen erst mit einer Rechnung, und
   Ausgaben aus der Kasse und die private Nutzung eines Firmenwagens lassen sich noch nicht buchen. Wie
   die Voranmeldung trägt die EÜR „Vorschau, nicht abgabefertig“.
+  Zahlungen, die vor dem Kontenrahmen eingegangen sind, stehen nicht im Journal, zählen hier aber mit; den Teil der
+  Rechnung, den sie bezahlt haben, trägt der erste Start nach dem Update nach.
 - Umsatzsteuer-Voranmeldung aus dem Journal (#342). Bisher rechnete der Betrieb sie außerhalb von OpenGewerk, obwohl
   jede Steuer schon gebucht war. Unter „Umsatzsteuer“ stehen jetzt die Voranmeldungen eines Jahres mit dem Tag, bis zu
   dem sie abzugeben sind, und jede zeigt ihre Beträge so, wie der Vordruck des Finanzamts sie ordnet: Zeile, Kennzahl,

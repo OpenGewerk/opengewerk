@@ -1504,6 +1504,42 @@ describe('a payment from before the open items', () => {
     ).toMatchObject([{ journal: 'booked', split: { grossCents: 100_000 } }])
   })
 
+  it('gets its part worked out where it stays outside the journal, and counts in the EÜR', async () => {
+    const harz = await business('Elektro Harz GmbH', { chart: 'skr03', cash: true })
+    const invoice = await issued(harz)
+    const legacy = newId<'payment'>()
+    const receipts = async () => {
+      const answer = await http()
+        .get(`/income-statements/${today.slice(0, 4)}`)
+        .set('x-test-identity', as(harz.id, 'owner'))
+        .expect(200)
+      const { statement } = answer.body as { statement: { incomeCents: number } }
+
+      return statement.incomeCents
+    }
+
+    // As migration 0167 leaves one received before the chart was chosen.
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 100000, $4, 'outside')`,
+      [legacy, harz.id, harz.customerId, today],
+    )
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ($1, $2, 'invoice', $3, 100000, $4)`,
+      [harz.id, legacy, invoice.id, today],
+    )
+    expect(await receipts()).toBe(0)
+
+    await bookPendingPaymentsEverywhere(database)
+
+    expect(await receipts()).toBe(100_000)
+    expect(await bookingsOfPayment(legacy)).toEqual([])
+    expect(
+      (await admin.query('select journal from payments where id = $1', [legacy])).rows,
+    ).toEqual([{ journal: 'outside' }])
+  })
+
   it('is booked as money in alone when 0167 made it credit, and shows as credit', async () => {
     const east = await business('Elektro Ost GmbH', { chart: 'skr03', cash: true })
     const legacy = newId<'payment'>()

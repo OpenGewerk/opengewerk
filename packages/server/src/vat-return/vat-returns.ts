@@ -333,6 +333,16 @@ export async function fileVatReturn(
   // One filing after the other, and none beside the closing of a month.
   await tx.execute(sql`select lock_journal_year(${tenantId}::uuid, ${period.year})`)
 
+  // Asked for by a page from before the rhythm was changed, it would close its
+  // months and stand in the way of the return that is due.
+  const due = await periodsOf(tx, period.year, await filedIn(tx, period.year))
+
+  if (!due.some((each) => vatPeriodKey(each) === vatPeriodKey(period))) {
+    throw new VatReturnRefused(
+      `${vatPeriodLabel(period)} ist kein Zeitraum, für den dieser Betrieb eine Voranmeldung abgibt. Bitte die Liste neu laden.`,
+    )
+  }
+
   const closed = (await closedPeriodsOf(tx, period.year)).map((row) => row.month)
 
   for (const month of vatPeriodMonths(period).filter((each) => !closed.includes(each.month))) {

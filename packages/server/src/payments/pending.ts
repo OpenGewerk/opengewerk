@@ -1,13 +1,14 @@
 import type { TenantId } from '@opengewerk/domain'
 import { type Database, everyTenant } from '@opengewerk/platform-server'
 
-import { bookPendingPayments } from './payments.js'
+import { bookPendingPayments, completeOldSplits } from './payments.js'
 
 const reason = 'payment.pending'
 
 /**
  * Books the payments recorded before #327 in every business, once, at the
- * start of the server (migration 0167). Each business in a transaction of
+ * start of the server (migration 0167), and completes those that stay outside
+ * the journal. Each business in a transaction of
  * its own, so that one that fails keeps the others from nothing; it is tried
  * again at the next start. Returns the businesses with what each booked.
  */
@@ -21,9 +22,11 @@ export async function bookPendingPaymentsEverywhere(
 
   for (const tenantId of await everyTenant(database)) {
     try {
-      const count = await database.forTenant({ tenantId, reason }, (tx) =>
-        bookPendingPayments(tx, tenantId),
-      )
+      const count = await database.forTenant({ tenantId, reason }, async (tx) => {
+        await completeOldSplits(tx)
+
+        return bookPendingPayments(tx, tenantId)
+      })
 
       if (count > 0) {
         booked.set(tenantId, count)

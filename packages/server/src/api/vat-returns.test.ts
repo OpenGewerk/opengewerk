@@ -604,6 +604,16 @@ describe('a VAT return handed in', () => {
       expect(said(await file({ ...read, figures: other }, 409))).toContain('neu laden')
     }
     expect(await closed(of)).toEqual([])
+    // A month of a business that returns by the quarter, as a page from before would ask.
+    expect(
+      said(
+        await call('post', '/vat-returns/2026-08/filing', of.owner, 422, {
+          filedOn: '2026-10-09',
+          figures: await readOff(of, '2026-08'),
+        }),
+      ),
+    ).toContain('kein Zeitraum')
+    expect(await closed(of)).toEqual([])
 
     expect(await file(read, 201)).toMatchObject({
       state: 'filed',

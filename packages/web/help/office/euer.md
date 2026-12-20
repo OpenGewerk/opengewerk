@@ -10,7 +10,7 @@ Hier steht der Gewinn des Betriebs für ein Jahr als Einnahmenüberschussrechnun
 
 ## Gut zu wissen
 
-- Es zählt der Tag, an dem Geld fließt, nicht der Tag der Rechnung. Eine Rechnung vom Dezember, die im Januar bezahlt wird, steht im neuen Jahr.
+- Es zählt der Tag, an dem Geld fließt, nicht der Tag der Rechnung. Eine Rechnung vom Dezember, die im Januar bezahlt wird, steht im neuen Jahr. Zahlungen von Kunden zählen auch dann, wenn sie vor dem Kontenrahmen eingegangen sind und deshalb nicht im Journal stehen.
 - OpenGewerk schickt nichts an das Finanzamt. Die Auswertung trägt den Hinweis „Vorschau, nicht abgabefertig“, bis eine Steuerberatung sie geprüft hat.
 - Umsatzsteuer, die in den ersten zehn Tagen eines Jahres fällig ist und bezahlt wird, zählt zum Jahr davor (§ 11 EStG). OpenGewerk nimmt das für jede Buchung vom 1. bis 10. Januar an, außer der Betrieb meldet jedes Quartal mit Dauerfristverlängerung voran: Dann ist im Januar nichts fällig. War eine Zahlung schon früher oder erst später fällig, bitte in ELSTER umrechnen.
 - Auch andere Zahlungen, die sich regelmäßig wiederholen, zählen um den Jahreswechsel so, etwa Miete. Die ordnet OpenGewerk nicht von selbst um; bitte in ELSTER berücksichtigen.
