@@ -14,5 +14,9 @@ export default mergeConfig(shared, {
     // file that way, so a silent empty string would turn it into a test that
     // checks nothing and still passes.
     css: true,
+    // The one file that imports the virtual module of the PWA plugin, which
+    // exists only while vite builds. Vitest cannot read it, with a test or
+    // without, and would drop it from the report with an error in the log.
+    coverage: { exclude: ['src/entry/register.ts'] },
   },
 })

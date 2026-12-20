@@ -300,6 +300,195 @@ jobs:
       - name: Bündelbudget je Einstieg
         run: pnpm --filter @opengewerk/web run budget
 
+  # How much of the code the tests run through, for the comparison GitHub
+  # shows at a pull request. Jobs of their own and not a flag on the tests of
+  # the job above: measuring slows the code down, some tests hold a time limit
+  # that is only true without it, and that job is the one a merge waits for.
+  #
+  # Split into parts because the two packages with a database take most of
+  # the time and empty that database before they start. Each part has its own,
+  # so they run side by side and are done when the job above is.
+  #
+  # A pull request from a fork or of Dependabot gets a token that may not
+  # write, so there would be nowhere to send the result.
+  coverage:
+    name: Codeabdeckung (${{ matrix.part }})
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: Server des Fundaments
+            key: platform-server
+            folders: platform/server
+          - part: Server
+            key: server
+            folders: server
+          - part: übrige Pakete
+            key: rest
+            folders: domain gewerke/elektro platform/domain platform/web web
+
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: opengewerk
+          POSTGRES_PASSWORD: opengewerk
+          POSTGRES_DB: opengewerk_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U opengewerk -d opengewerk_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      # The head of the pull request and not the merge commit: GitHub files the
+      # report under the head, and the line numbers have to be those of it.
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: pnpm über Corepack bereitstellen
+        run: corepack enable
+
+      - name: Node einrichten
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Abhängigkeiten installieren
+        run: pnpm install --frozen-lockfile
+
+      - name: Bauen
+        run: pnpm run build
+
+      # Whether the tests pass is what "Typprüfung, Lint und Tests" decides. A
+      # red one here still counts for what it ran through, and a package whose
+      # run broke off has no file for the next step to find.
+      - name: Tests mit Codeabdeckung
+        continue-on-error: true
+        env:
+          DATABASE_URL: postgres://opengewerk:opengewerk@127.0.0.1:5433/opengewerk_test
+          FOLDERS: ${{ matrix.folders }}
+        run: |
+          filters=()
+          for folder in $FOLDERS; do
+            filters+=("--filter=./packages/$folder")
+          done
+          pnpm exec turbo run test --only --continue "${filters[@]}" -- \
+            --coverage --coverage.reporter=text-summary --reporter=default --reporter=blob
+
+      - name: Teilberichte einsammeln
+        env:
+          FOLDERS: ${{ matrix.folders }}
+        run: |
+          mkdir coverage-blobs
+          for folder in $FOLDERS; do
+            cp "packages/$folder/.vitest/blob/blob.json" "coverage-blobs/${folder//\//-}.json"
+          done
+
+      - name: Teilberichte ablegen
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-blobs-${{ matrix.key }}
+          path: coverage-blobs/
+          if-no-files-found: error
+          retention-days: 1
+
+  # One report instead of one per package: a report of a package names its
+  # files from the folder of the package, and src/index.ts exists in several of
+  # them. Merged at the root, the paths are those of the repository.
+  coverage-report:
+    name: Codeabdeckung zusammenführen
+    needs: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: pnpm über Corepack bereitstellen
+        run: corepack enable
+
+      - name: Node einrichten
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Abhängigkeiten installieren
+        run: pnpm install --frozen-lockfile
+
+      - name: Teilberichte holen
+        uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-blobs-*
+          path: coverage-blobs
+          merge-multiple: true
+
+      # A package nobody entered in the matrix above would be missing from the
+      # number without a word.
+      - name: Jedes Paket mit Tests ist dabei
+        run: |
+          missing=0
+          for config in $(git ls-files 'packages/*vitest.config.ts'); do
+            folder=${config#packages/}
+            folder=${folder%/vitest.config.ts}
+            if [ ! -f "coverage-blobs/${folder//\//-}.json" ]; then
+              echo "packages/$folder fehlt im Bericht. Der Ordner gehört in die Matrix des Jobs coverage."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      # Vitest ends with an error here as well when a test was red in one of
+      # the parts, after it has written the report. What counts is the report.
+      - name: Zu einem Bericht zusammenführen
+        run: |
+          pnpm exec vitest --mergeReports=coverage-blobs --reporter=dot --coverage \
+            --coverage.reporter=text-summary --coverage.reporter=cobertura ||
+            test -s coverage/cobertura-coverage.xml
+
+      - name: Bericht ablegen
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: coverage/cobertura-coverage.xml
+          if-no-files-found: error
+          retention-days: 7
+
+  # On its own, because it is the one job here that may write: nothing of the
+  # repository is checked out or run beside that token.
+  coverage-upload:
+    name: Codeabdeckung an GitHub melden
+    needs: coverage-report
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      code-quality: write
+    steps:
+      - name: Bericht holen
+        uses: actions/download-artifact@v8
+        with:
+          name: coverage-report
+
+      - name: Bericht hochladen
+        uses: actions/upload-code-coverage@v1
+        with:
+          file: cobertura-coverage.xml
+          language: TypeScript
+          label: code-coverage/vitest
+
   e-invoice:
     name: E-Rechnung gegen KoSIT und Mustang
     runs-on: ubuntu-latest

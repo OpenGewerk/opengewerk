@@ -14,6 +14,14 @@ pnpm run test
 
 Typprüfung, Lint und Tests laufen über Turborepo und damit über alle Pakete, die Formatierung prüft Prettier über das ganze Repository; `pnpm run format` bringt sie in Ordnung. Dieselben Schritte laufen in der CI. Warum die Werkzeuge so gewählt sind, steht in [ADR 0009](adr/0009-werkzeuge-und-repo-struktur.md).
 
+Wie viel des Codes die Tests durchlaufen, misst Vitest mit `--coverage`, hier für ein Paket:
+
+```bash
+pnpm run test --filter=@opengewerk/domain -- --coverage
+```
+
+Die Tabelle steht danach im Terminal, der Bericht unter `coverage/` im Paket. In der CI misst der Job "Codeabdeckung" alle Pakete, führt ihre Teilberichte zu einem zusammen und meldet ihn an GitHub, das ihn am Pull Request mit `main` vergleicht. Eine Mindestzahl gibt es nicht. Ein roter Test hält diesen Job nicht auf; ob die Tests bestehen, entscheidet "Typprüfung, Lint und Tests". Ein neues Paket mit Tests gehört in die Matrix des Jobs, sonst wird "Codeabdeckung zusammenführen" rot und nennt es.
+
 An der Oberfläche arbeitet man mit zwei Prozessen nebeneinander: der Server auf Port 23700, und daneben
 
 ```bash

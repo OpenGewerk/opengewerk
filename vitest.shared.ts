@@ -11,13 +11,14 @@ export const shared = defineConfig({
     globals: false,
     clearMocks: true,
     // Coverage stays off unless asked for with `--coverage`, so the normal
-    // test run keeps its speed. When asked for, cobertura is the format that
-    // automation reads, and v8 is the engine Node already carries, so no
-    // instrumentation step has to run before the tests do.
+    // test run keeps its speed. The include is what makes a file no test
+    // loads count as uncovered instead of missing from the report; it names
+    // code only, because the data files beside it have no lines to run.
+    // Cobertura is the format GitHub reads, the table is for a person.
     coverage: {
       provider: 'v8',
       reporter: ['text', 'cobertura'],
-      include: ['src/**'],
+      include: ['src/**/*.{ts,tsx}'],
     },
   },
 })
