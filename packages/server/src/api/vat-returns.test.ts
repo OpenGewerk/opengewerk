@@ -1415,6 +1415,14 @@ describe('a VAT return handed in', () => {
       403,
       body,
     )
+    // Who may read but not book would close its months.
+    await call(
+      'post',
+      '/vat-returns/2026-05/filing',
+      JSON.stringify({ userId: 'test', tenantId: of.id, roles: [], rights: ['journal.read'] }),
+      403,
+      body,
+    )
     await call('get', '/vat-returns', of.office, 403)
     await call('get', '/vat-returns/2026-05', of.office, 403)
     await call('post', '/vat-returns/2026-05/filing', of.office, 403, body)

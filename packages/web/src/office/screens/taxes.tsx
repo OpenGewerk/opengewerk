@@ -596,7 +596,7 @@ function ExtensionForm({
   const returned = listed?.some(({ state, setOff }) => state === 'filed' && setOff) === true
   // Nothing typed is no answer yet. A prepayment of 0 € is one.
   const cents = typed.trim() === '' ? 0 : parseEuros(typed)
-  const answered = typed.trim() !== '' || paid !== null
+  const answered = typed.trim() !== ''
   const entering = withPrepayment && answered && (cents ?? 0) !== paid
   const problem =
     withPrepayment && (cents === null || cents < 0)

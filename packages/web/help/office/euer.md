@@ -5,7 +5,7 @@ Hier steht der Gewinn des Betriebs für ein Jahr als Einnahmenüberschussrechnun
 ## Schritt für Schritt
 
 1. Das Jahr oben wählen.
-2. Prüfen, ob alles ohne Rechnung gebucht ist: Löhne, Versicherungen, Bankgebühren, die Umsatzsteuer an das Finanzamt und die Abschreibungen. Das geht im [Journal](/buchungen) mit „Buchung erfassen“, an dem Tag, an dem das Geld fließt.
+2. Prüfen, ob alles ohne Rechnung gebucht ist: Löhne, Versicherungen, Bankgebühren, die Umsatzsteuer an das Finanzamt und die Abschreibungen. Das geht im [Journal](/buchungen) mit „Buchung erfassen“: eine Zahlung an dem Tag, an dem das Geld fließt, eine Abschreibung zum Ende des Jahres, wie unten beschrieben.
 3. In ELSTER die Anlage EÜR desselben Jahres öffnen und die Beträge bei den gleichen Kennzahlen eintragen. Summen und Gewinn müssen am Ende übereinstimmen.
 4. Mit „Als PDF“ oder „Als CSV speichern“ die Zahlen zum Weitergeben mitnehmen. Beide tragen den Hinweis „Vorschau, nicht abgabefertig“.
 

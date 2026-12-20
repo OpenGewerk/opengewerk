@@ -360,6 +360,18 @@ describe('a VAT return', () => {
     expect(text.split('\r\n').filter((row) => row.startsWith('"Hinweis"'))).toHaveLength(1)
   })
 
+  it('puts the amounts without a field into the file, as the screen names them', async () => {
+    const figures = view.figures as NonNullable<typeof view.figures>
+    const text = await csvOf(view, {
+      ...figures,
+      unplaced: [{ label: 'Steuerfreie Umsätze', cents: 12_000 }],
+    }).text()
+
+    expect(text.replaceAll('\u00a0', ' ')).toContain(
+      'Ohne Kennzahl, bitte einer Zeile zuordnen: Steuerfreie Umsätze 120,00 €.',
+    )
+  })
+
   it('puts no note into the file where the screen shows none', async () => {
     expect(
       await csvOf(view, view.figures as NonNullable<typeof view.figures>).text(),

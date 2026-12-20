@@ -859,6 +859,25 @@ describe('the VAT return in advance', () => {
     expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
   })
 
+  it('saves no 0 where somebody only empties the field', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+      period('vat_return.special_prepayment_cents', 90_000),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    await person.clear(section.getByLabelText(/^Sondervorauszahlung 2026/))
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
+  })
+
   it('takes no amount while nobody knows whether a return of the year set one off', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [
@@ -934,6 +953,8 @@ describe('the VAT return in advance', () => {
       { ...period('vat_return.months', 3, '2026-07-01'), validUntil: '2026-11-30' },
       period('vat_return.months', 0, '2026-12-01'),
       period('vat_return.extension', 1, '2026-01-01'),
+      // From October: by the day of September it would stand behind the return.
+      period('vat_return.special_prepayment_cents', 90_000, '2026-10-01'),
     ])
     const listed = (key: string, until: string, state: string, setsOff: boolean) => ({
       key,
