@@ -364,6 +364,31 @@ describe('the cash book', () => {
     expect((await book(other)).lines).toHaveLength(2)
   })
 
+  it('answers a line sent again without its customer once he is restricted (#1291)', async () => {
+    const of = await business('Elektro Neunundneunzig GmbH')
+    const line = {
+      kind: 'contribution',
+      on: today,
+      amountCents: 1_000,
+      text: 'Pfand',
+      customerId: of.customerId,
+      key: newId(),
+    }
+    const first = await write(of, line)
+
+    expect(first.body).toMatchObject({ customerId: of.customerId })
+    await restrict(of)
+
+    const again = await write(of, line)
+
+    expect(again.body).toMatchObject({
+      id: (first.body as { id: string }).id,
+      text: 'Pfand',
+      customerId: null,
+    })
+    expect((await book(of)).lines).toMatchObject([{ customerId: null }])
+  })
+
   it('names the customer a line without an invoice is about, and no other line does (#1291)', async () => {
     const of = await business('Elektro Fünfunddreißig GmbH')
     const line = {

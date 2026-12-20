@@ -443,7 +443,12 @@ export async function writeCashEntry(
         )
       }
 
-      return asEntry(earlier, null)
+      // Restricted on a request for deletion since, the customer is named no
+      // more than in the book itself.
+      const hidden =
+        earlier.customerId !== null && (await customerRestricted(tx, earlier.customerId))
+
+      return { ...asEntry(earlier, null), ...(hidden ? { customerId: null } : {}) }
     }
   }
 

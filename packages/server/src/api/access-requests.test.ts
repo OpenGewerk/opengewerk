@@ -573,13 +573,17 @@ describe('the answer to a customer', () => {
       'Anzahlung Martina',
     ])
     // Of his booking, and not of the two others on the same accounts.
-    const { rows: bookings } = await admin.query<{ id: string }>(
-      "select id from journal_entries where text = 'Anzahlung Martina'",
+    const { rows: booked } = await admin.query<{ id: string }>(
+      `select l.id from journal_lines l
+         join journal_entries e on e.id = l.entry_id
+        where e.text = 'Anzahlung Martina'`,
     )
+    const told = json.tables['journal_lines'] ?? []
 
-    expect((json.tables['journal_lines'] ?? []).map((row) => row['entry_id'])).toEqual([
-      bookings[0]?.id,
-      bookings[0]?.id,
+    expect(told.map((row) => row['id']).sort()).toEqual(booked.map((row) => row.id).sort())
+    expect(told.map((row) => [row['account'], row['side'], row['amount_cents']]).sort()).toEqual([
+      ['1200', 'debit', '700'],
+      ['9000', 'credit', '700'],
     ])
     expect(html).toContain('Pfand Martina')
     expect(html).toContain('Anzahlung Martina')
