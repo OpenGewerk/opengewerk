@@ -6,6 +6,8 @@ import {
   type TenantParameterKey,
   vatReturnRhythmLabels,
   vatReturnRhythms,
+  vatPeriodDays,
+  vatPeriodsOf,
 } from '@opengewerk/domain'
 import { Button, Field, Panel, SelectField, TextArea } from '@opengewerk/platform-web'
 import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
@@ -201,9 +203,28 @@ function prepaymentOf(periods: readonly ParameterPeriod[], year: number): number
 }
 
 /**
- * Whether the special prepayment of last year can still be entered: the return
- * of December is due in the year after and sets it off, so whoever comes here
- * in January enters that one. Not behind one of a later year.
+ * The end of the last month of a year that is returned by itself and with the
+ * extension, or nothing where there is none. An extension given up in June
+ * leaves the prepayment of that year to be entered all the same.
+ */
+function lastExtended(
+  rhythm: readonly ParameterPeriod[],
+  extension: readonly ParameterPeriod[],
+  year: number,
+): IsoDate | null {
+  return (
+    vatPeriodsOf(year, 1)
+      .map((month) => vatPeriodDays(month).until)
+      .findLast(
+        (end) => periodOn(rhythm, end)?.value === 1 && periodOn(extension, end)?.value === 1,
+      ) ?? null
+  )
+}
+
+/**
+ * Whether the special prepayment of last year can still be entered: its last
+ * return may be due in the year after and sets it off, so whoever comes here
+ * in January enters that one. Not behind one of a later day.
  */
 function lastYearIsOpen(
   rhythm: readonly ParameterPeriod[],
@@ -211,13 +232,9 @@ function lastYearIsOpen(
   prepayment: readonly ParameterPeriod[],
   now: IsoDate,
 ): boolean {
-  const end = `${String(Number(now.slice(0, 4)) - 1)}-12-31` as IsoDate
+  const end = lastExtended(rhythm, extension, Number(now.slice(0, 4)) - 1)
 
-  return (
-    periodOn(rhythm, end)?.value === 1 &&
-    periodOn(extension, end)?.value === 1 &&
-    (latestStart(prepayment) ?? '') < end
-  )
+  return end !== null && (latestStart(prepayment) ?? '') < end
 }
 
 /** What is entered for the extension from a later day on, where that is something else than today. */
@@ -383,6 +400,7 @@ function VatReturnSection({
             months === 3 ||
             latest?.value === 1 ||
             latest?.value === 3 ||
+            lastExtended(rhythm, extension, Number(now.slice(0, 4))) !== null ||
             lastYearIsOpen(rhythm, extension, prepayment, now) ? (
               <ExtensionForm
                 // Not by the extension: saved first, it would take along what was typed after it.
@@ -529,10 +547,21 @@ function ExtensionForm({
       : earliest !== null && from < earliest
         ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt eingetragen wurde.`
         : null
-  // Given up from next year on, it still runs this year, and its prepayment with it.
-  const running = periodOn(extension, now)?.value === 1
-  const withPrepayment =
-    year !== thisYear || (monthly && (wanted === 'yes' || (running && !changing)))
+  // The day a prepayment has to hold on, for the return of that month sets it
+  // off: given up within the year, the last month before. Where the extension
+  // begins only in the next year, that is the one this year had, if any.
+  const newYearsEve = `${String(thisYear)}-12-31` as IsoDate
+  const already = lastExtended(rhythm, extension, year)
+  const setOffOn =
+    year !== thisYear || !changing
+      ? already
+      : wanted === 'no'
+        ? null
+        : monthly && from <= newYearsEve
+          ? newYearsEve
+          : already
+  const withPrepayment = setOffOn !== null
+  const prepaidFrom = proposedFrom(prepayment, `${String(year)}-01-01` as IsoDate)
   const proposed = useQuery({
     queryKey: [...vatReturnsKey, 'special-prepayment', year],
     queryFn: () => proposedPrepayment(year),
@@ -541,10 +570,13 @@ function ExtensionForm({
   // Nothing typed is no answer yet. A prepayment of 0 € is one.
   const cents = typed.trim() === '' ? 0 : parseEuros(typed)
   const answered = typed.trim() !== '' || paid !== null
+  const entering = withPrepayment && answered && (cents ?? 0) !== paid
   const problem =
     withPrepayment && (cents === null || cents < 0)
       ? 'Die Sondervorauszahlung ist ein Betrag in Euro, auf dem Bescheid oder der Anmeldung für dieses Jahr.'
-      : null
+      : entering && setOffOn !== null && prepaidFrom > setOffOn
+        ? `Für ${String(year)} nicht mehr möglich: Eine spätere Sondervorauszahlung ist schon eingetragen.`
+        : null
   const saving = useSaving(async () => {
     const set = (key: TenantParameterKey, on: IsoDate, value: number) =>
       setParameter({ key, from: on, value, note: null })
@@ -553,12 +585,8 @@ function ExtensionForm({
       await set('vat_return.extension', from as IsoDate, wanted === 'yes' ? 1 : 0)
     }
 
-    if (withPrepayment && answered && (cents ?? 0) !== paid) {
-      await set(
-        'vat_return.special_prepayment_cents',
-        proposedFrom(prepayment, `${String(year)}-01-01` as IsoDate),
-        cents ?? 0,
-      )
+    if (entering) {
+      await set('vat_return.special_prepayment_cents', prepaidFrom, cents ?? 0)
     }
   })
 
