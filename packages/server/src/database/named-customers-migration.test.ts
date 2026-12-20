@@ -42,6 +42,9 @@ async function columnAfter(named: boolean): Promise<boolean> {
       [tenant, named ? customer : null],
     )
     await client.query('set local session_replication_role = origin')
+    // As the owner of the tables, like on an instance: under FORCE he would
+    // see no line, and the superuser of the tests sees them all.
+    await client.query('set local role opengewerk_owner')
     await client.query(rollback)
 
     const { rowCount } = await client.query(
