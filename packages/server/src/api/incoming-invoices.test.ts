@@ -16,7 +16,7 @@ import {
   resetToMigrated,
   shipRoles,
 } from '../database/test-database.js'
-import { untilWaiting } from '../database/test-locks.js'
+import { untilWaiting, whileWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { taskStillDue } from '../notifications/notify.js'
 import { ublInvoice } from '../purchase/test-received.js'
@@ -559,7 +559,7 @@ describe('the paper of an incoming invoice', () => {
         'x.pdf',
       ).then(({ status }) => status)
 
-      await untilWaiting(admin, sent)
+      await whileWaiting(admin, sent, other)
       // Whoever holds the invoice writes on: that would wait for the file in turn.
       await other.query('update suppliers set name = name where id = $1', [supplier])
       await other.query('commit')
@@ -770,7 +770,7 @@ describe('an incoming invoice approved', () => {
         [north.id, id],
       )
 
-      await untilWaiting(admin, added)
+      await whileWaiting(admin, added, other)
       await other.query('commit')
       await expect(added).rejects.toMatchObject({ code: '23514' })
     } finally {
@@ -1299,6 +1299,7 @@ describe('the deadline of an invoice to pay', () => {
       JSON.stringify({
         userId: read ? 'pay-owner' : 'pay-tech',
         tenantId: north.id,
+        roles: [read ? 'owner' : 'technician'],
         rights: [
           'sync.read',
           'job.read.all',
@@ -1379,8 +1380,9 @@ describe('the deadline of an invoice to pay', () => {
     const run = () => runDeadlinesOf({ database }, north.id, new Date())
     const found = async () =>
       (
-        await admin.query<{ id: string; status: string }>(
-          'select id, status from deadlines where source_id = $1',
+        await admin.query<{ id: string; status: string; task: string | null }>(
+          `select d.id, d.status, t.status as task
+             from deadlines d left join tasks t on t.id = d.task_id where d.source_id = $1`,
           [id],
         )
       ).rows[0]
@@ -1404,7 +1406,7 @@ describe('the deadline of an invoice to pay', () => {
       200,
     )
     await run()
-    expect((await found())?.status).toBe('open')
+    expect(await found()).toMatchObject({ status: 'open', task: 'open' })
   })
 })
 
