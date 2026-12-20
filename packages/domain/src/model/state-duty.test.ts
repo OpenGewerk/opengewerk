@@ -9,6 +9,8 @@ import {
   siteFederalState,
   stateDutyDueOn,
   stateDutyFrom,
+  newInspectionProblem,
+  stateDutyOnceMore,
   stateDutySuggestions,
 } from './state-duty.js'
 
@@ -132,6 +134,21 @@ describe('the inspections a state suggests at a site (#1293)', () => {
     ])
   })
 
+  it('is taken over once more for a further installation, as the entry in force says (#1304)', () => {
+    const taken = { state: 'DE-NW', ruleKey: 'sonderbau', systemKind: 'fire_alarm' } as const
+
+    // Beside it the suggestions leave it out, and once more it is there.
+    expect(stateDutyOnceMore(own, 'DE-NW', 'garage', day, taken)).toMatchObject({
+      entry: { key: 'sonderbau' },
+      system: { kind: 'fire_alarm', intervalMonths: 36 },
+      conditional: false,
+    })
+    // Not for a kind of building the entry does not name, nor where the duty was
+    // taken over before the state of the site was corrected.
+    expect(stateDutyOnceMore(own, 'DE-NW', 'school', day, taken)).toBeNull()
+    expect(stateDutyOnceMore(own, 'DE-NW', 'garage', day, { ...taken, state: 'DE-HH' })).toBeNull()
+  })
+
   it('counts nothing taken over under another state', () => {
     const before = stateDutySuggestions(own, 'DE-NW', 'garage', day, [])
     const suggested = stateDutySuggestions(own, 'DE-NW', 'garage', day, [
@@ -198,10 +215,29 @@ describe('taking a suggestion over (#1293)', () => {
         intervalFromOrdinance: true,
         inspector: 'certified_expert',
         recurringBySkilledPerson: false,
+        systemNote: null,
         retentionYears: 6,
         source: '§ 1 Test',
         law: 'Testverordnung',
       },
+    })
+  })
+
+  it('keeps what the ordinance adds about the installation (#1308)', () => {
+    const request = {
+      state: 'DE-NW',
+      ruleKey: 'sonderbau',
+      buildingKind: 'retail',
+      systemKind: 'electrical_installation',
+      intervalMonths: null,
+    } as const
+    const noted = own.map((entry) => ({
+      ...entry,
+      systems: entry.systems.map((system) => ({ ...system, note: `zu ${system.kind}` })),
+    }))
+
+    expect(stateDutyFrom(noted, request, day)).toMatchObject({
+      duty: { systemNote: 'zu electrical_installation' },
     })
   })
 
@@ -308,5 +344,35 @@ describe('when a duty is due (#1293)', () => {
       '18 Monate',
       '1 Monat',
     ])
+  })
+})
+
+describe('the day of an inspection just made (#1307)', () => {
+  const today = '2026-12-15' as IsoDate
+  const last = '2024-06-18' as IsoDate
+
+  it('is one after the last known, up to today', () => {
+    expect(newInspectionProblem('2026-12-15', last, today)).toBeNull()
+    expect(newInspectionProblem('2024-06-19', last, today)).toBeNull()
+    expect(newInspectionProblem('2020-01-01', null, today)).toBeNull()
+  })
+
+  it('is refused missing, as no day, ahead of today, and not after the last known', () => {
+    for (const none of [undefined, null, '']) {
+      expect(newInspectionProblem(none, last, today)).toBe('Es fehlt der Tag der Prüfung.')
+    }
+
+    expect(newInspectionProblem('2026-02-30', last, today)).toBe(
+      'Der Tag der Prüfung ist kein Datum.',
+    )
+    expect(newInspectionProblem('2026-12-16', last, today)).toBe(
+      'Der Tag der Prüfung liegt in der Zukunft.',
+    )
+    expect(newInspectionProblem('2024-06-18', last, today)).toContain(
+      'schon eine Prüfung vom 18.06.2024',
+    )
+    expect(newInspectionProblem('2023-01-02', last, today)).toContain(
+      'schon eine Prüfung vom 18.06.2024',
+    )
   })
 })

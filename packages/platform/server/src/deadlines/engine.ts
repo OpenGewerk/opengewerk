@@ -74,9 +74,14 @@ export interface ExpectedDeadline<Values extends object = Record<never, never>> 
   readonly values: Values
 }
 
-/** The question one source asks the data of a tenant. */
+/**
+ * The question one source asks the data of a tenant. With `only`, the engine
+ * wants to know of one source alone (opengewerk#1310): a query that goes over
+ * much to answer may narrow itself to it, any other answers as always.
+ */
 export type SourceQuery<Values extends object = Record<never, never>> = (
   tx: TenantTransaction,
+  only?: string,
 ) => Promise<readonly ExpectedDeadline<Values>[]>
 
 /** A deadline as the engine reads it, with the columns of the application beside its own. */
@@ -166,6 +171,20 @@ export interface DeadlineEngine<
   readonly afterDropped?: (
     tx: TenantTransaction,
     rows: readonly DeadlinesTable<Own>['$inferSelect'][],
+  ) => Promise<void>
+  /**
+   * What follows when a pass moves an open deadline to another day, in its
+   * transaction, with the row as it was and as it is now: the task a reminder
+   * made is the one of the old day, and nothing reminds of that day any more
+   * (opengewerk#1310). Back on a day it was reminded for, it is not reminded
+   * again, and whatever ended with the move has to be there again. The row as
+   * it was is sure only where `lockAheadOfWrites` holds it: without, a pass
+   * reminding of it at the same moment may have changed it.
+   */
+  readonly afterMoved?: (
+    tx: TenantTransaction,
+    before: DeadlinesTable<Own>['$inferSelect'],
+    after: DeadlinesTable<Own>['$inferSelect'],
   ) => Promise<void>
   /**
    * What follows when a pass opens a deadline again, dropped or done before,
@@ -364,10 +383,23 @@ export async function reconcileDeadlines<
         } else if (current.status === 'open' && differs(current, next)) {
           touched.push(current, next)
           writes.push(async () => {
-            await tx
+            const [moved] = (await tx
               .update(table)
               .set({ ...next, updatedAt: now })
               .where(eq(table.id, current.id))
+              .returning()) as KeptDeadline[]
+
+            if (moved && current.dueOn !== moved.dueOn) {
+              await (
+                engine.afterMoved as
+                  | ((
+                      tx: TenantTransaction,
+                      before: KeptDeadline,
+                      after: KeptDeadline,
+                    ) => Promise<void>)
+                  | undefined
+              )?.(tx, current, moved)
+            }
           })
           report.moved += 1
         }
@@ -474,6 +506,19 @@ async function remindOne<
     engine.lockAhead as
       ((context: DeadlineLockContext<Kind, KeptDeadline>) => Promise<void>) | undefined
   )?.({ tx, tenantId, kind, deadline })
+
+  // Asked once more, under those locks (opengewerk#1310): the pass read the
+  // sources in a transaction before this one, and a source gone or moved
+  // since is nothing to remind of. The next pass lets the deadline drop or
+  // moves it.
+  const query = engine.sources[kind.source as Kind['source']] as SourceQuery<Values> | undefined
+  const asked = (await query?.(tx, deadline.sourceId))?.find(
+    (expected) => expected.sourceId === deadline.sourceId,
+  )
+
+  if (asked === undefined || dueOf(kind, setting, asked) !== deadline.dueOn) {
+    return false
+  }
 
   const [claimed] = (await tx
     .update(table)

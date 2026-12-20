@@ -303,6 +303,7 @@ describe('changing a deadline', () => {
     await http()
       .post(`/deadlines/${deadline.id}/done`)
       .set('x-test-identity', as('britta'))
+      .send({ dueOn: deadline.dueOn })
       .expect(201)
 
     expect(await theOnly()).toMatchObject({
@@ -317,6 +318,7 @@ describe('changing a deadline', () => {
     await http()
       .post(`/deadlines/${deadline.id}/done`)
       .set('x-test-identity', as('britta'))
+      .send({ dueOn: deadline.dueOn })
       .expect(409)
 
     await http()
@@ -389,6 +391,7 @@ describe('changing a deadline', () => {
     await http()
       .post(`/deadlines/${String(theirs?.id)}/done`)
       .set('x-test-identity', as('britta'))
+      .send({ dueOn: theirs?.dueOn })
       .expect(404)
 
     const [still] = await database.forTenant({ tenantId: south }, (tx) =>
@@ -407,11 +410,25 @@ describe('changing a deadline', () => {
     await http()
       .post(`/deadlines/${deadline.id}/done`)
       .set('x-test-identity', as('max'))
+      .send({ dueOn: deadline.dueOn })
       .expect(403)
   })
 })
 
 describe('the settings of each kind', () => {
+  it('say of a deletion that it waits for its day, and of nothing else (#1335)', async () => {
+    const answer = await http()
+      .get('/settings/deadlines')
+      .set('x-test-identity', as('olga'))
+      .expect(200)
+    const kinds = answer.body as DeadlineKindEntry[]
+    const deletions = kinds.filter((kind) => kind.actions.includes('erasure'))
+
+    expect(deletions.length).toBeGreaterThan(0)
+    expect(deletions.length).toBeLessThan(kinds.length)
+    expect(kinds.filter((kind) => kind.waitsForTheDay === true)).toEqual(deletions)
+  })
+
   it('list the kinds with what the business set', async () => {
     const answer = await http()
       .get('/settings/deadlines')

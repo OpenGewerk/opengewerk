@@ -129,6 +129,9 @@ const rules: DeadlineRules<ProbeKind, ProbeDeadlineColumns> = {
   afterResponsible: async (_tx, _tenantId, row) => {
     followed.push(`responsible ${row.sourceLabel} ${String(row.responsibleUserId)}`)
   },
+  // One parcel ends with a record of its own (opengewerk#1307).
+  doneProblem: (row) =>
+    row.parcelNumber === 'P-9' ? 'Diese Frist endet mit der Unterschrift.' : null,
   afterDone: async (_tx, row) => {
     followed.push(`done ${row.sourceLabel}`)
   },
@@ -174,6 +177,11 @@ function as(person: Person): string {
 
 function http() {
   return request(app.getHttpServer())
+}
+
+/** Marks a deadline done for the day the tests give theirs. */
+function done(id: string, who: Parameters<typeof as>[0], dueOn = '2037-03-09') {
+  return http().post(`/deadlines/${id}/done`).set(testIdentityHeader, as(who)).send({ dueOn })
 }
 
 /** The module of an application, as far as its deadlines go. */
@@ -774,7 +782,7 @@ describe('a kind hidden from a person (#846)', () => {
       .set(testIdentityHeader, as('mia'))
       .send({ leadDays: 2 })
       .expect(404)
-    await http().post(`/deadlines/${door}/done`).set(testIdentityHeader, as('mia')).expect(404)
+    await done(door, 'mia').expect(404)
     await http().post(`/deadlines/${door}/reopen`).set(testIdentityHeader, as('mia')).expect(404)
 
     expect((await list('lena'))[1]).toMatchObject({ status: 'open', ownLeadDays: null })
@@ -826,11 +834,46 @@ describe('what a person decides about a deadline', () => {
       .expect(404)
   })
 
+  // The engine keeps the row for the next day of its source (opengewerk#1310).
+  it('is done only for the day whoever says so has seen', async () => {
+    const id = await aDeadline({ label: 'Paket P-1', dueOn: '2037-03-09' })
+
+    for (const [body, status, said] of [
+      [{ dueOn: '2037-03-02' }, 409, 'inzwischen am 09.03.2037 fällig'],
+      [{ dueOn: 'morgen' }, 409, 'inzwischen am 09.03.2037 fällig'],
+      [{}, 400, 'Lade die Seite neu'],
+      [{ dueOn: 7 }, 400, 'Lade die Seite neu'],
+    ] as const) {
+      const refused = await http()
+        .post(`/deadlines/${id}/done`)
+        .set(testIdentityHeader, as('mia'))
+        .send(body)
+        .expect(status)
+
+      expect((refused.body as { message: string }).message).toContain(said)
+    }
+
+    expect((await list('mia'))[0]).toMatchObject({ status: 'open' })
+    expect(followed.filter((line) => line.startsWith('done'))).toEqual([])
+    await done(id, 'mia').expect(201)
+  })
+
+  it('is not marked done where the application asks for a record instead, and stays open', async () => {
+    const id = await aDeadline({ label: 'Paket P-9', dueOn: '2037-03-09', parcel: 'P-9' })
+    const refused = await done(id, 'mia').expect(422)
+
+    expect((refused.body as { message: string }).message).toBe(
+      'Diese Frist endet mit der Unterschrift.',
+    )
+    expect((await list('mia'))[0]).toMatchObject({ status: 'open', closedAt: null })
+    expect(followed.filter((line) => line.startsWith('done'))).toEqual([])
+  })
+
   it('is done by whoever says so, once, and opens again when that was a mistake', async () => {
     const id = await aDeadline({ label: 'Paket P-1', dueOn: '2037-03-09' })
 
-    await http().post(`/deadlines/${id}/done`).set(testIdentityHeader, as('mia')).expect(201)
-    await http().post(`/deadlines/${id}/done`).set(testIdentityHeader, as('mia')).expect(409)
+    await done(id, 'mia').expect(201)
+    await done(id, 'mia').expect(409)
 
     expect((await list('mia', 'done'))[0]).toMatchObject({
       status: 'done',
@@ -861,8 +904,8 @@ describe('what a person decides about a deadline', () => {
   it('is not decided by somebody without the right, nor in another tenant', async () => {
     const id = await aDeadline({ label: 'Paket P-1', dueOn: '2037-03-09' })
 
-    await http().post(`/deadlines/${id}/done`).set(testIdentityHeader, as('gero')).expect(403)
-    await http().post(`/deadlines/${id}/done`).set(testIdentityHeader, as('sven')).expect(404)
+    await done(id, 'gero').expect(403)
+    await done(id, 'sven').expect(404)
   })
 })
 

@@ -384,10 +384,35 @@ describe('deleting what is due (#317)', () => {
     await locking.reached
     await contactOn('2099-01-01')
     locking.release()
-    expect(await pass).toContain('noch nicht zum Löschen fällig')
+    // Once it holds the lead, the pass asks again what is due (#1310), and leaves alone what is not.
+    expect(await pass).toBe('went through')
     expect(await prospectExists(old)).toBe(true)
 
     await contactOn(rows[0]?.day ?? '')
+    await runDeadlinesOf({ database }, north, morning)
+    expect(await prospectExists(old)).toBe(false)
+  })
+
+  it('tries a lead again that more months set meanwhile kept, once they are taken back (#1330)', async () => {
+    await http().put('/privacy/automations/prospect').set('x-test-identity', owner).expect(200)
+
+    // The pass has read the months by now, and the deletion reads them anew.
+    const held = holdQuery((text) => text.startsWith('select id from prospects where id ='))
+    const pass = runDeadlinesOf({ database }, north, morning).then(
+      () => 'went through',
+      (error: unknown) => String(error),
+    )
+
+    await held.reached
+    await admin.query(
+      "insert into deadline_settings (tenant_id, kind, interval_months) values ($1, 'privacy.prospect_erasure', 240)",
+      [north],
+    )
+    held.release()
+    expect(await pass).toContain('noch nicht zum Löschen fällig')
+    expect(await prospectExists(old)).toBe(true)
+
+    await admin.query("delete from deadline_settings where kind = 'privacy.prospect_erasure'")
     await runDeadlinesOf({ database }, north, morning)
     expect(await prospectExists(old)).toBe(false)
   })

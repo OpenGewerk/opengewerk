@@ -383,6 +383,93 @@ describe('a quote that went out', () => {
     expect(await tasksOf()).toMatchObject([{ status: 'open' }])
   })
 
+  it('closes the task of the old day when it moves while it is open, and makes one for the new day (#1310)', async () => {
+    const quote = await aQuote()
+
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [old] = await tasksOf()
+
+    expect(old).toMatchObject({ status: 'open' })
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update documents set issued_at = issued_at + interval '7 days' where id = '${quote}'; commit;`,
+    )
+    expect(await runDeadlinesOf(engine(), north, dueDay)).toMatchObject({ moved: 1, reminded: 0 })
+    expect(await tasksOf()).toMatchObject([{ id: old?.id, status: 'done' }])
+    expect(await only()).toMatchObject({ status: 'open', dueOn: '2037-10-01' })
+
+    await runDeadlinesOf(engine(), north, new Date(dueDay.getTime() + 7 * 86_400_000))
+    expect((await tasksOf()).map((task) => task.status).sort()).toEqual(['done', 'open'])
+  })
+
+  it('opens the task of a day again that a deadline moved away from and back to (#1310)', async () => {
+    const quote = await aQuote()
+    const moveBy = (days: number) =>
+      admin.query(
+        `begin; set local session_replication_role = replica;
+         update documents set issued_at = issued_at + interval '${String(days)} days' where id = '${quote}'; commit;`,
+      )
+
+    await runDeadlinesOf(engine(), north, dueDay)
+    await moveBy(7)
+    await runDeadlinesOf(engine(), north, dueDay)
+    expect(await tasksOf()).toMatchObject([{ status: 'done' }])
+    await moveBy(-7)
+    expect(await runDeadlinesOf(engine(), north, dueDay)).toMatchObject({ moved: 1, reminded: 0 })
+    expect(await tasksOf()).toMatchObject([{ status: 'open' }])
+
+    // Nobody did anything, so no later pass takes it for done.
+    await runDeadlinesOf(engine(), north, dueDay)
+    expect(await only()).toMatchObject({ status: 'open', dueOn: '2037-09-24' })
+    expect(await tasksOf()).toMatchObject([{ status: 'open' }])
+  })
+
+  it('takes a task somebody deleted for no work done, when the deadline comes back to its day (#1310)', async () => {
+    const quote = await aQuote()
+    const moveBy = (days: number) =>
+      admin.query(
+        `begin; set local session_replication_role = replica;
+         update documents set issued_at = issued_at + interval '${String(days)} days' where id = '${quote}'; commit;`,
+      )
+
+    await runDeadlinesOf(engine(), north, dueDay)
+    await moveBy(7)
+    await runDeadlinesOf(engine(), north, dueDay)
+    await admin.query('update tasks set deleted_at = now()')
+    await moveBy(-7)
+    await runDeadlinesOf(engine(), north, dueDay)
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    expect(await only()).toMatchObject({ status: 'open', dueOn: '2037-09-24' })
+    // Nor does it come back, or another for it: somebody took it away, and the
+    // deadline is in the list of those that are open.
+    expect(await tasksOf()).toMatchObject([{ deletedAt: expect.any(Date) as unknown }])
+  })
+
+  it('keeps open the task of a day one deadline moves away from and another comes back to (#1310)', async () => {
+    const { job, site } = await quotesSharingTasks()
+    const first = await aQuote({ site })
+    const second = await aQuote({ site, number: 'A-2037-0002' })
+    const move = (quote: string, days: number) =>
+      admin.query(
+        `begin; set local session_replication_role = replica;
+         update documents set issued_at = issued_at + interval '${String(days)} days' where id = '${quote}'; commit;`,
+      )
+
+    await runDeadlinesOf(job, north, dueDay)
+    await move(first, 7)
+    await runDeadlinesOf(job, north, dueDay)
+    expect(await tasksOf()).toMatchObject([{ status: 'open' }])
+    await move(first, -7)
+    await move(second, 7)
+    await runDeadlinesOf(job, north, dueDay)
+    expect(await tasksOf()).toMatchObject([{ status: 'open' }])
+    await move(first, 7)
+    await runDeadlinesOf(job, north, dueDay)
+    expect(await tasksOf()).toMatchObject([{ status: 'done' }])
+  })
+
   /** One task for every quote at the same site that is due the same day, and that site. */
   async function quotesSharingTasks() {
     const job = engine({
@@ -1053,6 +1140,38 @@ describe('the actions', () => {
     expect(await only()).toMatchObject({ status: 'done', sourceLabel: 'Gelöscht' })
   })
 
+  // The task is deleted while the pass waits for the customer of its deadline:
+  // read as done before, it says nothing about the work any more (#1310).
+  it('leaves a deadline open whose done task is deleted while the pass waits (#1310)', async () => {
+    await aQuote()
+    await runDeadlinesOf(engine(), north, dueDay)
+
+    const [task] = await tasksOf()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update tasks set status = 'done' where id = '${String(task?.id)}'; commit;`,
+    )
+
+    const deleting = await aDeletionOf(customers[north] as string)
+
+    let running: Promise<unknown> | undefined
+
+    try {
+      running = runDeadlinesOf(engine(), north, dueDay)
+
+      await whileWaiting(admin, running, deleting)
+      await admin.query('update tasks set deleted_at = now() where id = $1', [task?.id])
+      await deleting.query('rollback')
+      await running
+    } finally {
+      await ended(deleting)
+      await running?.catch(() => undefined)
+    }
+
+    expect(await only()).toMatchObject({ status: 'open' })
+  })
+
   // A task done after the pass locked what `complete` closes leaves its
   // deadline to the next pass: its customer is not locked, and a deletion of
   // him may wait for this one (#1208).
@@ -1069,15 +1188,18 @@ describe('the actions', () => {
     let calls = 0
     const doneMeanwhile = {
       ...deadlineSourceQueries,
-      quote: async (tx: Parameters<typeof deadlineSourceQueries.quote>[0]) => {
-        calls += 1
+      quote: async (...[tx, only]: Parameters<typeof deadlineSourceQueries.quote>) => {
+        // Not the question before a reminder, which names its source (#1310).
+        if (only === undefined) {
+          calls += 1
 
-        // Planned again under the locks: the task is done after them.
-        if (calls === 2) {
-          await tx.update(tasks).set({ status: 'done' }).where(eq(tasks.id, task.id))
+          // Planned again under the locks: the task is done after them.
+          if (calls === 2) {
+            await tx.update(tasks).set({ status: 'done' }).where(eq(tasks.id, task.id))
+          }
         }
 
-        return deadlineSourceQueries.quote(tx)
+        return deadlineSourceQueries.quote(tx, only)
       },
     }
 

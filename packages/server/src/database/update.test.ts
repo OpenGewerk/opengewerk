@@ -2134,6 +2134,76 @@ describe('the rollback of 0152', () => {
 })
 
 /**
+ * The rollback of 0195 (#1304) stops while a site has an inspection of a state
+ * for several installations: the version before keeps one. Also played
+ * statement by statement.
+ */
+describe('the rollback of 0195', () => {
+  it('keeps the duties of several installations, and goes through once one is left', async () => {
+    await resetSchema(admin)
+    await runMigrations(ownerDatabaseUrl(), migrationsFolder)
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [tenant.id, tenant.name])
+
+    const { rows: made } = await admin.query<{ id: string }>(
+      `with customer as (
+         insert into customers (tenant_id, kind, name) values ($1, 'business', 'Einzelhandel GmbH')
+         returning id),
+       site as (
+         insert into sites (tenant_id, customer_id, designation)
+         select $1, id, 'Markt' from customer returning id)
+       insert into installations (tenant_id, site_id, kind, designation)
+       select $1, site.id, 'meter_cabinet', name
+         from site, unnest(array['Lüftung Verkaufsraum', 'Lüftung Lager']) as name
+       returning id`,
+      [tenant.id],
+    )
+
+    await admin.query(
+      `insert into site_state_duties
+         (tenant_id, site_id, installation_id, state, rule_key, rule_valid_from, building_kind,
+          system_kind, interval_months, interval_from_ordinance, inspector, source, law,
+          taken_over_on)
+       select $1, site_id, id, 'DE-NW', 'technical_installations', '2009-12-28', 'retail',
+              'ventilation', 36, true, 'certified_expert', '§§ 1 und 2 PrüfVO NRW',
+              'Prüfverordnung NRW', '2026-12-19'
+         from installations where id = any($2)`,
+      [tenant.id, made.map((row) => row.id)],
+    )
+
+    const statements = statementsOf(
+      readFileSync(join(migrationsFolder, 'down', '0195_state_duty_installations.sql'), 'utf8'),
+    )
+    const indexes = async () =>
+      (
+        await admin.query<{ indexname: string }>(
+          `select indexname from pg_indexes
+            where tablename = 'site_state_duties' and indexname like '%_one_%' order by 1`,
+        )
+      ).rows.map((row) => row.indexname)
+
+    await expect(admin.query(statements[0] ?? '').catch(reasonOf)).resolves.toContain(
+      'Die Rücknahme von 0195 löscht keine davon',
+    )
+    expect(await indexes()).toEqual([
+      'site_state_duties_one_installation',
+      'site_state_duties_one_without_installation',
+    ])
+
+    await admin.query(
+      'update site_state_duties set deleted_at = now() where installation_id = $1',
+      [made[0]?.id],
+    )
+
+    for (const statement of statements) {
+      await admin.query(statement)
+    }
+
+    expect(await indexes()).toEqual(['site_state_duties_one_living'])
+    expect((await admin.query('select id from site_state_duties')).rows).toHaveLength(2)
+  })
+})
+
+/**
  * The migration that came with each version of the content of a document,
  * from the first release on. A document fixed with that version keeps it, and
  * the version before cannot read it (#1229).

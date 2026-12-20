@@ -886,9 +886,9 @@ export const erasableProspects: SourceQuery<DeadlineValues> = async (tx) => {
  * later contact moves it, and so does the customer being deleted. Named
  * without a name (`customerErasureLabel`), as for a lead.
  */
-export const erasableCustomers: SourceQuery<DeadlineValues> = async (tx) => {
+export const erasableCustomers: SourceQuery<DeadlineValues> = async (tx, only) => {
   const today = berlinClock(new Date()).day
-  const standings = await customerStandings(tx, today)
+  const standings = await customerStandings(tx, today, only === undefined ? undefined : [only])
   const months = await contactMonthsOf(tx)
 
   return [...standings.values()].flatMap((standing) => {
@@ -1053,10 +1053,10 @@ export const erasablePeople: SourceQuery<DeadlineValues> = async (tx) => {
  * that day and not by the address (`siteErasureLabel`); the deadline hangs on
  * the site alone, since its customer is gone.
  */
-export const erasableSites: SourceQuery<DeadlineValues> = async (tx) => {
+export const erasableSites: SourceQuery<DeadlineValues> = async (tx, only) => {
   const today = berlinClock(new Date()).day
 
-  return (await dueSites(tx, today))
+  return (await dueSites(tx, today, only === undefined ? undefined : [only]))
     .filter((standing) => standing.holds.length === 0)
     .map((standing) => ({
       sourceId: standing.siteId,
@@ -1079,12 +1079,26 @@ export const erasableSites: SourceQuery<DeadlineValues> = async (tx) => {
  * on one of those travels to the device of everybody working there, and
  * whether an invoice is paid is for whoever may read payments.
  */
-export const openReceivables: SourceQuery<DeadlineValues> = async (tx) => {
+export const openReceivables: SourceQuery<DeadlineValues> = async (tx, only) => {
+  // Asked about one invoice, the items of its customer answer; those of the
+  // whole business take seconds where a run reminds of many.
+  const [asked] =
+    only === undefined
+      ? []
+      : await tx
+          .select({ customerId: documents.customerId })
+          .from(documents)
+          .where(eq(documents.id, only as DocumentId))
+
+  if (only !== undefined && asked === undefined) {
+    return []
+  }
+
   // Open is open on any day; the day only counts how long one is overdue.
-  const { invoices } = await openItems(tx, todayInGermany())
+  const { invoices } = await openItems(tx, todayInGermany(), asked?.customerId)
 
   return invoices.flatMap((invoice) =>
-    invoice.dueOn === null
+    invoice.dueOn === null || (only !== undefined && invoice.documentId !== only)
       ? []
       : [
           {

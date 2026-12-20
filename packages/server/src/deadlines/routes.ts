@@ -8,7 +8,13 @@ import type {
   TaskId,
   TenantId,
 } from '@opengewerk/domain'
-import { erasureKinds, erasureKindWords, type Identity, isAllowed } from '@opengewerk/domain'
+import {
+  endsWithItsRecord,
+  erasureKinds,
+  erasureKindWords,
+  type Identity,
+  isAllowed,
+} from '@opengewerk/domain'
 import {
   type DeadlineEntry,
   type DeadlineKindEntry,
@@ -34,6 +40,8 @@ export interface BusinessDeadlineEntry extends Omit<DeadlineEntry, 'source'> {
     readonly installationId: InstallationId | null
     /** The maintenance contract a deadline of a contract follows (#294), so the list leads to it. */
     readonly contractId: string | null
+    /** The inspection of a state a deadline follows (#1307), so the list asks for its day. */
+    readonly stateDutyId: string | null
   }
   readonly customer: { readonly id: CustomerId; readonly name: string } | null
   readonly siteId: SiteId | null
@@ -112,6 +120,8 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
           contractId: deadlineKinds.kind(row.kind)?.source.startsWith('maintenance_')
             ? row.sourceId
             : null,
+          stateDutyId:
+            deadlineKinds.kind(row.kind)?.source === 'state_inspection' ? row.sourceId : null,
         },
         customer:
           row.customerId !== null && name !== undefined ? { id: row.customerId, name } : null,
@@ -145,6 +155,16 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
     ...(isAllowed(identity as Pick<Identity, 'rights'>, 'payment.read') ? [] : ['invoice.overdue']),
   ],
   afterResponsible: handTaskOn,
+  // The next inspection counts from the day of this one (#1307), which the
+  // list asks for instead of "Erledigt"; a page from before the update is
+  // told so.
+  doneProblem: (row) => {
+    const kind = deadlineKinds.kind(row.kind)
+
+    return kind !== null && endsWithItsRecord(kind)
+      ? 'Diese Frist ist mit dem Tag der Prüfung erledigt. Lade die Seite neu und trage ihn ein, dann wandert sie auf die nächste Prüfung.'
+      : null
+  },
   afterDone: async (tx, row) => {
     const task = taskOfTheDay(row)
 

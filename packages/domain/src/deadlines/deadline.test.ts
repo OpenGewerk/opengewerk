@@ -22,6 +22,7 @@ import {
   sharesTasksBySite,
   sourceWords,
   taskTitleOf,
+  wordsOfSource,
 } from './deadline.js'
 
 const followUp: DeadlineKind = {
@@ -234,7 +235,27 @@ describe('the words of the settings', () => {
 
   it('have words for every source', () => {
     expect(sourceWords.quote.interval.label).toBe('Wiedervorlage nach')
+    expect(wordsOfSource('quote')).toBe(sourceWords.quote)
   })
+
+  // From a server newer than the page that is open.
+  it.each(['a_source_of_tomorrow', 'toString'])(
+    'have words for a source this version does not know (#1309): %s',
+    (source) => {
+      const words = wordsOfSource(source)
+
+      for (const word of [words.person, words.anchor, words.interval.label, words.interval.hint]) {
+        expect(word).toMatch(/\S/)
+      }
+
+      expect(defaultResponsibleLabel({ responsible: 'source', source: source as 'quote' })).toBe(
+        words.person,
+      )
+      expect(actionsSentence(['task', source as 'task'])).toBe(
+        'Bei Fälligkeit: eine Aufgabe und eine weitere Handlung für die verantwortliche Person.',
+      )
+    },
+  )
 })
 
 /**

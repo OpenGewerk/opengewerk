@@ -24,6 +24,8 @@ export interface TakeOver {
   readonly lastInspectedOn: IsoDate | null
   /** Only where the ordinance names no interval. */
   readonly intervalMonths: number | null
+  /** For a further installation of a kind the site has this duty for already (#1304). */
+  readonly further?: true
 }
 
 export type DutyChange = Partial<
@@ -54,6 +56,21 @@ export function changeDuty(
 ): Promise<SiteStateDutyEntry> {
   return request<SiteStateDutyEntry>(path(siteId, id), {
     method: 'PATCH',
+    body: JSON.stringify(values),
+  })
+}
+
+/**
+ * An inspection made (#1307): its day becomes the last one, and the deadline
+ * moves to the next. `dueOn` is the day that was due, as the dialog showed it.
+ */
+export function recordInspection(
+  siteId: string,
+  id: string,
+  values: { readonly inspectedOn: IsoDate; readonly dueOn: IsoDate },
+): Promise<SiteStateDutyEntry> {
+  return request<SiteStateDutyEntry>(`${path(siteId, id)}/inspections`, {
+    method: 'POST',
     body: JSON.stringify(values),
   })
 }

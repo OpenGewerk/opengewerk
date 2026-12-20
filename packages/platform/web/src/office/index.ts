@@ -72,6 +72,8 @@ export type {
   DeadlineListFilter,
   DeadlineListProps,
   DeadlineListWords,
+  DeadlineOwnDone,
+  DeadlineOwnDoneEnds,
   DeadlinePeople,
 } from './deadlines.js'
 export { DeadlineSettingsScreen } from './deadline-settings.js'

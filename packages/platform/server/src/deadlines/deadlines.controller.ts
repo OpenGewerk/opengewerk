@@ -112,6 +112,8 @@ export interface DeadlineKindEntry {
   readonly intervalDays: number | null
   readonly intervalMonths: number | null
   readonly leadDays: number
+  /** Said where a kind waits for its day, so that no lead is offered for it. */
+  readonly waitsForTheDay?: true
   readonly setting: {
     readonly intervalDays: number | null
     readonly intervalMonths: number | null
@@ -321,7 +323,8 @@ export interface DeadlineRules<
   /**
    * Whether a kind waits for its day whatever lead is set, as the engine is
    * told it (`DeadlineEngine.waitsForTheDay`): the list then names that day
-   * as the one it reminds on, and not an earlier one that passes in silence.
+   * as the one it reminds on, and not an earlier one that passes in silence,
+   * and the office offers no lead for it.
    */
   readonly waitsForTheDay?: (kind: Kind) => boolean
   /** What a kind says beside what every one says: the package it comes from, for one. */
@@ -342,6 +345,12 @@ export interface DeadlineRules<
   readonly hiddenFrom?: (identity: RequestIdentity) => readonly string[]
   /** What follows a new person for a deadline: a task it made changes hands. */
   readonly afterResponsible?: (tx: TenantTransaction, tenantId: TenantId, row: Row) => Promise<void>
+  /**
+   * Why a deadline is not marked done here, or null where it is: one that ends
+   * with a record of the application (opengewerk#1307), whose screen asks for
+   * that record instead (`ownDone` of the list).
+   */
+  readonly doneProblem?: (row: Row) => string | null
   /** What follows a deadline marked done: a task it made is done with it. */
   readonly afterDone?: (tx: TenantTransaction, row: Row) => Promise<void>
   /** What follows a deadline opened again: a task it made opens with it. */
@@ -442,6 +451,7 @@ function kindEntries(
 
     return {
       ...(rules.kindFields?.(kind) ?? {}),
+      ...(rules.waitsForTheDay?.(kind) === true ? { waitsForTheDay: true } : {}),
       key: kind.key,
       title: kind.title,
       about: kind.about,
@@ -896,14 +906,28 @@ function deadlinesController(
       })
     }
 
-    /** Done, by whoever says so; what follows is the application's (`afterDone`). */
+    /**
+     * Done, by whoever says so; what follows is the application's (`afterDone`).
+     * The request names the day the list showed (opengewerk#1310): the engine
+     * keeps the same row for the next day of its source, and an older list
+     * would mark a day done that nobody has looked at.
+     */
     @Post(':id/done')
     @RequiresPermission(rights.write)
     async done(
       @CurrentIdentity() identity: RequestIdentity,
       @Param('id') id: string,
+      @Body() body: unknown,
     ): Promise<{ readonly id: string }> {
       const table = this.deadlines()
+      const seen =
+        typeof body === 'object' && body !== null && 'dueOn' in body ? body.dueOn : undefined
+
+      if (typeof seen !== 'string') {
+        throw new BadRequestException(
+          'Für welchen Tag die Frist erledigt ist, kam nicht mit. Lade die Seite neu und versuche es noch einmal.',
+        )
+      }
 
       return this.database.forTenant(identity, async (tx) => {
         const now = new Date()
@@ -914,12 +938,31 @@ function deadlinesController(
             and(
               eq(table.id, id as DeadlineRowId),
               eq(table.status, 'open'),
+              // As text: what is no day is no day this deadline is due on.
+              sql`${table.dueOn}::text = ${seen}`,
               this.visibleTo(identity),
             ),
           )
           .returning()) as KeptDeadline[]
 
         if (!updated) {
+          const [current] = await tx
+            .select({ dueOn: table.dueOn })
+            .from(table)
+            .where(
+              and(
+                eq(table.id, id as DeadlineRowId),
+                eq(table.status, 'open'),
+                this.visibleTo(identity),
+              ),
+            )
+
+          if (current !== undefined && current.dueOn !== seen) {
+            throw new ConflictException(
+              `Diese Frist ist inzwischen am ${current.dueOn.split('-').reverse().join('.')} fällig. Sieh sie dir noch einmal an, bevor du sie erledigst.`,
+            )
+          }
+
           await refuseClosed(
             tx,
             table,
@@ -928,6 +971,13 @@ function deadlinesController(
             this.visibleTo(identity),
           )
         } else {
+          const problem = this.rules.doneProblem?.(updated) ?? null
+
+          // Thrown, so that the transaction takes the mark back.
+          if (problem !== null) {
+            throw new UnprocessableEntityException(problem)
+          }
+
           await this.rules.afterDone?.(tx, updated)
         }
 

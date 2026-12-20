@@ -64,6 +64,8 @@ const electrical = {
   intervalFromOrdinance: true,
   inspector: 'certified_expert',
   recurringBySkilledPerson: false,
+  // Not what the package says today.
+  systemNote: 'nur Anlagen im Verkaufsraum',
   retentionYears: 6,
   source: '§§ 1 und 2 PrüfVO NRW',
   law: 'Prüfverordnung NRW',
@@ -352,6 +354,73 @@ describe('the inspections of the state at a site', () => {
     ])
   })
 
+  it('takes a duty over once more for a further installation, while one is left (#1304)', async () => {
+    server.put('installations', {
+      id: 'i-2',
+      siteId: 's-1',
+      kind: 'meter_cabinet',
+      designation: 'Unterverteilung, Lager',
+    })
+    await mount()
+
+    const card = await dutiesCard()
+    const user = userEvent.setup()
+    const further = 'Elektrische Anlagen für eine weitere Anlage übernehmen'
+
+    await user.click(await within(card).findByRole('button', { name: further }))
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Für eine weitere Anlage übernehmen: Elektrische Anlagen',
+    })
+    const installation = within(dialog).getByLabelText(/^Anlage/)
+
+    // Only what has no such duty yet, and one of them has to be named.
+    expect(
+      within(installation)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Bitte wählen', 'Unterverteilung, Lager'])
+    expect(within(dialog).getByText(/Schon übernommen für Hauptverteilung, Keller\./)).toBeTruthy()
+    expect(
+      within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Übernehmen' }).disabled,
+    ).toBe(true)
+
+    await user.selectOptions(installation, 'i-2')
+    await user.type(within(dialog).getByLabelText('Letzte Prüfung'), '2025-02-20')
+    duties = [
+      electrical,
+      { ...electrical, id: 'd-2', installationId: 'i-2', installation: 'Unterverteilung, Lager' },
+    ]
+    await user.click(within(dialog).getByRole('button', { name: 'Übernehmen' }))
+
+    expect(posted().map((call) => call.body)).toEqual([
+      expect.objectContaining({
+        systemKind: 'electrical_installation',
+        installationId: 'i-2',
+        lastInspectedOn: '2025-02-20',
+        further: true,
+      }),
+    ])
+    // Both have it now: nothing is left to take over, and each says whose it is.
+    expect(
+      await within(card).findByRole('button', {
+        name: 'Elektrische Anlagen, Unterverteilung, Lager bearbeiten',
+      }),
+    ).toBeTruthy()
+    expect(within(card).queryByRole('button', { name: further })).toBeNull()
+  })
+
+  it('offers no further installation where the site has none left', async () => {
+    await mount()
+
+    expect(
+      await within(await dutiesCard()).findByRole('button', {
+        name: 'Elektrische Anlagen bearbeiten',
+      }),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /für eine weitere Anlage/ })).toBeNull()
+  })
+
   it('asks the interval in Bavaria, where the ordinance names none, and sends it', async () => {
     duties = []
     await mount({ ...market, postalCode: '80331', buildingKind: 'school' })
@@ -480,6 +549,11 @@ describe('the inspections of the state at a site', () => {
     const dialog = await screen.findByRole('dialog', {
       name: 'Prüfpflicht bearbeiten: Elektrische Anlagen',
     })
+
+    // What the ordinance added when the duty was taken over (#1308).
+    expect(within(dialog).getByText('nur Anlagen im Verkaufsraum')).toBeTruthy()
+    expect(within(dialog).queryByText(/dem Krankenhausbetrieb dienenden/)).toBeNull()
+
     const last = within(dialog).getByLabelText('Letzte Prüfung')
 
     await user.clear(last)
