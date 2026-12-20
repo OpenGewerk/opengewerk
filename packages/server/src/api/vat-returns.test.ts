@@ -521,6 +521,28 @@ describe('the periods of a business', () => {
     expect(await fields(of, '2026-12')).toEqual({ 83: 0 })
   })
 
+  it('say which of them misses the special prepayment it would set off', async () => {
+    const missing = async (of: Business, period: string) =>
+      (
+        (await call('get', `/vat-returns/${period}`, of.owner, 200)) as {
+          prepaymentMissing: boolean
+        }
+      ).prepaymentMissing
+    const monthly = await business('Elektro Ohne Vorauszahlung GmbH')
+    const quarterly = await business('Elektro Quartal Verlängert GmbH', { months: 3 })
+
+    expect(await missing(monthly, '2026-12')).toBe(false)
+    await set(monthly, 'vat_return.extension', 1)
+    expect(await missing(monthly, '2026-11')).toBe(false)
+    expect(await missing(monthly, '2026-12')).toBe(true)
+    // Nothing paid is an answer as well.
+    await set(monthly, 'vat_return.special_prepayment_cents', 0)
+    expect(await missing(monthly, '2026-12')).toBe(false)
+    // Who returns quarters pays none.
+    await set(quarterly, 'vat_return.extension', 1)
+    expect(await missing(quarterly, '2026-Q4')).toBe(false)
+  })
+
   it('leave no month out where the rhythm changes within a quarter', async () => {
     const monthly = await business('Elektro Wechsel Monat GmbH', { months: 3 })
     const quarterly = await business('Elektro Wechsel Quartal GmbH')

@@ -188,9 +188,10 @@ export async function vatReturnsOf(tx: TenantTransaction, year: number, today: I
  * The special prepayment, where it is set off in this period: the last one of
  * the year the extension holds for (section 48 (4) UStDV), be it a month or,
  * after a change within the year, a quarter. Once it was set off in a return
- * handed in, it is not again.
+ * handed in, it is not again. Null where this period would set one off and none
+ * is entered, not even one of nothing.
  */
-async function setOffIn(tx: TenantTransaction, period: VatReturnPeriod): Promise<number> {
+async function setOffIn(tx: TenantTransaction, period: VatReturnPeriod): Promise<number | null> {
   const filed = await filedIn(tx, period.year)
 
   if (filed.some((row) => (row.figures as VatFigures).specialPrepaymentCents !== 0)) {
@@ -198,10 +199,12 @@ async function setOffIn(tx: TenantTransaction, period: VatReturnPeriod): Promise
   }
 
   let last: VatReturnPeriod | null = null
+  let monthly = false
 
   for (const each of await periodsOf(tx, period.year, filed)) {
     if (await flagOn(tx, 'vat_return.extension', vatPeriodDays(each).until)) {
       last = each
+      monthly = monthly || each.months === 1
     }
   }
 
@@ -216,7 +219,12 @@ async function setOffIn(tx: TenantTransaction, period: VatReturnPeriod): Promise
     vatPeriodDays(period).until,
   )
 
-  return paid !== null && paid.validFrom >= `${String(period.year)}-01-01` ? paid.value : 0
+  if (paid !== null && paid.validFrom >= `${String(period.year)}-01-01`) {
+    return paid.value
+  }
+
+  // Only who returns a month by itself pays one (section 47 (1) UStDV).
+  return monthly ? null : 0
 }
 
 /** What fell due in a period, and what of it is set off. */
@@ -235,7 +243,7 @@ async function amountsIn(
     },
     await vatBookingsOf(tx, chart, from, until),
     await untaxedPaymentsOf(tx, chart, from, until),
-    await setOffIn(tx, period),
+    (await setOffIn(tx, period)) ?? 0,
   )
 }
 
@@ -283,6 +291,8 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
     cashAccounting: await flagOn(tx, 'cash_accounting.permitted', until),
     /** Tax the business owes itself, which a small business returns as well (section 18 (4a) UStG). */
     owesAsRecipient: amounts !== null && amounts.recipient.taxCents !== 0,
+    /** Whether it would set the special prepayment of the year off, and none is entered. */
+    prepaymentMissing: filed === undefined && (await setOffIn(tx, period)) === null,
     figures:
       filed !== undefined
         ? (filed.figures as VatFigures)

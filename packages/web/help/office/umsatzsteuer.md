@@ -22,3 +22,4 @@ Hier stehen die Umsatzsteuer-Voranmeldungen des Betriebs, Feld für Feld wie im 
 - Für manche Beträge kennt OpenGewerk die Zeile nicht, zum Beispiel für steuerfreie Bareinnahmen. Sie stehen dann in einem Hinweis über den Zeilen und gehören von Hand an ihre Stelle.
 - Den Einkauf in der EU (innergemeinschaftlicher Erwerb) bucht OpenGewerk noch nicht. Er fehlt in der Voranmeldung.
 - Kommt in ELSTER noch etwas von Hand dazu, hält „Abgabe vermerken“ trotzdem nur die Werte von hier fest. Die übertragene Anmeldung bitte aufheben.
+- Kommt nach der Übertragung an ELSTER noch eine Buchung in den Zeitraum, nimmt „Abgabe vermerken“ die alten Werte nicht mehr an. Dann in ELSTER eine berichtigte Voranmeldung mit den neuen Werten abgeben und diese vermerken.
