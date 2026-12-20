@@ -236,9 +236,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 - Die Löschung eines Kunden oder Leads rechnet jetzt selbst nach, ob er fällig ist (#1330). Bisher nahm sie den Tag,
   den der letzte Lauf der Fristen gespeichert hatte. Kam in der Minute seitdem ein neuer Kontakt dazu, etwa ein
-  Auftrag, wurde er trotzdem gelöscht. Kommt beim automatischen Löschen etwas dazwischen, geht es weiter, sobald der
-  Kunde oder Lead wieder fällig ist; bisher blieb es danach für immer aus. Ein eingestellter Vorlauf zieht eine
-  Löschung nicht vor.
+  Auftrag, wurde er trotzdem gelöscht. Kommt beim automatischen Löschen ein solcher Kontakt dazwischen, geht es weiter,
+  sobald der Kunde oder Lead wieder fällig ist; bisher blieb es danach für immer aus. Führt die Person, die das
+  automatische Löschen eingeschaltet hat, den Betrieb nicht mehr, warten die Fristen wie bisher unter „Datenschutz“, bis
+  jemand sie bestätigt oder das automatische Löschen neu einschaltet. Ein eingestellter Vorlauf zieht eine Löschung nicht
+  vor.
 - Kommt auf eine Buchung keine Antwort, fragt das nächste Formular an derselben Stelle danach (#1318). Riss die Verbindung ab oder wurde die
   Seite verlassen, während die Anfrage noch lief, wusste das neu geöffnete Formular davon nichts. Wer alles noch einmal
   eingab, buchte das Geld womöglich zweimal. Jetzt nennt das Formular die offene Anfrage und lässt die Wahl: „Noch einmal
