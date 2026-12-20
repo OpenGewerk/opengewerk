@@ -63,7 +63,16 @@ export class CashBookController {
   @Post()
   @RequiresPermission('payment.write')
   write(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
-    const input = pick(body, ['kind', 'on', 'amountCents', 'text', 'tax', 'documentId', 'key'])
+    const input = pick(body, [
+      'kind',
+      'on',
+      'amountCents',
+      'text',
+      'tax',
+      'documentId',
+      'customerId',
+      'key',
+    ])
 
     return refusedAsAnswer(() =>
       this.database.forTenant(identity, (tx) =>
@@ -77,6 +86,7 @@ export class CashBookController {
             text: input['text'] ?? '',
             tax: input['tax'],
             documentId: input['documentId'],
+            customerId: input['customerId'],
             key: input['key'],
           },
           todayInGermany(),

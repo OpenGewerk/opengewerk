@@ -24,6 +24,7 @@ import { recordPayment } from '../payments/payments.js'
 import { eraseRecords, erasureReason, finishingLeadersOnly } from '../privacy/erasure.js'
 import { ApiModule } from './api.module.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
+import { holdQuery } from './test-hold.js'
 import { testIdentities as identities } from './test-identity.js'
 import { inTheMorningOf } from '../deadlines/test-clock.js'
 
@@ -960,6 +961,38 @@ describe('what is due (#845)', () => {
     expect(still).toEqual([{ source_label: 'Privatkunde, letzter Kontakt 01.04.2021' }])
   })
 
+  it('counts a line of the cash book that names the customer as contact, unless it was reversed (#1291)', async () => {
+    const { customer } = await vossberg()
+    const line = (number: number, on: string, reverses: string | null = null) =>
+      admin.query<{ id: string }>(
+        `insert into cash_entries (tenant_id, number, kind, "on", amount_cents, customer_id, reverses_id)
+         values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+        [
+          north,
+          number,
+          reverses === null ? 'contribution' : 'reversal',
+          on,
+          reverses === null ? 100 : -100,
+          reverses === null ? customer : null,
+          reverses,
+        ],
+      )
+
+    await line(9_001, '2021-05-03')
+
+    const wrong = (await line(9_002, '2021-08-01')).rows[0]?.id ?? null
+
+    await line(9_003, '2021-08-02', wrong)
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
+
+    const { rows } = await admin.query<{ source_label: string }>(
+      "select source_label from deadlines where kind = 'privacy.customer_erasure' and source_id = $1",
+      [customer],
+    )
+
+    expect(rows).toEqual([{ source_label: 'Privatkunde, letzter Kontakt 03.05.2021' }])
+  })
+
   it('moves with the months the business sets', async () => {
     const { customer } = await vossberg()
 
@@ -1106,6 +1139,27 @@ describe('deleting a customer (#845)', () => {
     expect(chain.rows.filter((row) => row.problem !== null)).toEqual([])
   })
 
+  it('keeps a line of the cash book that names the customer, which holds nobody (#1291)', async () => {
+    const { customer } = await vossberg()
+
+    await admin.query(
+      `insert into cash_entries (tenant_id, number, kind, "on", amount_cents, customer_id)
+       values ($1, 9101, 'contribution', '2021-05-03', 100, $2)`,
+      [north, customer],
+    )
+    await record(customer).expect(201)
+    // Emptied, and the line stays as a book does.
+    await erase(customer).expect(201)
+
+    const { rows: kept } = await admin.query<{ name: string; lines: number }>(
+      `select c.name, (select count(*)::int from cash_entries e where e.customer_id = c.id) as lines
+         from customers c where c.id = $1`,
+      [customer],
+    )
+
+    expect(kept).toEqual([{ name: 'Gelöschter Kunde', lines: 1 }])
+  })
+
   // A file named by a value and not by a key (opengewerk#911): the files of a
   // price list import, and the logo in what a document of another customer
   // wrote. The keys onto `files` do not hold them.
@@ -1195,6 +1249,35 @@ describe('deleting a customer (#845)', () => {
     expect(
       (await admin.query('select name from customers where id = $1', [customer])).rows,
     ).toEqual([{ name: `Ingrid ${family}` }])
+  })
+
+  it('refuses a customer somebody had contact with after the last pass of the deadlines, unless it asked (#1330)', async () => {
+    const { family, customer } = await vossberg()
+
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
+    await admin.query(
+      `insert into cash_entries (tenant_id, number, kind, "on", amount_cents, customer_id)
+       values ($1, 9100, 'contribution', $2, 100, $3)`,
+      [north, today, customer],
+    )
+
+    expect(refusal(await erase(customer).expect(409))).toBe(
+      'Ein ausgewählter Kunde ist noch nicht zum Löschen fällig.',
+    )
+    expect(
+      (await admin.query('select name from customers where id = $1', [customer])).rows,
+    ).toEqual([{ name: `Ingrid ${family}` }])
+
+    await record(customer).expect(201)
+    expect((await erase(customer)).status).toBeLessThan(300)
+    // The protocol names the day it went by: that of the request, and not the one kept before.
+    expect(
+      (
+        await admin.query('select due_on::text as due from erasures where record_id = $1', [
+          customer,
+        ])
+      ).rows,
+    ).toEqual([{ due: today }])
   })
 
   it('lets nobody who does not lead open the locks for a customer', async () => {
@@ -1293,6 +1376,48 @@ describe('deleting a customer (#845)', () => {
 
     expect(rows).toEqual([{ automatic: true, created_by: 'lena' }])
     expect(await tracesOf(family)).toEqual(['sites.city', 'sites.designation', 'sites.street'])
+  })
+
+  it('tries a customer again that a job kept from going by itself, once the job is gone (#1330)', async () => {
+    const { customer } = await vossberg()
+    const job = newId<'job'>()
+    // His row stays, emptied: invoices of his are still to be kept.
+    const deleted = async () =>
+      (
+        await admin.query(
+          "select 1 from erasures where kind = 'customer' and record_id = $1 and automatic",
+          [customer],
+        )
+      ).rowCount
+
+    await http().put('/privacy/automations/customer').set('x-test-identity', owner).expect(200)
+
+    // Between the list of what is due and the lock of the customer.
+    const locking = holdQuery(
+      (text, values) =>
+        text.startsWith('select id from customers where id =') && values.includes(customer),
+    )
+    const pass = runDeadlinesOf({ database }, north, inTheMorningOf(today)).then(
+      () => 'went through',
+      (error: unknown) => String(error),
+    )
+
+    await locking.reached
+    await admin.query(
+      `begin; set local app.user_id = 'bruno';
+       insert into jobs (id, tenant_id, customer_id, kind, designation)
+         values ('${job}', '${north}', '${customer}', 'project', 'Doch noch etwas');
+       commit;`,
+    )
+    locking.release()
+    expect(await pass).toContain('Ein Auftrag ist noch offen')
+    expect(await deleted()).toBe(0)
+
+    await admin.query(
+      `begin; set local session_replication_role = replica; delete from jobs where id = '${job}'; commit;`,
+    )
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
+    expect(await deleted()).toBe(1)
   })
 
   // A mail to the customer checks its key onto him with a share lock and then

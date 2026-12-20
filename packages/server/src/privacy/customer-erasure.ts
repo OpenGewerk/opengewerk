@@ -13,7 +13,7 @@ import {
   shippedRules,
   type TenantId,
 } from '@opengewerk/domain'
-import { type TenantTransaction } from '@opengewerk/platform-server'
+import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import {
   auditEntries,
   auditRedactions,
@@ -53,16 +53,20 @@ export interface CustomerStanding {
 }
 
 /**
- * How many months without contact a customer falls due after: what the
- * business set for the kind of deadline, else the kind's own, three years.
+ * How many months without contact a customer falls due after, or a lead with
+ * its own kind: what the business set for the kind of deadline, else the
+ * kind's own, three years.
  */
-export async function contactMonthsOf(tx: TenantTransaction): Promise<number> {
+export async function contactMonthsOf(
+  tx: TenantTransaction,
+  key: string = customerDeadline,
+): Promise<number> {
   const [setting] = await tx
     .select({ months: deadlineSettings.intervalMonths })
     .from(deadlineSettings)
-    .where(eq(deadlineSettings.kind, customerDeadline))
+    .where(eq(deadlineSettings.kind, key))
     .limit(1)
-  const kind = coreDeadlineKinds.find((entry) => entry.key === customerDeadline)
+  const kind = coreDeadlineKinds.find((entry) => entry.key === key)
 
   return setting?.months ?? kind?.intervalMonths ?? 36
 }
@@ -251,7 +255,10 @@ export async function customerStandings(
       (select max(p.received_on) from payments p
         where p.customer_id = c.id and p.reversed_at is null),
       (select max(a.allocated_on) from payment_allocations a join payments p on p.id = a.payment_id
-        where p.customer_id = c.id and p.reversed_at is null and a.kind = 'refund')
+        where p.customer_id = c.id and p.reversed_at is null and a.kind = 'refund'),
+      (select max(e."on") from cash_entries e
+        where e.customer_id = c.id
+          and not exists (select 1 from cash_entries r where r.reverses_id = e.id))
     )::text as last_contact_on
       from customers c
      where c.id = any(${keyList})`)
@@ -686,6 +693,16 @@ export function notRestricted(customerId: ReturnType<typeof sql> | typeof custom
 }
 
 /**
+ * The SQL that holds a customer's key to those the lists show (#1291): neither
+ * restricted nor marked deleted. Both go from a line that named them, or the
+ * one that goes alone would tell whoever wrote the line of a request.
+ */
+export function inTheLists(customerId: ReturnType<typeof sql> | typeof customers.id) {
+  return sql`(exists (select 1 from customers c where c.id = ${customerId} and c.deleted_at is null)
+    and ${notRestricted(customerId)})`
+}
+
+/**
  * Whether a customer is restricted on a request for deletion (#845, Art. 18
  * DSGVO): asked by every way a mail to a customer goes, which then sends
  * none.
@@ -706,6 +723,35 @@ export async function customerRestricted(
     .limit(1)
 
   return found !== undefined
+}
+
+/**
+ * What keeps a text of the books from naming a customer (#1291), as a
+ * sentence, or null. Holds him for the rest of the transaction, shared:
+ * erasing, restricting or marking him deleted at the same moment waits for the
+ * line, or the line waits and finds him gone or restricted. Marking him
+ * deleted changes no key, so a key share would let it pass.
+ */
+export async function namedCustomerProblem(
+  tx: TenantTransaction,
+  customerId: unknown,
+): Promise<string | null> {
+  const [customer] =
+    typeof customerId === 'string' && isUuid(customerId)
+      ? await tx
+          .select({ deletedAt: customers.deletedAt })
+          .from(customers)
+          .where(eq(customers.id, customerId as CustomerId))
+          .for('share')
+      : []
+
+  // Restricted on a request for deletion (Art. 18 DSGVO), nothing new is
+  // written down about him. In the words for one that is not there, or whoever
+  // books would learn here that he asked for it.
+  const gone =
+    !customer || customer.deletedAt !== null || (await customerRestricted(tx, customerId as string))
+
+  return gone ? 'Diesen Kunden gibt es nicht.' : null
 }
 
 /**

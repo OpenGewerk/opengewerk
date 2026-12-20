@@ -202,6 +202,13 @@ export interface DeadlineEngine<
     work: (tx: TenantTransaction) => Promise<Result>,
   ) => Promise<Result>
   readonly now?: () => Date
+  /**
+   * Whether a kind waits for its day whatever lead is set (#1330): one whose
+   * action cannot be done early, as a deletion that is refused before it is
+   * due. A lead brought it forward, and the claim of the deadline was spent
+   * on nothing, or the pass failed every minute until the day.
+   */
+  readonly waitsForTheDay?: (kind: Kind) => boolean
   /** `mostRemindersPerPass`, unless a test asks for fewer. */
   readonly mostRemindersPerPass?: number
   /** Where a failure is said; the log, unless a test listens. */
@@ -601,7 +608,10 @@ export async function runDeadlinesOf<
 
     const setting = settings.get(kind.key) ?? null
 
-    if (remindOn(deadline.dueOn as IsoDate, leadOf(kind, setting, deadline.leadDays)) > today) {
+    const lead =
+      engine.waitsForTheDay?.(kind) === true ? 0 : leadOf(kind, setting, deadline.leadDays)
+
+    if (remindOn(deadline.dueOn as IsoDate, lead) > today) {
       continue
     }
 

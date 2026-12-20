@@ -20,6 +20,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 
+import { customers } from './customers.js'
 import { jobs } from './jobs.js'
 import { journalEntries } from './journal.js'
 import { payments } from './payments.js'
@@ -72,6 +73,10 @@ export const cashNotes = pgTable(
  * books as that payment. Money from a technician is a payment on money in
  * transit, made when the office takes the note (`note_id`), and the line books
  * it from transit into the cash. Every other kind books on its own.
+ *
+ * A line without an invoice may name the customer it is about (#1291): its
+ * text is tied to nobody otherwise, and an answer under Art. 15 DSGVO would
+ * not find a name in it. Its reversal is found by the line it names.
  */
 export const cashEntries = pgTable(
   'cash_entries',
@@ -86,6 +91,7 @@ export const cashEntries = pgTable(
     tax: text('tax'),
     paymentId: reference<'payment'>('payment_id'),
     noteId: reference<'cash-note'>('note_id'),
+    customerId: reference<'customer'>('customer_id'),
     reversesId: uuid('reverses_id'),
     /** The booking the line made on its own; null for an invoice paid in cash, which books as its payment. */
     journalEntryId: uuid('journal_entry_id'),
@@ -118,6 +124,11 @@ export const cashEntries = pgTable(
       foreignColumns: [table.tenantId, table.id],
       name: 'cash_entries_reverses_in_tenant',
     }).onDelete('restrict'),
+    foreignKey({
+      columns: [table.tenantId, table.customerId],
+      foreignColumns: [customers.tenantId, customers.id],
+      name: 'cash_entries_customer_in_tenant',
+    }).onDelete('restrict'),
     check(
       'cash_entries_kind_known',
       sql`${table.kind} in ('invoice', 'receipt', 'contribution', 'withdrawal', 'from_bank', 'to_bank', 'handover', 'reversal')`,
@@ -146,6 +157,11 @@ export const cashEntries = pgTable(
       'cash_entries_reverses',
       sql`(${table.kind} = 'reversal') = (${table.reversesId} is not null)`,
     ),
+    check(
+      'cash_entries_customer',
+      sql`${table.customerId} is null or ${table.kind} in ('receipt', 'contribution', 'withdrawal')`,
+    ),
+    index('cash_entries_customer_idx').on(table.tenantId, table.customerId),
     index('cash_entries_on_idx').on(table.tenantId, table.on, table.number),
   ],
 )

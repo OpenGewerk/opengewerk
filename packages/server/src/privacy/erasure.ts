@@ -1,4 +1,6 @@
 import {
+  addMonths,
+  customerErasureDueOn,
   customerErasureLabel,
   customerHoldSentence,
   type DueErasure,
@@ -37,6 +39,7 @@ import {
 } from '../database/schema/index.js'
 import {
   answerRequestTask,
+  contactMonthsOf,
   customerStandings,
   emptyCustomer,
   redactRecords,
@@ -165,6 +168,15 @@ async function dueDeadlinesOf(tx: TenantTransaction, kind: ErasureKind, today: I
 export class ErasureRefused extends Error {}
 
 /**
+ * A record that is not due as worked out under its lock, though the last pass
+ * of the deadlines said so (#1330): a contact or a job came in between, or
+ * somebody set more months. By hand a refusal like any other. The pass fails
+ * on it once, so that its claim of the deadline rolls back: kept, the claim
+ * would hold off the deletion for good once the same day is the due one again.
+ */
+export class ErasureNotDue extends ErasureRefused {}
+
+/**
  * A record of the staff that changed while it was deleted, after it was read
  * again (opengewerk#1033): a correction of a record of time that came in
  * between, which the deletion of the record it corrects runs into. Nothing
@@ -207,6 +219,7 @@ async function eraseProspects(
     .where(inArray(prospects.id, keys as (typeof prospects.$inferSelect)['id'][]))
     .for('update')
   const byKey = new Map(rows.map((row) => [row.id.toLowerCase(), row]))
+  const contactMonths = await contactMonthsOf(tx, erasureKindWords.prospect.deadline)
   const written: Erasure[] = []
 
   for (const key of keys) {
@@ -221,8 +234,11 @@ async function eraseProspects(
       throw new ErasureRefused('Aus einem ausgewählten Lead ist ein Kunde geworden; er bleibt.')
     }
 
-    if (deadline === undefined) {
-      throw new ErasureRefused('Ein ausgewählter Lead ist noch nicht zum Löschen fällig.')
+    // Worked out again under the lock, for a contact since the last pass (#1330).
+    const dueOn = addMonths(prospect.lastContactOn as IsoDate, contactMonths)
+
+    if (deadline === undefined || dueOn > input.today) {
+      throw new ErasureNotDue('Ein ausgewählter Lead ist noch nicht zum Löschen fällig.')
     }
 
     const label = prospectErasureLabel(prospect)
@@ -244,7 +260,8 @@ async function eraseProspects(
         kind: 'prospect',
         recordId: prospect.id,
         label,
-        dueOn: deadline.dueOn,
+        // The day it goes by, and not the one the last pass kept.
+        dueOn,
         automatic: input.automatic,
         redactions,
         // Set by `record_note_author` from the person of the transaction.
@@ -304,6 +321,7 @@ async function eraseCustomers(
        for no key update`)
 
   const standings = await customerStandings(tx, input.today, keys)
+  const contactMonths = await contactMonthsOf(tx)
   const written: Erasure[] = []
 
   for (const key of keys) {
@@ -316,16 +334,29 @@ async function eraseCustomers(
     const [hold] = standing.holds
 
     if (hold !== undefined) {
-      throw new ErasureRefused(`Ein ausgewählter Kunde bleibt noch: ${customerHoldSentence(hold)}`)
+      throw new ErasureNotDue(`Ein ausgewählter Kunde bleibt noch: ${customerHoldSentence(hold)}`)
     }
 
     const deadline = due.get(key)
+    const requestedOn = standing.request?.receivedOn ?? null
+    // The day is worked out again under the lock: the one the last pass of the
+    // deadlines kept misses a contact since then, and nothing brings a deleted
+    // customer back (#1330).
+    const dueOn = customerErasureDueOn({
+      holds: standing.holds,
+      lastContactOn: standing.lastContactOn,
+      contactMonths,
+      requestedOn,
+    })
 
-    if (deadline === undefined && standing.request === null) {
-      throw new ErasureRefused('Ein ausgewählter Kunde ist noch nicht zum Löschen fällig.')
+    if (
+      (deadline === undefined && standing.request === null) ||
+      dueOn === null ||
+      dueOn > input.today
+    ) {
+      throw new ErasureNotDue('Ein ausgewählter Kunde ist noch nicht zum Löschen fällig.')
     }
 
-    const requestedOn = standing.request?.receivedOn ?? null
     const [line] = await tx
       .insert(erasures)
       .values({
@@ -337,7 +368,8 @@ async function eraseCustomers(
           lastContactOn: standing.lastContactOn,
           requestedOn,
         }),
-        dueOn: deadline?.dueOn ?? requestedOn,
+        // The day it goes by, and not the one the last pass kept (#1330).
+        dueOn,
         automatic: input.automatic,
         redactions: 0,
         // Set by `record_note_author` from the person of the transaction.
@@ -1150,7 +1182,7 @@ export async function eraseByItself(
   } catch (error) {
     // A lead that became a customer or is gone since the pass found it is
     // nothing to delete: the deadline drops with the next pass.
-    if (error instanceof ErasureRefused) {
+    if (error instanceof ErasureRefused && !(error instanceof ErasureNotDue)) {
       return []
     }
 

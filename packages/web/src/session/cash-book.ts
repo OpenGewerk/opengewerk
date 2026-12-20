@@ -24,6 +24,8 @@ export interface CashBookLine {
   readonly tax: CashReceiptTax | null
   readonly paymentId: string | null
   readonly noteId: string | null
+  /** The customer a line without an invoice is about (#1291), as long as he is in the lists. */
+  readonly customerId: string | null
   readonly reverses: string | null
   readonly reversedBy: string | null
   readonly invoiceNumber: string | null
@@ -74,6 +76,7 @@ export function writeCashEntry(entry: {
   readonly text: string
   readonly tax?: CashReceiptTax
   readonly documentId?: string
+  readonly customerId?: string
   /** Drawn once by the form, so that a line sent again is written once. */
   readonly key: string
 }): Promise<unknown> {

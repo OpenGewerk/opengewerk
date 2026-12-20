@@ -15,6 +15,7 @@ import {
   ChartError,
   type CashMovement,
   type Chart,
+  type CustomerId,
   chartLabels,
   type IsoDate,
   isAllowed,
@@ -43,10 +44,12 @@ import {
   bookingsOf,
   closedPeriodsOf,
   closePeriod,
+  namedCustomersOf,
   reversalsOf,
   reverse,
 } from '../database/journal.js'
 import { chartChoices, ownAccounts } from '../database/schema/index.js'
+import { namedCustomerProblem } from '../privacy/customer-erasure.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
@@ -228,6 +231,7 @@ export class JournalController {
     const own = await ownAccountsOf(tx, chart)
     const entries = await bookingsOf(tx, period)
     const reversed = await reversalsOf(tx, period)
+    const named = await namedCustomersOf(tx, period)
     const nameOf = (account: string, day: IsoDate) =>
       shippedAccountOn(chart, account, day)?.name ?? own.get(account) ?? null
 
@@ -247,6 +251,8 @@ export class JournalController {
         documentDate: entry.documentDate,
         text: entry.text,
         reverses: entry.reverses,
+        // The customer an opening is about (#1291).
+        customerId: named.get(entry.id) ?? null,
         // In any month: a booking of January shows that February cancelled it.
         reversedBy: reversed.get(entry.id) ?? null,
         lines: entry.lines.map((line) => ({
@@ -272,7 +278,8 @@ export class JournalController {
   /**
    * An opening booking: the balances a business starts its books with, bank
    * and cash against the carryforward. Checked by `journalEntryProblem`, then
-   * by the database.
+   * by the database. Its text may be about a customer, whom it then names
+   * (#1291): an answer under Art. 15 DSGVO finds it by that.
    */
   @Post('opening')
   @RequiresPermission('journal.write')
@@ -282,6 +289,7 @@ export class JournalController {
     const bookedOn = textOf(body, 'bookedOn', 'Buchungsdatum')
     const text = textOf(body, 'text', 'Text')
     const lines = linesOf(body)
+    const customerId = (body as Record<string, unknown>)['customerId'] ?? null
     // The chart the screen showed: the numbers of a draft mean other accounts
     // in the other chart, and before the first booking it can still change.
     const shown = textOf(body, 'chart', 'Kontenrahmen')
@@ -316,8 +324,21 @@ export class JournalController {
         }
       }
 
+      if (customerId !== null) {
+        const problem = await namedCustomerProblem(tx, customerId)
+
+        if (problem !== null) {
+          throw new ConflictException(problem)
+        }
+      }
+
       try {
-        await book(tx, { tenantId: identity.tenantId, chart, draft })
+        await book(tx, {
+          tenantId: identity.tenantId,
+          chart,
+          draft,
+          customerId: customerId as CustomerId | null,
+        })
       } catch (error) {
         if (error instanceof BookingRefused) {
           throw new BadRequestException(error.message)

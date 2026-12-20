@@ -816,6 +816,13 @@ const crossings: readonly {
             values (${own.tenant}, 93, 'contribution', '2026-09-01', 100, ${other.journalEntry})`,
   },
   {
+    // The customer a line without an invoice is about (#1291).
+    key: 'cash_entries_customer_in_tenant',
+    write: (own, other) =>
+      sql`insert into cash_entries (tenant_id, number, kind, "on", amount_cents, customer_id)
+            values (${own.tenant}, 94, 'contribution', '2026-09-01', 100, ${other.customer})`,
+  },
+  {
     // The Mahnwesen (#328): a customer's way of dunning, an invoice held back
     // and what a reminder asks for, each of its own business.
     key: 'customer_dunning_customer_in_tenant',
@@ -1039,6 +1046,13 @@ const crossings: readonly {
     write: (own, other) =>
       sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text, payment_id, allocation_id)
             values (${own.tenant}, ${own.chart}, 'regular', '2026-01-02', '2026-01-02', 'Zahlung', ${own.payment}, ${other.allocation})`,
+  },
+  {
+    // The customer an opening booking is about (#1291).
+    key: 'journal_entries_customer_in_tenant',
+    write: (own, other) =>
+      sql`insert into journal_entries (tenant_id, chart, kind, booked_on, document_date, text, customer_id)
+            values (${own.tenant}, ${own.chart}, 'opening', '2026-01-02', '2026-01-02', 'Saldovortrag', ${other.customer})`,
   },
   {
     key: 'letterheads_logo_in_tenant',

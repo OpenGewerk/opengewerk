@@ -252,10 +252,14 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   job_assignments: ofPerson('job_id', 'user_id'),
   job_notes: { about: ['customer', 'person'], columns: ['job_id', 'text', 'created_by'] },
   // The cash book of #336: what a customer paid in cash at a job and who
-  // noted it, and who wrote a line, whose text may name a customer. Kept
+  // noted it, and who wrote a line, whose text may name a customer. The line
+  // then names him in `customer_id` (#1291), by which an answer finds it. Kept
   // with the books, as the payments are.
   cash_notes: { about: ['customer', 'person'], columns: ['job_id', 'amount_cents', 'created_by'] },
-  cash_entries: { about: ['customer', 'person'], columns: ['text', 'payment_id', 'created_by'] },
+  cash_entries: {
+    about: ['customer', 'person'],
+    columns: ['text', 'payment_id', 'customer_id', 'created_by'],
+  },
   jobs: {
     about: ['customer'],
     columns: ['customer_id', 'site_id', 'installation_id', 'designation', 'description'],
@@ -263,13 +267,14 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   // Who entered a booking and who closed a month (#321), and the document of a
   // customer a booking was made for (#322). The text of a booking is the
   // business's own words; one of a document names its kind and number and not
-  // the customer, since a booking is never changed or removed.
+  // the customer, since a booking is never changed or removed. An opening
+  // typed by hand names the customer it is about, if any (#1291).
   journal_entries: {
     about: ['customer', 'person'],
-    columns: ['document_id', 'payment_id', 'allocation_id', 'created_by'],
+    columns: ['document_id', 'payment_id', 'allocation_id', 'customer_id', 'created_by'],
   },
   // What a booking of a customer's document booked, with its amounts (#322);
-  // the lines of an opening are reached from no customer.
+  // the lines of an opening are reached only where it names a customer.
   journal_lines: { about: ['customer'], columns: ['entry_id'] },
   journal_periods: ofPerson('locked_by'),
   leave_entitlements: ofPerson('person_id', 'entitled_half_days', 'carried_half_days'),

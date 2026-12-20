@@ -11,6 +11,7 @@ import { erasures } from '../database/schema/index.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { ApiModule } from './api.module.js'
+import { holdQuery } from './test-hold.js'
 import { testIdentities as identities } from './test-identity.js'
 
 /**
@@ -328,6 +329,97 @@ describe('deleting what is due (#317)', () => {
     expect(await prospectExists(old)).toBe(true)
     expect(await prospectExists(converted)).toBe(true)
     expect((await overview()).erasures).toEqual([])
+  })
+
+  it('names the day a lead went by in its protocol, as worked out when it went (#1330)', async () => {
+    await runDeadlinesOf({ database }, north, morning)
+    // A contact since, and long enough ago all the same.
+    await admin.query("update prospects set last_contact_on = '2021-03-04' where id = $1", [old])
+    await http()
+      .post('/privacy/erasures')
+      .set('x-test-identity', owner)
+      .send({ kind: 'prospect', ids: [old] })
+      .expect(201)
+
+    const { rows } = await admin.query<{ label: string; due: string }>(
+      'select label, due_on::text as due from erasures',
+    )
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.label).toContain('04.03.2021')
+    expect(rows[0]?.due).toBe('2022-03-04')
+  })
+
+  it('refuses a lead somebody had contact with after the last pass of the deadlines (#1330)', async () => {
+    await runDeadlinesOf({ database }, north, morning)
+    await admin.query('update prospects set last_contact_on = current_date where id = $1', [old])
+
+    const answer = await http()
+      .post('/privacy/erasures')
+      .set('x-test-identity', owner)
+      .send({ kind: 'prospect', ids: [old] })
+      .expect(409)
+
+    expect(refusal(answer)).toContain('noch nicht zum Löschen fällig')
+    expect(await prospectExists(old)).toBe(true)
+  })
+
+  it('tries a lead again that a contact kept from going by itself, once it is due on the same day (#1330)', async () => {
+    const contactOn = async (day: string) =>
+      admin.query('update prospects set last_contact_on = $2 where id = $1', [old, day])
+    const { rows } = await admin.query<{ day: string }>(
+      'select last_contact_on::text as day from prospects where id = $1',
+      [old],
+    )
+
+    await http().put('/privacy/automations/prospect').set('x-test-identity', owner).expect(200)
+
+    // Between the list of what is due and the lock of the lead.
+    const locking = holdQuery((text) => text.startsWith('select id from prospects where id ='))
+    const pass = runDeadlinesOf({ database }, north, morning).then(
+      () => 'went through',
+      (error: unknown) => String(error),
+    )
+
+    await locking.reached
+    await contactOn('2099-01-01')
+    locking.release()
+    expect(await pass).toContain('noch nicht zum Löschen fällig')
+    expect(await prospectExists(old)).toBe(true)
+
+    await contactOn(rows[0]?.day ?? '')
+    await runDeadlinesOf({ database }, north, morning)
+    expect(await prospectExists(old)).toBe(false)
+  })
+
+  it('waits for the day a lead is due, whatever lead time is set for the kind (#1330)', async () => {
+    await http().put('/privacy/automations/prospect').set('x-test-identity', owner).expect(200)
+    await admin.query(
+      "insert into deadline_settings (tenant_id, kind, lead_days) values ($1, 'privacy.prospect_erasure', 30)",
+      [north],
+    )
+    // Within the thirty days, up to the day before: nothing happens, and nothing is spent.
+    await runDeadlinesOf({ database }, north, new Date('2026-09-20T08:00:00Z'))
+    await runDeadlinesOf({ database }, north, new Date('2026-09-29T08:00:00Z'))
+    expect(await prospectExists(old)).toBe(true)
+
+    const { rows } = await admin.query<{ due: string; reminded: string | null }>(
+      'select due_on::text as due, reminded_for::text as reminded from deadlines where source_id = $1',
+      [old],
+    )
+
+    expect(rows).toEqual([{ due: '2026-09-30', reminded: null }])
+
+    // The list says the day it will happen, beside the lead that is set.
+    const { body } = await http().get('/deadlines').set('x-test-identity', owner).expect(200)
+
+    expect(
+      (body as { rows: { kind: string; dueOn: string }[] }).rows.filter(
+        (each) => each.kind === 'privacy.prospect_erasure' && each.dueOn === '2026-09-30',
+      ),
+    ).toMatchObject([{ remindOn: '2026-09-30', leadDays: 30 }])
+    await runDeadlinesOf({ database }, north, new Date('2026-09-30T08:00:00Z'))
+    expect(await prospectExists(old)).toBe(false)
   })
 
   it('refuses a lead that became a customer after it fell due, until the next pass lets it drop', async () => {

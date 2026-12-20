@@ -198,7 +198,10 @@ function spanText(span: LeaveSpan): string {
     return `${first}${span.startsAtNoon ? ', ab Mittag' : span.endsAtNoon ? ', bis Mittag' : ''}`
   }
 
-  return `${first.slice(0, 6)} bis ${germanDate(span.lastDay)}`
+  // Over the turn of a year both years are named, as in the list (#1297).
+  return span.firstDay.slice(0, 4) === span.lastDay.slice(0, 4)
+    ? `${first.slice(0, 6)} bis ${germanDate(span.lastDay)}`
+    : `${first} bis ${germanDate(span.lastDay)}`
 }
 
 /**

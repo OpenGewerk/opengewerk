@@ -1141,6 +1141,14 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
       text: 'Kabelbinder und Klemmen an Laufkunden',
       tax: 'standard',
     },
+    // About a customer, whom it names (#1291).
+    {
+      kind: 'withdrawal',
+      on: addDays(today, -2),
+      amountCents: 1_500,
+      text: 'Pfand für die Kabeltrommel zurückgegeben',
+      customerId: berg,
+    },
     { kind: 'to_bank', on: addDays(today, -1), amountCents: 10_000, text: 'Einzahlung Sparkasse' },
   ]) {
     await post('/cash-book', line)

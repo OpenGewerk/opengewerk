@@ -1,5 +1,6 @@
 import {
   cashEntryKindLabels,
+  cashEntryNamesCustomer,
   cashEntryProblem,
   type CashReceiptTax,
   type IsoDate,
@@ -45,6 +46,7 @@ import {
 import { openItems } from '../../session/open-items.js'
 import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
+import { NamedCustomerField, useCustomerNames } from '../named-customer.js'
 import { UnansweredBookings } from '../unanswered-bookings.js'
 import { openItemsKey, paymentsChanged } from './open-items.js'
 
@@ -364,12 +366,12 @@ function NoteRow({
   )
 }
 
-function textOfLine(line: CashBookLine): string {
+function textOfLine(line: CashBookLine, customer: string | null): string {
   if (line.kind === 'reversal') {
     return line.text
   }
 
-  const parts = [line.invoiceNumber, line.text].filter(
+  const parts = [line.invoiceNumber, customer, line.text].filter(
     (part): part is string => part !== null && part !== '',
   )
 
@@ -421,6 +423,8 @@ function LinesTable({
   readonly mayWrite: boolean
   readonly onReverse: (line: CashBookLine) => void
 }) {
+  const nameOf = useCustomerNames()
+  const textOf = (line: CashBookLine) => textOfLine(line, nameOf(line.customerId ?? null))
   const reversible = (line: CashBookLine) =>
     mayWrite && line.kind !== 'reversal' && line.reversedBy === null
   const days = [
@@ -457,7 +461,7 @@ function LinesTable({
               title: `Nr. ${String(row.line.number)}, ${row.line.label}`,
               sub: (
                 <>
-                  {`${date(row.line.on)}${textOfLine(row.line) === '' ? '' : `, ${textOfLine(row.line)}`}`}
+                  {`${date(row.line.on)}${textOf(row.line) === '' ? '' : `, ${textOf(row.line)}`}`}
                   <span className="block">{`Bestand danach ${euros(row.line.balanceCents)}`}</span>
                   {row.line.reversedBy !== null ? (
                     <span className="mt-1 block">
@@ -533,6 +537,7 @@ function LinesTable({
             <LineRows
               key={row.line.id}
               line={row.line}
+              text={textOf(row.line)}
               closesDay={closesDay(index)}
               reversible={reversible(row.line)}
               onReverse={onReverse}
@@ -596,11 +601,13 @@ function OpeningRows({
 
 function LineRows({
   line,
+  text,
   closesDay,
   reversible,
   onReverse,
 }: {
   readonly line: CashBookLine
+  readonly text: string
   readonly closesDay: boolean
   readonly reversible: boolean
   readonly onReverse: (line: CashBookLine) => void
@@ -622,7 +629,7 @@ function LineRows({
             </span>
           ) : null}
         </Cell>
-        <Cell className="text-ink-muted">{textOfLine(line)}</Cell>
+        <Cell className="text-ink-muted">{text}</Cell>
         <Cell numeric className={reversed ? 'line-through' : ''}>
           {line.amountCents > 0 ? plain(line.amountCents) : null}
         </Cell>
@@ -681,6 +688,7 @@ function EntryDialog({
   const [documentId, setDocumentId] = useState('')
   const [tax, setTax] = useState<CashReceiptTax>('standard')
   const [note, setNote] = useState('')
+  const [customerId, setCustomerId] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   // The request whose answer was lost: sent again as it was, with its key.
   const [unclear, setUnclear] = useState<Parameters<typeof writeCashEntry>[0] | null>(null)
@@ -791,6 +799,7 @@ function EntryDialog({
       key: request.key,
       ...(kind === 'receipt' ? { tax } : {}),
       ...(kind === 'invoice' ? { documentId } : {}),
+      ...(cashEntryNamesCustomer(kind) && customerId !== '' ? { customerId } : {}),
     })
   }
 
@@ -930,6 +939,16 @@ function EntryDialog({
                 setProblem(null)
               }}
             />
+            {cashEntryNamesCustomer(kind) ? (
+              <NamedCustomerField
+                value={customerId}
+                textLabel="Notiz"
+                onChange={(value) => {
+                  setCustomerId(value)
+                  setProblem(null)
+                }}
+              />
+            ) : null}
             <p className="m-0 text-[13px] leading-normal text-ink-muted">{kindHint}</p>
             <p className="m-0 text-[13px] leading-normal text-ink-muted">
               {`Der Eintrag wird sofort gebucht und festgeschrieben, als Nr. ${String((lastNumber ?? 0) + 1)} oder die nächste freie. Ändern lässt er sich danach nicht, nur stornieren.`}

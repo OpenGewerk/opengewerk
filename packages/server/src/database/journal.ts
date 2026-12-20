@@ -1,5 +1,6 @@
 import {
   type Chart,
+  type CustomerId,
   type DocumentId,
   type JournalEntry,
   type JournalEntryDraft,
@@ -11,8 +12,9 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, gte, inArray, lt } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm'
 
+import { inTheLists } from '../privacy/customer-erasure.js'
 import { journalEntries, journalLines, journalPeriods, ownAccounts } from './schema/index.js'
 
 /**
@@ -45,6 +47,8 @@ export interface Booking {
   /** The payment the booking books, and the allocation of it (#327). */
   readonly paymentId?: string
   readonly allocationId?: string
+  /** The customer an opening booking is about (#1291). */
+  readonly customerId?: CustomerId | null
   /** For the booking of a document: whether it was taxed on what was received (#1230). */
   readonly cashAccounting?: boolean
 }
@@ -104,6 +108,7 @@ export async function book(tx: TenantTransaction, booking: Booking): Promise<Jou
     documentId: booking.documentId ?? null,
     paymentId: booking.paymentId ?? null,
     allocationId: booking.allocationId ?? null,
+    customerId: booking.customerId ?? null,
     reversesId: null,
     cashAccounting: booking.cashAccounting ?? null,
     lines: booking.draft.lines,
@@ -162,6 +167,7 @@ async function write(
     readonly documentId: DocumentId | null
     readonly paymentId: string | null
     readonly allocationId: string | null
+    readonly customerId?: CustomerId | null
     readonly reversesId: JournalEntryId | null
     readonly cashAccounting?: boolean | null
     readonly lines: readonly JournalLine[]
@@ -179,6 +185,7 @@ async function write(
       documentId: entry.documentId,
       paymentId: entry.paymentId as never,
       allocationId: entry.allocationId as never,
+      customerId: entry.customerId ?? null,
       reversesId: entry.reversesId,
       cashAccounting: entry.cashAccounting ?? null,
     })
@@ -263,6 +270,28 @@ export async function bookingsOf(
   }
 
   return rows.map((row) => entryFrom(row, byEntry.get(row.id) ?? []))
+}
+
+/**
+ * The customer each opening of a month names (#1291), by booking, as long as
+ * the lists show him.
+ */
+export async function namedCustomersOf(
+  tx: TenantTransaction,
+  period: JournalPeriod,
+): Promise<Map<string, string>> {
+  const rows = await tx
+    .select({ id: journalEntries.id, customerId: journalEntries.customerId })
+    .from(journalEntries)
+    .where(
+      and(
+        bookedIn(period),
+        isNotNull(journalEntries.customerId),
+        inTheLists(sql`${journalEntries.customerId}`),
+      ),
+    )
+
+  return new Map(rows.map((row) => [row.id as string, row.customerId as string]))
 }
 
 /**

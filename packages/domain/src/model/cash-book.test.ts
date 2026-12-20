@@ -158,6 +158,19 @@ describe('a line as somebody typed it', () => {
     )
   })
 
+  it('names a customer only where no invoice, payment or note does (#1291)', () => {
+    const line = { on: today, amountCents: 1_000, text: 'Pfand', customerId: 'c-1' }
+
+    expect(cashEntryProblem({ ...line, kind: 'contribution' }, today)).toBeNull()
+    expect(cashEntryProblem({ ...line, kind: 'withdrawal' }, today)).toBeNull()
+    expect(cashEntryProblem({ ...line, kind: 'receipt', tax: 'standard' }, today)).toBeNull()
+
+    for (const kind of ['invoice', 'from_bank', 'to_bank']) {
+      expect(cashEntryProblem({ ...line, kind }, today)).toContain('Einen Kunden nennt nur')
+      expect(cashEntryProblem({ ...line, kind, customerId: null }, today)).toBeNull()
+    }
+  })
+
   it('keeps no control character and no text longer than a row holds', () => {
     expect(cashEntryProblem({ ...contribution, text: 'Wechsel\u0000geld' }, today)).toBe(
       'Der Text enthält keine Steuerzeichen.',

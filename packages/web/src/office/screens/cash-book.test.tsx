@@ -24,7 +24,10 @@ const records: Record<string, Record<string, unknown>> = {
 vi.mock('@opengewerk/platform-web/sync', async (original) => ({
   ...(await original<typeof import('@opengewerk/platform-web/sync')>()),
   useRecord: (_entity: string, id: string | undefined) => (id ? records[id] : undefined),
-  useRecords: () => [],
+  useRecords: (entity: string) =>
+    entity === 'customers'
+      ? [records['c-1'], { id: 'c-9', name: 'Altkunde', deletedAt: '2026-01-01T00:00:00.000Z' }]
+      : [],
 }))
 
 interface Call {
@@ -55,6 +58,7 @@ const line = {
   tax: null,
   paymentId: null,
   noteId: null,
+  customerId: null,
   reverses: null,
   reversedBy: null,
   invoiceNumber: null,
@@ -450,6 +454,71 @@ describe('the cash book', () => {
 
     await within(dialog).findByRole('option', { name: /RE-2026-0242/ })
     expect(within(dialog).queryByText(/nach einer Löschanfrage gesperrt/)).toBeNull()
+  })
+
+  it('names the customer a line without an invoice is about, and shows him at the line (#1291)', async () => {
+    signedInAs()
+    serverSays('GET', '/cash-book?month=2026-10', {
+      ...october,
+      lines: october.lines.map((item) =>
+        item.kind === 'contribution' ? { ...item, customerId: 'c-1', text: 'Pfand' } : item,
+      ),
+    })
+    serverSays('POST', '/cash-book', {}, 201)
+    mount()
+
+    const table = await screen.findByRole('table', { name: 'Einträge im Kassenbuch' })
+
+    // At his line and at no other.
+    await within(table).findByText(/Weber, Familie, Pfand/)
+    expect(
+      within(table)
+        .getAllByRole('row')
+        .filter((row) => /Weber, Familie/.test(row.textContent))
+        .map((row) => /Pfand/.test(row.textContent)),
+    ).toEqual([true])
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
+    const kind = within(dialog).getByLabelText(/^Art/)
+
+    // An invoice names its customer itself, and the bank is nobody's.
+    expect(within(dialog).queryByLabelText('Kunde')).toBeNull()
+
+    await person.selectOptions(kind, 'withdrawal')
+    // Nobody who is gone from the lists.
+    expect(
+      within(within(dialog).getByLabelText('Kunde'))
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Betrifft keinen Kunden', 'Weber, Familie'])
+    await person.selectOptions(within(dialog).getByLabelText('Kunde'), 'c-1')
+    await person.type(within(dialog).getByLabelText(/^Betrag in Euro/), '10,00')
+
+    // Chosen for another kind before, he does not go along with this one.
+    await person.selectOptions(kind, 'to_bank')
+    expect(within(dialog).queryByLabelText('Kunde')).toBeNull()
+    await person.click(within(dialog).getByRole('button', { name: 'Eintragen und buchen' }))
+    await waitFor(() => {
+      expect(writes()).toHaveLength(1)
+    })
+    expect(writes()[0]?.body).not.toHaveProperty('customerId')
+
+    await person.click(await screen.findByRole('button', { name: 'Eintragen' }))
+
+    const anew = await screen.findByRole('dialog', { name: 'In das Kassenbuch eintragen' })
+
+    await person.selectOptions(within(anew).getByLabelText(/^Art/), 'contribution')
+    await person.selectOptions(within(anew).getByLabelText('Kunde'), 'c-1')
+    await person.type(within(anew).getByLabelText(/^Betrag in Euro/), '10,00')
+    await person.click(within(anew).getByRole('button', { name: 'Eintragen und buchen' }))
+    await waitFor(() => {
+      expect(writes()).toHaveLength(2)
+    })
+    expect(writes()[1]?.body).toMatchObject({ kind: 'contribution', customerId: 'c-1' })
   })
 
   it('asks for the note of cash taken without an invoice before it sends, and sends a key with the line', async () => {

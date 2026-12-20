@@ -45,6 +45,10 @@ import { deadlineSourceQueries, type DeadlineValues } from './sources.js'
 
 export type { DeadlineReport } from '@opengewerk/platform-server'
 
+/** A deletion is refused before its day (#1330): it waits for it, whatever lead is set for the kind. */
+export const waitsForTheDay = (kind: DeadlineKind): boolean =>
+  (kind.actions as readonly string[]).includes('erasure')
+
 export type DeadlineRow = typeof deadlines.$inferSelect
 
 /**
@@ -131,6 +135,7 @@ function bound(
   return {
     database: job.database,
     table: deadlines,
+    waitsForTheDay,
     registry: job.registry ?? deadlineKinds,
     sources: (job.sources ?? deadlineSourceQueries) as Readonly<
       Record<DeadlineKind['source'], SourceQuery<DeadlineValues>>
