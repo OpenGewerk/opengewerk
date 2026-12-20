@@ -10,6 +10,7 @@ import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { tasks } from '../database/schema/index.js'
 import {
   applicationDatabaseUrl,
   connect,
@@ -1364,6 +1365,27 @@ describe('the deadline of an invoice to pay', () => {
     expect(await pulled(false)).toBeUndefined()
     await given('pay-tech')
     expect(await mailed()).toBeNull()
+
+    // One somebody wrote is no task of a deadline, whatever its title says.
+    const byHand = newId<'task'>()
+
+    await database.forTenant({ tenantId: north.id, userId: 'pay-owner' }, (tx) =>
+      tx.insert(tasks).values({
+        id: byHand,
+        tenantId: north.id,
+        title: 'Lieferant bezahlen: bar an der Theke',
+        assigneeUserId: 'pay-tech',
+        dueOn: '2026-10-26',
+      }),
+    )
+
+    const { changes } = await call('get', '/sync?since=0', 200, {}, who(false))
+
+    expect(
+      (changes as { entity: string; rows: Body[] }[])
+        .find(({ entity }) => entity === 'tasks')
+        ?.rows.map((row) => row['id']),
+    ).toEqual([byHand])
   })
 
   it('opens again once a payment is taken back, also where it was marked done by hand', async () => {
