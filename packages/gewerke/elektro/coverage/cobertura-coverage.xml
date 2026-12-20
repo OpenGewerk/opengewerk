@@ -1,0 +1,30 @@
+<?xml version="1.0" ?>
+<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
+<coverage lines-valid="6" lines-covered="6" line-rate="1" branches-valid="0" branches-covered="0" branch-rate="1" timestamp="1797778452932" complexity="0" version="0.1">
+  <sources>
+    <source>/home/runner/work/opengewerk/opengewerk/packages/gewerke/elektro</source>
+  </sources>
+  <packages>
+    <package name="main" line-rate="1" branch-rate="1">
+      <classes>
+        <class name="index.ts" filename="src/index.ts" line-rate="1" branch-rate="1">
+          <methods>
+            <method name="(anonymous_0)" hits="24" signature="()V">
+              <lines>
+                <line number="140" hits="24"/>
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="63" hits="3" branch="false"/>
+            <line number="95" hits="3" branch="false"/>
+            <line number="114" hits="3" branch="false"/>
+            <line number="133" hits="3" branch="false"/>
+            <line number="140" hits="24" branch="false"/>
+            <line number="142" hits="3" branch="false"/>
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>

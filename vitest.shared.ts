@@ -10,6 +10,15 @@ export const shared = defineConfig({
     // domain package keep an empty `types` list in its tsconfig.
     globals: false,
     clearMocks: true,
+    // Coverage stays off unless asked for with `--coverage`, so the normal
+    // test run keeps its speed. When asked for, cobertura is the format that
+    // automation reads, and v8 is the engine Node already carries, so no
+    // instrumentation step has to run before the tests do.
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'cobertura'],
+      include: ['src/**'],
+    },
   },
 })
 
