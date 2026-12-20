@@ -57,8 +57,13 @@ export interface VatReturnView extends PeriodView {
   /** Whether it owes tax as a recipient, which a small business returns as well. */
   readonly owesAsRecipient: boolean
   /** Whether it would set the special prepayment of the year off, and none is entered. */
+  /** Whether the business returns this period at all, as the list has it: the server takes no other. */
+  readonly due: boolean
   readonly prepaymentMissing: boolean
-  /** Whether that one can no longer be entered, for one of a later year is: it goes into ELSTER by hand. */
+  /**
+   * Whether it sets one off that is not entered and can no longer be, for one of
+   * a later year is: it goes into ELSTER by hand, also once handed in so.
+   */
   readonly prepaymentClosed: boolean
   /** Whether a payment from before the journal is still to be booked, and may be missing here. */
   readonly paymentPending: boolean

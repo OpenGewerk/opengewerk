@@ -207,7 +207,12 @@ async function setOffIn(tx: TenantTransaction, period: VatReturnPeriod): Promise
   for (const each of await periodsOf(tx, period.year, filed)) {
     if (await flagOn(tx, 'vat_return.extension', vatPeriodDays(each).until)) {
       last = each
-      monthly = monthly || each.months === 1
+      // Who returns every quarter pays none, also where a change within a
+      // quarter makes the list keep its months one by one: the rhythm says.
+      monthly =
+        monthly ||
+        (each.months === 1 &&
+          (await parameterAt(tx, 'vat_return.months', vatPeriodDays(each).until))?.value === 1)
     }
   }
 
@@ -322,7 +327,12 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
   const found = form === null || amounts === null ? null : vatReturnOf(form, amounts)
   const closed = (await closedPeriodsOf(tx, period.year)).map((row) => row.month)
   const since = await bookedSince(tx)
-  const missing = filed === undefined && (await setOffIn(tx, period)) === null
+  const due = (await periodsOf(tx, period.year, rows)).some(
+    (each) => vatPeriodKey(each) === vatPeriodKey(period),
+  )
+  // Handed in without it, it is still not set off: the note on ELSTER stays.
+  const unpaid = (await setOffIn(tx, period)) === null
+  const missing = filed === undefined && unpaid
 
   return {
     key: vatPeriodKey(period),
@@ -340,9 +350,14 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
     /** Tax the business owes itself, which a small business returns as well (section 18 (4a) UStG). */
     owesAsRecipient: amounts !== null && amounts.recipient.taxCents !== 0,
     /** Whether it would set the special prepayment of the year off, and none is entered. */
+    /** Whether the business returns this period at all, as the list has it: the server takes no other. */
+    due,
     prepaymentMissing: missing,
-    /** Whether that one can no longer be entered, for one of a later year is: it goes into ELSTER by hand. */
-    prepaymentClosed: missing && (await prepaymentAfter(tx, until)),
+    /**
+     * Whether it sets one off that is not entered and can no longer be, for one of
+     * a later year is: it goes into ELSTER by hand, also once handed in so.
+     */
+    prepaymentClosed: unpaid && (await prepaymentAfter(tx, until)),
     /** Whether a payment from before the journal is still to be booked, and may be missing here. */
     paymentPending: filed === undefined && (await paymentsPending(tx, until)),
     figures:

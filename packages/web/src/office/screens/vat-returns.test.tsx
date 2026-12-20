@@ -50,6 +50,7 @@ const view: VatReturnView = {
   smallBusiness: false,
   cashAccounting: false,
   owesAsRecipient: true,
+  due: true,
   prepaymentMissing: false,
   prepaymentClosed: false,
   paymentPending: false,
@@ -328,8 +329,8 @@ describe('a VAT return', () => {
       /rechnet die Sondervorauszahlung an, eingetragen ist noch keine/,
     ],
     [
-      'the prepayment that can no longer be entered',
-      { prepaymentMissing: true, prepaymentClosed: true },
+      'the prepayment that can no longer be entered, also once handed in',
+      { prepaymentClosed: true },
       /Nachtragen lässt sie sich nicht mehr/,
     ],
     [
@@ -396,6 +397,25 @@ describe('a VAT return', () => {
     expect(
       screen.getByRole<HTMLButtonElement>('button', { name: 'Abgabe vermerken' }).disabled,
     ).toBe(false)
+  })
+
+  it('offers no filing of a period the business returns no return for', async () => {
+    serverSays('GET', '/vat-returns/2026-09', { ...view, due: false })
+    shown(<VatReturnScreen />)
+    expect(
+      (await screen.findByRole<HTMLButtonElement>('button', { name: 'Abgabe vermerken' })).disabled,
+    ).toBe(true)
+  })
+
+  it('keeps saying so once it is handed in without it', async () => {
+    serverSays('GET', '/vat-returns/2026-09', {
+      ...view,
+      state: 'filed',
+      filedOn: '2026-10-10',
+      prepaymentClosed: true,
+    })
+    shown(<VatReturnScreen />)
+    expect(await screen.findByText(/lässt sie sich nicht mehr nachtragen/)).toBeTruthy()
   })
 
   it('is handed in with what the screen showed, and on a day after its period', async () => {

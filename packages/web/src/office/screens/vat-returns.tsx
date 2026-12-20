@@ -300,7 +300,9 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
                 <Button
                   // The server takes it in neither case, as the notes above say.
                   disabled={
-                    view.paymentPending || (view.prepaymentMissing && !view.prepaymentClosed)
+                    !view.due ||
+                    view.paymentPending ||
+                    (view.prepaymentMissing && !view.prepaymentClosed)
                   }
                   tone="primary"
                   icon={Check}
@@ -342,10 +344,10 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
           den Grund.
         </NoteBox>
       ) : null}
-      {shown && view.prepaymentMissing ? (
+      {shown && (view.prepaymentMissing || view.prepaymentClosed) ? (
         <NoteBox tone="waiting" icon={TriangleAlert}>
           {view.prepaymentClosed
-            ? `Diese Voranmeldung rechnet die Sondervorauszahlung für ${view.from.slice(0, 4)} an. Eingetragen ist keine, und weil die für ${String(Number(view.from.slice(0, 4)) + 1)} schon eingetragen ist, lässt sie sich nicht mehr nachtragen. Die Werte hier rechnen ohne sie; bitte in ELSTER selbst in Kennzahl 39 eintragen.`
+            ? `Diese Voranmeldung rechnet die Sondervorauszahlung für ${view.from.slice(0, 4)} an. Eingetragen ist keine, und weil schon ein späterer Wert eingetragen ist, lässt sie sich nicht mehr nachtragen. Die Werte hier rechnen ohne sie; bitte in ELSTER selbst in Kennzahl 39 eintragen.`
             : `Diese Voranmeldung rechnet die Sondervorauszahlung für ${view.from.slice(0, 4)} an, eingetragen ist noch keine. Das geht unter „Einstellungen“, „Steuern“. Wer keine gezahlt hat, trägt dort 0 ein. Vorher lässt sich die Abgabe nicht vermerken.`}
         </NoteBox>
       ) : null}
@@ -554,7 +556,7 @@ export function csvOf(
   const notes = [
     view.paymentPending &&
       'Eine Zahlung von früher steht noch nicht im Journal und kann in diesen Werten fehlen.',
-    view.prepaymentMissing &&
+    (view.prepaymentMissing || view.prepaymentClosed) &&
       (view.prepaymentClosed
         ? 'Diese Voranmeldung rechnet die Sondervorauszahlung an. Nachtragen lässt sie sich nicht mehr, die Werte rechnen ohne sie; bitte in ELSTER selbst in Kennzahl 39 eintragen.'
         : 'Diese Voranmeldung rechnet die Sondervorauszahlung an, eingetragen ist noch keine.'),
