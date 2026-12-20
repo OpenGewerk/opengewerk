@@ -25,6 +25,7 @@ import { Link } from '@tanstack/react-router'
 import { ArrowLeft, Check, Download, Pencil, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 
+import { saveFile } from '../../app/save-file.js'
 import {
   keepProcessingActivity,
   keepProcessingRecord,
@@ -34,7 +35,6 @@ import {
   processingRecord,
   processingRecordKey,
 } from '../../session/privacy.js'
-import { saveFile } from './access-requests.js'
 
 /**
  * The three documents on data protection (#319): a card for each at the end

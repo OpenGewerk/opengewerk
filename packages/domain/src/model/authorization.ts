@@ -262,6 +262,14 @@ export const permissions = [
   'journal.read',
   'journal.write',
   /**
+   * The invoices others write to the business (#337): taking an e-invoice in
+   * and reading what came. The owner, the office and the bookkeeping have
+   * both. Apart from `purchase.read`, which is what an article costs: the
+   * bookkeeping reads every invoice and needs no price list.
+   */
+  'incoming_invoice.read',
+  'incoming_invoice.write',
+  /**
    * Giving somebody access to what the business holds about them (#318,
    * Art. 15 and 20 DSGVO): recording the request, drawing the ZIP with
    * everything about a customer, a contact, a lead or somebody of the staff,
@@ -358,6 +366,8 @@ export const permissionLabel: Readonly<Record<Permission, string>> = {
   'audit.read': 'Das Änderungsprotokoll einsehen',
   'journal.read': 'Das Journal ansehen',
   'journal.write': 'Buchen und Monate festschreiben',
+  'incoming_invoice.read': 'Eingangsrechnungen ansehen',
+  'incoming_invoice.write': 'Eingangsrechnungen aufnehmen',
   'privacy.access': 'Auskünfte über Personen geben',
   'tenant.create': 'Weitere Betriebe anlegen',
   'push.write': 'Push-Nachrichten auf eigenen Geräten einschalten',
@@ -443,6 +453,8 @@ const officePermissions: readonly Permission[] = [
   'document.delete',
   'payment.read',
   'payment.write',
+  'incoming_invoice.read',
+  'incoming_invoice.write',
   'task.read',
   'task.write',
   'deadline.read',
@@ -510,9 +522,8 @@ const technicianPermissions: readonly Permission[] = [
  * and enters what came in, and reads the documents and customers the
  * bookings come from. It writes no document and issues none: issuing stays
  * with the owner and the office, decided on 14.12.2026, and the office goes
- * on entering payments as it has since #189. The rights for the bank, the
- * cash book, incoming invoices and the evaluations come with the issues of
- * phase 3 that bring them. It reads the jobs of the whole business, with
+ * on entering payments as it has since #189. The rights for the bank and the
+ * evaluations come with the issues of phase 3 that bring them. It reads the jobs of the whole business, with
  * their appointments, who is on them and the on-call plan, as the office
  * does, and changes none: without `job.read.all` a device holds only the jobs
  * its person is on and what hangs on them (#140), which for bookkeeping would
@@ -531,6 +542,8 @@ const bookkeepingPermissions: readonly Permission[] = [
   'payment.write',
   'journal.read',
   'journal.write',
+  'incoming_invoice.read',
+  'incoming_invoice.write',
   // How the business is taxed, which the books follow; not setting it.
   'settings.read',
   // The office reads documents and customers from the device (#907).

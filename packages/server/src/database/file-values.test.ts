@@ -74,6 +74,8 @@ const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
   'payment_allocations.split': null,
   // The protocols of a handover, by their ids.
   'pv_handovers.content': null,
+  // What the rules found in an e-invoice (#337). Its file is named by a column of its own.
+  'received_invoices.findings': null,
   // What a device wanted and the server found for a record that changed in
   // two places; a version of the archive never changes, so none is here.
   'sync_conflicts.found': null,

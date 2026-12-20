@@ -9,6 +9,7 @@ import {
   CalendarMinus,
   CalendarRange,
   Clock,
+  Download,
   Euro,
   Mail,
   File,
@@ -58,6 +59,7 @@ export function useNavigation(): readonly NavigationGroup[] {
   const readsProspects = useMay('prospect.read')
   const keepsAbsences = useMay('absence.write')
   const readsJournal = useMay('journal.read')
+  const readsIncoming = useMay('incoming_invoice.read')
   const readsSites = useMay('site.read')
   const readsInstallations = useMay('installation.read')
   const readsPayments = useMay('payment.read')
@@ -203,6 +205,10 @@ export function useNavigation(): readonly NavigationGroup[] {
       title: 'Buchhaltung',
       entries: [
         ...(readsJournal ? [{ to: '/buchungen', label: 'Journal', icon: BookOpen }] : []),
+        // What others invoice the business for (#337), for whoever may read it.
+        ...(readsIncoming
+          ? [{ to: '/eingangsrechnungen', label: 'Eingangsrechnungen', icon: Download }]
+          : []),
         ...(readsPayments ? [{ to: '/offene-posten', label: 'Offene Posten', icon: Euro }] : []),
         // The cash book of #336, for whoever reads payments: cash paid on an invoice is a payment.
         ...(readsPayments ? [{ to: '/kassenbuch', label: 'Kassenbuch', icon: Euro }] : []),

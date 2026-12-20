@@ -1373,6 +1373,13 @@
       "when": 1797694495389,
       "tag": "0195_state_duty_installations",
       "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "7",
+      "when": 1797698538301,
+      "tag": "0196_received_invoices",
+      "breakpoints": true
     }
   ]
 }

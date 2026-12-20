@@ -26,6 +26,19 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
   Prüfpflichten und Rauchwarnmelder aus dem amtlichen Text statt aus einer Abschrift; geändert hat sich an ihnen
   nichts. Fachlich abgenommen ist das alles noch nicht (#1296).
+- E-Rechnungen empfangen (#337). Unter „Buchhaltung“ gibt es jetzt „Eingangsrechnungen“: Das Büro nimmt dort eine
+  XRechnung in UBL oder CII oder ein ZUGFeRD-PDF auf, sieht sie in lesbarer Form und kann das Original Byte für Byte
+  wieder herunterladen. Seit 2025 muss jeder Betrieb im Inland E-Rechnungen annehmen können, und wer das XML nur im
+  Postfach liegen hat, kann es weder lesen noch so aufbewahren, wie es kam. Beim Aufnehmen prüft OpenGewerk die
+  Pflichtangaben, Summen und Steuern nach EN 16931 und bei einer XRechnung die deutschen Regeln, bei CII dazu das Schema.
+  Jeder Befund steht mit der Nummer der Regel und einem deutschen Satz da, den das Büro dem Rechnungssteller schicken
+  kann; nur was das Schema meldet, steht auf Englisch dabei. Aufbewahrt wird die Rechnung trotzdem. Die Datei kommt von
+  außen: Auch ihre Anhänge gehen durch den Virenscanner, und ein PDF wird nur so weit ausgepackt, wie eine Rechnung groß
+  sein kann. Dieselbe Datei wird beim zweiten Mal erkannt, und kommt dieselbe Nummer
+  vom selben Rechnungssteller in einer anderen Datei, weist die Ansicht darauf hin. Sehen und aufnehmen dürfen das
+  Inhaber, Büro und Buchhaltung; die Migration 0196 gibt diesen Rollen die beiden neuen Rechte und legt die Tabelle
+  `received_invoices` an. Ihre Rücknahme hält an, solange eine Rechnung aufgenommen ist. Einschränkung: UBL und das
+  Profil EXTENDED von ZUGFeRD werden nicht gegen ihr Schema gehalten. Zuordnen, freigeben und bezahlen kommt mit #338.
 - Prüfpflicht des Landes je Anlage (#1304). Hat ein Objekt zwei Anlagen derselben Art, etwa zwei Lüftungsanlagen aus
   verschiedenen Jahren, lässt sich die Pflicht mit dem Plus an der übernommenen für die weitere Anlage noch einmal
   übernehmen, mit eigener letzter Prüfung. Bisher gab es je Objekt und Anlagenart nur eine, obwohl die beiden an

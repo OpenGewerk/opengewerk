@@ -13,6 +13,7 @@ import {
 import { inForce, shippedStateLaw } from '@opengewerk/domain/state-duty'
 import { newId } from '@opengewerk/platform-server'
 
+import { ublCreditNote, ublInvoice } from '../purchase/test-received.js'
 import { previewColleagues, previewUser } from './preview-database.js'
 
 type Answer = Record<string, unknown>
@@ -41,6 +42,22 @@ async function send(base: string, method: string, path: string, body?: unknown):
   }
 
   return answer
+}
+
+/** An e-invoice as the office takes one in, the file itself with its name (#337). */
+async function receivedInvoice(base: string, name: string, xml: string): Promise<void> {
+  const response = await fetch(new URL('/received-invoices', base), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(name),
+    },
+    body: xml,
+  })
+
+  if (!response.ok) {
+    throw new Error(`The sample data broke at POST /received-invoices: ${String(response.status)}`)
+  }
 }
 
 /**
@@ -1127,6 +1144,21 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
 
   if (unwritten.length > 0) {
     throw new Error(`The sample notes were not all taken: ${JSON.stringify(unwritten)}`)
+  }
+
+  // E-invoices of suppliers (#337): one that holds together, one whose total
+  // does not, and the credit note for a drum that went back.
+  for (const [name, xml] of [
+    ['Gutschrift GS-210.xml', ublCreditNote],
+    [
+      'Rechnung RG-88140.xml',
+      ublInvoice
+        .replace('RG-88123', 'RG-88140')
+        .replace('>102.45</cbc:PayableAmount>', '>102.54</cbc:PayableAmount>'),
+    ],
+    ['Rechnung RG-88123.xml', ublInvoice],
+  ] as const) {
+    await receivedInvoice(base, name, xml)
   }
 
   // The cash book of #336: change put in, cash taken without an invoice,

@@ -43,6 +43,8 @@ export const serverPaths = [
   // The cash book of #336 and the notes of cash from the site.
   'cash-book',
   'cash-notes',
+  // The e-invoices the business received (#337).
+  'received-invoices',
   // Leave and sickness, and the public holidays they count with (#288).
   'absences',
   'holidays',
