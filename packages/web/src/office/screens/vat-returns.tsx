@@ -330,6 +330,11 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
             .join('; ')}. Sie stehen in keiner Kennzahl unten.`}
         </NoteBox>
       )}
+      {shown && view.prepaymentMissing ? (
+        <NoteBox tone="waiting" icon={TriangleAlert}>
+          {`Diese Voranmeldung rechnet die Sondervorauszahlung für ${view.from.slice(0, 4)} an, eingetragen ist noch keine. Das geht unter „Einstellungen“, „Steuern“. Wer keine gezahlt hat, trägt dort 0 ein.`}
+        </NoteBox>
+      ) : null}
       {shown ? <Figures figures={figures} /> : null}
       {shown ? (
         <Panel title="Grundlage">
