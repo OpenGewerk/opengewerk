@@ -578,11 +578,12 @@ function ExtensionForm({
     queryFn: () => proposedPrepayment(year),
     enabled: withPrepayment,
   }).data?.proposed
-  const listed = useQuery({
+  const listing = useQuery({
     queryKey: [...vatReturnsKey, 'year', year],
     queryFn: () => vatReturnsOf(year),
     enabled: withPrepayment,
-  }).data?.periods
+  })
+  const listed = listing.data?.periods
   // As saved, the list names the return that sets it off, by the rule the server
   // goes by. Reckoned here for a change about to be saved, and where it names none.
   const setOffDay =
@@ -603,8 +604,13 @@ function ExtensionForm({
       : entering && setOffDay !== null && prepaidFrom > setOffDay
         ? `Für ${String(year)} nicht mehr möglich: Eine spätere Sondervorauszahlung ist schon eingetragen.`
         : entering && returned
-          ? `Für ${String(year)} nicht mehr möglich: Die Voranmeldung, die sie anrechnet, ist schon vermerkt.`
-          : null
+          ? `Für ${String(year)} nicht mehr möglich: Eine vermerkte Voranmeldung hat sie schon angerechnet.`
+          : // Without the list nobody knows whether one was handed in already.
+            entering && listed === undefined
+            ? listing.isError
+              ? `Die Voranmeldungen für ${String(year)} ließen sich nicht laden. Bitte die Seite neu laden.`
+              : `Die Voranmeldungen für ${String(year)} werden noch geladen.`
+            : null
   const saving = useSaving(async () => {
     const set = (key: TenantParameterKey, on: IsoDate, value: number) =>
       setParameter({ key, from: on, value, note: null })

@@ -787,7 +787,11 @@ describe('the VAT return in advance', () => {
 
     await person.clear(field)
     await person.type(field, '950')
-    expect(await section.findByText(/Für 2025 nicht mehr möglich: Die Voranmeldung/)).toBeTruthy()
+    expect(
+      await section.findByText(
+        /Für 2025 nicht mehr möglich: Eine vermerkte Voranmeldung hat sie schon angerechnet/,
+      ),
+    ).toBeTruthy()
     expect(
       section.getByRole<HTMLButtonElement>('button', { name: 'Dauerfristverlängerung speichern' })
         .disabled,
@@ -840,7 +844,11 @@ describe('the VAT return in advance', () => {
 
     await person.clear(field)
     await person.type(field, '950')
-    expect(await section.findByText(/Für 2026 nicht mehr möglich: Die Voranmeldung/)).toBeTruthy()
+    expect(
+      await section.findByText(
+        /Für 2026 nicht mehr möglich: Eine vermerkte Voranmeldung hat sie schon angerechnet/,
+      ),
+    ).toBeTruthy()
 
     const save = section.getByRole<HTMLButtonElement>('button', {
       name: 'Dauerfristverlängerung speichern',
@@ -849,6 +857,29 @@ describe('the VAT return in advance', () => {
     expect(save.disabled).toBe(true)
     await person.click(save)
     expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
+  })
+
+  it('takes no amount while nobody knows whether a return of the year set one off', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+    ])
+    serverSays('GET', '/vat-returns?year=2026', { message: 'Der Server antwortet nicht.' }, 500)
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    await person.type(section.getByLabelText(/^Sondervorauszahlung 2026/), '950')
+    expect(
+      await section.findByText(/Die Voranmeldungen für 2026 ließen sich nicht laden/),
+    ).toBeTruthy()
+    expect(
+      section.getByRole<HTMLButtonElement>('button', { name: 'Dauerfristverlängerung speichern' })
+        .disabled,
+    ).toBe(true)
   })
 
   it('takes a first amount where the return that sets it off by now was handed in without one', async () => {
