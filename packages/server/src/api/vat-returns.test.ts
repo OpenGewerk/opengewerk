@@ -763,6 +763,26 @@ describe('a VAT return handed in', () => {
     }
   })
 
+  it('waits for a payment from before the journal that is not booked yet', async () => {
+    const of = await business('Elektro Altzahlung GmbH')
+    const file = async (period: string, filedOn: string, status: number) =>
+      call('post', `/vat-returns/${period}/filing`, of.owner, status, {
+        filedOn,
+        figures: await readOff(of, period),
+      })
+
+    // As migration 0167 leaves one, where the start of the server could not book it.
+    await admin.query(
+      `insert into payments (tenant_id, customer_id, amount_cents, received_on, journal)
+         select $1, id, 100000, '2026-05-20', 'pending' from customers where tenant_id = $1 limit 1`,
+      [of.id],
+    )
+    await file('2026-04', '2026-05-10', 201)
+    expect(said(await file('2026-05', '2026-06-10', 422))).toContain('steht noch nicht im Journal')
+    await admin.query("update payments set journal = 'outside' where tenant_id = $1", [of.id])
+    await file('2026-05', '2026-06-10', 201)
+  })
+
   it('is refused where an amount without a field came in since it was read off', async () => {
     const of = await business('Elektro Nachzügler GmbH')
     const before = await readOff(of, '2026-08')
