@@ -54,6 +54,8 @@ export interface VatReturnView extends PeriodView {
   readonly cashAccounting: boolean
   /** Whether it owes tax as a recipient, which a small business returns as well. */
   readonly owesAsRecipient: boolean
+  /** Whether it would set the special prepayment of the year off, and none is entered. */
+  readonly prepaymentMissing: boolean
   readonly figures: VatFigures | null
   /** What the journal holds of tax beyond the form, from dropping the cents of the bases. */
   readonly roundingCents: number
