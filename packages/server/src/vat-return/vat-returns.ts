@@ -24,13 +24,13 @@ import {
   type VatReturnPeriod,
 } from '@opengewerk/domain'
 import { isUniqueViolation, type TenantTransaction } from '@opengewerk/platform-server'
-import { asc, eq, min, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, lte, min, sql } from 'drizzle-orm'
 
 import { holidaySettingOf, holidaysOf } from '../absences/absences.js'
 import { chosenChartOf } from '../database/document-bookings.js'
 import { closedPeriodsOf, closePeriod } from '../database/journal.js'
 import { parameterAt } from '../database/parameters.js'
-import { journalEntries, vatReturns } from '../database/schema/index.js'
+import { journalEntries, payments, vatReturns } from '../database/schema/index.js'
 import { untaxedPaymentsOf, vatBookingsOf } from './due.js'
 
 /**
@@ -342,6 +342,26 @@ export async function fileVatReturn(
   if (!due.some((each) => vatPeriodKey(each) === vatPeriodKey(period))) {
     throw new VatReturnRefused(
       `${vatPeriodLabel(period)} ist kein Zeitraum, für den dieser Betrieb eine Voranmeldung abgibt. Bitte die Liste neu laden.`,
+    )
+  }
+
+  // Payments from before the journal are booked at the start of the server. One
+  // that failed is tried again at the next, and would find its month closed.
+  const [waiting] = await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.journal, 'pending'),
+        isNull(payments.reversedAt),
+        lte(payments.receivedOn, until),
+      ),
+    )
+    .limit(1)
+
+  if (waiting !== undefined) {
+    throw new VatReturnRefused(
+      'Eine Zahlung von früher steht noch nicht im Journal. OpenGewerk bucht sie beim nächsten Start des Servers nach. Danach bitte die Werte neu laden.',
     )
   }
 
