@@ -1,4 +1,5 @@
 import {
+  customerErasureDueOn,
   customerErasureLabel,
   customerHoldSentence,
   type DueErasure,
@@ -37,6 +38,7 @@ import {
 } from '../database/schema/index.js'
 import {
   answerRequestTask,
+  contactMonthsOf,
   customerStandings,
   emptyCustomer,
   redactRecords,
@@ -304,6 +306,7 @@ async function eraseCustomers(
        for no key update`)
 
   const standings = await customerStandings(tx, input.today, keys)
+  const contactMonths = await contactMonthsOf(tx)
   const written: Erasure[] = []
 
   for (const key of keys) {
@@ -320,12 +323,25 @@ async function eraseCustomers(
     }
 
     const deadline = due.get(key)
+    const requestedOn = standing.request?.receivedOn ?? null
+    // The day is worked out again under the lock: the one the last pass of the
+    // deadlines kept misses a contact since then, and nothing brings a deleted
+    // customer back (#1330).
+    const dueOn = customerErasureDueOn({
+      holds: standing.holds,
+      lastContactOn: standing.lastContactOn,
+      contactMonths,
+      requestedOn,
+    })
 
-    if (deadline === undefined && standing.request === null) {
+    if (
+      (deadline === undefined && standing.request === null) ||
+      dueOn === null ||
+      dueOn > input.today
+    ) {
       throw new ErasureRefused('Ein ausgewählter Kunde ist noch nicht zum Löschen fällig.')
     }
 
-    const requestedOn = standing.request?.receivedOn ?? null
     const [line] = await tx
       .insert(erasures)
       .values({

@@ -1250,6 +1250,27 @@ describe('deleting a customer (#845)', () => {
     ).toEqual([{ name: `Ingrid ${family}` }])
   })
 
+  it('refuses a customer somebody had contact with after the last pass of the deadlines, unless it asked (#1330)', async () => {
+    const { family, customer } = await vossberg()
+
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
+    await admin.query(
+      `insert into cash_entries (tenant_id, number, kind, "on", amount_cents, customer_id)
+       values ($1, 9100, 'contribution', $2, 100, $3)`,
+      [north, today, customer],
+    )
+
+    expect(refusal(await erase(customer).expect(409))).toBe(
+      'Ein ausgewählter Kunde ist noch nicht zum Löschen fällig.',
+    )
+    expect(
+      (await admin.query('select name from customers where id = $1', [customer])).rows,
+    ).toEqual([{ name: `Ingrid ${family}` }])
+
+    await record(customer).expect(201)
+    expect((await erase(customer)).status).toBeLessThan(300)
+  })
+
   it('lets nobody who does not lead open the locks for a customer', async () => {
     const { customer, invoice } = await vossberg()
 
