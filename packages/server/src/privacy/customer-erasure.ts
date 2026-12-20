@@ -693,6 +693,16 @@ export function notRestricted(customerId: ReturnType<typeof sql> | typeof custom
 }
 
 /**
+ * The SQL that holds a customer's key to those the lists show (#1291): neither
+ * restricted nor marked deleted. Both go from a line that named them, or the
+ * one that goes alone would tell whoever wrote the line of a request.
+ */
+export function inTheLists(customerId: ReturnType<typeof sql> | typeof customers.id) {
+  return sql`(exists (select 1 from customers c where c.id = ${customerId} and c.deleted_at is null)
+    and ${notRestricted(customerId)})`
+}
+
+/**
  * Whether a customer is restricted on a request for deletion (#845, Art. 18
  * DSGVO): asked by every way a mail to a customer goes, which then sends
  * none.

@@ -229,7 +229,16 @@ describe('the journal', () => {
       ['reversal', null],
     ])
 
-    // Restricted on a request for deletion, he goes from the journal too.
+    // Marked deleted he goes from the journal, and restricted on a request for
+    // deletion just the same: nobody can tell one from the other there.
+    await admin.query('update customers set deleted_at = now() where id = $1', [customerId])
+    expect(await shown()).toEqual([
+      ['opening', null],
+      ['opening', null],
+      ['reversal', null],
+    ])
+    await admin.query('update customers set deleted_at = null where id = $1', [customerId])
+
     const recording = await admin.connect()
 
     try {

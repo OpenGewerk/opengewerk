@@ -48,6 +48,7 @@ import {
 } from '../payments/payments.js'
 import {
   customerRestricted,
+  inTheLists,
   namedCustomerProblem,
   notRestricted,
 } from '../privacy/customer-erasure.js'
@@ -443,10 +444,10 @@ export async function writeCashEntry(
         )
       }
 
-      // Restricted on a request for deletion since, the customer is named no
-      // more than in the book itself.
+      // Restricted on a request for deletion or marked deleted since, the
+      // customer is named no more than in the book itself.
       const hidden =
-        earlier.customerId !== null && (await customerRestricted(tx, earlier.customerId))
+        earlier.customerId !== null && (await namedCustomerProblem(tx, earlier.customerId)) !== null
 
       return { ...asEntry(earlier, null), ...(hidden ? { customerId: null } : {}) }
     }
@@ -1145,8 +1146,8 @@ export async function cashBookOf(
             )
         ).map((row) => row.id as string),
   )
-  // The customers the lines of the month name (#1291), as far as one of them
-  // is not restricted: he goes from every list (#1169), the line stays.
+  // The customers the lines of the month name (#1291), as far as the lists
+  // still show them: one restricted or marked deleted goes, the line stays.
   const named = [
     ...new Set(ofMonth.flatMap((row) => (row.customerId === null ? [] : [row.customerId]))),
   ]
@@ -1157,7 +1158,7 @@ export async function cashBookOf(
           await tx
             .select({ id: customers.id })
             .from(customers)
-            .where(and(inArray(customers.id, named), notRestricted(customers.id)))
+            .where(and(inArray(customers.id, named), inTheLists(customers.id)))
         ).map((row) => row.id as string),
   )
   const textOf = (row: EntryRow) =>

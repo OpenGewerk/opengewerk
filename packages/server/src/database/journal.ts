@@ -14,7 +14,7 @@ import {
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm'
 
-import { notRestricted } from '../privacy/customer-erasure.js'
+import { inTheLists } from '../privacy/customer-erasure.js'
 import { journalEntries, journalLines, journalPeriods, ownAccounts } from './schema/index.js'
 
 /**
@@ -273,8 +273,8 @@ export async function bookingsOf(
 }
 
 /**
- * The customer each opening of a month names (#1291), by booking. Not one
- * restricted on a request for deletion, who goes from every list (#1169).
+ * The customer each opening of a month names (#1291), by booking, as long as
+ * the lists show him.
  */
 export async function namedCustomersOf(
   tx: TenantTransaction,
@@ -287,7 +287,7 @@ export async function namedCustomersOf(
       and(
         bookedIn(period),
         isNotNull(journalEntries.customerId),
-        notRestricted(sql`${journalEntries.customerId}`),
+        inTheLists(sql`${journalEntries.customerId}`),
       ),
     )
 
