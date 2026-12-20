@@ -875,6 +875,58 @@ describe('the VAT return in advance', () => {
     })
   })
 
+  it('takes a correction until the quarter that sets it off, after a change within the year', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 1), validUntil: '2026-09-30' },
+      period('vat_return.months', 3, '2026-10-01'),
+      period('vat_return.extension', 1),
+      period('vat_return.special_prepayment_cents', 90_000, '2026-10-01'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+    const field = section.getByLabelText(/^Sondervorauszahlung 2026/)
+
+    await person.clear(field)
+    await person.type(field, '950')
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await waitFor(() => {
+      expect(set()).toEqual([
+        {
+          key: 'vat_return.special_prepayment_cents',
+          from: '2026-10-02',
+          value: 95_000,
+          note: null,
+        },
+      ])
+    })
+  })
+
+  it('asks for one only where a month is still returned with the extension', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 1), validUntil: '2026-11-30' },
+      period('vat_return.months', 0, '2026-12-01'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+
+    await userEvent.setup().selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'yes')
+
+    const from = section.getByLabelText('Dauerfristverlängerung gilt ab')
+
+    // November is the last return of the year; from the middle of December there is none.
+    fireEvent.change(from, { target: { value: '2026-11-01' } })
+    expect(section.getByLabelText(/^Sondervorauszahlung 2026/)).toBeTruthy()
+    fireEvent.change(from, { target: { value: '2026-12-15' } })
+    expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+  })
+
   it('asks for none of this year where the extension begins only in the next', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [period('vat_return.months', 1)])
