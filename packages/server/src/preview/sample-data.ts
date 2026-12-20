@@ -1656,6 +1656,115 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
       item('Montage und Inbetriebnahme', 4000, 'hour', 6800),
     ],
   )
+  await plantByHand(base, today)
+  // Last, because a return that was handed in closes its month.
+  await plantVatReturns(base, today)
+}
+
+/**
+ * What no invoice books (#341), by hand on the day it is paid, so that the
+ * statement of the year has costs beside those of the suppliers.
+ */
+async function plantByHand(base: string, today: IsoDate): Promise<void> {
+  const accounts = {
+    '4120': 'Gehälter',
+    '4360': 'Versicherungen',
+    '4830': 'Abschreibungen',
+    '0420': 'Werkzeuge',
+  }
+
+  for (const [number, name] of Object.entries(accounts)) {
+    await send(base, 'POST', '/settings/chart/accounts', { chart: 'skr03', number, name })
+  }
+
+  for (const [text, debit, credit, amountCents] of [
+    ['Gehälter', '4120', '1200', 420_000],
+    ['Betriebshaftpflicht', '4360', '1200', 38_400],
+    ['Umsatzsteuer an das Finanzamt', '1780', '1200', 61_250],
+    ['Abschreibung Werkzeuge', '4830', '0420', 24_000],
+  ] as const) {
+    await send(base, 'POST', '/journal/manual', {
+      chart: 'skr03',
+      bookedOn: today,
+      text,
+      lines: [
+        { account: debit, side: 'debit', amountCents },
+        { account: credit, side: 'credit', amountCents },
+      ],
+    })
+  }
+}
+
+/**
+ * The VAT returns (#342): every month is returned, and the one two months back
+ * was handed in, with an invoice of its own in it, so that the list shows one
+ * filed, one to file and the month that still runs.
+ */
+async function plantVatReturns(base: string, today: IsoDate): Promise<void> {
+  const before = new Date(`${today.slice(0, 7)}-01T00:00:00Z`)
+
+  before.setUTCMonth(before.getUTCMonth() - 2)
+
+  const period = before.toISOString().slice(0, 7)
+
+  await send(base, 'POST', '/settings/parameters', {
+    key: 'vat_return.months',
+    from: `${period.slice(0, 4)}-01-01`,
+    value: 1,
+  })
+
+  const day = `${period}-15`
+  const bill = idOf(
+    await send(base, 'POST', '/incoming-invoices', {
+      supplierId: idOf(
+        await send(base, 'POST', '/suppliers', { country: 'DE', name: 'Werkzeug Petersen e. K.' }),
+      ),
+      number: 'P-5521',
+      creditNote: false,
+      issuedOn: day,
+      suppliedOn: day,
+      receivedOn: day,
+      dueOn: null,
+      discounts: [],
+      particulars: [
+        'seller',
+        'buyer',
+        'tax_number',
+        'issued_on',
+        'number',
+        'supply',
+        'rates',
+        'supplied_on',
+      ],
+      positions: [
+        { account: '3400', tax: 'standard', netCents: 48_200, taxCents: 9_158, jobId: null },
+      ],
+    }),
+  )
+
+  await send(base, 'POST', `/incoming-invoices/${bill}/approval`, { version: 1 })
+  await send(base, 'POST', `/incoming-invoices/${bill}/payments`, {
+    version: 2,
+    paidOn: day,
+    amountCents: 57_358,
+  })
+
+  const { figures } = (await send(base, 'GET', `/vat-returns/${period}`)) as {
+    figures?: { payableCents: number } | null
+  }
+
+  // Without the form of its year there is nothing to hand in yet.
+  if (!figures) {
+    return
+  }
+
+  const filedOn = new Date(before)
+
+  filedOn.setUTCMonth(filedOn.getUTCMonth() + 1, 9)
+  await send(base, 'POST', `/vat-returns/${period}/filing`, {
+    filedOn: filedOn.toISOString().slice(0, 10),
+    figures,
+  })
 }
 
 /** The subject the invoices of the Mahnwesen carry, by which `dateDunningSamples` finds them. */

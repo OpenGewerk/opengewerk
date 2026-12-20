@@ -1,0 +1,83 @@
+-- VAT returns handed in (opengewerk#342), and the settings they go by: for how
+-- many months a return is, the extension and the special prepayment for it.
+--
+-- **What the database holds itself.** A return is written once, for months that
+-- are closed, and stays as it was handed in: neither changed nor removed,
+-- whoever owns the table. The figures stand in it, so that what was returned
+-- can be read when a later version works something out another way.
+--
+-- The table, its key and the policy come from the schema; what follows them is
+-- written by hand. **Fits the version before it**, which reads neither the
+-- table nor the settings.
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'vat_return.months' BEFORE 'report.mail_on_signature';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'vat_return.extension' BEFORE 'report.mail_on_signature';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'vat_return.special_prepayment_cents' BEFORE 'report.mail_on_signature';--> statement-breakpoint
+CREATE TABLE "vat_returns" (
+	"id" uuid PRIMARY KEY DEFAULT uuidv7() NOT NULL,
+	"tenant_id" uuid NOT NULL,
+	"year" integer NOT NULL,
+	"month" integer NOT NULL,
+	"months" integer NOT NULL,
+	"filed_on" date NOT NULL,
+	"payable_cents" bigint NOT NULL,
+	"figures" jsonb NOT NULL,
+	"created_by" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "vat_returns_period_known" CHECK (("vat_returns"."months" = 1 and "vat_returns"."month" between 1 and 12) or ("vat_returns"."months" = 3 and "vat_returns"."month" in (1, 4, 7, 10)))
+);
+--> statement-breakpoint
+ALTER TABLE "vat_returns" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "vat_returns" ADD CONSTRAINT "vat_returns_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "vat_returns_period" ON "vat_returns" USING btree ("tenant_id","year","month");--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "vat_returns" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("vat_returns"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("vat_returns"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
+
+ALTER TABLE "vat_returns" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+GRANT SELECT, INSERT ON "vat_returns" TO "opengewerk_app";--> statement-breakpoint
+CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "vat_returns"
+	FOR EACH ROW EXECUTE FUNCTION "record_change"();--> statement-breakpoint
+-- Who handed it in, from the request and from nothing else.
+CREATE TRIGGER "vat_returns_record_author" BEFORE INSERT ON "vat_returns"
+	FOR EACH ROW EXECUTE FUNCTION "record_note_author"();--> statement-breakpoint
+-- A return of another business is not seen here and refused by the policy. The
+-- months are counted as they stand for whoever writes: closed by the same
+-- transaction, they are closed.
+CREATE FUNCTION "vat_return_of_closed_months"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	IF tg_op <> 'INSERT' THEN
+		RAISE EXCEPTION 'Eine abgegebene Voranmeldung bleibt, wie sie abgegeben ist.'
+			USING ERRCODE = 'check_violation';
+	END IF;
+
+	IF (
+		SELECT count(*) FROM public.journal_periods
+		WHERE tenant_id = new.tenant_id AND year = new.year
+			AND month BETWEEN new.month AND new.month + new.months - 1
+	) <> new.months THEN
+		RAISE EXCEPTION 'Abgegeben wird eine Voranmeldung nur für festgeschriebene Monate.'
+			USING ERRCODE = 'check_violation';
+	END IF;
+
+	-- A month belongs to one return, also where a business went from quarters to
+	-- months. Looked up once nobody else is writing one for this year.
+	PERFORM public.lock_journal_year(new.tenant_id, new.year);
+
+	IF EXISTS (
+		SELECT 1 FROM public.vat_returns
+		WHERE tenant_id = new.tenant_id AND year = new.year
+			AND month <= new.month + new.months - 1 AND month + months - 1 >= new.month
+	) THEN
+		RAISE EXCEPTION 'Für einen dieser Monate ist schon eine Voranmeldung abgegeben.'
+			USING ERRCODE = 'unique_violation', CONSTRAINT = 'vat_returns_period';
+	END IF;
+
+	RETURN new;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "vat_returns_as_filed" BEFORE INSERT OR UPDATE OR DELETE ON "vat_returns"
+	FOR EACH ROW EXECUTE FUNCTION "vat_return_of_closed_months"();--> statement-breakpoint
+-- TRUNCATE asks no trigger of the rows, as with the journal (0165).
+CREATE TRIGGER "vat_returns_not_emptied" BEFORE TRUNCATE ON "vat_returns"
+	FOR EACH STATEMENT EXECUTE FUNCTION "journal_not_emptied"();

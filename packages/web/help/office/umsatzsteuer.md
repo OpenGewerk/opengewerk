@@ -1,0 +1,24 @@
+# Umsatzsteuer
+
+Hier stehen die Umsatzsteuer-Voranmeldungen des Betriebs, Feld für Feld wie im Vordruck des Finanzamts. Gerechnet werden sie aus dem Journal.
+
+## Schritt für Schritt
+
+1. Unter [Einstellungen, Steuern](/einstellungen/steuern) einmal eintragen, ob der Betrieb jeden Monat oder jedes Quartal voranmeldet. Das sagt das Finanzamt.
+2. Den Zeitraum öffnen. Links steht die Zeile des Vordrucks, im Kästchen die Kennzahl und daneben der Betrag.
+3. In ELSTER die Umsatzsteuer-Voranmeldung desselben Zeitraums öffnen und die Beträge bei den gleichen Kennzahlen eintragen. Kennzahl 83 muss am Ende übereinstimmen.
+4. Danach hier „Abgabe vermerken“ drücken und den Tag eintragen. OpenGewerk hält die Werte fest und schreibt den Zeitraum im Journal fest.
+
+## Gut zu wissen
+
+- OpenGewerk schickt nichts an das Finanzamt. Die Auswertung trägt den Hinweis „Vorschau, nicht abgabefertig“, bis eine Steuerberatung sie geprüft hat. Bitte die Beträge mit der bisherigen Buchhaltung vergleichen.
+- Abzugeben und zu zahlen ist bis zum 10. Tag nach dem Zeitraum, mit Dauerfristverlängerung einen Monat später. Fällt der Tag auf ein Wochenende oder einen Feiertag, gilt der nächste Werktag.
+- Wann ein Umsatz zählt, hängt an der Versteuerung. Nach vereinbarten Entgelten zählt er mit der Leistung, nach vereinnahmten mit der Zahlung. Eine Anzahlung oder eine Abschlagsrechnung zählt immer, wenn das Geld da ist, auch zum Steuersatz von 0 Prozent für Photovoltaik.
+- Bemessungsgrundlagen stehen in vollen Euro, so verlangt es der Vordruck. Deshalb weicht das Journal meist um ein paar Cent ab. Ist es mehr, als das Runden erklärt, sagt die Seite es.
+- Zeiträume vor der ersten Buchung im Journal kommen aus der bisherigen Buchhaltung. Sie stehen ohne Mahnung in der Liste. Beginnt das Journal mitten in einem Zeitraum, sagt die Seite, ab welchem Tag.
+- „Abgabe vermerken“ lässt sich nicht zurücknehmen. Was danach noch für diesen Zeitraum kommt, bucht OpenGewerk in den ersten offenen Monat.
+- Die Sondervorauszahlung für die Dauerfristverlängerung wird in der letzten Voranmeldung des Jahres angerechnet, für die sie gilt, meist im Dezember, in Kennzahl 39. Sie wird jedes Jahr neu berechnet und deshalb jedes Jahr neu eingetragen. Wer die Verlängerung mitten im Jahr aufgibt, trägt ein, ab wann; dann rechnet die letzte Voranmeldung davor an.
+- Ein Kleinunternehmer gibt in der Regel keine Voranmeldung ab. Schuldet er selbst Steuer, etwa nach § 13b UStG für einen Subunternehmer, muss er es doch.
+- Für manche Beträge kennt OpenGewerk die Zeile nicht, zum Beispiel für steuerfreie Bareinnahmen. Sie stehen dann in einem Hinweis über den Zeilen und gehören von Hand an ihre Stelle.
+- Den Einkauf in der EU (innergemeinschaftlicher Erwerb) bucht OpenGewerk noch nicht. Er fehlt in der Voranmeldung.
+- Kommt in ELSTER noch etwas von Hand dazu, hält „Abgabe vermerken“ trotzdem nur die Werte von hier fest. Die übertragene Anmeldung bitte aufheben.

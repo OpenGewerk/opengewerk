@@ -812,6 +812,43 @@ async function allocationBookingFor(
   }
 }
 
+/**
+ * How `amountCents` given back out of the credit of a payment is shared out
+ * over its releases (#330), the first written first, where `usedUpCents` of
+ * them went back before. Each part is the share of its release worked out from
+ * what was used up, so the parts of one release add up to it exactly. The VAT
+ * return finds by it which part belongs to which invoice (#342).
+ */
+export function sharesOfReleases<Release extends { readonly split: BilledAmount }>(
+  releases: readonly Release[],
+  usedUpCents: number,
+  amountCents: number,
+): readonly { readonly release: Release; readonly split: BilledAmount }[] {
+  let usedUp = usedUpCents
+  let rest = amountCents
+
+  return releases.flatMap((release) => {
+    const whole = release.split
+    const before = Math.min(usedUp, whole.grossCents)
+    const taken = Math.min(rest, whole.grossCents - before)
+
+    usedUp -= before
+    rest -= taken
+
+    return taken <= 0
+      ? []
+      : [
+          {
+            release,
+            split: addSplits(
+              receivedShare(whole, before + taken),
+              negated(receivedShare(whole, before)),
+            ),
+          },
+        ]
+  })
+}
+
 /** A part of a release a refund or a setting off gives back, as its invoice books it. */
 interface ReturnedPart {
   readonly booking: AllocationBooking
@@ -865,45 +902,35 @@ async function returnedOf(
     })
     .from(paymentAllocations)
     .where(eq(paymentAllocations.paymentId, paymentId as never))
-  let usedUp = Number(given?.cents ?? 0)
-  let rest = amountCents
-  const parts: ReturnedPart[] = []
+  const found: {
+    readonly invoice: Exclude<Awaited<ReturnType<typeof invoiceFor>>, string>
+    readonly split: BilledAmount
+  }[] = []
 
   for (const release of releases) {
-    if (rest <= 0 || release.documentId === null || release.split === null) {
-      break
+    const invoice = release.documentId === null ? null : await invoiceFor(tx, release.documentId)
+
+    if (invoice !== null && typeof invoice !== 'string' && release.split !== null) {
+      found.push({ invoice, split: release.split as BilledAmount })
     }
+  }
 
-    const invoice = await invoiceFor(tx, release.documentId)
+  const parts: ReturnedPart[] = []
 
-    if (typeof invoice === 'string') {
-      continue
-    }
-
+  for (const { release, split } of sharesOfReleases(
+    found,
+    Number(given?.cents ?? 0),
+    amountCents,
+  )) {
     // Also once a final invoice took the progress invoice off (#1255): the
     // final invoice takes off what the corrected progress invoice asks for and
     // moves none of the tax the payment made due on the part given back; that
     // tax goes back with the money, as before. A progress invoice with a
     // release has the bookings of its payments left standing by the final
     // invoice (`paidAfterTheWork`), so nothing else moves it.
-    const { booking } = await allocationBookingFor(tx, chart, invoice)
-    const whole = release.split as BilledAmount
-    const before = Math.min(usedUp, whole.grossCents)
+    const { booking } = await allocationBookingFor(tx, chart, release.invoice)
 
-    usedUp -= before
-
-    if (before === whole.grossCents) {
-      continue
-    }
-
-    const taken = Math.min(rest, whole.grossCents - before)
-
-    parts.push({
-      booking,
-      taxTreatment: invoice.content.taxTreatment,
-      split: addSplits(receivedShare(whole, before + taken), negated(receivedShare(whole, before))),
-    })
-    rest -= taken
+    parts.push({ booking, taxTreatment: release.invoice.content.taxTreatment, split })
   }
 
   return parts

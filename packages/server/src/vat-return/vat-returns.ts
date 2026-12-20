@@ -1,0 +1,390 @@
+import { isDeepStrictEqual } from 'node:util'
+
+import {
+  type Chart,
+  type IsoDate,
+  isCalendarDay,
+  isVatReturnRhythm,
+  shippedRules,
+  specialPrepaymentOf,
+  type TenantId,
+  vatAmountsOf,
+  vatFormOf,
+  type VatPeriodAmounts,
+  vatPeriodDays,
+  vatPeriodKey,
+  vatPeriodLabel,
+  vatPeriodMonths,
+  vatPeriodsOf,
+  vatPositionLabels,
+  type VatPosition,
+  type VatReturn,
+  vatReturnDueOn,
+  vatReturnOf,
+  type VatReturnPeriod,
+} from '@opengewerk/domain'
+import { isUniqueViolation, type TenantTransaction } from '@opengewerk/platform-server'
+import { asc, eq, min, sql } from 'drizzle-orm'
+
+import { holidaySettingOf, holidaysOf } from '../absences/absences.js'
+import { chosenChartOf } from '../database/document-bookings.js'
+import { closedPeriodsOf, closePeriod } from '../database/journal.js'
+import { parameterAt } from '../database/parameters.js'
+import { journalEntries, vatReturns } from '../database/schema/index.js'
+import { untaxedPaymentsOf, vatBookingsOf } from './due.js'
+
+/**
+ * The VAT returns of a business (#342): for which months, until when, what
+ * stands in the fields, and what was handed in. Nothing here goes to the tax
+ * office: somebody reads the fields off into ELSTER and says so afterwards,
+ * which closes the months and keeps the figures.
+ */
+
+/** Something the request cannot have, with the sentence that says why. */
+export class VatReturnRefused extends Error {}
+
+/** Since the screen showed it, something was booked into the period. */
+export class VatReturnChanged extends Error {}
+
+/** The figures of a return as they are kept once it is handed in. */
+export interface VatFigures {
+  /** The form they belong to, `USt 1 A 2026`. */
+  readonly form: string
+  readonly lines: VatReturn['lines']
+  readonly outputTaxCents: number
+  readonly inputTaxCents: number
+  readonly dueCents: number
+  readonly specialPrepaymentCents: number
+  readonly payableCents: number
+}
+
+type FiledRow = typeof vatReturns.$inferSelect
+
+const flagOn = async (
+  tx: TenantTransaction,
+  key: 'small_business.claimed' | 'cash_accounting.permitted' | 'vat_return.extension',
+  day: IsoDate,
+): Promise<boolean> => (await parameterAt(tx, key, day))?.value === 1
+
+/**
+ * The returns of a year as the business is set: a quarter where its last day
+ * has that rhythm and none of its months was handed in by itself, and else
+ * each month with a rhythm. So a change within a quarter leaves no month out.
+ * What was handed in stays in the list as it was.
+ */
+async function periodsOf(
+  tx: TenantTransaction,
+  year: number,
+  filed: readonly FiledRow[],
+): Promise<readonly VatReturnPeriod[]> {
+  const rhythmOn = async (period: VatReturnPeriod) => {
+    const value = (await parameterAt(tx, 'vat_return.months', vatPeriodDays(period).until))?.value
+
+    return isVatReturnRhythm(value) ? value : null
+  }
+  const found: VatReturnPeriod[] = filed.map(({ year: of, month, months }) => ({
+    year: of,
+    month,
+    months: months === 3 ? 3 : 1,
+  }))
+  const taken = new Set(found.flatMap((each) => vatPeriodMonths(each).map(({ month }) => month)))
+  const free = (period: VatReturnPeriod) =>
+    vatPeriodMonths(period).every(({ month }) => !taken.has(month))
+
+  for (const quarter of vatPeriodsOf(year, 3)) {
+    if (free(quarter) && (await rhythmOn(quarter)) === 3) {
+      found.push(quarter)
+      continue
+    }
+
+    for (const { month } of vatPeriodMonths(quarter)) {
+      const single: VatReturnPeriod = { year, month, months: 1 }
+
+      if (free(single) && ((await rhythmOn(single)) ?? 0) !== 0) {
+        found.push(single)
+      }
+    }
+  }
+
+  return found.sort((left, right) => left.month - right.month)
+}
+
+async function filedIn(tx: TenantTransaction, year: number): Promise<readonly FiledRow[]> {
+  return tx
+    .select()
+    .from(vatReturns)
+    .where(eq(vatReturns.year, year))
+    .orderBy(asc(vatReturns.month))
+}
+
+/** The day of the first booking there is, or null in an empty journal. */
+async function bookedSince(tx: TenantTransaction): Promise<IsoDate | null> {
+  const [row] = await tx.select({ first: min(journalEntries.bookedOn) }).from(journalEntries)
+
+  return (row?.first ?? null) as IsoDate | null
+}
+
+/**
+ * Where a return stands. One whose months were over before the journal began
+ * is nothing to remind of: it was made in the books kept until then.
+ */
+function stateOf(
+  period: VatReturnPeriod,
+  filed: boolean,
+  since: IsoDate | null,
+  today: IsoDate,
+): 'filed' | 'running' | 'before' | 'open' {
+  const { until } = vatPeriodDays(period)
+
+  if (filed) {
+    return 'filed'
+  }
+
+  if (until >= today) {
+    return 'running'
+  }
+
+  return since === null || until < since ? 'before' : 'open'
+}
+
+async function dueOn(tx: TenantTransaction, period: VatReturnPeriod): Promise<IsoDate> {
+  const { until } = vatPeriodDays(period)
+
+  return vatReturnDueOn(
+    period,
+    await flagOn(tx, 'vat_return.extension', until),
+    holidaysOf(await holidaySettingOf(tx)),
+  )
+}
+
+/** The returns of a year with where each stands. */
+export async function vatReturnsOf(tx: TenantTransaction, year: number, today: IsoDate) {
+  const filed = await filedIn(tx, year)
+  const since = await bookedSince(tx)
+  const periods = []
+
+  for (const period of await periodsOf(tx, year, filed)) {
+    const row = filed.find((each) => each.month === period.month)
+    const { from, until } = vatPeriodDays(period)
+
+    periods.push({
+      key: vatPeriodKey(period),
+      label: vatPeriodLabel(period),
+      from,
+      until,
+      dueOn: await dueOn(tx, period),
+      state: stateOf(period, row !== undefined, since, today),
+      filedOn: row?.filedOn ?? null,
+      payableCents: row?.payableCents ?? null,
+    })
+  }
+
+  return { year, chart: await chosenChartOf(tx), periods }
+}
+
+/**
+ * The special prepayment, where it is set off in this period: the last one of
+ * the year the extension holds for (section 48 (4) UStDV), be it a month or,
+ * after a change within the year, a quarter. Once it was set off in a return
+ * handed in, it is not again.
+ */
+async function setOffIn(tx: TenantTransaction, period: VatReturnPeriod): Promise<number> {
+  const filed = await filedIn(tx, period.year)
+
+  if (filed.some((row) => (row.figures as VatFigures).specialPrepaymentCents !== 0)) {
+    return 0
+  }
+
+  let last: VatReturnPeriod | null = null
+
+  for (const each of await periodsOf(tx, period.year, filed)) {
+    if (await flagOn(tx, 'vat_return.extension', vatPeriodDays(each).until)) {
+      last = each
+    }
+  }
+
+  if (last === null || vatPeriodKey(last) !== vatPeriodKey(period)) {
+    return 0
+  }
+
+  // Paid anew every year: the one of the year before was set off with that year.
+  const paid = await parameterAt(
+    tx,
+    'vat_return.special_prepayment_cents',
+    vatPeriodDays(period).until,
+  )
+
+  return paid !== null && paid.validFrom >= `${String(period.year)}-01-01` ? paid.value : 0
+}
+
+/** What fell due in a period, and what of it is set off. */
+async function amountsIn(
+  tx: TenantTransaction,
+  chart: Chart,
+  period: VatReturnPeriod,
+): Promise<VatPeriodAmounts> {
+  const { from, until } = vatPeriodDays(period)
+
+  return vatAmountsOf(
+    chart,
+    {
+      standard: shippedRules.valueAt('vat.standard', 'basis_points', until),
+      reduced: shippedRules.valueAt('vat.reduced', 'basis_points', until),
+    },
+    await vatBookingsOf(tx, chart, from, until),
+    await untaxedPaymentsOf(tx, chart, from, until),
+    await setOffIn(tx, period),
+  )
+}
+
+const figuresOf = (found: VatReturn, specialPrepaymentCents: number): VatFigures => ({
+  form: found.form.form,
+  lines: found.lines,
+  outputTaxCents: found.outputTaxCents,
+  inputTaxCents: found.inputTaxCents,
+  dueCents: found.dueCents,
+  specialPrepaymentCents,
+  payableCents: found.payableCents,
+})
+
+/**
+ * One return: its fields, what the journal holds beyond them, and what it has
+ * no field for. Handed in, it shows the figures it was handed in with.
+ */
+export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod, today: IsoDate) {
+  const { from, until } = vatPeriodDays(period)
+  const filed = (await filedIn(tx, period.year)).find(
+    (row) => row.month === period.month && row.months === period.months,
+  )
+  const chart = await chosenChartOf(tx)
+  const form = vatFormOf(period.year)
+  const amounts = chart === null ? null : await amountsIn(tx, chart, period)
+  const found = form === null || amounts === null ? null : vatReturnOf(form, amounts)
+  const closed = (await closedPeriodsOf(tx, period.year)).map((row) => row.month)
+  const since = await bookedSince(tx)
+
+  return {
+    key: vatPeriodKey(period),
+    label: vatPeriodLabel(period),
+    from,
+    until,
+    dueOn: await dueOn(tx, period),
+    state: stateOf(period, filed !== undefined, since, today),
+    /** The first day of the journal, where it begins within the period or after it. */
+    bookedSince: since !== null && since > from ? since : null,
+    chart,
+    form: form === null ? null : { name: form.form, source: form.source, url: form.url },
+    smallBusiness: await flagOn(tx, 'small_business.claimed', until),
+    cashAccounting: await flagOn(tx, 'cash_accounting.permitted', until),
+    /** Tax the business owes itself, which a small business returns as well (section 18 (4a) UStG). */
+    owesAsRecipient: amounts !== null && amounts.recipient.taxCents !== 0,
+    figures:
+      filed !== undefined
+        ? (filed.figures as VatFigures)
+        : found === null
+          ? null
+          : figuresOf(found, amounts?.specialPrepaymentCents ?? 0),
+    roundingCents: found?.roundingCents ?? 0,
+    differs: filed === undefined && (found?.differs ?? false),
+    unplaced: Object.entries(found?.unplaced ?? {})
+      .filter(([, cents]) => cents !== 0)
+      .map(([group, cents]) => ({ label: vatPositionLabels[group as VatPosition], cents })),
+    monthsToClose: vatPeriodMonths(period).filter(({ month }) => !closed.includes(month)),
+    filed:
+      filed === undefined
+        ? null
+        : { on: filed.filedOn, by: filed.createdBy, at: filed.createdAt.toISOString() },
+  }
+}
+
+/**
+ * Keeps that a return was handed in: closes its months, works the figures out
+ * once nothing is booked into them any more, and keeps those. `figures` are
+ * what the screen showed and somebody read off, all of them: turnover at 0 %
+ * changes a line and not what is to be paid. Others by now, nothing is kept
+ * and nothing closed.
+ */
+export async function fileVatReturn(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  period: VatReturnPeriod,
+  input: Readonly<Record<string, unknown>>,
+  today: IsoDate,
+): Promise<void> {
+  const { until } = vatPeriodDays(period)
+  const on = input['filedOn']
+  const form = vatFormOf(period.year)
+  const chart = await chosenChartOf(tx)
+
+  if (until >= today) {
+    throw new VatReturnRefused(`${vatPeriodLabel(period)} ist noch nicht vorbei.`)
+  }
+
+  if (chart === null || form === null) {
+    throw new VatReturnRefused('Für diesen Zeitraum gibt es hier keine Voranmeldung.')
+  }
+
+  if (!isCalendarDay(on) || on <= until || on > today) {
+    throw new VatReturnRefused(
+      'Es fehlt der Tag der Abgabe. Er liegt nach dem Zeitraum und nicht in der Zukunft.',
+    )
+  }
+
+  // One filing after the other, and none beside the closing of a month.
+  await tx.execute(sql`select lock_journal_year(${tenantId}::uuid, ${period.year})`)
+
+  const closed = (await closedPeriodsOf(tx, period.year)).map((row) => row.month)
+
+  for (const month of vatPeriodMonths(period).filter((each) => !closed.includes(each.month))) {
+    await closePeriod(tx, tenantId, month)
+  }
+
+  const amounts = await amountsIn(tx, chart, period)
+  const figures = figuresOf(vatReturnOf(form, amounts), amounts.specialPrepaymentCents)
+
+  if (!isDeepStrictEqual(JSON.parse(JSON.stringify(figures)), input['figures'])) {
+    throw new VatReturnChanged(
+      'Inzwischen ist in diesen Zeitraum etwas gebucht worden. Bitte die Werte neu laden und mit der Abgabe vergleichen.',
+    )
+  }
+
+  try {
+    await tx.insert(vatReturns).values({
+      tenantId,
+      ...period,
+      filedOn: on,
+      payableCents: figures.payableCents,
+      figures,
+    })
+  } catch (error) {
+    if (isUniqueViolation(error, 'vat_returns_period')) {
+      throw new VatReturnRefused('Für diesen Zeitraum ist schon eine Voranmeldung abgegeben.')
+    }
+
+    throw error
+  }
+}
+
+/**
+ * What the special prepayment of a year comes to by the returns of the year
+ * before, or null where not all of them are here: then the business works it
+ * out from its own papers.
+ */
+export async function proposedPrepayment(
+  tx: TenantTransaction,
+  year: number,
+): Promise<{ readonly fromCents: number; readonly cents: number } | null> {
+  const before = await filedIn(tx, year - 1)
+  const months = before.reduce((sum, row) => sum + row.months, 0)
+
+  if (months !== 12) {
+    return null
+  }
+
+  const fromCents = before.reduce(
+    (sum, row) => sum + row.payableCents + (row.figures as VatFigures).specialPrepaymentCents,
+    0,
+  )
+
+  return { fromCents, cents: specialPrepaymentOf(fromCents) }
+}

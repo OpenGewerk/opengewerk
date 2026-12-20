@@ -290,6 +290,57 @@ describe('the journal', () => {
     })
   })
 
+  it('books by hand against any account, and takes such a booking back (#341)', async () => {
+    const day = `${String(thisMonth.year)}-${String(thisMonth.month).padStart(2, '0')}-01`
+    const view = monthView(thisMonth)
+
+    signedInAs()
+    serverSays('POST', '/journal/manual', view)
+    serverSays(
+      'GET',
+      `/journal?year=${String(thisMonth.year)}&month=${String(thisMonth.month)}`,
+      monthView(thisMonth, {
+        entries: view.entries.map((entry) => ({
+          ...entry,
+          kind: 'manual' as const,
+          kindLabel: 'Buchung von Hand',
+        })),
+      }),
+    )
+    mount()
+    await userEvent.click(await screen.findByRole('button', { name: 'Buchung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Buchung von Hand' })
+    const on = within(dialog).getByLabelText(/^Buchungsdatum/)
+    const [debit, credit] = within(dialog).getAllByRole('group', { name: /Zeile/ })
+
+    await userEvent.clear(on)
+    await userEvent.type(on, day)
+    await userEvent.type(within(dialog).getByLabelText(/^Text/), 'Löhne')
+    await userEvent.type(within(debit!).getByLabelText('Konto'), '4120')
+    await userEvent.type(within(debit!).getByLabelText(/Betrag/), '2.500')
+    await userEvent.type(within(credit!).getByLabelText('Konto'), '1200')
+    await userEvent.type(within(credit!).getByLabelText(/Betrag/), '2.500')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Buchen' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(calls.find((call) => call.method === 'POST')).toEqual({
+      path: '/journal/manual',
+      method: 'POST',
+      body: {
+        chart: 'skr03',
+        bookedOn: day,
+        text: 'Löhne',
+        lines: [
+          { account: '4120', side: 'debit', amountCents: 250_000 },
+          { account: '1200', side: 'credit', amountCents: 250_000 },
+        ],
+      },
+    })
+    expect(await screen.findByRole('button', { name: 'Stornieren' })).toBeTruthy()
+  })
+
   it('keeps the dialog open with the sentence of the server when it refuses', async () => {
     signedInAs()
     serverSays(

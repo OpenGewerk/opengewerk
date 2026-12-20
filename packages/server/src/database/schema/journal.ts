@@ -148,7 +148,7 @@ export const journalEntries = pgTable(
     }).onDelete('restrict'),
     check(
       'journal_entries_customer_of_opening',
-      sql`${table.customerId} is null or ${table.kind} = 'opening'`,
+      sql`${table.customerId} is null or ${table.kind} in ('opening', 'manual')`,
     ),
     check(
       'journal_entries_allocation_with_payment',
@@ -160,7 +160,10 @@ export const journalEntries = pgTable(
       name: 'journal_entries_reverses_in_tenant',
     }).onDelete('restrict'),
     check('journal_entries_chart_known', sql`${table.chart} in ('skr03', 'skr04')`),
-    check('journal_entries_kind_known', sql`${table.kind} in ('regular', 'opening', 'reversal')`),
+    check(
+      'journal_entries_kind_known',
+      sql`${table.kind} in ('regular', 'opening', 'manual', 'reversal')`,
+    ),
     check(
       'journal_entries_reversal_names_its_entry',
       sql`(${table.kind} = 'reversal') = (${table.reversesId} is not null)`,

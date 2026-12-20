@@ -1387,6 +1387,20 @@
       "when": 1797706411907,
       "tag": "0197_incoming_invoices",
       "breakpoints": true
+    },
+    {
+      "idx": 198,
+      "version": "7",
+      "when": 1797714496556,
+      "tag": "0198_vat_returns",
+      "breakpoints": true
+    },
+    {
+      "idx": 199,
+      "version": "7",
+      "when": 1797714556556,
+      "tag": "0199_manual_bookings",
+      "breakpoints": true
     }
   ]
 }

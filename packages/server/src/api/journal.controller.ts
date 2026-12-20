@@ -3,7 +3,6 @@ import {
   Body,
   ConflictException,
   Controller,
-  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -18,7 +17,6 @@ import {
   type CustomerId,
   chartLabels,
   type IsoDate,
-  isAllowed,
   isCalendarDay,
   type JournalEntry,
   journalEntryKindLabels,
@@ -27,7 +25,6 @@ import {
   type JournalPeriod,
   journalSideLabels,
   journalSides,
-  missingPermission,
   periodLabel,
   periodLockProblem,
   periodOf,
@@ -53,6 +50,7 @@ import { namedCustomerProblem } from '../privacy/customer-erasure.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
+import { readsToo } from './reads-journal.js'
 
 /** What a booking that is not there is answered with, also one of another business. */
 const goneSentence = 'Diese Buchung gibt es nicht.'
@@ -73,17 +71,6 @@ async function ownAccountsOf(tx: TenantTransaction, chart: Chart): Promise<Map<s
     .where(eq(ownAccounts.chart, chart))
 
   return new Map(rows.map((row) => [row.number, row.name]))
-}
-
-/**
- * A change in the journal answers with its month. Whoever books therefore
- * reads as well: a role that may book but not read would read through the
- * answer.
- */
-function readsToo(identity: RequestIdentity): void {
-  if (!isAllowed(identity, 'journal.read')) {
-    throw new ForbiddenException(missingPermission('journal.read'))
-  }
 }
 
 /** The month a query names, or the month of today. */
@@ -157,8 +144,8 @@ function linesOf(body: unknown): JournalLine[] {
  * booking, the reversal of one, and closing a month.
  *
  * Under rights of their own, which only the owner holds (`journal.read`,
- * `journal.write`). By hand the journal books only what a business starts
- * with; a document books itself when it is issued (#322), and its booking is
+ * `journal.write`). By hand the journal books what a business starts with, and
+ * what no document books (#341); a document books itself when it is issued (#322), and its booking is
  * reversed only by its cancellation.
  */
 /**
@@ -283,7 +270,22 @@ export class JournalController {
    */
   @Post('opening')
   @RequiresPermission('journal.write')
-  async open(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
+  open(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
+    return this.enter(identity, body, 'opening')
+  }
+
+  /**
+   * A booking by hand (#341): what no document and no payment books, such as
+   * depreciation, wages or the tax paid to the tax office. Its lines are
+   * checked as those of an opening, and stay off what is kept elsewhere.
+   */
+  @Post('manual')
+  @RequiresPermission('journal.write')
+  byHand(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
+    return this.enter(identity, body, 'manual')
+  }
+
+  private async enter(identity: RequestIdentity, body: unknown, kind: 'opening' | 'manual') {
     readsToo(identity)
 
     const bookedOn = textOf(body, 'bookedOn', 'Buchungsdatum')
@@ -311,7 +313,7 @@ export class JournalController {
         )
       }
 
-      const draft = { kind: 'opening' as const, bookedOn, documentDate: bookedOn, text, lines }
+      const draft = { kind, bookedOn, documentDate: bookedOn, text, lines }
       // A cash balance taken over is where the cash book starts (#336), and
       // it falls below nothing on no day there either.
       const onCash = cashMovementsOf(chart, bookedOn, lines, 1)
@@ -352,7 +354,7 @@ export class JournalController {
   }
 
   /**
-   * The reversal of an opening booking, on a day. A booking of a document is
+   * The reversal of an opening booking or of one by hand, on a day. A booking of a document is
    * reversed with its document (#322), so that the two do not part.
    */
   @Post(':id/reversal')
@@ -378,9 +380,9 @@ export class JournalController {
         throw new NotFoundException(goneSentence)
       }
 
-      if (original.kind !== 'opening') {
+      if (original.kind !== 'opening' && original.kind !== 'manual') {
         throw new ConflictException(
-          'Storniert wird hier eine Eröffnungsbuchung. Eine Buchung aus einem Beleg wird mit ihrem Beleg storniert.',
+          'Storniert wird hier eine Eröffnungsbuchung oder eine Buchung von Hand. Eine Buchung aus einem Beleg wird mit ihrem Beleg storniert.',
         )
       }
 

@@ -25,7 +25,7 @@ import { type FormEvent, Fragment, useState } from 'react'
 import { useMay } from '../../app/queries.js'
 import { NamedCustomerField, useCustomerNames } from '../named-customer.js'
 import {
-  bookOpening,
+  bookEntry,
   closeMonth,
   type JournalEntryView,
   journalMonth,
@@ -143,7 +143,7 @@ function ignore(): void {
 type Asking =
   // With the chart the screen showed when it opened: changed meanwhile, every
   // booking from the dialog is turned away until it opens again.
-  | { readonly kind: 'opening'; readonly chart: Chart }
+  | { readonly kind: 'opening' | 'manual'; readonly chart: Chart }
   | { readonly kind: 'reverse'; readonly entry: JournalEntryView }
   | { readonly kind: 'close' }
 
@@ -177,15 +177,24 @@ export function JournalScreen() {
         count={view.data?.chart ? view.data.chart.toUpperCase() : undefined}
         actions={
           mayWrite && shownChart ? (
-            <Button
-              tone="primary"
-              icon={Plus}
-              onClick={() => {
-                setAsking({ kind: 'opening', chart: shownChart })
-              }}
-            >
-              Eröffnungsbuchung
-            </Button>
+            <>
+              <Button
+                onClick={() => {
+                  setAsking({ kind: 'opening', chart: shownChart })
+                }}
+              >
+                Eröffnungsbuchung
+              </Button>
+              <Button
+                tone="primary"
+                icon={Plus}
+                onClick={() => {
+                  setAsking({ kind: 'manual', chart: shownChart })
+                }}
+              >
+                Buchung erfassen
+              </Button>
+            </>
           ) : null
         }
       />
@@ -215,8 +224,14 @@ export function JournalScreen() {
           }}
         />
       ) : null}
-      {asking?.kind === 'opening' ? (
-        <OpeningDialog chart={asking.chart} onClose={close} onBooked={landed} />
+      {asking?.kind === 'opening' || asking?.kind === 'manual' ? (
+        <EntryDialog
+          key={asking.kind}
+          kind={asking.kind}
+          chart={asking.chart}
+          onClose={close}
+          onBooked={landed}
+        />
       ) : null}
       {asking?.kind === 'reverse' ? (
         <ReverseDialog entry={asking.entry} onClose={close} onBooked={landed} />
@@ -321,7 +336,7 @@ function EntriesTable({
     }
 
     // Also in a closed month: the reversal goes into an open one, on its own day.
-    return mayWrite && entry.kind === 'opening' ? (
+    return mayWrite && (entry.kind === 'opening' || entry.kind === 'manual') ? (
       <Button
         size="small"
         onClick={() => {
@@ -415,11 +430,14 @@ const sideOptions = (['debit', 'credit'] as const).map((side) => ({
   label: journalSideLabels[side],
 }))
 
-function OpeningDialog({
+/** An opening booking, or one by hand (#341): the same form, against the carryforward or against any account. */
+function EntryDialog({
+  kind,
   chart,
   onClose,
   onBooked,
 }: {
+  readonly kind: 'opening' | 'manual'
   readonly chart: Chart
   readonly onClose: () => void
   readonly onBooked: (month: Month) => void
@@ -430,7 +448,7 @@ function OpeningDialog({
   const [customerId, setCustomerId] = useState('')
   const [lines, setLines] = useState<readonly LineDraft[]>([
     { account: '', side: 'debit', amount: '' },
-    { account: '9000', side: 'credit', amount: '' },
+    { account: kind === 'opening' ? '9000' : '', side: 'credit', amount: '' },
   ])
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -465,7 +483,7 @@ function OpeningDialog({
     setProblem(null)
 
     try {
-      const view = await bookOpening({
+      const view = await bookEntry(kind, {
         chart,
         bookedOn,
         text: text.trim(),
@@ -489,7 +507,11 @@ function OpeningDialog({
   }
 
   return (
-    <Dialog title="Eröffnungsbuchung" onClose={busy ? ignore : onClose} width={640}>
+    <Dialog
+      title={kind === 'opening' ? 'Eröffnungsbuchung' : 'Buchung von Hand'}
+      onClose={busy ? ignore : onClose}
+      width={640}
+    >
       <form onSubmit={(event) => void save(event)}>
         <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <div className="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
@@ -580,8 +602,9 @@ function OpeningDialog({
             </span>
           </div>
           <p className="m-0 text-[13px] text-ink-muted">
-            Eine Eröffnungsbuchung geht auf Bestandskonten wie Bank und Kasse und gegen 9000
-            Saldenvorträge. Erlöse und Aufwand beginnen jedes Jahr bei null.
+            {kind === 'opening'
+              ? 'Eine Eröffnungsbuchung geht auf Bestandskonten wie Bank und Kasse und gegen 9000 Saldenvorträge. Erlöse und Aufwand beginnen jedes Jahr bei null.'
+              : 'Für alles ohne Rechnung: Löhne, Versicherungen, Abschreibungen, Bankgebühren, die Umsatzsteuer an das Finanzamt. Der Aufwand steht im Soll, die Bank im Haben. Was Umsatzsteuer enthält, kommt als Eingangsrechnung. Fehlt ein Konto, legt es „Einstellungen“, „Kontenrahmen“ an.'}
           </p>
           <Problem>{problem}</Problem>
           <DialogActions>

@@ -54,6 +54,9 @@ const screens = {
   onCall: () => import('./screens/on-call.js'),
   chart: () => import('./screens/chart.js'),
   journal: () => import('./screens/journal.js'),
+  vatReturns: () => import('./screens/vat-returns.js'),
+  incomeStatements: () => import('./screens/income-statements.js'),
+  monthlyAnalysis: () => import('./screens/monthly-analysis.js'),
   openItems: () => import('./screens/open-items.js'),
   cashBook: () => import('./screens/cash-book.js'),
   incomingInvoice: () => import('./screens/incoming-invoice.js'),
@@ -169,6 +172,10 @@ const MailSettingsScreen = lazyRouteComponent(screens.mailSettings, 'MailSetting
 const TaxScreen = lazyRouteComponent(screens.taxes, 'TaxScreen')
 const ChartScreen = lazyRouteComponent(screens.chart, 'ChartScreen')
 const JournalScreen = lazyRouteComponent(screens.journal, 'JournalScreen')
+const IncomeStatementScreen = lazyRouteComponent(screens.incomeStatements, 'IncomeStatementScreen')
+const MonthlyAnalysisScreen = lazyRouteComponent(screens.monthlyAnalysis, 'MonthlyAnalysisScreen')
+const VatReturnsScreen = lazyRouteComponent(screens.vatReturns, 'VatReturnsScreen')
+const VatReturnScreen = lazyRouteComponent(screens.vatReturns, 'VatReturnScreen')
 const OpenItemsScreen = lazyRouteComponent(screens.openItems, 'OpenItemsScreen')
 const CashBookScreen = lazyRouteComponent(screens.cashBook, 'CashBookScreen')
 const IncomingInvoicesScreen = lazyRouteComponent(
@@ -415,6 +422,17 @@ const routes = [
   createRoute({ getParentRoute: () => office, path: '/abwesenheiten', component: AbsencesScreen }),
   // The journal (#321), for whoever reads it; the server's path is /journal.
   createRoute({ getParentRoute: () => office, path: '/buchungen', component: JournalScreen }),
+  // The VAT returns (#342), for whoever reads the journal; the server's path is /vat-returns.
+  createRoute({ getParentRoute: () => office, path: '/umsatzsteuer', component: VatReturnsScreen }),
+  // The profit as receipts less expenses (#341); the server's path is /income-statements.
+  createRoute({ getParentRoute: () => office, path: '/euer', component: IncomeStatementScreen }),
+  // The monthly business analysis (#343); the server's path is /monthly-analyses.
+  createRoute({ getParentRoute: () => office, path: '/bwa', component: MonthlyAnalysisScreen }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/umsatzsteuer/$period',
+    component: VatReturnScreen,
+  }),
   // The open items (#327), for whoever reads payments; the server's path is /payments.
   createRoute({ getParentRoute: () => office, path: '/offene-posten', component: OpenItemsScreen }),
   createRoute({ getParentRoute: () => office, path: '/kassenbuch', component: CashBookScreen }),

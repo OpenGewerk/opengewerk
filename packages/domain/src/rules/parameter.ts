@@ -4,6 +4,7 @@ import type { RuleUnit } from '@opengewerk/platform-domain'
 import { markupProblem } from '../model/markup.js'
 import { emergencyParameterProblem } from '../model/on-call.js'
 import { paymentTermProblem } from '../model/payment-term.js'
+import { isVatReturnRhythm } from '../vat-return/period.js'
 
 export type TenantParameterId = Id<'tenant-parameter'>
 
@@ -54,6 +55,19 @@ export const tenantParameterKeys = [
    * the tax arises, which is the difference the setting is really about.
    */
   'cash_accounting.permitted',
+  /**
+   * For how many months the business returns its VAT in advance (#342): one,
+   * three, or none where the tax office released it (section 18 (2) UStG). The
+   * tax office says which.
+   */
+  'vat_return.months',
+  /** Whether it has a month longer for that (section 46 UStDV). */
+  'vat_return.extension',
+  /**
+   * What it paid for the extension at the beginning of the year, returning
+   * every month (section 47 UStDV): set off in the last return of that year.
+   */
+  'vat_return.special_prepayment_cents',
   /**
    * Whether a report the customer signs on site goes to that customer by mail
    * right away, with its PDF. A decision of the business and nothing the law
@@ -133,6 +147,9 @@ export const tenantParameterNames: Readonly<Record<TenantParameterKey, string>> 
   'invoice.payment_term_days': 'das Zahlungsziel',
   'e_invoice.transition_claimed': 'den Übergang zur E-Rechnung',
   'cash_accounting.permitted': 'die Ist-Versteuerung',
+  'vat_return.months': 'den Voranmeldungszeitraum',
+  'vat_return.extension': 'die Dauerfristverlängerung',
+  'vat_return.special_prepayment_cents': 'die Sondervorauszahlung',
   'report.mail_on_signature': 'den Regiebericht nach der Unterschrift',
   'material.markup_basis_points': 'den Aufschlag auf Material',
   'material.markup_on_metal': 'den Aufschlag auf den Metallzuschlag',
@@ -155,6 +172,9 @@ export const tenantParameterUnits: Readonly<Record<TenantParameterKey, RuleUnit>
   'invoice.payment_term_days': 'days',
   'e_invoice.transition_claimed': 'flag',
   'cash_accounting.permitted': 'flag',
+  'vat_return.months': 'months',
+  'vat_return.extension': 'flag',
+  'vat_return.special_prepayment_cents': 'cents',
   'report.mail_on_signature': 'flag',
   'material.markup_basis_points': 'basis_points',
   'material.markup_on_metal': 'flag',
@@ -195,6 +215,14 @@ export function tenantParameterProblem(key: TenantParameterKey, value: number): 
 
   if (key.startsWith('emergency.')) {
     return emergencyParameterProblem(tenantParameterUnits[key], value)
+  }
+
+  if (key === 'vat_return.months' && !isVatReturnRhythm(value)) {
+    return 'Eine Voranmeldung gibt es für einen Monat, für ein Quartal oder gar nicht: Der Wert ist 1, 3 oder 0.'
+  }
+
+  if (key === 'vat_return.special_prepayment_cents' && (value < 0 || value > 10_000_000_000)) {
+    return 'Die Sondervorauszahlung ist ein Betrag ab null.'
   }
 
   if (tenantParameterUnits[key] === 'flag' && value !== 0 && value !== 1) {

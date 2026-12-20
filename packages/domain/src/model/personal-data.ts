@@ -292,6 +292,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   // the lines of an opening are reached only where it names a customer.
   journal_lines: { about: ['customer'], columns: ['entry_id'] },
   journal_periods: ofPerson('locked_by'),
+  vat_returns: ofPerson('created_by'),
   leave_entitlements: ofPerson('person_id', 'entitled_half_days', 'carried_half_days'),
   letterheads: business(
     'company_name',

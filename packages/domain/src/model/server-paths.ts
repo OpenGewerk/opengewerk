@@ -46,6 +46,9 @@ export const serverPaths = [
   // The e-invoices the business received (#337).
   'received-invoices',
   'incoming-invoices',
+  'income-statements',
+  'monthly-analyses',
+  'vat-returns',
   // Leave and sickness, and the public holidays they count with (#288).
   'absences',
   'holidays',

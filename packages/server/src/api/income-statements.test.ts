@@ -1,0 +1,369 @@
+import 'reflect-metadata'
+
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import type { TenantId } from '@opengewerk/domain'
+import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
+import { Database, newId } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { ApiModule } from './api.module.js'
+import { as, testIdentities as identities } from './test-identity.js'
+import { invoiceable, readyToInvoice } from './test-invoice.js'
+
+/**
+ * The profit as receipts less expenses (EÜR, #341) through HTTP: money counts
+ * on the day it moved, whatever the day of its invoice, and what has no
+ * invoice comes from the cash book and from bookings by hand.
+ */
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+
+type Body = Record<string, unknown>
+
+async function call(
+  method: 'get' | 'post' | 'put',
+  path: string,
+  who: string,
+  status: number,
+  body: Body = {},
+): Promise<Body> {
+  const answer = await request(app.getHttpServer())
+    [method](path)
+    .set('x-test-identity', who)
+    .send(method === 'get' ? undefined : body)
+
+  expect([answer.status, answer.body]).toEqual([status, expect.anything()])
+
+  return answer.body as Body
+}
+
+async function business(name: string) {
+  const id = newId<'tenant'>() as TenantId
+  const owner = as(id, 'owner')
+
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [id, name])
+  await readyToInvoice(admin, id)
+  await admin.query("insert into chart_choices (tenant_id, chart) values ($1, 'skr03')", [id])
+  await admin.query(
+    `insert into own_accounts (tenant_id, chart, number, name)
+       values ($1, 'skr03', '4830', 'Abschreibungen'), ($1, 'skr03', '0210', 'Maschinen'), ($1, 'skr03', '4650', 'Bewirtung'),
+              ($1, 'skr03', '4120', 'Gehälter'), ($1, 'skr03', '2380', 'Spenden')`,
+    [id],
+  )
+
+  return {
+    id,
+    owner,
+    customer: String(
+      (
+        await call('post', '/customers', owner, 201, {
+          ...invoiceable,
+          kind: 'private',
+          name: 'Familie Berg',
+        })
+      )['id'],
+    ),
+  }
+}
+
+type Business = Awaited<ReturnType<typeof business>>
+
+/** The lines of a year by their field, with the profit. */
+async function statement(of: Business, year: number): Promise<Record<string, number>> {
+  const answer = (await call('get', `/income-statements/${String(year)}`, of.owner, 200)) as {
+    statement: { lines: { field: string; cents: number }[]; profitCents: number }
+  }
+
+  return Object.fromEntries([
+    ...answer.statement.lines.map(({ field, cents }) => [field, cents]),
+    ['profit', answer.statement.profitCents],
+  ]) as Record<string, number>
+}
+
+async function byHand(
+  of: Business,
+  bookedOn: string,
+  debit: string,
+  credit: string,
+  amountCents: number,
+  status = 201,
+) {
+  return call('post', '/journal/manual', of.owner, status, {
+    chart: 'skr03',
+    bookedOn,
+    text: 'Von Hand',
+    lines: [
+      { account: debit, side: 'debit', amountCents },
+      { account: credit, side: 'credit', amountCents },
+    ],
+  })
+}
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [ApiModule.create(database, identities)],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+})
+
+afterAll(async () => {
+  await app.close()
+  await database.close()
+  await admin.end()
+})
+
+describe('the statement of a year', () => {
+  it('counts an invoice in the year of its payment, and takes back what came back', async () => {
+    const of = await business('Elektro Zufluss GmbH')
+    const { id } = await call('post', '/documents', of.owner, 201, {
+      customerId: of.customer,
+      kind: 'final_invoice',
+      documentDate: '2025-12-18',
+      serviceFrom: '2025-12-01',
+      serviceUntil: '2025-12-15',
+    })
+
+    for (const [unitPriceCents, vatRate] of [
+      [100_000, 'standard'],
+      [50_000, 'zero'],
+    ] as const) {
+      await call('post', `/documents/${String(id)}/lines`, of.owner, 201, {
+        designation: 'Arbeiten',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents,
+        vatRate,
+      })
+    }
+
+    await call('post', `/documents/${String(id)}/issue`, of.owner, 201)
+    // Booked with its work, in the year before.
+    expect(
+      (
+        await admin.query(
+          'select max(booked_on)::text as day from journal_entries where tenant_id = $1 and document_id = $2',
+          [of.id, id],
+        )
+      ).rows,
+    ).toEqual([{ day: '2025-12-15' }])
+    expect(await statement(of, 2026)).toEqual({ profit: 0 })
+
+    const { payment } = (await call('post', '/payments', of.owner, 201, {
+      customerId: of.customer,
+      receivedOn: '2026-01-07',
+      amountCents: 169_000,
+      shares: [{ documentId: id, amountCents: 169_000 }],
+    })) as unknown as { payment: { id: string } }
+
+    expect(await statement(of, 2026)).toEqual({
+      112: 100_000,
+      103: 50_000,
+      140: 19_000,
+      profit: 169_000,
+    })
+    await admin.query(
+      "update payments set reversed_on = '2026-02-01', reversed_at = now() where id = $1",
+      [payment.id],
+    )
+    expect(await statement(of, 2026)).toEqual({ profit: 0 })
+  })
+
+  it('counts a supplier by what was paid, and bookings by hand by their accounts', async () => {
+    const of = await business('Elektro Abfluss GmbH')
+    const supplier = String(
+      (await call('post', '/suppliers', of.owner, 201, { country: 'DE', name: 'Großhandel' }))[
+        'id'
+      ],
+    )
+    const bill = async (positions: Body[]) => {
+      const { id } = await call('post', '/incoming-invoices', of.owner, 201, {
+        supplierId: supplier,
+        number: `R-${String(positions.length)}-${String(positions[0]?.['netCents'])}`,
+        creditNote: false,
+        issuedOn: '2026-10-01',
+        suppliedOn: '2026-10-01',
+        receivedOn: '2026-10-01',
+        dueOn: null,
+        discounts: [],
+        particulars: [...invoiceParticulars],
+        positions,
+      })
+
+      await call('post', `/incoming-invoices/${String(id)}/approval`, of.owner, 200, { version: 1 })
+
+      return String(id)
+    }
+    const goods = await bill([
+      { account: '3400', tax: 'standard', netCents: 100_000, taxCents: 19_000, jobId: null },
+    ])
+
+    await bill([
+      { account: '3120', tax: 'reverse_charge', netCents: 80_000, taxCents: 0, jobId: null },
+    ])
+    expect(await statement(of, 2026)).toEqual({ profit: 0 })
+
+    // Half of it is paid, and one payment entered by mistake was taken back.
+    await call('post', `/incoming-invoices/${goods}/payments`, of.owner, 201, {
+      version: 2,
+      paidOn: '2026-10-20',
+      amountCents: 59_500,
+    })
+
+    const mistake = await call('post', `/incoming-invoices/${goods}/payments`, of.owner, 201, {
+      version: 3,
+      paidOn: '2026-10-21',
+      amountCents: 59_500,
+    })
+    const payments = (mistake['payments'] ??
+      (await call('get', `/incoming-invoices/${goods}`, of.owner, 200))['payments']) as {
+      id: string
+      paidOn: string
+    }[]
+
+    await call(
+      'post',
+      `/incoming-invoices/${goods}/payments/${String(payments.find((each) => each.paidOn === '2026-10-21')?.id)}/cancellation`,
+      of.owner,
+      200,
+    )
+    await byHand(of, '2026-12-31', '4830', '0210', 30_000)
+    await byHand(of, '2026-11-30', '4120', '1200', 250_000)
+    await byHand(of, '2026-11-12', '1780', '1200', 12_000)
+    // December's tax, paid in the first ten days of the year after.
+    await byHand(of, '2027-01-08', '1780', '1200', 5_000)
+    await byHand(of, '2027-01-08', '4120', '1200', 99_000)
+    await byHand(of, '2026-11-20', '2380', '1200', 4_000)
+
+    const all = {
+      100: 50_000,
+      120: 250_000,
+      130: 30_000,
+      185: 9_500,
+      186: 17_000,
+      profit: -356_500,
+    }
+
+    expect(await statement(of, 2026)).toEqual(all)
+    // By quarter and with the extension nothing is due in January: paid early, it stays in its year.
+    await admin.query(
+      `insert into tenant_parameters (tenant_id, key, valid_from, unit, value)
+       values ($1, 'vat_return.months', '2026-01-01', 'months', 3),
+              ($1, 'vat_return.extension', '2026-01-01', 'flag', 1)`,
+      [of.id],
+    )
+    expect(await statement(of, 2026)).toEqual({ ...all, 186: 12_000, profit: all.profit + 5_000 })
+    await admin.query(
+      "delete from tenant_parameters where tenant_id = $1 and key::text like 'vat_return.%'",
+      [of.id],
+    )
+    expect(
+      (
+        (await call('get', '/income-statements/2026', of.owner, 200)) as {
+          statement: { outside: unknown }
+        }
+      ).statement.outside,
+    ).toEqual([{ account: '2380', name: 'Spenden', cents: 4_000 }])
+
+    // One booked by mistake goes out of the year it was in, whenever it is taken back.
+    const { entries } = (await byHand(of, '2026-12-30', '4120', '1200', 7_000)) as unknown as {
+      entries: { id: string; bookedOn: string }[]
+    }
+    const wrong = entries.find((entry) => entry.bookedOn === '2026-12-30')
+
+    expect(await statement(of, 2026)).toMatchObject({ 120: 257_000 })
+    await call('post', `/journal/${String(wrong?.id)}/reversal`, of.owner, 201, {
+      bookedOn: '2027-01-04',
+    })
+    expect(await statement(of, 2026)).toEqual(all)
+  })
+
+  it('takes the cash book, and what the owner drew and put in', async () => {
+    const of = await business('Elektro Bar GmbH')
+
+    for (const [kind, amountCents, tax] of [
+      ['contribution', 50_000, undefined],
+      ['receipt', 11_900, 'standard'],
+      ['withdrawal', 20_000, undefined],
+    ] as const) {
+      await call('post', '/cash-book', of.owner, 201, {
+        key: newId<'cash-entry'>(),
+        kind,
+        on: '2026-10-05',
+        amountCents,
+        text: 'Kasse',
+        ...(tax === undefined ? {} : { tax }),
+      })
+    }
+
+    // Taken in on the last day of a year that was closed before it was entered.
+    await admin.query(
+      'insert into journal_periods (tenant_id, year, month) values ($1, 2025, 12)',
+      [of.id],
+    )
+    await call('post', '/cash-book', of.owner, 201, {
+      key: newId<'cash-entry'>(),
+      kind: 'receipt',
+      on: '2025-12-30',
+      amountCents: 23_800,
+      text: 'Nachgetragen',
+      tax: 'standard',
+    })
+    // What the books opened with was paid before them.
+    await call('post', '/journal/opening', of.owner, 201, {
+      chart: 'skr03',
+      bookedOn: '2026-02-01',
+      text: 'Saldovortrag Umsatzsteuer',
+      lines: [
+        { account: '1780', side: 'debit', amountCents: 8_000 },
+        { account: '9000', side: 'credit', amountCents: 8_000 },
+      ],
+    })
+    expect(await statement(of, 2026)).toEqual({ 112: 10_000, 140: 1_900, profit: 11_900 })
+    expect(await call('get', '/income-statements/2026', of.owner, 200)).toMatchObject({
+      statement: { withdrawalsCents: 20_000, contributionsCents: 50_000 },
+    })
+  })
+
+  it('has no figures for a year without its form, and is for whoever reads the journal', async () => {
+    const of = await business('Elektro Recht GmbH')
+    const other = await business('Elektro Fremd GmbH')
+
+    await byHand(of, '2026-11-30', '4120', '1200', 100)
+    expect(await call('get', '/income-statements/2027', of.owner, 200)).toMatchObject({
+      form: null,
+      statement: null,
+    })
+    await call('get', '/income-statements/1999', of.owner, 404)
+    await call('get', '/income-statements/2026', as(of.id, 'office'), 403)
+    await call('get', '/income-statements/2026', as(of.id, 'bookkeeping'), 200)
+    expect(await statement(other, 2026)).toEqual({ profit: 0 })
+    // By hand books whoever may book, and nothing with tax in it.
+    await byHand(of, '2026-11-30', '8400', '1200', 100, 400)
+    await call('post', '/journal/manual', as(of.id, 'office'), 403, {})
+    // Nor may whoever reads the books and takes payments, but does not book.
+    await call(
+      'post',
+      '/journal/manual',
+      JSON.stringify({
+        userId: 'test',
+        tenantId: of.id,
+        roles: [],
+        rights: ['journal.read', 'payment.read', 'payment.write'],
+      }),
+      403,
+      {},
+    )
+  })
+})

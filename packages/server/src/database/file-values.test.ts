@@ -83,6 +83,8 @@ const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
   'sync_conflicts.found': null,
   'sync_conflicts.seen': null,
   'sync_conflicts.wanted': null,
+  // The figures a VAT return was handed in with (#342).
+  'vat_returns.figures': null,
 }
 
 let admin: Pool

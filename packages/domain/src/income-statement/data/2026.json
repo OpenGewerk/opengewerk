@@ -1,0 +1,376 @@
+{
+  "year": 2026,
+  "form": "Anlage EÜR 2026",
+  "source": "BMF, Schreiben vom 01.09.2026, IV C 6 - S 2142/00024/010/001, Anlage EÜR 2026 mit Anleitung",
+  "url": "https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Einkommensteuer/2026-09-01-anlage-EUER-2026.html",
+  "readOn": "2026-12-19",
+  "note": "Die Zeilen und Kennzahlen des Vordrucks, für die OpenGewerk Konten kennt, abgelesen am Vordruck 2026AnlEÜR801 bis 804. Die Bezeichnungen sind gekürzt. Es fehlen die Zeilen für Landwirte, bestimmte Berufsgruppen, Rücklagen und die Ermittlung des steuerpflichtigen Gewinns ab Zeile 79.",
+  "incomeLine": { "line": 23, "field": "159" },
+  "expenseLine": { "line": 76, "field": "199" },
+  "withdrawals": { "line": 107, "field": "122" },
+  "contributions": { "line": 108, "field": "123" },
+  "lines": [
+    {
+      "line": 12,
+      "section": "income",
+      "label": "Betriebseinnahmen als Kleinunternehmer",
+      "field": "111",
+      "positions": ["small_business_revenue"]
+    },
+    {
+      "line": 15,
+      "section": "income",
+      "label": "Umsatzsteuerpflichtige Betriebseinnahmen",
+      "field": "112",
+      "positions": ["taxable_revenue"]
+    },
+    {
+      "line": 16,
+      "section": "income",
+      "label": "Umsatzsteuerfreie und nicht steuerbare Betriebseinnahmen, 0 % und § 13b UStG",
+      "field": "103",
+      "positions": ["tax_free_revenue"]
+    },
+    {
+      "line": 17,
+      "section": "income",
+      "label": "Vereinnahmte Umsatzsteuer",
+      "field": "140",
+      "positions": ["vat_received"]
+    },
+    {
+      "line": 18,
+      "section": "income",
+      "label": "Vom Finanzamt erstattete Umsatzsteuer",
+      "field": "141",
+      "positions": ["vat_refunded"]
+    },
+    {
+      "line": 19,
+      "section": "income",
+      "label": "Veräußerung oder Entnahme von Anlagevermögen",
+      "field": "102",
+      "positions": ["asset_disposals"]
+    },
+    {
+      "line": 20,
+      "section": "income",
+      "label": "Private Kfz-Nutzung",
+      "field": "106",
+      "positions": ["private_vehicle_use"]
+    },
+    {
+      "line": 21,
+      "section": "income",
+      "label": "Sonstige Sach-, Nutzungs- und Leistungsentnahmen",
+      "field": "108",
+      "positions": ["other_withdrawals"]
+    },
+    {
+      "line": 29,
+      "section": "expenses",
+      "label": "Waren, Rohstoffe und Hilfsstoffe einschließlich der Nebenkosten",
+      "field": "100",
+      "positions": ["goods"]
+    },
+    {
+      "line": 30,
+      "section": "expenses",
+      "label": "Bezogene Fremdleistungen",
+      "field": "110",
+      "positions": ["external_services"]
+    },
+    {
+      "line": 31,
+      "section": "expenses",
+      "label": "Ausgaben für eigenes Personal",
+      "field": "120",
+      "positions": ["personnel"]
+    },
+    {
+      "line": 32,
+      "section": "depreciation",
+      "label": "AfA auf Grundstücke und grundstücksgleiche Rechte",
+      "field": "136",
+      "positions": ["depreciation_buildings"]
+    },
+    {
+      "line": 33,
+      "section": "depreciation",
+      "label": "AfA auf immaterielle Wirtschaftsgüter",
+      "field": "131",
+      "positions": ["depreciation_intangible"]
+    },
+    {
+      "line": 34,
+      "section": "depreciation",
+      "label": "AfA auf bewegliche Wirtschaftsgüter",
+      "field": "130",
+      "positions": ["depreciation_movable"]
+    },
+    {
+      "line": 35,
+      "section": "depreciation",
+      "label": "Sonderabschreibungen nach § 7b und § 7g Abs. 5 und 6 EStG",
+      "field": "134",
+      "positions": ["special_depreciation"]
+    },
+    {
+      "line": 36,
+      "section": "depreciation",
+      "label": "Herabsetzungsbeträge nach § 7g Abs. 2 Satz 3 EStG",
+      "field": "138",
+      "positions": ["investment_deduction_offset"]
+    },
+    {
+      "line": 37,
+      "section": "depreciation",
+      "label": "Geringwertige Wirtschaftsgüter nach § 6 Abs. 2 EStG",
+      "field": "132",
+      "positions": ["low_value_assets"]
+    },
+    {
+      "line": 38,
+      "section": "depreciation",
+      "label": "Auflösung Sammelposten nach § 6 Abs. 2a EStG",
+      "field": "137",
+      "positions": ["pooled_assets"]
+    },
+    {
+      "line": 39,
+      "section": "depreciation",
+      "label": "Restbuchwerte der ausgeschiedenen Anlagegüter",
+      "field": "135",
+      "positions": ["disposed_book_value"]
+    },
+    {
+      "line": 40,
+      "section": "premises",
+      "label": "Miete und Pacht für Geschäftsräume und betrieblich genutzte Grundstücke",
+      "field": "150",
+      "positions": ["rent"]
+    },
+    {
+      "line": 41,
+      "section": "premises",
+      "label": "Doppelte Haushaltsführung",
+      "field": "152",
+      "positions": ["second_household"]
+    },
+    {
+      "line": 42,
+      "section": "premises",
+      "label": "Sonstige Aufwendungen für betrieblich genutzte Grundstücke",
+      "field": "151",
+      "positions": ["premises_other"]
+    },
+    {
+      "line": 44,
+      "section": "other",
+      "label": "Telekommunikation",
+      "field": "280",
+      "positions": ["telecom"]
+    },
+    {
+      "line": 45,
+      "section": "other",
+      "label": "Übernachtungs- und Reisenebenkosten bei Geschäftsreisen",
+      "field": "221",
+      "positions": ["travel"]
+    },
+    {
+      "line": 46,
+      "section": "other",
+      "label": "Fortbildungskosten",
+      "field": "281",
+      "positions": ["training"]
+    },
+    {
+      "line": 47,
+      "section": "other",
+      "label": "Rechts- und Steuerberatung, Buchführung",
+      "field": "194",
+      "positions": ["advice"]
+    },
+    {
+      "line": 48,
+      "section": "other",
+      "label": "Miete und Leasing für bewegliche Wirtschaftsgüter ohne Kfz",
+      "field": "222",
+      "positions": ["leasing"]
+    },
+    {
+      "line": 49,
+      "section": "other",
+      "label": "Erhaltungsaufwendungen ohne Gebäude und Kfz",
+      "field": "225",
+      "positions": ["repairs"]
+    },
+    {
+      "line": 50,
+      "section": "other",
+      "label": "Beiträge, Gebühren, Abgaben und Versicherungen ohne Gebäude und Kfz",
+      "field": "223",
+      "positions": ["fees_insurance"]
+    },
+    {
+      "line": 51,
+      "section": "other",
+      "label": "Laufende EDV-Kosten",
+      "field": "228",
+      "positions": ["it_costs"]
+    },
+    {
+      "line": 52,
+      "section": "other",
+      "label": "Arbeitsmittel, etwa Bürobedarf, Porto und Fachliteratur",
+      "field": "229",
+      "positions": ["work_supplies"]
+    },
+    {
+      "line": 53,
+      "section": "other",
+      "label": "Abfallbeseitigung und Entsorgung",
+      "field": "226",
+      "positions": ["waste"]
+    },
+    {
+      "line": 54,
+      "section": "other",
+      "label": "Verpackung und Transport",
+      "field": "227",
+      "positions": ["packaging_transport"]
+    },
+    {
+      "line": 55,
+      "section": "other",
+      "label": "Werbekosten",
+      "field": "224",
+      "positions": ["advertising"]
+    },
+    {
+      "line": 56,
+      "section": "other",
+      "label": "Schuldzinsen zur Finanzierung von Anlagevermögen",
+      "field": "232",
+      "positions": ["interest_assets"]
+    },
+    {
+      "line": 57,
+      "section": "other",
+      "label": "Übrige Schuldzinsen",
+      "field": "234",
+      "positions": ["interest"]
+    },
+    {
+      "line": 58,
+      "section": "other",
+      "label": "Gezahlte und abziehbare Vorsteuerbeträge",
+      "field": "185",
+      "positions": ["input_tax"]
+    },
+    {
+      "line": 59,
+      "section": "other",
+      "label": "An das Finanzamt gezahlte Umsatzsteuer",
+      "field": "186",
+      "positions": ["vat_paid"]
+    },
+    {
+      "line": 61,
+      "section": "other",
+      "label": "Übrige unbeschränkt abziehbare Betriebsausgaben",
+      "field": "183",
+      "positions": ["other_expenses"]
+    },
+    {
+      "line": 63,
+      "section": "limited",
+      "label": "Geschenke",
+      "field": "174",
+      "positions": ["gifts"],
+      "nondeductible": { "field": "164", "positions": ["gifts_nondeductible"] }
+    },
+    {
+      "line": 64,
+      "section": "limited",
+      "label": "Bewirtungsaufwendungen",
+      "field": "175",
+      "positions": ["entertainment"],
+      "nondeductible": { "field": "165", "positions": ["entertainment_nondeductible"] }
+    },
+    {
+      "line": 65,
+      "section": "limited",
+      "label": "Verpflegungsmehraufwendungen",
+      "field": "171",
+      "positions": ["meals"]
+    },
+    {
+      "line": 66,
+      "section": "limited",
+      "label": "Häusliches Arbeitszimmer",
+      "field": "172",
+      "positions": ["home_office"],
+      "nondeductible": { "field": "162", "positions": ["home_office_nondeductible"] }
+    },
+    {
+      "line": 67,
+      "section": "limited",
+      "label": "Tagespauschale für die Tätigkeit in der häuslichen Wohnung",
+      "field": "163",
+      "positions": ["home_day_allowance"]
+    },
+    {
+      "line": 68,
+      "section": "limited",
+      "label": "Sonstige beschränkt abziehbare Betriebsausgaben, auch Gewerbesteuer",
+      "field": "177",
+      "positions": ["other_limited"],
+      "nondeductible": { "field": "168", "positions": ["other_nondeductible", "trade_tax"] }
+    },
+    {
+      "line": 69,
+      "section": "vehicles",
+      "label": "Leasingkosten",
+      "field": "144",
+      "positions": ["vehicle_leasing"]
+    },
+    {
+      "line": 70,
+      "section": "vehicles",
+      "label": "Steuern, Versicherungen und Maut",
+      "field": "145",
+      "positions": ["vehicle_tax_insurance"]
+    },
+    {
+      "line": 71,
+      "section": "vehicles",
+      "label": "Sonstige tatsächliche Fahrtkosten ohne AfA und Zinsen",
+      "field": "146",
+      "positions": ["vehicle_other"]
+    },
+    {
+      "line": 72,
+      "section": "vehicles",
+      "label": "Fahrtkosten für nicht zum Betriebsvermögen gehörende Fahrzeuge",
+      "field": "147",
+      "positions": ["private_vehicle_trips"]
+    },
+    {
+      "line": 73,
+      "section": "vehicles",
+      "label": "Fahrten zwischen Wohnung und erster Betriebsstätte, abzuziehen",
+      "field": "142",
+      "positions": ["commute_total"],
+      "takenOff": true
+    },
+    {
+      "line": 74,
+      "section": "vehicles",
+      "label": "Fahrten zwischen Wohnung und erster Betriebsstätte, mindestens abziehbar",
+      "field": "176",
+      "positions": ["commute_deductible"]
+    }
+  ]
+}

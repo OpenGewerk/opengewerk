@@ -37,4 +37,17 @@ describe('the value of a setting a business makes', () => {
       )
     }
   })
+
+  it('is a month, a quarter or none for the VAT return in advance, and an amount for its prepayment', () => {
+    for (const months of [0, 1, 3]) {
+      expect(tenantParameterProblem('vat_return.months', months)).toBeNull()
+    }
+
+    for (const months of [2, 12, -1]) {
+      expect(tenantParameterProblem('vat_return.months', months)).toContain('1, 3 oder 0')
+    }
+
+    expect(tenantParameterProblem('vat_return.special_prepayment_cents', 114_000)).toBeNull()
+    expect(tenantParameterProblem('vat_return.special_prepayment_cents', -1)).toContain('ab null')
+  })
 })

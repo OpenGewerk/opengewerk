@@ -26,6 +26,49 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
   Prüfpflichten und Rauchwarnmelder aus dem amtlichen Text statt aus einer Abschrift; geändert hat sich an ihnen
   nichts. Fachlich abgenommen ist das alles noch nicht (#1296).
+- BWA je Monat (#343). Unter „BWA“ steht, was ein Monat gebracht und gekostet hat, vom Umsatz über den Rohertrag bis zum
+  vorläufigen Ergebnis, daneben der Vormonat, derselbe Monat im Vorjahr und die Summen seit Januar, soweit es dafür
+  Buchungen gibt. Banken und Steuerberatungen fragen im laufenden Jahr danach, und der Betrieb sieht, welcher Monat sich
+  gelohnt hat. Gerechnet wird aus dem Journal nach den Rechnungen, nicht nach den Zahlungen. Als PDF geht sie auf eine
+  Seite zum Weitergeben. Löhne und Abschreibungen zählen nur, wenn sie von Hand gebucht sind; die Seite und das PDF sagen
+  es. Sehen können sie Inhaber und Buchhaltung.
+- Einnahmenüberschussrechnung aus der Buchhaltung und Buchungen von Hand (#341). Unter „EÜR“ steht der Gewinn eines
+  Jahres in den Zeilen und Kennzahlen der Anlage EÜR, zum Übertragen in ELSTER und als CSV. Es zählt der Tag, an dem Geld
+  fließt: eine Rechnung im Jahr ihrer Zahlung, eine Eingangsrechnung mit dem Teil, der überwiesen ist. Umsatzsteuer, die
+  in den ersten zehn Tagen eines Jahres fällig ist und bezahlt wird, zählt zum Jahr davor. Nicht abziehbare Beträge stehen
+  daneben und mindern den Gewinn nicht. Was keine Rechnung hat, bucht der Betrieb jetzt im Journal mit „Buchung
+  erfassen“: Löhne, Versicherungen, die Umsatzsteuer an das Finanzamt und die Abschreibungen, die es bis zur
+  Anlagenbuchhaltung nur so gibt. Auf Konten mit Umsatzsteuer, auf Kasse, Forderungen und Verbindlichkeiten geht keine
+  Buchung von Hand, damit Voranmeldung, Kassenbuch und offene Posten stimmen. Eine solche Buchung lässt sich stornieren.
+  Die Migration 0199 lässt die neue Art der Buchung zu; ihre Rücknahme hält an, solange es eine gibt. Der Kontenrahmen
+  ordnet seine Konten dafür feiner: Abschreibungen, Fahrzeugkosten, Bewirtung, Reparaturen, EDV und Bürobedarf haben je
+  ihre Zeile, Erlöse zu 0 % stehen bei den umsatzsteuerfreien, und die Steuer auf einen Einkauf in der EU zählt nicht
+  mehr als Einnahme. Einschränkungen: Hinterlegt ist der Vordruck für 2026. Andere Zahlungen um den Jahreswechsel, die
+  sich regelmäßig wiederholen, ordnet OpenGewerk nicht um, Guthaben von Kunden zählen erst mit einer Rechnung, und
+  Ausgaben aus der Kasse und die private Nutzung eines Firmenwagens lassen sich noch nicht buchen. Wie
+  die Voranmeldung trägt die EÜR „Vorschau, nicht abgabefertig“.
+- Umsatzsteuer-Voranmeldung aus dem Journal (#342). Bisher rechnete der Betrieb sie außerhalb von OpenGewerk, obwohl
+  jede Steuer schon gebucht war. Unter „Umsatzsteuer“ stehen jetzt die Voranmeldungen eines Jahres mit dem Tag, bis zu
+  dem sie abzugeben sind, und jede zeigt ihre Beträge so, wie der Vordruck des Finanzamts sie ordnet: Zeile, Kennzahl,
+  Bemessungsgrundlage in vollen Euro und Steuer. Wer sie abgibt, liest sie ab und tippt sie in ELSTER ein; OpenGewerk
+  schickt nichts an das Finanzamt. Danach wird die Abgabe vermerkt. Das schreibt die Monate im Journal fest und hält die
+  gemeldeten Werte, wie sie waren. Ist in der Zwischenzeit etwas gebucht worden, sagt es die Seite, statt andere Werte
+  festzuhalten, als jemand abgelesen hat. Ein Umsatz zählt bei Soll-Versteuerung mit der Leistung, bei Ist-Versteuerung
+  mit der Zahlung, eine Anzahlung immer mit dem Geld. Monat oder Quartal, Dauerfristverlängerung und Sondervorauszahlung
+  stehen unter „Einstellungen“, „Steuern“; die Sondervorauszahlung gilt für ihr Jahr und wird in der letzten
+  Voranmeldung angerechnet. Einem Kleinunternehmer sagt die Seite, dass er keine abgibt, außer er schuldet Steuer nach
+  § 13b UStG. Zeiträume, die vor der ersten Buchung im Journal lagen, stehen ohne Mahnung in der Liste. Die Werte lassen
+  sich als CSV speichern. Über jeder Voranmeldung steht „Vorschau, nicht abgabefertig“, bis eine Steuerberatung die
+  Auswertung geprüft hat. Sehen können sie Inhaber und Buchhaltung. Die Migration 0198 legt die Tabelle der abgegebenen
+  Voranmeldungen an; ihre Rücknahme hält an, solange eine vermerkt ist. Einschränkungen: Hinterlegt ist der Vordruck für
+  2026, für ein anderes Jahr zeigt OpenGewerk keine Kennzahlen; der für 2027 kommt mit #1326. Der Einkauf in der EU fehlt, bis er gebucht wird (#1325),
+  und für einen steuerfreien Umsatz ohne Rechnung, etwa aus dem Kassenbuch, nennt die Seite den Betrag und keine Zeile.
+- Die Buchhaltung wird gegen Fälle mit Quelle und gegen ganze Betriebe geprüft (#323). Für jede Belegart und jede
+  Steuergruppe steht ein Buchungssatz mit seiner Fundstelle in den Tests, aus einem Fachbeitrag oder, wo es keinen gab,
+  nach Gesetz und Kontenrahmen. Dazu erzeugen sie zufällige Betriebe mit Rechnungen, Zahlungen und Stornos und rechnen
+  nach, dass Soll und Haben gleich sind und die Umsatzsteuer im Journal der auf den Belegen entspricht. Beim Bau der
+  Voranmeldung hat das schon geholfen: Es fand Abschläge, deren Steuer auf null Cent rundet und die dadurch nicht
+  mitzählten.
 - Eingangsrechnungen erfassen, freigeben und bezahlen (#338). Bisher endete der Weg einer Lieferantenrechnung in der
   Ablage: OpenGewerk kannte die Forderungen des Betriebs, aber nicht, was er selbst schuldet. Eine empfangene E-Rechnung
   wird jetzt ohne Tippen zur Eingangsrechnung, mit Nummer, Tagen, Skonto und einem Betrag je Steuersatz; den Lieferanten

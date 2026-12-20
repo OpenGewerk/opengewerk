@@ -458,6 +458,17 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       locked_at: 'Festgeschrieben am',
     },
   },
+  vat_returns: {
+    label: 'Abgegebene Umsatzsteuer-Voranmeldung',
+    fields: {
+      year: 'Jahr',
+      month: 'Erster Monat',
+      months: 'Monate',
+      filed_on: 'Abgegeben am',
+      payable_cents: 'Vorauszahlung',
+      figures: 'Werte des Vordrucks',
+    },
+  },
   // The protocol of the deletion concept (#317).
   erasures: {
     label: 'Löschung nach dem Löschkonzept',
