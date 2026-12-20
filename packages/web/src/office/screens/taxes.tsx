@@ -186,7 +186,10 @@ export function nextStart(
 }
 
 /** The period that applied on a day, if any. */
-function periodOn(periods: readonly ParameterPeriod[], on: IsoDate): ParameterPeriod | null {
+function periodOn<Period extends Pick<ParameterPeriod, 'validFrom' | 'validUntil'>>(
+  periods: readonly Period[],
+  on: IsoDate,
+): Period | null {
   return (
     periods.find(
       (period) => period.validFrom <= on && (period.validUntil === null || period.validUntil >= on),
@@ -202,23 +205,32 @@ function prepaymentOf(periods: readonly ParameterPeriod[], year: number): number
   )
 }
 
+/** What tells from when until when something holds, saved or about to be. */
+type Holding = Pick<ParameterPeriod, 'validFrom' | 'validUntil' | 'value'>
+
 /**
- * The end of the last month of a year that is returned by itself and with the
- * extension, or nothing where there is none. An extension given up in June
- * leaves the prepayment of that year to be entered all the same.
+ * The last day of the return that sets the special prepayment of a year off:
+ * the last one with the extension, a month or, after a change within the year,
+ * a quarter. Nothing where no month with it is returned by itself, for only
+ * those pay one.
  */
 function lastExtended(
-  rhythm: readonly ParameterPeriod[],
-  extension: readonly ParameterPeriod[],
+  rhythm: readonly Holding[],
+  extension: readonly Holding[],
   year: number,
 ): IsoDate | null {
-  return (
-    vatPeriodsOf(year, 1)
-      .map((month) => vatPeriodDays(month).until)
-      .findLast(
-        (end) => periodOn(rhythm, end)?.value === 1 && periodOn(extension, end)?.value === 1,
-      ) ?? null
+  const extended = vatPeriodsOf(year, 1)
+    .map((period) => {
+      const end = vatPeriodDays(period).until
+
+      return { end, month: period.month, months: periodOn(rhythm, end)?.value }
+    })
+    .filter(({ end }) => periodOn(extension, end)?.value === 1)
+  const last = extended.findLast(
+    ({ month, months }) => months === 1 || (months === 3 && month % 3 === 0),
   )
+
+  return extended.some(({ months }) => months === 1) ? (last?.end ?? null) : null
 }
 
 /**
@@ -547,19 +559,16 @@ function ExtensionForm({
       : earliest !== null && from < earliest
         ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt eingetragen wurde.`
         : null
-  // The day a prepayment has to hold on, for the return of that month sets it
-  // off: given up within the year, the last month before. Where the extension
-  // begins only in the next year, that is the one this year had, if any.
-  const newYearsEve = `${String(thisYear)}-12-31` as IsoDate
-  const already = lastExtended(rhythm, extension, year)
-  const setOffOn =
-    year !== thisYear || !changing
-      ? already
-      : wanted === 'no'
-        ? null
-        : monthly && from <= newYearsEve
-          ? newYearsEve
-          : already
+  // The day a prepayment has to hold on, for the return of that day sets it
+  // off: with the extension as it is about to be saved.
+  const planned: readonly Holding[] =
+    changing && isoDay.test(from)
+      ? [
+          { validFrom: from as IsoDate, validUntil: null, value: wanted === 'yes' ? 1 : 0 },
+          ...extension,
+        ]
+      : extension
+  const setOffOn = lastExtended(rhythm, planned, year)
   const withPrepayment = setOffOn !== null
   const prepaidFrom = proposedFrom(prepayment, `${String(year)}-01-01` as IsoDate)
   const proposed = useQuery({
