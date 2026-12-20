@@ -438,9 +438,13 @@ describe('the cash book', () => {
       ['withdrawal', 'Rückgabe Pfand', null],
     ])
 
-    const refused = await write(of, { ...line, key: newId() }, 422)
+    // In the same words as for one that is not there: who books learns of no request.
+    for (const customerId of [of.customerId, newId()]) {
+      const refused = await write(of, { ...line, customerId, key: newId() }, 422)
 
-    expect((refused.body as { message: string }).message).toContain('gesperrt')
+      expect((refused.body as { message: string }).message).toBe('Diesen Kunden gibt es nicht.')
+    }
+
     expect(await named()).toHaveLength(2)
   })
 

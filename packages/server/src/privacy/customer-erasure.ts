@@ -735,15 +735,13 @@ export async function namedCustomerProblem(
           .for('share')
       : []
 
-  if (!customer || customer.deletedAt !== null) {
-    return 'Diesen Kunden gibt es nicht.'
-  }
-
   // Restricted on a request for deletion (Art. 18 DSGVO), nothing new is
-  // written down about him.
-  return (await customerRestricted(tx, customerId as string))
-    ? 'Dieser Kunde ist nach einer Löschanfrage gesperrt. Ein neuer Eintrag nennt ihn nicht mehr.'
-    : null
+  // written down about him. In the words for one that is not there, or whoever
+  // books would learn here that he asked for it.
+  const gone =
+    !customer || customer.deletedAt !== null || (await customerRestricted(tx, customerId as string))
+
+  return gone ? 'Diesen Kunden gibt es nicht.' : null
 }
 
 /**

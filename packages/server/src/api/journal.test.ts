@@ -189,9 +189,24 @@ describe('the journal', () => {
     const shown = async () =>
       (await month(2025, 12)).entries.map((entry) => [entry.kind, entry.customerId])
 
-    await admin.query('update customers set deleted_at = now() where id = $1', [gone])
+    const restricted = await customerOf(north.id)
 
-    for (const other of [await customerOf(south.id), newId(), gone, 'Familie Berg', 7]) {
+    await admin.query('update customers set deleted_at = now() where id = $1', [gone])
+    await admin.query(
+      `begin; set local app.user_id = 'jonas';
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on)
+         values ('${north.id}', '${restricted}', '2025-12-01', 'letter', 'restricted', now(), '2026-01-01');
+       commit;`,
+    )
+
+    for (const other of [
+      await customerOf(south.id),
+      newId(),
+      gone,
+      restricted,
+      'Familie Berg',
+      7,
+    ]) {
       const refused = await book({ customerId: other }).expect(409)
 
       expect(refused.body.message).toBe('Diesen Kunden gibt es nicht.')
@@ -238,7 +253,9 @@ describe('the journal', () => {
       ['opening', null],
       ['reversal', null],
     ])
-    expect((await book({ customerId }).expect(409)).body.message).toContain('gesperrt')
+    expect((await book({ customerId }).expect(409)).body.message).toBe(
+      'Diesen Kunden gibt es nicht.',
+    )
   })
 
   it('refuses before the database what does not hold, in the words of the rule', async () => {
