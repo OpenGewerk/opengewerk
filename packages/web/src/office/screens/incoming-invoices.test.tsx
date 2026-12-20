@@ -113,6 +113,7 @@ const view: IncomingInvoiceView = {
     { until: '2026-10-19', hundredths: 200, baseCents: null, lastDay: '2026-10-19', cents: 305 },
   ],
   missing: ['supplied_on'],
+  taxWithheld: true,
   scanned: true,
 }
 
@@ -270,7 +271,7 @@ describe('the invoices of suppliers', () => {
     expect(rows[0]).toContain('06.10.2026überfällig')
     expect(rows[1]).toContain('19.10.2026mit Skonto, sonst 07.11.2026')
     expect(rows[1]).toContain('152,45 €-3,05 €149,40 €')
-    expect(rows[3]).toContain('07.10.2026überfälligmit Skonto, sonst 07.10.2026')
+    expect(rows[3]).toContain('07.10.2026überfälligSkonto noch bis 19.10.2026')
     // The money of a credit note comes in: 152,45 + 149,40 - 152,45 + 149,40.
     expect(said(table.closest('section') ?? undefined)).toContain('Zu zahlen, mit Skonto298,80 €')
   })
@@ -538,6 +539,17 @@ describe('an invoice of a supplier', () => {
     await waitFor(() => {
       expect(sent('GET', '/incoming-invoices/i-1').length).toBeGreaterThan(1)
     })
+  })
+
+  it.each([
+    { state: 'approved' as const, taxWithheld: true, says: 'diese stornieren und neu erfassen' },
+    { state: 'cancelled' as const, taxWithheld: true, says: 'Der Lieferant kann die Rechnung' },
+    // A small business deducts no tax, whatever the invoice shows.
+    { state: 'approved' as const, taxWithheld: false, says: 'Der Lieferant kann die Rechnung' },
+  ])('says what follows from a lack while it is $state ($taxWithheld)', async ({ says, ...is }) => {
+    serverSays('GET', '/incoming-invoices/i-1', { ...view, ...is, openCents: 15_245 })
+    shown(<IncomingInvoiceScreen />)
+    expect((await screen.findByText(/Auf der Rechnung fehlt/)).textContent).toContain(says)
   })
 
   it('is turned down only with a reason', async () => {

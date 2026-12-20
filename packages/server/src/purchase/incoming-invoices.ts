@@ -616,6 +616,20 @@ async function taxationOf(tx: TenantTransaction, row: InvoiceRow) {
 }
 
 /**
+ * Whether the tax an invoice shows is not deducted, for it lacks what it has
+ * to show: once the corrected one is there, this one is cancelled and entered
+ * anew. A credit note takes tax back whatever it shows (section 17 UStG), for
+ * it does not say which invoice it belongs to; the help says how to enter one
+ * to an invoice whose tax was not deducted.
+ */
+const taxWithheld = (
+  row: Pick<InvoiceRow, 'creditNote' | 'particulars' | 'grossCents'>,
+  positions: readonly Pick<IncomingPosition, 'tax'>[],
+): boolean =>
+  !row.creditNote &&
+  missingParticulars(new Set(row.particulars), row.grossCents, positions).length > 0
+
+/**
  * Approves an invoice and books it, in one transaction: no approved invoice
  * without its booking. The day it counts from is the first on which the supply
  * is made and the invoice is there, or the first after it in an open month.
@@ -660,12 +674,7 @@ export async function approveIncomingInvoice(
 
   const positions = await positionsOfInvoice(tx, row.id)
   const taxation = await taxationOf(tx, row)
-  // Without what an invoice has to show, its tax is not deducted: once the
-  // corrected one is there, this one is cancelled and entered anew. A credit
-  // note takes tax back whatever it shows (section 17 UStG).
-  const withheld =
-    !row.creditNote &&
-    missingParticulars(new Set(row.particulars), row.grossCents, positions).length > 0
+  const withheld = taxWithheld(row, positions)
   const bookedOn = await firstOpenDayFrom(tx, chart, day)
   const taxedOn = await firstOpenDayFrom(tx, chart, ownTaxDay(days))
   const owesTax = positions.some(
@@ -1199,6 +1208,11 @@ export async function incomingInvoice(tx: TenantTransaction, id: string, today: 
           )
         : null,
     missing: missingParticulars(new Set(invoice.particulars), invoice.grossCents, positions),
+    // Nothing is withheld from a business that deducts no tax, nor where none is shown.
+    taxWithheld:
+      taxWithheld(invoice, positions) &&
+      invoice.taxCents > 0 &&
+      (await taxationOf(tx, row.invoice)).deducts,
   }
 }
 

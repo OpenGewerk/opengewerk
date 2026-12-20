@@ -279,7 +279,9 @@ function Proposal() {
         )}
         {row.discountUntil === null ? null : (
           <span className="block text-[12px] text-ink-faint">
-            {`mit Skonto${row.dueOn === null ? '' : `, sonst ${date(row.dueOn)}`}`}
+            {row.overdue
+              ? `Skonto noch bis ${date(row.discountUntil)}`
+              : `mit Skonto${row.dueOn === null ? '' : `, sonst ${date(row.dueOn)}`}`}
           </span>
         )}
       </>

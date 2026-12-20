@@ -657,6 +657,7 @@ describe('an incoming invoice approved', () => {
 
     // All of it is expense: the corrected invoice is entered in its place.
     expect(await balances()).toEqual({ '1600': -119_000, '3400': 119_000 })
+    expect(await one(id)).toMatchObject({ taxWithheld: true })
     await call('post', `/incoming-invoices/${id}/payments`, 201, {
       version: 2,
       paidOn: '2026-10-12',
@@ -664,6 +665,31 @@ describe('an incoming invoice approved', () => {
       discountCents: 2_380,
     })
     expect(await balances()).toEqual({ '1200': -116_620, '3400': 116_620 })
+  })
+
+  it('keeps the two taxes of one invoice apart, when it is booked and when it is paid with a discount', async () => {
+    const { id } = await approved({
+      particulars: ['seller', 'issued_on', 'number'],
+      positions: [
+        part({ account: '3120', tax: 'reverse_charge', netCents: 1_000_000, taxCents: 0 }),
+        part(),
+      ],
+    })
+
+    await call('post', `/incoming-invoices/${id}/payments`, 201, {
+      version: 2,
+      paidOn: '2026-10-12',
+      amountCents: 1_096_620,
+      discountCents: 22_380,
+    })
+    // That of section 13b is deducted and shrinks with the discount, the other one is neither.
+    expect(await balances()).toEqual({
+      '1200': -1_096_620,
+      '1577': 186_200,
+      '1787': -186_200,
+      '3120': 980_000,
+      '3400': 116_620,
+    })
   })
 
   it('takes the tax of a credit note back, whatever the credit note shows', async () => {
@@ -1050,6 +1076,10 @@ describe('an incoming invoice paid', () => {
       positions: [part({ account: '3120', tax: 'reverse_charge', taxCents: 0 })],
     })
 
+    // Nothing is withheld from it, whatever an invoice lacks.
+    const lacking = await entered({ number: 'R-4712', particulars: ['seller'] })
+
+    expect(await one(lacking.id)).toMatchObject({ taxCents: 19_000, taxWithheld: false })
     // It owes the tax of section 13b, and has nothing to set against it.
     expect(await balances()).toEqual({ '1600': -100_000, '1787': -19_000, '3120': 119_000 })
     await call('post', `/incoming-invoices/${id}/payments`, 201, {

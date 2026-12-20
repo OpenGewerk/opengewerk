@@ -73,6 +73,8 @@ export interface IncomingInvoiceView extends IncomingInvoiceRow {
   readonly discountSteps: readonly IncomingDiscountStep[]
   /** What the invoice does not show, without which no tax is deducted. */
   readonly missing: readonly InvoiceParticular[]
+  /** Whether its tax is not deducted for that. */
+  readonly taxWithheld: boolean
   /** Whether a file put to it is checked for viruses on this instance (#340). */
   readonly scanned: boolean
 }

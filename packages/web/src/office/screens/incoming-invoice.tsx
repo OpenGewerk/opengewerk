@@ -392,14 +392,14 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
 }
 
 /** What follows from a particular that is missing, for the tax and for what to do. */
-function withoutParticulars(invoice: IncomingInvoiceView): string {
-  if (invoice.creditNote || invoice.positions.every((position) => position.taxCents === 0)) {
-    return 'Der Lieferant kann die Rechnung berichtigen.'
+function withoutParticulars({ state, taxWithheld }: IncomingInvoiceView): string {
+  if (taxWithheld && state === 'entered') {
+    return 'Ohne das erkennt das Finanzamt die Vorsteuer nicht an, deshalb bucht die Freigabe sie nicht. Besser vorher eine berichtigte Rechnung anfordern.'
   }
 
-  return invoice.state === 'entered'
-    ? 'Ohne das erkennt das Finanzamt die Vorsteuer nicht an, deshalb bucht die Freigabe sie nicht. Besser vorher eine berichtigte Rechnung anfordern.'
-    : 'Ohne das erkennt das Finanzamt die Vorsteuer nicht an, deshalb ist sie nicht gebucht. Kommt die berichtigte Rechnung, diese stornieren und neu erfassen.'
+  return taxWithheld && state === 'approved'
+    ? 'Ohne das erkennt das Finanzamt die Vorsteuer nicht an, deshalb ist sie nicht gebucht. Kommt die berichtigte Rechnung, diese stornieren und neu erfassen. Eine Stornorechnung des Lieferanten dazu nicht als Gutschrift erfassen.'
+    : 'Der Lieferant kann die Rechnung berichtigen.'
 }
 
 function Positions({ invoice }: { readonly invoice: IncomingInvoiceView }) {
