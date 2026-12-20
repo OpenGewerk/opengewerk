@@ -18,6 +18,7 @@ Das sieht, wer Abwesenheiten pflegt. Welches Programm der Betrieb nutzt, steht u
 - Ausgezahlte Überstunden verlassen das Zeitkonto am Ende des Monats. Mehr, als dort steht, lässt sich nicht auszahlen.
 - Fällt ein Feiertag in eine Krankheit oder in den Urlaub, zählt er als Feiertag.
 - Ein übergebener Monat steht fest. Seine Dateien bleiben gleich, auch wenn unter „Lohnabrechnung“ später ein anderes Programm oder eine andere Personalnummer steht. Ändert sich danach etwas an ihm, kommt der Unterschied als Nachtrag mit dem nächsten Monat, bis ein Jahr nach seinem Beginn. Danach löscht OpenGewerk Krankheiten, und ein Vergleich stimmt nicht mehr.
+- Fällt in einem übergebenen Monat eine Abwesenheit ganz weg, kann die Datei für Lohn und Gehalt diesen Tag nicht leeren. Die Seite nennt dann Name und Tag, bitte der Kanzlei dazu sagen.
 - Die Monate gehen der Reihe nach hinaus, auch einer, in dem nichts war.
 - Zurücknehmen lässt sich nur der zuletzt übergebene Monat, und nur sinnvoll, solange ihn niemand eingelesen hat.
 - Für Lohn und Gehalt gibt es mehrere Dateien: den Monat, je eine für Nachträge und `OpenGewerk.ini`. Die INI-Datei liest die Kanzlei einmal im ASCII-Import-Assistenten ein, sie beschreibt den Aufbau.
