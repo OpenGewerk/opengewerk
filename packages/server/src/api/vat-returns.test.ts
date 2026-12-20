@@ -593,8 +593,8 @@ describe('the periods of a business', () => {
     }
 
     expect(periods.filter(({ key }) => ['2026-05', '2026-06'].includes(key))).toMatchObject([
-      { key: '2026-05', setOff: false },
-      { key: '2026-06', setOff: true },
+      { key: '2026-05', setOff: false, setsOff: false },
+      { key: '2026-06', setOff: true, setsOff: true },
     ])
   })
 
@@ -635,6 +635,93 @@ describe('the periods of a business', () => {
     // Nothing paid is an answer as well.
     await set(of, 'vat_return.special_prepayment_cents', 0)
     await filing(201)
+
+    // Where the one of the next year is entered already, this one can no longer be: the return goes without it.
+    const late = await business('Elektro Vorauszahlung Später GmbH')
+
+    await set(late, 'vat_return.extension', 1)
+    await set(late, 'vat_return.extension', 0, '2026-07-01')
+    await set(late, 'vat_return.special_prepayment_cents', 120_000, '2027-01-01')
+    expect(await call('get', '/vat-returns/2026-06', late.owner, 200)).toMatchObject({
+      prepaymentMissing: true,
+      prepaymentClosed: true,
+    })
+    await call('post', '/vat-returns/2026-06/filing', late.owner, 201, {
+      filedOn: '2026-08-10',
+      figures: await readOff(late, '2026-06'),
+    })
+    // Handed in so, it still says where the prepayment belongs.
+    expect(await call('get', '/vat-returns/2026-06', late.owner, 200)).toMatchObject({
+      state: 'filed',
+      prepaymentMissing: false,
+      prepaymentClosed: true,
+    })
+  })
+
+  it('say where a return handed in now leaves out the special prepayment it sets off', async () => {
+    const of = await business('Elektro Rückwirkend GmbH')
+
+    await set(of, 'vat_return.extension', 1)
+    await call('post', '/vat-returns/2026-06/filing', of.owner, 201, {
+      filedOn: '2026-07-10',
+      figures: await readOff(of, '2026-06'),
+    })
+    expect(await call('get', '/vat-returns/2026-06', of.owner, 200)).toMatchObject({
+      prepaymentLeftOut: null,
+    })
+    // Given up from July after all: June is the one that sets it off, and none is entered yet.
+    await set(of, 'vat_return.extension', 0, '2026-07-01')
+    expect(await call('get', '/vat-returns/2026-06', of.owner, 200)).toMatchObject({
+      state: 'filed',
+      prepaymentLeftOut: { cents: null },
+    })
+    await set(of, 'vat_return.special_prepayment_cents', 90_000)
+    expect(await call('get', '/vat-returns/2026-06', of.owner, 200)).toMatchObject({
+      prepaymentLeftOut: { cents: 90_000 },
+    })
+  })
+
+  it('set a special prepayment off that is entered, also where only quarters are returned', async () => {
+    const of = await business('Elektro Quartal Gezahlt GmbH', { months: 3 })
+
+    await set(of, 'vat_return.extension', 1)
+    await set(of, 'vat_return.extension', 0, '2026-07-01')
+    // Not asked for, but entered: the last quarter with the extension sets it off.
+    expect(await fields(of, '2026-Q2')).toEqual({ 83: 0 })
+    await set(of, 'vat_return.special_prepayment_cents', 90_000)
+    expect(await fields(of, '2026-Q2')).toEqual({ 39: 90_000, 83: -90_000 })
+    expect(
+      (
+        (await call('get', '/vat-returns?year=2026', of.owner, 200)) as {
+          periods: { key: string; setsOff: boolean }[]
+        }
+      ).periods
+        .filter(({ setsOff }) => setsOff)
+        .map(({ key }) => key),
+    ).toEqual(['2026-Q2'])
+  })
+
+  it('ask no special prepayment of whom returns every quarter, also in months kept one by one', async () => {
+    const of = await business('Elektro Quartal Befreit GmbH', { months: 3 })
+
+    await set(of, 'vat_return.extension', 1)
+    // Free of returns from December: October and November stand by themselves.
+    await set(of, 'vat_return.months', 0, '2026-12-01')
+    expect(await call('get', '/vat-returns/2026-11', of.owner, 200)).toMatchObject({
+      due: true,
+      prepaymentMissing: false,
+    })
+    await call('post', '/vat-returns/2026-11/filing', of.owner, 201, {
+      filedOn: '2026-12-10',
+      figures: await readOff(of, '2026-11'),
+    })
+  })
+
+  it('say which period the business returns no return for', async () => {
+    const of = await business('Elektro Quartal Monat GmbH', { months: 3 })
+
+    expect(await call('get', '/vat-returns/2026-05', of.owner, 200)).toMatchObject({ due: false })
+    expect(await call('get', '/vat-returns/2026-Q2', of.owner, 200)).toMatchObject({ due: true })
   })
 
   it('leave no month out where the rhythm changes within a quarter', async () => {
