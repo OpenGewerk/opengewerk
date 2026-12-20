@@ -192,6 +192,20 @@ function periodOn(periods: readonly ParameterPeriod[], on: IsoDate): ParameterPe
   )
 }
 
+/** What is entered for the extension from a later day on, where that is something else than today. */
+function plannedExtension(
+  periods: readonly ParameterPeriod[],
+  now: IsoDate,
+): ParameterPeriod | null {
+  const latest = latestPeriod(periods)
+
+  return latest !== null &&
+    latest.validFrom > now &&
+    (latest.value === 1) !== (periodOn(periods, now)?.value === 1)
+    ? latest
+    : null
+}
+
 function saidWhy(error: unknown, fallback: string): string {
   return error instanceof RequestRefused ? error.message : fallback
 }
@@ -287,7 +301,8 @@ function VatReturnSection({
   const months = isVatReturnRhythm(value?.value) ? value.value : null
   // The prepayment is for this year, whatever rhythm is planned for the next.
   const thisYear = periodOn(rhythm, now)?.value
-  const extended = latestPeriod(extension)?.value === 1
+  const extended = periodOn(extension, now)?.value === 1
+  const planned = plannedExtension(extension, now)
   const special = latestPeriod(prepayment)
   const paid = special !== null && special.validFrom >= yearStart(now) ? special.value : null
 
@@ -308,7 +323,10 @@ function VatReturnSection({
                   ? ' Ohne Dauerfristverlängerung.'
                   : months === 3
                     ? ' Mit Dauerfristverlängerung.'
-                    : ` Mit Dauerfristverlängerung, Sondervorauszahlung ${now.slice(0, 4)}: ${paid === null ? 'noch nicht eingetragen' : euros(paid)}.`)}
+                    : ` Mit Dauerfristverlängerung, Sondervorauszahlung ${now.slice(0, 4)}: ${paid === null ? 'noch nicht eingetragen' : euros(paid)}.`) +
+              (months === 0 || planned === null
+                ? ''
+                : ` Ab dem ${date(planned.validFrom)} ${planned.value === 1 ? 'mit' : 'ohne'} Dauerfristverlängerung.`)}
         </p>
         {rhythm.length < 2 ? null : (
           <ul
@@ -474,7 +492,9 @@ function ExtensionForm({
       : earliest !== null && from < earliest
         ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt eingetragen wurde.`
         : null
-  const withPrepayment = monthly && wanted === 'yes'
+  // Given up from next year on, it still runs this year, and its prepayment with it.
+  const running = periodOn(extension, now)?.value === 1
+  const withPrepayment = monthly && (wanted === 'yes' || (running && !changing))
   const proposed = useQuery({
     queryKey: [...vatReturnsKey, 'special-prepayment', year],
     queryFn: () => proposedPrepayment(year),

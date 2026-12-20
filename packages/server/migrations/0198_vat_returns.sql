@@ -6,12 +6,16 @@
 -- whoever owns the table. The figures stand in it, so that what was returned
 -- can be read when a later version works something out another way.
 --
+-- And a payment made due without any tax books nothing, so nothing kept it out
+-- of a month that was closed while it was being written: it stood in neither
+-- return. Like a booking, it now waits for the closing and is refused.
+--
 -- The table, its key and the policy come from the schema; what follows them is
--- written by hand. **Fits the version before it**, which reads neither the
--- table nor the settings.
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'vat_return.months' BEFORE 'report.mail_on_signature';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'vat_return.extension' BEFORE 'report.mail_on_signature';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'vat_return.special_prepayment_cents' BEFORE 'report.mail_on_signature';--> statement-breakpoint
+-- written by hand, and `IF NOT EXISTS`, because the rollback leaves the values.
+-- **Fits the version before it**, which reads neither the table nor the settings.
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'vat_return.months' BEFORE 'report.mail_on_signature';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'vat_return.extension' BEFORE 'report.mail_on_signature';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'vat_return.special_prepayment_cents' BEFORE 'report.mail_on_signature';--> statement-breakpoint
 CREATE TABLE "vat_returns" (
 	"id" uuid PRIMARY KEY DEFAULT uuidv7() NOT NULL,
 	"tenant_id" uuid NOT NULL,
@@ -80,4 +84,40 @@ CREATE TRIGGER "vat_returns_as_filed" BEFORE INSERT OR UPDATE OR DELETE ON "vat_
 	FOR EACH ROW EXECUTE FUNCTION "vat_return_of_closed_months"();--> statement-breakpoint
 -- TRUNCATE asks no trigger of the rows, as with the journal (0165).
 CREATE TRIGGER "vat_returns_not_emptied" BEFORE TRUNCATE ON "vat_returns"
-	FOR EACH STATEMENT EXECUTE FUNCTION "journal_not_emptied"();
+	FOR EACH STATEMENT EXECUTE FUNCTION "journal_not_emptied"();--> statement-breakpoint
+-- The month an allocation counts in: its own, or the first after it that was
+-- open when its transaction began, as `journalDays` reads it later. Closed
+-- since then, the closing did not see this row, and no later month would.
+CREATE FUNCTION "payment_allocation_in_open_month"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+	v_month date := date_trunc('month', new.allocated_on)::date;
+BEGIN
+	WHILE EXISTS (
+		SELECT 1 FROM public.journal_periods
+		WHERE tenant_id = new.tenant_id AND year = extract(year from v_month)
+			AND month = extract(month from v_month) AND locked_at <= now()
+	) LOOP
+		v_month := (v_month + interval '1 month')::date;
+	END LOOP;
+
+	PERFORM public.lock_journal_year(new.tenant_id, extract(year from v_month)::integer);
+
+	-- Read after the lock, as with a booking (0165).
+	IF EXISTS (
+		SELECT 1 FROM public.journal_periods
+		WHERE tenant_id = new.tenant_id AND year = extract(year from v_month)
+			AND month = extract(month from v_month)
+	) THEN
+		RAISE EXCEPTION 'Der Monat % ist festgeschrieben und nimmt keine Buchung mehr an.',
+			to_char(v_month, 'MM/YYYY')
+			USING ERRCODE = 'OG018';
+	END IF;
+
+	RETURN new;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "payment_allocations_in_open_month" BEFORE INSERT ON "payment_allocations"
+	FOR EACH ROW EXECUTE FUNCTION "payment_allocation_in_open_month"();

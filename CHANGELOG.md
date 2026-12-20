@@ -30,7 +30,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   vorläufigen Ergebnis, daneben der Vormonat, derselbe Monat im Vorjahr und die Summen seit Januar, soweit es dafür
   Buchungen gibt. Banken und Steuerberatungen fragen im laufenden Jahr danach, und der Betrieb sieht, welcher Monat sich
   gelohnt hat. Gerechnet wird aus dem Journal nach den Rechnungen, nicht nach den Zahlungen. Als PDF geht sie auf eine
-  Seite zum Weitergeben. Löhne und Abschreibungen zählen nur, wenn sie von Hand gebucht sind; die Seite und das PDF sagen
+  Seite zum Weitergeben, mit denselben Vergleichen und den Beträgen, die in keine Zeile gehören. Löhne und Abschreibungen zählen nur, wenn sie von Hand gebucht sind; die Seite und das PDF sagen
   es. Sehen können sie Inhaber und Buchhaltung.
 - Einnahmenüberschussrechnung aus der Buchhaltung und Buchungen von Hand (#341). Unter „EÜR“ steht der Gewinn eines
   Jahres in den Zeilen und Kennzahlen der Anlage EÜR, zum Übertragen in ELSTER und als CSV. Es zählt der Tag, an dem Geld
@@ -44,18 +44,23 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   ordnet seine Konten dafür feiner: Abschreibungen, Fahrzeugkosten, Bewirtung, Reparaturen, EDV und Bürobedarf haben je
   ihre Zeile, Erlöse zu 0 % stehen bei den umsatzsteuerfreien, und die Steuer auf einen Einkauf in der EU zählt nicht
   mehr als Einnahme. Einschränkungen: Hinterlegt ist der Vordruck für 2026. Andere Zahlungen um den Jahreswechsel, die
-  sich regelmäßig wiederholen, ordnet OpenGewerk nicht um, Guthaben von Kunden zählen erst mit einer Rechnung, und
-  Ausgaben aus der Kasse und die private Nutzung eines Firmenwagens lassen sich noch nicht buchen. Wie
+  sich regelmäßig wiederholen, ordnet OpenGewerk nicht um, Guthaben von Kunden zählen erst mit einer Rechnung, eine
+  Buchung von Hand zählt an ihrem Tag, auch wenn das Geld erst später fließt, und Ausgaben aus der Kasse und die private
+  Nutzung eines Firmenwagens lassen sich noch nicht buchen. Was eine Rechnungskorrektur dem Kunden gutschreibt, bleibt
+  Einnahme, bis es zurückgezahlt oder verrechnet ist. Wie
   die Voranmeldung trägt die EÜR „Vorschau, nicht abgabefertig“.
   Zahlungen, die vor dem Kontenrahmen eingegangen sind, stehen nicht im Journal, zählen hier aber mit; den Teil der
-  Rechnung, den sie bezahlt haben, trägt der erste Start nach dem Update nach.
+  Rechnung, den sie bezahlt haben, trägt der erste Start nach dem Update nach. Nicht nachgetragen werden solche, die vor
+  dem Update schon storniert waren; liegen Eingang und Storno in verschiedenen Jahren, gehören sie von Hand in beide.
 - Umsatzsteuer-Voranmeldung aus dem Journal (#342). Bisher rechnete der Betrieb sie außerhalb von OpenGewerk, obwohl
   jede Steuer schon gebucht war. Unter „Umsatzsteuer“ stehen jetzt die Voranmeldungen eines Jahres mit dem Tag, bis zu
   dem sie abzugeben sind, und jede zeigt ihre Beträge so, wie der Vordruck des Finanzamts sie ordnet: Zeile, Kennzahl,
   Bemessungsgrundlage in vollen Euro und Steuer. Wer sie abgibt, liest sie ab und tippt sie in ELSTER ein; OpenGewerk
   schickt nichts an das Finanzamt. Danach wird die Abgabe vermerkt. Das schreibt die Monate im Journal fest und hält die
   gemeldeten Werte, wie sie waren. Ist in der Zwischenzeit etwas gebucht worden, sagt es die Seite, statt andere Werte
-  festzuhalten, als jemand abgelesen hat. Ein Umsatz zählt bei Soll-Versteuerung mit der Leistung, bei Ist-Versteuerung
+  festzuhalten, als jemand abgelesen hat. Das gilt auch für Beträge, die in keine Kennzahl gehören, und für eine Zahlung,
+  die erfasst wird, während jemand ihren Monat festschreibt: Sie wird abgelehnt und lässt sich gleich noch einmal
+  erfassen, sonst stünde sie in keiner Voranmeldung. Ein Umsatz zählt bei Soll-Versteuerung mit der Leistung, bei Ist-Versteuerung
   mit der Zahlung, eine Anzahlung immer mit dem Geld. Monat oder Quartal, Dauerfristverlängerung und Sondervorauszahlung
   stehen unter „Einstellungen“, „Steuern“; die Sondervorauszahlung gilt für ihr Jahr und wird in der letzten
   Voranmeldung angerechnet. Einem Kleinunternehmer sagt die Seite, dass er keine abgibt, außer er schuldet Steuer nach

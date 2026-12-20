@@ -1,4 +1,5 @@
-import type { IsoDate } from '@opengewerk/domain'
+import { type IsoDate, type JournalPeriod, periodLabel } from '@opengewerk/domain'
+import type { AnalysisSpan } from '@opengewerk/domain/income-statement'
 import { fontFaces, type PrintJob, text } from '@opengewerk/platform-server'
 
 import type { MonthlyAnalysisView } from '../income-statement/monthly-analyses.js'
@@ -6,9 +7,12 @@ import { day, reportFooter, reportMargin, reportStyle } from './appliance-report
 
 /**
  * The monthly business analysis (BWA, #343) on one page of portrait A4, to
- * hand to the bank: the month with its share of the output, and the year so
- * far, each beside the year before where there are books for it.
+ * hand to the bank: the month with its share of the output, the month before,
+ * and the year so far, beside the year before where there are books for it. On
+ * the long side where all of them stand.
  */
+
+type BySpan = MonthlyAnalysisView['rows'][number]['cents']
 
 const euros = (cents: number): string =>
   (cents / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -18,6 +22,15 @@ const share = (tenths: number | null): string =>
     ? ''
     : `${(tenths / 10).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`
 
+const monthBefore = ({ year, month }: JournalPeriod): JournalPeriod =>
+  month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 }
+
+/** What moved on an account as it counts: income above nothing, cost below it. */
+const counted = (debitCents: BySpan): BySpan =>
+  Object.fromEntries(
+    Object.entries(debitCents).map(([span, cents]) => [span, -cents || 0]),
+  ) as BySpan
+
 export function analysisPrintJob(
   analysis: MonthlyAnalysisView,
   business: string,
@@ -26,31 +39,40 @@ export function analysisPrintJob(
   const { period, rows } = analysis
   const year = String(period.year)
   const last = String(period.year - 1)
-  const beside = analysis.shown.includes('yearBefore')
-  const sofar = analysis.shown.includes('totalBefore')
-  const columns = [
-    period.label,
-    '%',
-    ...(beside ? [period.label.replace(year, last)] : []),
-    `Januar bis ${period.label}`,
-    ...(sofar ? [`bis ${period.label.replace(year, last)}`] : []),
+  // As on the screen: the month, its share, and what there are books for beside it.
+  const columns: readonly (readonly [AnalysisSpan, string])[] = [
+    ['before', periodLabel(monthBefore(period))],
+    ['yearBefore', period.label.replace(year, last)],
+    ['total', `Januar bis ${period.label}`],
+    ['totalBefore', `bis ${period.label.replace(year, last)}`],
   ]
+  const beside = columns.filter(([span]) => analysis.shown.includes(span))
   const title = `Betriebswirtschaftliche Auswertung ${period.label}`
-  const body = rows
-    .map((row) => {
-      const cells = [
-        euros(row.cents.month),
-        share(row.share),
-        ...(beside ? [euros(row.cents.yearBefore)] : []),
-        euros(row.cents.total),
-        ...(sofar ? [euros(row.cents.totalBefore)] : []),
-      ]
-
-      return `<tr${row.result ? ' class="result"' : ''}><td>${text(row.label)}</td>${cells
-        .map((cell) => `<td class="amount">${text(cell)}</td>`)
-        .join('')}</tr>`
-    })
-    .join('\n')
+  const line = (label: string, cents: BySpan, tenths: number | null, result: boolean) =>
+    `<tr${result ? ' class="result"' : ''}><td>${text(label)}</td>${[
+      euros(cents.month),
+      share(tenths),
+      ...beside.map(([span]) => euros(cents[span])),
+    ]
+      .map((cell) => `<td class="amount">${text(cell)}</td>`)
+      .join('')}</tr>`
+  const body = [
+    ...rows.map((row) => line(row.label, row.cents, row.share, row.result)),
+    // Income above nothing and cost below it, as their sign is in the result they are missing from.
+    ...(analysis.outside.length === 0
+      ? []
+      : [
+          `<tr><th colspan="${String(beside.length + 3)}">Ohne Zeile in der BWA, im Ergebnis nicht enthalten</th></tr>`,
+          ...analysis.outside.map(({ account, name, cents }) =>
+            line(
+              [account, name].filter((each) => each !== null).join(' '),
+              counted(cents),
+              null,
+              false,
+            ),
+          ),
+        ]),
+  ].join('\n')
 
   return {
     html: `<!doctype html>
@@ -74,7 +96,9 @@ ${reportStyle}
   <div class="keeper"><div class="keeper-name">${text(business)}</div><div>Stand ${day(on)}</div></div>
 </header>
 <table>
-<thead><tr><th>Bezeichnung</th>${columns.map((column) => `<th class="amount">${text(column)}</th>`).join('')}</tr></thead>
+<thead><tr><th>Bezeichnung</th>${[period.label, '%', ...beside.map(([, heading]) => heading)]
+      .map((column) => `<th class="amount">${text(column)}</th>`)
+      .join('')}</tr></thead>
 <tbody>
 ${body}
 </tbody>
@@ -84,6 +108,6 @@ ${body}
 </html>`,
     footerHtml: reportFooter(`${title}, ${business}`),
     margin: reportMargin,
-    landscape: false,
+    landscape: beside.length > 2,
   }
 }

@@ -49,6 +49,8 @@ export function IncomeStatementScreen() {
     queryKey: [...incomeStatementsKey, year],
     queryFn: () => incomeYear(year),
     enabled: mayRead,
+    // Payments, invoices and bookings change it, from many screens.
+    staleTime: 0,
   })
   const shown = asked.data !== undefined && isFilled(asked.data) ? asked.data : null
   const to = (other: number) => (

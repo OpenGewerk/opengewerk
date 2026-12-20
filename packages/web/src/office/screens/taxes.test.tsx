@@ -652,6 +652,38 @@ describe('the VAT return in advance', () => {
     })
   })
 
+  it('says what holds this year where the extension ends with it, and still asks for its prepayment', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      { ...period('vat_return.extension', 1), validUntil: '2026-12-31' },
+      period('vat_return.extension', 0, '2027-01-01'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    expect(
+      section.getByText(
+        /Mit Dauerfristverlängerung, Sondervorauszahlung 2026: noch nicht eingetragen\. Ab dem 01\.01\.2027 ohne Dauerfristverlängerung\./,
+      ),
+    ).toBeTruthy()
+    await person.type(section.getByLabelText(/^Sondervorauszahlung 2026/), '1.140,00')
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await waitFor(() => {
+      expect(set()).toEqual([
+        {
+          key: 'vat_return.special_prepayment_cents',
+          from: '2026-01-01',
+          value: 114_000,
+          note: null,
+        },
+      ])
+    })
+  })
+
   it('asks for the special prepayment of this year, whatever it was the year before', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [

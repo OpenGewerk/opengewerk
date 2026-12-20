@@ -27,7 +27,7 @@ let app: INestApplication
 type Body = Record<string, unknown>
 
 async function call(
-  method: 'get' | 'post' | 'put',
+  method: 'get' | 'post' | 'put' | 'patch',
   path: string,
   who: string,
   status: number,
@@ -287,6 +287,89 @@ describe('the statement of a year', () => {
       bookedOn: '2027-01-04',
     })
     expect(await statement(of, 2026)).toEqual(all)
+
+    // Tax paid to the tax office by mistake is neither an expense nor given back.
+    const paid = (await byHand(of, '2026-12-29', '1780', '1200', 6_000)) as unknown as {
+      entries: { id: string; bookedOn: string }[]
+    }
+
+    expect(await statement(of, 2026)).toMatchObject({ 186: 23_000 })
+    await call(
+      'post',
+      `/journal/${String(paid.entries.find((entry) => entry.bookedOn === '2026-12-29')?.id)}/reversal`,
+      of.owner,
+      201,
+      { bookedOn: '2026-12-30' },
+    )
+    expect(await statement(of, 2026)).toEqual(all)
+  })
+
+  it('keeps what a correction gives back as income until the money goes', async () => {
+    const of = await business('Elektro Guthaben GmbH')
+    const invoice = async (cents: number, corrects?: string) => {
+      const { id } = (await call(
+        'post',
+        corrects === undefined ? '/documents' : `/documents/${corrects}/corrections`,
+        of.owner,
+        201,
+        corrects === undefined
+          ? {
+              customerId: of.customer,
+              kind: 'final_invoice',
+              documentDate: '2026-03-02',
+              serviceFrom: '2026-03-02',
+              serviceUntil: '2026-03-02',
+            }
+          : undefined,
+      )) as { id: string }
+
+      if (corrects !== undefined) {
+        await call('patch', `/documents/${id}`, of.owner, 200, { documentDate: '2026-03-20' })
+      }
+
+      await call('post', `/documents/${id}/lines`, of.owner, 201, {
+        designation: 'Arbeiten',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: cents,
+        vatRate: 'standard',
+      })
+      await call('post', `/documents/${id}/issue`, of.owner, 201)
+
+      return id
+    }
+    const first = await invoice(100_000)
+    const { payment } = (await call('post', '/payments', of.owner, 201, {
+      customerId: of.customer,
+      receivedOn: '2026-03-10',
+      amountCents: 119_000,
+      shares: [{ documentId: first, amountCents: 119_000 }],
+    })) as unknown as { payment: { id: string } }
+    const received = { 112: 100_000, 140: 19_000, profit: 119_000 }
+
+    expect(await statement(of, 2026)).toEqual(received)
+    // 595,00 € of it are the customer's again, and still with the business.
+    await invoice(-50_000, first)
+    expect(await statement(of, 2026)).toEqual(received)
+
+    // 238,00 € go back, and 357,00 € pay the next invoice: the same money, on another one.
+    await call('post', `/payments/${payment.id}/refunds`, of.owner, 201, {
+      amountCents: 23_800,
+      on: '2026-04-02',
+    })
+
+    const left = { 112: 80_000, 140: 15_200, profit: 95_200 }
+
+    expect(await statement(of, 2026)).toEqual(left)
+
+    const second = await invoice(30_000)
+
+    await call('post', `/payments/${payment.id}/set-offs`, of.owner, 201, {
+      documentId: second,
+      amountCents: 35_700,
+      on: '2026-04-03',
+    })
+    expect(await statement(of, 2026)).toEqual(left)
   })
 
   it('takes the cash book, and what the owner drew and put in', async () => {

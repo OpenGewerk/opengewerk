@@ -33,7 +33,7 @@ async function business(name: string): Promise<TenantId> {
   await admin.query('insert into tenants (id, name) values ($1, $2)', [id, name])
   await admin.query("insert into chart_choices (tenant_id, chart) values ($1, 'skr03')", [id])
   await admin.query(
-    "insert into own_accounts (tenant_id, chart, number, name) values ($1, 'skr03', '4120', 'Gehälter'), ($1, 'skr03', '4360', 'Versicherungen')",
+    "insert into own_accounts (tenant_id, chart, number, name) values ($1, 'skr03', '4120', 'Gehälter'), ($1, 'skr03', '4360', 'Versicherungen'), ($1, 'skr03', '8500', 'Provisionen')",
     [id],
   )
 
@@ -147,7 +147,32 @@ describe('the analysis of a month', () => {
     expect(printed).toContain('Elektro &amp; Söhne GmbH')
     expect(printed).toContain('Betriebswirtschaftliche Auswertung März 2026')
     expect(printed).toContain('-800,00')
+    // Nothing was booked before: there is no month and no year to hold it against.
+    expect(printed).not.toContain('Februar 2026')
     expect(printed).not.toContain('März 2025')
+    expect(printed).not.toContain('Ohne Zeile')
+
+    // With books before it, the month before stands there too, and what has no row below.
+    await byHand(of, '2025-01-20', '4970', 1_100)
+    await byHand(of, '2025-12-10', '4970', 2_200)
+    await byHand(of, '2026-01-10', '8500', 3_300)
+    await http()
+      .get('/monthly-analyses/2026-01/pdf')
+      .set('x-test-identity', as(of, 'owner'))
+      .expect(200)
+
+    const cellsOf = (label: string) =>
+      new RegExp(`<tr><td>${label}</td>(.*)</tr>`)
+        .exec(printed)?.[1]
+        ?.replaceAll(/<td class="amount">|<\/td>$/g, '')
+        .split('</td>')
+
+    expect(printed).toContain(
+      '<th class="amount">Januar 2026</th><th class="amount">%</th><th class="amount">Dezember 2025</th><th class="amount">Januar 2025</th>',
+    )
+    expect(cellsOf('Sonstige Kosten')).toEqual(['0,00', '', '22,00', '11,00', '0,00', '11,00'])
+    expect(printed).toContain('Ohne Zeile in der BWA, im Ergebnis nicht enthalten')
+    expect(cellsOf('8500 Provisionen')).toEqual(['-33,00', '', '0,00', '0,00', '-33,00', '0,00'])
 
     for (const path of ['/monthly-analyses/2026-03', '/monthly-analyses/2026-03/pdf']) {
       await http().get(path).set('x-test-identity', as(of, 'office')).expect(403)

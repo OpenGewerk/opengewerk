@@ -190,11 +190,17 @@ export function vatReturnOf(form: VatForm, amounts: VatPeriodAmounts): VatReturn
 
   const dueCents = inSection.output - inSection.input
   const roundingCents = amounts.outputTaxCents - rated
-  // Less than a euro is dropped off each base, so at most its tax is missing.
-  // And each tax in the journal was rounded by itself, by up to a cent where
-  // a payment is split into net and tax.
+  // Less than a euro is dropped off each base there is, so at most its tax is
+  // missing. And each tax in the journal was rounded by itself, by up to a cent
+  // where a payment is split into net and tax.
   const explained = form.fields
-    .filter((field) => field.section === 'taxable' && field.basisPoints !== null)
+    .filter(
+      (field) =>
+        field.section === 'taxable' &&
+        field.basisPoints !== null &&
+        field.base !== null &&
+        (bases.get(field.base) ?? 0) !== 0,
+    )
     .reduce((sum, field) => sum + (field.basisPoints ?? 0) / 100, amounts.roundedTaxes)
 
   return {

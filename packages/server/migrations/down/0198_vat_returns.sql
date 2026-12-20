@@ -19,4 +19,6 @@ BEGIN
 END
 $$;--> statement-breakpoint
 DROP TABLE IF EXISTS "vat_returns";--> statement-breakpoint
-DROP FUNCTION IF EXISTS "vat_return_of_closed_months"();
+DROP FUNCTION IF EXISTS "vat_return_of_closed_months"();--> statement-breakpoint
+DROP TRIGGER IF EXISTS "payment_allocations_in_open_month" ON "payment_allocations";--> statement-breakpoint
+DROP FUNCTION IF EXISTS "payment_allocation_in_open_month"();

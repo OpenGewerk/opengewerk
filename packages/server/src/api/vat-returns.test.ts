@@ -678,6 +678,70 @@ describe('a VAT return handed in', () => {
     }
   })
 
+  it('is refused where an amount without a field came in since it was read off', async () => {
+    const of = await business('Elektro Nachzügler GmbH')
+    const before = await readOff(of, '2026-08')
+    const file = (figures: unknown, status: number) =>
+      call('post', '/vat-returns/2026-08/filing', of.owner, status, {
+        filedOn: '2026-09-10',
+        figures,
+      })
+
+    await call('post', '/cash-book', of.owner, 201, {
+      key: newId<'cash-entry'>(),
+      kind: 'receipt',
+      on: '2026-08-20',
+      amountCents: 5_000,
+      text: 'Vermietung',
+      tax: 'tax_free',
+    })
+    expect(said(await file(before, 409))).toContain('neu laden')
+    expect(await closed(of)).toEqual([])
+
+    const now = await readOff(of, '2026-08')
+
+    expect(now).toMatchObject({ payableCents: 0, unplaced: [{ cents: 5_000 }] })
+    // Handed in, it still says what it was handed in without.
+    expect(await file(now, 201)).toMatchObject({ state: 'filed', figures: now })
+  })
+
+  it('leaves no payment at 0 % behind that was being written while its month was closed', async () => {
+    const of = await business('Solar Gleichzeitig GmbH', { cash: true })
+    const { id } = await invoice(of, [{ cents: 900_000, vatRate: 'zero' }])
+    const { payment } = (await paid(of, id, 100_000, '2026-09-20')) as unknown as {
+      payment: { id: string }
+    }
+    const late = await admin.connect()
+    const again = () =>
+      late.query(
+        `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+           values ($1, $2, 'invoice', $3, 100, '2026-09-21')`,
+        [of.id, payment.id, id],
+      )
+
+    try {
+      // It began before the closing and gets to write after it.
+      await late.query('begin')
+      await late.query('select now()')
+      await admin.query(
+        'insert into journal_periods (tenant_id, year, month) values ($1, 2026, 9)',
+        [of.id],
+      )
+      await expect(again()).rejects.toMatchObject({ code: 'OG018' })
+      await late.query('rollback')
+
+      // Begun after it, it counts in the month that is open.
+      await late.query('begin')
+      await again()
+      await late.query('commit')
+    } finally {
+      await late.query('rollback')
+      late.release()
+    }
+
+    expect(await fields(of, '2026-09')).toEqual({ 87: 1_000, 83: 0 })
+  })
+
   it('shows what was handed in, also where that would come out differently today', async () => {
     const of = await business('Elektro Früher GmbH')
 
@@ -697,6 +761,7 @@ describe('a VAT return handed in', () => {
           dueCents: 12_345,
           specialPrepaymentCents: 0,
           payableCents: 12_345,
+          unplaced: [],
         },
       ],
     )

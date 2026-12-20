@@ -50,6 +50,8 @@ export function MonthlyAnalysisScreen() {
     queryKey: [...monthlyAnalysesKey, month],
     queryFn: () => monthlyAnalysis(month),
     enabled: mayRead,
+    // Payments, invoices and bookings change it, from many screens.
+    staleTime: 0,
   })
   const to = (by: -1 | 1) => (
     <Button

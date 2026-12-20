@@ -287,8 +287,9 @@ interface GivenBack {
  * What refunds and settings off gave back, by allocation and invoice (#330):
  * the releases of their payment in the order they were written, each used up
  * before the next, as `sharesOfReleases` shared them out when it was booked.
+ * The income statement goes by them too.
  */
-async function givenBackOf(
+export async function givenBackOf(
   tx: TenantTransaction,
   paymentIds: Ids,
 ): Promise<ReadonlyMap<string, readonly GivenBack[]>> {

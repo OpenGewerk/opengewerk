@@ -1,5 +1,6 @@
 import {
   accountFor,
+  type BilledAmount,
   type Chart,
   type IsoDate,
   type JournalLine,
@@ -23,6 +24,7 @@ import { eq, sql } from 'drizzle-orm'
 import { chosenChartOf } from '../database/document-bookings.js'
 import { parameterAt } from '../database/parameters.js'
 import { ownAccounts } from '../database/schema/index.js'
+import { givenBackOf } from '../vat-return/due.js'
 
 /**
  * The profit of a year as receipts less expenses (EÜR, #341): what customers
@@ -31,42 +33,68 @@ import { ownAccounts } from '../database/schema/index.js'
  * the form is for `incomeStatementOf` in `domain`.
  */
 
-type Split = Parameters<typeof receivedMovements>[0]
-
-/** Payments of customers by the part of the invoice each paid, and their reversals. */
+/**
+ * Payments of customers by the part of the invoice each paid, and their
+ * reversals. What a Rechnungskorrektur takes off a paid invoice stays with the
+ * business as the customer's credit, so it goes off the income only with the
+ * money: paid back, or set off against another invoice (#330).
+ */
 async function receivedIn(
   tx: TenantTransaction,
   from: IsoDate,
   until: IsoDate,
 ): Promise<readonly IncomeMovement[]> {
   const { rows } = await tx.execute<{
-    kind: string
-    split: Split
+    id: string
+    payment_id: string
+    split: BilledAmount | null
+    gave_back: boolean
     in_year: boolean
     back_in_year: boolean
-    treatment: TaxTreatment
-    reminder: boolean
+    treatment: TaxTreatment | null
+    reminder: boolean | null
+    /** Of the invoices this payment was released from, by their id. */
+    released: Readonly<Record<string, TaxTreatment>> | null
   }>(sql`
-    select a.kind, a.split, d.tax_treatment as treatment, d.kind = 'dunning_notice' as reminder,
+    select a.id, a.payment_id, a.split, a.returned_split is not null as gave_back,
+           d.tax_treatment as treatment, d.kind = 'dunning_notice' as reminder,
            a.allocated_on between ${from} and ${until} as in_year,
-           coalesce(p.reversed_on between ${from} and ${until}, false) as back_in_year
+           coalesce(p.reversed_on between ${from} and ${until}, false) as back_in_year,
+           case when a.returned_split is not null then (
+             select jsonb_object_agg(c.id, c.tax_treatment)
+               from payment_allocations r
+               join documents c on c.tenant_id = r.tenant_id and c.id = r.document_id
+              where r.tenant_id = a.tenant_id and r.payment_id = a.payment_id and r.kind = 'release'
+           ) end as released
       from payment_allocations a
       join payments p on p.tenant_id = a.tenant_id and p.id = a.payment_id
-      join documents d on d.tenant_id = a.tenant_id and d.id = a.document_id
-     where a.split is not null
+      left join documents d on d.tenant_id = a.tenant_id and d.id = a.document_id
+     where a.kind <> 'release' and (a.split is not null or a.returned_split is not null)
        and (a.allocated_on between ${from} and ${until} or p.reversed_on between ${from} and ${until})`)
+  const givenBack = await givenBackOf(
+    tx,
+    new Set(rows.filter((row) => row.gave_back).map((row) => row.payment_id)),
+  )
   // Interest and fees of a reminder have no rate of their own: with a small
   // business they stand among its income as everything does (guide, line 18).
   const small = (await parameterAt(tx, 'small_business.claimed', until))?.value === 1
 
   return rows.flatMap((row) => {
-    const treatment = row.reminder && small ? 'small_business' : row.treatment
-    const sign = row.kind === 'release' ? -1 : 1
-
-    return [
-      ...(row.in_year ? receivedMovements(row.split, treatment, sign) : []),
-      ...(row.back_in_year ? receivedMovements(row.split, treatment, sign === 1 ? -1 : 1) : []),
+    const { split, treatment } = row
+    const moved = (sign: 1 | -1): readonly IncomeMovement[] => [
+      ...(split === null || treatment === null
+        ? []
+        : receivedMovements(split, row.reminder && small ? 'small_business' : treatment, sign)),
+      ...(givenBack.get(row.id) ?? []).flatMap((part) =>
+        receivedMovements(
+          part.split,
+          row.released?.[part.documentId] ?? 'standard',
+          sign === 1 ? -1 : 1,
+        ),
+      ),
     ]
+
+    return [...(row.in_year ? moved(1) : []), ...(row.back_in_year ? moved(-1) : [])]
   })
 }
 
@@ -123,10 +151,11 @@ async function paidIn(
 
 /**
  * Bookings without an invoice: the lines of the cash book and what was entered
- * by hand. One taken back counts where the one it cancels does, if that was
- * entered by hand: it was a mistake, and no money came back. A line of the cash
- * book counts on its own day: entered after its month was closed, it is booked
- * into a later one.
+ * by hand, on the day it was booked, whatever account it stands against. One
+ * entered by hand and taken back counts not at all, nor does its reversal: it
+ * was a mistake, and no money moved either way. A line of the cash book counts
+ * on its own day: entered after its month was closed, it is booked into a later
+ * one.
  */
 async function bookedIn(
   tx: TenantTransaction,
@@ -143,13 +172,15 @@ async function bookedIn(
            ) as lines
       from (
         select j.tenant_id, j.id, coalesce(o.id, j.id) as origin, coalesce(o.kind, j.kind) as origin_kind,
-               case when o.kind = 'manual' then o.booked_on else coalesce(c."on", j.booked_on) end as day
+               coalesce(c."on", j.booked_on) as day
           from journal_entries j
           left join journal_entries o on o.tenant_id = j.tenant_id and o.id = j.reverses_id
           left join cash_entries c on c.tenant_id = j.tenant_id and c.journal_entry_id = j.id
          where j.chart = ${chart} and j.document_id is null and j.payment_id is null
       ) e
      where e.origin_kind <> 'opening'
+       and not (e.origin_kind = 'manual' and exists (
+         select 1 from journal_entries b where b.tenant_id = e.tenant_id and b.reverses_id = e.origin))
        and e.day between ${`${String(year)}-01-01`} and ${`${String(year + 1)}-01-10`}
        and not exists (
          select 1 from incoming_invoices i

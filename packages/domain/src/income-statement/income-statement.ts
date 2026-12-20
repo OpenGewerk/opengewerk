@@ -226,7 +226,9 @@ export function vatDueInJanuary(months: number | null, extended: boolean): boole
  * the first ten days of a year counts for the year before, where it fell due in
  * them as well (section 11 (1) sentence 2 and (2) sentence 2 EStG, guide to the
  * form, lines 18 and 59; BFH of 16 February 2022, X R 2/21). `dueInJanuary`
- * says so for the year before. Everything else counts in its year.
+ * says so for the year before. A 10 January on a weekend moves the last day to
+ * pay and not these ten days (BFH of 27 June 2018, X R 44/16), so the calendar
+ * is not asked. Everything else counts in its year.
  */
 export function incomeYearOf(
   place: IncomeMovement['place'],

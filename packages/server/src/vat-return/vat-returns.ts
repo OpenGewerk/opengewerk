@@ -56,6 +56,8 @@ export interface VatFigures {
   readonly dueCents: number
   readonly specialPrepaymentCents: number
   readonly payableCents: number
+  /** Amounts no field was found for, by their group: handed in without them, or entered by hand. */
+  readonly unplaced: readonly { readonly label: string; readonly cents: number }[]
 }
 
 type FiledRow = typeof vatReturns.$inferSelect
@@ -245,6 +247,9 @@ const figuresOf = (found: VatReturn, specialPrepaymentCents: number): VatFigures
   dueCents: found.dueCents,
   specialPrepaymentCents,
   payableCents: found.payableCents,
+  unplaced: Object.entries(found.unplaced)
+    .filter(([, cents]) => cents !== 0)
+    .map(([group, cents]) => ({ label: vatPositionLabels[group as VatPosition], cents })),
 })
 
 /**
@@ -286,9 +291,6 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
           : figuresOf(found, amounts?.specialPrepaymentCents ?? 0),
     roundingCents: found?.roundingCents ?? 0,
     differs: filed === undefined && (found?.differs ?? false),
-    unplaced: Object.entries(found?.unplaced ?? {})
-      .filter(([, cents]) => cents !== 0)
-      .map(([group, cents]) => ({ label: vatPositionLabels[group as VatPosition], cents })),
     monthsToClose: vatPeriodMonths(period).filter(({ month }) => !closed.includes(month)),
     filed:
       filed === undefined
@@ -301,8 +303,8 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
  * Keeps that a return was handed in: closes its months, works the figures out
  * once nothing is booked into them any more, and keeps those. `figures` are
  * what the screen showed and somebody read off, all of them: turnover at 0 %
- * changes a line and not what is to be paid. Others by now, nothing is kept
- * and nothing closed.
+ * changes a line and not what is to be paid, and an amount without a field
+ * neither. Others by now, nothing is kept and nothing closed.
  */
 export async function fileVatReturn(
   tx: TenantTransaction,

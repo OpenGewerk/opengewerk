@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -86,10 +86,10 @@ const view: VatReturnView = {
     dueCents: 234_798,
     specialPrepaymentCents: 0,
     payableCents: 234_798,
+    unplaced: [],
   },
   roundingCents: 13,
   differs: false,
-  unplaced: [],
   monthsToClose: [{ year: 2026, month: 9 }],
   filed: null,
 }
@@ -247,6 +247,25 @@ describe('the VAT returns of a year', () => {
     expect(await screen.findByText(/Sehen können sie Inhaber und Buchhaltung/)).toBeTruthy()
     expect(calls.some((call) => call.path.startsWith('/vat-returns'))).toBe(false)
   })
+
+  it('are gone from the screen as well, once the right is', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={client}>
+        <InRouter>
+          <VatReturnsScreen />
+        </InRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('table')
+    signedInAs(['payment.read'])
+    await act(() =>
+      client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'vat-returns' }),
+    )
+    expect(await screen.findByText(/Sehen können sie Inhaber und Buchhaltung/)).toBeTruthy()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
 })
 
 describe('a VAT return', () => {
@@ -278,7 +297,10 @@ describe('a VAT return', () => {
       ...view,
       roundingCents: -5_000,
       differs: true,
-      unplaced: [{ label: 'Steuerfreie Umsätze', cents: 12_000 }],
+      figures: {
+        ...(view.figures as object),
+        unplaced: [{ label: 'Steuerfreie Umsätze', cents: 12_000 }],
+      },
     })
     shown(<VatReturnScreen />)
     expect(await screen.findByText(/Im Journal stehen 50,00\s€ weniger Umsatzsteuer/)).toBeTruthy()
@@ -325,6 +347,11 @@ describe('a VAT return', () => {
   })
 
   it('stays open with the sentence of the server, and shows the figures afresh', async () => {
+    const changed = {
+      ...view,
+      figures: { ...(view.figures as object), payableCents: 999_900 },
+    }
+
     serverSays(
       'POST',
       '/vat-returns/2026-09/filing',
@@ -339,13 +366,46 @@ describe('a VAT return', () => {
 
     const dialog = within(await screen.findByRole('dialog'))
 
+    serverSays('GET', '/vat-returns/2026-09', changed)
     await person.click(dialog.getByRole('button', { name: 'Vermerken und festschreiben' }))
     expect((await dialog.findByRole('alert')).textContent).toContain('etwas gebucht')
+    // The page behind has the new ones. What was carried over is what the dialog still says.
+    expect(await screen.findAllByText(/9\.999,00/)).not.toHaveLength(0)
+    expect(dialog.queryByText(/9\.999,00/)).toBeNull()
+    await person.click(dialog.getByRole('button', { name: 'Vermerken und festschreiben' }))
     await waitFor(() => {
-      expect(
-        calls.filter((call) => call.path === '/vat-returns/2026-09' && call.method === 'GET'),
-      ).toHaveLength(2)
+      expect(sent()).toHaveLength(2)
     })
+    expect(sent()[1]).toMatchObject({ figures: view.figures })
+  })
+
+  it('keeps the figures while somebody is in ELSTER, and reads them afresh when opened again', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } })
+    const read = () =>
+      calls.filter((call) => call.path === '/vat-returns/2026-09' && call.method === 'GET').length
+    const opened = () =>
+      render(
+        <QueryClientProvider client={client}>
+          <InRouter>
+            <VatReturnScreen />
+          </InRouter>
+        </QueryClientProvider>,
+      )
+    const { unmount } = opened()
+
+    await screen.findByRole('button', { name: 'Abgabe vermerken' })
+    act(() => {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(read()).toBe(1)
+    unmount()
+    opened()
+    await waitFor(() => {
+      expect(read()).toBe(2)
+    })
+    focusManager.setFocused(undefined)
   })
 
   it.each([

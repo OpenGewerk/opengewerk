@@ -40,6 +40,8 @@ export interface VatFigures {
   readonly dueCents: number
   readonly specialPrepaymentCents: number
   readonly payableCents: number
+  /** Amounts no field was found for, by their group. */
+  readonly unplaced: readonly { readonly label: string; readonly cents: number }[]
 }
 
 export interface VatReturnView extends PeriodView {
@@ -57,8 +59,6 @@ export interface VatReturnView extends PeriodView {
   readonly roundingCents: number
   /** Whether that is more than rounding explains. */
   readonly differs: boolean
-  /** Amounts no field was found for, by their group. */
-  readonly unplaced: readonly { readonly label: string; readonly cents: number }[]
   readonly monthsToClose: readonly { readonly year: number; readonly month: number }[]
   readonly filed: { readonly on: IsoDate; readonly by: string | null; readonly at: string } | null
 }

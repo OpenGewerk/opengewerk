@@ -87,6 +87,8 @@ export function VatReturnsScreen() {
     queryKey: [...vatReturnsKey, 'year', year],
     queryFn: () => vatReturnsOf(year),
     enabled: mayRead,
+    // Whatever was booked since, wherever: what stands here goes to the tax office.
+    staleTime: 0,
   })
 
   return (
@@ -126,8 +128,8 @@ export function VatReturnsScreen() {
       {mayRead && list.isPending ? (
         <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
       ) : null}
-      {list.isError ? <Empty>{unreached}</Empty> : null}
-      {list.data === undefined ? null : list.data.chart === null ? (
+      {mayRead && list.isError ? <Empty>{unreached}</Empty> : null}
+      {!mayRead || list.data === undefined ? null : list.data.chart === null ? (
         <Empty>{noChart}</Empty>
       ) : list.data.periods.length === 0 ? (
         <Empty>
@@ -210,6 +212,11 @@ export function VatReturnScreen() {
     queryKey: [...vatReturnsKey, 'one', period],
     queryFn: () => vatReturn(period),
     enabled: mayRead,
+    // Read afresh when the page is opened, and then left as it is: coming back
+    // from ELSTER, the figures here are still the ones carried over.
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 
   if (mayRead && asked.data !== undefined) {
@@ -257,7 +264,9 @@ function wordsOf(view: VatReturnView): string | null {
 
 function OneReturn({ view }: { readonly view: VatReturnView }) {
   const mayWrite = useMay('journal.write')
-  const [filing, setFiling] = useState(false)
+  // The figures as they stood when somebody said they were carried over. Read
+  // afresh behind the dialog, they are others, and the server refuses these.
+  const [filing, setFiling] = useState<VatFigures | null>(null)
   const authorOf = useAuthorName()
   const { figures } = view
   const words = wordsOf(view)
@@ -291,7 +300,7 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
                   tone="primary"
                   icon={Check}
                   onClick={() => {
-                    setFiling(true)
+                    setFiling(figures)
                   }}
                 >
                   Abgabe vermerken
@@ -313,9 +322,9 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
           {`Im Journal stehen ${euros(Math.abs(view.roundingCents))} ${view.roundingCents > 0 ? 'mehr' : 'weniger'} Umsatzsteuer, als der Vordruck ergibt. Das erklärt sich nicht aus dem Runden. Bitte vor der Abgabe klären.`}
         </NoteBox>
       ) : null}
-      {view.unplaced.length === 0 ? null : (
+      {figures === null || figures.unplaced.length === 0 ? null : (
         <NoteBox tone="waiting" icon={TriangleAlert}>
-          {`Für diese Beträge braucht es eine Entscheidung, in welche Zeile sie gehören: ${view.unplaced
+          {`Für diese Beträge braucht es eine Entscheidung, in welche Zeile sie gehören: ${figures.unplaced
             .map(({ label, cents }) => `${label} ${euros(cents)}`)
             .join('; ')}. Sie stehen in keiner Kennzahl unten.`}
         </NoteBox>
@@ -357,12 +366,12 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
           </Facts>
         </Panel>
       ) : null}
-      {filing && figures !== null ? (
+      {filing !== null ? (
         <FileDialog
           view={view}
-          figures={figures}
+          figures={filing}
           onClose={() => {
-            setFiling(false)
+            setFiling(null)
           }}
         />
       ) : null}

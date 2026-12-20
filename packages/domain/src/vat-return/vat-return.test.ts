@@ -120,16 +120,22 @@ describe('the VAT return of a period', () => {
   })
 
   it('tells a difference to the journal that rounding does not explain', () => {
-    const at = (outputTaxCents: number, roundedTaxes = 0) =>
-      returned({ turnover: { turnover_standard: 1_000_099 }, outputTaxCents, roundedTaxes })
+    const at = (outputTaxCents: number, roundedTaxes = 0, reduced = 0) =>
+      returned({
+        turnover: { turnover_standard: 1_000_099, turnover_reduced: reduced },
+        outputTaxCents,
+        roundedTaxes,
+      })
 
     expect(at(190_019)).toMatchObject({ roundingCents: 19, differs: false })
-    expect(at(190_026)).toMatchObject({ roundingCents: 26, differs: false })
-    expect(at(190_027)).toMatchObject({ roundingCents: 27, differs: true })
+    // A rate nobody billed at drops no cents, and so explains none.
+    expect(at(190_020)).toMatchObject({ roundingCents: 20, differs: true })
+    expect(at(190_026, 0, 99)).toMatchObject({ roundingCents: 26, differs: false })
+    expect(at(190_027, 0, 99)).toMatchObject({ roundingCents: 27, differs: true })
     expect(at(189_900)).toMatchObject({ roundingCents: -100, differs: true })
     // Sixty invoices each rounded their tax: half a cent each adds up.
     expect(at(190_056, 60)).toMatchObject({ roundingCents: 56, differs: false })
-    expect(at(190_087, 60)).toMatchObject({ roundingCents: 87, differs: true })
+    expect(at(190_080, 60)).toMatchObject({ roundingCents: 80, differs: true })
   })
 
   it('names what it has no place for instead of leaving it out', () => {
