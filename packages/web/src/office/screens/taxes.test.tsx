@@ -700,6 +700,12 @@ describe('the VAT return in advance', () => {
     const section = within(region(name))
     const person = userEvent.setup()
 
+    // Missing, the year before comes first: saved, the next one would close it.
+    expect((section.getByLabelText('Vorauszahlung für das Jahr') as HTMLSelectElement).value).toBe(
+      '2025',
+    )
+    await person.selectOptions(section.getByLabelText('Vorauszahlung für das Jahr'), '2026')
+    expect(section.getByText(/Danach lässt sich die für 2025 nicht mehr eintragen/)).toBeTruthy()
     await person.selectOptions(section.getByLabelText('Vorauszahlung für das Jahr'), '2025')
     expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
     await person.type(section.getByLabelText(/^Sondervorauszahlung 2025/), '900')
@@ -842,12 +848,9 @@ describe('the VAT return in advance', () => {
 
     const section = within(region(name))
 
-    // This year had no month with it, so that only the one of last year is asked for.
-    expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
-    await userEvent
-      .setup()
-      .selectOptions(section.getByLabelText('Vorauszahlung für das Jahr'), '2025')
+    // This year had no month with it: the one of last year is asked for, and comes first.
     expect(section.getByLabelText(/^Sondervorauszahlung 2025/)).toBeTruthy()
+    expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
   })
 
   it('does not take it behind the last month with the extension, whose return would miss it', async () => {

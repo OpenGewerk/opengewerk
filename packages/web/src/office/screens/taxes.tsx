@@ -538,7 +538,9 @@ function ExtensionForm({
   const extended = latestPeriod(extension)?.value === 1
   const thisYear = Number(now.slice(0, 4))
   const lastYearToo = lastYearIsOpen(rhythm, extension, prepayment, now)
-  const [year, setYear] = useState(thisYear)
+  // Missing, the year before comes first: once this year's is saved, it can no longer be.
+  const lastMissing = lastYearToo && prepaymentOf(prepayment, thisYear - 1) === null
+  const [year, setYear] = useState(lastMissing ? thisYear - 1 : thisYear)
   // Paid anew every year, so the one of the year before is none for this.
   const paid = prepaymentOf(prepayment, year)
   const [wanted, setWanted] = useState(extended ? 'yes' : 'no')
@@ -677,11 +679,15 @@ function ExtensionForm({
             numeric
             inputMode="decimal"
             value={typed}
-            hint={
+            hint={`${
               proposed
                 ? `Nach den Voranmeldungen für ${String(year - 1)}: ${euros(proposed.cents)}.`
                 : 'Steht in der Anmeldung der Sondervorauszahlung (USt 1 H).'
-            }
+            }${
+              year === thisYear && lastMissing
+                ? ` Danach lässt sich die für ${String(thisYear - 1)} nicht mehr eintragen.`
+                : ''
+            }`}
             problem={problem ?? undefined}
             onChange={(event) => {
               setTyped(event.target.value)

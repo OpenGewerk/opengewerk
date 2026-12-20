@@ -58,6 +58,8 @@ export interface VatReturnView extends PeriodView {
   readonly owesAsRecipient: boolean
   /** Whether it would set the special prepayment of the year off, and none is entered. */
   readonly prepaymentMissing: boolean
+  /** Whether that one can no longer be entered, for one of a later year is: it goes into ELSTER by hand. */
+  readonly prepaymentClosed: boolean
   /** Whether a payment from before the journal is still to be booked, and may be missing here. */
   readonly paymentPending: boolean
   readonly figures: VatFigures | null

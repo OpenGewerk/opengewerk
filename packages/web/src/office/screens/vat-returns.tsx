@@ -298,6 +298,10 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
               </Button>
               {mayWrite && (view.state === 'open' || view.state === 'before') ? (
                 <Button
+                  // The server takes it in neither case, as the notes above say.
+                  disabled={
+                    view.paymentPending || (view.prepaymentMissing && !view.prepaymentClosed)
+                  }
                   tone="primary"
                   icon={Check}
                   onClick={() => {
@@ -340,7 +344,9 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
       ) : null}
       {shown && view.prepaymentMissing ? (
         <NoteBox tone="waiting" icon={TriangleAlert}>
-          {`Diese Voranmeldung rechnet die Sondervorauszahlung für ${view.from.slice(0, 4)} an, eingetragen ist noch keine. Das geht unter „Einstellungen“, „Steuern“. Wer keine gezahlt hat, trägt dort 0 ein. Vorher lässt sich die Abgabe nicht vermerken.`}
+          {view.prepaymentClosed
+            ? `Diese Voranmeldung rechnet die Sondervorauszahlung für ${view.from.slice(0, 4)} an. Eingetragen ist keine, und weil die für ${String(Number(view.from.slice(0, 4)) + 1)} schon eingetragen ist, lässt sie sich nicht mehr nachtragen. Die Werte hier rechnen ohne sie; bitte in ELSTER selbst in Kennzahl 39 eintragen.`
+            : `Diese Voranmeldung rechnet die Sondervorauszahlung für ${view.from.slice(0, 4)} an, eingetragen ist noch keine. Das geht unter „Einstellungen“, „Steuern“. Wer keine gezahlt hat, trägt dort 0 ein. Vorher lässt sich die Abgabe nicht vermerken.`}
         </NoteBox>
       ) : null}
       {shown ? <Figures figures={figures} /> : null}
@@ -534,7 +540,13 @@ function Lines({
 export function csvOf(
   view: Pick<
     VatReturnView,
-    'label' | 'paymentPending' | 'prepaymentMissing' | 'differs' | 'roundingCents' | 'bookedSince'
+    | 'label'
+    | 'paymentPending'
+    | 'prepaymentMissing'
+    | 'prepaymentClosed'
+    | 'differs'
+    | 'roundingCents'
+    | 'bookedSince'
   >,
   figures: VatFigures,
 ): Blob {
@@ -543,7 +555,9 @@ export function csvOf(
     view.paymentPending &&
       'Eine Zahlung von früher steht noch nicht im Journal und kann in diesen Werten fehlen.',
     view.prepaymentMissing &&
-      'Diese Voranmeldung rechnet die Sondervorauszahlung an, eingetragen ist noch keine.',
+      (view.prepaymentClosed
+        ? 'Diese Voranmeldung rechnet die Sondervorauszahlung an. Nachtragen lässt sie sich nicht mehr, die Werte rechnen ohne sie; bitte in ELSTER selbst in Kennzahl 39 eintragen.'
+        : 'Diese Voranmeldung rechnet die Sondervorauszahlung an, eingetragen ist noch keine.'),
     view.differs &&
       `Im Journal stehen ${euros(Math.abs(view.roundingCents))} ${view.roundingCents > 0 ? 'mehr' : 'weniger'} Umsatzsteuer, als der Vordruck ergibt.`,
     view.bookedSince !== null &&

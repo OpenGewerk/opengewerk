@@ -580,6 +580,21 @@ describe('the periods of a business', () => {
     // Nothing paid is an answer as well.
     await set(of, 'vat_return.special_prepayment_cents', 0)
     await filing(201)
+
+    // Where the one of the next year is entered already, this one can no longer be: the return goes without it.
+    const late = await business('Elektro Vorauszahlung Später GmbH')
+
+    await set(late, 'vat_return.extension', 1)
+    await set(late, 'vat_return.extension', 0, '2026-07-01')
+    await set(late, 'vat_return.special_prepayment_cents', 120_000, '2027-01-01')
+    expect(await call('get', '/vat-returns/2026-06', late.owner, 200)).toMatchObject({
+      prepaymentMissing: true,
+      prepaymentClosed: true,
+    })
+    await call('post', '/vat-returns/2026-06/filing', late.owner, 201, {
+      filedOn: '2026-08-10',
+      figures: await readOff(late, '2026-06'),
+    })
   })
 
   it('leave no month out where the rhythm changes within a quarter', async () => {

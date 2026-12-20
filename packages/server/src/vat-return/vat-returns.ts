@@ -231,6 +231,20 @@ async function setOffIn(tx: TenantTransaction, period: VatReturnPeriod): Promise
 }
 
 /**
+ * Whether a special prepayment from after a day is entered: values only go
+ * forward, so the one of the year of that day can then no longer be.
+ */
+async function prepaymentAfter(tx: TenantTransaction, day: IsoDate): Promise<boolean> {
+  const { rows } = await tx.execute<{ later: boolean }>(sql`
+    select exists (
+      select 1 from tenant_parameters
+       where key = 'vat_return.special_prepayment_cents' and valid_from > ${day}
+    ) as later`)
+
+  return rows[0]?.later === true
+}
+
+/**
  * Its settings and a return handed in, one after the other: a filing reads the
  * rhythm before it closes months, and a change of it beside would leave a month
  * filed that is part of a quarter by then. Taken before anything else, also
@@ -308,6 +322,7 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
   const found = form === null || amounts === null ? null : vatReturnOf(form, amounts)
   const closed = (await closedPeriodsOf(tx, period.year)).map((row) => row.month)
   const since = await bookedSince(tx)
+  const missing = filed === undefined && (await setOffIn(tx, period)) === null
 
   return {
     key: vatPeriodKey(period),
@@ -325,7 +340,9 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
     /** Tax the business owes itself, which a small business returns as well (section 18 (4a) UStG). */
     owesAsRecipient: amounts !== null && amounts.recipient.taxCents !== 0,
     /** Whether it would set the special prepayment of the year off, and none is entered. */
-    prepaymentMissing: filed === undefined && (await setOffIn(tx, period)) === null,
+    prepaymentMissing: missing,
+    /** Whether that one can no longer be entered, for one of a later year is: it goes into ELSTER by hand. */
+    prepaymentClosed: missing && (await prepaymentAfter(tx, until)),
     /** Whether a payment from before the journal is still to be booked, and may be missing here. */
     paymentPending: filed === undefined && (await paymentsPending(tx, until)),
     figures:
@@ -399,8 +416,10 @@ export async function fileVatReturn(
   }
 
   // Nothing typed is no answer yet: handed in so, the return would stand without what
-  // was paid ahead for good (section 48 (4) UStDV). An entered 0 is one.
-  if ((await setOffIn(tx, period)) === null) {
+  // was paid ahead for good (section 48 (4) UStDV). An entered 0 is one. Where
+  // one of a later year is entered already, this one can no longer be, and the
+  // return goes without it: into ELSTER by hand, as the page says.
+  if ((await setOffIn(tx, period)) === null && !(await prepaymentAfter(tx, until))) {
     throw new VatReturnRefused(
       'Diese Voranmeldung rechnet die Sondervorauszahlung an, eingetragen ist noch keine. Bitte zuerst unter „Einstellungen“, „Steuern“ eintragen, auch wenn es 0 € waren, und die Werte neu laden.',
     )

@@ -51,6 +51,7 @@ const view: VatReturnView = {
   cashAccounting: false,
   owesAsRecipient: true,
   prepaymentMissing: false,
+  prepaymentClosed: false,
   paymentPending: false,
   figures: {
     form: 'USt 1 A 2026',
@@ -327,6 +328,11 @@ describe('a VAT return', () => {
       /rechnet die Sondervorauszahlung an, eingetragen ist noch keine/,
     ],
     [
+      'the prepayment that can no longer be entered',
+      { prepaymentMissing: true, prepaymentClosed: true },
+      /Nachtragen lässt sie sich nicht mehr/,
+    ],
+    [
       'the difference',
       { differs: true, roundingCents: -5_000 },
       /Im Journal stehen 50,00\s€ weniger Umsatzsteuer/,
@@ -360,16 +366,36 @@ describe('a VAT return', () => {
         /Zahlung von früher steht noch nicht im Journal.*nichts\s+übertragen/s,
       ),
     ).toBeTruthy()
+    // The server would not take it either.
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Abgabe vermerken' }).disabled,
+    ).toBe(true)
   })
 
   it('says where it should set a special prepayment off that nobody entered', async () => {
     serverSays('GET', '/vat-returns/2026-09', { ...view, prepaymentMissing: true })
     shown(<VatReturnScreen />)
     expect(
+      (await screen.findByRole<HTMLButtonElement>('button', { name: 'Abgabe vermerken' })).disabled,
+    ).toBe(true)
+    expect(
       await screen.findByText(
         /rechnet die Sondervorauszahlung für 2026 an, eingetragen ist noch keine/,
       ),
     ).toBeTruthy()
+  })
+
+  it('is handed in without the special prepayment where it can no longer be entered', async () => {
+    serverSays('GET', '/vat-returns/2026-09', {
+      ...view,
+      prepaymentMissing: true,
+      prepaymentClosed: true,
+    })
+    shown(<VatReturnScreen />)
+    expect(await screen.findByText(/lässt sie sich nicht mehr nachtragen/)).toBeTruthy()
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Abgabe vermerken' }).disabled,
+    ).toBe(false)
   })
 
   it('is handed in with what the screen showed, and on a day after its period', async () => {
