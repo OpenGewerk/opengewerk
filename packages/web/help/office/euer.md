@@ -18,7 +18,8 @@ Hier steht der Gewinn des Betriebs für ein Jahr als Einnahmenüberschussrechnun
 - Der Kauf einer Maschine oder eines Fahrzeugs steht nicht in der EÜR, nur seine Vorsteuer. Der Preis kommt über die Jahre als Abschreibung. Sie wird am Jahresende von Hand gebucht, Abschreibung im Soll, das Anlagekonto im Haben.
 - Nicht abziehbare Beträge, etwa 30 % einer Bewirtung oder die Gewerbesteuer, stehen in einer eigenen Spalte und mindern den Gewinn nicht.
 - Steuern vom Einkommen und Spenden haben keine Zeile. Sind sie gebucht, stehen sie unten unter „Ohne Zeile“.
-- Zahlt ein Kunde zu viel oder ohne Rechnung, zählt dieses Guthaben erst mit der Rechnung, der es zugeordnet wird. Steht zum Jahreswechsel eines offen, bitte mit der Steuerberatung klären.
-- Entsteht das Guthaben durch eine Rechnungskorrektur, bleibt das Geld Einnahme, bis es zurückgezahlt oder mit einer anderen Rechnung verrechnet ist.
+- Zahlt ein Kunde zu viel oder ohne Rechnung, steht dieses Guthaben hier erst, wenn es einer Rechnung zugeordnet ist, denn erst sie nennt den Steuersatz. Dann zählt es an dem Tag, an dem das Geld kam, auch wenn das im alten Jahr war. Vor der Abgabe in ELSTER deshalb bitte nachsehen, ob unter „Offene Posten“ noch Guthaben stehen.
+- Entsteht das Guthaben durch eine Rechnungskorrektur, bleibt das Geld Einnahme, bis es zurückgezahlt wird. Wird es mit einer anderen Rechnung verrechnet, zählt es dort weiter.
+- Was storniert ist, zählt in keinem Jahr, auch wenn das Storno erst im neuen Jahr kommt. Das gilt für Zahlungen, Zeilen im Kassenbuch und Buchungen von Hand. Ein Storno ist für falsch Erfasstes da; Geld, das wirklich zurückgeht, bitte als Rückzahlung erfassen.
 - Eine bar bezahlte Ausgabe steht hier, sobald ihre Rechnung unter [Eingangsrechnungen](/eingangsrechnungen) aus der Kasse bezahlt ist. Die private Nutzung eines Firmenwagens bucht OpenGewerk noch nicht; sie gehört von Hand in ELSTER.
 - Eine GmbH gibt keine EÜR ab, sie bilanziert.

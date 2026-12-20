@@ -80,7 +80,7 @@ export function IncomeStatementScreen() {
                 </strong>
                 {to(year + 1)}
               </div>
-              {shown === null ? null : (
+              {shown === null || asked.isError ? null : (
                 <Button
                   icon={Download}
                   onClick={() => {
@@ -141,7 +141,7 @@ function Statement({ year }: { readonly year: Filled }) {
         return lines.length === 0 ? null : <Lines key={key} title={label} lines={lines} />
       })}
       {statement.lines.length === 0 ? (
-        <Empty>In diesem Jahr ist nichts eingegangen und nichts bezahlt.</Empty>
+        <Empty>In diesem Jahr ist nichts gebucht, was den Gewinn ändert.</Empty>
       ) : null}
       <Panel title="Grundlage">
         <Facts>

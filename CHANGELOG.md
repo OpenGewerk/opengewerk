@@ -50,25 +50,24 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Seite zum Weitergeben, mit denselben Vergleichen und den Beträgen, die in keine Zeile gehören. Löhne und Abschreibungen zählen nur, wenn sie von Hand gebucht sind; die Seite und das PDF sagen
   es. Sehen können sie Inhaber und Buchhaltung.
 - Einnahmenüberschussrechnung aus der Buchhaltung und Buchungen von Hand (#341). Unter „EÜR“ steht der Gewinn eines
-  Jahres in den Zeilen und Kennzahlen der Anlage EÜR, zum Übertragen in ELSTER und als CSV. Es zählt der Tag, an dem Geld
-  fließt: eine Rechnung im Jahr ihrer Zahlung, eine Eingangsrechnung mit dem Teil, der überwiesen ist. Umsatzsteuer, die
-  in den ersten zehn Tagen eines Jahres fällig ist und bezahlt wird, zählt zum Jahr davor. Nicht abziehbare Beträge stehen
-  daneben und mindern den Gewinn nicht. Was keine Rechnung hat, bucht der Betrieb jetzt im Journal mit „Buchung
-  erfassen“: Löhne, Versicherungen, die Umsatzsteuer an das Finanzamt und die Abschreibungen, die es bis zur
-  Anlagenbuchhaltung nur so gibt. Auf Konten mit Umsatzsteuer, auf Kasse, Forderungen und Verbindlichkeiten geht keine
-  Buchung von Hand, damit Voranmeldung, Kassenbuch und offene Posten stimmen. Eine solche Buchung lässt sich stornieren.
-  Die Migration 0199 lässt die neue Art der Buchung zu; ihre Rücknahme hält an, solange es eine gibt. Der Kontenrahmen
-  ordnet seine Konten dafür feiner: Abschreibungen, Fahrzeugkosten, Bewirtung, Reparaturen, EDV und Bürobedarf haben je
-  ihre Zeile, Erlöse zu 0 % stehen bei den umsatzsteuerfreien, und die Steuer auf einen Einkauf in der EU zählt nicht
-  mehr als Einnahme. Einschränkungen: Hinterlegt ist der Vordruck für 2026. Andere Zahlungen um den Jahreswechsel, die
-  sich regelmäßig wiederholen, ordnet OpenGewerk nicht um, Guthaben von Kunden zählen erst mit einer Rechnung, eine
-  Buchung von Hand zählt an ihrem Tag, auch wenn das Geld erst später fließt, und die private Nutzung eines Firmenwagens
-  lässt sich noch nicht buchen. Was eine Rechnungskorrektur dem Kunden gutschreibt, bleibt Einnahme, bis es zurückgezahlt
-  oder verrechnet ist. Wie
-  die Voranmeldung trägt die EÜR „Vorschau, nicht abgabefertig“.
-  Zahlungen, die vor dem Kontenrahmen eingegangen sind, stehen nicht im Journal, zählen hier aber mit; den Teil der
-  Rechnung, den sie bezahlt haben, trägt der erste Start nach dem Update nach. Nicht nachgetragen werden solche, die vor
-  dem Update schon storniert waren; liegen Eingang und Storno in verschiedenen Jahren, gehören sie von Hand in beide.
+  Jahres in den Zeilen und Kennzahlen der Anlage EÜR, zum Übertragen in ELSTER und als CSV. Es zählt der Tag, an dem
+  Geld fließt: eine Rechnung im Jahr ihrer Zahlung, eine Eingangsrechnung mit dem Teil, der überwiesen ist.
+  Umsatzsteuer, die in den ersten zehn Tagen eines Jahres fällig ist und bezahlt wird, zählt zum Jahr davor. Nicht
+  abziehbare Beträge stehen daneben und mindern den Gewinn nicht. Was keine Rechnung hat, bucht der Betrieb jetzt im
+  Journal mit „Buchung erfassen“: Löhne, Versicherungen, die Umsatzsteuer an das Finanzamt und die Abschreibungen, die
+  es bis zur Anlagenbuchhaltung nur so gibt. Auf Konten mit Umsatzsteuer, auf Kasse, Forderungen und Verbindlichkeiten
+  geht keine Buchung von Hand, damit Voranmeldung, Kassenbuch und offene Posten stimmen. Eine solche Buchung lässt sich
+  stornieren. Die Migration 0199 lässt die neue Art der Buchung zu; ihre Rücknahme hält an, solange es eine gibt. Der
+  Kontenrahmen ordnet seine Konten dafür feiner: Abschreibungen, Fahrzeugkosten, Bewirtung, Reparaturen, EDV und
+  Bürobedarf haben je ihre Zeile, Erlöse zu 0 % stehen bei den umsatzsteuerfreien, und die Steuer auf einen Einkauf in
+  der EU zählt nicht mehr als Einnahme. Einschränkungen: Hinterlegt ist der Vordruck für 2026. Andere Zahlungen um den
+  Jahreswechsel, die sich regelmäßig wiederholen, ordnet OpenGewerk nicht um, Guthaben von Kunden stehen erst darin,
+  wenn sie einer Rechnung zugeordnet sind, dann aber an dem Tag, an dem das Geld kam, eine Buchung von Hand zählt an
+  ihrem Tag, auch wenn das Geld erst später fließt, und die private Nutzung eines Firmenwagens lässt sich noch nicht
+  buchen. Was eine Rechnungskorrektur dem Kunden gutschreibt, bleibt Einnahme, bis es zurückgezahlt ist, und Storniertes
+  zählt in keinem Jahr. Wie die Voranmeldung trägt die EÜR „Vorschau, nicht abgabefertig“. Zahlungen, die vor dem
+  Kontenrahmen eingegangen sind, stehen nicht im Journal, zählen hier aber mit; den Teil der Rechnung, den sie bezahlt
+  haben, trägt der erste Start nach dem Update nach.
 - Umsatzsteuer-Voranmeldung aus dem Journal (#342). Bisher rechnete der Betrieb sie außerhalb von OpenGewerk, obwohl
   jede Steuer schon gebucht war. Unter „Umsatzsteuer“ stehen jetzt die Voranmeldungen eines Jahres mit dem Tag, bis zu
   dem sie abzugeben sind, und jede zeigt ihre Beträge so, wie der Vordruck des Finanzamts sie ordnet: Zeile, Kennzahl,

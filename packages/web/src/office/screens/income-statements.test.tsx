@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -124,6 +124,24 @@ describe('the profit of a year', () => {
     expect(screen.getByText(/nicht abgabefertig/)).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Betriebseinnahmen' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Raumkosten und Grundstücke' })).toBeNull()
+  })
+
+  it('saves no figures from before once they could not be read afresh', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={client}>
+        <InRouter>
+          <IncomeStatementScreen />
+        </InRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('button', { name: 'Als CSV speichern' })).toBeTruthy()
+    answers.delete('/income-statements/2026')
+    await act(() => client.invalidateQueries({ queryKey: ['income-statements'] }))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Als CSV speichern' })).toBeNull()
+    })
   })
 
   it('has none for a year without its form, and is asked for by nobody who may not read it', async () => {

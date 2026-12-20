@@ -684,6 +684,77 @@ describe('the VAT return in advance', () => {
     })
   })
 
+  it('takes the prepayment of last year too, whose December is returned in this one', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1, '2025-01-01'),
+      period('vat_return.extension', 1, '2025-01-01'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    await person.selectOptions(section.getByLabelText('Vorauszahlung für das Jahr'), '2025')
+    expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
+    await person.type(section.getByLabelText(/^Sondervorauszahlung 2025/), '900')
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await waitFor(() => {
+      expect(set()).toEqual([
+        {
+          key: 'vat_return.special_prepayment_cents',
+          from: '2025-01-01',
+          value: 90_000,
+          note: null,
+        },
+      ])
+    })
+  })
+
+  it('takes it also where nothing is returned any more since the new year', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 1, '2025-01-01'), validUntil: '2025-12-31' },
+      period('vat_return.months', 0),
+      period('vat_return.extension', 1, '2025-01-01'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    expect(within(region(name)).getByLabelText('Vorauszahlung für das Jahr')).toBeTruthy()
+  })
+
+  it('does not take it behind the last day of that year, where it would count for the next', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1, '2025-01-01'),
+      period('vat_return.extension', 1, '2025-01-01'),
+      period('vat_return.special_prepayment_cents', 90_000, '2025-12-31'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    expect(within(region(name)).queryByLabelText('Vorauszahlung für das Jahr')).toBeNull()
+  })
+
+  it('shows the prepayment of this year, also where the next one is entered', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+      { ...period('vat_return.special_prepayment_cents', 90_000), validUntil: '2026-12-31' },
+      period('vat_return.special_prepayment_cents', 114_000, '2027-01-01'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+
+    expect(section.getByText(/Sondervorauszahlung 2026: 900,00\s€\./)).toBeTruthy()
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe(
+      '900,00',
+    )
+  })
+
   it('asks for the special prepayment of this year, whatever it was the year before', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [

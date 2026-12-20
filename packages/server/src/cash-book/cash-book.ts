@@ -1,5 +1,6 @@
 import {
   accountFor,
+  amountTooLarge,
   berlinClock,
   type CashEntry,
   type CashEntryKind,
@@ -14,6 +15,7 @@ import {
   firstBelowNothing,
   type IsoDate,
   type JournalEntryId,
+  largestPaymentCents,
   type PaymentAccount,
   shippedRules,
   type TenantId,
@@ -589,6 +591,11 @@ export async function payIncomingInvoiceInCash(
 ): Promise<{ readonly id: string } | null> {
   const { tenantId } = identity
   const chart = await chartOrRefuse(tx)
+
+  // An invoice may ask for more than a line of the cash book holds.
+  if ((input['amountCents'] as number) > largestPaymentCents) {
+    throw new CashBookRefused(amountTooLarge)
+  }
 
   await holdCashBook(tx, tenantId)
 

@@ -1679,6 +1679,18 @@ describe('an invoice paid out of the cash', () => {
     expect((await book()).lines).toMatchObject([{ kind: 'supplier', amountCents: 119_000 }])
   })
 
+  it('is refused above what a line of the cash book holds', async () => {
+    const { id } = await approved({
+      creditNote: true,
+      discounts: [],
+      positions: [part({ netCents: 2_000_000_000, taxCents: 380_000_000 })],
+    })
+
+    expect(said(await pay(id, 422, { amountCents: 2_147_483_648 }))).toContain('21.474.836,47')
+    expect(await one(id)).toMatchObject({ payments: [], version: 2 })
+    await pay(id, 201, { amountCents: 2_147_483_647 })
+  })
+
   it('is let through and paid in one step by whoever may do both, or not at all', async () => {
     await cash(100_000)
 
