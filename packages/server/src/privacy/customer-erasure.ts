@@ -53,16 +53,20 @@ export interface CustomerStanding {
 }
 
 /**
- * How many months without contact a customer falls due after: what the
- * business set for the kind of deadline, else the kind's own, three years.
+ * How many months without contact a customer falls due after, or a lead with
+ * its own kind: what the business set for the kind of deadline, else the
+ * kind's own, three years.
  */
-export async function contactMonthsOf(tx: TenantTransaction): Promise<number> {
+export async function contactMonthsOf(
+  tx: TenantTransaction,
+  key: string = customerDeadline,
+): Promise<number> {
   const [setting] = await tx
     .select({ months: deadlineSettings.intervalMonths })
     .from(deadlineSettings)
-    .where(eq(deadlineSettings.kind, customerDeadline))
+    .where(eq(deadlineSettings.kind, key))
     .limit(1)
-  const kind = coreDeadlineKinds.find((entry) => entry.key === customerDeadline)
+  const kind = coreDeadlineKinds.find((entry) => entry.key === key)
 
   return setting?.months ?? kind?.intervalMonths ?? 36
 }

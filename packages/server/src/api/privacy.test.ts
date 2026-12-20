@@ -330,6 +330,20 @@ describe('deleting what is due (#317)', () => {
     expect((await overview()).erasures).toEqual([])
   })
 
+  it('refuses a lead somebody had contact with after the last pass of the deadlines (#1330)', async () => {
+    await runDeadlinesOf({ database }, north, morning)
+    await admin.query('update prospects set last_contact_on = current_date where id = $1', [old])
+
+    const answer = await http()
+      .post('/privacy/erasures')
+      .set('x-test-identity', owner)
+      .send({ kind: 'prospect', ids: [old] })
+      .expect(409)
+
+    expect(refusal(answer)).toContain('noch nicht zum Löschen fällig')
+    expect(await prospectExists(old)).toBe(true)
+  })
+
   it('refuses a lead that became a customer after it fell due, until the next pass lets it drop', async () => {
     await runDeadlinesOf({ database }, north, morning)
     await http()

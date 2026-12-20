@@ -1,4 +1,5 @@
 import {
+  addMonths,
   customerErasureDueOn,
   customerErasureLabel,
   customerHoldSentence,
@@ -209,6 +210,7 @@ async function eraseProspects(
     .where(inArray(prospects.id, keys as (typeof prospects.$inferSelect)['id'][]))
     .for('update')
   const byKey = new Map(rows.map((row) => [row.id.toLowerCase(), row]))
+  const contactMonths = await contactMonthsOf(tx, erasureKindWords.prospect.deadline)
   const written: Erasure[] = []
 
   for (const key of keys) {
@@ -223,7 +225,11 @@ async function eraseProspects(
       throw new ErasureRefused('Aus einem ausgewählten Lead ist ein Kunde geworden; er bleibt.')
     }
 
-    if (deadline === undefined) {
+    // Worked out again under the lock, for a contact since the last pass (#1330).
+    if (
+      deadline === undefined ||
+      addMonths(prospect.lastContactOn as IsoDate, contactMonths) > input.today
+    ) {
       throw new ErasureRefused('Ein ausgewählter Lead ist noch nicht zum Löschen fällig.')
     }
 
