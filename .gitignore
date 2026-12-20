@@ -48,3 +48,8 @@ graphify-out/
 
 # Screens that were too wide, photographed by packages/web/scripts/widths.js
 widths-report/
+
+# What a test run with --coverage writes, per package and merged
+coverage/
+coverage-blobs/
+.vitest/

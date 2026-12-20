@@ -10,6 +10,16 @@ export const shared = defineConfig({
     // domain package keep an empty `types` list in its tsconfig.
     globals: false,
     clearMocks: true,
+    // Coverage stays off unless asked for with `--coverage`, so the normal
+    // test run keeps its speed. The include is what makes a file no test
+    // loads count as uncovered instead of missing from the report; it names
+    // code only, because the data files beside it have no lines to run.
+    // Cobertura is the format GitHub reads, the table is for a person.
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'cobertura'],
+      include: ['src/**/*.{ts,tsx}'],
+    },
   },
 })
 
