@@ -823,6 +823,63 @@ const crossings: readonly {
             values (${own.tenant}, ${other.fileHash}, 'Rechnung.xml', 'xml', 'ubl', '[]'::jsonb)`,
   },
   {
+    // An incoming invoice and what hangs on it (#338): its supplier, the file
+    // or the e-invoice it came as, its booking, its parts and payments.
+    key: 'incoming_invoices_supplier_in_tenant',
+    write: (own, other) =>
+      sql`insert into incoming_invoices (tenant_id, supplier_id, number, number_key, credit_note, issued_on, received_on, discounts, particulars, net_cents, tax_cents, gross_cents)
+            values (${own.tenant}, ${other.supplier}, 'F-1', 'F-1', false, '2026-09-01', '2026-09-01', '[]'::jsonb, '{}', 100, 0, 100)`,
+  },
+  {
+    key: 'incoming_invoices_received_in_tenant',
+    write: (own, other) =>
+      sql`insert into incoming_invoices (tenant_id, supplier_id, number, number_key, credit_note, issued_on, received_on, discounts, particulars, net_cents, tax_cents, gross_cents, received_invoice_id)
+            values (${own.tenant}, ${own.supplier}, 'F-2', 'F-2', false, '2026-09-01', '2026-09-01', '[]'::jsonb, '{}', 100, 0, 100, ${other.receivedInvoice})`,
+  },
+  {
+    key: 'incoming_invoices_file_in_tenant',
+    write: (own, other) =>
+      sql`insert into incoming_invoices (tenant_id, supplier_id, number, number_key, credit_note, issued_on, received_on, discounts, particulars, net_cents, tax_cents, gross_cents, file_sha256, file_name)
+            values (${own.tenant}, ${own.supplier}, 'F-3', 'F-3', false, '2026-09-01', '2026-09-01', '[]'::jsonb, '{}', 100, 0, 100, ${other.fileHash}, 'Scan.pdf')`,
+  },
+  {
+    key: 'incoming_invoices_booking_in_tenant',
+    write: (own, other) =>
+      sql`insert into incoming_invoices (tenant_id, supplier_id, number, number_key, credit_note, issued_on, received_on, discounts, particulars, net_cents, tax_cents, gross_cents, state, journal_entry_id)
+            values (${own.tenant}, ${own.supplier}, 'F-4', 'F-4', false, '2026-09-01', '2026-09-01', '[]'::jsonb, '{}', 100, 0, 100, 'approved', ${other.journalEntry})`,
+  },
+  {
+    // The tax under section 13b with a booking of its own, beside one of the own business.
+    key: 'incoming_invoices_own_tax_in_tenant',
+    write: (own, other) =>
+      sql`insert into incoming_invoices (tenant_id, supplier_id, number, number_key, credit_note, issued_on, received_on, discounts, particulars, net_cents, tax_cents, gross_cents, state, journal_entry_id, own_tax_entry_id)
+            values (${own.tenant}, ${own.supplier}, 'F-5', 'F-5', false, '2026-09-01', '2026-09-01', '[]'::jsonb, '{}', 100, 0, 100, 'approved', ${own.freeEntry}, ${other.journalEntry})`,
+  },
+  {
+    key: 'incoming_invoice_positions_invoice_in_tenant',
+    write: (own, other) =>
+      sql`insert into incoming_invoice_positions (tenant_id, invoice_id, position, account, tax, net_cents, tax_cents)
+            values (${own.tenant}, ${other.incomingInvoice}, 9, '3400', 'none', 100, 0)`,
+  },
+  {
+    key: 'incoming_invoice_positions_job_in_tenant',
+    write: (own, other) =>
+      sql`insert into incoming_invoice_positions (tenant_id, invoice_id, position, account, tax, net_cents, tax_cents, job_id)
+            values (${own.tenant}, ${own.incomingInvoice}, 9, '3400', 'none', 100, 0, ${other.job})`,
+  },
+  {
+    key: 'incoming_payments_invoice_in_tenant',
+    write: (own, other) =>
+      sql`insert into incoming_payments (tenant_id, invoice_id, paid_on, amount_cents, discount_cents, journal_entry_id)
+            values (${own.tenant}, ${other.approvedInvoice}, '2026-09-02', 100, 0, ${own.journalEntry})`,
+  },
+  {
+    key: 'incoming_payments_booking_in_tenant',
+    write: (own, other) =>
+      sql`insert into incoming_payments (tenant_id, invoice_id, paid_on, amount_cents, discount_cents, journal_entry_id)
+            values (${own.tenant}, ${own.approvedInvoice}, '2026-09-02', 100, 0, ${other.journalEntry})`,
+  },
+  {
     // The customer a line without an invoice is about (#1291).
     key: 'cash_entries_customer_in_tenant',
     write: (own, other) =>
@@ -1881,12 +1938,18 @@ interface Planted {
   readonly ownAccount: string
   /** An opening booking of the bank, sealed, on 1 January 2026 (#321). */
   readonly journalEntry: string
+  /** A booking no record names yet. */
+  readonly freeEntry: string
   /** A payment of the customer above, outside the journal, and its allocation to the document above (#327). */
   readonly payment: string
   readonly allocation: string
   /** A note of cash at the job above and a line of the cash book (#336). */
   readonly cashNote: string
   readonly cashEntry: string
+  /** An e-invoice received (#337), and two invoices entered: one waits, one is approved (#338). */
+  readonly receivedInvoice: string
+  readonly incomingInvoice: string
+  readonly approvedInvoice: string
   readonly invitation: string
   readonly task: string
   readonly mail: string
@@ -2106,6 +2169,26 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
     "insert into people (tenant_id, name, user_id) values ($1, 'Inhaberin', $2)",
     [tenant, user],
   )
+  // The chart first: a booking is one in it.
+  const chartChoice = await one('insert into chart_choices (tenant_id, chart) values ($1, $2)', [
+    tenant,
+    slug === 'nord' ? 'skr03' : 'skr04',
+  ])
+  const journalEntry = await booked(
+    slug === 'nord' ? 'skr03' : 'skr04',
+    slug === 'nord' ? '1200' : '1800',
+  )
+  const freeEntry = await booked(
+    slug === 'nord' ? 'skr03' : 'skr04',
+    slug === 'nord' ? '1200' : '1800',
+  )
+  const entered = (number: string, state: string, booking: string | null) =>
+    one(
+      `insert into incoming_invoices (tenant_id, supplier_id, number, number_key, credit_note, issued_on,
+           received_on, discounts, particulars, net_cents, tax_cents, gross_cents, state, journal_entry_id)
+         values ($1, $2, $3, $3, false, '2026-09-01', '2026-09-01', '[]', '{}', 100, 0, 100, $4, $5)`,
+      [tenant, supplier, number, state, booking],
+    )
 
   return {
     tenant,
@@ -2145,22 +2228,24 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
       [tenant, user],
     ),
     letterhead: await one('insert into letterheads (tenant_id) values ($1)', [tenant]),
-    chartChoice: await one('insert into chart_choices (tenant_id, chart) values ($1, $2)', [
-      tenant,
-      slug === 'nord' ? 'skr03' : 'skr04',
-    ]),
+    chartChoice,
     chart: slug === 'nord' ? 'skr03' : 'skr04',
     ownAccount: await one(
       "insert into own_accounts (tenant_id, chart, number, name) values ($1, $2, '4986', 'Arbeitskleidung')",
       [tenant, slug === 'nord' ? 'skr03' : 'skr04'],
     ),
-    journalEntry: await booked(
-      slug === 'nord' ? 'skr03' : 'skr04',
-      slug === 'nord' ? '1200' : '1800',
-    ),
+    journalEntry,
+    freeEntry,
     payment,
     cashNote,
     cashEntry,
+    receivedInvoice: await one(
+      `insert into received_invoices (tenant_id, file_sha256, file_name, container, syntax, findings)
+         values ($1, $2, 'Rechnung.xml', 'xml', 'ubl', '[]')`,
+      [tenant, fileHash],
+    ),
+    incomingInvoice: await entered('E-1', 'entered', null),
+    approvedInvoice: await entered('E-2', 'approved', journalEntry),
     allocation: await one(
       `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
          values ($1, $2, 'invoice', $3, 100, '2026-09-01')`,

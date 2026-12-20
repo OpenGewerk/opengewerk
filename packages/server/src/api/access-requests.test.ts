@@ -3,7 +3,13 @@ import { crc32 } from 'node:zlib'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addMonths, berlinClock, type TenantId, withheldAuditValue } from '@opengewerk/domain'
+import {
+  addMonths,
+  berlinClock,
+  roles,
+  type TenantId,
+  withheldAuditValue,
+} from '@opengewerk/domain'
 import {
   Database,
   type FileStorage,
@@ -278,9 +284,9 @@ beforeAll(async () => {
   ])
   await admin.query(
     `insert into tenant_roles (tenant_id, key, label, rights, leads, second_factor) values
-       ($1, 'owner', 'Inhaber', '{}', true, false), ($1, 'office', 'Büro', '{}', false, false),
-       ($1, 'technician', 'Monteur', '{}', false, false), ($2, 'owner', 'Inhaber', '{}', true, false)`,
-    [north, south],
+       ($1, 'owner', 'Inhaber', $3, true, false), ($1, 'office', 'Büro', $4, false, false),
+       ($1, 'technician', 'Monteur', '{}', false, false), ($2, 'owner', 'Inhaber', $3, true, false)`,
+    [north, south, roles.owner.permissions, roles.office.permissions],
   )
   await admin.query(
     `insert into auth_users (id, name, email) values
@@ -1176,6 +1182,22 @@ describe('answering', () => {
 
     expect(await kinds(owner)).toContain('privacy.access_request')
     expect(await kinds(office)).not.toContain('privacy.access_request')
+
+    // Nor its task on their device, which says that there is one (#338).
+    await runDeadlinesOf({ database }, north, inTheMorningOf(addMonths(today, 1)))
+
+    const titles = async (who: string) =>
+      (
+        (await http().get('/sync?since=0').set('x-test-identity', who).expect(200)).body as {
+          changes: { entity: string; rows: { title?: string }[] }[]
+        }
+      ).changes
+        .filter((each) => each.entity === 'tasks')
+        .flatMap((each) => each.rows.map((row) => row.title))
+    const task = expect.stringContaining('Auskunft beantworten')
+
+    expect(await titles(owner)).toEqual(expect.arrayContaining([task]))
+    expect(await titles(office)).not.toEqual(expect.arrayContaining([task]))
   })
 })
 

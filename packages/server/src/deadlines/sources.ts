@@ -57,6 +57,7 @@ import { dueSites } from '../privacy/site-erasure.js'
 import { duePeople, dueSicknesses, dueStaffYears } from '../privacy/staff-erasure.js'
 import { tradeForms } from '../forms/registry.js'
 import { openItems } from '../payments/payments.js'
+import { paymentProposal } from '../purchase/incoming-invoices.js'
 import { todayInGermany } from '../today.js'
 
 /**
@@ -1175,6 +1176,28 @@ export const stateInspectionsDue: SourceQuery<DeadlineValues> = async (tx) => {
   })
 }
 
+/**
+ * The invoices of suppliers with something left to pay (#338), by the order of
+ * the payment proposal: the last day with a cash discount, and the due day
+ * once that is over, so that the deadline moves on by itself. One without
+ * either has no day to be paid by. A credit note asks for nothing.
+ */
+export const openPayables: SourceQuery<DeadlineValues> = async (tx, only) =>
+  (await paymentProposal(tx, todayInGermany(), only)).flatMap((invoice) =>
+    invoice.payBy === null || invoice.creditNote
+      ? []
+      : [
+          {
+            sourceId: invoice.id,
+            sourceLabel: `${invoice.supplierName}, ${invoice.number}`,
+            anchorOn: invoice.issuedOn as IsoDate,
+            namedDueOn: invoice.payBy,
+            naturalUserId: null,
+            values: aboutNoCustomer,
+          },
+        ],
+  )
+
 /** Every source there is, by the name a kind gives it. */
 export const deadlineSourceQueries: Readonly<Record<DeadlineSource, SourceQuery<DeadlineValues>>> =
   {
@@ -1199,4 +1222,5 @@ export const deadlineSourceQueries: Readonly<Record<DeadlineSource, SourceQuery<
     site: erasableSites,
     receivable: openReceivables,
     state_inspection: stateInspectionsDue,
+    payable: openPayables,
   }

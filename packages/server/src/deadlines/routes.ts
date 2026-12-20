@@ -8,13 +8,7 @@ import type {
   TaskId,
   TenantId,
 } from '@opengewerk/domain'
-import {
-  endsWithItsRecord,
-  erasureKinds,
-  erasureKindWords,
-  type Identity,
-  isAllowed,
-} from '@opengewerk/domain'
+import { endsWithItsRecord, type Identity } from '@opengewerk/domain'
 import {
   type DeadlineEntry,
   type DeadlineKindEntry,
@@ -28,6 +22,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { ApplicationDeadlineColumns } from '../database/schema/deadlines.js'
 import { customers, deadlines, tasks } from '../database/schema/index.js'
 import { type DeadlineRow, taskOfTheDay, waitsForTheDay } from './engine.js'
+import { kindsHiddenFrom, mayAnswer } from './may-answer.js'
 import { deadlineKinds } from './registry.js'
 
 /** One deadline as the office of a business reads it in the list "Fristen". */
@@ -42,6 +37,8 @@ export interface BusinessDeadlineEntry extends Omit<DeadlineEntry, 'source'> {
     readonly contractId: string | null
     /** The inspection of a state a deadline follows (#1307), so the list asks for its day. */
     readonly stateDutyId: string | null
+    /** The invoice of a supplier to pay (#338), so the list leads to it. */
+    readonly incomingInvoiceId: string | null
   }
   readonly customer: { readonly id: CustomerId; readonly name: string } | null
   readonly siteId: SiteId | null
@@ -68,7 +65,7 @@ async function handTaskOn(
   }
 
   const setting = (await deadlineSettingsOf(tx)).get(kind.key) ?? null
-  const responsible = await responsibleFor(tx, tenantId, kind, setting, row)
+  const responsible = await responsibleFor(tx, tenantId, kind, setting, row, mayAnswer)
 
   if (responsible !== null) {
     await tx
@@ -122,6 +119,8 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
             : null,
           stateDutyId:
             deadlineKinds.kind(row.kind)?.source === 'state_inspection' ? row.sourceId : null,
+          incomingInvoiceId:
+            deadlineKinds.kind(row.kind)?.source === 'payable' ? row.sourceId : null,
         },
         customer:
           row.customerId !== null && name !== undefined ? { id: row.customerId, name } : null,
@@ -134,26 +133,10 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
   searchIn: (pattern) =>
     sql`exists (select 1 from ${customers} where ${customers.id} = ${deadlines.customerId} and ${customers.name} ilike ${pattern})`,
   kindFields: (kind) => ({ trade: kind.trade }),
-  // A deadline of the deletion concept says what falls due to whoever may read
-  // its kind and to nobody else (#846): a sickness due is a health datum, and
-  // the file and the years of a person are for whoever reads the files.
-  // A request for access is for whoever may give access (#318).
-  hiddenFrom: (identity) => [
-    ...erasureKinds
-      .filter(
-        (kind) => !isAllowed(identity as Pick<Identity, 'rights'>, erasureKindWords[kind].read),
-      )
-      .map((kind) => erasureKindWords[kind].deadline),
-    ...(isAllowed(identity as Pick<Identity, 'rights'>, 'privacy.access')
-      ? []
-      : ['privacy.access_request']),
-    // A request for deletion is for whoever records the requests (GHSA-pp52-55hm-2pv7).
-    ...(isAllowed(identity as Pick<Identity, 'rights'>, 'customer.write')
-      ? []
-      : ['privacy.erasure_request']),
-    // Whether an invoice is paid is for whoever may read payments (#327).
-    ...(isAllowed(identity as Pick<Identity, 'rights'>, 'payment.read') ? [] : ['invoice.overdue']),
-  ],
+  // Whoever may not read what a deadline is about sees none of it, and does
+  // not answer for it either: the task it makes names the same.
+  hiddenFrom: (identity) => kindsHiddenFrom(identity as Pick<Identity, 'rights'>),
+  mayAnswer,
   afterResponsible: handTaskOn,
   // The next inspection counts from the day of this one (#1307), which the
   // list asks for instead of "Erledigt"; a page from before the update is
@@ -186,6 +169,8 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
     }
   },
   sentences: {
+    outsideThePlace:
+      'Diese Person darf nicht sehen, worum es bei dieser Frist geht. Bitte jemanden wählen, der es darf.',
     notAColleague:
       'Die Person aus responsibleUserId arbeitet nicht in diesem Betrieb oder ist gesperrt.',
   },

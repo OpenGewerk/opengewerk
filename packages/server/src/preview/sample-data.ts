@@ -45,7 +45,7 @@ async function send(base: string, method: string, path: string, body?: unknown):
 }
 
 /** An e-invoice as the office takes one in, the file itself with its name (#337). */
-async function receivedInvoice(base: string, name: string, xml: string): Promise<void> {
+async function receivedInvoice(base: string, name: string, xml: string): Promise<string> {
   const response = await fetch(new URL('/received-invoices', base), {
     method: 'POST',
     headers: {
@@ -58,6 +58,8 @@ async function receivedInvoice(base: string, name: string, xml: string): Promise
   if (!response.ok) {
     throw new Error(`The sample data broke at POST /received-invoices: ${String(response.status)}`)
   }
+
+  return idOf((await response.json()) as Answer)
 }
 
 /**
@@ -1156,10 +1158,11 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
         .replace('RG-88123', 'RG-88140')
         .replace('>102.45</cbc:PayableAmount>', '>102.54</cbc:PayableAmount>'),
     ],
-    ['Rechnung RG-88123.xml', ublInvoice],
   ] as const) {
     await receivedInvoice(base, name, xml)
   }
+
+  const eInvoice = await receivedInvoice(base, 'Rechnung RG-88123.xml', ublInvoice)
 
   // The cash book of #336: change put in, cash taken without an invoice,
   // money to the bank, and cash the technician noted at the job this morning,
@@ -1605,6 +1608,7 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
   // The Mahnwesen (#328), before the two newest documents below, which the
   // check of the preview expects last.
   await plantDunning(base, today)
+  await plantIncoming(base, today, { job: renewal, eInvoice })
 
   // A report of today still in draft, with material taken from an article
   // (#296): the walk of the check of widths opens "Material eintragen" on it
@@ -1663,6 +1667,141 @@ export const dunningSampleSubject = 'Mahnwesen der Vorschau'
  * fee of 2,50 € towards consumers from the first Mahnung on, and the invoice
  * of Autohaus Brenner OHG held back over a complaint.
  */
+async function plantIncoming(
+  base: string,
+  today: IsoDate,
+  { job, eInvoice }: { readonly job: string; readonly eInvoice: string },
+): Promise<void> {
+  const post = (path: string, body: unknown) => send(base, 'POST', path, body)
+  const supplier = async (name: string) => idOf(await post('/suppliers', { country: 'DE', name }))
+  const wholesaler = await supplier('Elektro-Großhandel Müller GmbH & Co. KG')
+  const utility = await supplier('Stadtwerke Beispielstadt')
+  const scaffolder = await supplier('Gerüstbau Krämer GmbH')
+
+  // An account of the business itself, for what OpenGewerk ships none.
+  await post('/settings/chart/accounts', {
+    chart: 'skr03',
+    number: '4240',
+    name: 'Gas, Strom, Wasser',
+  })
+
+  const shown = ['seller', 'buyer', 'tax_number', 'issued_on', 'number', 'supply', 'rates']
+  const entered = async (values: Record<string, unknown>) =>
+    idOf(
+      await post('/incoming-invoices', {
+        creditNote: false,
+        dueOn: null,
+        discounts: [],
+        particulars: [...shown, 'supplied_on'],
+        ...values,
+      }),
+    )
+  const approved = async (values: Record<string, unknown>) => {
+    const id = await entered(values)
+
+    await post(`/incoming-invoices/${id}/approval`, { version: 1 })
+
+    return id
+  }
+  const on = (daysAgo: number) => ({
+    issuedOn: addDays(today, -daysAgo),
+    suppliedOn: addDays(today, -daysAgo),
+    receivedOn: addDays(today, -daysAgo),
+  })
+  const goods = (netCents: number, taxCents: number, jobId: string | null = null) => ({
+    account: '3400',
+    tax: 'standard',
+    netCents,
+    taxCents,
+    jobId,
+  })
+  const { suggestion } = (await send(
+    base,
+    'GET',
+    `/incoming-invoices/form?received=${eInvoice}`,
+  )) as { suggestion?: { positions: { tax: string }[] } & Record<string, unknown> }
+
+  // Entered from the e-invoice, and one from paper that does not say when.
+  await entered({
+    ...suggestion,
+    supplierId: wholesaler,
+    positions: (suggestion?.positions ?? []).map((position) => ({
+      ...position,
+      account: position.tax === 'reduced' ? '3300' : '3400',
+      jobId: job,
+    })),
+  })
+  await entered({
+    ...on(4),
+    supplierId: utility,
+    number: '7001-4410',
+    suppliedOn: null,
+    dueOn: addDays(today, 10),
+    particulars: shown,
+    positions: [
+      { account: '4240', tax: 'standard', netCents: 34_629, taxCents: 6_579, jobId: null },
+    ],
+  })
+  // To pay: overdue under section 13b, one with a discount, one by its due day.
+  await approved({
+    ...on(24),
+    supplierId: scaffolder,
+    number: '2026/774',
+    dueOn: addDays(today, -3),
+    positions: [
+      { account: '3120', tax: 'reverse_charge', netCents: 185_000, taxCents: 0, jobId: job },
+    ],
+  })
+  await approved({
+    ...on(5),
+    supplierId: wholesaler,
+    number: 'RG-88040',
+    dueOn: addDays(today, 25),
+    discounts: [{ until: addDays(today, 5), hundredths: 200, baseCents: null }],
+    positions: [goods(100_000, 19_000, job)],
+  })
+  await approved({
+    ...on(9),
+    supplierId: utility,
+    number: '7001-3391',
+    dueOn: addDays(today, 5),
+    positions: [
+      { account: '4240', tax: 'standard', netCents: 34_629, taxCents: 6_579, jobId: null },
+    ],
+  })
+  await approved({
+    ...on(8),
+    supplierId: wholesaler,
+    number: 'GS-209',
+    creditNote: true,
+    positions: [goods(10_000, 1_900)],
+  })
+
+  // Paid, and one turned down.
+  const paid = await approved({
+    ...on(40),
+    supplierId: wholesaler,
+    number: 'RG-87455',
+    dueOn: addDays(today, -10),
+    positions: [goods(50_000, 9_500)],
+  })
+
+  await post(`/incoming-invoices/${paid}/payments`, {
+    version: 2,
+    paidOn: addDays(today, -12),
+    amountCents: 59_500,
+  })
+
+  const wrong = await entered({
+    ...on(12),
+    supplierId: utility,
+    number: '7001-3390',
+    positions: [goods(8_000, 1_520)],
+  })
+
+  await post(`/incoming-invoices/${wrong}/rejection`, { version: 1, reason: 'Zähler verwechselt' })
+}
+
 async function plantDunning(base: string, today: IsoDate): Promise<void> {
   const post = (path: string, body: unknown) => send(base, 'POST', path, body)
   const invoiceOf = async (customer: Record<string, unknown>, cents: number) => {

@@ -66,6 +66,8 @@ import { DocumentFiles } from './document-files.js'
 import { DocumentInstructionsController } from './document-instructions.controller.js'
 import { DunningController } from './dunning.controller.js'
 import { CashBookController, CashNotesController } from './cash-book.controller.js'
+import { IncomingFiles } from './incoming-file.js'
+import { IncomingInvoicesController } from './incoming-invoices.controller.js'
 import { ReceivedInvoicesController } from './received-invoices.controller.js'
 import { OpenPaymentsController, PaymentsController } from './payments.controller.js'
 import { DocumentLinesController, DocumentTotalsController } from './document-lines.controller.js'
@@ -404,6 +406,7 @@ export class ApiModule {
         CashNotesController,
         // The e-invoices others write to the business (#337).
         ReceivedInvoicesController,
+        IncomingInvoicesController,
         ...syncing.controllers,
         SettingsController,
         ReportFieldsController,
@@ -423,6 +426,7 @@ export class ApiModule {
         { provide: PUSH, useValue: push },
         { provide: SECRETS, useValue: secrets },
         DocumentFiles,
+        IncomingFiles,
         ArticleImports,
         SellingPrices,
         ...signingIn.providers,

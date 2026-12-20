@@ -89,6 +89,12 @@ await checkWidths({
     'Konten, Anmeldung und Zugänge bearbeiten',
     // The cash book (#336): a line, the money of a technician, and a note of cash on site.
     'Eintragen',
+    // An invoice of a supplier (#338): the payment, and the reason for turning one down.
+    'Zahlung erfassen',
+    'Ablehnen',
+    // Entering one, and the list of what to pay, both behind a button.
+    'Rechnung erfassen',
+    'Zu zahlen',
     'Geld entgegennehmen',
     'Barzahlung vermerken',
     // Taking an inspection of the state over at a site (#1293).
