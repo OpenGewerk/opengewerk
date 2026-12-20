@@ -2,7 +2,7 @@ import { Button, Cell, Column, TablePanel } from '@opengewerk/platform-web'
 import { euros, today } from '@opengewerk/platform-web/format'
 import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
@@ -122,6 +122,13 @@ function Analysis({ view }: { readonly view: MonthlyAnalysisView }) {
 
   return (
     <>
+      {view.pending ? (
+        <NoteBox tone="waiting" icon={TriangleAlert}>
+          Zahlungen von früher sind noch nicht vollständig nachgebucht und können hier fehlen.
+          OpenGewerk versucht es bei jedem Start des Servers. Bleibt der Hinweis nach einem Neustart
+          stehen, nennt das Protokoll des Servers den Grund.
+        </NoteBox>
+      ) : null}
       <NoteBox tone="neutral">
         Löhne, Abschreibungen und andere Kosten ohne Rechnung stehen nur hier, wenn sie im Journal
         von Hand gebucht sind. Ohne sie sieht ein Monat besser aus, als er war.

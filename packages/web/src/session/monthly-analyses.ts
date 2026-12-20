@@ -25,6 +25,8 @@ export interface MonthlyAnalysisView {
     readonly name: string | null
     readonly cents: Readonly<Record<AnalysisSpan, number>>
   }[]
+  /** Whether a payment from before the journal is still to be booked, and may be missing. */
+  readonly pending: boolean
 }
 
 export const monthlyAnalysesKey = ['monthly-analyses'] as const

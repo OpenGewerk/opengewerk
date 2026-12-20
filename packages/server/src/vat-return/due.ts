@@ -736,10 +736,11 @@ export async function untaxedPaymentsOf(
         or(
           and(
             lte(paymentAllocations.allocatedOn, until),
-            // Recorded late, it stands in a month after its own.
+            // Recorded late, it stands in a month after its own. Months begin at
+            // midnight in Germany, as a closing does, not at that of the database.
             or(
               gte(paymentAllocations.allocatedOn, from),
-              sql`greatest(${paymentAllocations.createdAt}, ${receipt.createdAt}) >= ${from}::date`,
+              sql`greatest(${paymentAllocations.createdAt}, ${receipt.createdAt}) >= (${from}::date)::timestamp at time zone 'Europe/Berlin'`,
             ),
           ),
           and(gte(reversal.bookedOn, from), lte(reversal.bookedOn, until)),

@@ -7,8 +7,10 @@ import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { closePeriod } from '../database/journal.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { refundCredit } from '../payments/payments.js'
+import { splitsPending } from '../payments/pending.js'
 import { untaxedPaymentsOf } from '../vat-return/due.js'
 import { ApiModule } from './api.module.js'
 import { waitingFor } from './test-hold.js'
@@ -519,6 +521,26 @@ describe('the periods of a business', () => {
     await set(of, 'vat_return.extension', 0, '2026-07-01')
     expect(await fields(of, '2026-06')).toEqual({ 39: 120_000, 83: -120_000 })
     expect(await fields(of, '2026-12')).toEqual({ 83: 0 })
+
+    // Handed in so, the list says which return set it off, and the one before did not.
+    for (const [period, filedOn] of [
+      ['2026-05', '2026-07-10'],
+      ['2026-06', '2026-08-10'],
+    ] as const) {
+      await call('post', `/vat-returns/${period}/filing`, of.owner, 201, {
+        filedOn,
+        figures: await readOff(of, period),
+      })
+    }
+
+    const { periods } = (await call('get', '/vat-returns?year=2026', of.owner, 200)) as {
+      periods: { key: string; setOff: boolean }[]
+    }
+
+    expect(periods.filter(({ key }) => ['2026-05', '2026-06'].includes(key))).toMatchObject([
+      { key: '2026-05', setOff: false },
+      { key: '2026-06', setOff: true },
+    ])
   })
 
   it('say which of them misses the special prepayment it would set off', async () => {
@@ -611,6 +633,36 @@ describe('the periods of a business', () => {
       smallBusiness: true,
       owesAsRecipient: false,
     })
+
+    // Work of a subcontractor under section 13b: then it owes the tax for that month.
+    const supplier = String(
+      (
+        await admin.query<{ id: string }>(
+          "insert into suppliers (tenant_id, name) values ($1, 'Subunternehmer') returning id",
+          [of.id],
+        )
+      ).rows[0]?.id,
+    )
+    const { id } = await call('post', '/incoming-invoices', of.office, 201, {
+      supplierId: supplier,
+      number: 'B-1',
+      creditNote: false,
+      issuedOn: '2026-09-08',
+      suppliedOn: '2026-09-05',
+      receivedOn: '2026-09-09',
+      dueOn: null,
+      discounts: [],
+      particulars: [...invoiceParticulars],
+      positions: [
+        { account: '3120', tax: 'reverse_charge', netCents: 50_000, taxCents: 0, jobId: null },
+      ],
+    })
+
+    await call('post', `/incoming-invoices/${String(id)}/approval`, of.owner, 200, { version: 1 })
+    expect(await call('get', '/vat-returns/2026-09', of.owner, 200)).toMatchObject({
+      smallBusiness: true,
+      owesAsRecipient: true,
+    })
   })
 
   it('have no fields for a year whose form is not on board, and none before the chart', async () => {
@@ -620,7 +672,11 @@ describe('the periods of a business', () => {
       chart: null,
       figures: null,
     })
-    expect(await call('get', '/vat-returns/2025-09', of.owner, 200)).toMatchObject({
+    // With a chart as well: the year has no form on board.
+    const charted = await business('Elektro Ohne Vordruck')
+
+    expect(await call('get', '/vat-returns/2025-09', charted.owner, 200)).toMatchObject({
+      chart: 'skr03',
       form: null,
       figures: null,
     })
@@ -702,6 +758,7 @@ describe('a VAT return handed in', () => {
 
     // A quarter and one of its months, both closed before: the database takes one.
     const [first, second] = [await admin.connect(), await admin.connect()]
+    let late: Promise<string | undefined> = Promise.resolve(undefined)
     const written = (month: number, months: number) => ({
       text: `insert into vat_returns (tenant_id, year, month, months, filed_on, payable_cents, figures)
                values ($1, 2026, $2, $3, '2026-10-09', 0, '{}')`,
@@ -716,7 +773,7 @@ describe('a VAT return handed in', () => {
       await first.query('begin')
       await first.query(written(7, 3))
 
-      const late = second.query(written(8, 1)).then(
+      late = second.query(written(8, 1)).then(
         () => 'written',
         (error: unknown) => (error as { code?: string }).code,
       )
@@ -728,6 +785,9 @@ describe('a VAT return handed in', () => {
       await first.query('commit')
       expect(await late).toBe('23505')
     } finally {
+      // Also where an expectation failed: nothing stays open for the tests after it.
+      await first.query('rollback')
+      await late
       first.release()
       second.release()
     }
@@ -747,10 +807,116 @@ describe('a VAT return handed in', () => {
          select $1, id, 100000, '2026-05-20', 'pending' from customers where tenant_id = $1 limit 1`,
       [of.id],
     )
+    const pending = async (period: string) =>
+      (
+        (await call('get', `/vat-returns/${period}`, of.owner, 200)) as {
+          paymentPending: boolean
+        }
+      ).paymentPending
+
+    const seen = async (path: string) =>
+      ((await call('get', path, of.owner, 200)) as { pending: boolean }).pending
+
+    // Said before anybody reads the figures off, too, and beside the statement and the analysis.
+    expect([await pending('2026-04'), await pending('2026-05')]).toEqual([false, true])
+    expect([
+      await seen('/income-statements/2026'),
+      await seen('/monthly-analyses/2026-04'),
+      await seen('/monthly-analyses/2026-05'),
+    ]).toEqual([true, false, true])
     await file('2026-04', '2026-05-10', 201)
     expect(said(await file('2026-05', '2026-06-10', 422))).toContain('steht noch nicht im Journal')
+    // Booked later, it would stand in the first open month, which may be the next.
+    expect(said(await file('2026-06', '2026-07-10', 422))).toContain('steht noch nicht im Journal')
     await admin.query("update payments set journal = 'outside' where tenant_id = $1", [of.id])
+    expect([await pending('2026-05'), await seen('/monthly-analyses/2026-05')]).toEqual([
+      false,
+      false,
+    ])
     await file('2026-05', '2026-06-10', 201)
+    expect(await seen('/income-statements/2026')).toBe(false)
+
+    // Before the chart, the part of its invoice comes at the start as well: until then the statement says so.
+    const { id } = await invoice(of, [{ cents: 10_000 }])
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into payments (tenant_id, customer_id, amount_cents, received_on, journal)
+         select $1, id, 11900, '2026-05-21', 'outside' from customers where tenant_id = $1 limit 1 returning id`,
+      [of.id],
+    )
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ($1, $2, 'invoice', $3, 11900, '2026-05-21')`,
+      [of.id, rows[0]?.id, id],
+    )
+    expect([await seen('/income-statements/2026'), await pending('2026-06')]).toEqual([true, false])
+    // A day before the money came, nothing of it is missing yet.
+    expect(
+      await database.forTenant({ tenantId: of.id }, (tx) =>
+        splitsPending(tx, '2026-05-20' as IsoDate),
+      ),
+    ).toBe(false)
+  })
+
+  it('waits for a change of the rhythm that is written beside it', async () => {
+    const of = await business('Elektro Umstellung GmbH')
+    const figures = await readOff(of, '2026-08')
+    const holding = await admin.connect()
+    const waiting = async (count: number) => {
+      const { rows } = await holding.query<{ pid: number }>('select pg_backend_pid() as pid')
+
+      for (let tries = 0; tries < 200; tries += 1) {
+        const { rows: held } = await admin.query<{ waiting: number }>(
+          'select count(*)::int as waiting from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+          [rows[0]?.pid],
+        )
+
+        if ((held[0]?.waiting ?? 0) >= count) {
+          return
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+
+      throw new Error(`Not ${String(count)} waiting.`)
+    }
+
+    try {
+      // What a change of the settings takes first, held here until both wait for it.
+      await holding.query('begin')
+      await holding.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `vat-return-settings:${of.id}`,
+      ])
+
+      const changed = call('post', '/settings/parameters', of.owner, 201, {
+        key: 'vat_return.months',
+        from: '2026-07-01',
+        value: 3,
+        note: null,
+      })
+
+      await waiting(1)
+
+      const filed = request(app.getHttpServer())
+        .post('/vat-returns/2026-08/filing')
+        .set('x-test-identity', of.owner)
+        .send({ filedOn: '2026-09-10', figures })
+        .then((answer) => answer)
+
+      await waiting(2)
+      await holding.query('commit')
+      await changed
+
+      // The quarter is in by then, and August is no period of its own any more.
+      const answer = await filed
+
+      expect([answer.status, said(answer.body as Body)]).toEqual([
+        422,
+        expect.stringContaining('kein Zeitraum'),
+      ])
+    } finally {
+      await holding.query('rollback')
+      holding.release()
+    }
   })
 
   it('is refused where an amount without a field came in since it was read off', async () => {
@@ -826,6 +992,89 @@ describe('a VAT return handed in', () => {
 
     expect(await fields(of, '2026-09')).toEqual({ 87: 1_000, 83: 0 })
     expect(await fields(of, '2026-10')).toEqual({ 87: 1, 83: 0 })
+  })
+
+  it('counts a payment at 0 % in its month that was through before the month was closed', async () => {
+    const of = await business('Solar Vorher GmbH', { cash: true })
+    const { id } = await invoice(of, [{ cents: 900_000, vatRate: 'zero' }])
+
+    await database.forTenant({ tenantId: of.id }, async (tx) => {
+      // The closing has begun, and the payment comes in and is through before it closes.
+      await paid(of, id, 100_000, '2026-09-20')
+      await closePeriod(tx, of.id, { year: 2026, month: 9 })
+    })
+    expect(await fields(of, '2026-09')).toEqual({ 87: 1_000, 83: 0 })
+    expect(await fields(of, '2026-10')).toEqual({ 83: 0 })
+  })
+
+  it('counts a payment at 0 % written just after midnight in Germany in the month that was open', async () => {
+    const of = await business('Solar Mitternacht GmbH', { cash: true })
+    const { id } = await invoice(of, [{ cents: 900_000, vatRate: 'zero' }])
+    const { payment } = (await call('post', '/payments', of.office, 201, {
+      customerId: of.customer,
+      receivedOn: '2026-09-20',
+      amountCents: 100_000,
+      shares: [{ documentId: id, amountCents: 100_000 }],
+    })) as unknown as { payment: { id: string } }
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on, split)
+         values ($1, $2, 'invoice', $3, 100, '2026-09-30', $4) returning id`,
+      [
+        of.id,
+        payment.id,
+        id,
+        {
+          netCents: 100,
+          taxCents: 0,
+          grossCents: 100,
+          byRate: [{ rate: 'zero', netCents: 100, taxCents: 0 }],
+        },
+      ],
+    )
+    const setting = await admin.connect()
+
+    try {
+      // As the database would have stamped them: September closed at ten past midnight on the
+      // first of October in Germany, and the allocation written twenty minutes later.
+      await setting.query('begin')
+      await setting.query('set local session_replication_role = replica')
+      await setting.query(
+        "update journal_entries set created_at = '2026-09-20 08:00:00+00' where tenant_id = $1 and payment_id = $2",
+        [of.id, payment.id],
+      )
+      await setting.query(
+        "update payment_allocations set created_at = '2026-09-20 08:00:00+00' where tenant_id = $1 and payment_id = $2",
+        [of.id, payment.id],
+      )
+      await setting.query(
+        "insert into journal_periods (tenant_id, year, month, locked_at) values ($1, 2026, 9, '2026-09-30 22:10:00+00')",
+        [of.id],
+      )
+      await setting.query(
+        "update payment_allocations set created_at = '2026-09-30 22:30:00+00' where id = $1",
+        [rows[0]?.id],
+      )
+      await setting.query('commit')
+    } finally {
+      await setting.query('rollback')
+      setting.release()
+    }
+
+    expect(await fields(of, '2026-09')).toEqual({ 87: 1_000, 83: 0 })
+    expect(await fields(of, '2026-10')).toEqual({ 87: 1, 83: 0 })
+  })
+
+  it('shows the quarter handed in for a month of it, which it takes no second time', async () => {
+    const of = await business('Elektro Quartal Vermerkt GmbH', { months: 3 })
+
+    await call('post', '/vat-returns/2026-Q1/filing', of.owner, 201, {
+      filedOn: '2026-04-10',
+      figures: await readOff(of, '2026-Q1'),
+    })
+    expect(await call('get', '/vat-returns/2026-02', of.owner, 200)).toMatchObject({
+      key: '2026-Q1',
+      state: 'filed',
+    })
   })
 
   it.each(['a set-off', 'a refund', 'a booking by hand', 'a reversal', 'a closing', 'a filing'])(

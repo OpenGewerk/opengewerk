@@ -125,9 +125,14 @@ describe('the analysis of a month', () => {
         `/journal/${String(entries.find((entry) => entry.bookedOn === '2026-03-30')?.id)}/reversal`,
       )
       .set('x-test-identity', as(of, 'owner'))
-      .send({ bookedOn: '2026-03-31' })
+      .send({ bookedOn: '2026-04-01' })
       .expect(201)
-    expect((await analysis(of, '2026-03')).rows).toEqual(rows)
+
+    const costs = async (month: string) =>
+      (await analysis(of, month)).rows.find(({ key }) => key === 'other_costs')?.cents.month
+
+    // A cost in March, and taken off again in April.
+    expect([await costs('2026-03'), await costs('2026-04')]).toEqual([81_000, 998_000])
     // The books began in February of the year before.
     expect((await analysis(of, '2026-01')).shown).toEqual(['month', 'before', 'total'])
   })

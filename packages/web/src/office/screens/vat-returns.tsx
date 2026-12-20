@@ -330,6 +330,14 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
             .join('; ')}. Sie stehen in keiner Kennzahl unten.`}
         </NoteBox>
       )}
+      {shown && view.paymentPending ? (
+        <NoteBox tone="waiting" icon={TriangleAlert}>
+          Eine Zahlung von früher steht noch nicht im Journal und kann in diesen Werten fehlen.
+          OpenGewerk versucht bei jedem Start des Servers, sie nachzubuchen. Bitte bis dahin nichts
+          übertragen. Bleibt der Hinweis nach einem Neustart stehen, nennt das Protokoll des Servers
+          den Grund.
+        </NoteBox>
+      ) : null}
       {shown && view.prepaymentMissing ? (
         <NoteBox tone="waiting" icon={TriangleAlert}>
           {`Diese Voranmeldung rechnet die Sondervorauszahlung für ${view.from.slice(0, 4)} an, eingetragen ist noch keine. Das geht unter „Einstellungen“, „Steuern“. Wer keine gezahlt hat, trägt dort 0 ein.`}
@@ -523,7 +531,24 @@ function Lines({
 }
 
 /** The fields with their numbers, one to a line, for whoever compares them elsewhere. */
-export function csvOf(view: Pick<VatReturnView, 'label'>, figures: VatFigures): Blob {
+export function csvOf(
+  view: Pick<
+    VatReturnView,
+    'label' | 'paymentPending' | 'prepaymentMissing' | 'differs' | 'roundingCents' | 'bookedSince'
+  >,
+  figures: VatFigures,
+): Blob {
+  // What the screen says beside the figures, for whoever compares only the file.
+  const notes = [
+    view.paymentPending &&
+      'Eine Zahlung von früher steht noch nicht im Journal und kann in diesen Werten fehlen.',
+    view.prepaymentMissing &&
+      'Diese Voranmeldung rechnet die Sondervorauszahlung an, eingetragen ist noch keine.',
+    view.differs &&
+      `Im Journal stehen ${euros(Math.abs(view.roundingCents))} ${view.roundingCents > 0 ? 'mehr' : 'weniger'} Umsatzsteuer, als der Vordruck ergibt.`,
+    view.bookedSince !== null &&
+      `Die erste Buchung im Journal ist vom ${date(view.bookedSince)}. Was davor woanders gebucht wurde, fehlt.`,
+  ].filter((note): note is string => typeof note === 'string')
   const rows: readonly (readonly string[])[] = [
     [`Umsatzsteuer-Voranmeldung ${view.label}`, figures.form, reportPreview?.label ?? ''],
     ['Zeile', 'Kennzahl', 'Bezeichnung', 'Betrag in Euro'],
@@ -543,6 +568,7 @@ export function csvOf(view: Pick<VatReturnView, 'label'>, figures: VatFigures): 
           ]),
     ]),
     ['50', '83', 'Verbleibende Umsatzsteuer-Vorauszahlung', inCsv(figures.payableCents)],
+    ...notes.map((note) => ['Hinweis', '', note, '']),
   ]
 
   return csvFile(rows)
