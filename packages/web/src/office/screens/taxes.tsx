@@ -589,10 +589,10 @@ function ExtensionForm({
     changing || listed === undefined
       ? setOffOn
       : (listed.find((each) => each.setsOff)?.until ?? setOffOn)
-  const returned =
-    listed?.some(
-      ({ until, state, setOff }) => state === 'filed' && (until === setOffDay || setOff),
-    ) === true
+  // Locked where a return handed in set an amount off: that one stays as it was
+  // handed in. One handed in without it takes an amount after all, and its page
+  // then says how to set it off by a corrected return in ELSTER.
+  const returned = listed?.some(({ state, setOff }) => state === 'filed' && setOff) === true
   // Nothing typed is no answer yet. A prepayment of 0 € is one.
   const cents = typed.trim() === '' ? 0 : parseEuros(typed)
   const answered = typed.trim() !== '' || paid !== null

@@ -23,5 +23,5 @@ Hier steht der Gewinn des Betriebs für ein Jahr als Einnahmenüberschussrechnun
 - Entsteht das Guthaben durch eine Rechnungskorrektur, bleibt das Geld Einnahme, bis es zurückgezahlt wird. Wird es mit einer anderen Rechnung verrechnet, zählt es dort weiter.
 - Was storniert ist, zählt in keinem Jahr, auch wenn das Storno erst im neuen Jahr kommt. Das gilt für Zahlungen, Zeilen im Kassenbuch und Buchungen von Hand. Ein Storno ist für falsch Erfasstes da; Geld, das wirklich zurückgeht, bitte als Rückzahlung erfassen.
 - Ausgaben aus der Kasse und die private Nutzung eines Firmenwagens bucht OpenGewerk noch nicht. Beides fehlt hier und gehört von Hand in ELSTER.
-- Steht über den Zahlen, dass Zahlungen von früher noch nicht vollständig nachgebucht sind, fehlen sie hier. OpenGewerk versucht es bei jedem Start des Servers. Bleibt der Hinweis nach einem Neustart stehen, nennt das Protokoll des Servers den Grund.
+- Steht über den Zahlen, dass Zahlungen von früher noch nicht vollständig nachgebucht sind, können Beträge hier fehlen. OpenGewerk versucht es bei jedem Start des Servers. Bleibt der Hinweis nach einem Neustart stehen, nennt das Protokoll des Servers den Grund.
 - Eine GmbH gibt keine EÜR ab, sie bilanziert.
