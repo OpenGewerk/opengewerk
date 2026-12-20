@@ -50,6 +50,7 @@ const view: VatReturnView = {
   smallBusiness: false,
   cashAccounting: false,
   owesAsRecipient: true,
+  prepaymentMissing: false,
   figures: {
     form: 'USt 1 A 2026',
     lines: [
@@ -305,6 +306,16 @@ describe('a VAT return', () => {
     shown(<VatReturnScreen />)
     expect(await screen.findByText(/Im Journal stehen 50,00\s€ weniger Umsatzsteuer/)).toBeTruthy()
     expect(screen.getByText(/Steuerfreie Umsätze 120,00\s€/)).toBeTruthy()
+  })
+
+  it('says where it should set a special prepayment off that nobody entered', async () => {
+    serverSays('GET', '/vat-returns/2026-09', { ...view, prepaymentMissing: true })
+    shown(<VatReturnScreen />)
+    expect(
+      await screen.findByText(
+        /rechnet die Sondervorauszahlung für 2026 an, eingetragen ist noch keine/,
+      ),
+    ).toBeTruthy()
   })
 
   it('is handed in with what the screen showed, and on a day after its period', async () => {
