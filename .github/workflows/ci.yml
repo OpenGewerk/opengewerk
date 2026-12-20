@@ -352,7 +352,7 @@ jobs:
       # The head of the pull request and not the merge commit: GitHub files the
       # report under the head, and the line numbers have to be those of it.
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
@@ -360,7 +360,7 @@ jobs:
         run: corepack enable
 
       - name: Node einrichten
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -397,7 +397,7 @@ jobs:
           done
 
       - name: Teilberichte ablegen
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-blobs-${{ matrix.key }}
           path: coverage-blobs/
@@ -413,7 +413,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
@@ -421,7 +421,7 @@ jobs:
         run: corepack enable
 
       - name: Node einrichten
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -430,7 +430,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Teilberichte holen
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverage-blobs-*
           path: coverage-blobs
@@ -460,7 +460,7 @@ jobs:
             test -s coverage/cobertura-coverage.xml
 
       - name: Bericht ablegen
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
           path: coverage/cobertura-coverage.xml
@@ -478,12 +478,12 @@ jobs:
       code-quality: write
     steps:
       - name: Bericht holen
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-report
 
       - name: Bericht hochladen
-        uses: actions/upload-code-coverage@v1
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
         with:
           file: cobertura-coverage.xml
           language: TypeScript

@@ -207,7 +207,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   alle sieben Pakete und meldet GitHub einen gemeinsamen Bericht. Warum: Bisher sagte ein grüner Lauf nur, dass die
   vorhandenen Tests stimmen; dass zu neuem Code gar keiner gehört, fiel erst beim Lesen auf. Gemessen wird in eigenen Jobs
   neben den Tests, weil das Messen den Code bremst und einige Tests eine Zeitschranke halten. Auf dem eigenen Rechner geht
-  es je Paket mit `--coverage`.
+  es je Paket mit `--coverage`. Pull Requests aus Forks und von Dependabot bleiben ohne Zahl, ihr Token darf nichts melden.
 
 ### Geändert
 
