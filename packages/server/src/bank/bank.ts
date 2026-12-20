@@ -648,6 +648,21 @@ export async function bookPayables(
     throw new BankRefused('Es fehlt, welche Eingangsrechnungen bezahlt wurden.')
   }
 
+  // Every invoice before the first booking, which takes the chain of the log:
+  // somebody who pays the second one meanwhile holds it and waits for that.
+  const ids = wanted
+    .map((each) => (each as { readonly invoiceId?: unknown } | null)?.invoiceId)
+    .filter((invoiceId): invoiceId is string => typeof invoiceId === 'string' && isUuid(invoiceId))
+
+  if (ids.length > 0) {
+    await tx
+      .select({ id: incomingInvoices.id })
+      .from(incomingInvoices)
+      .where(inArray(incomingInvoices.id, ids as never[]))
+      .orderBy(asc(incomingInvoices.id))
+      .for('update')
+  }
+
   let left = Math.abs(row.openCents)
 
   for (const each of wanted) {

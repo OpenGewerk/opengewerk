@@ -149,10 +149,11 @@ async function paidIn(
 
 /**
  * Bookings without an invoice: the lines of the cash book and what was entered
- * by hand, on the day it was booked, whatever account it stands against. One
- * taken back counts not at all, nor does its reversal: it was a mistake, and no
- * money moved either way. A line of the cash book counts on its own day:
- * entered after its month was closed, it is booked into a later one.
+ * by hand, on its day, whatever account it stands against. One taken back
+ * counts not at all, nor does its reversal: it was a mistake, and no money
+ * moved either way. The day is that of the money, not of the booking: a line of
+ * the cash book or a transaction of the bank that comes after its month was
+ * closed is booked into a later one.
  */
 async function bookedIn(
   tx: TenantTransaction,
@@ -169,7 +170,7 @@ async function bookedIn(
            ) as lines
       from (
         select j.tenant_id, j.id, coalesce(o.id, j.id) as origin, coalesce(o.kind, j.kind) as origin_kind,
-               coalesce(c."on", j.booked_on) as day
+               coalesce(c."on", j.document_date) as day
           from journal_entries j
           left join journal_entries o on o.tenant_id = j.tenant_id and o.id = j.reverses_id
           left join cash_entries c on c.tenant_id = j.tenant_id and c.journal_entry_id = j.id

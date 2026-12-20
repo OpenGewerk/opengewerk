@@ -15,6 +15,7 @@ import { type CamtEntry, camtStatement } from '../bank/test-camt.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { zipBytes } from '../privacy/zip.js'
 import { ApiModule } from './api.module.js'
+import { waitingFor } from './test-hold.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
 
@@ -578,6 +579,38 @@ describe('money that went out', () => {
     await call('put', `/bank/transactions/${much.id}/ignored`, 422)
   })
 
+  it('pays several invoices without a circle with somebody who pays one of them', async () => {
+    const first = await approved('RG-90001', 10_000)
+    const second = await approved('RG-90002', 10_000)
+
+    await send([{ on: '2026-11-21', cents: -23_800, name: 'Müller', purpose: 'Sammelzahlung' }])
+
+    const row = await about('Sammelzahlung')
+    const paying = await admin.connect()
+
+    try {
+      // As a payment goes: it holds its invoice, and then writes, which takes the chain of the log.
+      await paying.query('begin')
+      await paying.query("select set_config('app.tenant_id', $1, true)", [north.id])
+      await paying.query('select id from incoming_invoices where id = $1 for update', [second])
+
+      const beside = call('post', `/bank/transactions/${row.id}/payables`, 204, {
+        payments: [
+          { invoiceId: first, amountCents: 11_900 },
+          { invoiceId: second, amountCents: 11_900 },
+        ],
+      })
+
+      await waitingFor(admin, paying, beside)
+      await paying.query('select file_naming_lock($1)', [north.id])
+      await paying.query('commit')
+      await beside
+    } finally {
+      await paying.query('rollback')
+      paying.release()
+    }
+  })
+
   it('goes on an account, and a rule of the business proposes the same the next time', async () => {
     const row = await about('Kontoführung November')
     const before = await balance('1200')
@@ -618,6 +651,52 @@ describe('money that went out', () => {
 
     await call('delete', `/bank/rules/${rules[0]?.id ?? ''}`, 204)
     expect((await about('DEZEMBER')).proposals).toEqual([])
+  })
+
+  it('counts in the year the money moved, also once its month is closed (#341)', async () => {
+    const expenses = async () => {
+      const { statement } = (await call('get', '/income-statements/2026', 200, {}, owner)) as {
+        statement: { expenseCents: number }
+      }
+
+      return statement.expenseCents
+    }
+    const before = await expenses()
+
+    await send([{ on: '2025-12-30', cents: -4_200, name: 'Bank', purpose: 'Jahresgebühr 2025' }])
+    await admin.query(
+      'insert into journal_periods (tenant_id, year, month) values ($1, 2025, 12)',
+      [north.id],
+    )
+
+    const row = await about('Jahresgebühr 2025')
+
+    await call('post', `/bank/transactions/${row.id}/booking`, 204, {
+      account: '4970',
+      text: 'Jahresgebühr',
+    })
+
+    const { rows } = await admin.query<{ booked: string; day: string }>(
+      "select booked_on::text as booked, document_date::text as day from journal_entries where tenant_id = $1 and text = 'Jahresgebühr'",
+      [north.id],
+    )
+
+    expect(rows).toEqual([{ booked: '2026-01-01', day: '2025-12-30' }])
+    expect(await expenses()).toBe(before)
+
+    // And of this year it counts once, whichever month took it.
+    await send([{ on: '2026-01-20', cents: -1_300, name: 'Bank', purpose: 'Gebühr Januar' }])
+    await admin.query('insert into journal_periods (tenant_id, year, month) values ($1, 2026, 1)', [
+      north.id,
+    ])
+
+    const january = await about('Gebühr Januar')
+
+    await call('post', `/bank/transactions/${january.id}/booking`, 204, {
+      account: '4970',
+      text: 'Gebühr',
+    })
+    expect(await expenses()).toBe(before + 1_300)
   })
 
   it('may book nothing at all, such as a transfer to another account of the business', async () => {
