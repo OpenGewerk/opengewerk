@@ -58,18 +58,21 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Bemessungsgrundlage in vollen Euro und Steuer. Wer sie abgibt, liest sie ab und tippt sie in ELSTER ein; OpenGewerk
   schickt nichts an das Finanzamt. Danach wird die Abgabe vermerkt. Das schreibt die Monate im Journal fest und hält die
   gemeldeten Werte, wie sie waren. Ist in der Zwischenzeit etwas gebucht worden, sagt es die Seite, statt andere Werte
-  festzuhalten, als jemand abgelesen hat. Das gilt auch für Beträge, die in keine Kennzahl gehören, und für eine Zahlung,
-  die erfasst wird, während jemand ihren Monat festschreibt: Sie wird abgelehnt und lässt sich gleich noch einmal
-  erfassen, sonst stünde sie in keiner Voranmeldung. Ein Umsatz zählt bei Soll-Versteuerung mit der Leistung, bei Ist-Versteuerung
-  mit der Zahlung, eine Anzahlung immer mit dem Geld. Monat oder Quartal, Dauerfristverlängerung und Sondervorauszahlung
-  stehen unter „Einstellungen“, „Steuern“; die Sondervorauszahlung gilt für ihr Jahr und wird in der letzten
-  Voranmeldung angerechnet. Einem Kleinunternehmer sagt die Seite, dass er keine abgibt, außer er schuldet Steuer nach
-  § 13b UStG. Zeiträume, die vor der ersten Buchung im Journal lagen, stehen ohne Mahnung in der Liste. Die Werte lassen
-  sich als CSV speichern. Über jeder Voranmeldung steht „Vorschau, nicht abgabefertig“, bis eine Steuerberatung die
-  Auswertung geprüft hat. Sehen können sie Inhaber und Buchhaltung. Die Migration 0198 legt die Tabelle der abgegebenen
-  Voranmeldungen an; ihre Rücknahme hält an, solange eine vermerkt ist. Einschränkungen: Hinterlegt ist der Vordruck für
-  2026, für ein anderes Jahr zeigt OpenGewerk keine Kennzahlen; der für 2027 kommt mit #1326. Der Einkauf in der EU fehlt, bis er gebucht wird (#1325),
-  und für einen steuerfreien Umsatz ohne Rechnung, etwa aus dem Kassenbuch, nennt die Seite den Betrag und keine Zeile.
+  festzuhalten, als jemand abgelesen hat. Das gilt auch für Beträge, die in keine Kennzahl gehören, und für eine
+  Zahlung, die erfasst wird, während jemand ihren Monat festschreibt: Sie wird abgelehnt und lässt sich gleich noch
+  einmal erfassen, sonst stünde sie in keiner Voranmeldung. Ein Storno, eine Buchung von Hand und das Festschreiben
+  brachen bisher manchmal ab, wenn im selben Moment jemand eine Zahlung erfasste; jetzt warten sie kurz aufeinander
+  (#1342). Ein Umsatz zählt bei Soll-Versteuerung mit der Leistung, bei Ist-Versteuerung mit der Zahlung, eine Anzahlung
+  immer mit dem Geld. Monat oder Quartal, Dauerfristverlängerung und Sondervorauszahlung stehen unter „Einstellungen“,
+  „Steuern“; die Sondervorauszahlung gilt für ihr Jahr und wird in der letzten Voranmeldung angerechnet. Einem
+  Kleinunternehmer sagt die Seite, dass er keine abgibt, außer er schuldet Steuer nach § 13b UStG. Zeiträume, die vor
+  der ersten Buchung im Journal lagen, stehen ohne Mahnung in der Liste. Die Werte lassen sich als CSV speichern. Über
+  jeder Voranmeldung steht „Vorschau, nicht abgabefertig“, bis eine Steuerberatung die Auswertung geprüft hat. Sehen
+  können sie Inhaber und Buchhaltung. Die Migration 0198 legt die Tabelle der abgegebenen Voranmeldungen an; ihre
+  Rücknahme hält an, solange eine vermerkt ist. Einschränkungen: Hinterlegt ist der Vordruck für 2026, für ein anderes
+  Jahr zeigt OpenGewerk keine Kennzahlen; der für 2027 kommt mit #1326. Der Einkauf in der EU fehlt, bis er gebucht wird
+  (#1325), und für einen steuerfreien Umsatz ohne Rechnung, etwa aus dem Kassenbuch, nennt die Seite den Betrag und
+  keine Zeile.
 - Die Buchhaltung wird gegen Fälle mit Quelle und gegen ganze Betriebe geprüft (#323). Für jede Belegart und jede
   Steuergruppe steht ein Buchungssatz mit seiner Fundstelle in den Tests, aus einem Fachbeitrag oder, wo es keinen gab,
   nach Gesetz und Kontenrahmen. Dazu erzeugen sie zufällige Betriebe mit Rechnungen, Zahlungen und Stornos und rechnen

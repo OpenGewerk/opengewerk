@@ -297,10 +297,11 @@ function VatReturnSection({
   readonly mayWrite: boolean
 }) {
   const now = today() as IsoDate
-  const value = latestPeriod(rhythm)
+  const latest = latestPeriod(rhythm)
+  // What holds today, for the sentence and for the prepayment of this year,
+  // whatever is planned for the next; that stands in the list below.
+  const value = periodOn(rhythm, now) ?? latest
   const months = isVatReturnRhythm(value?.value) ? value.value : null
-  // The prepayment is for this year, whatever rhythm is planned for the next.
-  const thisYear = periodOn(rhythm, now)?.value
   const extended = periodOn(extension, now)?.value === 1
   const planned = plannedExtension(extension, now)
   const special = latestPeriod(prepayment)
@@ -345,16 +346,16 @@ function VatReturnSection({
         {mayWrite ? (
           <>
             <RhythmForm
-              key={`rhythm-${value?.id ?? ''}`}
+              key={`rhythm-${latest?.id ?? ''}`}
               periods={rhythm}
               now={now}
-              stands={months}
+              stands={latest?.value ?? null}
             />
-            {months === 1 || months === 3 || thisYear === 1 ? (
+            {months === 1 || months === 3 || latest?.value === 1 || latest?.value === 3 ? (
               <ExtensionForm
                 // Not by the extension: saved first, it would take along what was typed after it.
                 key={`extension-${special?.id ?? ''}`}
-                monthly={months === 1 || thisYear === 1}
+                monthly={months === 1}
                 extension={extension}
                 prepayment={prepayment}
                 now={now}

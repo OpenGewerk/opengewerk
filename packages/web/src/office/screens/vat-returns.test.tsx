@@ -401,10 +401,16 @@ describe('a VAT return', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(read()).toBe(1)
     unmount()
-    opened()
-    await waitFor(() => {
-      expect(read()).toBe(2)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    serverSays('GET', '/vat-returns/2026-09', {
+      ...view,
+      figures: { ...(view.figures as object), payableCents: 999_900 },
     })
+    opened()
+    // None of the ones from before to carry over meanwhile: what comes first is the new one.
+    await screen.findByRole('button', { name: 'Abgabe vermerken' })
+    expect(screen.getAllByText(/9\.999,00/)).not.toHaveLength(0)
+    expect(read()).toBe(2)
     focusManager.setFocused(undefined)
   })
 

@@ -729,6 +729,8 @@ describe('the VAT return in advance', () => {
     const person = userEvent.setup()
     const save = section.getByRole('button', { name: 'Dauerfristverlängerung speichern' })
 
+    expect(section.getByText(/^Jeden Monat, ab dem 01\.01\.2026\. Mit Dauer/)).toBeTruthy()
+
     // Left empty it is no answer, and none is sent.
     await person.click(save)
     await person.type(section.getByLabelText(/^Sondervorauszahlung 2026/), '0')
@@ -740,9 +742,15 @@ describe('the VAT return in advance', () => {
     })
   })
 
-  it('asks for no special prepayment where every quarter is returned', async () => {
+  it.each([
+    ['every quarter is returned', []],
+    ['months come only next year', [period('vat_return.months', 1, '2027-01-01')]],
+  ])('asks for no special prepayment where %s', async (_, later) => {
     signedInAs('owner')
-    serverSays('GET', '/settings/parameters', [period('vat_return.months', 3)])
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 3), validUntil: later.length === 0 ? null : '2026-12-31' },
+      ...later,
+    ])
     render(inQueries(<TaxScreen />))
     await screen.findByRole('region', { name })
 

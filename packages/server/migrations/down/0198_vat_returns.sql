@@ -21,4 +21,11 @@ $$;--> statement-breakpoint
 DROP TABLE IF EXISTS "vat_returns";--> statement-breakpoint
 DROP FUNCTION IF EXISTS "vat_return_of_closed_months"();--> statement-breakpoint
 DROP TRIGGER IF EXISTS "payment_allocations_in_open_month" ON "payment_allocations";--> statement-breakpoint
-DROP FUNCTION IF EXISTS "payment_allocation_in_open_month"();
+DROP FUNCTION IF EXISTS "payment_allocation_in_open_month"();--> statement-breakpoint
+-- As 0165 made it.
+CREATE OR REPLACE FUNCTION "lock_journal_year"(p_tenant uuid, p_year integer) RETURNS void
+	LANGUAGE sql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+	SELECT pg_advisory_xact_lock(hashtextextended('journal-year:' || p_tenant::text || ':' || p_year::text, 0));
+$$;

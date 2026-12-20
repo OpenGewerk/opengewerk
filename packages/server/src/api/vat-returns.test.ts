@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { untaxedPaymentsOf } from '../vat-return/due.js'
 import { ApiModule } from './api.module.js'
+import { waitingFor } from './test-hold.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
 
@@ -714,9 +715,19 @@ describe('a VAT return handed in', () => {
     const late = await admin.connect()
     const again = () =>
       late.query(
-        `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
-           values ($1, $2, 'invoice', $3, 100, '2026-09-21')`,
-        [of.id, payment.id, id],
+        `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on, split)
+           values ($1, $2, 'invoice', $3, 100, '2026-09-21', $4)`,
+        [
+          of.id,
+          payment.id,
+          id,
+          {
+            netCents: 100,
+            taxCents: 0,
+            grossCents: 100,
+            byRate: [{ rate: 'zero', netCents: 100, taxCents: 0 }],
+          },
+        ],
       )
 
     try {
@@ -740,7 +751,81 @@ describe('a VAT return handed in', () => {
     }
 
     expect(await fields(of, '2026-09')).toEqual({ 87: 1_000, 83: 0 })
+    expect(await fields(of, '2026-10')).toEqual({ 87: 1, 83: 0 })
   })
+
+  it.each(['a set-off', 'a refund', 'a booking by hand', 'a reversal', 'a closing', 'a filing'])(
+    'goes through beside a payment that is being written: %s',
+    async (what) => {
+      const of = await business('Elektro Nebenher GmbH')
+      const { id } = await invoice(of, [{ cents: 10_000 }])
+      const { payment } = (await call('post', '/payments', of.office, 201, {
+        customerId: of.customer,
+        receivedOn: '2026-09-20',
+        amountCents: 5_000,
+        shares: [],
+      })) as unknown as { payment: { id: string } }
+      const byHand = () =>
+        call('post', '/journal/manual', of.owner, 201, {
+          chart: 'skr03',
+          bookedOn: '2026-09-20',
+          text: 'Bankgebühren',
+          lines: [
+            { account: '4970', side: 'debit', amountCents: 1_000 },
+            { account: '1200', side: 'credit', amountCents: 1_000 },
+          ],
+        })
+      const { entries } = (await byHand()) as unknown as { entries: { id: string }[] }
+      const figures = await readOff(of, '2026-08')
+      const works: Readonly<Record<string, () => Promise<Body>>> = {
+        'a set-off': () =>
+          call('post', `/payments/${payment.id}/set-offs`, of.office, 201, {
+            documentId: id,
+            amountCents: 5_000,
+            on: '2026-09-21',
+          }),
+        'a refund': () =>
+          call('post', `/payments/${payment.id}/refunds`, of.office, 201, {
+            amountCents: 5_000,
+            on: '2026-09-21',
+          }),
+        'a booking by hand': byHand,
+        'a reversal': () =>
+          call('post', `/journal/${String(entries.at(-1)?.id)}/reversal`, of.owner, 201, {
+            bookedOn: '2026-09-21',
+          }),
+        'a closing': () =>
+          call('post', '/journal/periods', of.owner, 201, { year: 2026, month: 8 }),
+        'a filing': () =>
+          call('post', '/vat-returns/2026-08/filing', of.owner, 201, {
+            filedOn: '2026-09-10',
+            figures,
+          }),
+      }
+      const writing = await admin.connect()
+
+      try {
+        // A payment writes its row first, which takes the chain of the log, and then books.
+        await writing.query('begin')
+        await writing.query("select set_config('app.tenant_id', $1, true)", [of.id])
+        await writing.query(
+          `insert into payments (tenant_id, customer_id, amount_cents, received_on, journal)
+             values ($1, $2, 100, '2026-09-22', 'outside')`,
+          [of.id, of.customer],
+        )
+
+        const beside = (works[what] as () => Promise<Body>)()
+
+        await waitingFor(admin, writing, beside)
+        await writing.query('select lock_journal_year($1, 2026)', [of.id])
+        await writing.query('commit')
+        await beside
+      } finally {
+        await writing.query('rollback')
+        writing.release()
+      }
+    },
+  )
 
   it('shows what was handed in, also where that would come out differently today', async () => {
     const of = await business('Elektro Früher GmbH')

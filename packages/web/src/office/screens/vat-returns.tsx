@@ -212,9 +212,10 @@ export function VatReturnScreen() {
     queryKey: [...vatReturnsKey, 'one', period],
     queryFn: () => vatReturn(period),
     enabled: mayRead,
-    // Read afresh when the page is opened, and then left as it is: coming back
-    // from ELSTER, the figures here are still the ones carried over.
-    staleTime: 0,
+    // Read afresh when the page is opened, before anything shows, and then left
+    // as it is: coming back from ELSTER, the figures here are still the ones
+    // carried over.
+    gcTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })

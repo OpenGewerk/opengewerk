@@ -10,6 +10,12 @@
 -- of a month that was closed while it was being written: it stood in neither
 -- return. Like a booking, it now waits for the closing and is refused.
 --
+-- And the lock of a year comes after the counter of the sync and the chain of
+-- the log, in the order a payment takes them: it writes its row, which locks
+-- the two, and then books. What began with the journal took them the other way
+-- round, a reversal, a booking by hand, the closing of a month, and beside a
+-- payment the two waited for each other until PostgreSQL broke one off.
+--
 -- The table, its key and the policy come from the schema; what follows them is
 -- written by hand, and `IF NOT EXISTS`, because the rollback leaves the values.
 -- **Fits the version before it**, which reads neither the table nor the settings.
@@ -85,6 +91,20 @@ CREATE TRIGGER "vat_returns_as_filed" BEFORE INSERT OR UPDATE OR DELETE ON "vat_
 -- TRUNCATE asks no trigger of the rows, as with the journal (0165).
 CREATE TRIGGER "vat_returns_not_emptied" BEFORE TRUNCATE ON "vat_returns"
 	FOR EACH STATEMENT EXECUTE FUNCTION "journal_not_emptied"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "lock_journal_year"(p_tenant uuid, p_year integer) RETURNS void
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	-- It takes the two in their order, for the tenant of the transaction alone;
+	-- without one, as on the console, nothing runs beside it.
+	IF p_tenant::text = current_setting('app.tenant_id', true) THEN
+		PERFORM public.file_naming_lock(p_tenant);
+	END IF;
+
+	PERFORM pg_advisory_xact_lock(hashtextextended('journal-year:' || p_tenant::text || ':' || p_year::text, 0));
+END;
+$$;--> statement-breakpoint
 -- The month an allocation counts in: its own, or the first after it that was
 -- open when its transaction began, as `journalDays` reads it later. Closed
 -- since then, the closing did not see this row, and no later month would.
@@ -111,13 +131,15 @@ BEGIN
 		WHERE tenant_id = new.tenant_id AND year = extract(year from v_month)
 			AND month = extract(month from v_month)
 	) THEN
-		RAISE EXCEPTION 'Der Monat % ist festgeschrieben und nimmt keine Buchung mehr an.',
+		RAISE EXCEPTION 'Der Monat % ist gerade festgeschrieben worden. Bitte noch einmal speichern, dann zählt die Zahlung im nächsten offenen Monat.',
 			to_char(v_month, 'MM/YYYY')
 			USING ERRCODE = 'OG018';
 	END IF;
 
-	RETURN new;
+	RETURN NULL;
 END;
 $$;--> statement-breakpoint
-CREATE TRIGGER "payment_allocations_in_open_month" BEFORE INSERT ON "payment_allocations"
+-- After the row, and by its name behind `audit_changes`: the references and the
+-- log have their locks by then, as for every other row.
+CREATE TRIGGER "payment_allocations_in_open_month" AFTER INSERT ON "payment_allocations"
 	FOR EACH ROW EXECUTE FUNCTION "payment_allocation_in_open_month"();
