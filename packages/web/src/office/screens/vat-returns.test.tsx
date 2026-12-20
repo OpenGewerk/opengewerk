@@ -561,12 +561,15 @@ describe('a VAT return', () => {
       </QueryClientProvider>,
     )
     await screen.findByRole('button', { name: 'Als CSV speichern' })
+    expect(screen.getByText('Umsätze zum Steuersatz von 19 %')).toBeTruthy()
     serverSays('GET', '/vat-returns/2026-09', { message: 'Der Server antwortet nicht.' }, 500)
     await act(() => client.invalidateQueries({ queryKey: ['vat-returns'] }))
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Als CSV speichern' })).toBeNull()
     })
     expect(screen.queryByRole('button', { name: 'Abgabe vermerken' })).toBeNull()
+    // The figures go with the buttons, not only the buttons.
+    expect(screen.queryByText('Umsätze zum Steuersatz von 19 %')).toBeNull()
   })
 
   it('reads nothing afresh when the window comes back, also where the figures are stale', async () => {
