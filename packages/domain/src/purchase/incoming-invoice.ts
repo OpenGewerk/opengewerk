@@ -636,7 +636,10 @@ export function missingParticulars(
   grossCents: number,
   positions: readonly Pick<IncomingPosition, 'tax'>[],
 ): readonly InvoiceParticular[] {
-  const small = grossCents <= smallInvoiceCents && positions.every((each) => !isOwnTax(each.tax))
+  // Goods from the EU are bought there, also at the zero rate (section 33 sentence 3 UStDV).
+  const small =
+    grossCents <= smallInvoiceCents &&
+    positions.every((each) => !isOwnTax(each.tax) && each.tax !== 'eu_zero')
 
   return invoiceParticulars.filter(
     (each) => !shown.has(each) && (!small || neededOnSmall.has(each)),

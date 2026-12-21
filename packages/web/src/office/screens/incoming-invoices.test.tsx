@@ -296,6 +296,33 @@ describe('the invoices of suppliers', () => {
 })
 
 describe('entering an invoice', () => {
+  it('takes no tax to type for goods from the EU, also where the amounts are left open', async () => {
+    address.search = { 'e-rechnung': 'r-2' }
+    serverSays('GET', '/incoming-invoices/form?received=r-2', {
+      ...form,
+      suggestion: {
+        receivedInvoiceId: 'r-2',
+        supplierId: 's-1',
+        sellerName: 'Zonnepanelen BV',
+        number: 'NL-77',
+        creditNote: false,
+        issuedOn: '2026-10-08',
+        suppliedOn: '2026-09-30',
+        receivedOn: '2026-10-09',
+        dueOn: '2026-11-07',
+        discounts: [],
+        particulars: ['seller', 'number'],
+        positions: [{ tax: 'eu_standard', netCents: null, taxCents: null }],
+        notes: ['Die Rechnung lautet auf PLN.'],
+      },
+    })
+    shown(<NewIncomingInvoiceScreen />)
+
+    const tax = await screen.findByLabelText<HTMLInputElement>('Steuer')
+
+    expect([tax.value, tax.disabled]).toEqual(['0,00', true])
+  })
+
   it('takes the values of the e-invoice, and an account for each tax', async () => {
     address.search = { 'e-rechnung': 'r-1' }
     serverSays('GET', '/incoming-invoices/form?received=r-1', {

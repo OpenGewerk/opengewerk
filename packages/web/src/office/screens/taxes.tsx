@@ -578,24 +578,25 @@ function ExtensionForm({
     queryFn: () => proposedPrepayment(year),
     enabled: withPrepayment,
   }).data?.proposed
-  const listed = useQuery({
+  const listing = useQuery({
     queryKey: [...vatReturnsKey, 'year', year],
     queryFn: () => vatReturnsOf(year),
     enabled: withPrepayment,
-  }).data?.periods
+  })
+  const listed = listing.data?.periods
   // As saved, the list names the return that sets it off, by the rule the server
   // goes by. Reckoned here for a change about to be saved, and where it names none.
   const setOffDay =
     changing || listed === undefined
       ? setOffOn
       : (listed.find((each) => each.setsOff)?.until ?? setOffOn)
-  const returned =
-    listed?.some(
-      ({ until, state, setOff }) => state === 'filed' && (until === setOffDay || setOff),
-    ) === true
+  // Locked where a return handed in set an amount off: that one stays as it was
+  // handed in. One handed in without it takes an amount after all, and its page
+  // then says how to set it off by a corrected return in ELSTER.
+  const returned = listed?.some(({ state, setOff }) => state === 'filed' && setOff) === true
   // Nothing typed is no answer yet. A prepayment of 0 € is one.
   const cents = typed.trim() === '' ? 0 : parseEuros(typed)
-  const answered = typed.trim() !== '' || paid !== null
+  const answered = typed.trim() !== ''
   const entering = withPrepayment && answered && (cents ?? 0) !== paid
   const problem =
     withPrepayment && (cents === null || cents < 0)
@@ -603,8 +604,13 @@ function ExtensionForm({
       : entering && setOffDay !== null && prepaidFrom > setOffDay
         ? `Für ${String(year)} nicht mehr möglich: Eine spätere Sondervorauszahlung ist schon eingetragen.`
         : entering && returned
-          ? `Für ${String(year)} nicht mehr möglich: Die Voranmeldung, die sie anrechnet, ist schon vermerkt.`
-          : null
+          ? `Für ${String(year)} nicht mehr möglich: Eine vermerkte Voranmeldung hat sie schon angerechnet.`
+          : // Without the list nobody knows whether one was handed in already.
+            entering && listed === undefined
+            ? listing.isError
+              ? `Die Voranmeldungen für ${String(year)} ließen sich nicht laden. Bitte die Seite neu laden.`
+              : `Die Voranmeldungen für ${String(year)} werden noch geladen.`
+            : null
   const saving = useSaving(async () => {
     const set = (key: TenantParameterKey, on: IsoDate, value: number) =>
       setParameter({ key, from: on, value, note: null })

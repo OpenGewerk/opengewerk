@@ -116,6 +116,20 @@ describe('what went to a supplier', () => {
     )
 
     expect(sums).toEqual([100_000, 10_000, 20_900])
+    // Each half of it pays half of every part.
+    const halves = [
+      { beforeCents: 0, amountCents: 65_450, paidOn: day },
+      { beforeCents: 65_450, amountCents: 65_450, paidOn: day },
+    ]
+    for (const half of halves) {
+      expect(
+        (['goods', 'work_supplies', 'input_tax'] as const).map((place) =>
+          paidMovements('skr03', invoice, half)
+            .filter((each) => each.place === place)
+            .reduce((sum, each) => sum + each.cents, 0),
+        ),
+      ).toEqual([50_000, 5_000, 10_450])
+    }
     expect(paidMovements('skr03', invoice, first).reduce((sum, each) => sum + each.cents, 0)).toBe(
       33_333,
     )

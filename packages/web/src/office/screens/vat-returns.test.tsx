@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
+import { useMay } from '../../app/queries.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import type { VatReturnsOfYear, VatReturnView } from '../../session/vat-returns.js'
 import { csvOf, VatReturnScreen, VatReturnsScreen } from './vat-returns.js'
@@ -190,11 +191,17 @@ function signedInAs(rights: readonly string[]) {
   serverSays('GET', '/auth/tenants', [aTenantChoice(['bookkeeping'], { rights: [...rights] })])
 }
 
-function shown(screenOf: React.ReactNode) {
+/** Says when the rights came in: the screen renders with them in the same pass. */
+function RightsIn() {
+  return useMay('payment.read') ? <span>Rechte da</span> : null
+}
+
+function shown(
+  screenOf: React.ReactNode,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <InRouter>{screenOf}</InRouter>
     </QueryClientProvider>,
   )
@@ -260,8 +267,24 @@ describe('the VAT returns of a year', () => {
 
   it('are nothing to whoever may not read the journal', async () => {
     signedInAs(['payment.read'])
-    shown(<VatReturnsScreen />)
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    shown(
+      <>
+        <VatReturnsScreen />
+        <RightsIn />
+      </>,
+      client,
+    )
     expect(await screen.findByText(/Sehen können sie Inhaber und Buchhaltung/)).toBeTruthy()
+    // The sentence stands before the rights came in. Once they did, the screen has them as
+    // well, and whatever they let ask has asked by the time every query rests.
+    expect(await screen.findByText('Rechte da')).toBeTruthy()
+    await waitFor(() => {
+      expect(calls.some((call) => call.path === '/auth/tenants')).toBe(true)
+      expect(client.isFetching()).toBe(0)
+    })
     expect(calls.some((call) => call.path.startsWith('/vat-returns'))).toBe(false)
   })
 
@@ -358,6 +381,28 @@ describe('a VAT return', () => {
 
     expect(text).toMatch(note)
     expect(text.split('\r\n').filter((row) => row.startsWith('"Hinweis"'))).toHaveLength(1)
+  })
+
+  it('puts the amounts without a field into the file, each as a line of its own', async () => {
+    const figures = view.figures as NonNullable<typeof view.figures>
+    const rows = (
+      await csvOf(view, {
+        ...figures,
+        unplaced: [
+          { label: 'Steuerfreie Umsätze', cents: 12_000 },
+          { label: 'Nicht steuerbare Umsätze', cents: 3_050 },
+        ],
+      }).text()
+    )
+      .replaceAll('\u00a0', ' ')
+      .split('\r\n')
+
+    expect(rows).toContain(
+      '"Hinweis";"";"Ohne Kennzahl, bitte einer Zeile zuordnen: Steuerfreie Umsätze 120,00 €.";""',
+    )
+    expect(rows).toContain(
+      '"Hinweis";"";"Ohne Kennzahl, bitte einer Zeile zuordnen: Nicht steuerbare Umsätze 30,50 €.";""',
+    )
   })
 
   it('puts no note into the file where the screen shows none', async () => {
@@ -561,12 +606,15 @@ describe('a VAT return', () => {
       </QueryClientProvider>,
     )
     await screen.findByRole('button', { name: 'Als CSV speichern' })
+    expect(screen.getByText('Umsätze zum Steuersatz von 19 %')).toBeTruthy()
     serverSays('GET', '/vat-returns/2026-09', { message: 'Der Server antwortet nicht.' }, 500)
     await act(() => client.invalidateQueries({ queryKey: ['vat-returns'] }))
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Als CSV speichern' })).toBeNull()
     })
     expect(screen.queryByRole('button', { name: 'Abgabe vermerken' })).toBeNull()
+    // The figures go with the buttons, not only the buttons.
+    expect(screen.queryByText('Umsätze zum Steuersatz von 19 %')).toBeNull()
   })
 
   it('reads nothing afresh when the window comes back, also where the figures are stale', async () => {

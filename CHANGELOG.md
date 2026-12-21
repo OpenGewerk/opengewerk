@@ -42,7 +42,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Rücknahme hält an, solange eine Rechnung eine davon hat. Einschränkung: Stehen Ware und Leistung auf einer Rechnung,
   zählt die Steuer für beide am Tag der Leistung, bei der Ware also höchstens einen Monat zu früh. Ware zum
   Nullsteuersatz, etwa für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert steht in
-  Kennzahl 90 der Voranmeldung (#1347).
+  Kennzahl 90 der Voranmeldung (#1347). Steht auf einer Rechnung nur solche Ware, zählt sie im Monat des Eingangs
+  statt im Monat, in dem die Steuer entsteht; die Grundlage kann so einen Monat zu spät stehen, Steuer fällt keine an
+  (#1349).
 - Eingangsrechnungen bar aus der Kasse bezahlen (#1324). Wer im Baumarkt Schrauben bar bezahlt, konnte die Rechnung
   bisher erfassen, aber nicht aus der Kasse bezahlen, und das Kassenbuch stimmte nicht mit der Kasse überein. Jetzt
   fragt die Zahlung, ob über die Bank oder bar bezahlt wurde, und das Kassenbuch bekommt die Zeile mit Lieferant und

@@ -576,6 +576,9 @@ export function csvOf(
       `Im Journal stehen ${euros(Math.abs(view.roundingCents))} ${view.roundingCents > 0 ? 'mehr' : 'weniger'} Umsatzsteuer, als der Vordruck ergibt.`,
     view.bookedSince !== null &&
       `Die erste Buchung im Journal ist vom ${date(view.bookedSince)}. Was davor woanders gebucht wurde, fehlt.`,
+    ...figures.unplaced.map(
+      ({ label, cents }) => `Ohne Kennzahl, bitte einer Zeile zuordnen: ${label} ${euros(cents)}.`,
+    ),
   ].filter((note): note is string => typeof note === 'string')
   const rows: readonly (readonly string[])[] = [
     [`Umsatzsteuer-Voranmeldung ${view.label}`, figures.form, reportPreview?.label ?? ''],
