@@ -454,19 +454,29 @@ describe('somebody who left', () => {
     const name = 'LODAS_17_2015-01.txt'
     const before = await of.file('2015-01', name)
 
-    // 126 handovers after it, as a year kept for an audit may see.
-    await admin.query(
-      `insert into payroll_exports (tenant_id, month, settings)
-         select $1, (date '2015-02-01' + make_interval(months => n))::date,
-                (select settings from payroll_exports where tenant_id = $1 and month = '2015-01-01')
-           from generate_series(0, 125) n`,
-      [of.id],
-    )
+    // Handovers after it, as a year kept for an audit may see: 119, with
+    // January the last of the newest 120 and December before them, then 126.
+    const after = (from: number, to: number) =>
+      admin.query(
+        `insert into payroll_exports (tenant_id, month, settings)
+           select $1, (date '2015-02-01' + make_interval(months => n))::date,
+                  (select settings from payroll_exports where tenant_id = $1 and month = '2015-01-01')
+             from generate_series($2::int, $3::int) n`,
+        [of.id, from, to],
+      )
+
     vi.setSystemTime(new Date('2026-12-09T10:00:00Z'))
-    expect((await of.month('2015-01')).person?.corrections.map((each) => each.month)).toEqual([
-      '2014-12',
-    ])
-    expect(await of.file('2015-01', name)).toEqual(before)
+
+    for (const [from, to] of [
+      [0, 118],
+      [119, 125],
+    ] as const) {
+      await after(from, to)
+      expect((await of.month('2015-01')).person?.corrections.map((each) => each.month)).toEqual([
+        '2014-12',
+      ])
+      expect(await of.file('2015-01', name)).toEqual(before)
+    }
   })
 
   it('before the first month that went out takes all of it back, and the month stays', async () => {
