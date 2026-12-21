@@ -75,7 +75,7 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
     // As much taken back as told anew: another rate, or another day.
     return signed && own.length > 0
       ? [
-          `${payrollKindLabel[kind]} ${new Set(own.map((each) => each.basisPoints)).size > 1 ? 'zu einem anderen Satz' : 'an einem anderen Tag'}`,
+          `${payrollKindLabel[kind]} ${new Set(own.map((each) => `${String(each.basisPoints)} ${String(each.taxFreeBasisPoints)}`)).size > 1 ? 'zu einem anderen Satz' : 'an einem anderen Tag'}`,
         ]
       : []
   })
@@ -341,8 +341,12 @@ function Payout({
 
     try {
       await setPayout(month, person.personId, minutes)
-      void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
-      void queries.invalidateQueries({ queryKey: ['time-account'] }).catch(() => undefined)
+      // The field waits for the month read anew, which shows the value kept,
+      // so that nothing typed in the meantime is taken over by it.
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: payrollKey }),
+        queries.invalidateQueries({ queryKey: ['time-account'] }),
+      ]).catch(() => undefined)
     } catch (error) {
       setProblem(sentenceOf(error))
     } finally {
@@ -363,6 +367,7 @@ function Payout({
           numeric
           unit="Std."
           value={typed}
+          disabled={busy}
           onChange={(event) => {
             setTyped(event.target.value)
             setProblem(null)

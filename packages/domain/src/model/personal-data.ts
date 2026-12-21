@@ -365,6 +365,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     'kind',
     'on_day',
     'basis_points',
+    'tax_free_basis_points',
     'minutes',
     'half_days',
     'amount_cents',

@@ -138,11 +138,20 @@ async function visitsOf(
     on: IsoDate
     abroad: boolean
   }>(sql`
-    select distinct t.user_id, j.site_id, (t.started_at at time zone 'Europe/Berlin')::date::text as "on",
-           s.country <> 'DE' as abroad
+    select distinct t.user_id, j.site_id, d."on" as "on", s.country <> 'DE' as abroad
       from time_entries t
       join jobs j on j.tenant_id = t.tenant_id and j.id = t.job_id
       join sites s on s.tenant_id = j.tenant_id and s.id = j.site_id
+      -- Every day somebody worked there, a shift past midnight on both of its
+      -- days: the three days in a week count the days of work at the place.
+      cross join lateral (
+        select g::date::text as "on"
+          from generate_series(
+            (t.started_at at time zone 'Europe/Berlin')::date,
+            (coalesce(t.ended_at - interval '1 microsecond', t.started_at) at time zone 'Europe/Berlin')::date,
+            interval '1 day'
+          ) g
+      ) d
      where t.user_id in (${sql.join(
        userIds.map((id) => sql`${id}`),
        sql`, `,

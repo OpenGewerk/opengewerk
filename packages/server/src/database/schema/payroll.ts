@@ -166,6 +166,8 @@ export const payrollLines = pgTable(
     kind: text('kind').$type<PayrollKind | 'person'>().notNull(),
     onDay: date('on_day'),
     basisPoints: integer('basis_points'),
+    /** What of it stays free of tax, beside what it pays. */
+    taxFreeBasisPoints: integer('tax_free_basis_points'),
     minutes: integer('minutes').notNull().default(0),
     halfDays: integer('half_days').notNull().default(0),
     amountCents: integer('amount_cents').notNull().default(0),

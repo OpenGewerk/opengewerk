@@ -21805,6 +21805,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "tax_free_basis_points": {
+          "name": "tax_free_basis_points",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "minutes": {
           "name": "minutes",
           "type": "integer",

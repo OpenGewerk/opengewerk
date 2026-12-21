@@ -380,6 +380,17 @@ describe('who may', () => {
       rights: ['time.read', 'settings.read'],
     })
 
+    // Keeping absences alone does not read the hours of others.
+    const keeper = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: [],
+      rights: ['absence.write'],
+    })
+
+    await call('get', '/payroll/months/2026-09', 403, {}, keeper)
+    await call('get', '/payroll/months/2026-09/files/LODAS_17_2026-09.txt', 403, {}, keeper)
+
     for (const who of [technician, reader]) {
       await call('get', '/payroll/settings', 403, {}, who)
       await call('get', '/payroll/months/2026-09', 403, {}, who)

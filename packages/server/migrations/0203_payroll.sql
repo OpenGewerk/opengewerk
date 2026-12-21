@@ -54,6 +54,7 @@ CREATE TABLE "payroll_lines" (
 	"kind" text NOT NULL,
 	"on_day" date,
 	"basis_points" integer,
+	"tax_free_basis_points" integer,
 	"minutes" integer DEFAULT 0 NOT NULL,
 	"half_days" integer DEFAULT 0 NOT NULL,
 	"amount_cents" integer DEFAULT 0 NOT NULL,

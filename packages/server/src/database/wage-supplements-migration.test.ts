@@ -11,6 +11,7 @@ import { connect, resetToMigrated } from './test-database.js'
 /** The rollback of 0202 (#347), with and without a night somebody spent away. */
 
 const rollback = readFileSync(join(migrationsFolder, 'down', '0202_wage_supplements.sql'), 'utf8')
+const migration = readFileSync(join(migrationsFolder, '0202_wage_supplements.sql'), 'utf8')
 const tenant = newId<'tenant'>()
 const person = newId<'person'>()
 
@@ -61,6 +62,25 @@ async function tableAfter(night: string | null): Promise<boolean> {
 describe('the rollback of the nights away', () => {
   it('takes the table where there is none', async () => {
     expect(await tableAfter(null)).toBe(false)
+  })
+
+  it('lets the migration run again after it, for the values of the enum stay', async () => {
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query(rollback)
+      await client.query(migration)
+
+      const { rows } = await client.query<{ there: boolean }>(
+        "select to_regclass('public.nights_away') is not null as there",
+      )
+
+      expect(rows[0]?.there).toBe(true)
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
   })
 
   it('stops while there is one, for nothing else says it', async () => {

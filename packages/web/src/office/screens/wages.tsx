@@ -16,6 +16,7 @@ import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { payrollKey } from '../../session/payroll.js'
 import {
   type PersonWages,
   setNightAway,
@@ -267,6 +268,8 @@ function useNights() {
     } finally {
       setBusy(false)
       void queries.invalidateQueries({ queryKey: wagesKey }).catch(() => undefined)
+      // A night changes the allowance, and with it what goes to the payroll.
+      void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
     }
   }
 
@@ -380,6 +383,7 @@ function EnterNights({
               { value: '', label: 'Bitte wählen' },
               ...people.map((each) => ({ value: each.personId, label: each.name })),
             ]}
+            disabled={busy}
             onChange={typed(setPerson)}
           />
         </div>
@@ -388,6 +392,7 @@ function EnterNights({
           type="date"
           min={addDays(`${month}-01` as IsoDate, -1)}
           value={from}
+          disabled={busy}
           onChange={(event) => {
             typed(setFrom)(event.target.value)
           }}
@@ -396,6 +401,7 @@ function EnterNights({
           label="Abreise"
           type="date"
           value={until}
+          disabled={busy}
           onChange={(event) => {
             typed(setUntil)(event.target.value)
           }}

@@ -916,6 +916,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       kind: 'Art',
       on_day: 'Tag',
       basis_points: 'Zuschlag',
+      tax_free_basis_points: 'Davon steuerfrei',
       minutes: 'Minuten',
       half_days: 'Halbe Tage',
       amount_cents: 'Betrag',

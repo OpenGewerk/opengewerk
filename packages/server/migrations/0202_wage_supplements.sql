@@ -4,17 +4,20 @@
 --
 -- **Fits the version before it**, which reads neither the settings nor the
 -- table.
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'wage.night_basis_points';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'wage.night_late_basis_points';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'wage.sunday_basis_points';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'wage.holiday_basis_points';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'wage.high_holiday_basis_points';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'wage.emergency_basis_points';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'wage.night_from_minute';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'wage.night_until_minute';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'wage.only_highest';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'wage.away_day_cents';--> statement-breakpoint
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'wage.away_night_cents';--> statement-breakpoint
+--
+-- PostgreSQL cannot take a value of an enum back, so its rollback keeps the
+-- eleven; IF NOT EXISTS lets this migration run again after it.
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.night_basis_points';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.night_late_basis_points';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.sunday_basis_points';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.holiday_basis_points';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.high_holiday_basis_points';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.emergency_basis_points';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.night_from_minute';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.night_until_minute';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.only_highest';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.away_day_cents';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.away_night_cents';--> statement-breakpoint
 CREATE TABLE "nights_away" (
 	"id" uuid PRIMARY KEY DEFAULT uuidv7() NOT NULL,
 	"tenant_id" uuid NOT NULL,

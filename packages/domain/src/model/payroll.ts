@@ -83,6 +83,11 @@ export interface PayrollLine {
   readonly on: IsoDate | null
   /** What a supplement pays, so that two rates in one month stay apart. */
   readonly basisPoints: number | null
+  /**
+   * What of it stays free of tax: one rate can have two shares, a Sunday at
+   * night more than a Sunday by day, and the payroll has to know both.
+   */
+  readonly taxFreeBasisPoints: number | null
   readonly minutes: number
   readonly halfDays: number
   readonly cents: number
@@ -97,6 +102,7 @@ const line = (kind: PayrollKind, values: Partial<Omit<PayrollLine, 'kind'>>): Pa
   kind,
   on: null,
   basisPoints: null,
+  taxFreeBasisPoints: null,
   minutes: 0,
   halfDays: 0,
   cents: 0,
@@ -156,12 +162,13 @@ export function payrollLinesOf(input: {
   const supplements = new Map<string, PayrollLine>()
 
   for (const row of input.supplements) {
-    const key = `${row.kind} ${String(row.basisPoints)}`
+    const key = `${row.kind} ${String(row.basisPoints)} ${String(row.taxFreeBasisPoints)}`
 
     supplements.set(
       key,
       line(row.kind, {
         basisPoints: row.basisPoints,
+        taxFreeBasisPoints: row.taxFreeBasisPoints,
         minutes: (supplements.get(key)?.minutes ?? 0) + row.minutes,
       }),
     )
@@ -234,7 +241,7 @@ function dayOff(
 }
 
 const keyOf = (each: PayrollLine): string =>
-  [each.kind, each.on ?? '', each.basisPoints ?? ''].join(' ')
+  [each.kind, each.on ?? '', each.basisPoints ?? '', each.taxFreeBasisPoints ?? ''].join(' ')
 
 /** Lines of one month added up, line by line: what was delivered for it in all. */
 export function addedLines(lines: readonly PayrollLine[]): PayrollLine[] {

@@ -56,8 +56,11 @@ async function tableAfter(
 
     await client.query(rollback)
 
+    // Any of the five that stayed would hold what went to the payroll.
     const { rows } = await client.query<{ there: boolean }>(
-      "select to_regclass('public.payroll_settings') is not null as there",
+      `select bool_or(to_regclass(name) is not null) as there
+         from unnest(array['public.payroll_settings', 'public.payroll_people', 'public.overtime_payouts',
+                           'public.payroll_exports', 'public.payroll_lines']) name`,
     )
 
     return rows[0]?.there ?? false

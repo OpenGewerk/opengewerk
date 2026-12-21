@@ -1,10 +1,10 @@
 {
   "package": "wage-supplements",
-  "note": "Steuerfreie Zuschläge für Nacht-, Sonntags- und Feiertagsarbeit und Pauschalen für Verpflegung bei Auswärtstätigkeit, für die Lohnvorbereitung (#347). Gelesen am 20.12.2026 bei gesetze-im-internet.de (§ 3b, § 3 Nr. 16, § 9 Abs. 4 und 4a EStG, § 1 SvEV); wie Nacht und Feiertag zusammentreffen, sagt R 3b Abs. 3 LStR im Lohnsteuer-Handbuch 2026. Die Sätze sind Obergrenzen für das, was steuerfrei bleibt. Was der Betrieb zahlt, legt er selbst fest. Den Stundenlohn kennt OpenGewerk nicht, deshalb stehen die Grenzen von 50 Euro (Steuer) und 25 Euro (Sozialversicherung) hier nur für den Hinweis; rechnen muss sie das Lohnprogramm. Fachlich abgenommen ist das Paket noch nicht.",
+  "note": "Steuerfreie Zuschläge für Nacht-, Sonntags- und Feiertagsarbeit und Pauschalen für Verpflegung bei Auswärtstätigkeit, für die Lohnvorbereitung (#347). Gelesen am 20.12.2026 bei gesetze-im-internet.de (§ 3b, § 3 Nr. 16, § 9 Abs. 4 und 4a EStG, § 1 SvEV); wie Nacht und Feiertag zusammentreffen, sagt R 3b Abs. 3 LStR im Lohnsteuer-Handbuch 2026. Die Sätze sind Obergrenzen für das, was steuerfrei bleibt. Was der Betrieb zahlt, legt er selbst fest. Den Stundenlohn kennt OpenGewerk nicht, deshalb stehen die Grenzen von 50 Euro (Steuer) und 25 Euro (Sozialversicherung) hier nur für den Hinweis; rechnen muss sie das Lohnprogramm. Fachlich abgenommen ist das Paket noch nicht. Gültig ab dem Tag, seit dem der Wortlaut gilt: § 3b EStG in der Fassung des JStG 2007 und § 1 SvEV seit dem 01.01.2007, die Pauschalen von 28 und 14 Euro seit dem 01.01.2020 (Gesetz vom 12.12.2019, BGBl. I S. 2451), die acht Stunden und die Frist von drei Monaten seit der Reform des Reisekostenrechts zum 01.01.2014 (Gesetz vom 20.02.2013, BGBl. I S. 285).",
   "records": [
     {
       "key": "wage.tax_free_night",
-      "validFrom": "2024-01-01",
+      "validFrom": "2007-01-01",
       "validUntil": null,
       "unit": "basis_points",
       "value": 2500,
@@ -13,7 +13,7 @@
     },
     {
       "key": "wage.tax_free_night_late",
-      "validFrom": "2024-01-01",
+      "validFrom": "2007-01-01",
       "validUntil": null,
       "unit": "basis_points",
       "value": 4000,
@@ -22,7 +22,7 @@
     },
     {
       "key": "wage.tax_free_sunday",
-      "validFrom": "2024-01-01",
+      "validFrom": "2007-01-01",
       "validUntil": null,
       "unit": "basis_points",
       "value": 5000,
@@ -30,7 +30,7 @@
     },
     {
       "key": "wage.tax_free_holiday",
-      "validFrom": "2024-01-01",
+      "validFrom": "2007-01-01",
       "validUntil": null,
       "unit": "basis_points",
       "value": 12500,
@@ -39,7 +39,7 @@
     },
     {
       "key": "wage.tax_free_high_holiday",
-      "validFrom": "2024-01-01",
+      "validFrom": "2007-01-01",
       "validUntil": null,
       "unit": "basis_points",
       "value": 15000,
@@ -48,7 +48,7 @@
     },
     {
       "key": "wage.night_from",
-      "validFrom": "2024-01-01",
+      "validFrom": "2007-01-01",
       "validUntil": null,
       "unit": "minutes",
       "value": 1200,
@@ -57,7 +57,7 @@
     },
     {
       "key": "wage.night_until",
-      "validFrom": "2024-01-01",
+      "validFrom": "2007-01-01",
       "validUntil": null,
       "unit": "minutes",
       "value": 360,
@@ -66,7 +66,7 @@
     },
     {
       "key": "wage.night_late_until",
-      "validFrom": "2024-01-01",
+      "validFrom": "2007-01-01",
       "validUntil": null,
       "unit": "minutes",
       "value": 240,
@@ -75,7 +75,7 @@
     },
     {
       "key": "wage.eve_from",
-      "validFrom": "2024-01-01",
+      "validFrom": "2007-01-01",
       "validUntil": null,
       "unit": "minutes",
       "value": 840,
@@ -84,7 +84,7 @@
     },
     {
       "key": "wage.tax_free_hourly_wage",
-      "validFrom": "2024-01-01",
+      "validFrom": "2007-01-01",
       "validUntil": null,
       "unit": "cents",
       "value": 5000,
@@ -93,7 +93,7 @@
     },
     {
       "key": "wage.contribution_free_hourly_wage",
-      "validFrom": "2024-01-01",
+      "validFrom": "2007-01-01",
       "validUntil": null,
       "unit": "cents",
       "value": 2500,
@@ -102,7 +102,7 @@
     },
     {
       "key": "wage.meal_full_day",
-      "validFrom": "2024-01-01",
+      "validFrom": "2020-01-01",
       "validUntil": null,
       "unit": "cents",
       "value": 2800,
@@ -111,7 +111,7 @@
     },
     {
       "key": "wage.meal_part_day",
-      "validFrom": "2024-01-01",
+      "validFrom": "2020-01-01",
       "validUntil": null,
       "unit": "cents",
       "value": 1400,
@@ -120,7 +120,7 @@
     },
     {
       "key": "wage.meal_part_day_after",
-      "validFrom": "2024-01-01",
+      "validFrom": "2014-01-01",
       "validUntil": null,
       "unit": "minutes",
       "value": 480,
@@ -129,7 +129,7 @@
     },
     {
       "key": "wage.meal_months",
-      "validFrom": "2024-01-01",
+      "validFrom": "2014-01-01",
       "validUntil": null,
       "unit": "months",
       "value": 3,
@@ -138,7 +138,7 @@
     },
     {
       "key": "wage.meal_restart",
-      "validFrom": "2024-01-01",
+      "validFrom": "2014-01-01",
       "validUntil": null,
       "unit": "days",
       "value": 28,

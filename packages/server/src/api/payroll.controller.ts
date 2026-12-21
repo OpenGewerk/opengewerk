@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   NotFoundException,
@@ -11,6 +12,7 @@ import {
   Res,
   UnprocessableEntityException,
 } from '@nestjs/common'
+import { isAllowed, missingPermission } from '@opengewerk/domain'
 import { Database, listColleagues } from '@opengewerk/platform-server'
 import type { Response } from 'express'
 
@@ -29,6 +31,16 @@ import { todayInGermany } from '../today.js'
 import { WagesRefused } from '../wages/wages.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
+
+/**
+ * The hours, supplements and time without a file of a month are what the time
+ * of others says: who reads them needs that right too, beside keeping absences.
+ */
+function readsTime(identity: RequestIdentity): void {
+  if (!isAllowed(identity, 'time.read')) {
+    throw new ForbiddenException(missingPermission('time.read'))
+  }
+}
 
 async function answered<T>(work: () => Promise<T>): Promise<T> {
   try {
@@ -87,6 +99,8 @@ export class PayrollController {
   @Get('months/:month')
   @RequiresPermission('absence.write')
   async month(@CurrentIdentity() identity: RequestIdentity, @Param('month') month: string) {
+    readsTime(identity)
+
     const view = await answered(() =>
       this.database.readingTenant(identity, (tx) => payrollMonth(tx, month, todayInGermany())),
     )
@@ -147,6 +161,8 @@ export class PayrollController {
     @Param('name') name: string,
     @Res() response: Response,
   ) {
+    readsTime(identity)
+
     const file = await answered(() =>
       this.database.readingTenant(identity, (tx) =>
         payrollFileOf(tx, month, name, todayInGermany()),

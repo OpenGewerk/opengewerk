@@ -22,6 +22,7 @@ const line = (kind: string, change: object = {}) =>
     kind,
     on: null,
     basisPoints: null,
+    taxFreeBasisPoints: null,
     minutes: 0,
     halfDays: 0,
     cents: 0,
@@ -145,6 +146,7 @@ describe('what a month tells the payroll', () => {
       kind: 'night',
       on: null,
       basisPoints: 2_500,
+      taxFreeBasisPoints: 2_500,
       minutes: -60,
       halfDays: 0,
       cents: 0,
@@ -153,6 +155,10 @@ describe('what a month tells the payroll', () => {
 
     expect(
       payrollTexts([line, { ...line, basisPoints: 5_000, minutes: 60, count: 1 }], true),
+    ).toEqual([expect.stringMatching(/^Zuschlag .* zu einem anderen Satz$/)])
+    // The same rate with another share free of tax is another line as well.
+    expect(
+      payrollTexts([line, { ...line, taxFreeBasisPoints: 0, minutes: 60, count: 1 }], true),
     ).toEqual([expect.stringMatching(/^Zuschlag .* zu einem anderen Satz$/)])
     expect(
       payrollTexts(
@@ -210,7 +216,9 @@ describe('what a month tells the payroll', () => {
     answers.set('/wages/2026-11', { month: '2026-11', policySet: true, state: 'DE-BW', people: [] })
     shown(<WagesScreen />)
     await screen.findByText(/Noch keine Mitarbeiterakte/)
-    expect(await screen.findByRole('button', { name: 'Monat übergeben' })).toBeTruthy()
+    expect(
+      (await screen.findByRole<HTMLButtonElement>('button', { name: 'Monat übergeben' })).disabled,
+    ).toBe(false)
     vi.useRealTimers()
   })
 
