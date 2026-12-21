@@ -174,6 +174,9 @@ describe('what a month tells the payroll', () => {
     expect(typedMinutes('100000:00')).toBe(6_000_000)
     expect(typedMinutes('9'.repeat(400))).toBeNull()
     expect(typedMinutes(`${'9'.repeat(400)}:00`)).toBeNull()
+    // Finite, but no longer exact: just above the largest safe number of minutes.
+    expect(typedMinutes('150119987579016:59')).toBeNull()
+    expect(typedMinutes('150119987579017')).toBeNull()
     // The same rate with another share free of tax is another line as well.
     expect(
       payrollTexts([line, { ...line, taxFreeBasisPoints: 0, minutes: 60, count: 1 }], true),
