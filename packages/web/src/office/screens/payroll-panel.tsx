@@ -85,13 +85,16 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
 export function typedMinutes(text: string): number | null {
   const clock = /^(\d+):([0-5]\d)$/.exec(text.trim())
 
+  // A number too large to say exactly is no number of hours.
+  const exact = (minutes: number) => (Number.isSafeInteger(minutes) ? minutes : null)
+
   if (clock !== null) {
-    return Number(clock[1]) * 60 + Number(clock[2])
+    return exact(Number(clock[1]) * 60 + Number(clock[2]))
   }
 
   const decimal = /^\d+(?:[,.]\d{1,2})?$/.test(text.trim())
 
-  return decimal ? Math.round(Number(text.trim().replace(',', '.')) * 60) : null
+  return decimal ? exact(Math.round(Number(text.trim().replace(',', '.')) * 60)) : null
 }
 
 export function PayrollPanel({ month }: { readonly month: string }) {
