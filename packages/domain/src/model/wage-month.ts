@@ -203,6 +203,16 @@ export function supplementsOf(
   isHoliday: (on: IsoDate, entry: WageEntry) => boolean,
 ): SupplementRow[] {
   const found = new Map<string, SupplementRow>()
+  // The marks of a day are the same for each of its entries, and worked out once.
+  const instants = new Map<string, number>()
+  const instantOf = (on: IsoDate, minute: number): number => {
+    const key = `${on} ${String(minute)}`
+    const known = instants.get(key) ?? berlinInstant(on, minute).getTime()
+
+    instants.set(key, known)
+
+    return known
+  }
 
   for (const stretch of stretchesOf(entries)) {
     // The work began with its first entry that is no break (section 3b (3) EStG).
@@ -236,6 +246,7 @@ export function supplementsOf(
           rules,
           (day) => isHoliday(day, entry),
           began < on,
+          instantOf,
         )) {
           for (const row of rowsOf(part, entry.emergency, policyOn(on))) {
             const key = [row.kind, row.basisPoints, row.taxFreeBasisPoints].join(' ')
@@ -275,6 +286,7 @@ function partsOf(
   rules: RuleSet,
   isHoliday: (on: IsoDate) => boolean,
   begunBefore: boolean,
+  instantOf: (on: IsoDate, minute: number) => number,
 ): Part[] {
   const rule = (key: string, unit: 'minutes' | 'basis_points') =>
     Number(rules.valueAt(`wage.${key}`, unit, on))
@@ -329,11 +341,11 @@ function partsOf(
     .toSorted((left, right) => left - right)
 
   return marks.slice(0, -1).flatMap((minute, index) => {
-    const start = Math.max(span.start, berlinInstant(on, minute).getTime())
+    const start = Math.max(span.start, instantOf(on, minute))
     const until = marks[index + 1] ?? 1440
     const end = Math.min(
       span.end,
-      (until === 1440 ? berlinInstant(addDays(on, 1), 0) : berlinInstant(on, until)).getTime(),
+      until === 1440 ? instantOf(addDays(on, 1), 0) : instantOf(on, until),
     )
     const minutes = Math.round((end - start) / minuteMs)
 
@@ -458,6 +470,37 @@ function addMonths(on: IsoDate, months: number): IsoDate {
 /** The Monday of the week of a day. */
 const mondayOf = (on: IsoDate): IsoDate => addDays(on, -((weekdayOf(on) + 6) % 7))
 
+/** The days somebody was at a place, in order, each with the day the three months run from, or null. */
+type MealRuns = readonly { readonly on: IsoDate; readonly since: IsoDate | null }[]
+
+function mealRunsAt(visits: readonly SiteVisit[], siteId: string, restart: number): MealRuns {
+  const there = [
+    ...new Set(visits.filter((each) => each.siteId === siteId).map((each) => each.on)),
+  ].toSorted()
+  const perWeek = new Map<IsoDate, number>()
+
+  for (const day of there) {
+    perWeek.set(mondayOf(day), (perWeek.get(mondayOf(day)) ?? 0) + 1)
+  }
+
+  let since: IsoDate | null = null
+  let before: IsoDate | null = null
+
+  return there.map((day) => {
+    if (before !== null && addDays(before, restart) < day) {
+      since = null
+    }
+
+    if (since === null && (perWeek.get(mondayOf(day)) ?? 0) >= 3) {
+      since = day
+    }
+
+    before = day
+
+    return { on: day, since }
+  })
+}
+
 /**
  * Whether the three months of meals at one place are over on a day (section 9
  * (4a) sentences 6 and 7 EStG). They begin in the first week with at least
@@ -469,38 +512,19 @@ export function mealLimitOver(
   siteId: string,
   on: IsoDate,
   rules: RuleSet,
+  /** Kept by whoever asks for many days: the visits of years are gone through once for each place. */
+  known = new Map<string, MealRuns>(),
 ): boolean {
-  const there = [
-    ...new Set(visits.filter((each) => each.siteId === siteId).map((each) => each.on)),
-  ].toSorted()
   const restart = Number(rules.valueAt('wage.meal_restart', 'days', on))
   const months = Number(rules.valueAt('wage.meal_months', 'months', on))
-  const perWeek = new Map<IsoDate, number>()
+  const key = `${siteId} ${String(restart)}`
+  const runs = known.get(key) ?? mealRunsAt(visits, siteId, restart)
 
-  for (const day of there) {
-    perWeek.set(mondayOf(day), (perWeek.get(mondayOf(day)) ?? 0) + 1)
-  }
+  known.set(key, runs)
 
-  let first: IsoDate | null = null
-  let before: IsoDate | null = null
+  const since = runs.findLast((each) => each.on <= on)?.since ?? null
 
-  for (const day of there) {
-    if (day > on) {
-      break
-    }
-
-    if (before !== null && addDays(before, restart) < day) {
-      first = null
-    }
-
-    if (first === null && (perWeek.get(mondayOf(day)) ?? 0) >= 3) {
-      first = day
-    }
-
-    before = day
-  }
-
-  return first !== null && on >= addMonths(first, months)
+  return since !== null && on >= addMonths(since, months)
 }
 
 /**
@@ -514,7 +538,8 @@ export function mealLimitOver(
  * Where the business is the first place of work of the person (section 9 (4)
  * EStG, set for each person), the time there is no time away (section 9 (4a)
  * sentence 3): an entry without a job that is no journey, before the first
- * job or journey of a stretch, after the last, and in between.
+ * job or journey of a stretch, after the last, and in between. A break names
+ * no job; in between it was at the business where the work before or after it was.
  */
 export function awayDaysOf(
   entries: readonly WageEntry[],
@@ -527,6 +552,8 @@ export function awayDaysOf(
 ): AwayDay[] {
   const minutes = new Map<IsoDate, number>()
   const places = new Map<IsoDate, Map<string, number>>()
+  // The places of a day in the order somebody got there and left.
+  const stops = new Map<IsoDate, { siteId: string; from: number; until: number }[]>()
 
   for (const stretch of stretchesOf(entries)) {
     if (!stretch.entries.some((entry) => entry.jobId !== null)) {
@@ -541,8 +568,17 @@ export function awayDaysOf(
       start: Math.min(...out.map((entry) => at(entry.startedAt))),
       end: Math.max(...out.map((entry) => at(entry.endedAt))),
     }
+    const worked = stretch.entries.filter((entry) => entry.kind !== 'break')
+    const besideBusiness = (pause: WageEntry) =>
+      [
+        worked.findLast((entry) => at(entry.startedAt) <= at(pause.startedAt)),
+        worked.find((entry) => at(entry.startedAt) > at(pause.startedAt)),
+      ].some((entry) => entry !== undefined && atBusiness(entry))
     const inside = stretch.entries.filter(
-      (entry) => atBusiness(entry) && entry.kind === 'work' && at(entry.startedAt) < away.end,
+      (entry) =>
+        atBusiness(entry) &&
+        (entry.kind === 'work' || besideBusiness(entry)) &&
+        at(entry.startedAt) < away.end,
     )
     const shares = daysOf(away).map((on) => {
       const from = berlinInstant(on, 0).getTime()
@@ -575,6 +611,10 @@ export function awayDaysOf(
 
         if (entry.siteId !== null && spent > 0) {
           there.set(entry.siteId, (there.get(entry.siteId) ?? 0) + spent)
+          stops.set(on, [
+            ...(stops.get(on) ?? []),
+            { siteId: entry.siteId, from: at(entry.startedAt), until: at(entry.endedAt) },
+          ])
         }
       }
 
@@ -585,15 +625,25 @@ export function awayDaysOf(
   // Where most of a day was spent, or null.
   const placeOf = (on: IsoDate): string | null =>
     [...(places.get(on) ?? [])].toSorted((left, right) => right[1] - left[1])[0]?.[0] ?? null
+  // Where a day began, and where it ended, which is where somebody stays for the night.
+  const firstOf = (on: IsoDate): string | null =>
+    (stops.get(on) ?? []).toSorted((left, right) => left.from - right.from)[0]?.siteId ?? null
+  const lastOf = (on: IsoDate): string | null =>
+    (stops.get(on) ?? []).toSorted((left, right) => right.until - left.until)[0]?.siteId ?? null
   const abroad = new Set(visits.filter((each) => each.abroad).map((each) => each.siteId))
+  const runs = new Map<string, MealRuns>()
   const found: AwayDay[] = []
-  // Away since before the first day: where most of the day before was spent, or
-  // where somebody was last, in the month before at most.
-  let place =
-    placeOf(addDays(days.from, -1)) ??
+  // Away since before the first day: where the day before ended, or where somebody
+  // was last, in the month before at most, of several places that day the one abroad.
+  let stayedAt =
+    lastOf(addDays(days.from, -1)) ??
     visits
       .filter((each) => each.on < days.from && each.on >= addDays(days.from, -31))
-      .toSorted((left, right) => right.on.localeCompare(left.on))[0]?.siteId ??
+      .toSorted(
+        (left, right) =>
+          right.on.localeCompare(left.on) ||
+          Number(right.abroad ?? false) - Number(left.abroad ?? false),
+      )[0]?.siteId ??
     null
 
   for (let on = days.from; on <= days.to; on = addDays(on, 1)) {
@@ -604,7 +654,10 @@ export function awayDaysOf(
     const gone = minutes.get(on) ?? 0
 
     // Nothing recorded between two nights: somebody was where they were before, or goes to.
-    place = placeOf(on) ?? (before ? place : null) ?? (after ? placeOf(addDays(on, 1)) : null)
+    const place =
+      placeOf(on) ?? (before ? stayedAt : null) ?? (after ? firstOf(addDays(on, 1)) : null)
+
+    stayedAt = lastOf(on) ?? place
 
     const enough = Number(rules.valueAt('wage.meal_part_day_after', 'minutes', on))
 
@@ -612,7 +665,7 @@ export function awayDaysOf(
       continue
     }
 
-    const over = (siteId: string) => mealLimitOver(visits, siteId, on, rules)
+    const over = (siteId: string) => mealLimitOver(visits, siteId, on, rules, runs)
     const there = [...(places.get(on) ?? [])]
     // Within a day, the time at a place whose three months are over is no time away (no. 56).
     const limited =

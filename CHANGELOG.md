@@ -35,10 +35,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   zwei steuerfreie Anteile oder teilen sich zwei Zuschläge eine Lohnart, sagt es die Seite, und die CSV-Tabelle nennt
   beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
   bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
-  acht Jahre nach seinem Ende; das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Ein Nachtrag nimmt unter
+  frühestens acht Jahre nach seinem Ende; das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Ein Nachtrag nimmt unter
   der Lohnart zurück, unter der eine Art für seinen Monat zuerst hinausging, ob mit ihm oder mit einem früheren
   Nachtrag, solange das Programm dasselbe ist; hat sich seitdem eine Personal-, Berater- oder Mandantennummer
-  geändert, sagt die Seite das. Zeit ohne Mitarbeiterakte nennt sie auch, wenn die Person vor dem Monat ausgetreten ist. Übergeben, zurückgenommen, ausgezahlt und
+  geändert, sagt die Seite das. Zeit ohne Mitarbeiterakte nennt sie auch, wenn die Person vor dem Monat ausgetreten ist. Geht ein
+  Monat erst mehr als ein Jahr nach seinem Beginn zum ersten Mal hinaus, können Krankheiten daraus schon gelöscht sein
+  und als Arbeitszeit darin stehen; die Seite weist vor der Übergabe darauf hin. Übergeben, zurückgenommen, ausgezahlt und
   heruntergeladen wird nur der Stand, den die Seite zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als
   Nachtrag hinausginge, nimmt die Seite nicht an. Auszahlen, übergeben und zurücknehmen darf nur, wer auch die
   Arbeitszeiten der anderen sieht. Einen Monat, der zu lange her ist, um ihn neu zu übergeben, nimmt die Seite nicht
@@ -55,9 +57,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   heraussuchen. Wie viel der Betrieb zahlt, trägt er unter „Einstellungen“, „Lohnzuschläge“ ein, ab einem Tag und so,
   wie es der Arbeits- oder Tarifvertrag sagt. Was steuerfrei ist, steht mit Fundstelle in einem neuen Regelpaket (§ 3b
   und § 9 Abs. 4a EStG), auch die Grenze von drei Monaten am selben Ort. Übernachtungen trägt das Büro ein, denn aus
-  der Zeiterfassung gehen sie nicht hervor. Ob ein Tag Feiertag ist, sagt das Bundesland des Objekts. Je Person steht
+  der Zeiterfassung gehen sie nicht hervor. Ob ein Tag Feiertag ist, sagt das Bundesland des Objekts; ein gewöhnlicher
+  Sonntag bleibt auch in Hessen ein Sonntag. Je Person steht
   unter „Lohnabrechnung“, ob der Betrieb ihre erste Tätigkeitsstätte ist, vorbelegt mit Ja; dann zählt die Zeit dort
-  nicht als Abwesenheit. Die Auslöse ohne Übernachtung gibt es wie die Pauschale erst ab mehr als acht Stunden
+  nicht als Abwesenheit, samt einer Pause direkt davor oder danach. Die Auslöse ohne Übernachtung gibt es wie die Pauschale erst ab mehr als acht Stunden
   auswärts, und fällt ein Feiertag auf einen Sonntag, zählt der höhere der beiden Zuschläge. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
   Tagen. Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland

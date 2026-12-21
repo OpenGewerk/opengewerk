@@ -340,6 +340,32 @@ describe('the days away', () => {
         work(['2026-10-06', '15:30'], ['2026-10-06', '16:00']),
       ]),
     ).toMatchObject([{ on: '2026-10-06', minutes: 540 }])
+    // A break names no job. Beside work at the business it was there, too; between two
+    // times at a site it was out there, and counts.
+    const pause = { jobId: null, siteId: null, kind: 'break' } as const
+    const noon = (before: boolean) => [
+      work(['2026-10-06', '07:00'], ['2026-10-06', '11:00']),
+      work(['2026-10-06', before ? '11:00' : '11:30'], ['2026-10-06', before ? '11:30' : '12:00'], {
+        jobId: null,
+        siteId: null,
+      }),
+      work(
+        ['2026-10-06', before ? '11:30' : '11:00'],
+        ['2026-10-06', before ? '12:00' : '11:30'],
+        pause,
+      ),
+      work(['2026-10-06', '12:00'], ['2026-10-06', '16:00']),
+    ]
+
+    expect(away(noon(true))).toEqual([])
+    expect(away(noon(false))).toEqual([])
+    expect(
+      away([
+        work(['2026-10-06', '07:00'], ['2026-10-06', '11:00']),
+        work(['2026-10-06', '11:00'], ['2026-10-06', '12:00'], pause),
+        work(['2026-10-06', '12:00'], ['2026-10-06', '16:00']),
+      ]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 540, allowanceCents: 1_400 }])
     // The journey from the business to the site is away already.
     expect(
       away([
@@ -504,6 +530,42 @@ describe('the days away', () => {
         ],
       ).map((each) => each.abroad),
     ).toEqual([false, false])
+    // The other way round it goes on abroad, over the turn of the month and within it,
+    // and a day without an entry before the first place is at that place already.
+    const crossed = (on: string) => [
+      work([on, '07:00'], [on, '14:00']),
+      work([on, '15:00'], [on, '16:00'], { siteId: 's-9' }),
+    ]
+    const abroadOn = (on: string) => [
+      { siteId: 's-9', on: day(on), abroad: true },
+      { siteId: 's-1', on: day(on) },
+    ]
+
+    expect(
+      away(crossed('2026-09-30'), ['2026-09-30', '2026-10-01'], {}, abroadOn('2026-09-30')).map(
+        (each) => [each.on, each.abroad],
+      ),
+    ).toEqual([
+      ['2026-10-01', true],
+      ['2026-10-02', true],
+    ])
+    expect(
+      away(crossed('2026-10-06'), ['2026-10-05', '2026-10-06'], {}, abroadOn('2026-10-06')).map(
+        (each) => [each.on, each.abroad],
+      ),
+    ).toEqual([
+      ['2026-10-05', false],
+      ['2026-10-06', true],
+      ['2026-10-07', true],
+    ])
+    // Read out of the visits alone, the place abroad counts, in whatever order they come.
+    for (const visits of [abroadOn('2026-09-29'), abroadOn('2026-09-29').toReversed()]) {
+      expect(days(visits).map(([on, , elsewhere]) => [on, elsewhere])).toEqual([
+        ['2026-10-01', true],
+        ['2026-10-02', true],
+      ])
+    }
+
     // On that day itself an hour of work abroad decides, also where the day ends at home.
     expect(
       away(

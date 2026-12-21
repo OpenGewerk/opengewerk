@@ -135,6 +135,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -228,7 +229,7 @@ describe('what a month tells the payroll', () => {
     })
     shown(<PayrollPanel month="2026-11" />)
     expect((await screen.findByText(/keine Mitarbeiterakte/)).textContent).toContain(
-      'Moritz Kohm mit 12:00 Std.. Wer Lohn bekommt, braucht eine unter Mitarbeiter, und ihr Austritt darf nicht vor dem Monat liegen.',
+      'Moritz Kohm (12:00 Std.). Wer Lohn bekommt, braucht eine unter Mitarbeiter, und ihr Austritt darf nicht vor dem Monat liegen.',
     )
     expect(
       screen.getByRole<HTMLButtonElement>('button', { name: 'Monat übergeben' }).disabled,
@@ -244,7 +245,6 @@ describe('what a month tells the payroll', () => {
     expect(
       (await screen.findByRole<HTMLButtonElement>('button', { name: 'Monat übergeben' })).disabled,
     ).toBe(false)
-    vi.useRealTimers()
   })
 
   it('waits for what is missing, and says where it is entered', async () => {
@@ -372,6 +372,23 @@ describe('overtime', () => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
         ['/payroll/months/2026-11/people/p-1/payout', { minutes: 60, seen: 90 }],
       ])
+    })
+  })
+
+  it('can still be taken back of somebody who has no account of time any more', async () => {
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      people: open.people.map((each) => ({ ...each, balanceMinutes: null, payoutMinutes: 90 })),
+    })
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+
+    await user.clear(await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen'))
+    expect(screen.getByText(/Ein Zeitkonto gibt es hier nicht mehr/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() => {
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 90 }])
     })
   })
 

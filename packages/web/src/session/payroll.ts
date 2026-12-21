@@ -69,8 +69,10 @@ export function payrollMonth(month: string): Promise<PayrollMonth> {
   return request(`/payroll/months/${month}`)
 }
 
-/** Pays overtime of a month out; nothing leaves all of it on the account. */
-/** Paid out as the page showed it: `seen` is the minutes it showed, so nothing set meanwhile is set over. */
+/**
+ * Pays overtime of a month out; nothing leaves all of it on the account. `seen` is
+ * the minutes the page showed, so that nothing set meanwhile is set over.
+ */
 export function setPayout(
   month: string,
   personId: string,
