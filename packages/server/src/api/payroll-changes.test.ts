@@ -90,6 +90,15 @@ async function business(
     return { ...(answer.body as Body), text: answer.text }
   }
 
+  /** When the handover of a month was, as the page shows it and its links name it. */
+  const shownAt = async (of: string): Promise<string> =>
+    encodeURIComponent(
+      String(
+        ((await call('get', `/payroll/months/${of}`, 200)) as { exported?: { at?: string } })
+          .exported?.at,
+      ),
+    )
+
   await admin.query('insert into tenants (id, name) values ($1, $2)', [id, 'Elektro Nord GmbH'])
   await admin.query('insert into auth_users (id, name, email) values ($1, $2, $3)', [
     user,
@@ -177,11 +186,14 @@ async function business(
           .exported?.at,
       }),
     file: async (of: string, name: string) =>
-      String((await call('get', `/payroll/months/${of}/files/${name}`, 200)).text).split('\r\n'),
+      String(
+        (await call('get', `/payroll/months/${of}/files/${name}?at=${await shownAt(of)}`, 200))
+          .text,
+      ).split('\r\n'),
     /** A file as its bytes, for the code page it goes out in. */
     bytes: async (of: string, name: string): Promise<Buffer> => {
       const answer = await request(app.getHttpServer())
-        .get(`/payroll/months/${of}/files/${name}`)
+        .get(`/payroll/months/${of}/files/${name}?at=${await shownAt(of)}`)
         .set('x-test-identity', owner)
         .buffer(true)
         .parse(binary)
@@ -394,6 +406,7 @@ describe('somebody who left', () => {
     await of.out('2026-09')
     await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
       minutes: 360,
+      seen: 0,
     })
 
     const { person } = await of.month('2026-10')
@@ -562,7 +575,10 @@ describe('the hours', () => {
 
     expect(short(person?.lines)).toEqual([['work', null, 22 * 480, 0]])
     expect(person?.balanceMinutes).toBeNull()
-    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, { minutes: 60 })
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
+      minutes: 60,
+      seen: 0,
+    })
   })
 
   it('of the account are paid out once, also in an earlier month after a later one', async () => {
@@ -581,8 +597,11 @@ describe('the hours', () => {
       }
     }
 
-    const payout = (month: string, minutes: number, status = 204) =>
-      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, { minutes })
+    const payout = (month: string, minutes: number, status = 204, seen = 0) =>
+      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, {
+        minutes,
+        seen,
+      })
 
     await payout('2026-10', 300)
     await payout('2026-09', 61, 422)
@@ -591,11 +610,11 @@ describe('the hours', () => {
     // At the same time only one of two gets the same hours, also where no
     // settings are there that would hold them apart.
     await admin.query('delete from payroll_settings where tenant_id = $1', [of.id])
-    await payout('2026-09', 0)
-    await payout('2026-10', 0)
+    await payout('2026-09', 0, 204, 60)
+    await payout('2026-10', 0, 204, 300)
 
     const first = heldOpen(database, of.id, (tx) =>
-      setPayout(tx, of.id, '2026-09', of.person, 360, '2026-12-09' as IsoDate),
+      setPayout(tx, of.id, '2026-09', of.person, 360, 0, '2026-12-09' as IsoDate),
     )
 
     await first.open
@@ -616,7 +635,10 @@ describe('the hours', () => {
   it('paid out of a month go out with it, before any later month', async () => {
     const of = await business({ from: '2026-09-28' })
     const payout = (month: string, minutes: number, status = 204) =>
-      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, { minutes })
+      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, {
+        minutes,
+        seen: 0,
+      })
 
     for (const day of ['28', '29', '30']) {
       await of.worked(`2026-09-${day} 07:00`, `2026-09-${day} 17:00`)
@@ -640,7 +662,10 @@ describe('the hours', () => {
     await of.worked('2026-06-06 08:00', '2026-06-06 18:00')
     await of.absent('vacation', '2026-06-01', '2026-06-30')
     await admin.query("update people set left_on = '2026-06-30' where id = $1", [of.person])
-    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, { minutes: 60 })
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
+      minutes: 60,
+      seen: 0,
+    })
     expect(short((await of.month('2026-10')).person?.lines)).toEqual([['overtime', null, 60, 0]])
   })
 
@@ -659,6 +684,7 @@ describe('the hours', () => {
         (
           await of.call('put', `/payroll/months/2026-01/people/${of.person}/payout`, 422, {
             minutes: 60,
+            seen: 0,
           })
         ).message,
       ),
@@ -667,8 +693,11 @@ describe('the hours', () => {
 
   it('are not paid out of a month the payroll hears nothing of any more', async () => {
     const of = await business({ from: '2025-09-01' })
-    const payout = (month: string, status: number) =>
-      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, { minutes: 60 })
+    const payout = (month: string, status: number, seen = 0) =>
+      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, {
+        minutes: 60,
+        seen,
+      })
 
     await of.worked('2025-09-06 08:00', '2025-09-06 18:00')
     await admin.query(
@@ -684,6 +713,6 @@ describe('the hours', () => {
     await payout('2025-11', 204)
     // And a year after its month went out.
     vi.setSystemTime(new Date('2026-11-01T10:00:00Z'))
-    await payout('2025-11', 422)
+    await payout('2025-11', 422, 60)
   })
 })

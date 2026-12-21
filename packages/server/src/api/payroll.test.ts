@@ -232,10 +232,15 @@ describe('a month', () => {
 
     const payout = `/payroll/months/2026-09/people/${jonas}/payout`
 
-    await call('put', payout, 422, { minutes: 241 })
-    await call('put', payout, 204, { minutes: 240 })
+    await call('put', payout, 422, { minutes: 241, seen: 0 })
+    await call('put', payout, 204, { minutes: 240, seen: 0 })
     // Set again it replaces the first, and does not add to it.
-    await call('put', payout, 204, { minutes: 180 })
+    await call('put', payout, 204, { minutes: 180, seen: 240 })
+    // A page that showed what was before is not set over what was set meanwhile, nor one that says nothing.
+    expect(sentence(await call('put', payout, 422, { minutes: 120, seen: 240 }))).toBe(
+      'Die Auszahlung wurde inzwischen geändert. Bitte die Seite neu laden.',
+    )
+    await call('put', payout, 422, { minutes: 120 })
 
     const { person } = await month('2026-09')
 
@@ -268,7 +273,10 @@ describe('a month', () => {
     expect(sentence(await call('post', '/payroll/months/2024-12/export', 422))).toContain(
       'zu lange her',
     )
-    await call('put', `/payroll/months/2024-12/people/${jonas}/payout`, 422, { minutes: 0 })
+    await call('put', `/payroll/months/2024-12/people/${jonas}/payout`, 422, {
+      minutes: 0,
+      seen: 0,
+    })
     await call('post', '/payroll/months/2026-13/export', 422)
     await call('post', '/payroll/months/2026-09/export', 204, {
       version: (await month('2026-09')).version,
@@ -286,8 +294,9 @@ describe('a month', () => {
   })
 
   it('is read as a file, in the code page DATEV reads', async () => {
+    const shown = encodeURIComponent(String((await month('2026-09')).exported?.at))
     const answer = await request(app.getHttpServer())
-      .get('/payroll/months/2026-09/files/LODAS_17_2026-09.txt')
+      .get(`/payroll/months/2026-09/files/LODAS_17_2026-09.txt?at=${shown}`)
       .set('x-test-identity', office)
 
     expect(answer.status).toBe(200)
@@ -295,25 +304,23 @@ describe('a month', () => {
     expect(answer.headers['content-disposition']).toContain('LODAS_17_2026-09.txt')
     expect(answer.text).toContain('1;01.09.2026;1001;440;1;32,00;\r\n')
     expect(answer.text).toContain('1;01.09.2026;1001;441;1;3,00;\r\n')
-    await call('get', '/payroll/months/2026-09/files/other.txt', 404)
+    await call('get', `/payroll/months/2026-09/files/other.txt?at=${shown}`, 404)
     // A link of a handover that is gone finds no file, also where the name is the same.
     await call(
       'get',
       '/payroll/months/2026-09/files/LODAS_17_2026-09.txt?at=2026-01-01T00%3A00%3A00.000Z',
       404,
     )
-    await call(
-      'get',
-      `/payroll/months/2026-09/files/LODAS_17_2026-09.txt?at=${encodeURIComponent(String((await month('2026-09')).exported?.at))}`,
-      200,
-    )
+    // Nor does one that names no handover.
+    await call('get', '/payroll/months/2026-09/files/LODAS_17_2026-09.txt', 404)
     await call('get', '/payroll/months/2026-10/files/LODAS_17_2026-10.txt', 404)
   })
 
   it('that went out is the same file once the program and the numbers are others', async () => {
+    const shown = encodeURIComponent(String((await month('2026-09')).exported?.at))
     const file = () =>
       request(app.getHttpServer())
-        .get('/payroll/months/2026-09/files/LODAS_17_2026-09.txt')
+        .get(`/payroll/months/2026-09/files/LODAS_17_2026-09.txt?at=${shown}`)
         .set('x-test-identity', office)
         .expect(200)
     const { text } = await file()
@@ -371,7 +378,9 @@ describe('a month', () => {
     expect(await told('2026-11')).toEqual([])
 
     const file = await request(app.getHttpServer())
-      .get('/payroll/months/2026-10/files/LODAS_17_2026-10.txt')
+      .get(
+        `/payroll/months/2026-10/files/LODAS_17_2026-10.txt?at=${encodeURIComponent(String((await month('2026-10')).exported?.at))}`,
+      )
       .set('x-test-identity', office)
 
     expect(file.text).toContain('2;01.10.2026;01.09.2026;1001;440;1;-8,00;\r\n')
@@ -429,6 +438,16 @@ describe('who may', () => {
 
     await call('get', '/payroll/months/2026-09', 403, {}, keeper)
     await call('get', '/payroll/months/2026-09/files/LODAS_17_2026-09.txt', 403, {}, keeper)
+    // Nor does it pay out, send or take back what comes of them.
+    await call(
+      'put',
+      `/payroll/months/2026-09/people/${jonas}/payout`,
+      403,
+      { minutes: 0, seen: 0 },
+      keeper,
+    )
+    await call('post', '/payroll/months/2026-10/export', 403, {}, keeper)
+    await call('delete', '/payroll/months/2026-09/export', 403, {}, keeper)
 
     for (const who of [technician, reader]) {
       await call('get', '/payroll/settings', 403, {}, who)

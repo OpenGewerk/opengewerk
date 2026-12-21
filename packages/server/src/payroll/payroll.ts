@@ -666,14 +666,14 @@ export async function payrollFileOf(
   month: string,
   name: string,
   today: IsoDate,
-  /** The handover the page showed: one taken back and made anew meanwhile is another. */
-  at?: unknown,
+  /** The handover the page showed: one taken back and made anew meanwhile is another, and a link without it finds nothing. */
+  at: unknown,
 ): Promise<PayrollFile | null> {
   const { view, settings, people: listed } = await workedOut(tx, month, today)
 
   return settings === null ||
     view.exported?.files.includes(name) !== true ||
-    (at !== undefined && at !== view.exported.at)
+    at !== view.exported.at
     ? null
     : (payrollFiles(settings, month, listed).find((each) => each.name === name) ?? null)
 }
@@ -815,6 +815,8 @@ export async function setPayout(
   month: string,
   personId: string,
   minutes: unknown,
+  /** The minutes the page showed paid out: what another set meanwhile is not set over. */
+  seen: unknown,
   today: IsoDate,
 ): Promise<void> {
   const days = daysOfMonth(month)
@@ -862,6 +864,16 @@ export async function setPayout(
     }
   }
 
+  const own = and(eq(overtimePayouts.personId, person.id), eq(overtimePayouts.month, days.from))
+  const [kept] = await tx
+    .select({ minutes: overtimePayouts.minutes })
+    .from(overtimePayouts)
+    .where(own)
+
+  if (seen !== (kept?.minutes ?? 0)) {
+    throw new PayrollRefused('Die Auszahlung wurde inzwischen geändert. Bitte die Seite neu laden.')
+  }
+
   const paid = await tx
     .select({ month: overtimePayouts.month, minutes: overtimePayouts.minutes })
     .from(overtimePayouts)
@@ -896,7 +908,6 @@ export async function setPayout(
         .reduce((sum, other) => sum + other.minutes, 0)
     )
   })
-  const own = and(eq(overtimePayouts.personId, person.id), eq(overtimePayouts.month, days.from))
   const problem = payoutProblem(minutes, Math.min(...left))
 
   if (problem !== null) {

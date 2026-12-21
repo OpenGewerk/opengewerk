@@ -68,10 +68,16 @@ export function payrollMonth(month: string): Promise<PayrollMonth> {
 }
 
 /** Pays overtime of a month out; nothing leaves all of it on the account. */
-export function setPayout(month: string, personId: string, minutes: number): Promise<unknown> {
+/** Paid out as the page showed it: `seen` is the minutes it showed, so nothing set meanwhile is set over. */
+export function setPayout(
+  month: string,
+  personId: string,
+  minutes: number,
+  seen: number,
+): Promise<unknown> {
   return request(`/payroll/months/${month}/people/${encodeURIComponent(personId)}/payout`, {
     method: 'PUT',
-    body: JSON.stringify({ minutes }),
+    body: JSON.stringify({ minutes, seen }),
   })
 }
 

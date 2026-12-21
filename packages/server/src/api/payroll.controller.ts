@@ -129,9 +129,20 @@ export class PayrollController {
     @Param('personId') personId: string,
     @Body() body: Readonly<Record<string, unknown>>,
   ) {
+    // Paid out is out of the hours of others, which this reads.
+    readsTime(identity)
+
     await answered(() =>
       this.database.forTenant(identity, (tx) =>
-        setPayout(tx, identity.tenantId, month, personId, body['minutes'], todayInGermany()),
+        setPayout(
+          tx,
+          identity.tenantId,
+          month,
+          personId,
+          body['minutes'],
+          body['seen'],
+          todayInGermany(),
+        ),
       ),
     )
   }
@@ -144,6 +155,8 @@ export class PayrollController {
     @Param('month') month: string,
     @Body() body: Readonly<Record<string, unknown>> | undefined,
   ) {
+    readsTime(identity)
+
     await answered(() =>
       this.database.forTenant(identity, (tx) =>
         exportPayroll(tx, identity.tenantId, month, todayInGermany(), body?.version),
@@ -159,6 +172,8 @@ export class PayrollController {
     @Param('month') month: string,
     @Body() body: Readonly<Record<string, unknown>> | undefined,
   ) {
+    readsTime(identity)
+
     await answered(() =>
       this.database.forTenant(identity, (tx) => withdrawPayroll(tx, month, body?.at)),
     )

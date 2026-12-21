@@ -355,7 +355,7 @@ function Payout({
     setProblem(null)
 
     try {
-      await setPayout(month, person.personId, minutes)
+      await setPayout(month, person.personId, minutes, person.payoutMinutes)
       // The field waits for the month read anew, which shows the value kept,
       // so that nothing typed in the meantime is taken over by it.
       await Promise.all([

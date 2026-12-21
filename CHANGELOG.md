@@ -28,8 +28,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
   acht Jahre nach seinem Ende; das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Ein Nachtrag nimmt unter
   der Lohnart zurück, mit der sein Monat hinausging, solange das Programm dasselbe ist; hat sich seitdem eine
-  Personal-, Berater- oder Mandantennummer geändert, sagt die Seite das. Übergeben und zurückgenommen wird nur der Stand, den die Seite
-  zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als Nachtrag hinausginge, nimmt die Seite nicht an. Die
+  Personal-, Berater- oder Mandantennummer geändert, sagt die Seite das. Übergeben, zurückgenommen, ausgezahlt und
+  heruntergeladen wird nur der Stand, den die Seite zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als
+  Nachtrag hinausginge, nimmt die Seite nicht an. Auszahlen, übergeben und zurücknehmen darf nur, wer auch die
+  Arbeitszeiten der anderen sieht. Eine Auszahlung aus einem Monat, der noch nicht übergeben ist, hält jeden späteren
+  Monat auf, bis er hinausgeht; liegt er bis zum Ende des folgenden Jahres, geht er nicht mehr hinaus, und die
+  Auszahlung muss das Büro der Kanzlei selbst sagen. Die
   Migration 0203 bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
   zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll.
 - Lohnvorbereitung: Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347). Unter „Lohnvorbereitung“ stehen

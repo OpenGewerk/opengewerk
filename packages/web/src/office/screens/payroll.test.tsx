@@ -320,9 +320,26 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270 }],
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0 }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0 }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 0 }],
       ])
+    })
+  })
+  it('names the payout it showed, so that one set meanwhile is not set over', async () => {
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 90 })),
+    })
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    await user.clear(field)
+    await user.type(field, '2')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() => {
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 90 }])
     })
   })
 })
