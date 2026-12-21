@@ -127,7 +127,9 @@ function scaleOf(lines: readonly TableLine[], per: PriceBase | null): MetalScale
   const steps = lines
     .map(({ fromEuros, toEuros, cents }) => ({ fromEuros, toEuros, cents }))
     .toSorted((left, right) => left.fromEuros - right.fromEuros)
-  const apart = steps.every((step, at) => at === 0 || (steps[at - 1]?.toEuros ?? 0) <= step.fromEuros)
+  const apart = steps.every(
+    (step, at) => at === 0 || (steps[at - 1]?.toEuros ?? 0) <= step.fromEuros,
+  )
 
   return apart && lines.every((line) => line.kilograms === first.kilograms)
     ? { kilograms: first.kilograms, per, steps }

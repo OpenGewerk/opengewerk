@@ -2,7 +2,16 @@ import { metalLimits, metals, priceBases, scaleLimits } from '@opengewerk/domain
 import { primaryId, reference, tenantIsolation, timestamps } from '@opengewerk/platform-server'
 import { tenantColumn } from '@opengewerk/platform-server/schema'
 import { sql } from 'drizzle-orm'
-import { check, date, foreignKey, integer, pgEnum, pgTable, smallint, unique } from 'drizzle-orm/pg-core'
+import {
+  check,
+  date,
+  foreignKey,
+  integer,
+  pgEnum,
+  pgTable,
+  smallint,
+  unique,
+} from 'drizzle-orm/pg-core'
 
 import { supplierArticles } from './articles.js'
 import { suppliers } from './stock.js'
