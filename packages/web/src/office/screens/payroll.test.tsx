@@ -330,7 +330,8 @@ describe('overtime', () => {
     const kept = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
 
     expect(kept).toHaveProperty('value', '4:30')
-
+    // Emptied and read anew, the month shows nothing paid out.
+    answers.set('/payroll/months/2026-11', open)
     await user.clear(kept)
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
@@ -339,7 +340,15 @@ describe('overtime', () => {
         ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 270 }],
       ])
     })
+    await waitFor(() => {
+      expect(kept.isConnected).toBe(false)
+    })
+    expect(await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')).toHaveProperty(
+      'value',
+      '',
+    )
   })
+
   it('names the payout it showed, so that one set meanwhile is not set over', async () => {
     answers.set('/payroll/months/2026-11', {
       ...open,

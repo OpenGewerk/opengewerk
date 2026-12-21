@@ -36,7 +36,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Eine Auszahlung aus einem Monat, der noch nicht übergeben ist, hält jeden späteren
   Monat auf, bis er hinausgeht; liegt er bis zum Ende des folgenden Jahres, geht er nicht mehr hinaus, und die
   Auszahlung muss das Büro der Kanzlei selbst sagen. Ebenso eine Auszahlung aus einem übergebenen Monat, wenn der nächste Monat so lange liegen
-  bleibt, dass ihr Nachtrag erst nach dem Ende des folgenden Jahres hinausginge. Die
+  bleibt, dass ihr Nachtrag erst mehr als ein Jahr nach dem Beginn ihres Monats hinausginge. Die
   Migration 0203 bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
   zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll.
 - Lohnvorbereitung: Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347). Unter „Lohnvorbereitung“ stehen

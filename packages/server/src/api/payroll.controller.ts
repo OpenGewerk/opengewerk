@@ -134,15 +134,7 @@ export class PayrollController {
 
     await answered(() =>
       this.database.forTenant(identity, (tx) =>
-        setPayout(
-          tx,
-          identity.tenantId,
-          month,
-          personId,
-          body['minutes'],
-          body['seen'],
-          todayInGermany(),
-        ),
+        setPayout(tx, identity.tenantId, month, personId, body['minutes'], body['seen']),
       ),
     )
   }
@@ -159,7 +151,7 @@ export class PayrollController {
 
     await answered(() =>
       this.database.forTenant(identity, (tx) =>
-        exportPayroll(tx, identity.tenantId, month, todayInGermany(), body?.version),
+        exportPayroll(tx, identity.tenantId, month, body?.version),
       ),
     )
   }

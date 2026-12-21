@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { IsoDate, TenantId } from '@opengewerk/domain'
+import type { TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -615,7 +615,7 @@ describe('the hours', () => {
     await payout('2026-10', 0, 204, 300)
 
     const first = heldOpen(database, of.id, (tx) =>
-      setPayout(tx, of.id, '2026-09', of.person, 360, 0, '2026-12-09' as IsoDate),
+      setPayout(tx, of.id, '2026-09', of.person, 360, 0),
     )
 
     await first.open

@@ -696,11 +696,13 @@ export async function exportPayroll(
   tx: TenantTransaction,
   tenantId: TenantId,
   month: string,
-  today: IsoDate,
   /** What the page showed before it was handed over, or nothing from elsewhere. */
   version?: unknown,
 ): Promise<void> {
   await holdExports(tx)
+
+  // The day is read once the lock is held, which may have taken past midnight.
+  const today = todayInGermany()
 
   const {
     view,
@@ -830,12 +832,17 @@ export async function setPayout(
   minutes: unknown,
   /** The minutes the page showed paid out: what another set meanwhile is not set over. */
   seen: unknown,
-  today: IsoDate,
 ): Promise<void> {
   const days = daysOfMonth(month)
   // Two payouts of one person follow each other; a row that only points to the
   // person, an export or a leave, waits for neither.
   const person = await personHere(tx, personId, 'no key update')
+
+  // What is paid out has to go out: with its own month, or as a change to it.
+  // The day is read once the lock is held, which may have taken past midnight.
+  await holdExports(tx)
+
+  const today = todayInGermany()
 
   if (days.to >= today) {
     throw new PayrollRefused('Dieser Monat läuft noch. Ausgezahlt wird, wenn er vorbei ist.')
@@ -844,9 +851,6 @@ export async function setPayout(
   if (tooLongAgo(month, today)) {
     throw new PayrollRefused(longAgo)
   }
-
-  // What is paid out has to go out: with its own month, or as a change to it.
-  await holdExports(tx)
 
   const later = await tx
     .select({ month: payrollExports.month })
