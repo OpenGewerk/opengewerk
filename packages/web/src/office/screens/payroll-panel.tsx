@@ -204,7 +204,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
             {exported.files.map((name) => (
               <ButtonLink
                 key={name}
-                href={payrollFileAddress(view.month, name)}
+                href={payrollFileAddress(view.month, name, exported.at)}
                 download
                 icon={Download}
               >

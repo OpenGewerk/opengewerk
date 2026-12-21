@@ -266,7 +266,7 @@ describe('what a month tells the payroll', () => {
     shown(<PayrollPanel month="2026-11" />)
     expect(
       (await screen.findByRole('link', { name: 'LODAS_17_2026-11.txt' })).getAttribute('href'),
-    ).toBe('/payroll/months/2026-11/files/LODAS_17_2026-11.txt')
+    ).toBe('/payroll/months/2026-11/files/LODAS_17_2026-11.txt?at=2026-12-02T09%3A00%3A00Z')
     expect(screen.queryByLabelText(/Überstunden von/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Übergabe zurücknehmen' })).toBeNull()
     cleanup()

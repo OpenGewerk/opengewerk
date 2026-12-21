@@ -666,10 +666,14 @@ export async function payrollFileOf(
   month: string,
   name: string,
   today: IsoDate,
+  /** The handover the page showed: one taken back and made anew meanwhile is another. */
+  at?: unknown,
 ): Promise<PayrollFile | null> {
   const { view, settings, people: listed } = await workedOut(tx, month, today)
 
-  return settings === null || view.exported?.files.includes(name) !== true
+  return settings === null ||
+    view.exported?.files.includes(name) !== true ||
+    (at !== undefined && at !== view.exported.at)
     ? null
     : (payrollFiles(settings, month, listed).find((each) => each.name === name) ?? null)
 }

@@ -9,6 +9,7 @@ import {
   Param,
   Post,
   Put,
+  Query,
   Res,
   UnprocessableEntityException,
 } from '@nestjs/common'
@@ -169,13 +170,14 @@ export class PayrollController {
     @CurrentIdentity() identity: RequestIdentity,
     @Param('month') month: string,
     @Param('name') name: string,
+    @Query('at') at: unknown,
     @Res() response: Response,
   ) {
     readsTime(identity)
 
     const file = await answered(() =>
       this.database.readingTenant(identity, (tx) =>
-        payrollFileOf(tx, month, name, todayInGermany()),
+        payrollFileOf(tx, month, name, todayInGermany(), at),
       ),
     )
 

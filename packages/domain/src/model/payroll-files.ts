@@ -224,8 +224,27 @@ export function payrollNotes(
   settings: PayrollSettings | null,
   people: readonly PayrollPerson[],
 ): string[] {
-  if (settings === null || settings.program === 'csv') {
+  if (settings === null) {
     return []
+  }
+
+  // Told under today's numbers: where they were others then, somebody says so.
+  const shown = (month: string) => `${month.slice(5)}/${month.slice(0, 4)}`
+  const renumbered = people.flatMap((person) =>
+    person.corrections.flatMap((correction) => {
+      const then = correction.wentOutWith?.personnelNumber ?? null
+
+      return then === null || then === person.personnelNumber
+        ? []
+        : [
+            `${person.name} hatte ${shown(correction.month)} die Personalnummer ${String(then)}, heute ${person.personnelNumber === null ? 'keine' : String(person.personnelNumber)}. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.`,
+          ]
+    }),
+  )
+
+  // A table names every line with its share and its number, the rest is for DATEV.
+  if (settings.program === 'csv') {
+    return renumbered
   }
 
   const cleared =
@@ -287,19 +306,6 @@ export function payrollNotes(
     ]
   })
 
-  // Told under today's numbers: where they were others then, somebody says so.
-  const shown = (month: string) => `${month.slice(5)}/${month.slice(0, 4)}`
-  const renumbered = people.flatMap((person) =>
-    person.corrections.flatMap((correction) => {
-      const then = correction.wentOutWith?.personnelNumber ?? null
-
-      return then === null || then === person.personnelNumber
-        ? []
-        : [
-            `${person.name} hatte ${shown(correction.month)} die Personalnummer ${String(then)}, heute ${person.personnelNumber === null ? 'keine' : String(person.personnelNumber)}. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.`,
-          ]
-    }),
-  )
   const moved = new Map<string, string>()
 
   for (const correction of people.flatMap((person) => person.corrections)) {

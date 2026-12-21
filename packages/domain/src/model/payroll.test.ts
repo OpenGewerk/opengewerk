@@ -516,6 +516,18 @@ describe('what is missing before a month goes out', () => {
       expect.stringContaining('Zuschlag Nacht steht mit mehreren Sätzen darin (25 %, 30 %)'),
     ])
     expect(payrollNotes({ ...settings, program: 'csv' }, [two])).toEqual([])
+    // A personnel number changed since is told for a table as well.
+    expect(
+      payrollNotes({ ...settings, program: 'csv' }, [
+        {
+          ...anna,
+          corrections: anna.corrections.map((each) => ({
+            ...each,
+            wentOutWith: { personnelNumber: 1_000, adviserNumber: null, clientNumber: null },
+          })),
+        },
+      ]),
+    ).toEqual([expect.stringContaining('hatte 10/2026 die Personalnummer 1000, heute 1001')])
   })
 
   it('is no share of two kinds under the number their month went out with, nor a number changed since', () => {

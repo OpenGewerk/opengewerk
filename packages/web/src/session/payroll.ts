@@ -89,7 +89,7 @@ export function withdrawPayroll(month: string, at: string): Promise<unknown> {
   })
 }
 
-/** Where a file of a month that went out is, a download. */
-export function payrollFileAddress(month: string, name: string): string {
-  return `/payroll/months/${month}/files/${encodeURIComponent(name)}`
+/** Where a file of a month that went out is, a download of the handover the page shows. */
+export function payrollFileAddress(month: string, name: string, at: string): string {
+  return `/payroll/months/${month}/files/${encodeURIComponent(name)}?at=${encodeURIComponent(at)}`
 }

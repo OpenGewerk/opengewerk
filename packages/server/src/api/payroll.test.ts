@@ -296,6 +296,17 @@ describe('a month', () => {
     expect(answer.text).toContain('1;01.09.2026;1001;440;1;32,00;\r\n')
     expect(answer.text).toContain('1;01.09.2026;1001;441;1;3,00;\r\n')
     await call('get', '/payroll/months/2026-09/files/other.txt', 404)
+    // A link of a handover that is gone finds no file, also where the name is the same.
+    await call(
+      'get',
+      '/payroll/months/2026-09/files/LODAS_17_2026-09.txt?at=2026-01-01T00%3A00%3A00.000Z',
+      404,
+    )
+    await call(
+      'get',
+      `/payroll/months/2026-09/files/LODAS_17_2026-09.txt?at=${encodeURIComponent(String((await month('2026-09')).exported?.at))}`,
+      200,
+    )
     await call('get', '/payroll/months/2026-10/files/LODAS_17_2026-10.txt', 404)
   })
 
@@ -378,7 +389,13 @@ describe('a month', () => {
   })
 
   it('is taken back only as the last one, and its changes are open again', async () => {
-    await call('delete', '/payroll/months/2026-09/export', 422)
+    expect(
+      sentence(
+        await call('delete', '/payroll/months/2026-09/export', 422, {
+          at: (await month('2026-09')).exported?.at,
+        }),
+      ),
+    ).toBe('Zurücknehmen lässt sich nur der zuletzt übergebene Monat.')
     await call('delete', '/payroll/months/2026-10/export', 204, {
       at: (await month('2026-10')).exported?.at,
     })
