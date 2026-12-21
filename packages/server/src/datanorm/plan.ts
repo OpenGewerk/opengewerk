@@ -1,14 +1,15 @@
 import {
   articleLimits,
-  type Copper,
   type ImportPrice,
   type ImportSample,
   type ImportSummary,
   importSummaryLimits,
+  isScale,
   type IsoDate,
   type LineUnit,
   markupOf,
   type Metal,
+  type MetalContent,
   metals,
   type PriceBase,
   priceCentsMax,
@@ -82,7 +83,7 @@ export interface HeldLink {
   readonly articleId: string
   readonly supplierNumber: string
   readonly discountGroup: string | null
-  readonly metals: ReadonlyMap<Metal, Copper>
+  readonly metals: ReadonlyMap<Metal, MetalContent>
   /** Whether the supplier is the article's main supplier, whose purchase price makes the selling price. */
   readonly main: boolean
 }
@@ -136,14 +137,14 @@ export interface NewLink {
 /** One metal of a link, as an import writes it. */
 export interface LinkMetal {
   readonly metal: Metal
-  readonly content: Copper
+  readonly content: MetalContent
 }
 
 /** A metal of a link written anew, or taken away where its content is null. */
 export interface ChangedMetal {
   readonly linkId: string
   readonly metal: Metal
-  readonly content: Copper | null
+  readonly content: MetalContent | null
 }
 
 export interface NewPrice {
@@ -211,15 +212,29 @@ function heldPriceOf(held: HeldPrice | undefined): ImportPrice | null {
   return held === undefined ? null : { cents: held.cents, priceBase: held.priceBase }
 }
 
-function sameMetal(held: Copper | undefined, offered: Copper | null): boolean {
-  return (
-    (held ?? null)?.baseEuros === offered?.baseEuros &&
-    (held ?? null)?.gramsPerThousand === offered?.gramsPerThousand
+/** What a metal says, as one text: base and weight, or each line of a table from the lowest on. */
+function metalKey(content: MetalContent | null | undefined): string | null {
+  if (content === null || content === undefined) {
+    return null
+  }
+
+  return JSON.stringify(
+    isScale(content)
+      ? [
+          content.kilograms,
+          content.per,
+          content.steps.map((step) => [step.fromEuros, step.toEuros, step.cents]),
+        ]
+      : [content.baseEuros, content.gramsPerThousand],
   )
 }
 
+function sameMetal(held: MetalContent | undefined, offered: MetalContent | null): boolean {
+  return metalKey(held) === metalKey(offered)
+}
+
 /** The metals the delivery states for a new link, without those it says it has none of. */
-function linkMetals(offered: ReadonlyMap<Metal, Copper | null>): LinkMetal[] {
+function linkMetals(offered: ReadonlyMap<Metal, MetalContent | null>): LinkMetal[] {
   return [...offered].flatMap(([metal, content]) => (content === null ? [] : [{ metal, content }]))
 }
 

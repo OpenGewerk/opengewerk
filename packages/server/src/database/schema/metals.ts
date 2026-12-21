@@ -1,8 +1,8 @@
-import { metalLimits, metals } from '@opengewerk/domain'
+import { metalLimits, metals, priceBases, scaleLimits } from '@opengewerk/domain'
 import { primaryId, reference, tenantIsolation, timestamps } from '@opengewerk/platform-server'
 import { tenantColumn } from '@opengewerk/platform-server/schema'
 import { sql } from 'drizzle-orm'
-import { check, date, foreignKey, integer, pgEnum, pgTable, unique } from 'drizzle-orm/pg-core'
+import { check, date, foreignKey, integer, pgEnum, pgTable, smallint, unique } from 'drizzle-orm/pg-core'
 
 import { supplierArticles } from './articles.js'
 import { suppliers } from './stock.js'
@@ -42,6 +42,48 @@ export const supplierArticleMetals = pgTable(
     check(
       'supplier_article_metals_in_range',
       sql`${table.baseEuros} between 0 and ${sql.raw(String(metalLimits.baseEuros))} and ${table.gramsPerThousand} between 0 and ${sql.raw(String(metalLimits.gramsPerThousand))}`,
+    ),
+  ],
+)
+
+/**
+ * A line of the surcharge table a supplier gives a metal of an article (#798):
+ * for a metal price from `from_euros` to below `to_euros`, in euros for
+ * `kilograms` kg, the amount in cents that comes on for `per` units. Written
+ * by an import only, like the metals beside it, and replaced as a whole for a
+ * link and metal; base and weight of the same metal go before it.
+ */
+export const supplierArticleMetalScales = pgTable(
+  'supplier_article_metal_scales',
+  {
+    id: primaryId<'supplier-article-metal-scale'>(),
+    ...tenantColumn,
+    supplierArticleId: reference<'supplier-article'>('supplier_article_id').notNull(),
+    metal: metal('metal').notNull(),
+    kilograms: smallint('kilograms').notNull(),
+    per: smallint('per').notNull(),
+    fromEuros: integer('from_euros').notNull(),
+    toEuros: integer('to_euros').notNull(),
+    cents: integer('cents').notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    tenantIsolation(table.tenantId),
+    unique('supplier_article_metal_scales_tenant_id_key').on(table.tenantId, table.id),
+    unique('supplier_article_metal_scales_once').on(
+      table.tenantId,
+      table.supplierArticleId,
+      table.metal,
+      table.fromEuros,
+    ),
+    foreignKey({
+      columns: [table.tenantId, table.supplierArticleId],
+      foreignColumns: [supplierArticles.tenantId, supplierArticles.id],
+      name: 'supplier_article_metal_scales_link_in_tenant',
+    }).onDelete('cascade'),
+    check(
+      'supplier_article_metal_scales_in_range',
+      sql`${table.kilograms} in (1, 100) and ${table.per} in (${sql.raw(priceBases.join(', '))}) and ${table.fromEuros} >= 0 and ${table.fromEuros} < ${table.toEuros} and ${table.toEuros} <= ${sql.raw(String(scaleLimits.euros))} and ${table.cents} between 0 and ${sql.raw(String(scaleLimits.cents))}`,
     ),
   ],
 )

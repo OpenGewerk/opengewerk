@@ -1,8 +1,9 @@
 import {
-  type Copper,
   eanProblem,
   type DatanormUnit,
   type Metal,
+  type MetalContent,
+  type MetalScale,
   metalNames,
   type PriceBase,
 } from '@opengewerk/platform-domain'
@@ -14,6 +15,7 @@ import {
   type LineProblem,
   type PriceKind,
   recordOf,
+  type TableLine,
 } from './records.js'
 import { unitOf } from './units.js'
 
@@ -54,12 +56,15 @@ export interface CatalogueArticle {
    * article has none of; a metal it says nothing about is missing, and the
    * link keeps what it has (#782). The second record states copper, a Z
    * record with base and weight states its metal and goes before it. A
-   * surcharge table, or a Z record that is not read, states nothing that is
-   * read, and an article with one for a metal keeps that metal as it is: the
-   * second records of the Z variant of Rexel name no copper at all, and a
-   * weight from another delivery or from the office's hand is not taken away.
+   * surcharge table in cents states its metal as well (#798), before the
+   * second record and after a Z record with base and weight. A table in
+   * percent, one that cannot be read, or a Z record that is not read, states
+   * nothing that is read, and an article with one for a metal keeps that metal
+   * as it is: the second records of the Z variant of Rexel name no copper at
+   * all, and a weight from another delivery or from the office's hand is not
+   * taken away.
    */
-  readonly metals: ReadonlyMap<Metal, Copper | null>
+  readonly metals: ReadonlyMap<Metal, MetalContent | null>
 }
 
 export interface CatalogueFile {
@@ -85,7 +90,7 @@ export interface Catalogue {
   readonly problems: readonly (LineProblem & { readonly file: string })[]
   /** Kinds of record not taken over, by letter, and how many lines. */
   readonly ignored: ReadonlyMap<string, number>
-  /** How many articles of the delivery bring a surcharge table, per metal (#782). */
+  /** How many articles of the delivery bring a surcharge table that is not taken over, per metal (#782, #798). */
   readonly metalTables: ReadonlyMap<Metal, number>
   /** How many lines each file had, the header included. */
   readonly lines: number
@@ -97,14 +102,36 @@ interface Pending {
   /** The line of the second record, which the EAN came in. */
   eanLine: number
   group: string
-  metals: Map<Metal, Copper | null>
+  metals: Map<Metal, MetalContent | null>
   /** The metals a Z record gave, which the second record does not change. */
   fromZ: Set<Metal>
-  /** The metals of a surcharge table. */
-  tables: Set<Metal>
+  /** The lines of a surcharge table by metal, null for one with a line that is not read. */
+  tables: Map<Metal, TableLine[] | null>
   /** The metals of a Z record that is not read. */
   unread: Set<Metal>
   dimension: { index: number; text: string }[]
+}
+
+/**
+ * The surcharge table of the lines of an article and a metal, from the
+ * lowest bound on, or null where they do not make one: of two masses, with
+ * steps that overlap, or for an article without a price unit.
+ */
+function scaleOf(lines: readonly TableLine[], per: PriceBase | null): MetalScale | null {
+  const [first] = lines
+
+  if (first === undefined || per === null) {
+    return null
+  }
+
+  const steps = lines
+    .map(({ fromEuros, toEuros, cents }) => ({ fromEuros, toEuros, cents }))
+    .toSorted((left, right) => left.fromEuros - right.fromEuros)
+  const apart = steps.every((step, at) => at === 0 || (steps[at - 1]?.toEuros ?? 0) <= step.fromEuros)
+
+  return apart && lines.every((line) => line.kilograms === first.kilograms)
+    ? { kilograms: first.kilograms, per, steps }
+    : null
 }
 
 /** The lines of a text, whatever ends them, without the end-of-file byte of DOS. */
@@ -189,7 +216,7 @@ export function readCatalogue(files: readonly CatalogueFile[]): Catalogue {
               group: '',
               metals: new Map(),
               fromZ: new Set(),
-              tables: new Set(),
+              tables: new Map(),
               unread: new Set(),
               dimension: [],
             })
@@ -251,9 +278,21 @@ export function readCatalogue(files: readonly CatalogueFile[]): Catalogue {
           break
         }
 
-        case 'metal-table':
-          pending.get(record.number)?.tables.add(record.metal)
+        case 'metal-table': {
+          const entry = pending.get(record.number)
+          const lines = entry?.tables.get(record.metal)
+
+          if (!entry || lines === null) {
+            break
+          }
+
+          entry.tables.set(
+            record.metal,
+            typeof record.step === 'string' ? null : [...(lines ?? []), record.step],
+          )
+
           break
+        }
 
         case 'dimension': {
           const entry = pending.get(record.key)
@@ -309,13 +348,28 @@ export function readCatalogue(files: readonly CatalogueFile[]): Catalogue {
   for (const [number, entry] of pending) {
     const { article, ean, eanLine, group, metals, fromZ, tables, unread, dimension } = entry
 
-    for (const metal of tables) {
-      metalTables.set(metal, (metalTables.get(metal) ?? 0) + 1)
+    const notRead = new Set(unread)
+
+    // A table in cents states the metal, unless a Z record with base and
+    // weight did; a table that is not read counts for the preview.
+    for (const [metal, lines] of tables) {
+      if (fromZ.has(metal)) {
+        continue
+      }
+
+      const scale = lines === null ? null : scaleOf(lines, article.price?.priceBase ?? null)
+
+      if (scale === null) {
+        metalTables.set(metal, (metalTables.get(metal) ?? 0) + 1)
+        notRead.add(metal)
+      } else {
+        metals.set(metal, scale)
+      }
     }
 
-    // A table or an unread Z record names the metal; the second record's
-    // "none" does not take away what the link holds for it.
-    for (const metal of new Set([...tables, ...unread])) {
+    // A table not read or an unread Z record names the metal; the second
+    // record's "none" does not take away what the link holds for it.
+    for (const metal of notRead) {
       if (!fromZ.has(metal) && metals.get(metal) === null) {
         metals.delete(metal)
       }

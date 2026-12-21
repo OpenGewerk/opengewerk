@@ -1,16 +1,17 @@
 import type {
   ArticleId,
   ArticleImportId,
-  Copper,
   ArticlePriceId,
   IsoDate,
   ListPriceId,
   Metal,
+  MetalContent,
   PurchasePriceId,
   SupplierArticleId,
   SupplierId,
   TenantId,
 } from '@opengewerk/domain'
+import { isScale } from '@opengewerk/domain'
 import { idArray, type TenantTransaction } from '@opengewerk/platform-server'
 import { inArray, sql } from 'drizzle-orm'
 
@@ -20,6 +21,7 @@ import {
   articles,
   listPrices,
   purchasePrices,
+  supplierArticleMetalScales,
   supplierArticleMetals,
   supplierArticles,
 } from '../database/schema/index.js'
@@ -174,8 +176,10 @@ export async function takeOver(
     advance(rows.length)
   }
 
-  // A changed metal is written anew (#462, #782); one the catalogue says the
-  // article has none of goes, and the link counts as last set by this import.
+  // A changed metal is written anew (#462, #782), by base and weight or by a
+  // table (#798), and what it was before goes either way; one the catalogue
+  // says the article has none of goes, and the link counts as last set by
+  // this import.
   for (const rows of batches(plan.metals)) {
     const ids = [...new Set(rows.map((row) => row.linkId))] as SupplierArticleId[]
     const pairs = sql.join(
@@ -185,6 +189,9 @@ export async function takeOver(
 
     await tx.execute(sql`
       delete from supplier_article_metals
+       where (supplier_article_id, metal) in (values ${pairs})`)
+    await tx.execute(sql`
+      delete from supplier_article_metal_scales
        where (supplier_article_id, metal) in (values ${pairs})`)
     await insertMetals(
       tx,
@@ -336,21 +343,50 @@ async function numberWhatDevicesHold(
   }
 }
 
-/** The metals of these links, as the catalogue states them. */
+/** The metals of these links, as the catalogue states them: base and weight, or the lines of a table. */
 async function insertMetals(
   tx: TenantTransaction,
   tenantId: TenantId,
-  metals: readonly { readonly linkId: string; readonly metal: Metal; readonly content: Copper }[],
+  metals: readonly {
+    readonly linkId: string
+    readonly metal: Metal
+    readonly content: MetalContent
+  }[],
 ): Promise<void> {
-  const rows = metals.map(({ linkId, metal, content }) => ({
-    tenantId,
-    supplierArticleId: linkId as SupplierArticleId,
-    metal,
-    baseEuros: content.baseEuros,
-    gramsPerThousand: content.gramsPerThousand,
-  }))
+  const weighed = metals.flatMap(({ linkId, metal, content }) =>
+    isScale(content)
+      ? []
+      : [
+          {
+            tenantId,
+            supplierArticleId: linkId as SupplierArticleId,
+            metal,
+            baseEuros: content.baseEuros,
+            gramsPerThousand: content.gramsPerThousand,
+          },
+        ],
+  )
+  // Up to 45 lines a table: cut again, so that one statement stays below its parameters.
+  const lines = metals.flatMap(({ linkId, metal, content }) =>
+    isScale(content)
+      ? content.steps.map((step) => ({
+          tenantId,
+          supplierArticleId: linkId as SupplierArticleId,
+          metal,
+          kilograms: content.kilograms,
+          per: content.per,
+          fromEuros: step.fromEuros,
+          toEuros: step.toEuros,
+          cents: step.cents,
+        }))
+      : [],
+  )
 
-  if (rows.length > 0) {
-    await tx.insert(supplierArticleMetals).values(rows)
+  if (weighed.length > 0) {
+    await tx.insert(supplierArticleMetals).values(weighed)
+  }
+
+  for (const rows of batches(lines)) {
+    await tx.insert(supplierArticleMetalScales).values([...rows])
   }
 }

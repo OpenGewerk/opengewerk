@@ -21,11 +21,62 @@ const cable = (centsPerHundredKg: number | null): PricedMetal => ({
   centsPerHundredKg,
 })
 
+/** A contactor of Siemens at Rexel: silver by a table, 13,27 € a piece from 1500 to below 1550 € for 1 kg. */
+const contactor = (centsPerHundredKg: number | null, per: 1 | 1000 = 1): PricedMetal => ({
+  metal: 'silver',
+  centsPerHundredKg,
+  scale: {
+    kilograms: 1,
+    per,
+    steps: [
+      { fromEuros: 1500, toEuros: 1550, cents: 1327 },
+      { fromEuros: 1550, toEuros: 1600, cents: 1373 },
+    ],
+  },
+})
+
 /**
  * The metal surcharge (#462): the example of the issue, the rounding, a price
  * below the base or none at all, and whose word on the markup wins.
  */
 describe('the metal surcharge', () => {
+  it('comes from the step of a table the price falls into, for the units it is for (#798)', () => {
+    // 1520 € for 1 kg are 152.000 € for 100 kg.
+    expect(metalSurchargeCents([contactor(15_200_000)], 1)).toBe(1327)
+    // A price on a bound belongs to the step that begins there.
+    expect(metalSurchargeCents([contactor(15_000_000)], 1)).toBe(1327)
+    expect(metalSurchargeCents([contactor(15_500_000)], 1)).toBe(1373)
+    expect(metalSurchargeCents([contactor(15_499_999)], 10)).toBe(13_270)
+    // Below the first step, from the last bound on and without a price, nothing.
+    expect(metalSurchargeCents([contactor(14_999_999)], 1)).toBe(0)
+    expect(metalSurchargeCents([contactor(16_000_000)], 1)).toBe(0)
+    expect(metalSurchargeCents([contactor(null)], 1)).toBe(0)
+    // A table for 1000 pieces: 13,27 € for 1000 are 1,327 cents a piece, rounded once.
+    expect(metalSurchargeCents([contactor(15_200_000, 1000)], 1)).toBe(1)
+    expect(metalSurchargeCents([contactor(15_200_000, 1000)], 100)).toBe(133)
+    // Marked up and beside a metal by base and weight, rounded once for both.
+    expect(metalSurchargeCents([contactor(15_200_000)], 1, 2200)).toBe(1619)
+    expect(metalSurchargeCents([cable(140_267), contactor(15_200_000)], 100)).toBe(133_903)
+  })
+
+  it('reads the bounds of a table for 100 kg as they are (#798)', () => {
+    const copper: PricedMetal = {
+      metal: 'copper',
+      centsPerHundredKg: 120_000,
+      scale: {
+        kilograms: 100,
+        per: 1,
+        steps: [
+          { fromEuros: 1175, toEuros: 1225, cents: 212 },
+          { fromEuros: 1225, toEuros: 1275, cents: 219 },
+        ],
+      },
+    }
+
+    expect(metalSurchargeCents([copper], 1)).toBe(212)
+    expect(metalSurchargeCents([{ ...copper, centsPerHundredKg: 122_500 }], 1)).toBe(219)
+  })
+
   it('works out the example of the issue, with and without the markup', () => {
     // (1402,67 € - 150 €) for 100 kg, 0,96 kg in 100 m: 12,0256 €, so 12,03 €.
     expect(metalSurchargeCents([cable(140_267)], 100)).toBe(1203)

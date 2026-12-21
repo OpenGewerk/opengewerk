@@ -226,13 +226,39 @@ describe('a record of DATANORM 4', () => {
     })
   })
 
-  it('knows a line of a surcharge table, and what it cannot read of a Z record (#782)', () => {
+  it('knows a line of a surcharge table, and what it cannot read of a Z record (#782, #798)', () => {
+    // Kind 1 is a percentage, kind 3 cents; 10 says the bounds are for 100 kg, 1000 for 1 kg.
     expect(recordOf('Z;N;1059899;1;3;MS;1;500;150;163;10;', 6)).toEqual({
       kind: 'metal-table',
       line: 6,
       number: '1059899',
       metal: 'brass',
+      step: 'percent',
     })
+    expect(recordOf('Z;N;2001402;1;3;AG;3;1327;1500;1550;1000;', 6)).toEqual({
+      kind: 'metal-table',
+      line: 6,
+      number: '2001402',
+      metal: 'silver',
+      step: { kilograms: 1, fromEuros: 1500, toEuros: 1550, cents: 1327 },
+    })
+    expect(recordOf('Z;N;2001402;46;3;CU;3;082;525;575;10;', 6)).toMatchObject({
+      metal: 'copper',
+      step: { kilograms: 100, fromEuros: 525, toEuros: 575, cents: 82 },
+    })
+
+    // Another mass, bounds the wrong way round, another kind, an amount too long or with a comma.
+    for (const line of [
+      'Z;N;2001402;46;3;CU;3;082;525;575;100;',
+      'Z;N;2001402;46;3;CU;3;082;575;525;10;',
+      'Z;N;2001402;46;3;CU;2;082;525;575;10;',
+      'Z;N;2001402;46;3;CU;3;12345678;525;575;10;',
+      'Z;N;2001402;46;3;CU;3;0,82;525;575;10;',
+      'Z;N;2001402;46;3;CU;3;082;525;1000000;10;',
+    ]) {
+      expect(recordOf(line, 6)).toMatchObject({ kind: 'metal-table', step: 'unreadable' })
+    }
+
     expect(recordOf('Z;N;1059899;1;4;MS-Zuschlag: abhängig v. Auftragseingang;', 7)).toEqual({
       line: 7,
       reason: 'Ein Zuschlag von 1059899 nennt kein bekanntes Metall.',
@@ -398,6 +424,73 @@ describe('a delivery read into a catalogue', () => {
     expect(files.map((file) => file.name)).toEqual(['DATANORM.001'])
     expect(catalogue.articles.get('5709912')?.designation).toBe('Kabelbinder 200 × 4,8 mm schwarz')
     expect(catalogue.ignored.get('T')).toBe(1)
+  })
+
+  it('takes a surcharge table in cents as the metal of an article, and counts one it does not read (#798)', () => {
+    const { catalogue } = readDelivery([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([
+          header(),
+          'A;N;2001402;00;Schütz 3RT2028;38 A;1;0;Stck;45000;RG10;042;;',
+          'B;N;2001402; ; ; ;0;;; ; ;0420;0;0; ; ;',
+          // In any order; a line in percent leaves the copper as it is.
+          'Z;N;2001402;2;3;AG;3;1373;1550;1600;1000;',
+          'Z;N;2001402;1;3;AG;3;1327;1500;1550;1000;',
+          'Z;N;2001402;46;3;CU;3;082;525;575;10;',
+          'Z;N;2001402;47;3;CU;1;150;575;625;10;',
+          // For 1000 pieces; and steps that overlap, which say nothing.
+          'A;N;2001404;00;Schütz 3RT2015;7 A;1;3;Stck;900000;RG10;042;;',
+          'Z;N;2001404;1;3;AG;3;30000;1500;1550;1000;',
+          'Z;N;2001404;2;3;CU;3;5000;525;600;10;',
+          'Z;N;2001404;3;3;CU;3;6000;575;625;10;',
+          // Two masses in one table, and a table beside base and weight, which stand.
+          'A;N;2001405;00;Hilfsschalter;;1;0;Stck;2000;RG10;042;;',
+          'Z;N;2001405;1;3;MS;3;10;150;163;10;',
+          'Z;N;2001405;2;3;MS;3;11;163;176;1000;',
+          'Z;N;2001405;3;4;AG;000001;000010;000256;000001;',
+          'Z;N;2001405;4;3;AG;3;300;1500;1550;1000;',
+          // An article without a price has no unit a table could be for.
+          'A;N;2001406;00;Hilfsschalter;;1;0;Stck;;RG10;042;;',
+          'Z;N;2001406;1;3;AG;3;300;1500;1550;1000;',
+        ]),
+      },
+    ])
+
+    expect(catalogue.articles.get('2001402')?.metals).toEqual(
+      new Map([
+        [
+          'silver',
+          {
+            kilograms: 1,
+            per: 1,
+            steps: [
+              { fromEuros: 1500, toEuros: 1550, cents: 1327 },
+              { fromEuros: 1550, toEuros: 1600, cents: 1373 },
+            ],
+          },
+        ],
+      ]),
+    )
+    expect(catalogue.articles.get('2001404')?.metals).toEqual(
+      new Map([
+        [
+          'silver',
+          { kilograms: 1, per: 1000, steps: [{ fromEuros: 1500, toEuros: 1550, cents: 30000 }] },
+        ],
+      ]),
+    )
+    expect(catalogue.articles.get('2001405')?.metals).toEqual(
+      new Map([['silver', { baseEuros: 1, gramsPerThousand: 2_560 }]]),
+    )
+    expect(catalogue.articles.get('2001406')?.metals).toEqual(new Map())
+    expect(catalogue.metalTables).toEqual(
+      new Map([
+        ['copper', 2],
+        ['brass', 1],
+        ['silver', 1],
+      ]),
+    )
   })
 
   it('reads no line of a file in another version of DATANORM', () => {

@@ -147,15 +147,63 @@ export interface MetalRecord {
 }
 
 /**
- * A line of a surcharge table, a Z record of form 3 (#782): from which metal
- * price to which one an amount comes on. Counted per article and metal and
- * not taken over, since nothing says what the amount is for.
+ * A line of a surcharge table, a Z record of form 3 (#782, #798): from which
+ * metal price to which one an amount comes on. Its kind is 3 for an amount in
+ * cents for the article's price unit and 1 for a percentage, which nothing
+ * says the base of; its last field says what the bounds are prices for, 10
+ * for 100 kg and 1000 for 1 kg. Read off the deliveries of four wholesalers
+ * and an invoice, since no description of the fields is published.
  */
 export interface MetalTableRecord {
   readonly kind: 'metal-table'
   readonly line: number
   readonly number: string
   readonly metal: Metal
+  /** The line, a percentage, or what could not be read. */
+  readonly step: TableLine | 'percent' | 'unreadable'
+}
+
+/** A line of a surcharge table in cents. */
+export interface TableLine {
+  readonly kilograms: 1 | 100
+  readonly fromEuros: number
+  readonly toEuros: number
+  readonly cents: number
+}
+
+/** What the last field of a table line says its bounds are prices for. */
+const kilogramsOf: Readonly<Record<string, 1 | 100>> = { '10': 100, '1000': 1 }
+
+/** A whole number of at most so many digits, or null. */
+function digitsOf(text: string, most: number): number | null {
+  return new RegExp(`^\\d{1,${String(most)}}$`).test(text) ? Number(text) : null
+}
+
+/** A line of a surcharge table from its fields 6 to 10. */
+function tableLineOf(
+  kind: string,
+  amount: string,
+  from: string,
+  to: string,
+  unit: string,
+): TableLine | 'percent' | 'unreadable' {
+  if (kind === '1') {
+    return 'percent'
+  }
+
+  const kilograms = kilogramsOf[unit]
+  const cents = digitsOf(amount, 7)
+  const fromEuros = digitsOf(from, 6)
+  const toEuros = digitsOf(to, 6)
+
+  return kind !== '3' ||
+    kilograms === undefined ||
+    cents === null ||
+    fromEuros === null ||
+    toEuros === null ||
+    fromEuros >= toEuros
+    ? 'unreadable'
+    : { kilograms, fromEuros, toEuros, cents }
 }
 
 export interface TextRecord {
@@ -425,7 +473,13 @@ export function recordOf(text: string, line: number): DatanormRecord | LineProbl
       }
 
       if (field(4) === '3') {
-        return { kind: 'metal-table', line, number: field(2), metal }
+        return {
+          kind: 'metal-table',
+          line,
+          number: field(2),
+          metal,
+          step: tableLineOf(field(6), field(7), field(8), field(9), field(10)),
+        }
       }
 
       if (field(4) !== '4') {

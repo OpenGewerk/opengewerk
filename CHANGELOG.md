@@ -9,6 +9,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Metallzuschlag nach der Zuschlagsstaffel eines DATANORM-Katalogs (#798). Viele Artikel von Siemens, Schneider und
+  anderen Herstellern tragen ihr Metall nicht als Basis und Gewicht, sondern als Staffel in den Z-Sätzen: für einen
+  Metallpreis von bis einen Betrag je Preiseinheit. Bisher zählte die Vorschau sie nur, und diese Artikel bekamen
+  keinen Zuschlag. Jetzt übernimmt der Import eine Staffel in Cent, und eine Position nimmt den Betrag der Zeile, in
+  die der Metallpreis des Lieferanten am Tag fällt. Gelesen ist die Staffel aus den Katalogen von vier
+  Großhändlern und einer Rechnung, eine Beschreibung der Felder gibt es nicht. Einschränkungen: Eine Staffel in
+  Prozent übernimmt der Import weiter nicht, weil nicht belegt ist, worauf sich der Prozentsatz bezieht; die
+  Vorschau zählt sie. Die Artikelseite zeigt die Staffel noch nicht. Basis und Gewicht, die das Büro für dasselbe
+  Metall einträgt, gehen ihr vor, bis der nächste Import das Metall neu schreibt. Der Metallpreis gilt auch für
+  Silber je 100 kg, also das Hundertfache des Preises je Kilogramm. Die Migration 0202 bringt eine Tabelle.
 - Einkäufe in der EU mit der Steuer, die der Betrieb selbst schuldet (#1325). Eine Eingangsrechnung kennt jetzt
   „EU-Einkauf“ zu 19 % und 7 % für Ware und „EU-Leistung“ für Software, Werbung und Ähnliches. OpenGewerk bucht die
   Steuer auf beiden Seiten, als Schuld und als Vorsteuer, und beim Kleinunternehmer als Teil des Aufwands. In der

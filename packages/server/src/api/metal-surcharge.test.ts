@@ -316,6 +316,60 @@ describe('the price a line takes on a day', () => {
     expect(await lineCents('1002', today)).toBe(1703)
   })
 
+  it("holds the step of a supplier's table, for a metal without base and weight beside it (#798)", async () => {
+    // A contactor with a fixed price of 450 €, its silver by the wholesaler's table, as an import writes it.
+    const contactor = (
+      await send('post', '/articles', {
+        number: '1003',
+        designation: 'Schütz 3RT2028',
+        unit: 'piece',
+        price: { unitPriceCents: 45_000, priceBase: 1, validFrom: '2020-01-01' },
+      })
+    ).id
+    const link = (
+      await send('post', `/articles/${contactor}/suppliers`, { supplierId: wholesaler })
+    ).id
+    const table = `insert into supplier_article_metal_scales
+        (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
+        values ($1, $2, 'silver', 1, 1, 1500, 1550, 1327), ($1, $2, 'silver', 1, 1, 1550, 1600, 1373)`
+
+    await admin.query(table, [north.id, link])
+    // Without a price for silver the fixed price alone.
+    expect(await lineCents('1003', today)).toBe(45_000)
+    // 1.520 € for 1 kg are 152.000 € for 100 kg: the first step, 13,27 € a piece.
+    await send('post', `/suppliers/${wholesaler}/metal-prices`, {
+      metal: 'silver',
+      validFrom: '2021-01-01',
+      priceCents: 15_200_000,
+    })
+    expect(await lineCents('1003', '2021-06-01')).toBe(46_327)
+    expect((await get(`/articles/${contactor}/purchase?on=2021-06-01`))['metal']).toEqual({
+      supplierName: 'Elektro-Großhandel Rhein-Neckar GmbH',
+      metals: [
+        {
+          metal: 'silver',
+          centsPerHundredKg: 15_200_000,
+          priceFrom: '2021-01-01',
+          scale: {
+            kilograms: 1,
+            per: 1,
+            steps: [
+              { fromEuros: 1500, toEuros: 1550, cents: 1327 },
+              { fromEuros: 1550, toEuros: 1600, cents: 1373 },
+            ],
+          },
+        },
+      ],
+      markupOnMetal: false,
+    })
+    // Base and weight entered by hand go before the table.
+    await send('put', `/articles/${contactor}/suppliers/${link}/metals`, {
+      metals: [{ metal: 'silver', baseEuros: 0, gramsPerThousand: 1_000 }],
+    })
+    // 152.000 € for 100 kg, 1 kg in 1000 pieces: 1 g, 1,52 € a piece.
+    expect(await lineCents('1003', '2021-06-01')).toBe(45_152)
+  })
+
   it('names the surcharge beside the purchase price, for the office only', async () => {
     const answer = await get(`/articles/${cable}/purchase?on=${today}`)
 

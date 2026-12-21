@@ -512,14 +512,14 @@ describe('an article the supplier sells already', () => {
     expect(plan.summary.problems).toBe(1)
   })
 
-  it('counts a surcharge table and keeps the metal it names, which the second record says is none (#782)', () => {
+  it('counts a surcharge table in percent and keeps the metal it names, which the second record says is none (#782)', () => {
     const known = { ...cableLink, metals: new Map([['copper', copper]] as const) }
     const plan = planImport(
       delivery(
         cable,
         cableCopper.replace(';1;150;96;', ';;;;'),
-        'Z;N;1001009;1;3;CU;3;317;525;575;10;',
-        'Z;N;1001009;2;3;CU;3;352;575;625;10;',
+        'Z;N;1001009;1;3;CU;1;317;525;575;10;',
+        'Z;N;1001009;2;3;CU;1;352;575;625;10;',
       ),
       holdings({ articles: [heldCable], links: [known] }),
       options(),
@@ -528,6 +528,46 @@ describe('an article the supplier sells already', () => {
     expect(plan.metals).toEqual([])
     expect(plan.summary.metalTables).toEqual([{ metal: 'copper', articles: 1 }])
     expect(plan.summary.metals).toEqual([])
+  })
+
+  it('writes a surcharge table in cents in place of the base and weight held, and once only (#798)', () => {
+    const known = { ...cableLink, metals: new Map([['copper', copper]] as const) }
+    const lines = delivery(
+      cable,
+      cableCopper.replace(';1;150;96;', ';;;;'),
+      'Z;N;1001009;1;3;CU;3;317;525;575;10;',
+      'Z;N;1001009;2;3;CU;3;352;575;625;10;',
+    )
+    // The cable's price is for 100 m, and so is the table.
+    const scale = {
+      kilograms: 100,
+      per: 100,
+      steps: [
+        { fromEuros: 525, toEuros: 575, cents: 317 },
+        { fromEuros: 575, toEuros: 625, cents: 352 },
+      ],
+    } as const
+    const plan = planImport(lines, holdings({ articles: [heldCable], links: [known] }), options())
+
+    expect(plan.metals).toEqual([{ linkId: 'link-2', metal: 'copper', content: scale }])
+    expect(plan.summary.metalTables).toEqual([])
+    expect(plan.summary.metals).toEqual([{ metal: 'copper', articles: 1 }])
+
+    // Held as the delivery has it, it is not written again; with another amount it is.
+    const held = { ...cableLink, metals: new Map([['copper', scale]] as const) }
+    const other = {
+      ...cableLink,
+      metals: new Map([
+        ['copper', { ...scale, steps: [scale.steps[0], { ...scale.steps[1], cents: 351 }] }],
+      ] as const),
+    }
+
+    expect(
+      planImport(lines, holdings({ articles: [heldCable], links: [held] }), options()).metals,
+    ).toEqual([])
+    expect(
+      planImport(lines, holdings({ articles: [heldCable], links: [other] }), options()).metals,
+    ).toEqual([{ linkId: 'link-2', metal: 'copper', content: scale }])
   })
 
   it('takes the price of a price file with the price base of the price before it', () => {
