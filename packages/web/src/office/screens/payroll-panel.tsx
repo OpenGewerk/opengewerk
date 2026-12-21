@@ -167,7 +167,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
       {view.unfiled.length === 0 ? null : (
         <NoteBox tone="waiting">
           {`Nicht dabei, weil für diesen Monat keine Mitarbeiterakte zu ihrem Zugang gehört: ${view.unfiled
-            .map((each) => `${each.name} mit ${hoursText(each.minutes)}`)
+            .map((each) => `${each.name} (${hoursText(each.minutes)})`)
             .join(', ')}. Wer Lohn bekommt, braucht eine unter `}
           <Link to="/mitarbeiter">Mitarbeiter</Link>, und ihr Austritt darf nicht vor dem Monat
           liegen.
@@ -309,11 +309,11 @@ function PersonOut({
           {`Nachtrag für ${monthLabel(correction.month)}: ${payrollTexts(correction.lines, true).join(' · ')}`}
         </p>
       ))}
-      {person.balanceMinutes === null ? null : open ? (
+      {person.balanceMinutes === null && person.payoutMinutes === 0 ? null : open ? (
         <Payout key={person.payoutMinutes} person={person} month={month} />
       ) : (
         <p className="m-0 text-[13px] text-ink-muted">
-          {`Zeitkonto zum Monatsende ${balanceText(person.balanceMinutes)}`}
+          {`Zeitkonto zum Monatsende ${balanceText(person.balanceMinutes ?? 0)}`}
         </p>
       )}
     </li>
@@ -393,7 +393,11 @@ function Payout({
       <Button type="submit" size="small" disabled={busy}>
         Übernehmen
       </Button>
-      <p className="m-0 text-[13px] text-ink-muted">{`Auf dem Zeitkonto bleiben ${left}`}</p>
+      <p className="m-0 text-[13px] text-ink-muted">
+        {person.balanceMinutes === null
+          ? 'Ein Zeitkonto gibt es hier nicht mehr, die Auszahlung lässt sich nur zurücknehmen.'
+          : `Auf dem Zeitkonto bleiben ${left}`}
+      </p>
       {problem === null ? null : (
         <p role="alert" className="m-0 w-full text-[13px] font-semibold text-conflict">
           {problem}

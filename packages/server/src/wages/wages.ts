@@ -22,7 +22,7 @@ import { siteFederalState } from '@opengewerk/domain/state-duty'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm'
 
-import { holidaySettingOf, holidaysOf } from '../absences/absences.js'
+import { holidaySettingOf, feastsOf } from '../absences/absences.js'
 import { parameterHistory } from '../database/parameters.js'
 import {
   jobs,
@@ -138,7 +138,8 @@ async function visitsOf(
   userIds: readonly string[],
   until: IsoDate,
 ): Promise<ReadonlyMap<string, readonly SiteVisit[]>> {
-  const found = new Map<string, SiteVisit[]>()
+  // Also for who was nowhere, so that a later month does not read them again.
+  const found = new Map<string, SiteVisit[]>(userIds.map((id) => [id, []]))
 
   if (userIds.length === 0) {
     return found
@@ -282,7 +283,7 @@ export async function wageMonth(
       const there = siteFederalState({ federalState, postalCode, country })?.state
 
       if (there !== undefined && there !== setting?.state) {
-        elsewhere.set(entry.siteId, holidaysOf({ state: there, local: [] }))
+        elsewhere.set(entry.siteId, feastsOf({ state: there, local: [] }))
       }
     }
 
@@ -323,7 +324,7 @@ export async function wageMonth(
   }
 
   const last = policyOn(days.to)
-  const atHome = holidaysOf(setting)
+  const atHome = feastsOf(setting)
 
   return {
     month,
@@ -407,6 +408,10 @@ export async function setNightAway(
 
   if (!person) {
     throw new WagesRefused('Diese Person gibt es hier nicht.')
+  }
+
+  if (away && person.leftOn !== null && nightOf > person.leftOn) {
+    throw new WagesRefused('In dieser Nacht war die Person schon ausgetreten.')
   }
 
   // The month reads only files with an access, as their time is theirs; a

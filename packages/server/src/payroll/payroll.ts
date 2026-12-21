@@ -684,6 +684,13 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
 
   // Read once, for the page and for what it says: new time without a file is a change too.
   const unfiled = await timeWithoutFile(tx, days)
+  // Part of the version as well: one that came up since is seen before the month goes out.
+  const notes = [
+    ...(own === undefined && !tooLongAgo(month, today) && !stillTold(days.from, today)
+      ? [sicknessGone]
+      : []),
+    ...payrollNotes(settings, listed),
+  ]
 
   return {
     settings,
@@ -709,16 +716,11 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     view: {
       month,
       version: createHash('sha256')
-        .update(JSON.stringify({ settings, listed, unfiled }))
+        .update(JSON.stringify({ settings, listed, unfiled, notes }))
         .digest('hex'),
       program: settings?.program ?? null,
       gaps: payrollGaps(settings, listed),
-      notes: [
-        ...(own === undefined && !tooLongAgo(month, today) && !stillTold(days.from, today)
-          ? [sicknessGone]
-          : []),
-        ...payrollNotes(settings, listed),
-      ],
+      notes,
       unfiled,
       blocked:
         own !== undefined

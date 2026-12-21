@@ -49,6 +49,7 @@ interface Month {
   gaps: string[]
   notes: string[]
   blocked: string | null
+  version: string
   unfiled: { name: string; minutes: number }[]
   exported: { payable: boolean; files: string[] } | null
   people: Person[]
@@ -776,6 +777,47 @@ describe('the months', () => {
     expect((await of.month('2025-01')).notes).toEqual([])
     expect((await of.month('2025-12')).notes).toEqual([expect.stringContaining('Krankheiten')])
     expect((await of.month('2026-01')).notes).toEqual([])
+  })
+})
+
+describe('a payout of somebody without an access any more', () => {
+  it('is only taken back', async () => {
+    const of = await business({ from: '2026-10-26' })
+    const payout = (minutes: number, seen: number, status: number) =>
+      of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, status, {
+        minutes,
+        seen,
+      })
+
+    for (const on of ['26', '27', '28', '29', '30']) {
+      await of.worked(`2026-10-${on} 07:00`, `2026-10-${on} 17:00`)
+    }
+
+    await payout(120, 0, 204)
+    await admin.query('update people set user_id = null where id = $1', [of.person])
+    expect((await of.month('2026-10')).person).toMatchObject({
+      balanceMinutes: null,
+      payoutMinutes: 120,
+    })
+    await payout(60, 120, 422)
+    await payout(0, 120, 204)
+    expect((await of.month('2026-10')).person?.payoutMinutes).toBe(0)
+  })
+})
+
+describe('what the page says beside the month', () => {
+  it('has to be seen before it goes out, also where it came up since', async () => {
+    const of = await business()
+
+    vi.setSystemTime(new Date('2026-11-30T10:00:00Z'))
+
+    const seen = await of.month('2025-12')
+
+    expect(seen.notes).toEqual([])
+    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'))
+    await of.call('post', '/payroll/months/2025-12/export', 422, { version: seen.version })
+    expect((await of.month('2025-12')).notes).toHaveLength(1)
+    await of.out('2025-12')
   })
 })
 

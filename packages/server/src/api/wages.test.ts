@@ -277,6 +277,13 @@ describe('the wages of a month', () => {
     await call('put', `/wages/people/${jonas}/nights/2028-01-01`, 422)
     await call('put', `/wages/people/${jonas}/nights/2025-01-01`, 204)
     await call('delete', `/wages/people/${jonas}/nights/2025-01-01`, 204)
+    // Who has left spends no night away for the business any more; up to that day it counts.
+    await admin.query("update people set left_on = '2026-11-20' where id = $1", [jonas])
+    await call('put', `/wages/people/${jonas}/nights/2026-11-21`, 422)
+    await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    await admin.query("update people set left_on = '2026-11-19' where id = $1", [jonas])
+    await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    await admin.query('update people set left_on = null where id = $1', [jonas])
 
     for (const [key, value] of [
       ['wage.night_from_minute', 300],
@@ -291,20 +298,21 @@ describe('the wages of a month', () => {
 })
 
 describe('a holiday', () => {
-  it('is one where the work is done, not where the business is', async () => {
-    const at = async (postalCode: string) => {
-      const site = await planted(
-        `insert into sites (tenant_id, customer_id, designation, postal_code)
-           select tenant_id, id, 'Anlage', $2 from customers where tenant_id = $1 limit 1`,
-        [north.id, postalCode],
-      )
+  const at = async (postalCode: string) => {
+    const site = await planted(
+      `insert into sites (tenant_id, customer_id, designation, postal_code)
+         select tenant_id, id, 'Anlage', $2 from customers where tenant_id = $1 limit 1`,
+      [north.id, postalCode],
+    )
 
-      return planted(
-        `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
-           select tenant_id, customer_id, id, 'project', 'Anlage prüfen' from sites where id = $1`,
-        [site],
-      )
-    }
+    return planted(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+         select tenant_id, customer_id, id, 'project', 'Anlage prüfen' from sites where id = $1`,
+      [site],
+    )
+  }
+
+  it('is one where the work is done, not where the business is', async () => {
     const holiday = async () =>
       (await month('2026-01')).person?.supplements.find((each) => each.kind === 'holiday')?.minutes
 
@@ -314,6 +322,24 @@ describe('a holiday', () => {
     await recorded('jonas', '2026-01-06 13:00', '2026-01-06 14:00', { jobId: await at('70173') })
     await recorded('jonas', '2026-01-06 14:00', '2026-01-06 14:30', { jobId: null })
     expect(await holiday()).toBe(90)
+  })
+
+  it('is no ordinary Sunday in Hesse, neither at a site there nor for a business there', async () => {
+    const sunday = async () =>
+      (await month('2026-12')).person?.supplements
+        .filter((each) => ['sunday', 'holiday'].includes(String(each.kind)))
+        .map((each) => [each.kind, each.taxFreeBasisPoints, each.minutes])
+
+    await recorded('jonas', '2026-12-06 08:00', '2026-12-06 12:00', { jobId: await at('60311') })
+    expect(await sunday()).toEqual([['sunday', 5_000, 240]])
+    await recorded('jonas', '2026-12-13 08:00', '2026-12-13 12:00', { jobId: null })
+    await admin.query("update holiday_settings set state = 'DE-HE' where tenant_id = $1", [
+      north.id,
+    ])
+    expect(await sunday()).toEqual([['sunday', 5_000, 480]])
+    await admin.query("update holiday_settings set state = 'DE-BW' where tenant_id = $1", [
+      north.id,
+    ])
   })
 
   it('abroad names no allowance for meals, for its own is not the one of Germany', async () => {

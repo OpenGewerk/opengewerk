@@ -229,7 +229,8 @@ function Form({
       key={key}
       label={label}
       numeric
-      disabled={!mayWrite}
+      // What is typed while it is being saved would not be, and still stand there as saved.
+      disabled={!mayWrite || busy}
       value={typed[key] ?? ''}
       {...(hint === undefined ? {} : { hint })}
       onChange={(event) => {
@@ -251,7 +252,7 @@ function Form({
           <input
             type="checkbox"
             className="mt-0.5 size-4 shrink-0 accent-copper-solid"
-            disabled={!mayWrite}
+            disabled={!mayWrite || busy}
             checked={highest}
             onChange={(event) => {
               setHighest(event.target.checked)

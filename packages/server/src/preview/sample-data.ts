@@ -2382,7 +2382,7 @@ async function plantWages(base: string, today: IsoDate, jobId: string): Promise<
     endedAt: berlinInstant(addDays(saturday, 1), 2 * 60).toISOString(),
   }
 
-  await send(base, 'POST', '/sync', {
+  const recorded = await send(base, 'POST', '/sync', {
     deviceId: 'vorschau-telefon',
     operations: [
       {
@@ -2396,6 +2396,10 @@ async function plantWages(base: string, today: IsoDate, jobId: string): Promise<
       },
     ],
   })
+
+  if ((recorded['receipts'] as { outcome?: string }[] | undefined)?.[0]?.outcome !== 'applied') {
+    throw new Error(`The sample night was not taken: ${JSON.stringify(recorded)}`)
+  }
 
   const own = (
     (await send(base, 'GET', '/people')) as unknown as { id: string; name: string }[]

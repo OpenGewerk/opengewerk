@@ -239,6 +239,40 @@ describe('what the business pays on top', () => {
     ])
   })
 
+  it('takes nothing typed while it is being saved, which would not be', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const answered = globalThis.fetch
+    const waiting: (() => void)[] = []
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        await new Promise<void>((resolve) => waiting.push(resolve))
+      }
+
+      return answered(path, init)
+    })
+    await user.type(await screen.findByLabelText('Nacht'), '25')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    const fields = () => [
+      screen.getByLabelText<HTMLInputElement>('Sonntag').disabled,
+      screen.getByRole<HTMLInputElement>('checkbox').disabled,
+    ]
+
+    await waitFor(() => {
+      expect(waiting).toHaveLength(1)
+    })
+    expect(fields()).toEqual([true, true])
+    waiting[0]?.()
+    await screen.findByRole('status')
+    await waitFor(() => {
+      expect(fields()).toEqual([false, false])
+    })
+  })
+
   it('goes on from the same day where it broke off halfway', async () => {
     signedInAs(['settings.read', 'settings.write'])
     shown(<WageSupplementsScreen />)

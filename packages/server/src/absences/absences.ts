@@ -7,6 +7,7 @@ import {
   countAbsence,
   entitlementProblems,
   type Holiday,
+  feastCalendar,
   holidayCalendar,
   type HolidaySetting,
   holidaysIn,
@@ -110,6 +111,11 @@ export async function holidaySettingOf(tx: TenantTransaction): Promise<HolidaySe
 /** Without a state no day is a holiday, and the screens say so. */
 export function holidaysOf(setting: HolidaySetting | null): (on: IsoDate) => boolean {
   return setting === null ? () => false : holidayCalendar(shippedRules, setting)
+}
+
+/** The holidays for the wages: in Hessen every Sunday is one, and is paid as the Sunday it is. */
+export function feastsOf(setting: HolidaySetting | null): (on: IsoDate) => boolean {
+  return setting === null ? () => false : feastCalendar(shippedRules, setting)
 }
 
 /** The working times of some people, by person. */

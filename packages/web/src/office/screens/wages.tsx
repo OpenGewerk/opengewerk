@@ -197,8 +197,12 @@ function Person({ person }: { readonly person: PersonWages }) {
           cards={person.daysAway.map((each) => ({
             key: each.on,
             title: date(each.on),
-            sub: `${stayOf(each)}${each.abroad ? ', im Ausland' : each.limited ? ', Dreimonatsfrist vorbei' : ''}`,
-            right: <span className="numeric">{euros(each.allowanceCents)}</span>,
+            sub:
+              `${stayOf(each)}${each.abroad ? ', im Ausland' : each.limited ? ', Dreimonatsfrist vorbei' : ''}` +
+              (each.paidCents === 0
+                ? ''
+                : `; Auslöse ${euros(each.paidCents)}, davon steuerfrei ${euros(each.taxFreeCents)}`),
+            right: <span className="numeric">{`Verpflegung ${euros(each.allowanceCents)}`}</span>,
           }))}
         >
           <thead>
