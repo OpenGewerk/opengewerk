@@ -21850,7 +21850,7 @@
       "checkConstraints": {
         "incoming_invoice_positions_tax_known": {
           "name": "incoming_invoice_positions_tax_known",
-          "value": "\"incoming_invoice_positions\".\"tax\" in ('standard', 'reduced', 'reverse_charge', 'eu_standard', 'eu_reduced', 'eu_service', 'none')"
+          "value": "\"incoming_invoice_positions\".\"tax\" in ('standard', 'reduced', 'reverse_charge', 'eu_standard', 'eu_reduced', 'eu_zero', 'eu_service', 'none')"
         },
         "incoming_invoice_positions_account_shaped": {
           "name": "incoming_invoice_positions_account_shaped",
@@ -22838,6 +22838,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "tax_free_basis_points": {
+          "name": "tax_free_basis_points",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "minutes": {
           "name": "minutes",
           "type": "integer",
@@ -22870,6 +22876,13 @@
           "type": "boolean",
           "primaryKey": false,
           "notNull": true
+        },
+        "business_is_first_workplace": {
+          "name": "business_is_first_workplace",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         },
         "personnel_number": {
           "name": "personnel_number",
@@ -23089,6 +23102,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "business_is_first_workplace": {
+          "name": "business_is_first_workplace",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         },
         "created_at": {
           "name": "created_at",
