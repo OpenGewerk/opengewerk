@@ -162,10 +162,18 @@ async function issuedOf(
     bookings.filter((each) => each.cashAccounting === null).map((each) => each.id),
   )
   const lines = await linesOf(tx, untold)
+  // The first booking of each document, as a search would find it, looked up once.
+  const bookingOf = new Map<string, (typeof bookings)[number]>()
+
+  for (const each of bookings) {
+    if (each.documentId !== null && !bookingOf.has(each.documentId)) {
+      bookingOf.set(each.documentId, each)
+    }
+  }
 
   for (const row of rows) {
     const content = currentContent(row.content)
-    const booking = bookings.find((each) => each.documentId === row.id)
+    const booking = bookingOf.get(row.id)
     const told =
       booking === undefined
         ? null
