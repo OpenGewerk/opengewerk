@@ -951,6 +951,17 @@ describe('the VAT return in advance', () => {
       ).toBe(false)
     })
     expect(section.queryByText(/nicht mehr möglich/)).toBeNull()
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await waitFor(() => {
+      expect(set()).toEqual([
+        {
+          key: 'vat_return.special_prepayment_cents',
+          from: '2026-01-01',
+          value: 95_000,
+          note: null,
+        },
+      ])
+    })
   })
 
   it('goes by the return the server names as the one that sets it off', async () => {

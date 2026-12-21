@@ -190,11 +190,12 @@ function signedInAs(rights: readonly string[]) {
   serverSays('GET', '/auth/tenants', [aTenantChoice(['bookkeeping'], { rights: [...rights] })])
 }
 
-function shown(screenOf: React.ReactNode) {
+function shown(
+  screenOf: React.ReactNode,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <InRouter>{screenOf}</InRouter>
     </QueryClientProvider>,
   )
@@ -260,13 +261,17 @@ describe('the VAT returns of a year', () => {
 
   it('are nothing to whoever may not read the journal', async () => {
     signedInAs(['payment.read'])
-    shown(<VatReturnsScreen />)
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    shown(<VatReturnsScreen />, client)
     expect(await screen.findByText(/Sehen können sie Inhaber und Buchhaltung/)).toBeTruthy()
-    // The sentence stands before the rights came in: only once they did, nothing may follow.
+    // The sentence stands before the rights came in: once they did and every query rests,
+    // whatever they let ask would have asked.
     await waitFor(() => {
       expect(calls.some((call) => call.path === '/auth/tenants')).toBe(true)
+      expect(client.isFetching()).toBe(0)
     })
-    await new Promise((resolve) => setTimeout(resolve, 50))
     expect(calls.some((call) => call.path.startsWith('/vat-returns'))).toBe(false)
   })
 
