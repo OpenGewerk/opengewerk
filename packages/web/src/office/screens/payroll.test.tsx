@@ -322,7 +322,14 @@ describe('overtime', () => {
       expect(sent()).toHaveLength(1)
     })
 
-    const kept = await screen.findByDisplayValue('4:30')
+    // Read anew, the field is another one.
+    await waitFor(() => {
+      expect(field.isConnected).toBe(false)
+    })
+
+    const kept = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    expect(kept).toHaveProperty('value', '4:30')
 
     await user.clear(kept)
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))

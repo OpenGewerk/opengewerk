@@ -175,9 +175,7 @@ export class PayrollController {
     readsTime(identity)
 
     await answered(() =>
-      this.database.forTenant(identity, (tx) =>
-        withdrawPayroll(tx, month, todayInGermany(), body?.at),
-      ),
+      this.database.forTenant(identity, (tx) => withdrawPayroll(tx, month, body?.at)),
     )
   }
 

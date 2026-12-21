@@ -39,6 +39,7 @@ import {
 } from '../database/schema/index.js'
 import { accountOfFile } from '../time-account/time-account.js'
 import { daysOfMonth, wageMonth, wageVisits } from '../wages/wages.js'
+import { todayInGermany } from '../today.js'
 
 /**
  * A month for the payroll (#348, Feature-Gliederung 4.4 and 4.9): worked out
@@ -784,20 +785,20 @@ export async function exportPayroll(
 export async function withdrawPayroll(
   tx: TenantTransaction,
   month: string,
-  today: IsoDate,
   /** When the handover went out that is taken back, as the page showed it. */
   at?: unknown,
 ): Promise<void> {
   const days = daysOfMonth(month)
 
-  // Once a month cannot go out again, its handover is the only one there is.
-  if (tooLongAgo(month, today)) {
+  await holdExports(tx)
+
+  // Once a month cannot go out again, its handover is the only one there is;
+  // the day is read once the lock is held, which may have taken past midnight.
+  if (tooLongAgo(month, todayInGermany())) {
     throw new PayrollRefused(
       'Dieser Monat ist zu lange her, um ihn zurückzunehmen: Übergeben ließe er sich danach nicht mehr.',
     )
   }
-
-  await holdExports(tx)
 
   const [last] = await tx
     .select({ id: payrollExports.id, month: payrollExports.month, at: payrollExports.createdAt })
