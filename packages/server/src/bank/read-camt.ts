@@ -170,7 +170,10 @@ function transactionsOf(entry: Part): Omit<ReadTransaction, 'occurrence'>[] {
   const parts = details.map((each) => {
     const own = each.at('Amt').exists ? each.at('Amt') : each.at('AmtDtls', 'TxAmt', 'Amt')
 
-    return centsOf(own, each.text('CdtDbtInd') ?? side)
+    // Parts in another currency are not parts of these euros, even where the numbers add up.
+    return (own.attribute('Ccy') ?? 'EUR') === 'EUR'
+      ? centsOf(own, each.text('CdtDbtInd') ?? side)
+      : null
   })
   const splits =
     details.length > 1 &&

@@ -149,6 +149,19 @@ describe('a statement', () => {
         purpose: 'Sammelbuchung: RE-1001; RE-1002',
       },
     ])
+    // Numbers that add up are not all of it where one of them is of another currency.
+    expect(
+      read(
+        [
+          {
+            on: '2026-11-20',
+            cents: 30_000,
+            parts: parts.map((each, index) => (index === 0 ? { ...each, currency: 'USD' } : each)),
+          },
+        ],
+        { version },
+      ).map((each) => [each.amountCents, each.partnerName]),
+    ).toEqual([[30_000, null]])
     // Where the parts say nothing, what stands at the entry is all there is.
     const silent = parts.map(({ cents, name }) => ({ cents, name }))
 

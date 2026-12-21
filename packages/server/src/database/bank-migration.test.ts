@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { migrationsFolder } from './migrations.js'
 import { connect, resetToMigrated } from './test-database.js'
 
-/** The rollback of 0204 (#333), with and without a transaction of a bank. */
+/** The rollback of 0204 (#333), with a statement of a bank, with one that has a transaction, and without. */
 
 const rollback = readFileSync(join(migrationsFolder, 'down', '0204_bank.sql'), 'utf8')
 const tenant = newId<'tenant'>()
@@ -25,14 +25,14 @@ afterAll(async () => {
   await admin.end()
 })
 
-/** Whether the table is still there after the rollback, in a transaction thrown away. */
-async function tableAfter(withTransaction: boolean): Promise<boolean> {
+/** The tables of the bank still there after the rollback, in a transaction thrown away. */
+async function tablesAfter(read: 'nothing' | 'empty statement' | 'transaction'): Promise<string[]> {
   const client = await admin.connect()
 
   try {
     await client.query('begin')
 
-    if (withTransaction) {
+    if (read !== 'nothing') {
       await client.query(
         `with account as (insert into bank_accounts (tenant_id, name, iban) values ($1, 'Konto', 'DE02120300000000202051') returning id),
               file as (insert into files (tenant_id, sha256, size_bytes, media_type) values ($1, repeat('a', 64), 1, 'application/xml') returning sha256),
@@ -40,6 +40,9 @@ async function tableAfter(withTransaction: boolean): Promise<boolean> {
          select account.id as account, statement.id as statement from account, statement`,
         [tenant],
       )
+    }
+
+    if (read === 'transaction') {
       await client.query(
         `insert into bank_transactions (tenant_id, account_id, statement_id, key, booked_on, amount_cents, purpose)
            select $1, (select id from bank_accounts), (select id from bank_statements), 'k', '2026-11-01', 100, ''`,
@@ -49,11 +52,11 @@ async function tableAfter(withTransaction: boolean): Promise<boolean> {
 
     await client.query(rollback)
 
-    const { rows } = await client.query<{ there: boolean }>(
-      "select to_regclass('public.bank_accounts') is not null as there",
+    const { rows } = await client.query<{ name: string }>(
+      "select tablename as name from pg_tables where schemaname = 'public' and tablename like 'bank\\_%' order by 1",
     )
 
-    return rows[0]?.there ?? false
+    return rows.map((row) => row.name)
   } finally {
     await client.query('rollback')
     client.release()
@@ -61,11 +64,13 @@ async function tableAfter(withTransaction: boolean): Promise<boolean> {
 }
 
 describe('the rollback of the bank', () => {
-  it('takes the tables where no statement was read', async () => {
-    expect(await tableAfter(false)).toBe(false)
+  it('takes every table where no statement was read', async () => {
+    expect(await tablesAfter('nothing')).toEqual([])
   })
 
-  it('stops while there is a transaction, for it belongs to the books', async () => {
-    await expect(tableAfter(true)).rejects.toThrow(/die Rücknahme von 0204 bricht ab/)
+  it('stops while there is a statement, for it belongs to the books', async () => {
+    for (const read of ['transaction', 'empty statement'] as const) {
+      await expect(tablesAfter(read)).rejects.toThrow(/die Rücknahme von 0204 bricht ab/)
+    }
   })
 })

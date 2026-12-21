@@ -1255,23 +1255,34 @@ describe('deleting a customer (#845)', () => {
          values ('${north}', '${'b'.repeat(64)}', 10, 'application/xml') on conflict do nothing;
        insert into bank_statements (id, tenant_id, file_sha256, file_name)
          values ('${statement}', '${north}', '${'b'.repeat(64)}', 'auszug.xml');
-       insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, purpose)
-         values ('${transaction}', '${north}', '${account}', '${statement}', '${'c'.repeat(64)}', '2019-03-01', 5000, 'Anzahlung Vossberg');
+       insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, partner_iban, purpose)
+         values ('${transaction}', '${north}', '${account}', '${statement}', '${'c'.repeat(64)}', '2019-03-01', 5000, 'Karla Vossberg', 'DE89370400440532013000', 'Anzahlung Vossberg');
        insert into bank_links (tenant_id, transaction_id, amount_cents, made, payment_id)
          values ('${north}', '${transaction}', 5000, false, '${payment}');`,
     )
+
+    const read = async () =>
+      (
+        await request(app.getHttpServer())
+          .get('/bank?show=all&page=0')
+          .set('x-test-identity', owner)
+          .expect(200)
+      ).body as { openTotal: number; transactions: Record<string, unknown>[] }
+
+    expect((await read()).transactions).toMatchObject([
+      {
+        partnerName: 'Karla Vossberg',
+        partnerIban: 'DE89370400440532013000',
+        purpose: 'Anzahlung Vossberg',
+      },
+    ])
     await record(customer).expect(201)
 
     const gone = await erase(customer)
 
     expect([gone.status, gone.body]).toEqual([201, expect.anything()])
 
-    const bank = (
-      await request(app.getHttpServer())
-        .get('/bank?show=all&page=0')
-        .set('x-test-identity', owner)
-        .expect(200)
-    ).body as { openTotal: number; transactions: Record<string, unknown>[] }
+    const bank = await read()
 
     expect(bank.openTotal).toBe(0)
     expect(bank.transactions).toMatchObject([

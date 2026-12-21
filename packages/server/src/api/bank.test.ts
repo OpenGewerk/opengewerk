@@ -321,7 +321,13 @@ describe('money that came in', () => {
     const invoice = await issued(berg, 100_000)
 
     await send([
-      { on: '2026-11-18', cents: 119_000, name: 'Thomas Berg', purpose: `Rg ${invoice.number}` },
+      {
+        on: '2026-11-18',
+        cents: 119_000,
+        name: 'Thomas Berg',
+        iban: 'DE89370400440532013000',
+        purpose: `Rg ${invoice.number}`,
+      },
     ])
 
     const row = await about(invoice.number)
@@ -377,6 +383,15 @@ describe('money that came in', () => {
     )
 
     expect(rows[0]).toEqual({ n: '2', cents: '35700' })
+
+    const { rows: kept } = await admin.query<{ cents: number }>(
+      `select p.amount_cents::int as cents from payments p join bank_links l on l.payment_id = p.id
+        where l.transaction_id = $1`,
+      [row.id],
+    )
+
+    // All of it came in, and the three euros over stay with the customer.
+    expect(kept).toEqual([{ cents: 36_000 }])
   })
 
   it('is open again once its payment is reversed, and gets its proposal back', async () => {
@@ -464,6 +479,12 @@ describe('what is not to be shown or not booked any more', () => {
       each.links.some((link) => link.label === 'Familie Berg'),
     )
 
+    expect(row).toMatchObject({
+      partnerName: 'Thomas Berg',
+      partnerIban: 'DE89370400440532013000',
+      purpose: expect.stringContaining('Rg ') as string,
+    })
+
     await admin.query(
       `begin; set local app.user_id = 'test';
        insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on)
@@ -481,6 +502,25 @@ describe('what is not to be shown or not booked any more', () => {
     expect(JSON.stringify(shown)).not.toContain('Familie Berg')
     expect(shown.find((each) => each.id === id)).toBeDefined()
     await admin.query('delete from erasure_requests where customer_id = $1', [berg])
+  })
+
+  it('is refused with a sentence where a request brings nothing along', async () => {
+    const { id } = await about('Ein Cent mehr')
+    const [account] = (await bank()).accounts
+
+    for (const [method, path] of [
+      ['post', `/bank/transactions/${id}/receivables`],
+      ['post', `/bank/transactions/${id}/payables`],
+      ['post', `/bank/transactions/${id}/booking`],
+      ['post', `/bank/transactions/${id}/links`],
+      ['patch', `/bank/accounts/${account?.id ?? ''}`],
+    ] as const) {
+      const answer = await request(app.getHttpServer())
+        [method](path)
+        .set('x-test-identity', bookkeeping)
+
+      expect([path, answer.status]).toEqual([path, 422])
+    }
   })
 
   it('proposes no refund that was reversed with its payment', async () => {

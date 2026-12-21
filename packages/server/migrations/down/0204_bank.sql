@@ -1,17 +1,18 @@
--- Takes back 0204 (#333). It stops while there are transactions: they are
--- papers of the books, and the payments and bookings made from them would lose
--- what they were made from. How many there are, this shows:
+-- Takes back 0204 (#333). It stops while there is a statement, also one
+-- without a transaction: they are papers of the books, and the payments and
+-- bookings made from them would lose what they were made from. Which there
+-- are, this shows:
 --
---   select a.name, count(*) from bank_transactions t
---     join bank_accounts a on a.id = t.account_id group by a.name;
+--   select s.file_name, count(t.id) from bank_statements s
+--     left join bank_transactions t on t.statement_id = s.id group by s.id, s.file_name;
 --
 -- The rules of the business go with their table. Run as the superuser, like
 -- every rollback.
-LOCK TABLE "bank_transactions" IN ACCESS EXCLUSIVE MODE;--> statement-breakpoint
+LOCK TABLE "bank_statements", "bank_transactions" IN ACCESS EXCLUSIVE MODE;--> statement-breakpoint
 DO $$
 BEGIN
-	IF EXISTS (SELECT 1 FROM "bank_transactions") THEN
-		RAISE EXCEPTION 'Es gibt eingelesene Bankumsätze. Sie gehören zu den Büchern; die Rücknahme von 0204 bricht ab. Wie viele es sind, zeigt die Abfrage in der Rücknahme.';
+	IF EXISTS (SELECT 1 FROM "bank_statements") THEN
+		RAISE EXCEPTION 'Es gibt eingelesene Kontoauszüge. Sie gehören zu den Büchern; die Rücknahme von 0204 bricht ab. Welche es sind, zeigt die Abfrage in der Rücknahme.';
 	END IF;
 END
 $$;--> statement-breakpoint

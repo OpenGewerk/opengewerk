@@ -20,7 +20,7 @@ export interface CamtEntry {
   /** The one its details name, which a bank may leave empty. */
   readonly ownReference?: string
   /** The single transfers of a batch, each with its own amount. */
-  readonly parts?: readonly Pick<CamtEntry, 'cents' | 'name' | 'purpose'>[]
+  readonly parts?: readonly Pick<CamtEntry, 'cents' | 'name' | 'purpose' | 'currency'>[]
 }
 
 const escaped = (text: string): string =>
@@ -29,14 +29,14 @@ const escaped = (text: string): string =>
 const amountOf = (cents: number): string => (Math.abs(cents) / 100).toFixed(2)
 
 function details(
-  entry: Pick<CamtEntry, 'cents' | 'name' | 'iban' | 'purpose' | 'ownReference'>,
+  entry: Pick<CamtEntry, 'cents' | 'name' | 'iban' | 'purpose' | 'ownReference' | 'currency'>,
   version: 2 | 8,
   own: boolean,
 ): string {
   const role = entry.cents > 0 ? 'Dbtr' : 'Cdtr'
   const side = entry.cents > 0 ? 'CRDT' : 'DBIT'
   const name = `<Nm>${escaped(entry.name ?? '')}</Nm>`
-  const amount = `<Amt Ccy="EUR">${amountOf(entry.cents)}</Amt>`
+  const amount = `<Amt Ccy="${entry.currency ?? 'EUR'}">${amountOf(entry.cents)}</Amt>`
 
   return (
     '<TxDtls>' +

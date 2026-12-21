@@ -109,10 +109,10 @@ export class BankController {
   receivables(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('id') id: string,
-    @Body() body: Values,
+    @Body() body: Values | undefined,
   ) {
     return this.change(identity, (tx) =>
-      bookReceivables(tx, identity.tenantId, id, body, todayInGermany()),
+      bookReceivables(tx, identity.tenantId, id, body ?? {}, todayInGermany()),
     )
   }
 
@@ -122,10 +122,10 @@ export class BankController {
   payables(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('id') id: string,
-    @Body() body: Values,
+    @Body() body: Values | undefined,
   ) {
     return this.change(identity, (tx) =>
-      bookPayables(tx, identity.tenantId, id, body, todayInGermany()),
+      bookPayables(tx, identity.tenantId, id, body ?? {}, todayInGermany()),
     )
   }
 
@@ -135,9 +135,9 @@ export class BankController {
   booking(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('id') id: string,
-    @Body() body: Values,
+    @Body() body: Values | undefined,
   ) {
-    return this.change(identity, (tx) => bookOnAccount(tx, identity.tenantId, id, body))
+    return this.change(identity, (tx) => bookOnAccount(tx, identity.tenantId, id, body ?? {}))
   }
 
   @Post('transactions/:id/links')
@@ -146,10 +146,10 @@ export class BankController {
   recorded(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('id') id: string,
-    @Body() body: Values,
+    @Body() body: Values | undefined,
   ) {
     return this.change(identity, (tx) =>
-      linkRecorded(tx, identity.tenantId, id, body, todayInGermany()),
+      linkRecorded(tx, identity.tenantId, id, body ?? {}, todayInGermany()),
     )
   }
 
@@ -184,9 +184,9 @@ export class BankController {
   rename(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('id') id: string,
-    @Body() body: Values,
+    @Body() body: Values | undefined,
   ) {
-    return this.change(identity, (tx) => renameAccount(tx, id, body['name']))
+    return this.change(identity, (tx) => renameAccount(tx, id, body?.['name']))
   }
 
   @Delete('rules/:id')
