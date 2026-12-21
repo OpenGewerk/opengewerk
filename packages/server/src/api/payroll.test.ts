@@ -90,9 +90,10 @@ interface Line {
 }
 
 interface Month {
+  version: string
   gaps: string[]
   blocked: string | null
-  exported: { last: boolean; files: string[] } | null
+  exported: { at: string; last: boolean; files: string[] } | null
   people: {
     name: string
     balanceMinutes: number | null
@@ -269,7 +270,9 @@ describe('a month', () => {
     )
     await call('put', `/payroll/months/2024-12/people/${jonas}/payout`, 422, { minutes: 0 })
     await call('post', '/payroll/months/2026-13/export', 422)
-    await call('post', '/payroll/months/2026-09/export', 204)
+    await call('post', '/payroll/months/2026-09/export', 204, {
+      version: (await month('2026-09')).version,
+    })
     expect(sentence(await call('post', '/payroll/months/2026-09/export', 422))).toBe(
       'Dieser Monat ist schon übergeben.',
     )
@@ -349,7 +352,9 @@ describe('a month', () => {
       }))
 
     expect(await told('2026-10')).toEqual(corrected)
-    await call('post', '/payroll/months/2026-10/export', 204)
+    await call('post', '/payroll/months/2026-10/export', 204, {
+      version: (await month('2026-10')).version,
+    })
     expect(await told('2026-10')).toEqual(corrected)
     // Told once, it is not told again.
     expect(await told('2026-11')).toEqual([])
@@ -374,7 +379,9 @@ describe('a month', () => {
 
   it('is taken back only as the last one, and its changes are open again', async () => {
     await call('delete', '/payroll/months/2026-09/export', 422)
-    await call('delete', '/payroll/months/2026-10/export', 204)
+    await call('delete', '/payroll/months/2026-10/export', 204, {
+      at: (await month('2026-10')).exported?.at,
+    })
 
     const october = await month('2026-10')
 

@@ -289,7 +289,12 @@ export async function wageMonth(
     }
   }
 
-  const visits = known ?? (await visitsOf(tx, userIds, days.to))
+  // Read once for several months; an account linked meanwhile is read anew.
+  const missing = known === undefined ? userIds : userIds.filter((each) => !known.has(each))
+  const visits = new Map([
+    ...(known ?? []),
+    ...(missing.length === 0 ? [] : await visitsOf(tx, missing, days.to)),
+  ])
   const nights = new Map<string, IsoDate[]>()
 
   for (const row of somebody.length === 0

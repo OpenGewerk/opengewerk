@@ -479,6 +479,19 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       })
     }
     // A month told anew takes back under the kinds of pay it went out with.
+    // The numbers the month went out under, for a note where they are others now.
+    const wentOutWithOf = (of: string) => {
+      const row = deliveredFor(of)[0]
+      const then = exports.find((each) => each.month === firstDay(of))?.settings
+
+      return row === undefined || then === undefined
+        ? undefined
+        : {
+            personnelNumber: row.personnelNumber,
+            adviserNumber: then.adviserNumber,
+            clientNumber: then.clientNumber,
+          }
+    }
     // In the program it went to; after a change of program, today's numbers.
     const wageTypesOf = (of: string) => {
       const then = exports.find((each) => each.month === firstDay(of))?.settings
@@ -496,7 +509,16 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
 
             return lines.length === 0
               ? []
-              : [{ month: of, salaried: salariedIn(of), lines, now, wageTypes: wageTypesOf(of) }]
+              : [
+                  {
+                    month: of,
+                    salaried: salariedIn(of),
+                    lines,
+                    now,
+                    wageTypes: wageTypesOf(of),
+                    wentOutWith: wentOutWithOf(of),
+                  },
+                ]
           })
         : before.flatMap((of) => {
             const upTo = deliveredFor(of).filter((row) =>
@@ -513,6 +535,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
                     lines,
                     now: standingLines(linesIn(upTo)),
                     wageTypes: wageTypesOf(of),
+                    wentOutWith: wentOutWithOf(of),
                   },
                 ]
           })
@@ -682,17 +705,17 @@ export async function exportPayroll(
     throw new PayrollRefused('Dieser Monat ist schon übergeben.')
   }
 
-  // Changed meanwhile, by somebody else or by a late entry: it is looked at again first.
-  if (version !== undefined && version !== view.version) {
-    throw new PayrollRefused(
-      'Der Monat hat sich geändert, seit er geladen wurde. Bitte noch einmal ansehen und dann übergeben.',
-    )
-  }
-
   const reason = view.blocked ?? view.gaps[0]
 
   if (reason !== undefined) {
     throw new PayrollRefused(reason)
+  }
+
+  // Changed meanwhile, by somebody else or by a late entry: it is looked at again first.
+  if (version !== view.version) {
+    throw new PayrollRefused(
+      'Der Monat hat sich geändert, seit er geladen wurde. Bitte noch einmal ansehen und dann übergeben.',
+    )
   }
 
   if (settings === null) {
@@ -771,7 +794,7 @@ export async function withdrawPayroll(
   }
 
   // Taken back and handed over anew by somebody else meanwhile, the new one stays.
-  if (at !== undefined && at !== last.at.toISOString()) {
+  if (at !== last.at.toISOString()) {
     throw new PayrollRefused(
       'Dieser Monat ist inzwischen neu übergeben worden. Bitte die Seite neu laden.',
     )

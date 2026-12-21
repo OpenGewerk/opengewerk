@@ -118,7 +118,13 @@ export function PayrollPanel({ month }: { readonly month: string }) {
 
 function MonthOut({ view }: { readonly view: PayrollMonth }) {
   const queries = useQueryClient()
-  const [asking, setAsking] = useState<'export' | 'withdraw' | null>(null)
+  // What the dialog asks about, held from when it opened: a month read anew
+  // meanwhile is not what was confirmed.
+  const [asking, setAsking] = useState<{
+    readonly action: 'export' | 'withdraw'
+    readonly version: string
+    readonly at: string
+  } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const { exported } = view
@@ -185,7 +191,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
             disabled={view.blocked !== null || view.gaps.length > 0}
             onClick={() => {
               setProblem(null)
-              setAsking('export')
+              setAsking({ action: 'export', version: view.version, at: '' })
             }}
           >
             Monat übergeben
@@ -207,7 +213,11 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
                 icon={Undo2}
                 onClick={() => {
                   setProblem(null)
-                  setAsking('withdraw')
+                  setAsking({
+                    action: 'withdraw',
+                    version: view.version,
+                    at: view.exported?.at ?? '',
+                  })
                 }}
               >
                 Übergabe zurücknehmen
@@ -218,7 +228,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
       </div>
       {asking === null ? null : (
         <Dialog
-          title={asking === 'export' ? 'Monat übergeben' : 'Übergabe zurücknehmen'}
+          title={asking.action === 'export' ? 'Monat übergeben' : 'Übergabe zurücknehmen'}
           width={520}
           onClose={
             busy
@@ -229,7 +239,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
           }
         >
           <p className="m-0 text-[14px] leading-normal">
-            {asking === 'export'
+            {asking.action === 'export'
               ? `${monthLabel(view.month)} wird so festgehalten, wie er jetzt ist, und die Datei für die Lohnabrechnung steht bereit. Was sich danach ändert, kommt als Nachtrag in den nächsten Monat.`
               : `Nur sinnvoll, solange die Datei für ${monthLabel(view.month)} noch niemand eingelesen hat. Danach lässt sich der Monat neu übergeben.`}
           </p>
@@ -249,17 +259,17 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
             </Button>
             <Button
               tone="primary"
-              icon={asking === 'export' ? Check : Undo2}
+              icon={asking.action === 'export' ? Check : Undo2}
               disabled={busy}
               onClick={() => {
                 void go(() =>
-                  asking === 'export'
-                    ? exportPayroll(view.month, view.version)
-                    : withdrawPayroll(view.month, view.exported?.at ?? ''),
+                  asking.action === 'export'
+                    ? exportPayroll(view.month, asking.version)
+                    : withdrawPayroll(view.month, asking.at),
                 )
               }}
             >
-              {asking === 'export' ? 'Übergeben' : 'Zurücknehmen'}
+              {asking.action === 'export' ? 'Übergeben' : 'Zurücknehmen'}
             </Button>
           </DialogActions>
         </Dialog>

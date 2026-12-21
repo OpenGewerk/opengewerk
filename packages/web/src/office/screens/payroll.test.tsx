@@ -95,10 +95,12 @@ function signedInAs(rights: readonly string[]) {
   answers.set('/auth/tenants', [aTenantChoice(['office'], { rights: [...rights] })])
 }
 
+let client: QueryClient
+
 const shown = (what: React.ReactNode) =>
   render(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={(client = new QueryClient({ defaultOptions: { queries: { retry: false } } }))}
     >
       <InRouter>{what}</InRouter>
     </QueryClientProvider>,
@@ -201,6 +203,9 @@ describe('what a month tells the payroll', () => {
     await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
     expect(sent()).toEqual([])
     await user.click(screen.getByRole('button', { name: 'Monat übergeben' }))
+    // Read anew while the dialog is open: what goes out is what was confirmed.
+    answers.set('/payroll/months/2026-11', { ...open, version: 'v-2' })
+    await client.refetchQueries()
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Übergeben' }))
     await waitFor(() => {
       // With what the page showed, so that a month changed meanwhile is not handed over.

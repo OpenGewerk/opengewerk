@@ -27,7 +27,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
   bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
   acht Jahre nach seinem Ende; das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Ein Nachtrag nimmt unter
-  der Lohnart zurück, mit der sein Monat hinausging, solange das Programm dasselbe ist. Übergeben und zurückgenommen wird nur der Stand, den die Seite
+  der Lohnart zurück, mit der sein Monat hinausging, solange das Programm dasselbe ist; hat sich seitdem eine
+  Personal-, Berater- oder Mandantennummer geändert, sagt die Seite das. Übergeben und zurückgenommen wird nur der Stand, den die Seite
   zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als Nachtrag hinausginge, nimmt die Seite nicht an. Die
   Migration 0203 bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
   zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll.

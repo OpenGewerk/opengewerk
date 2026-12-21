@@ -46,6 +46,7 @@ interface Person {
 
 interface Month {
   gaps: string[]
+  notes: string[]
   blocked: string | null
   unfiled: { name: string; minutes: number }[]
   exported: { files: string[] } | null
@@ -164,7 +165,17 @@ async function business(
 
       return { ...answer, person: answer.people.find((each) => each.name === 'Jonas Monteur') }
     },
-    out: (of: string, status = 204) => call('post', `/payroll/months/${of}/export`, status),
+    /** Handed over as the page shows it. */
+    out: async (of: string, status = 204) =>
+      call('post', `/payroll/months/${of}/export`, status, {
+        version: (await call('get', `/payroll/months/${of}`, 200)).version,
+      }),
+    /** Taken back as the page shows it. */
+    back: async (of: string, status = 204) =>
+      call('delete', `/payroll/months/${of}/export`, status, {
+        at: ((await call('get', `/payroll/months/${of}`, 200)) as { exported?: { at?: string } })
+          .exported?.at,
+      }),
     file: async (of: string, name: string) =>
       String((await call('get', `/payroll/months/${of}/files/${name}`, 200)).text).split('\r\n'),
     /** A file as its bytes, for the code page it goes out in. */
@@ -269,6 +280,8 @@ describe('a change to how somebody is paid', () => {
 
     // Handed over only as the page showed it: changed meanwhile, it is looked at again.
     await of.call('post', '/payroll/months/2026-09/export', 422, { version: 'earlier' })
+    // Without what the page showed, nothing goes out either.
+    await of.call('post', '/payroll/months/2026-09/export', 422)
     const looked = String((await of.call('get', '/payroll/months/2026-09', 200)).version)
     // Time without a file comes in meanwhile: the page says so, and it is looked at again.
     const client = await admin.connect()
@@ -313,8 +326,10 @@ describe('a change to how somebody is paid', () => {
       at: '2026-11-01T00:00:00.000Z',
     })
     // The last one is taken back, lines and all, and then the one before.
-    await of.call('delete', '/payroll/months/2026-10/export', 204)
-    await of.call('delete', '/payroll/months/2026-09/export', 204)
+    // Without the handover the page showed, nothing is taken back.
+    await of.call('delete', '/payroll/months/2026-10/export', 422)
+    await of.back('2026-10')
+    await of.back('2026-09')
   })
 
   it('keeps the share of a supplement free of tax with it, so that the month after tells nothing anew', async () => {
@@ -441,6 +456,18 @@ describe('a sickness', () => {
     // Told once, it is not told again.
     vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
     expect((await of.month('2026-12')).person?.corrections).toEqual([])
+  })
+
+  it('told anew under a personnel number changed since says so', async () => {
+    const of = await business()
+
+    await of.out('2026-10')
+    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: 1_002 })
+    await of.absent('vacation', '2026-10-06')
+
+    expect((await of.month('2026-11')).notes).toContain(
+      'Jonas Monteur hatte 10/2026 die Personalnummer 1001, heute 1002. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.',
+    )
   })
 
   it('told anew after a change of program takes the numbers of the program it goes to', async () => {
