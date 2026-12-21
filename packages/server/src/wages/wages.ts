@@ -73,6 +73,11 @@ export function daysOfMonth(month: string): { readonly from: IsoDate; readonly t
     throw new WagesRefused('Ein Monat ist Jahr und Monat, etwa 2026-10.')
   }
 
+  // The rules on supplements and meals begin here, and nothing counts a month without them.
+  if (month < '2020-01') {
+    throw new WagesRefused('Vor Januar 2020 rechnet OpenGewerk keine Löhne.')
+  }
+
   const from = `${month}-01` as IsoDate
   const [year = 0, number = 1] = month.split('-').map(Number)
 

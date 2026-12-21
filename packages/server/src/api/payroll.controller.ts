@@ -75,10 +75,12 @@ export class PayrollController {
   @RequiresPermission('settings.write')
   async settings(
     @CurrentIdentity() identity: RequestIdentity,
-    @Body() body: Readonly<Record<string, unknown>>,
+    @Body() body: Readonly<Record<string, unknown>> | undefined,
   ) {
     await answered(() =>
-      this.database.forTenant(identity, (tx) => setPayrollSettings(tx, identity.tenantId, body)),
+      this.database.forTenant(identity, (tx) =>
+        setPayrollSettings(tx, identity.tenantId, body ?? {}),
+      ),
     )
   }
 
@@ -88,8 +90,13 @@ export class PayrollController {
   async person(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('personId') personId: string,
-    @Body() body: Readonly<Record<string, unknown>>,
+    @Body() body: Readonly<Record<string, unknown>> | undefined,
   ) {
+    // Nothing sent is no word on the person, and would empty the personnel number.
+    if (body === undefined) {
+      throw new UnprocessableEntityException('Es fehlen die Angaben für die Lohnabrechnung.')
+    }
+
     await answered(() =>
       this.database.forTenant(identity, (tx) =>
         setPayrollPerson(tx, identity.tenantId, personId, body),
@@ -127,14 +134,14 @@ export class PayrollController {
     @CurrentIdentity() identity: RequestIdentity,
     @Param('month') month: string,
     @Param('personId') personId: string,
-    @Body() body: Readonly<Record<string, unknown>>,
+    @Body() body: Readonly<Record<string, unknown>> | undefined,
   ) {
     // Paid out is out of the hours of others, which this reads.
     readsTime(identity)
 
     await answered(() =>
       this.database.forTenant(identity, (tx) =>
-        setPayout(tx, identity.tenantId, month, personId, body['minutes'], body['seen']),
+        setPayout(tx, identity.tenantId, month, personId, body?.minutes, body?.seen),
       ),
     )
   }

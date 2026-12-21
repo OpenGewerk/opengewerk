@@ -68,8 +68,13 @@ const work = (
 })
 
 const year = { from: day('2026-01-01'), to: day('2027-12-31') }
-const paid = (entries: readonly WageEntry[], policy: WagePolicy = usual, days = year) =>
-  supplementsOf(entries, days, () => policy, shippedRules, isHoliday).map((row) => [
+const paid = (
+  entries: readonly WageEntry[],
+  policy: WagePolicy = usual,
+  days = year,
+  holiday: (on: IsoDate) => boolean = isHoliday,
+) =>
+  supplementsOf(entries, days, () => policy, shippedRules, holiday).map((row) => [
     row.kind,
     row.basisPoints,
     row.taxFreeBasisPoints,
@@ -148,6 +153,43 @@ describe('the supplements', () => {
       ['night', 2_500, 2_500, 60 + 30],
       ['night_late', 4_000, 4_000, 4 * 60],
       ['sunday', 5_000, 5_000, 5 * 60],
+    ])
+  })
+
+  it('pay a holiday on a Sunday at least as the Sunday, free of tax as the holiday', () => {
+    const only = { ...none, sundayBasisPoints: 6_000 }
+    const onSunday = [work(['2026-11-01', '08:00'], ['2026-11-01', '11:00'])]
+    const allSaints = (on: IsoDate) => on === '2026-11-01'
+    const less = { ...only, holidayBasisPoints: 2_500 }
+
+    expect(paid(onSunday, only, year, allSaints)).toEqual([['sunday', 6_000, 6_000, 180]])
+    expect(paid(onSunday, less, year, allSaints)).toEqual([['sunday', 6_000, 6_000, 180]])
+    expect(paid(onSunday, { ...only, holidayBasisPoints: 10_000 }, year, allSaints)).toEqual([
+      ['holiday', 10_000, 10_000, 180],
+    ])
+    // Christmas Eve of 2028 is a Sunday, in its afternoon as before.
+    expect(
+      paid([work(['2028-12-24', '12:00'], ['2028-12-24', '16:00'])], only, {
+        from: day('2028-12-01'),
+        to: day('2028-12-31'),
+      }),
+    ).toEqual([
+      ['sunday', 6_000, 6_000, 120],
+      ['sunday', 6_000, 5_000, 120],
+    ])
+    // A holiday on another day has nothing of a Sunday.
+    expect(paid([work(['2026-10-03', '08:00'], ['2026-10-03', '09:00'])], less)).toEqual([
+      ['holiday', 2_500, 2_500, 60],
+    ])
+  })
+
+  it('pay the hours after midnight as the Sunday before, also where the Monday is a holiday', () => {
+    const easter = [work(['2026-04-05', '22:00'], ['2026-04-06', '05:00'])]
+    const only = { ...none, sundayBasisPoints: 5_000 }
+
+    // Up to four of the Sunday; the hour after it of the Monday, which has nothing.
+    expect(paid(easter, only, year, (on) => on === '2026-04-06')).toEqual([
+      ['sunday', 5_000, 5_000, 6 * 60],
     ])
   })
 

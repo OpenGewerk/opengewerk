@@ -228,7 +228,7 @@ describe('what a month tells the payroll', () => {
     })
     shown(<PayrollPanel month="2026-11" />)
     expect((await screen.findByText(/keine Mitarbeiterakte/)).textContent).toContain(
-      'Moritz Kohm mit 12:00 Std.',
+      'Moritz Kohm mit 12:00 Std.. Wer Lohn bekommt, braucht eine unter Mitarbeiter, und ihr Austritt darf nicht vor dem Monat liegen.',
     )
     expect(
       screen.getByRole<HTMLButtonElement>('button', { name: 'Monat übergeben' }).disabled,
@@ -259,8 +259,13 @@ describe('what a month tells the payroll', () => {
     ).toBe(true)
   })
 
-  it('once out has its files, changes nothing any more, and only the last is taken back', async () => {
-    const exported = { at: '2026-12-02T09:00:00Z', last: false, files: ['LODAS_17_2026-11.txt'] }
+  it('once out has its files, pays nothing out where that is too late, and only the last is taken back', async () => {
+    const exported = {
+      at: '2026-12-02T09:00:00Z',
+      last: false,
+      payable: false,
+      files: ['LODAS_17_2026-11.txt'],
+    }
 
     answers.set('/payroll/months/2026-11', { ...open, exported })
     shown(<PayrollPanel month="2026-11" />)
@@ -347,6 +352,27 @@ describe('overtime', () => {
       'value',
       '',
     )
+  })
+
+  it('is still paid out, or put right, of a month that went out, as a change with the next', async () => {
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      exported: { at: '2026-12-02T09:00:00Z', last: false, payable: true, files: [] },
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 90 })),
+    })
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    await user.clear(field)
+    await user.type(field, '1')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() => {
+      expect(sent().map((call) => [call.path, call.body])).toEqual([
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 60, seen: 90 }],
+      ])
+    })
   })
 
   it('names the payout it showed, so that one set meanwhile is not set over', async () => {

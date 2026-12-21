@@ -267,6 +267,9 @@ describe('the wages of a month', () => {
 
   it('refuse a month and a night that are none, and a setting out of its range', async () => {
     await call('get', '/wages/2026-13', 422)
+    // Before the rules on supplements and meals begin there is a sentence, too.
+    await call('get', '/wages/2019-12', 422)
+    await call('get', '/wages/2020-01', 200)
     await call('put', `/wages/people/${jonas}/nights/2026-02-30`, 422)
     await call('put', `/wages/people/${newId()}/nights/2026-11-10`, 422)
 

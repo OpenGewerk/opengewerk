@@ -166,10 +166,11 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
       {view.notes.length === 0 ? null : <NoteBox tone="waiting">{view.notes.join(' ')}</NoteBox>}
       {view.unfiled.length === 0 ? null : (
         <NoteBox tone="waiting">
-          {`Nicht dabei, weil keine Mitarbeiterakte zu ihrem Zugang gehört: ${view.unfiled
+          {`Nicht dabei, weil für diesen Monat keine Mitarbeiterakte zu ihrem Zugang gehört: ${view.unfiled
             .map((each) => `${each.name} mit ${hoursText(each.minutes)}`)
             .join(', ')}. Wer Lohn bekommt, braucht eine unter `}
-          <Link to="/mitarbeiter">Mitarbeiter</Link>.
+          <Link to="/mitarbeiter">Mitarbeiter</Link>, und ihr Austritt darf nicht vor dem Monat
+          liegen.
         </NoteBox>
       )}
       {view.people.length === 0 ? null : (
@@ -180,7 +181,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
                 key={person.personId}
                 person={person}
                 month={view.month}
-                open={exported === null && view.blocked === null}
+                open={exported === null ? view.blocked === null : exported.payable}
               />
             ))}
           </ul>

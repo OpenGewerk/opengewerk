@@ -36,7 +36,12 @@ const supplements = [
     'wage.tax_free_night_late',
     ', wenn die Arbeit vor Mitternacht begann. Leer: wie Nacht.',
   ],
-  ['wage.sunday_basis_points', 'Sonntag', 'wage.tax_free_sunday', '.'],
+  [
+    'wage.sunday_basis_points',
+    'Sonntag',
+    'wage.tax_free_sunday',
+    '. Gilt mindestens auch an einem Feiertag, der auf einen Sonntag fällt.',
+  ],
   ['wage.holiday_basis_points', 'Feiertag', 'wage.tax_free_holiday', '.'],
   [
     'wage.high_holiday_basis_points',
@@ -60,8 +65,16 @@ const hours = [
 ] as const
 
 const days = [
-  ['wage.away_day_cents', 'Auslöse ohne Übernachtung, je Tag in Euro'],
-  ['wage.away_night_cents', 'Auslöse mit Übernachtung, je Tag in Euro'],
+  [
+    'wage.away_day_cents',
+    'Auslöse ohne Übernachtung, je Tag in Euro',
+    'Für jeden Tag mit mehr als acht Stunden auswärts.',
+  ],
+  [
+    'wage.away_night_cents',
+    'Auslöse mit Übernachtung, je Tag in Euro',
+    'Für jeden Tag vor oder nach einer Nacht auswärts.',
+  ],
 ] as const
 
 const clock = (minute: number) =>
@@ -249,7 +262,7 @@ function Form({
       </Panel>
       <Panel title="Auslöse" roomy>
         <div className="grid gap-3 sm:grid-cols-2">
-          {days.map(([key, label]) => field(key, label))}
+          {days.map(([key, label, hint]) => field(key, label, hint))}
         </div>
         <div className="mt-3">
           <SettingsText muted>

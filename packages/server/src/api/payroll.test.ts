@@ -37,13 +37,14 @@ async function call(
   method: 'get' | 'post' | 'put' | 'delete',
   path: string,
   status: number,
-  body: Body = {},
+  /** Null sends nothing at all. */
+  body: Body | null = {},
   who = office,
 ): Promise<Body> {
   const answer = await request(app.getHttpServer())
     [method](path)
     .set('x-test-identity', who)
-    .send(method === 'get' ? undefined : body)
+    .send(method === 'get' ? undefined : (body ?? undefined))
 
   expect([answer.status, path, answer.body]).toEqual([status, path, expect.anything()])
 
@@ -179,6 +180,7 @@ describe('the numbers of the payroll', () => {
   it('are set by the owner, within what the program takes, and nothing unknown', async () => {
     await call('put', '/payroll/settings', 403, settings, office)
     await call('put', '/payroll/settings', 422, { ...settings, program: 'sage' }, owner)
+    await call('put', '/payroll/settings', 422, null, owner)
     await call('put', '/payroll/settings', 422, { ...settings, adviserNumber: 12 }, owner)
     await call('put', '/payroll/settings', 422, { ...settings, adviserNumber: 'abc' }, owner)
     await call('put', '/payroll/settings', 422, { ...settings, wageTypes: { lunch: 1 } }, owner)
@@ -216,6 +218,8 @@ describe('the numbers of the payroll', () => {
     await call('put', `/payroll/people/${lena}`, 204, { salaried: true })
     // A yes or a no: a word that only looks like one is refused.
     await call('put', `/payroll/people/${lena}`, 422, { salaried: 'true' })
+    // Nothing sent is no word on somebody, and empties no number.
+    await call('put', `/payroll/people/${lena}`, 422, null)
     await call('put', `/payroll/people/${lena}`, 422, { businessIsFirstWorkplace: 'false' })
     await call('put', `/payroll/people/${jonas}`, 204, { personnelNumber: 1_001 })
     await call('put', `/payroll/people/${foreign}`, 422, { personnelNumber: 7 })
@@ -241,6 +245,7 @@ describe('a month', () => {
       'Die Auszahlung wurde inzwischen geändert. Bitte die Seite neu laden.',
     )
     await call('put', payout, 422, { minutes: 120 })
+    await call('put', payout, 422, null)
 
     const { person } = await month('2026-09')
 
