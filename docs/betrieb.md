@@ -1147,8 +1147,9 @@ Manches davon kennt die alte Fassung vielleicht noch gar nicht, etwa Buchungen
 von Hand oder vermerkte Voranmeldungen. Es bleibt dann bis zum nächsten Update
 außerhalb von OpenGewerk und wird erst danach wieder eingetragen. Vor dem Weg
 zurück deshalb allen sagen, dass ab jetzt niemand mehr bucht oder vermerkt. Dann
-jede vermerkte Voranmeldung als CSV speichern, Buchungen von Hand mit Tag, Konten,
-Betrag und Text notieren und dazu die Nummer der letzten Buchung im Journal. Das
+jede vermerkte Voranmeldung als CSV speichern und ihren Tag der Abgabe notieren,
+der in der Datei nicht steht. Buchungen von Hand mit Tag, Text und je Zeile Konto,
+Soll oder Haben und Betrag notieren, dazu die Nummer der letzten Buchung im Journal. Das
 Archiv des jetzigen Stands entsteht erst nach dem Anhalten, wie unten: So hat es
 alles, was bis dahin geschrieben wurde, auch was nach dem Notieren noch dazukam.
 Steht im Journal eine spätere Nummer als notiert, ist das der Teil, der in den
@@ -1161,10 +1162,12 @@ Zurück geht es in dieser Reihenfolge: zuerst die neue Fassung anhalten,
 docker compose -f docker/compose.yaml stop app backup-schedule
 ```
 
-dann den jetzigen Stand sichern, bei angehaltener Anwendung:
+dann den jetzigen Stand sichern, bei angehaltener Anwendung. `BACKUP_KEEP=0` lässt
+diesen Lauf keine alten Sicherungen entfernen, denn die von vor dem Update wird
+gleich gebraucht, auch wenn sonst nur eine Generation bleibt:
 
 ```bash
-docker compose -f docker/compose.yaml --profile backup run --rm backup backup.sh
+docker compose -f docker/compose.yaml --profile backup run --rm -e BACKUP_KEEP=0 backup backup.sh
 ```
 
 dann die Sicherung von vor dem Update zurückspielen, mit ihrem Namen und noch
