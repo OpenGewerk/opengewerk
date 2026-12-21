@@ -48,11 +48,9 @@ function signedInAs(rights: readonly string[]) {
   answers.set('/auth/tenants', [aTenantChoice(['bookkeeping'], { rights: [...rights] })])
 }
 
-const shown = () =>
+const shown = (client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) =>
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <InRouter>
         <MonthlyAnalysisScreen />
       </InRouter>
@@ -139,13 +137,17 @@ describe('the analysis of a month', () => {
     unmount()
     calls = []
     signedInAs(['payment.read'])
-    shown()
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    shown(client)
     expect(await screen.findByText(/Sehen können sie Inhaber und Buchhaltung/)).toBeTruthy()
-    // The sentence stands before the rights came in: only once they did, nothing may follow.
+    // The sentence stands before the rights came in: once they did and every query rests,
+    // whatever they let ask would have asked.
     await waitFor(() => {
       expect(calls).toContain('/auth/tenants')
+      expect(client.isFetching()).toBe(0)
     })
-    await new Promise((resolve) => setTimeout(resolve, 50))
     expect(calls.some((path) => path.startsWith('/monthly-analyses'))).toBe(false)
   })
 })
