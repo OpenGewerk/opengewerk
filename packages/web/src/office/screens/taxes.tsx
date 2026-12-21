@@ -1,11 +1,16 @@
 import {
   type IsoDate,
+  isVatReturnRhythm,
   type RuleSet,
   shippedRules,
   type TenantParameterKey,
+  vatReturnRhythmLabels,
+  vatReturnRhythms,
+  vatPeriodDays,
+  vatPeriodsOf,
 } from '@opengewerk/domain'
-import { Button, Field, Panel, TextArea } from '@opengewerk/platform-web'
-import { date, today } from '@opengewerk/platform-web/format'
+import { Button, Field, Panel, SelectField, TextArea } from '@opengewerk/platform-web'
+import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import { Saved, SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -13,6 +18,7 @@ import { type ReactNode, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
+import { proposedPrepayment, vatReturnsKey, vatReturnsOf } from '../../session/vat-returns.js'
 
 /** The claim of section 27 (38) number 2 UStG, the transition of 2027. */
 const transitionKey = 'e_invoice.transition_claimed'
@@ -98,6 +104,21 @@ function yearStart(on: IsoDate): IsoDate {
   return `${on.slice(0, 4)}-01-01` as IsoDate
 }
 
+/**
+ * The day a form proposes for what goes by the calendar year: the beginning of
+ * this one, or of the next where the last period began in it already.
+ */
+export function proposedYear(
+  periods: readonly Pick<ParameterPeriod, 'validFrom'>[],
+  now: IsoDate,
+): IsoDate {
+  const earliest = proposedFrom(periods, yearStart(now))
+
+  return earliest === yearStart(earliest)
+    ? earliest
+    : (`${String(Number(earliest.slice(0, 4)) + 1)}-01-01` as IsoDate)
+}
+
 /** The day the newest period of a setting began, or nothing if it was never set. */
 function latestStart(periods: readonly Pick<ParameterPeriod, 'validFrom'>[]): IsoDate | null {
   return periods.reduce<IsoDate | null>(
@@ -165,12 +186,81 @@ export function nextStart(
 }
 
 /** The period that applied on a day, if any. */
-function periodOn(periods: readonly ParameterPeriod[], on: IsoDate): ParameterPeriod | null {
+function periodOn<Period extends Pick<ParameterPeriod, 'validFrom' | 'validUntil'>>(
+  periods: readonly Period[],
+  on: IsoDate,
+): Period | null {
   return (
     periods.find(
       (period) => period.validFrom <= on && (period.validUntil === null || period.validUntil >= on),
     ) ?? null
   )
+}
+
+/** The special prepayment entered for a year: the newest of that year, whatever is there for the next. */
+function prepaymentOf(periods: readonly ParameterPeriod[], year: number): number | null {
+  return (
+    latestPeriod(periods.filter(({ validFrom }) => validFrom.startsWith(String(year))))?.value ??
+    null
+  )
+}
+
+/** What tells from when until when something holds, saved or about to be. */
+type Holding = Pick<ParameterPeriod, 'validFrom' | 'validUntil' | 'value'>
+
+/**
+ * The last day of the return that sets the special prepayment of a year off:
+ * the last one with the extension, a month or, after a change within the year,
+ * a quarter. Nothing where no month with it is returned by itself, for only
+ * those pay one.
+ */
+function lastExtended(
+  rhythm: readonly Holding[],
+  extension: readonly Holding[],
+  year: number,
+): IsoDate | null {
+  const extended = vatPeriodsOf(year, 1)
+    .map((period) => {
+      const end = vatPeriodDays(period).until
+
+      return { end, month: period.month, months: periodOn(rhythm, end)?.value }
+    })
+    .filter(({ end }) => periodOn(extension, end)?.value === 1)
+  const last = extended.findLast(
+    ({ month, months }) => months === 1 || (months === 3 && month % 3 === 0),
+  )
+
+  return extended.some(({ months }) => months === 1) ? (last?.end ?? null) : null
+}
+
+/**
+ * Whether the special prepayment of last year can still be entered: its last
+ * return may be due in the year after and sets it off, so whoever comes here
+ * in January enters that one. Not behind one of a later day.
+ */
+function lastYearIsOpen(
+  rhythm: readonly ParameterPeriod[],
+  extension: readonly ParameterPeriod[],
+  prepayment: readonly ParameterPeriod[],
+  now: IsoDate,
+): boolean {
+  const end = lastExtended(rhythm, extension, Number(now.slice(0, 4)) - 1)
+
+  return end !== null && (latestStart(prepayment) ?? '') < end
+}
+
+/** What is entered for the extension from a later day on, where that is something else than today. */
+function plannedExtension(
+  periods: readonly ParameterPeriod[],
+  now: IsoDate,
+): ParameterPeriod | null {
+  const latest = latestPeriod(periods)
+
+  return latest !== null &&
+    latest.validFrom > now &&
+    (latest.value === 1) !== (periodOn(periods, now)?.value === 1)
+    ? latest
+    : null
 }
 
 function saidWhy(error: unknown, fallback: string): string {
@@ -227,6 +317,12 @@ export function TaxScreen() {
           )}
           <SmallBusinessSection periods={of('small_business.claimed')} mayWrite={mayWrite} />
           <CashAccountingSection periods={of('cash_accounting.permitted')} mayWrite={mayWrite} />
+          <VatReturnSection
+            rhythm={of('vat_return.months')}
+            extension={of('vat_return.extension')}
+            prepayment={of('vat_return.special_prepayment_cents')}
+            mayWrite={mayWrite}
+          />
           {claimableTransitions(shippedRules).map((transition) => (
             <TransitionSection
               key={transition.from}
@@ -238,6 +334,390 @@ export function TaxScreen() {
         </>
       )}
     </SettingsPage>
+  )
+}
+
+/**
+ * For which months the business returns its VAT in advance (#342), and the
+ * extension with its special prepayment. The tax office says the one and
+ * grants the other; here the business enters both, each from a day.
+ */
+function VatReturnSection({
+  rhythm,
+  extension,
+  prepayment,
+  mayWrite,
+}: {
+  readonly rhythm: readonly ParameterPeriod[]
+  readonly extension: readonly ParameterPeriod[]
+  readonly prepayment: readonly ParameterPeriod[]
+  readonly mayWrite: boolean
+}) {
+  const now = today() as IsoDate
+  const latest = latestPeriod(rhythm)
+  // What holds today, whatever is planned for later; that stands in the list
+  // below. Before the first one, the sentence says from when that holds.
+  const value = periodOn(rhythm, now) ?? latest
+  const months = isVatReturnRhythm(value?.value) ? value.value : null
+  const monthly = periodOn(rhythm, now)?.value === 1
+  const extended = periodOn(extension, now)?.value === 1
+  const planned = plannedExtension(extension, now)
+  const paid = prepaymentOf(prepayment, Number(now.slice(0, 4)))
+
+  return (
+    <Panel title="Umsatzsteuer-Voranmeldung">
+      <div className="flex flex-col gap-[11px]">
+        <p className="text-[14px] leading-[1.5]">
+          Das Finanzamt sagt, ob der Betrieb seine Umsatzsteuer jeden Monat oder jedes Quartal
+          voranmeldet (§ 18 Abs. 2 UStG). Danach richten sich die Zeiträume unter „Umsatzsteuer“.
+        </p>
+        <p className="text-[14px] font-semibold">
+          {months === null || value === null
+            ? 'Noch nicht eingetragen: Unter „Umsatzsteuer“ steht bis dahin keine Voranmeldung.'
+            : `${vatReturnRhythmLabels[months]}, ab dem ${date(value.validFrom)}.` +
+              (months === 0
+                ? ''
+                : !extended
+                  ? ' Ohne Dauerfristverlängerung.'
+                  : !monthly
+                    ? ' Mit Dauerfristverlängerung.'
+                    : ` Mit Dauerfristverlängerung, Sondervorauszahlung ${now.slice(0, 4)}: ${paid === null ? 'noch nicht eingetragen' : euros(paid)}.`) +
+              (months === 0 || planned === null
+                ? ''
+                : ` Ab dem ${date(planned.validFrom)} ${planned.value === 1 ? 'mit' : 'ohne'} Dauerfristverlängerung.`)}
+        </p>
+        {rhythm.length < 2 ? null : (
+          <ul
+            aria-label="Verlauf der Voranmeldung"
+            className="list-disc pl-[18px] text-[13px] leading-[1.5] text-ink-muted"
+          >
+            {[...rhythm]
+              .sort((left, right) => left.validFrom.localeCompare(right.validFrom))
+              .map((period) => (
+                <li key={period.id} className="py-0.5">
+                  {`Ab ${date(period.validFrom)}: ${isVatReturnRhythm(period.value) ? vatReturnRhythmLabels[period.value] : ''}`}
+                </li>
+              ))}
+          </ul>
+        )}
+        {mayWrite ? (
+          <>
+            <RhythmForm
+              key={`rhythm-${latest?.id ?? ''}`}
+              periods={rhythm}
+              now={now}
+              stands={latest?.value ?? null}
+            />
+            {months === 1 ||
+            months === 3 ||
+            latest?.value === 1 ||
+            latest?.value === 3 ||
+            lastExtended(rhythm, extension, Number(now.slice(0, 4))) !== null ||
+            lastYearIsOpen(rhythm, extension, prepayment, now) ? (
+              <ExtensionForm
+                // Not by the extension: saved first, it would take along what was typed after it.
+                key={`extension-${latestPeriod(prepayment)?.id ?? ''}`}
+                monthly={monthly}
+                rhythm={rhythm}
+                extension={extension}
+                prepayment={prepayment}
+                now={now}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </Panel>
+  )
+}
+
+/** A form of the section that saves one thing after the other, and says how it went. */
+function useSaving(work: () => Promise<unknown>) {
+  const queries = useQueryClient()
+
+  return useMutation({
+    mutationFn: work,
+    // Also where the second of two was refused: the first one stands.
+    onSettled: () => {
+      void queries.invalidateQueries({ queryKey: ['parameters'] })
+      void queries.invalidateQueries({ queryKey: vatReturnsKey })
+    },
+  })
+}
+
+function Trouble({ error }: { readonly error: unknown }) {
+  return error === null ? null : (
+    <p role="alert" className="text-body font-semibold text-conflict">
+      {saidWhy(error, 'Das ließ sich nicht speichern.')}
+    </p>
+  )
+}
+
+function RhythmForm({
+  periods,
+  now,
+  stands,
+}: {
+  readonly periods: readonly ParameterPeriod[]
+  readonly now: IsoDate
+  readonly stands: number | null
+}) {
+  const earliest = earliestFrom(periods)
+  const [chosen, setChosen] = useState(String(stands ?? 1))
+  const [from, setFrom] = useState<string>(() => proposedYear(periods, now))
+  const problem = !isoDay.test(from)
+    ? 'Bitte einen Tag wählen.'
+    : earliest !== null && from < earliest
+      ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt eingetragen wurde.`
+      : null
+  const saving = useSaving(() =>
+    setParameter({
+      key: 'vat_return.months',
+      from: from as IsoDate,
+      value: Number(chosen),
+      note: null,
+    }),
+  )
+
+  return (
+    <form
+      className="flex flex-col gap-[11px]"
+      onSubmit={(event) => {
+        event.preventDefault()
+
+        if (problem === null) {
+          saving.mutate()
+        }
+      }}
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <SelectField
+          label="Voranmeldung"
+          value={chosen}
+          options={vatReturnRhythms.map((each) => ({
+            value: String(each),
+            label: vatReturnRhythmLabels[each],
+          }))}
+          onChange={setChosen}
+        />
+        <Field
+          label="Gilt ab"
+          type="date"
+          value={from}
+          min={earliest ?? undefined}
+          hint="In der Regel der 1. Januar."
+          problem={problem ?? undefined}
+          onChange={(event) => {
+            setFrom(event.target.value)
+          }}
+        />
+      </div>
+      <div>
+        <Button type="submit" disabled={saving.isPending || problem !== null}>
+          Zeitraum speichern
+        </Button>
+      </div>
+      <Trouble error={saving.error} />
+    </form>
+  )
+}
+
+function ExtensionForm({
+  monthly,
+  rhythm,
+  extension,
+  prepayment,
+  now,
+}: {
+  readonly monthly: boolean
+  readonly rhythm: readonly ParameterPeriod[]
+  readonly extension: readonly ParameterPeriod[]
+  readonly prepayment: readonly ParameterPeriod[]
+  readonly now: IsoDate
+}) {
+  const extended = latestPeriod(extension)?.value === 1
+  const thisYear = Number(now.slice(0, 4))
+  const lastYearToo = lastYearIsOpen(rhythm, extension, prepayment, now)
+  // Missing, the year before comes first: once this year's is saved, it can no longer be.
+  const lastMissing = lastYearToo && prepaymentOf(prepayment, thisYear - 1) === null
+  const [year, setYear] = useState(lastMissing ? thisYear - 1 : thisYear)
+  // Paid anew every year, so the one of the year before is none for this.
+  const paid = prepaymentOf(prepayment, year)
+  const [wanted, setWanted] = useState(extended ? 'yes' : 'no')
+  const [chosenDay, setChosenDay] = useState<string | null>(null)
+  const [typed, setTyped] = useState(() => (paid === null ? '' : centsAsInput(paid)))
+  const changing = (wanted === 'yes') !== extended
+  const earliest = earliestFrom(extension)
+  // Granted for a whole year as a rule, and given up from a month on.
+  const from =
+    chosenDay ??
+    (wanted === 'yes'
+      ? proposedFrom(extension, yearStart(now))
+      : proposedFrom(extension, `${now.slice(0, 8)}01` as IsoDate))
+  const dayProblem = !changing
+    ? null
+    : !isoDay.test(from)
+      ? 'Bitte einen Tag wählen.'
+      : earliest !== null && from < earliest
+        ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt eingetragen wurde.`
+        : null
+  // The day a prepayment has to hold on, for the return of that day sets it
+  // off: with the extension as it is about to be saved.
+  const planned: readonly Holding[] =
+    changing && isoDay.test(from)
+      ? [
+          { validFrom: from as IsoDate, validUntil: null, value: wanted === 'yes' ? 1 : 0 },
+          ...extension,
+        ]
+      : extension
+  const setOffOn = lastExtended(rhythm, planned, year)
+  const withPrepayment = setOffOn !== null
+  const prepaidFrom = proposedFrom(prepayment, `${String(year)}-01-01` as IsoDate)
+  const proposed = useQuery({
+    queryKey: [...vatReturnsKey, 'special-prepayment', year],
+    queryFn: () => proposedPrepayment(year),
+    enabled: withPrepayment,
+  }).data?.proposed
+  const listing = useQuery({
+    queryKey: [...vatReturnsKey, 'year', year],
+    queryFn: () => vatReturnsOf(year),
+    enabled: withPrepayment,
+  })
+  const listed = listing.data?.periods
+  // As saved, the list names the return that sets it off, by the rule the server
+  // goes by. Reckoned here for a change about to be saved, and where it names none.
+  const setOffDay =
+    changing || listed === undefined
+      ? setOffOn
+      : (listed.find((each) => each.setsOff)?.until ?? setOffOn)
+  // Locked where a return handed in set an amount off: that one stays as it was
+  // handed in. One handed in without it takes an amount after all, and its page
+  // then says how to set it off by a corrected return in ELSTER.
+  const returned = listed?.some(({ state, setOff }) => state === 'filed' && setOff) === true
+  // Nothing typed is no answer yet. A prepayment of 0 € is one.
+  const cents = typed.trim() === '' ? 0 : parseEuros(typed)
+  const answered = typed.trim() !== ''
+  const entering = withPrepayment && answered && (cents ?? 0) !== paid
+  const problem =
+    withPrepayment && (cents === null || cents < 0)
+      ? 'Die Sondervorauszahlung ist ein Betrag in Euro, auf dem Bescheid oder der Anmeldung für dieses Jahr.'
+      : entering && setOffDay !== null && prepaidFrom > setOffDay
+        ? `Für ${String(year)} nicht mehr möglich: Eine spätere Sondervorauszahlung ist schon eingetragen.`
+        : entering && returned
+          ? `Für ${String(year)} nicht mehr möglich: Eine vermerkte Voranmeldung hat sie schon angerechnet.`
+          : // Without the list nobody knows whether one was handed in already.
+            entering && listed === undefined
+            ? listing.isError
+              ? `Die Voranmeldungen für ${String(year)} ließen sich nicht laden. Bitte die Seite neu laden.`
+              : `Die Voranmeldungen für ${String(year)} werden noch geladen.`
+            : null
+  const saving = useSaving(async () => {
+    const set = (key: TenantParameterKey, on: IsoDate, value: number) =>
+      setParameter({ key, from: on, value, note: null })
+
+    if (changing) {
+      await set('vat_return.extension', from as IsoDate, wanted === 'yes' ? 1 : 0)
+    }
+
+    if (entering) {
+      await set('vat_return.special_prepayment_cents', prepaidFrom, cents ?? 0)
+    }
+  })
+
+  return (
+    <form
+      className="flex flex-col gap-[11px] border-t border-row pt-[11px]"
+      onSubmit={(event) => {
+        event.preventDefault()
+
+        if (problem === null && dayProblem === null) {
+          saving.mutate()
+        }
+      }}
+    >
+      <p className="text-[13px] leading-[1.5] text-ink-muted">
+        Mit der Dauerfristverlängerung ist jede Voranmeldung einen Monat später fällig (§ 46 UStDV).
+        Wer jeden Monat voranmeldet, zahlt dafür am Jahresanfang ein Elftel der Vorauszahlungen des
+        Vorjahres; die letzte Voranmeldung des Jahres rechnet es an (§§ 47 und 48 UStDV).
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <SelectField
+          label="Dauerfristverlängerung"
+          value={wanted}
+          options={[
+            { value: 'no', label: 'Nein' },
+            { value: 'yes', label: 'Ja' },
+          ]}
+          onChange={(next) => {
+            setWanted(next)
+            setChosenDay(null)
+          }}
+        />
+        {changing ? (
+          <Field
+            label="Dauerfristverlängerung gilt ab"
+            type="date"
+            value={from}
+            min={earliest ?? undefined}
+            hint={
+              wanted === 'no' && monthly
+                ? 'Die Voranmeldung davor rechnet die Sondervorauszahlung an.'
+                : undefined
+            }
+            problem={dayProblem ?? undefined}
+            onChange={(event) => {
+              setChosenDay(event.target.value)
+            }}
+          />
+        ) : null}
+        {lastYearToo ? (
+          <SelectField
+            label="Vorauszahlung für das Jahr"
+            value={String(year)}
+            options={[thisYear, thisYear - 1].map((each) => ({
+              value: String(each),
+              label: String(each),
+            }))}
+            onChange={(next) => {
+              const entered = prepaymentOf(prepayment, Number(next))
+
+              setYear(Number(next))
+              setTyped(entered === null ? '' : centsAsInput(entered))
+            }}
+          />
+        ) : null}
+        {withPrepayment ? (
+          <Field
+            label={`Sondervorauszahlung ${String(year)} in Euro`}
+            numeric
+            inputMode="decimal"
+            value={typed}
+            hint={`${
+              proposed
+                ? `Nach den Voranmeldungen für ${String(year - 1)}: ${euros(proposed.cents)}.`
+                : 'Steht in der Anmeldung der Sondervorauszahlung (USt 1 H).'
+            }${
+              year === thisYear && lastMissing
+                ? ` Danach lässt sich die für ${String(thisYear - 1)} nicht mehr eintragen.`
+                : ''
+            }`}
+            problem={problem ?? undefined}
+            onChange={(event) => {
+              setTyped(event.target.value)
+            }}
+          />
+        ) : null}
+      </div>
+      <div>
+        <Button
+          type="submit"
+          disabled={saving.isPending || problem !== null || dayProblem !== null}
+        >
+          Dauerfristverlängerung speichern
+        </Button>
+      </div>
+      <Trouble error={saving.error} />
+    </form>
   )
 }
 
@@ -517,9 +997,8 @@ function CashAccountingSection({
             {date(statementFrom)} die Angabe „Versteuerung nach vereinnahmten Entgelten“, die das
             Gesetz von da an verlangt (§ 14 Abs. 4 Satz 1 Nr. 6a UStG). Das richtet sich nach dem
             Tag der Leistung: Eine Rechnung, die nach einem Wechsel zum 1. Januar Arbeit aus dem
-            Dezember abrechnet, trägt noch, was im Dezember galt. Die Voranmeldung selbst, für die
-            der Unterschied eigentlich zählt, kommt mit der Buchhaltung und liest dieselbe
-            Erklärung.
+            Dezember abrechnet, trägt noch, was im Dezember galt. Dieselbe Erklärung entscheidet,
+            wann ein Umsatz unter „Umsatzsteuer“ in die Voranmeldung kommt.
           </SettingsText>
         ) : null}
 

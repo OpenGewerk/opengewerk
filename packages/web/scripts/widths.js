@@ -95,6 +95,9 @@ await checkWidths({
     // Entering one, and the list of what to pay, both behind a button.
     'Rechnung erfassen',
     'Zu zahlen',
+    // A VAT return that was handed in (#342).
+    'Abgabe vermerken',
+    'Buchung erfassen',
     'Geld entgegennehmen',
     'Barzahlung vermerken',
     // Taking an inspection of the state over at a site (#1293).

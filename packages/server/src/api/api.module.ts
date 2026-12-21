@@ -68,6 +68,9 @@ import { DunningController } from './dunning.controller.js'
 import { CashBookController, CashNotesController } from './cash-book.controller.js'
 import { IncomingFiles } from './incoming-file.js'
 import { IncomingInvoicesController } from './incoming-invoices.controller.js'
+import { IncomeStatementsController } from './income-statements.controller.js'
+import { MonthlyAnalysesController } from './monthly-analyses.controller.js'
+import { VatReturnsController } from './vat-returns.controller.js'
 import { ReceivedInvoicesController } from './received-invoices.controller.js'
 import { OpenPaymentsController, PaymentsController } from './payments.controller.js'
 import { DocumentLinesController, DocumentTotalsController } from './document-lines.controller.js'
@@ -407,6 +410,9 @@ export class ApiModule {
         // The e-invoices others write to the business (#337).
         ReceivedInvoicesController,
         IncomingInvoicesController,
+        IncomeStatementsController,
+        MonthlyAnalysesController,
+        VatReturnsController,
         ...syncing.controllers,
         SettingsController,
         ReportFieldsController,

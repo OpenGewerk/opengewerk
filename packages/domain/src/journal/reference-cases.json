@@ -1,0 +1,255 @@
+{
+  "note": "Referenzfälle für die Buchungslogik (Feature-Gliederung 4.8, #323): je Fall, was geschieht, und die Salden, die danach auf den Konten stehen, in Cent, Soll über null, Haben darunter. Ein Fall der Art worked steht mit seinen Beträgen so in der Quelle. Ein Fall der Art rule hat eigene Beträge: Frei zugänglich gab es dafür kein durchgerechnetes Beispiel, die Quelle nennt die Regel oder das Konto. Es stehen nur die Konten da, die die Quelle nennt oder die aus ihr folgen. Unter booksOn steht, wo OpenGewerk ein Konto der Quelle mit einem anderen zusammenfasst, und warum. Gelesen sind die Quellen am 19.12.2026, fachlich abgenommen sind die Fälle noch nicht (#1146).",
+  "cases": [
+    {
+      "key": "discount_taken",
+      "title": "Rechnung über 1.000 Euro netto, bezahlt mit 2 % Skonto",
+      "source": {
+        "kind": "worked",
+        "title": "Haufe, Skonti, gewährte, Beispiel 2",
+        "url": "https://www.haufe.de/id/beitrag/skonti-gewaehrte-HI1903523.html"
+      },
+      "cashAccounting": false,
+      "steps": [
+        {
+          "document": "final_invoice",
+          "on": "2026-03-02",
+          "rates": [{ "rate": "standard", "netCents": 100000, "taxCents": 19000 }]
+        },
+        { "pays": 0, "on": "2026-03-09", "amountCents": 116620, "discountCents": 2380 }
+      ],
+      "balances": {
+        "skr03": { "1200": 116620, "1400": 0, "8400": -100000, "8736": 2000, "1776": -18620 },
+        "skr04": { "1800": 116620, "1200": 0, "4400": -100000, "4736": 2000, "3806": -18620 }
+      },
+      "booksOn": {
+        "skr03": { "8736": "8400" },
+        "skr04": { "4736": "4400" },
+        "reason": "OpenGewerk bucht das Skonto als Minderung auf dem Erlöskonto seines Steuersatzes, nicht auf einem eigenen Konto für gewährte Skonti (#329)."
+      }
+    },
+    {
+      "key": "progress_and_final_invoice",
+      "title": "Auftrag über 20.000 Euro netto, die Hälfte als Abschlag, danach die Schlussrechnung",
+      "source": {
+        "kind": "worked",
+        "title": "WHK Controlling, Anzahlungsrechnung buchen: SKR03 und SKR04",
+        "url": "https://www.whk-controlling.de/wissen/anzahlungsrechnung-buchen"
+      },
+      "cashAccounting": false,
+      "steps": [
+        {
+          "document": "progress_invoice",
+          "on": "2026-03-05",
+          "rates": [{ "rate": "standard", "netCents": 1000000, "taxCents": 190000 }]
+        },
+        { "pays": 0, "on": "2026-03-12", "amountCents": 1190000 },
+        {
+          "document": "final_invoice",
+          "on": "2026-05-20",
+          "rates": [{ "rate": "standard", "netCents": 2000000, "taxCents": 380000 }],
+          "takesOff": [0]
+        },
+        { "pays": 2, "on": "2026-06-01", "amountCents": 1190000 }
+      ],
+      "balances": {
+        "skr03": { "1200": 2380000, "1400": 0, "8400": -2000000, "1776": -380000, "1718": 0 },
+        "skr04": { "1800": 2380000, "1200": 0, "4400": -2000000, "3806": -380000, "3272": 0 }
+      }
+    },
+    {
+      "key": "part_paid_under_cash_accounting",
+      "title": "Ist-Besteuerung: Rechnung über 11.900 Euro brutto, 8.000 Euro sind bezahlt",
+      "source": {
+        "kind": "worked",
+        "title": "Haufe, Ist-Besteuerung, Beispiel 1",
+        "url": "https://www.haufe.de/id/beitrag/ist-besteuerung-HI2667973.html"
+      },
+      "cashAccounting": true,
+      "steps": [
+        {
+          "document": "final_invoice",
+          "on": "2026-01-10",
+          "rates": [{ "rate": "standard", "netCents": 1000000, "taxCents": 190000 }]
+        },
+        { "pays": 0, "on": "2026-03-12", "amountCents": 800000 }
+      ],
+      "balances": {
+        "skr03": { "1200": 800000, "1776": -127731 },
+        "skr04": { "1800": 800000, "3806": -127731 }
+      }
+    },
+    {
+      "key": "reverse_charge",
+      "title": "Bauleistung eines Sanitärbetriebs an ein Bauunternehmen, 20.000 Euro ohne Umsatzsteuer",
+      "source": {
+        "kind": "worked",
+        "title": "Deutsche Handwerks Zeitung, Reverse-Charge bei Bauleistungen: So funktioniert § 13b UStG, 20.04.2026",
+        "url": "https://www.deutsche-handwerks-zeitung.de/?p=376601"
+      },
+      "cashAccounting": false,
+      "steps": [
+        {
+          "document": "final_invoice",
+          "on": "2026-04-20",
+          "taxTreatment": "reverse_charge",
+          "netCents": 2000000
+        }
+      ],
+      "balances": {
+        "skr03": { "1400": 2000000, "8337": -2000000 },
+        "skr04": { "1200": 2000000, "4337": -2000000 }
+      }
+    },
+    {
+      "key": "default_interest",
+      "title": "Verzugszinsen über 1.000 Euro aus einer Mahnung, bezahlt, ohne Umsatzsteuer",
+      "source": {
+        "kind": "worked",
+        "title": "Haufe, Zinsen, 1 Betriebliche Zinserträge: Gewinnerhöhend zu erfassen",
+        "url": "https://www.haufe.de/id/beitrag/zinsen-1-betriebliche-zinsertraege-gewinnerhoehend-zu-erfassen-HI1138328.html"
+      },
+      "cashAccounting": false,
+      "steps": [
+        {
+          "reminder": { "feeCents": 0, "interestCents": 100000, "flatSumCents": 0 },
+          "on": "2026-07-01"
+        },
+        { "pays": 0, "on": "2026-07-15", "amountCents": 100000 }
+      ],
+      "balances": {
+        "skr03": { "1200": 100000, "1400": 0, "2650": -100000 },
+        "skr04": { "1800": 100000, "1200": 0, "7100": -100000 }
+      }
+    },
+    {
+      "key": "reduced_rate",
+      "title": "Teilrechnung zum ermäßigten Satz, 200 Euro netto",
+      "source": {
+        "kind": "rule",
+        "title": "§ 12 Abs. 2 UStG; DATEV-Kontenrahmen SKR 03 und SKR 04 für 2026, Erlöse 7 % USt und Umsatzsteuer 7 %",
+        "url": "https://www.gesetze-im-internet.de/ustg_1980/__12.html"
+      },
+      "cashAccounting": false,
+      "steps": [
+        {
+          "document": "partial_invoice",
+          "on": "2026-02-10",
+          "rates": [{ "rate": "reduced", "netCents": 20000, "taxCents": 1400 }]
+        }
+      ],
+      "balances": {
+        "skr03": { "1400": 21400, "8300": -20000, "1771": -1400 },
+        "skr04": { "1200": 21400, "4300": -20000, "3801": -1400 }
+      }
+    },
+    {
+      "key": "zero_rate",
+      "title": "PV-Anlage zum Nullsteuersatz, 12.000 Euro, und 500 Euro Zubehör zum Regelsatz auf einer Rechnung",
+      "source": {
+        "kind": "rule",
+        "title": "§ 12 Abs. 3 UStG; NWB, Photovoltaikanlagen, Kontenangaben (8290 und 4290, Erlöse 0 % USt)",
+        "url": "https://datenbank.nwb.de/Dokument/1027566/"
+      },
+      "cashAccounting": false,
+      "steps": [
+        {
+          "document": "final_invoice",
+          "on": "2026-05-11",
+          "rates": [
+            { "rate": "standard", "netCents": 50000, "taxCents": 9500 },
+            { "rate": "zero", "netCents": 1200000, "taxCents": 0 }
+          ]
+        }
+      ],
+      "balances": {
+        "skr03": { "1400": 1259500, "8290": -1200000, "8400": -50000, "1776": -9500 },
+        "skr04": { "1200": 1259500, "4290": -1200000, "4400": -50000, "3806": -9500 }
+      }
+    },
+    {
+      "key": "small_business_until_2024",
+      "title": "Kleinunternehmer, Rechnung über 800 Euro im Jahr 2024",
+      "source": {
+        "kind": "rule",
+        "title": "§ 19 Abs. 1 UStG; NWB, ABC der Umsatzsteuer-Kontierung, Kleinunternehmer (8195 und 4185)",
+        "url": "https://datenbank.nwb.de/Dokument/855047/"
+      },
+      "cashAccounting": true,
+      "steps": [
+        {
+          "document": "final_invoice",
+          "on": "2024-06-03",
+          "taxTreatment": "small_business",
+          "netCents": 80000
+        },
+        { "pays": 0, "on": "2024-06-17", "amountCents": 80000 }
+      ],
+      "balances": {
+        "skr03": { "1200": 80000, "1400": 0, "8195": -80000 },
+        "skr04": { "1800": 80000, "1200": 0, "4185": -80000 }
+      }
+    },
+    {
+      "key": "small_business_since_2025",
+      "title": "Kleinunternehmer, Dauerrechnung über 800 Euro im Jahr 2026",
+      "source": {
+        "kind": "rule",
+        "title": "§ 19 Abs. 1 UStG in der Fassung ab 2025; DATEV-Kontenrahmen SKR 03 und SKR 04 für 2026, steuerfreie Erlöse Kleinunternehmer",
+        "url": "https://www.gesetze-im-internet.de/ustg_1980/__19.html"
+      },
+      "cashAccounting": true,
+      "steps": [
+        {
+          "document": "recurring_invoice",
+          "on": "2026-06-01",
+          "taxTreatment": "small_business",
+          "netCents": 80000
+        }
+      ],
+      "balances": {
+        "skr03": { "1400": 80000, "8192": -80000 },
+        "skr04": { "1200": 80000, "4184": -80000 }
+      }
+    },
+    {
+      "key": "recurring_invoice",
+      "title": "Dauerrechnung über 100 Euro netto für einen Monat Wartung",
+      "source": {
+        "kind": "rule",
+        "title": "§ 13 Abs. 1 Nr. 1 Buchst. a Satz 2 und 3 UStG (Teilleistungen)",
+        "url": "https://www.gesetze-im-internet.de/ustg_1980/__13.html"
+      },
+      "cashAccounting": false,
+      "steps": [
+        {
+          "document": "recurring_invoice",
+          "on": "2026-01-31",
+          "rates": [{ "rate": "standard", "netCents": 10000, "taxCents": 1900 }]
+        }
+      ],
+      "balances": {
+        "skr03": { "1400": 11900, "8400": -10000, "1776": -1900 },
+        "skr04": { "1200": 11900, "4400": -10000, "3806": -1900 }
+      }
+    },
+    {
+      "key": "cash_takings",
+      "title": "Bareinnahme über 119 Euro brutto, daneben eine steuerfreie über 50 Euro",
+      "source": {
+        "kind": "rule",
+        "title": "§ 10 Abs. 1 Satz 2 UStG (das Entgelt ohne die Umsatzsteuer) und § 4 UStG; DATEV-Kontenrahmen SKR 03 und SKR 04 für 2026, Kasse",
+        "url": "https://www.gesetze-im-internet.de/ustg_1980/__10.html"
+      },
+      "cashAccounting": false,
+      "steps": [
+        { "cash": "receipt", "tax": "standard", "on": "2026-08-03", "amountCents": 11900 },
+        { "cash": "receipt", "tax": "tax_free", "on": "2026-08-03", "amountCents": 5000 }
+      ],
+      "balances": {
+        "skr03": { "1000": 16900, "8400": -10000, "1776": -1900, "8100": -5000 },
+        "skr04": { "1600": 16900, "4400": -10000, "3806": -1900, "4100": -5000 }
+      }
+    }
+  ]
+}

@@ -1,10 +1,15 @@
 import type { Id, IsoDate } from '@opengewerk/platform-domain'
 
 import {
+  accountFor,
   accountNumberIsValid,
+  type AccountPurpose,
+  automaticOf,
   type Chart,
+  ChartError,
   chartLabels,
   chartStart,
+  placementOf,
   rangeOf,
   shippedAccountOn,
 } from '../chart/chart.js'
@@ -45,15 +50,17 @@ export const journalSideLabels: Readonly<Record<JournalSide, string>> = {
 /**
  * What a booking is. A regular one books a document or a payment (#322 and
  * after), an opening one the balances a business starts its books with, a
- * reversal cancels a booking.
+ * manual one what no document and no payment books (#341), a reversal cancels
+ * a booking.
  */
-export const journalEntryKinds = ['regular', 'opening', 'reversal'] as const
+export const journalEntryKinds = ['regular', 'opening', 'manual', 'reversal'] as const
 
 export type JournalEntryKind = (typeof journalEntryKinds)[number]
 
 export const journalEntryKindLabels: Readonly<Record<JournalEntryKind, string>> = {
   regular: 'Buchung',
   opening: 'Eröffnungsbuchung',
+  manual: 'Buchung von Hand',
   reversal: 'Storno',
 }
 
@@ -69,7 +76,7 @@ export interface JournalLine {
 
 /** A booking as somebody asks for it, before the journal gives it a number. */
 export interface JournalEntryDraft {
-  readonly kind: 'regular' | 'opening'
+  readonly kind: 'regular' | 'opening' | 'manual'
   /** The day the booking counts for, which also decides its month and year. */
   readonly bookedOn: IsoDate
   /** The day of the document it books. */
@@ -299,9 +306,73 @@ function lineProblem(
     }
   }
 
+  if (draft.kind === 'manual') {
+    return manualProblem(chart, line, draft.bookedOn)
+  }
+
   if (line.taxKey !== null && !/^[0-9]{1,4}$/.test(line.taxKey)) {
     return 'Ein Steuerschlüssel hat bis zu vier Ziffern.'
   }
 
   return null
+}
+
+/** Accounts a booking by hand stays off, because something else keeps them. */
+const keptElsewhere: Readonly<Partial<Record<AccountPurpose, string>>> = {
+  cash: 'Die Kasse führt das Kassenbuch.',
+  receivables: 'Forderungen entstehen mit einer Rechnung und enden mit einer Zahlung.',
+  advance_payments_received: 'Anzahlungen kommen mit einer Zahlung auf eine Rechnung.',
+  payables: 'Verbindlichkeiten entstehen mit einer Eingangsrechnung und enden mit ihrer Zahlung.',
+}
+
+/**
+ * Why a line cannot be booked by hand, or null. By hand goes what has no
+ * document here: depreciation, wages, insurance, the tax paid to the tax
+ * office. What carries value added tax comes with an invoice, the cash book or
+ * an incoming invoice, which know what the VAT return asks for.
+ */
+function manualProblem(chart: Chart, line: JournalLine, day: IsoDate): string | null {
+  for (const [purpose, sentence] of Object.entries(keptElsewhere)) {
+    if (accountFor(chart, purpose as AccountPurpose, day).number === line.account) {
+      return `${sentence} Auf ${line.account} wird nicht von Hand gebucht.`
+    }
+  }
+
+  let taxed: boolean
+
+  try {
+    const { euer } = placementOf(chart, line.account, day)
+
+    taxed =
+      line.taxKey !== null ||
+      automaticOf(chart, line.account, day) !== null ||
+      euer === 'input_tax' ||
+      // Revenue a tax key belongs to, such as 8200: booked by hand it would miss the VAT return.
+      euer === 'taxable_revenue' ||
+      (euer !== 'vat_paid' && isVatAccount(chart, line.account)) ||
+      accountFor(chart, 'input_vat_reverse_charge', day).number === line.account
+  } catch (error) {
+    // What an own account did with tax before the edition of the chart is not in the data.
+    if (error instanceof ChartError) {
+      return `Für ${line.account} kennt OpenGewerk den Kontenrahmen an diesem Tag nicht. Von Hand gebucht wird darauf erst ab 2026.`
+    }
+
+    throw error
+  }
+
+  return taxed
+    ? `Auf ${line.account} gehört Umsatzsteuer. Sie kommt mit einer Rechnung, einer Eingangsrechnung oder dem Kassenbuch, nicht mit einer Buchung von Hand.`
+    : null
+}
+
+/** The accounts the output tax runs over, the ones that wait for a payment or belong to an acquisition among them. */
+const vatAccounts: Readonly<Record<Chart, readonly [string, string]>> = {
+  skr03: ['1760', '1799'],
+  skr04: ['3800', '3899'],
+}
+
+function isVatAccount(chart: Chart, account: string): boolean {
+  const [from, to] = vatAccounts[chart]
+
+  return from <= account && account <= to
 }

@@ -761,6 +761,7 @@ async function allocate(
       discountCents,
       discountSplit,
       returnedSplit: returnedSplitOf(returned),
+      ...(returned.length === 0 ? {} : { createdAt: asWritten }),
     })
     .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
@@ -810,6 +811,43 @@ async function allocationBookingFor(
     invoiceBooked: invoiceBooking.booked,
     cashAccounting,
   }
+}
+
+/**
+ * How `amountCents` given back out of the credit of a payment is shared out
+ * over its releases (#330), the first written first, where `usedUpCents` of
+ * them went back before. Each part is the share of its release worked out from
+ * what was used up, so the parts of one release add up to it exactly. The VAT
+ * return finds by it which part belongs to which invoice (#342).
+ */
+export function sharesOfReleases<Release extends { readonly split: BilledAmount }>(
+  releases: readonly Release[],
+  usedUpCents: number,
+  amountCents: number,
+): readonly { readonly release: Release; readonly split: BilledAmount }[] {
+  let usedUp = usedUpCents
+  let rest = amountCents
+
+  return releases.flatMap((release) => {
+    const whole = release.split
+    const before = Math.min(usedUp, whole.grossCents)
+    const taken = Math.min(rest, whole.grossCents - before)
+
+    usedUp -= before
+    rest -= taken
+
+    return taken <= 0
+      ? []
+      : [
+          {
+            release,
+            split: addSplits(
+              receivedShare(whole, before + taken),
+              negated(receivedShare(whole, before)),
+            ),
+          },
+        ]
+  })
 }
 
 /** A part of a release a refund or a setting off gives back, as its invoice books it. */
@@ -865,49 +903,46 @@ async function returnedOf(
     })
     .from(paymentAllocations)
     .where(eq(paymentAllocations.paymentId, paymentId as never))
-  let usedUp = Number(given?.cents ?? 0)
-  let rest = amountCents
-  const parts: ReturnedPart[] = []
+  const found: {
+    readonly invoice: Exclude<Awaited<ReturnType<typeof invoiceFor>>, string>
+    readonly split: BilledAmount
+  }[] = []
 
   for (const release of releases) {
-    if (rest <= 0 || release.documentId === null || release.split === null) {
-      break
+    const invoice = release.documentId === null ? null : await invoiceFor(tx, release.documentId)
+
+    if (invoice !== null && typeof invoice !== 'string' && release.split !== null) {
+      found.push({ invoice, split: release.split as BilledAmount })
     }
+  }
 
-    const invoice = await invoiceFor(tx, release.documentId)
+  const parts: ReturnedPart[] = []
 
-    if (typeof invoice === 'string') {
-      continue
-    }
-
+  for (const { release, split } of sharesOfReleases(
+    found,
+    Number(given?.cents ?? 0),
+    amountCents,
+  )) {
     // Also once a final invoice took the progress invoice off (#1255): the
     // final invoice takes off what the corrected progress invoice asks for and
     // moves none of the tax the payment made due on the part given back; that
     // tax goes back with the money, as before. A progress invoice with a
     // release has the bookings of its payments left standing by the final
     // invoice (`paidAfterTheWork`), so nothing else moves it.
-    const { booking } = await allocationBookingFor(tx, chart, invoice)
-    const whole = release.split as BilledAmount
-    const before = Math.min(usedUp, whole.grossCents)
+    const { booking } = await allocationBookingFor(tx, chart, release.invoice)
 
-    usedUp -= before
-
-    if (before === whole.grossCents) {
-      continue
-    }
-
-    const taken = Math.min(rest, whole.grossCents - before)
-
-    parts.push({
-      booking,
-      taxTreatment: invoice.content.taxTreatment,
-      split: addSplits(receivedShare(whole, before + taken), negated(receivedShare(whole, before))),
-    })
-    rest -= taken
+    parts.push({ booking, taxTreatment: release.invoice.content.taxTreatment, split })
   }
 
   return parts
 }
+
+/**
+ * When an allocation that gives back was written, and not when its request
+ * began: the payment is locked by then, so this runs in the order in which the
+ * releases were used up, which the VAT return goes by (`givenBackOf`).
+ */
+const asWritten = sql<Date>`clock_timestamp()`
 
 /** The parts given back as one, to keep at the allocation; null for none. */
 function returnedSplitOf(parts: readonly ReturnedPart[]): BilledAmount | null {
@@ -1801,6 +1836,7 @@ export async function refundCredit(
       amountCents,
       allocatedOn: on,
       returnedSplit: returnedSplitOf(returned),
+      ...(returned.length === 0 ? {} : { createdAt: asWritten }),
     })
     .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
@@ -1946,6 +1982,7 @@ export async function setOffClaim(
       allocatedOn: on,
       claimPaymentId: claimed.id,
       returnedSplit: returnedSplitOf(returned),
+      ...(returned.length === 0 ? {} : { createdAt: asWritten }),
     })
     .onConflictDoNothing({ target: paymentAllocations.id })
     .returning()
@@ -3700,6 +3737,37 @@ async function allocationBooked(tx: TenantTransaction, allocationId: string): Pr
     .limit(1)
 
   return row !== undefined
+}
+
+/**
+ * Works out the part of its invoice that payments from before #327 pay where
+ * they stay outside the journal, received before the business chose its chart:
+ * nothing else fills it in, and the income statement counts receipts by it
+ * (#341), whether they are booked or not. Run once per business at the start
+ * of the server, as `bookPendingPayments`; afterwards none is left to find.
+ */
+export async function completeOldSplits(tx: TenantTransaction): Promise<void> {
+  const invoiceIds = await tx
+    .selectDistinct({ id: paymentAllocations.documentId })
+    .from(paymentAllocations)
+    .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+    .where(
+      and(
+        eq(payments.journal, 'outside'),
+        isNull(payments.reversedAt),
+        eq(paymentAllocations.kind, 'invoice'),
+        isNull(paymentAllocations.split),
+      ),
+    )
+    .orderBy(asc(paymentAllocations.documentId))
+
+  for (const { id } of invoiceIds) {
+    const invoice = await invoiceFor(tx, id as DocumentId, { lock: true })
+
+    if (typeof invoice !== 'string') {
+      await settledSplits(tx, invoice, await activeAllocationsOf(tx, invoice.id))
+    }
+  }
 }
 
 /**

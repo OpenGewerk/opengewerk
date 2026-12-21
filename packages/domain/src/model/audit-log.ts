@@ -277,6 +277,7 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   journal_entries: ['year', 'number'],
   journal_lines: ['account'],
   journal_periods: ['year', 'month'],
+  vat_returns: ['year', 'month'],
   instructions: ['title', 'template'],
   form_definitions: ['key'],
   form_records: ['definition_key'],

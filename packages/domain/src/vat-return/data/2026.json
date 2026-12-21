@@ -1,0 +1,381 @@
+{
+  "year": 2026,
+  "form": "USt 1 A 2026",
+  "source": "BMF, Schreiben vom 29.12.2025, III C 3 - S 7344/00039/007/036, DOK COO.7005.100.2.13663409, Anlagen USt 1 A und USt 1 E",
+  "url": "https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2025-12-29-vordruckmuster-USt-voranmeldung-2026.pdf",
+  "readOn": "2026-12-19",
+  "note": "Die Kennzahlen des Vordrucks mit ihrer Zeile, am Vordruckmuster abgelesen. Bemessungsgrundlagen stehen in vollen Euro, Steuer und Vorsteuer auf den Cent (USt 1 E, Seite 1). Die Bezeichnungen sind gekürzt.",
+  "sections": [
+    {
+      "key": "taxable",
+      "label": "Steuerpflichtige Lieferungen, sonstige Leistungen und unentgeltliche Wertabgaben"
+    },
+    {
+      "key": "tax_free",
+      "label": "Steuerfreie Lieferungen, sonstige Leistungen und unentgeltliche Wertabgaben"
+    },
+    {
+      "key": "acquisition",
+      "label": "Innergemeinschaftliche Erwerbe"
+    },
+    {
+      "key": "recipient",
+      "label": "Leistungsempfänger als Steuerschuldner (§ 13b UStG)"
+    },
+    {
+      "key": "supplementary",
+      "label": "Ergänzende Angaben zu Umsätzen"
+    },
+    {
+      "key": "input",
+      "label": "Abziehbare Vorsteuerbeträge und Berichtigung des Vorsteuerabzugs"
+    },
+    {
+      "key": "other",
+      "label": "Andere Steuerbeträge"
+    },
+    {
+      "key": "payment",
+      "label": "Vorauszahlung, Überschuss"
+    },
+    {
+      "key": "reduction",
+      "label": "Ergänzende Angaben zu Minderungen nach § 17 UStG"
+    }
+  ],
+  "fields": [
+    {
+      "line": 13,
+      "section": "taxable",
+      "base": "81",
+      "tax": null,
+      "basisPoints": 1900,
+      "label": "Umsätze zum Steuersatz von 19 %",
+      "page": 1
+    },
+    {
+      "line": 14,
+      "section": "taxable",
+      "base": "86",
+      "tax": null,
+      "basisPoints": 700,
+      "label": "Umsätze zum Steuersatz von 7 %",
+      "page": 1
+    },
+    {
+      "line": 15,
+      "section": "taxable",
+      "base": "87",
+      "tax": null,
+      "basisPoints": 0,
+      "label": "Umsätze zum Steuersatz von 0 %",
+      "page": 1
+    },
+    {
+      "line": 16,
+      "section": "taxable",
+      "base": "35",
+      "tax": "36",
+      "basisPoints": null,
+      "label": "Umsätze zu anderen Steuersätzen",
+      "page": 1
+    },
+    {
+      "line": 17,
+      "section": "taxable",
+      "base": "77",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Lieferungen land- und forstwirtschaftlicher Betriebe nach § 24 UStG an Abnehmer mit USt-IdNr.",
+      "page": 1
+    },
+    {
+      "line": 18,
+      "section": "taxable",
+      "base": "76",
+      "tax": "80",
+      "basisPoints": null,
+      "label": "Umsätze, für die eine Steuer nach § 24 UStG zu entrichten ist",
+      "page": 1
+    },
+    {
+      "line": 19,
+      "section": "tax_free",
+      "base": "41",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Innergemeinschaftliche Lieferungen an Abnehmer mit USt-IdNr.",
+      "page": 1
+    },
+    {
+      "line": 20,
+      "section": "tax_free",
+      "base": "44",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Innergemeinschaftliche Lieferungen neuer Fahrzeuge an Abnehmer ohne USt-IdNr.",
+      "page": 1
+    },
+    {
+      "line": 21,
+      "section": "tax_free",
+      "base": "49",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Innergemeinschaftliche Lieferungen neuer Fahrzeuge außerhalb eines Unternehmens (§ 2a UStG)",
+      "page": 2
+    },
+    {
+      "line": 22,
+      "section": "tax_free",
+      "base": "43",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Weitere steuerfreie Umsätze mit Vorsteuerabzug, etwa Ausfuhrlieferungen",
+      "page": 2
+    },
+    {
+      "line": 23,
+      "section": "tax_free",
+      "base": "48",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Steuerfreie Umsätze ohne Vorsteuerabzug, etwa nach § 4 Nr. 8 bis 29 oder § 19 Abs. 1 UStG",
+      "page": 2
+    },
+    {
+      "line": 24,
+      "section": "acquisition",
+      "base": "91",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Steuerfreie innergemeinschaftliche Erwerbe (§§ 4b und 25c UStG)",
+      "page": 2
+    },
+    {
+      "line": 25,
+      "section": "acquisition",
+      "base": "89",
+      "tax": null,
+      "basisPoints": 1900,
+      "label": "Innergemeinschaftliche Erwerbe zum Steuersatz von 19 %",
+      "page": 2
+    },
+    {
+      "line": 26,
+      "section": "acquisition",
+      "base": "93",
+      "tax": null,
+      "basisPoints": 700,
+      "label": "Innergemeinschaftliche Erwerbe zum Steuersatz von 7 %",
+      "page": 2
+    },
+    {
+      "line": 27,
+      "section": "acquisition",
+      "base": "90",
+      "tax": null,
+      "basisPoints": 0,
+      "label": "Innergemeinschaftliche Erwerbe zum Steuersatz von 0 %",
+      "page": 2
+    },
+    {
+      "line": 28,
+      "section": "acquisition",
+      "base": "95",
+      "tax": "98",
+      "basisPoints": null,
+      "label": "Innergemeinschaftliche Erwerbe zu anderen Steuersätzen",
+      "page": 2
+    },
+    {
+      "line": 29,
+      "section": "acquisition",
+      "base": "94",
+      "tax": "96",
+      "basisPoints": null,
+      "label": "Erwerbe neuer Fahrzeuge von Lieferern ohne USt-IdNr. zum allgemeinen Steuersatz",
+      "page": 2
+    },
+    {
+      "line": 30,
+      "section": "recipient",
+      "base": "46",
+      "tax": "47",
+      "basisPoints": null,
+      "label": "Sonstige Leistungen eines im übrigen Gemeinschaftsgebiet ansässigen Unternehmers (§ 13b Abs. 1 UStG)",
+      "page": 2
+    },
+    {
+      "line": 31,
+      "section": "recipient",
+      "base": "73",
+      "tax": "74",
+      "basisPoints": null,
+      "label": "Umsätze, die unter das GrEStG fallen (§ 13b Abs. 2 Nr. 3 UStG)",
+      "page": 2
+    },
+    {
+      "line": 32,
+      "section": "recipient",
+      "base": "84",
+      "tax": "85",
+      "basisPoints": null,
+      "label": "Andere Leistungen, etwa Bauleistungen (§ 13b Abs. 2 Nr. 1, 2, 4 bis 12 UStG)",
+      "page": 2
+    },
+    {
+      "line": 33,
+      "section": "supplementary",
+      "base": "42",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Lieferungen des ersten Abnehmers bei innergemeinschaftlichen Dreiecksgeschäften (§ 25b UStG)",
+      "page": 2
+    },
+    {
+      "line": 34,
+      "section": "supplementary",
+      "base": "60",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Steuerpflichtige Umsätze, für die der Leistungsempfänger die Steuer nach § 13b Abs. 5 UStG schuldet",
+      "page": 2
+    },
+    {
+      "line": 35,
+      "section": "supplementary",
+      "base": "21",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Nicht steuerbare sonstige Leistungen nach § 18b Satz 1 Nr. 2 UStG",
+      "page": 2
+    },
+    {
+      "line": 36,
+      "section": "supplementary",
+      "base": "45",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Übrige nicht steuerbare Umsätze, Leistungsort nicht im Inland",
+      "page": 2
+    },
+    {
+      "line": 38,
+      "section": "input",
+      "base": null,
+      "tax": "66",
+      "basisPoints": null,
+      "label": "Vorsteuerbeträge aus Rechnungen von anderen Unternehmern",
+      "page": 2
+    },
+    {
+      "line": 39,
+      "section": "input",
+      "base": null,
+      "tax": "61",
+      "basisPoints": null,
+      "label": "Vorsteuerbeträge aus dem innergemeinschaftlichen Erwerb von Gegenständen",
+      "page": 2
+    },
+    {
+      "line": 40,
+      "section": "input",
+      "base": null,
+      "tax": "62",
+      "basisPoints": null,
+      "label": "Entstandene Einfuhrumsatzsteuer",
+      "page": 2
+    },
+    {
+      "line": 41,
+      "section": "input",
+      "base": null,
+      "tax": "67",
+      "basisPoints": null,
+      "label": "Vorsteuerbeträge aus Leistungen im Sinne des § 13b UStG",
+      "page": 2
+    },
+    {
+      "line": 42,
+      "section": "input",
+      "base": null,
+      "tax": "63",
+      "basisPoints": null,
+      "label": "Vorsteuerbeträge nach allgemeinen Durchschnittssätzen (§ 23a UStG)",
+      "page": 3
+    },
+    {
+      "line": 43,
+      "section": "input",
+      "base": null,
+      "tax": "59",
+      "basisPoints": null,
+      "label": "Vorsteuerabzug für innergemeinschaftliche Lieferungen neuer Fahrzeuge (§ 15 Abs. 4a UStG)",
+      "page": 3
+    },
+    {
+      "line": 44,
+      "section": "input",
+      "base": null,
+      "tax": "64",
+      "basisPoints": null,
+      "label": "Berichtigung des Vorsteuerabzugs (§ 15a UStG)",
+      "page": 3
+    },
+    {
+      "line": 46,
+      "section": "other",
+      "base": null,
+      "tax": "65",
+      "basisPoints": null,
+      "label": "Steuer infolge des Wechsels der Besteuerungsform sowie Nachsteuer auf versteuerte Anzahlungen",
+      "page": 3
+    },
+    {
+      "line": 47,
+      "section": "other",
+      "base": null,
+      "tax": "69",
+      "basisPoints": null,
+      "label": "In Rechnungen unrichtig oder unberechtigt ausgewiesene Steuerbeträge (§ 14c UStG) und weitere geschuldete Beträge",
+      "page": 3
+    },
+    {
+      "line": 49,
+      "section": "payment",
+      "base": null,
+      "tax": "39",
+      "basisPoints": null,
+      "label": "Abzug der festgesetzten Sondervorauszahlung für Dauerfristverlängerung",
+      "page": 3
+    },
+    {
+      "line": 50,
+      "section": "payment",
+      "base": null,
+      "tax": "83",
+      "basisPoints": null,
+      "label": "Verbleibende Umsatzsteuer-Vorauszahlung, verbleibender Überschuss",
+      "page": 3
+    },
+    {
+      "line": 51,
+      "section": "reduction",
+      "base": "50",
+      "tax": null,
+      "basisPoints": null,
+      "label": "Minderung der Bemessungsgrundlage (in den Zeilen 13 bis 18 enthalten)",
+      "page": 3
+    },
+    {
+      "line": 52,
+      "section": "reduction",
+      "base": null,
+      "tax": "37",
+      "basisPoints": null,
+      "label": "Minderung der abziehbaren Vorsteuerbeträge (in den Zeilen 38, 42 und 43 enthalten)",
+      "page": 3
+    }
+  ]
+}

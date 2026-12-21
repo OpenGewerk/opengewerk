@@ -24,6 +24,10 @@
       "types": "./dist/received-invoice.d.ts",
       "default": "./dist/received-invoice.js"
     },
+    "./income-statement": {
+      "types": "./dist/income-statement.d.ts",
+      "default": "./dist/income-statement.js"
+    },
     "./incoming-invoice": {
       "types": "./dist/incoming-invoice.d.ts",
       "default": "./dist/incoming-invoice.js"

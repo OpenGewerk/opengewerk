@@ -221,6 +221,12 @@ export function useNavigation(): readonly NavigationGroup[] {
         ...(readsPayments ? [{ to: '/kassenbuch', label: 'Kassenbuch', icon: Euro }] : []),
         // The Mahnwesen of #328, for whoever reads payments.
         ...(readsPayments ? [{ to: '/mahnwesen', label: 'Mahnwesen', icon: Mail }] : []),
+        // The VAT returns of #342, for whoever reads the journal they come from.
+        ...(readsJournal ? [{ to: '/umsatzsteuer', label: 'Umsatzsteuer', icon: Euro }] : []),
+        // The profit as receipts less expenses (#341), out of the same books.
+        ...(readsJournal ? [{ to: '/euer', label: 'EÜR', icon: Euro }] : []),
+        // The monthly business analysis (#343).
+        ...(readsJournal ? [{ to: '/bwa', label: 'BWA', icon: Euro }] : []),
       ],
     },
   ]

@@ -418,7 +418,9 @@ describe('the tables', () => {
       // The invoices of suppliers and what was paid on them (#338), kept at the desk.
       name === 'incoming_invoices' ||
       name === 'incoming_invoice_positions' ||
-      name === 'incoming_payments'
+      name === 'incoming_payments' ||
+      // The VAT returns that were handed in (#342), noted at the desk.
+      name === 'vat_returns'
 
     const declared = new Set<string>(syncEntities)
     const unaccounted = rows

@@ -122,6 +122,12 @@ export * from './journal/document-posting.js'
 export * from './journal/payment-posting.js'
 // How the lines of the cash book of #336 book.
 export * from './journal/cash-posting.js'
+// What the reports out of the journal say above their figures (#323).
+export * from './journal/report-preview.js'
+// The VAT return of #342: what falls due in a period, and the form of the year.
+export * from './vat-return/due.js'
+export * from './vat-return/period.js'
+export * from './vat-return/vat-return.js'
 export * from './deadlines/core.js'
 export * from './deadlines/deadline.js'
 // The kind, the registry and its factory share their names with the general

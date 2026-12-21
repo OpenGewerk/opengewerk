@@ -195,6 +195,9 @@ describe('the navigation of the office', () => {
       'Offene Posten',
       'Kassenbuch',
       'Mahnwesen',
+      'Umsatzsteuer',
+      'EÜR',
+      'BWA',
       ...foot,
       'Einstellungen',
     ])

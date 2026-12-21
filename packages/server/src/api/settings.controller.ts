@@ -9,6 +9,7 @@ import { Database, ParameterError } from '@opengewerk/platform-server'
 
 import { parameterAt, parameterHistory, setParameter } from '../database/parameters.js'
 import { SellingPrices } from '../pricing/selling-prices.js'
+import { lockVatSettings, prepaymentSetOffAlready } from '../vat-return/vat-returns.js'
 import {
   lockSurchargeDrafts,
   refreshSurchargeLines,
@@ -107,6 +108,20 @@ export class SettingsController {
 
     try {
       const set = await this.database.forTenant(identity, async (tx) => {
+        // Before anything is written: a return handed in at the same moment reads them.
+        if (key.startsWith('vat_return.')) {
+          await lockVatSettings(tx, identity.tenantId)
+        }
+
+        const setOff =
+          key === 'vat_return.special_prepayment_cents'
+            ? await prepaymentSetOffAlready(tx, from)
+            : null
+
+        if (setOff !== null) {
+          throw new BadRequestException(setOff)
+        }
+
         // First, before the setting is written and logged (`request`).
         if (markup) {
           await this.sellingPrices.request(tx, {

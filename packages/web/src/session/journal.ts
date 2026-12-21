@@ -57,20 +57,23 @@ export function journalMonth(year: number, month: number): Promise<JournalView> 
   return request<JournalView>(`${path}?year=${String(year)}&month=${String(month)}`)
 }
 
-/** An opening booking; answers with the month it went into. */
-export function bookOpening(draft: {
-  /** The chart the screen showed; the server books in no other. */
-  readonly chart: Chart
-  readonly bookedOn: string
-  readonly text: string
-  readonly lines: readonly JournalLineDraft[]
-  /** The customer the text is about, if it is about one (#1291). */
-  readonly customerId?: string
-}): Promise<JournalView> {
-  return request<JournalView>(`${path}/opening`, { method: 'POST', body: JSON.stringify(draft) })
+/** An opening booking, or one by hand (#341); answers with the month it went into. */
+export function bookEntry(
+  kind: 'opening' | 'manual',
+  draft: {
+    /** The chart the screen showed; the server books in no other. */
+    readonly chart: Chart
+    readonly bookedOn: string
+    readonly text: string
+    readonly lines: readonly JournalLineDraft[]
+    /** The customer the text is about, if it is about one (#1291). */
+    readonly customerId?: string
+  },
+): Promise<JournalView> {
+  return request<JournalView>(`${path}/${kind}`, { method: 'POST', body: JSON.stringify(draft) })
 }
 
-/** The reversal of an opening booking on a day; answers with the month it went into. */
+/** The reversal of an opening booking or of one by hand on a day; answers with the month it went into. */
 export function reverseBooking(id: string, bookedOn: string): Promise<JournalView> {
   return request<JournalView>(`${path}/${encodeURIComponent(id)}/reversal`, {
     method: 'POST',

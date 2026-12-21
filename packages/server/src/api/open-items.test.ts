@@ -1504,6 +1504,96 @@ describe('a payment from before the open items', () => {
     ).toMatchObject([{ journal: 'booked', split: { grossCents: 100_000 } }])
   })
 
+  it('is booked also where completing the older ones fails', async () => {
+    const rhein = await business('Elektro Rhein GmbH', { chart: 'skr03', cash: true })
+    const said: unknown[] = []
+
+    for (const journal of ['outside', 'pending']) {
+      const invoice = await issued(rhein)
+      const id = newId<'payment'>()
+
+      await admin.query(
+        `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+           values ($1, $2, $3, 100000, $4, $5)`,
+        [id, rhein.id, rhein.customerId, today, journal],
+      )
+      await admin.query(
+        `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+           values ($1, $2, 'invoice', $3, 100000, $4)`,
+        [rhein.id, id, invoice.id, today],
+      )
+    }
+
+    // Somebody else holds the older invoice, and the start waits for no more than a moment.
+    const other = await admin.connect()
+
+    try {
+      await other.query('begin')
+      await other.query(
+        `select 1 from documents d where d.tenant_id = $1 and exists (
+           select 1 from payment_allocations a join payments p on p.id = a.payment_id
+            where a.document_id = d.id and p.journal = 'outside') for update`,
+        [rhein.id],
+      )
+      await admin.query("alter role opengewerk_app set lock_timeout = '200ms'")
+
+      const impatient = Database.connect(applicationDatabaseUrl())
+
+      try {
+        const booked = await bookPendingPaymentsEverywhere(impatient, (tenantId) => {
+          said.push(tenantId)
+        })
+
+        expect(booked.get(rhein.id)).toBe(1)
+        expect(said).toEqual([rhein.id])
+      } finally {
+        await impatient.close()
+      }
+    } finally {
+      await admin.query('alter role opengewerk_app reset lock_timeout')
+      await other.query('rollback')
+      other.release()
+    }
+  })
+
+  it('gets its part worked out where it stays outside the journal, and counts in the EÜR', async () => {
+    const harz = await business('Elektro Harz GmbH', { chart: 'skr03', cash: true })
+    const invoice = await issued(harz)
+    const legacy = newId<'payment'>()
+    // A year whose form is on board, whenever this runs.
+    const received = '2026-09-20'
+    const receipts = async () => {
+      const answer = await http()
+        .get('/income-statements/2026')
+        .set('x-test-identity', as(harz.id, 'owner'))
+        .expect(200)
+      const { statement } = answer.body as { statement: { incomeCents: number } }
+
+      return statement.incomeCents
+    }
+
+    // As migration 0167 leaves one received before the chart was chosen.
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 100000, $4, 'outside')`,
+      [legacy, harz.id, harz.customerId, received],
+    )
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         values ($1, $2, 'invoice', $3, 100000, $4)`,
+      [harz.id, legacy, invoice.id, received],
+    )
+    expect(await receipts()).toBe(0)
+
+    await bookPendingPaymentsEverywhere(database)
+
+    expect(await receipts()).toBe(100_000)
+    expect(await bookingsOfPayment(legacy)).toEqual([])
+    expect(
+      (await admin.query('select journal from payments where id = $1', [legacy])).rows,
+    ).toEqual([{ journal: 'outside' }])
+  })
+
   it('is booked as money in alone when 0167 made it credit, and shows as credit', async () => {
     const east = await business('Elektro Ost GmbH', { chart: 'skr03', cash: true })
     const legacy = newId<'payment'>()

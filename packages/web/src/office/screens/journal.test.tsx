@@ -1,7 +1,7 @@
 import { roles } from '@opengewerk/domain'
 import { today } from '@opengewerk/platform-web/format'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -288,6 +288,74 @@ describe('the journal', () => {
         ],
       },
     })
+  })
+
+  it('books by hand against any account, and takes such a booking back (#341)', async () => {
+    const day = `${String(thisMonth.year)}-${String(thisMonth.month).padStart(2, '0')}-01`
+    const path = `/journal?year=${String(thisMonth.year)}&month=${String(thisMonth.month)}`
+    const booked = monthView(thisMonth, {
+      entries: monthView(thisMonth).entries.map((entry) => ({
+        ...entry,
+        id: 'm-1',
+        kind: 'manual' as const,
+        kindLabel: 'Buchung von Hand',
+      })),
+    })
+
+    signedInAs()
+    serverSays('POST', '/journal/manual', booked)
+    serverSays('GET', path, monthView(thisMonth, { entries: [] }))
+    mount()
+    await userEvent.click(await screen.findByRole('button', { name: 'Buchung erfassen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Buchung von Hand' })
+    const on = within(dialog).getByLabelText(/^Buchungsdatum/)
+    const [debit, credit] = within(dialog).getAllByRole('group', { name: /Zeile/ })
+
+    await userEvent.clear(on)
+    await userEvent.type(on, day)
+    await userEvent.type(within(dialog).getByLabelText(/^Text/), 'Löhne')
+    await userEvent.type(within(debit!).getByLabelText('Konto'), '4120')
+    await userEvent.type(within(debit!).getByLabelText(/Betrag/), '2.500')
+    await userEvent.type(within(credit!).getByLabelText('Konto'), '1200')
+    await userEvent.type(within(credit!).getByLabelText(/Betrag/), '2.500')
+    expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
+    serverSays('GET', path, booked)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Buchen' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(calls.find((call) => call.method === 'POST')).toEqual({
+      path: '/journal/manual',
+      method: 'POST',
+      body: {
+        chart: 'skr03',
+        bookedOn: day,
+        text: 'Löhne',
+        lines: [
+          { account: '4120', side: 'debit', amountCents: 250_000 },
+          { account: '1200', side: 'credit', amountCents: 250_000 },
+        ],
+      },
+    })
+
+    serverSays('POST', '/journal/m-1/reversal', booked)
+    await userEvent.click(await screen.findByRole('button', { name: 'Stornieren' }))
+
+    const reversing = within(await screen.findByRole('dialog', { name: 'Buchung stornieren' }))
+    // Another day than the booking's, and that one goes out.
+    const other = day.replace(/-01$/, '-02')
+
+    expect(other).not.toBe(day)
+    fireEvent.change(reversing.getByLabelText(/Buchungsdatum/), { target: { value: other } })
+    await userEvent.click(reversing.getByRole('button', { name: 'Stornieren' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
+        '/journal/manual',
+        '/journal/m-1/reversal',
+      ])
+    })
+    expect(calls.filter((call) => call.method === 'POST')[1]?.body).toEqual({ bookedOn: other })
   })
 
   it('keeps the dialog open with the sentence of the server when it refuses', async () => {
