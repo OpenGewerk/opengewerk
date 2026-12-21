@@ -180,7 +180,29 @@ async function visitsOf(
 }
 
 /** The month for everybody with a file and an account, by name. */
-export async function wageMonth(tx: TenantTransaction, month: string): Promise<WageMonth> {
+/** The visits of everybody to the sites, read once for many months: up to a day, all of them before it. */
+export type WageVisits = ReadonlyMap<string, readonly SiteVisit[]>
+
+/** The visits up to the end of the week a day is in, for every month up to it. */
+export async function wageVisits(tx: TenantTransaction, until: IsoDate): Promise<WageVisits> {
+  const accounts = await tx
+    .select({ userId: people.userId })
+    .from(people)
+    .where(and(isNull(people.deletedAt), isNotNull(people.userId)))
+
+  return visitsOf(
+    tx,
+    accounts.flatMap((each) => (each.userId === null ? [] : [each.userId])),
+    until,
+  )
+}
+
+export async function wageMonth(
+  tx: TenantTransaction,
+  month: string,
+  /** Read once for several months; a month only looks at the days up to it. */
+  known?: WageVisits,
+): Promise<WageMonth> {
   const days = daysOfMonth(month)
   const somebody = (
     await tx
@@ -267,7 +289,7 @@ export async function wageMonth(tx: TenantTransaction, month: string): Promise<W
     }
   }
 
-  const visits = await visitsOf(tx, userIds, days.to)
+  const visits = known ?? (await visitsOf(tx, userIds, days.to))
   const nights = new Map<string, IsoDate[]>()
 
   for (const row of somebody.length === 0

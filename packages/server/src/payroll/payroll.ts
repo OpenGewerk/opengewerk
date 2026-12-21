@@ -38,7 +38,7 @@ import {
   people,
 } from '../database/schema/index.js'
 import { accountOfFile } from '../time-account/time-account.js'
-import { daysOfMonth, wageMonth } from '../wages/wages.js'
+import { daysOfMonth, wageMonth, wageVisits } from '../wages/wages.js'
 
 /**
  * A month for the payroll (#348, Feature-Gliederung 4.4 and 4.9): worked out
@@ -428,9 +428,11 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
   const times = await timesOf(tx, ids)
   const away = ids.length === 0 ? [] : await absencesBetween(tx, ids, earliest, days.to)
   const wages = new Map<string, Awaited<ReturnType<typeof wageMonth>>>()
+  // The visits once for all the months, each a month looks at only up to its own days.
+  const visits = await wageVisits(tx, days.to)
 
   for (const each of [...before, month]) {
-    wages.set(each, await wageMonth(tx, each))
+    wages.set(each, await wageMonth(tx, each, visits))
   }
 
   const found: WorkedOut[] = []
@@ -477,8 +479,12 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       })
     }
     // A month told anew takes back under the kinds of pay it went out with.
-    const wageTypesOf = (of: string) =>
-      exports.find((each) => each.month === firstDay(of))?.settings?.wageTypes
+    // In the program it went to; after a change of program, today's numbers.
+    const wageTypesOf = (of: string) => {
+      const then = exports.find((each) => each.month === firstDay(of))?.settings
+
+      return then?.program === settings?.program ? then?.wageTypes : undefined
+    }
     const ownRow =
       own && kept.find((row) => row.personId === member.personId && row.exportId === own.id)
     // What went out with this month stands as it went out, whatever came after.
@@ -559,6 +565,9 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       ? waiting?.month.slice(0, 7)
       : [monthAfter(last.month.slice(0, 7)), since].toSorted().at(-1)
 
+  // Read once, for the page and for what it says: new time without a file is a change too.
+  const unfiled = await timeWithoutFile(tx, days)
+
   return {
     settings,
     people: listed,
@@ -580,11 +589,13 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       })),
     view: {
       month,
-      version: createHash('sha256').update(JSON.stringify({ settings, listed })).digest('hex'),
+      version: createHash('sha256')
+        .update(JSON.stringify({ settings, listed, unfiled }))
+        .digest('hex'),
       program: settings?.program ?? null,
       gaps: payrollGaps(settings, listed),
       notes: payrollNotes(settings, listed),
-      unfiled: await timeWithoutFile(tx, days),
+      unfiled,
       blocked:
         own !== undefined
           ? null

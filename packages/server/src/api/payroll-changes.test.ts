@@ -269,6 +269,24 @@ describe('a change to how somebody is paid', () => {
 
     // Handed over only as the page showed it: changed meanwhile, it is looked at again.
     await of.call('post', '/payroll/months/2026-09/export', 422, { version: 'earlier' })
+    const looked = String((await of.call('get', '/payroll/months/2026-09', 200)).version)
+    // Time without a file comes in meanwhile: the page says so, and it is looked at again.
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query("select set_config('app.user_id', 'test', true)")
+      await client.query(
+        `insert into time_entries (tenant_id, user_id, kind, started_at, ended_at)
+           values ($1, 'test', 'work', '2026-09-08 08:00+02', '2026-09-08 12:00+02')`,
+        [of.id],
+      )
+      await client.query('commit')
+    } finally {
+      client.release()
+    }
+
+    await of.call('post', '/payroll/months/2026-09/export', 422, { version: looked })
     await of.call('post', '/payroll/months/2026-09/export', 204, {
       version: (await of.call('get', '/payroll/months/2026-09', 200)).version,
     })
@@ -423,6 +441,24 @@ describe('a sickness', () => {
     // Told once, it is not told again.
     vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
     expect((await of.month('2026-12')).person?.corrections).toEqual([])
+  })
+
+  it('told anew after a change of program takes the numbers of the program it goes to', async () => {
+    const of = await business()
+
+    await of.out('2026-10')
+    await of.call('put', '/payroll/settings', 204, {
+      ...numbers,
+      program: 'lohn_und_gehalt',
+      wageTypes: { work: 1_440, vacation: 1_450, sickness: 1_451, public_holiday: 1_452 },
+    })
+    await of.absent('vacation', '2026-10-06')
+    await of.out('2026-11')
+
+    const later = (await of.file('2026-11', 'LohnUndGehalt_17_2026-10_Nachtrag.txt')).join('\n')
+
+    expect(later).toContain(';1450;')
+    expect(later).not.toMatch(/;4[45]\d;/)
   })
 
   it('on the one half of a day and leave on the other make one day', async () => {

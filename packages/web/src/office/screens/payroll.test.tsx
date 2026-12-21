@@ -271,7 +271,7 @@ describe('what a month tells the payroll', () => {
     await waitFor(() => {
       // With the handover the page showed, so that one made anew meanwhile stays.
       expect(sent().map((call) => [call.method, call.path, call.body])).toEqual([
-        ['DELETE', '/payroll/months/2026-11/export', { at: expect.any(String) }],
+        ['DELETE', '/payroll/months/2026-11/export', { at: '2026-12-02T09:00:00Z' }],
       ])
     })
   })

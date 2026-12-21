@@ -24,7 +24,7 @@ Das sieht, wer Abwesenheiten pflegt. Welches Programm der Betrieb nutzt, steht u
 - Die Monate gehen der Reihe nach hinaus, auch einer, in dem nichts war.
 - Zurücknehmen lässt sich nur der zuletzt übergebene Monat, und nur sinnvoll, solange ihn niemand eingelesen hat.
 - Übergeben und zurückgenommen wird genau der Stand, den die Seite zeigt. Hat ihn inzwischen jemand anders geändert, übergeben oder zurückgenommen, sagt die Seite das, und es geht erst nach einem neuen Blick weiter.
-- Ein Nachtrag nimmt unter der Lohnart zurück, mit der sein Monat hinausging, auch wenn die Lohnart unter „Lohnabrechnung“ inzwischen eine andere Nummer hat.
+- Ein Nachtrag nimmt unter der Lohnart zurück, mit der sein Monat hinausging, auch wenn die Lohnart unter „Lohnabrechnung“ inzwischen eine andere Nummer hat. Nach einem Wechsel des Lohnprogramms gelten die Nummern des neuen.
 - Für Lohn und Gehalt gibt es mehrere Dateien: den Monat, je eine für Nachträge und `OpenGewerk.ini`. Die INI-Datei liest die Kanzlei einmal im ASCII-Import-Assistenten ein, sie beschreibt den Aufbau.
 - Fällt in Lohn und Gehalt ein Urlaub oder eine Krankheit nachträglich ganz weg, steht im Nachtrag nur, was vom Monat bleibt. Die alten Tage bitte dort löschen.
 - Wer keinen Zugang hat, erfasst keine Zeit. Für ihn gehen die vereinbarten Stunden hinaus, ein Zeitkonto führt OpenGewerk nicht.
