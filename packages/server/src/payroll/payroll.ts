@@ -78,6 +78,43 @@ const tooLongAgo = (month: string, today: IsoDate): boolean =>
 
 const firstDay = (month: string): IsoDate => `${month}-01` as IsoDate
 
+/**
+ * Why no overtime is paid out of a month, or null. What is paid out has to go
+ * out: with its own month, or as a change to it with the next one, and then
+ * only while this one is still told when that can go out.
+ */
+function payoutRefusal(
+  month: string,
+  today: IsoDate,
+  wentOut: boolean,
+  last: string | undefined,
+): string | null {
+  const from = firstDay(month)
+
+  if (daysOfMonth(month).to >= today) {
+    return 'Dieser Monat läuft noch. Ausgezahlt wird, wenn er vorbei ist.'
+  }
+
+  if (tooLongAgo(month, today)) {
+    return longAgo
+  }
+
+  if (last === undefined || last < from) {
+    return null
+  }
+
+  if (!wentOut || !stillTold(from, today)) {
+    return beforeFirst
+  }
+
+  const next = monthAfter(last.slice(0, 7))
+  const goesOut = firstDay(monthAfter(next))
+
+  return stillTold(from, goesOut > today ? goesOut : today)
+    ? null
+    : `Eine Auszahlung aus ${monthName(month)} käme erst mit ${monthName(next)} hinaus, und dann ist ${monthName(month)} für einen Nachtrag zu lange her.`
+}
+
 /** Somebody with a file, as the payroll program knows them. */
 export interface PayrollMember {
   readonly personId: string
@@ -336,6 +373,8 @@ export interface PayrollMonth {
     readonly at: string
     /** Whether it may be taken back: the last month that went out, while it could go out again. */
     readonly last: boolean
+    /** Whether overtime may still be paid out of it, or that be put right, as a change to it. */
+    readonly payable: boolean
     readonly files: readonly string[]
   } | null
   readonly people: readonly PayrollMonthPerson[]
@@ -647,6 +686,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
           : {
               at: own.createdAt.toISOString(),
               last: own.id === last?.id && !tooLongAgo(month, today),
+              payable: payoutRefusal(month, today, true, last?.month) === null,
               files:
                 settings === null || payrollGaps(settings, listed).length > 0
                   ? []
@@ -841,47 +881,24 @@ export async function setPayout(
   // person, an export or a leave, waits for neither.
   const person = await personHere(tx, personId, 'no key update')
 
-  // What is paid out has to go out: with its own month, or as a change to it.
   // The day is read once the lock is held, which may have taken past midnight.
   await holdExports(tx)
 
   const today = todayInGermany()
-
-  if (days.to >= today) {
-    throw new PayrollRefused('Dieser Monat läuft noch. Ausgezahlt wird, wenn er vorbei ist.')
-  }
-
-  if (tooLongAgo(month, today)) {
-    throw new PayrollRefused(longAgo)
-  }
-
-  const later = await tx
+  const wentOut = await tx
     .select({ month: payrollExports.month })
     .from(payrollExports)
     .where(gte(payrollExports.month, days.from))
     .orderBy(asc(payrollExports.month))
-    .limit(1)
+  const refusal = payoutRefusal(
+    month,
+    today,
+    wentOut[0]?.month === days.from,
+    wentOut.at(-1)?.month,
+  )
 
-  if (later[0] !== undefined && (later[0].month !== days.from || !stillTold(days.from, today))) {
-    throw new PayrollRefused(beforeFirst)
-  }
-
-  // Out of a month that went out, it goes with the next month as a change, and
-  // only while this one is still told when that can go out.
-  if (later[0] !== undefined) {
-    const [last] = await tx
-      .select({ month: payrollExports.month })
-      .from(payrollExports)
-      .orderBy(desc(payrollExports.month))
-      .limit(1)
-    const next = monthAfter(String(last?.month ?? days.from).slice(0, 7))
-    const goesOut = firstDay(monthAfter(next))
-
-    if (!stillTold(days.from, goesOut > today ? goesOut : today)) {
-      throw new PayrollRefused(
-        `Eine Auszahlung aus ${monthName(month)} käme erst mit ${monthName(next)} hinaus, und dann ist ${monthName(month)} für einen Nachtrag zu lange her.`,
-      )
-    }
+  if (refusal !== null) {
+    throw new PayrollRefused(refusal)
   }
 
   const own = and(eq(overtimePayouts.personId, person.id), eq(overtimePayouts.month, days.from))

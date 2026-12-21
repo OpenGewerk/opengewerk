@@ -50,7 +50,7 @@ interface Month {
   notes: string[]
   blocked: string | null
   unfiled: { name: string; minutes: number }[]
-  exported: { files: string[] } | null
+  exported: { payable: boolean; files: string[] } | null
   people: Person[]
 }
 
@@ -844,9 +844,12 @@ describe('the hours', () => {
     vi.setSystemTime(new Date('2025-12-09T10:00:00Z'))
     await of.out('2025-11')
     await payout('2025-10', 422)
+    // The month that went out says that it may still be, and is.
+    expect((await of.month('2025-11')).exported?.payable).toBe(true)
     await payout('2025-11', 204)
     // And a year after its month went out.
     vi.setSystemTime(new Date('2026-11-01T10:00:00Z'))
+    expect((await of.month('2025-11')).exported?.payable).toBe(false)
     await payout('2025-11', 422, 60)
   })
 })

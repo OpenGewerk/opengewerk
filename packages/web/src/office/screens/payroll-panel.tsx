@@ -180,7 +180,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
                 key={person.personId}
                 person={person}
                 month={view.month}
-                open={exported === null && view.blocked === null}
+                open={exported === null ? view.blocked === null : exported.payable}
               />
             ))}
           </ul>
