@@ -22,7 +22,7 @@ Das sieht, wer Abwesenheiten pflegt. Welches Programm der Betrieb nutzt, steht u
 - Die Dateien von DATEV nennen je Lohnart nur die Stunden. Steht ein Zuschlag mit zwei Sätzen darin, mit verschiedenen steuerfreien Anteilen, etwa ein Sonntag in der Nacht, oder haben zwei Zuschläge dieselbe Lohnart, sagt die Seite das; bitte der Kanzlei dazu sagen. Die CSV-Tabelle nennt Satz und steuerfreien Anteil je Zeile.
 - Bildungsurlaub ist mit Gehalt im Gehalt bezahlt und geht nicht in die Dateien von DATEV, mit Stundenlohn mit seinen Stunden und seiner Lohnart.
 - Die Monate gehen der Reihe nach hinaus, auch einer, in dem nichts war.
-- Zurücknehmen lässt sich nur der zuletzt übergebene Monat, und nur sinnvoll, solange ihn niemand eingelesen hat.
+- Zurücknehmen lässt sich nur der zuletzt übergebene Monat, und nur sinnvoll, solange ihn niemand eingelesen hat. Ist er zu lange her, um ihn neu zu übergeben, bleibt er stehen.
 - Übergeben und zurückgenommen wird genau der Stand, den die Seite zeigt. Hat ihn inzwischen jemand anders geändert, übergeben oder zurückgenommen, sagt die Seite das, und es geht erst nach einem neuen Blick weiter.
 - Ein Nachtrag nimmt unter der Lohnart zurück, mit der sein Monat hinausging, auch wenn die Lohnart unter „Lohnabrechnung“ inzwischen eine andere Nummer hat. Nach einem Wechsel des Lohnprogramms gelten die Nummern des neuen. Personalnummer, Beraternummer und Mandantennummer sind immer die heutigen; hat sich eine seit dem Monat geändert, sagt die Seite das, damit die Kanzlei den Nachtrag richtig zuordnet.
 - Für Lohn und Gehalt gibt es mehrere Dateien: den Monat, je eine für Nachträge und `OpenGewerk.ini`. Die INI-Datei liest die Kanzlei einmal im ASCII-Import-Assistenten ein, sie beschreibt den Aufbau.

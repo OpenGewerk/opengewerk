@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { heldOpen, untilWaiting } from '../database/test-locks.js'
-import { setPayout } from '../payroll/payroll.js'
+import { holdExports, setPayout } from '../payroll/payroll.js'
 import { ApiModule } from './api.module.js'
 import { binary } from './test-binary.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -630,6 +630,56 @@ describe('the hours', () => {
 
     await first.done
     await second
+  })
+
+  it('of a person wait while a month goes out, which reads them twice', async () => {
+    const of = await business({ from: '2026-09-01' })
+    // What a handover holds before it reads anything; nothing else is locked or written.
+    const first = heldOpen(database, of.id, (tx) => holdExports(tx))
+
+    await first.open
+
+    let answered = false
+    const second = of
+      .call('put', `/payroll/people/${of.person}`, 204, {
+        personnelNumber: 1_002,
+        businessIsFirstWorkplace: false,
+      })
+      .finally(() => {
+        answered = true
+      })
+
+    // Let go also where the wait fails, so that no transaction stays open.
+    try {
+      await untilWaiting(admin, second)
+      // It waits, and is not answered before the handover lets go.
+      expect(answered).toBe(false)
+    } finally {
+      first.release()
+    }
+
+    await first.done
+    await second
+  })
+
+  it('is not taken back once its month is too long ago to go out again', async () => {
+    const of = await business({ from: '2025-11-01' })
+
+    vi.setSystemTime(new Date('2025-12-09T10:00:00Z'))
+    await of.worked('2025-11-06 08:00', '2025-11-06 16:00')
+    await of.out('2025-11')
+    vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
+    expect(String((await of.back('2025-11', 422)).message)).toBe(
+      'Dieser Monat ist zu lange her, um ihn zurückzunehmen: Übergeben ließe er sich danach nicht mehr.',
+    )
+    expect(
+      (
+        await admin.query<{ n: number }>(
+          'select count(*)::int as n from payroll_lines where tenant_id = $1',
+          [of.id],
+        )
+      ).rows[0]?.n,
+    ).toBeGreaterThan(0)
   })
 
   it('paid out of a month go out with it, before any later month', async () => {

@@ -310,18 +310,26 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     expect((await screen.findByRole('alert')).textContent).toContain('12:30')
     expect(sent()).toEqual([])
+    // Read anew after it is kept, the month shows what was paid out.
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 270 })),
+    })
     await user.clear(field)
     await user.type(field, '4:30')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent()).toHaveLength(1)
     })
-    await user.clear(field)
+
+    const kept = await screen.findByDisplayValue('4:30')
+
+    await user.clear(kept)
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
         ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0 }],
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 0 }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 270 }],
       ])
     })
   })

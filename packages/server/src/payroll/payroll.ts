@@ -252,6 +252,10 @@ export async function setPayrollPerson(
   },
 ): Promise<void> {
   const person = await personHere(tx, personId)
+
+  // Not between what a handover reads of the person twice, its number and its first place of work.
+  await holdExports(tx)
+
   const number = input.personnelNumber ?? null
 
   for (const [value, problem] of [
@@ -679,7 +683,7 @@ export async function payrollFileOf(
 }
 
 /** One at a time for a business: what goes out and what is taken back follow each other. */
-async function holdExports(tx: TenantTransaction): Promise<void> {
+export async function holdExports(tx: TenantTransaction): Promise<void> {
   // A lock of its own, so that it holds also before the settings have a row.
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended('payroll:' || current_setting('app.tenant_id'), 0))`,
@@ -780,10 +784,18 @@ export async function exportPayroll(
 export async function withdrawPayroll(
   tx: TenantTransaction,
   month: string,
+  today: IsoDate,
   /** When the handover went out that is taken back, as the page showed it. */
   at?: unknown,
 ): Promise<void> {
   const days = daysOfMonth(month)
+
+  // Once a month cannot go out again, its handover is the only one there is.
+  if (tooLongAgo(month, today)) {
+    throw new PayrollRefused(
+      'Dieser Monat ist zu lange her, um ihn zurückzunehmen: Übergeben ließe er sich danach nicht mehr.',
+    )
+  }
 
   await holdExports(tx)
 

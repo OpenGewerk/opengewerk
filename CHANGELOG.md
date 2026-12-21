@@ -31,7 +31,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Personal-, Berater- oder Mandantennummer geändert, sagt die Seite das. Übergeben, zurückgenommen, ausgezahlt und
   heruntergeladen wird nur der Stand, den die Seite zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als
   Nachtrag hinausginge, nimmt die Seite nicht an. Auszahlen, übergeben und zurücknehmen darf nur, wer auch die
-  Arbeitszeiten der anderen sieht. Eine Auszahlung aus einem Monat, der noch nicht übergeben ist, hält jeden späteren
+  Arbeitszeiten der anderen sieht. Einen Monat, der zu lange her ist, um ihn neu zu übergeben, nimmt die Seite nicht
+  mehr zurück, und während ein Monat hinausgeht, wartet jede Änderung an Personalnummer und erster Tätigkeitsstätte.
+  Eine Auszahlung aus einem Monat, der noch nicht übergeben ist, hält jeden späteren
   Monat auf, bis er hinausgeht; liegt er bis zum Ende des folgenden Jahres, geht er nicht mehr hinaus, und die
   Auszahlung muss das Büro der Kanzlei selbst sagen. Die
   Migration 0203 bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
