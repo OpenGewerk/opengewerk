@@ -138,10 +138,14 @@ export class PayrollController {
   @Post('months/:month/export')
   @HttpCode(204)
   @RequiresPermission('absence.write')
-  async export(@CurrentIdentity() identity: RequestIdentity, @Param('month') month: string) {
+  async export(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('month') month: string,
+    @Body() body: Readonly<Record<string, unknown>> | undefined,
+  ) {
     await answered(() =>
       this.database.forTenant(identity, (tx) =>
-        exportPayroll(tx, identity.tenantId, month, todayInGermany()),
+        exportPayroll(tx, identity.tenantId, month, todayInGermany(), body?.version),
       ),
     )
   }
@@ -149,8 +153,14 @@ export class PayrollController {
   @Delete('months/:month/export')
   @HttpCode(204)
   @RequiresPermission('absence.write')
-  async withdraw(@CurrentIdentity() identity: RequestIdentity, @Param('month') month: string) {
-    await answered(() => this.database.forTenant(identity, (tx) => withdrawPayroll(tx, month)))
+  async withdraw(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('month') month: string,
+    @Body() body: Readonly<Record<string, unknown>> | undefined,
+  ) {
+    await answered(() =>
+      this.database.forTenant(identity, (tx) => withdrawPayroll(tx, month, body?.at)),
+    )
   }
 
   @Get('months/:month/files/:name')

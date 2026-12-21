@@ -23,6 +23,8 @@ import {
   type TenantId,
   type WageTypes,
 } from '@opengewerk/domain'
+import { createHash } from 'node:crypto'
+
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, desc, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm'
 
@@ -314,6 +316,8 @@ export interface PayrollMonthPerson extends PayrollMember {
 
 export interface PayrollMonth {
   readonly month: string
+  /** What the month says now, short: a handover goes out only as it was looked at. */
+  readonly version: string
   readonly program: PayrollSettings['program'] | null
   /** What is missing before it can go out. */
   readonly gaps: readonly string[]
@@ -472,6 +476,9 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
         daysAway: wage?.daysAway ?? [],
       })
     }
+    // A month told anew takes back under the kinds of pay it went out with.
+    const wageTypesOf = (of: string) =>
+      exports.find((each) => each.month === firstDay(of))?.settings?.wageTypes
     const ownRow =
       own && kept.find((row) => row.personId === member.personId && row.exportId === own.id)
     // What went out with this month stands as it went out, whatever came after.
@@ -481,7 +488,9 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
             const now = linesFor(of)
             const lines = correctionOf(now, linesIn(deliveredFor(of)))
 
-            return lines.length === 0 ? [] : [{ month: of, salaried: salariedIn(of), lines, now }]
+            return lines.length === 0
+              ? []
+              : [{ month: of, salaried: salariedIn(of), lines, now, wageTypes: wageTypesOf(of) }]
           })
         : before.flatMap((of) => {
             const upTo = deliveredFor(of).filter((row) =>
@@ -497,6 +506,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
                     salaried: salariedIn(of),
                     lines,
                     now: standingLines(linesIn(upTo)),
+                    wageTypes: wageTypesOf(of),
                   },
                 ]
           })
@@ -570,6 +580,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       })),
     view: {
       month,
+      version: createHash('sha256').update(JSON.stringify({ settings, listed })).digest('hex'),
       program: settings?.program ?? null,
       gaps: payrollGaps(settings, listed),
       notes: payrollNotes(settings, listed),
@@ -631,7 +642,10 @@ export async function payrollFileOf(
 
 /** One at a time for a business: what goes out and what is taken back follow each other. */
 async function holdExports(tx: TenantTransaction): Promise<void> {
-  await tx.select({ id: payrollSettings.id }).from(payrollSettings).for('update')
+  // A lock of its own, so that it holds also before the settings have a row.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended('payroll:' || current_setting('app.tenant_id'), 0))`,
+  )
 }
 
 /** Keeps a month as it goes out, with what changed in the months before. */
@@ -640,6 +654,8 @@ export async function exportPayroll(
   tenantId: TenantId,
   month: string,
   today: IsoDate,
+  /** What the page showed before it was handed over, or nothing from elsewhere. */
+  version?: unknown,
 ): Promise<void> {
   await holdExports(tx)
 
@@ -653,6 +669,13 @@ export async function exportPayroll(
 
   if (view.exported !== null) {
     throw new PayrollRefused('Dieser Monat ist schon übergeben.')
+  }
+
+  // Changed meanwhile, by somebody else or by a late entry: it is looked at again first.
+  if (version !== undefined && version !== view.version) {
+    throw new PayrollRefused(
+      'Der Monat hat sich geändert, seit er geladen wurde. Bitte noch einmal ansehen und dann übergeben.',
+    )
   }
 
   const reason = view.blocked ?? view.gaps[0]
@@ -716,19 +739,31 @@ export async function exportPayroll(
 }
 
 /** Takes the last month back that went out, as long as nobody read it in. */
-export async function withdrawPayroll(tx: TenantTransaction, month: string): Promise<void> {
+export async function withdrawPayroll(
+  tx: TenantTransaction,
+  month: string,
+  /** When the handover went out that is taken back, as the page showed it. */
+  at?: unknown,
+): Promise<void> {
   const days = daysOfMonth(month)
 
   await holdExports(tx)
 
   const [last] = await tx
-    .select({ id: payrollExports.id, month: payrollExports.month })
+    .select({ id: payrollExports.id, month: payrollExports.month, at: payrollExports.createdAt })
     .from(payrollExports)
     .orderBy(desc(payrollExports.month))
     .limit(1)
 
   if (last?.month !== days.from) {
     throw new PayrollRefused('Zurücknehmen lässt sich nur der zuletzt übergebene Monat.')
+  }
+
+  // Taken back and handed over anew by somebody else meanwhile, the new one stays.
+  if (at !== undefined && at !== last.at.toISOString()) {
+    throw new PayrollRefused(
+      'Dieser Monat ist inzwischen neu übergeben worden. Bitte die Seite neu laden.',
+    )
   }
 
   await tx.delete(payrollLines).where(eq(payrollLines.exportId, last.id))
@@ -769,6 +804,24 @@ export async function setPayout(
 
   if (later[0] !== undefined && (later[0].month !== days.from || !stillTold(days.from, today))) {
     throw new PayrollRefused(beforeFirst)
+  }
+
+  // Out of a month that went out, it goes with the next month as a change, and
+  // only while this one is still told when that can go out.
+  if (later[0] !== undefined) {
+    const [last] = await tx
+      .select({ month: payrollExports.month })
+      .from(payrollExports)
+      .orderBy(desc(payrollExports.month))
+      .limit(1)
+    const next = monthAfter(String(last?.month ?? days.from).slice(0, 7))
+    const goesOut = firstDay(monthAfter(next))
+
+    if (!stillTold(days.from, goesOut > today ? goesOut : today)) {
+      throw new PayrollRefused(
+        `Eine Auszahlung aus ${monthName(month)} käme erst mit ${monthName(next)} hinaus, und dann ist ${monthName(month)} für einen Nachtrag zu lange her.`,
+      )
+    }
   }
 
   const paid = await tx

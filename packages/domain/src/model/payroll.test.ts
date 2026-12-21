@@ -322,6 +322,32 @@ describe('the file for LODAS', () => {
     ])
   })
 
+  it('takes a month back under the kinds of pay it went out with', () => {
+    // The work went out under 439 and is numbered 440 today: what is taken back is 439.
+    const later = {
+      ...anna,
+      lines: [],
+      corrections: [
+        {
+          month: '2026-10',
+          salaried: false,
+          lines: [of('work', { minutes: -60 })],
+          now: [],
+          wageTypes: { work: 439 },
+        },
+      ],
+    }
+    const text = (program: PayrollSettings['program']) =>
+      payrollFiles({ ...settings, program }, '2026-11', [later])
+        .map((each) => each.text)
+        .join('')
+
+    expect(text('lodas')).toContain('2;01.11.2026;01.10.2026;1001;439;1;-1,00;')
+    expect(text('lohn_und_gehalt')).toContain('1001;;;439;;;-1,00;')
+    expect(text('csv')).toContain(';Nachtrag;439;Arbeitszeit;;-1,00;')
+    expect(text('lodas')).not.toContain(';440;')
+  })
+
   it('tells a difference as the rounded month now less the rounded month that went out', () => {
     // 61 minutes went out as 1,02 hours; 62 are 1,03, so one minute more adds 0,01.
     const later = {

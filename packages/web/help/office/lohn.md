@@ -15,7 +15,7 @@ Hier stehen für jeden Monat und jeden Mitarbeiter die Stunden mit Zuschlag und 
 Das sieht, wer Abwesenheiten pflegt. Welches Programm der Betrieb nutzt, steht unter [Einstellungen, Lohnabrechnung](/einstellungen/lohnabrechnung).
 
 - Mit Stundenlohn gehen die vereinbarten Stunden hinaus. Was darüber liegt, bleibt auf dem Zeitkonto, bis es jemand auszahlt. Ist keine Arbeitszeit vereinbart, gehen alle erfassten Stunden hinaus.
-- Ausgezahlte Überstunden verlassen das Zeitkonto am Ende des Monats. Mehr, als dort steht, lässt sich nicht auszahlen.
+- Ausgezahlte Überstunden verlassen das Zeitkonto am Ende des Monats. Mehr, als dort steht, lässt sich nicht auszahlen. Aus einem übergebenen Monat geht eine Auszahlung als Nachtrag mit dem nächsten; käme der erst, wenn der Monat über ein Jahr her ist, nimmt die Seite sie nicht an.
 - Fällt ein Feiertag in eine Krankheit oder in den Urlaub, zählt er als Feiertag.
 - Ein übergebener Monat steht fest. Seine Dateien bleiben gleich, auch wenn unter „Lohnabrechnung“ später ein anderes Programm oder eine andere Personalnummer steht. Nur der Name in der CSV-Tabelle ist immer der heutige. Ändert sich danach etwas an dem Monat, kommt der Unterschied als Nachtrag mit dem nächsten Monat, bis ein Jahr nach seinem Beginn. Danach löscht OpenGewerk Krankheiten, und ein Vergleich stimmt nicht mehr. Die Krankheitstage in den Lohnzeilen eines übergebenen Monats bleiben als Lohnunterlage und gehen erst mit dem Jahr dieses Monats, acht Jahre nach seinem Ende.
 - Fällt in einem übergebenen Monat eine Abwesenheit ganz weg, kann die Datei für Lohn und Gehalt diesen Tag nicht leeren. Die Seite nennt dann Name und Tag, bitte der Kanzlei dazu sagen.
@@ -23,6 +23,8 @@ Das sieht, wer Abwesenheiten pflegt. Welches Programm der Betrieb nutzt, steht u
 - Bildungsurlaub ist mit Gehalt im Gehalt bezahlt und geht nicht in die Dateien von DATEV, mit Stundenlohn mit seinen Stunden und seiner Lohnart.
 - Die Monate gehen der Reihe nach hinaus, auch einer, in dem nichts war.
 - Zurücknehmen lässt sich nur der zuletzt übergebene Monat, und nur sinnvoll, solange ihn niemand eingelesen hat.
+- Übergeben und zurückgenommen wird genau der Stand, den die Seite zeigt. Hat ihn inzwischen jemand anders geändert, übergeben oder zurückgenommen, sagt die Seite das, und es geht erst nach einem neuen Blick weiter.
+- Ein Nachtrag nimmt unter der Lohnart zurück, mit der sein Monat hinausging, auch wenn die Lohnart unter „Lohnabrechnung“ inzwischen eine andere Nummer hat.
 - Für Lohn und Gehalt gibt es mehrere Dateien: den Monat, je eine für Nachträge und `OpenGewerk.ini`. Die INI-Datei liest die Kanzlei einmal im ASCII-Import-Assistenten ein, sie beschreibt den Aufbau.
 - Fällt in Lohn und Gehalt ein Urlaub oder eine Krankheit nachträglich ganz weg, steht im Nachtrag nur, was vom Monat bleibt. Die alten Tage bitte dort löschen.
 - Wer keinen Zugang hat, erfasst keine Zeit. Für ihn gehen die vereinbarten Stunden hinaus, ein Zeitkonto führt OpenGewerk nicht.

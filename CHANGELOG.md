@@ -18,15 +18,18 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   „Lohnabrechnung“. Einschränkungen: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
   eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen. Wird der Zugang
   einer Akte nach einer Übergabe entfernt oder gewechselt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse
-  zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Fällt in einem
+  zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Ist von einem Jahr nur noch das
+  Änderungsprotokoll da, etwa weil alle Monate einer Akte ohne Zugang zurückgenommen sind, gehen seine Werte erst mit
+  dem Namen (#1352). Fällt in einem
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
   Kalender nicht leeren. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
   zwei steuerfreie Anteile oder teilen sich zwei Zuschläge eine Lohnart, sagt es die Seite, und die CSV-Tabelle nennt
   beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
   bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
-  acht Jahre nach seinem Ende;
-  das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Die Migration 0203
-  bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
+  acht Jahre nach seinem Ende; das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Ein Nachtrag nimmt unter
+  der Lohnart zurück, mit der sein Monat hinausging. Übergeben und zurückgenommen wird nur der Stand, den die Seite
+  zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als Nachtrag hinausginge, nimmt die Seite nicht an. Die
+  Migration 0203 bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
   zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll.
 - Lohnvorbereitung: Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347). Unter „Lohnvorbereitung“ stehen
   für jeden Monat und jeden Mitarbeiter die Stunden mit Nacht-, Sonntags-, Feiertags- und Notdienstzuschlag und die

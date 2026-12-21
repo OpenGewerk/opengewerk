@@ -83,13 +83,13 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
 
 /** Minutes out of hours as typed, "12:30" or "12,5", or null. */
 export function typedMinutes(text: string): number | null {
-  const clock = /^(\d{1,3}):([0-5]\d)$/.exec(text.trim())
+  const clock = /^(\d{1,5}):([0-5]\d)$/.exec(text.trim())
 
   if (clock !== null) {
     return Number(clock[1]) * 60 + Number(clock[2])
   }
 
-  const decimal = /^\d{1,3}(?:[,.]\d{1,2})?$/.test(text.trim())
+  const decimal = /^\d{1,5}(?:[,.]\d{1,2})?$/.test(text.trim())
 
   return decimal ? Math.round(Number(text.trim().replace(',', '.')) * 60) : null
 }
@@ -142,7 +142,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
     <>
       {exported !== null ? (
         <NoteBox tone="neutral">
-          {`Übergeben am ${date(exported.at.slice(0, 10))}. Was sich seitdem ändert, kommt als Nachtrag in den nächsten Monat.`}
+          {`Übergeben am ${date(exported.at)}. Was sich seitdem ändert, kommt als Nachtrag in den nächsten Monat.`}
         </NoteBox>
       ) : view.blocked !== null ? (
         <NoteBox tone="neutral">{view.blocked}</NoteBox>
@@ -253,7 +253,9 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
               disabled={busy}
               onClick={() => {
                 void go(() =>
-                  asking === 'export' ? exportPayroll(view.month) : withdrawPayroll(view.month),
+                  asking === 'export'
+                    ? exportPayroll(view.month, view.version)
+                    : withdrawPayroll(view.month, view.exported?.at ?? ''),
                 )
               }}
             >

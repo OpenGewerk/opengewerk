@@ -32,6 +32,7 @@ const line = (kind: string, change: object = {}) =>
 
 const open: PayrollMonth = {
   month: '2026-11',
+  version: 'v-1',
   program: 'lodas',
   gaps: [],
   blocked: null,
@@ -165,6 +166,9 @@ describe('what a month tells the payroll', () => {
     expect(
       payrollTexts([line, { ...line, basisPoints: 5_000, minutes: 60, count: 1 }], true),
     ).toEqual([expect.stringMatching(/^Zuschlag .* zu einem anderen Satz$/)])
+    // More than a thousand hours are hours too, the server holds them to the account.
+    expect(typedMinutes('1000:00')).toBe(60_000)
+    expect(typedMinutes('1000,5')).toBe(60_030)
     // The same rate with another share free of tax is another line as well.
     expect(
       payrollTexts([line, { ...line, taxFreeBasisPoints: 0, minutes: 60, count: 1 }], true),
@@ -199,8 +203,9 @@ describe('what a month tells the payroll', () => {
     await user.click(screen.getByRole('button', { name: 'Monat übergeben' }))
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Übergeben' }))
     await waitFor(() => {
-      expect(sent().map((call) => [call.method, call.path])).toEqual([
-        ['POST', '/payroll/months/2026-11/export'],
+      // With what the page showed, so that a month changed meanwhile is not handed over.
+      expect(sent().map((call) => [call.method, call.path, call.body])).toEqual([
+        ['POST', '/payroll/months/2026-11/export', { version: 'v-1' }],
       ])
     })
   })
@@ -264,8 +269,9 @@ describe('what a month tells the payroll', () => {
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Zurücknehmen' }),
     )
     await waitFor(() => {
-      expect(sent().map((call) => [call.method, call.path])).toEqual([
-        ['DELETE', '/payroll/months/2026-11/export'],
+      // With the handover the page showed, so that one made anew meanwhile stays.
+      expect(sent().map((call) => [call.method, call.path, call.body])).toEqual([
+        ['DELETE', '/payroll/months/2026-11/export', { at: expect.any(String) }],
       ])
     })
   })

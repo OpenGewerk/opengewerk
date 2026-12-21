@@ -6,6 +6,7 @@ import {
   awayDaysOf,
   mealLimitOver,
   supplementsOf,
+  wageParameterProblem,
   type SiteVisit,
   type WageEntry,
   type WagePolicy,
@@ -75,6 +76,15 @@ const paid = (entries: readonly WageEntry[], policy: WagePolicy = usual, days = 
     row.minutes,
   ])
 
+describe('a setting of the wage', () => {
+  it('ends no night in the hour the clocks change, there twice in October and not at all in March', () => {
+    expect(wageParameterProblem('wage.night_until_minute', 120)).toContain('Zeitumstellung')
+    expect(wageParameterProblem('wage.night_until_minute', 150)).toContain('Zeitumstellung')
+    expect(wageParameterProblem('wage.night_until_minute', 180)).toBeNull()
+    expect(wageParameterProblem('wage.night_until_minute', 360)).toBeNull()
+  })
+})
+
 describe('the supplements', () => {
   it('are none for a day of work on a weekday, and none the business does not pay', () => {
     expect(paid([work(['2026-10-06', '07:00'], ['2026-10-06', '16:00'])])).toEqual([])
@@ -91,6 +101,16 @@ describe('the supplements', () => {
     expect(paid([work(['2026-10-06', '02:00'], ['2026-10-06', '08:00'])])).toEqual([
       ['night', 2_500, 2_500, 4 * 60],
     ])
+  })
+
+  it('let a break begin no work: the night after it is neither a late one nor the Sunday before', () => {
+    // A break from Sunday 23:30 into Monday, and the work only after it.
+    expect(
+      paid([
+        work(['2026-10-04', '23:30'], ['2026-10-05', '00:30'], { kind: 'break' }),
+        work(['2026-10-05', '00:30'], ['2026-10-05', '03:00']),
+      ]),
+    ).toEqual([['night', 2_500, 2_500, 150]])
   })
 
   it('know the work that began before midnight, also where it is written in two entries', () => {

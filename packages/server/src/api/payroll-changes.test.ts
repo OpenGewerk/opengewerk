@@ -267,7 +267,11 @@ describe('a change to how somebody is paid', () => {
   it('that went out stays in the database too: no line and no month goes but with the last', async () => {
     const of = await business()
 
-    await of.out('2026-09')
+    // Handed over only as the page showed it: changed meanwhile, it is looked at again.
+    await of.call('post', '/payroll/months/2026-09/export', 422, { version: 'earlier' })
+    await of.call('post', '/payroll/months/2026-09/export', 204, {
+      version: (await of.call('get', '/payroll/months/2026-09', 200)).version,
+    })
     await of.out('2026-10')
 
     const september = `select id from payroll_exports where tenant_id = $1 and month = '2026-09-01'`
@@ -286,6 +290,10 @@ describe('a change to how somebody is paid', () => {
     await expect(
       admin.query(`delete from payroll_exports where id = (${september})`, [of.id]),
     ).rejects.toThrow(/nur der zuletzt übergebene Monat/)
+    // Taken back as the page showed it: one handed over anew meanwhile stays.
+    await of.call('delete', '/payroll/months/2026-10/export', 422, {
+      at: '2026-11-01T00:00:00.000Z',
+    })
     // The last one is taken back, lines and all, and then the one before.
     await of.call('delete', '/payroll/months/2026-10/export', 204)
     await of.call('delete', '/payroll/months/2026-09/export', 204)
@@ -321,9 +329,10 @@ describe('a change to how somebody is paid', () => {
       salaried: true,
     })
     await of.absent('vacation', '2026-10-06')
-    // Now a salary needs no kind of pay for a leave, and that month still does.
+    // Now a salary needs no kind of pay for a leave, and that month went out with one:
+    // its change is told under the kinds of pay of then.
     await of.call('put', '/payroll/settings', 204, { ...numbers, wageTypes: { work: 440 } })
-    expect((await of.month('2026-11')).gaps).toEqual(['Ohne Lohnart: Urlaub.'])
+    expect((await of.month('2026-11')).gaps).toEqual([])
     await of.call('put', '/payroll/settings', 204, { ...numbers })
     await of.out('2026-11')
 
@@ -570,6 +579,27 @@ describe('the hours', () => {
     await admin.query("update people set left_on = '2026-06-30' where id = $1", [of.person])
     await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, { minutes: 60 })
     expect(short((await of.month('2026-10')).person?.lines)).toEqual([['overtime', null, 60, 0]])
+  })
+
+  it('are not paid out of a month that went out, where its change would only go out too late', async () => {
+    const of = await business()
+
+    await admin.query(
+      `insert into payroll_exports (tenant_id, month, settings)
+         values ($1, '2026-01-01', '{}'), ($1, '2026-11-01', '{}')`,
+      [of.id],
+    )
+    // On New Year's Eve December has not gone out, and January is a year ago then.
+    vi.setSystemTime(new Date('2026-12-31T10:00:00Z'))
+    expect(
+      String(
+        (
+          await of.call('put', `/payroll/months/2026-01/people/${of.person}/payout`, 422, {
+            minutes: 60,
+          })
+        ).message,
+      ),
+    ).toContain('für einen Nachtrag zu lange her')
   })
 
   it('are not paid out of a month the payroll hears nothing of any more', async () => {

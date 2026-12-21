@@ -127,9 +127,6 @@ async function policiesOf(tx: TenantTransaction): Promise<(on: IsoDate) => WageP
   }
 }
 
-/** How long back the visits to a site are read for the three months there. */
-const visitMonths = 18
-
 /** The days each account was at each site, out of the entries that count. */
 async function visitsOf(
   tx: TenantTransaction,
@@ -167,7 +164,6 @@ async function visitsOf(
        sql`, `,
      )})
        and j.site_id is not null and not t.withdrawn and t.deleted_at is null and t.kind <> 'break'
-       and t.started_at >= ${until}::date - make_interval(months => ${visitMonths})
        -- To the end of the week the month ends in: its days there count together.
        and t.started_at < ${until}::date + 8
        and not exists (select 1 from time_entries c

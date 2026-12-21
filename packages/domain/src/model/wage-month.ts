@@ -57,6 +57,11 @@ export function wageParameterProblem(key: string, value: number): string | null 
     return 'Die Nacht endet spätestens um 12:00 Uhr.'
   }
 
+  // The hour from two to three is there twice in October and not at all in March.
+  if (key === 'wage.night_until_minute' && value >= 2 * 60 && value < 3 * 60) {
+    return 'Die Nacht endet nicht zwischen 2:00 und 3:00 Uhr, diese Stunde gibt es bei der Zeitumstellung doppelt oder gar nicht.'
+  }
+
   if (key.endsWith('_basis_points') && value > 50_000) {
     return 'Ein Zuschlag liegt zwischen 0 und 500 %.'
   }
@@ -200,7 +205,14 @@ export function supplementsOf(
   const found = new Map<string, SupplementRow>()
 
   for (const stretch of stretchesOf(entries)) {
-    const began = dayOf(stretch.start)
+    // The work began with its first entry that is no break (section 3b (3) EStG).
+    const worked = stretch.entries.filter((entry) => entry.kind !== 'break')
+
+    if (worked.length === 0) {
+      continue
+    }
+
+    const began = dayOf(Math.min(...worked.map((entry) => new Date(entry.startedAt).getTime())))
 
     for (const entry of stretch.entries) {
       if (entry.kind === 'break') {

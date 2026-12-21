@@ -33,6 +33,8 @@ export interface PayrollMonth {
   readonly notes: readonly string[]
   readonly blocked: string | null
   readonly unfiled: readonly { readonly name: string; readonly minutes: number }[]
+  /** What the month says now: a handover goes out only as it was looked at. */
+  readonly version: string
   readonly exported: {
     readonly at: string
     readonly last: boolean
@@ -73,12 +75,18 @@ export function setPayout(month: string, personId: string, minutes: number): Pro
   })
 }
 
-export function exportPayroll(month: string): Promise<unknown> {
-  return request(`/payroll/months/${month}/export`, { method: 'POST', body: '{}' })
+export function exportPayroll(month: string, version: string): Promise<unknown> {
+  return request(`/payroll/months/${month}/export`, {
+    method: 'POST',
+    body: JSON.stringify({ version }),
+  })
 }
 
-export function withdrawPayroll(month: string): Promise<unknown> {
-  return request(`/payroll/months/${month}/export`, { method: 'DELETE', body: '{}' })
+export function withdrawPayroll(month: string, at: string): Promise<unknown> {
+  return request(`/payroll/months/${month}/export`, {
+    method: 'DELETE',
+    body: JSON.stringify({ at }),
+  })
 }
 
 /** Where a file of a month that went out is, a download. */
