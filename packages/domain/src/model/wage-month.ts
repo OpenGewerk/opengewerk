@@ -262,7 +262,8 @@ export function supplementsOf(
 interface Part {
   readonly minutes: number
   readonly night: 'night' | 'night_late' | null
-  readonly dayKind: DayKind | null
+  /** All the day is, a holiday on a Sunday both: the one that pays more counts. */
+  readonly dayKinds: readonly DayKind[]
   readonly freeNight: number
   readonly freeDay: number
 }
@@ -295,6 +296,16 @@ function partsOf(
         : weekdayOf(day) === 0
           ? 'sunday'
           : null
+  }
+  // A Sunday stays one where it is a holiday too, for a business that pays less for those.
+  const kindsAt = (day: IsoDate, minute: number): readonly DayKind[] => {
+    const kind = kindAt(day, minute)
+
+    return kind === null
+      ? []
+      : weekdayOf(day) === 0 && kind !== 'sunday'
+        ? [kind, 'sunday']
+        : [kind]
   }
   // Paid as a Sunday where no state has it as a holiday, and free of tax as one.
   const freeOf = (kind: DayKind | null, day: IsoDate) =>
@@ -332,12 +343,11 @@ function partsOf(
 
     // Begun before midnight, the work up to four still belongs to the day before.
     const late = begunBefore && minute < lateUntil
-    const own = kindAt(on, minute)
+    const own = kindsAt(on, minute)
     const dayBefore = addDays(on, -1)
-    const before = late ? kindAt(dayBefore, 1439) : null
-    const freeBefore = freeOf(before, dayBefore)
-    const freeOwn = freeOf(own, on)
-    const dayKind = freeBefore > freeOwn ? before : own
+    const before = late ? kindsAt(dayBefore, 1439) : []
+    const freeBefore = freeOf(before[0] ?? null, dayBefore)
+    const freeOwn = freeOf(own[0] ?? null, on)
 
     return [
       {
@@ -347,7 +357,8 @@ function partsOf(
             ? ('night_late' as const)
             : ('night' as const)
           : null,
-        dayKind,
+        // The one with the higher share free of tax first, which is the one where both pay the same.
+        dayKinds: freeBefore > freeOwn ? [...before, ...own] : [...own, ...before],
         freeNight: within(minute, lawNight)
           ? rule(late ? 'tax_free_night_late' : 'tax_free_night', 'basis_points')
           : 0,
@@ -376,7 +387,8 @@ function rowsOf(
     high_holiday: policy.highHolidayBasisPoints,
     emergency: policy.emergencyBasisPoints,
   }
-  const kinds = [part.night, part.dayKind, emergency ? ('emergency' as const) : null].filter(
+  const [dayKind = null] = part.dayKinds.toSorted((left, right) => paidFor[right] - paidFor[left])
+  const kinds = [part.night, dayKind, emergency ? ('emergency' as const) : null].filter(
     (kind) => kind !== null && paidFor[kind] > 0,
   ) as SupplementKind[]
   const highest = Math.max(0, ...kinds.map((kind) => paidFor[kind]))

@@ -348,6 +348,31 @@ describe('the file for LODAS', () => {
     expect(text('lodas')).not.toContain(';440;')
   })
 
+  it('tells nothing of a kind whose shares cancel each other out', () => {
+    const night = of('night', { basisPoints: 2_500, taxFreeBasisPoints: 2_500, minutes: 60 })
+    const later = {
+      ...anna,
+      lines: [],
+      corrections: [
+        {
+          month: '2026-10',
+          salaried: false,
+          lines: [night, { ...night, basisPoints: 3_000, minutes: -60 }],
+          now: [night],
+        },
+      ],
+    }
+    const text = (program: PayrollSettings['program']) =>
+      payrollFiles({ ...settings, program }, '2026-11', [later])
+        .map((each) => each.text)
+        .join('')
+
+    expect(text('lohn_und_gehalt')).not.toContain('1001;')
+    expect(text('lodas')).not.toContain(';1001;')
+    // The table names each share, and there the change is one.
+    expect(text('csv')).toContain(';-1,00;')
+  })
+
   it('tells a difference as the rounded month now less the rounded month that went out', () => {
     // 61 minutes went out as 1,02 hours; 62 are 1,03, so one minute more adds 0,01.
     const later = {
@@ -527,7 +552,7 @@ describe('what is missing before a month goes out', () => {
           })),
         },
       ]),
-    ).toEqual([expect.stringContaining('hatte 10/2026 die Personalnummer 1000, heute 1001')])
+    ).toEqual([expect.stringContaining('unter der Personalnummer 1000 hinaus, heute gilt 1001')])
   })
 
   it('is no share of two kinds under the number their month went out with, nor a number changed since', () => {
@@ -548,7 +573,7 @@ describe('what is missing before a month goes out', () => {
         'Zuschlag Nacht und Zuschlag Sonntag stehen mit mehreren Sätzen darin',
       ),
       expect.stringContaining('Zuschlag Nacht und Zuschlag Sonntag stehen mit verschiedenen'),
-      'Anna Weber hatte 10/2026 die Personalnummer 1000, heute 1001. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.',
+      'Für 10/2026 ging Anna Weber schon unter der Personalnummer 1000 hinaus, heute gilt 1001. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.',
     ])
     expect(
       payrollNotes({ ...settings, clientNumber: 17 }, [

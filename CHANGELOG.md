@@ -27,8 +27,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
   bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
   acht Jahre nach seinem Ende; das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Ein Nachtrag nimmt unter
-  der Lohnart zurück, mit der sein Monat hinausging, solange das Programm dasselbe ist; hat sich seitdem eine
-  Personal-, Berater- oder Mandantennummer geändert, sagt die Seite das. Übergeben, zurückgenommen, ausgezahlt und
+  der Lohnart zurück, unter der eine Art für seinen Monat zuerst hinausging, ob mit ihm oder mit einem früheren
+  Nachtrag, solange das Programm dasselbe ist; hat sich seitdem eine Personal-, Berater- oder Mandantennummer
+  geändert, sagt die Seite das. Zeit ohne Mitarbeiterakte nennt sie auch, wenn die Person vor dem Monat ausgetreten ist. Übergeben, zurückgenommen, ausgezahlt und
   heruntergeladen wird nur der Stand, den die Seite zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als
   Nachtrag hinausginge, nimmt die Seite nicht an. Auszahlen, übergeben und zurücknehmen darf nur, wer auch die
   Arbeitszeiten der anderen sieht. Einen Monat, der zu lange her ist, um ihn neu zu übergeben, nimmt die Seite nicht
@@ -47,7 +48,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und § 9 Abs. 4a EStG), auch die Grenze von drei Monaten am selben Ort. Übernachtungen trägt das Büro ein, denn aus
   der Zeiterfassung gehen sie nicht hervor. Ob ein Tag Feiertag ist, sagt das Bundesland des Objekts. Je Person steht
   unter „Lohnabrechnung“, ob der Betrieb ihre erste Tätigkeitsstätte ist, vorbelegt mit Ja; dann zählt die Zeit dort
-  nicht als Abwesenheit. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
+  nicht als Abwesenheit. Die Auslöse ohne Übernachtung gibt es wie die Pauschale erst ab mehr als acht Stunden
+  auswärts, und fällt ein Feiertag auf einen Sonntag, zählt der höhere der beiden Zuschläge. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
   Tagen. Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
   nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die

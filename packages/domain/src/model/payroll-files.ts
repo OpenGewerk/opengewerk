@@ -40,11 +40,12 @@ export interface PayrollPerson {
     /** What the month is now in all, for a program that wants its days anew. */
     readonly now: readonly PayrollLine[]
     /**
-     * The kinds of pay the month went out with: a difference takes back under
-     * the number it was told under, also once the business numbers it anew.
+     * What each kind of pay was first told under for the month, with it or with
+     * a later change: a difference takes back under that number, also once the
+     * business numbers it anew. A kind never told has today's.
      */
     readonly wageTypes?: PayrollSettings['wageTypes']
-    /** The numbers the month went out under, for a note where they are others now. */
+    /** The numbers the month or a change to it went out under, for a note where they are others now. */
     readonly wentOutWith?: {
       readonly personnelNumber: number | null
       readonly adviserNumber: number | null
@@ -134,7 +135,7 @@ function needsWageType(salaried: boolean, kind: PayrollKind): boolean {
   return !(salaried && dayKinds.has(kind))
 }
 
-/** The kinds of pay of a correction: those its month went out with, and today's for the rest. */
+/** The kinds of pay of a correction: those told for its month before, and today's for the rest. */
 const typesOf = (
   settings: PayrollSettings,
   correction: PayrollPerson['corrections'][number],
@@ -237,7 +238,7 @@ export function payrollNotes(
       return then === null || then === person.personnelNumber
         ? []
         : [
-            `${person.name} hatte ${shown(correction.month)} die Personalnummer ${String(then)}, heute ${person.personnelNumber === null ? 'keine' : String(person.personnelNumber)}. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.`,
+            `Für ${shown(correction.month)} ging ${person.name} schon unter der Personalnummer ${String(then)} hinaus, heute gilt ${person.personnelNumber === null ? 'keine' : String(person.personnelNumber)}. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.`,
           ]
     }),
   )
@@ -260,7 +261,7 @@ export function payrollNotes(
               ]
         })
   // Lines under one number go into one sum in the program: the month under
-  // today's numbers, a correction under those its month went out with.
+  // today's numbers, a correction under those told for its month before.
   const together = new Map<string, PayrollLine[]>()
   const put = (types: PayrollSettings['wageTypes'], lines: readonly PayrollLine[]) => {
     for (const each of lines) {
@@ -490,21 +491,24 @@ function wageAndSalaryFiles(
       own.filter(
         (each) => calendarKeys[each.kind] === undefined && needsWageType(salaried, each.kind),
       ),
-    ).map((sum) =>
-      record(
-        String(person.personnelNumber),
-        '',
-        '',
-        String(types[sum.kind]),
-        '',
-        '',
-        amountKinds.has(sum.kind)
-          ? amount(sum.cents)
-          : now === undefined
-            ? hours(sum.minutes)
-            : hoursOfChange(minutesOf(now, sum.kind), sum.minutes),
-      ),
     )
+      // Two shares of one kind that cancel each other out change nothing in its sum.
+      .filter((sum) => (amountKinds.has(sum.kind) ? sum.cents : sum.minutes) !== 0)
+      .map((sum) =>
+        record(
+          String(person.personnelNumber),
+          '',
+          '',
+          String(types[sum.kind]),
+          '',
+          '',
+          amountKinds.has(sum.kind)
+            ? amount(sum.cents)
+            : now === undefined
+              ? hours(sum.minutes)
+              : hoursOfChange(minutesOf(now, sum.kind), sum.minutes),
+        ),
+      )
   const calendar = (
     person: PayrollPerson,
     salaried: boolean,

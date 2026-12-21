@@ -411,7 +411,7 @@ interface Worked {
   readonly firstWorkplaceIn: (personId: string, of: string) => boolean
 }
 
-/** The time of a month that belongs to no file, by its account. */
+/** The time of a month that belongs to no file, or to one that had left before it, by its account. */
 async function timeWithoutFile(
   tx: TenantTransaction,
   days: { readonly from: IsoDate; readonly to: IsoDate },
@@ -424,7 +424,8 @@ async function timeWithoutFile(
        and not exists (select 1 from time_entries c
                         where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
        and not exists (select 1 from people p
-                        where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is null)
+                        where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is null
+                          and (p.left_on is null or p.left_on >= ${days.from}))
      group by t.user_id
      order by t.user_id`)
 
@@ -525,28 +526,71 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
         daysAway: wage?.daysAway ?? [],
       })
     }
-    // A month told anew takes back under the kinds of pay it went out with.
-    // The numbers the month went out under, for a note where they are others now.
-    const wentOutWithOf = (of: string) => {
-      const row = deliveredFor(of)[0]
-      const then = exports.find((each) => each.month === firstDay(of))?.settings
-
-      return row === undefined || then === undefined
-        ? undefined
-        : {
-            personnelNumber: row.personnelNumber,
-            adviserNumber: then.adviserNumber,
-            clientNumber: then.clientNumber,
-          }
-    }
-    // In the program it went to; after a change of program, today's numbers.
-    const wageTypesOf = (of: string) => {
-      const then = exports.find((each) => each.month === firstDay(of))?.settings
-
-      return then?.program === settings?.program ? then?.wageTypes : undefined
-    }
     const ownRow =
       own && kept.find((row) => row.personId === member.personId && row.exportId === own.id)
+    // What went out for a month up to now, with it and with later changes, the oldest first.
+    const toldFor = (of: string) =>
+      exports.toReversed().flatMap((each) => {
+        const rows = deliveredFor(of).filter((row) => row.exportId === each.id)
+
+        return rows.length === 0 ? [] : [{ rows, settings: each.settings }]
+      })
+    // The numbers it went out under, for a note where they are others now: one of
+    // several that is not today's, wherever it was told under it.
+    const wentOutWithOf = (of: string) => {
+      const told = toldFor(of)
+      const notNow = <T>(values: readonly T[], now: T): T | null =>
+        values.find((each) => each !== now) ?? values[0] ?? null
+
+      return told.length === 0
+        ? undefined
+        : {
+            personnelNumber: notNow(
+              told.flatMap(({ rows }) => rows.map((row) => row.personnelNumber)),
+              (ownRow ?? member).personnelNumber,
+            ),
+            adviserNumber: notNow(
+              told.map((each) => each.settings.adviserNumber),
+              settings?.adviserNumber ?? null,
+            ),
+            clientNumber: notNow(
+              told.map((each) => each.settings.clientNumber),
+              settings?.clientNumber ?? null,
+            ),
+          }
+    }
+    // The number each kind of pay was first told under for the month, in this
+    // program: what is booked there is taken back there. One never told goes out
+    // under today's, or where there is none any more under the one of its month.
+    const wageTypesOf = (of: string): WageTypes => {
+      const types: Partial<Record<(typeof payrollKinds)[number], number>> = {}
+      const ofMonth = exports.find((each) => each.month === firstDay(of))?.settings
+      const say = (then: PayrollSettings, kinds: readonly (typeof payrollKinds)[number][]) => {
+        for (const kind of then.program === settings?.program ? kinds : []) {
+          const number = types[kind] ?? then.wageTypes[kind]
+
+          if (number !== undefined) {
+            types[kind] = number
+          }
+        }
+      }
+
+      for (const told of toldFor(of)) {
+        say(
+          told.settings,
+          linesIn(told.rows).map((own) => own.kind),
+        )
+      }
+
+      if (ofMonth !== undefined) {
+        say(
+          ofMonth,
+          payrollKinds.filter((kind) => settings?.wageTypes[kind] === undefined),
+        )
+      }
+
+      return types
+    }
     // What went out with this month stands as it went out, whatever came after.
     const corrections =
       own === undefined

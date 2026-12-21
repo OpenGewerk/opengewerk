@@ -34,8 +34,9 @@ Das sieht, wer Abwesenheiten pflegt. Welches Programm der Betrieb nutzt, steht u
 
 - „Steuerfrei bis“ ist die Grenze aus § 3b EStG. Sie gilt für einen Stundenlohn bis 50 €, in der Sozialversicherung bis 25 €. Den Lohn kennt OpenGewerk nicht, das prüft die Lohnabrechnung.
 - Von 0 bis 4 Uhr gilt der höhere Satz nur, wenn die Arbeit vor Mitternacht begonnen hat. Dann zählt sie auch noch zum Sonntag oder Feiertag davor.
+- Fällt ein Feiertag auf einen Sonntag, zählt der höhere der beiden Sätze. Steuerfrei bleibt er bis zur Grenze für den Feiertag.
 - Am Oster- und am Pfingstsonntag bleibt ein Zuschlag bis 125 % steuerfrei, auch wo sie kein gesetzlicher Feiertag sind. Gezahlt wird dort der Satz für Sonntage.
-- Auswärts ist, wer an einem Tag für einen Auftrag unterwegs war. Gezählt wird vom ersten bis zum letzten Eintrag, mit Pausen und Lücken bis zwei Stunden. Ab mehr als acht Stunden gibt es 14 € für Verpflegung, mit Übernachtung 14 € am An- und Abreisetag und 28 € an jedem ganzen Tag dazwischen.
+- Auswärts ist, wer an einem Tag für einen Auftrag unterwegs war. Gezählt wird vom ersten bis zum letzten Eintrag, mit Pausen und Lücken bis zwei Stunden. Ab mehr als acht Stunden gibt es 14 € für Verpflegung, mit Übernachtung 14 € am An- und Abreisetag und 28 € an jedem ganzen Tag dazwischen. Auch die Auslöse ohne Übernachtung gibt es erst ab mehr als acht Stunden, ein kürzerer Tag steht nicht in der Liste.
 - Arbeitet jemand am selben Objekt an mindestens drei Tagen in der Woche, beginnt damit eine Frist von drei Monaten. Eine Schicht über Mitternacht zählt dafür an beiden Tagen. Danach gibt es dort keine Pauschale mehr, bis er vier Wochen lang nicht dort war. War er am selben Tag auch woanders, zählt die Zeit dort.
 - Stellt der Betrieb das Essen, ist die Pauschale zu kürzen. Das weiß OpenGewerk nicht, bitte in der Lohnabrechnung berücksichtigen.
 - Für Tage im Ausland gelten andere Pauschalen. OpenGewerk kennt sie nicht und nennt dort keine: Den steuerfreien Teil der Auslöse trägt die Lohnabrechnung ein.

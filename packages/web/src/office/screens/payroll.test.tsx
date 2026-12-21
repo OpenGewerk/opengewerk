@@ -228,7 +228,7 @@ describe('what a month tells the payroll', () => {
     })
     shown(<PayrollPanel month="2026-11" />)
     expect((await screen.findByText(/keine Mitarbeiterakte/)).textContent).toContain(
-      'Moritz Kohm mit 12:00 Std.',
+      'Moritz Kohm mit 12:00 Std.. Wer Lohn bekommt, braucht eine unter Mitarbeiter, und ihr Austritt darf nicht vor dem Monat liegen.',
     )
     expect(
       screen.getByRole<HTMLButtonElement>('button', { name: 'Monat übergeben' }).disabled,
