@@ -21805,6 +21805,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "tax_free_basis_points": {
+          "name": "tax_free_basis_points",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "minutes": {
           "name": "minutes",
           "type": "integer",
@@ -21837,6 +21843,13 @@
           "type": "boolean",
           "primaryKey": false,
           "notNull": true
+        },
+        "business_is_first_workplace": {
+          "name": "business_is_first_workplace",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         },
         "personnel_number": {
           "name": "personnel_number",
@@ -22056,6 +22069,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "business_is_first_workplace": {
+          "name": "business_is_first_workplace",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         },
         "created_at": {
           "name": "created_at",

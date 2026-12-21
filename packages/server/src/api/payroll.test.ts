@@ -188,8 +188,20 @@ describe('the numbers of the payroll', () => {
     expect(await call('get', '/payroll/settings', 200)).toEqual({
       settings: { ...settings, clientNumber: null },
       people: [
-        { personId: jonas, name: 'Jonas Monteur', personnelNumber: null, salaried: false },
-        { personId: lena, name: 'Lena Planung', personnelNumber: null, salaried: false },
+        {
+          personId: jonas,
+          name: 'Jonas Monteur',
+          personnelNumber: null,
+          salaried: false,
+          businessIsFirstWorkplace: true,
+        },
+        {
+          personId: lena,
+          name: 'Lena Planung',
+          personnelNumber: null,
+          salaried: false,
+          businessIsFirstWorkplace: true,
+        },
       ],
     })
   })
@@ -201,6 +213,9 @@ describe('the numbers of the payroll', () => {
       sentence(await call('put', `/payroll/people/${lena}`, 422, { personnelNumber: 1_001 })),
     ).toBe('Die Personalnummer 1001 hat schon Jonas Monteur.')
     await call('put', `/payroll/people/${lena}`, 204, { salaried: true })
+    // A yes or a no: a word that only looks like one is refused.
+    await call('put', `/payroll/people/${lena}`, 422, { salaried: 'true' })
+    await call('put', `/payroll/people/${lena}`, 422, { businessIsFirstWorkplace: 'false' })
     await call('put', `/payroll/people/${jonas}`, 204, { personnelNumber: 1_001 })
     await call('put', `/payroll/people/${foreign}`, 422, { personnelNumber: 7 })
   })
@@ -379,6 +394,17 @@ describe('who may', () => {
       roles: [],
       rights: ['time.read', 'settings.read'],
     })
+
+    // Keeping absences alone does not read the hours of others.
+    const keeper = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: [],
+      rights: ['absence.write'],
+    })
+
+    await call('get', '/payroll/months/2026-09', 403, {}, keeper)
+    await call('get', '/payroll/months/2026-09/files/LODAS_17_2026-09.txt', 403, {}, keeper)
 
     for (const who of [technician, reader]) {
       await call('get', '/payroll/settings', 403, {}, who)

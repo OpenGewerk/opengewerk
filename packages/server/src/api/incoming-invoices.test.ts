@@ -1617,7 +1617,13 @@ describe('an invoice paid out of the cash', () => {
       },
     ])
     expect(await balances()).toMatchObject({ '1000': 31_000, '1576': 19_000, '3400': 100_000 })
-    expect((await balances())['1200']).toBeUndefined()
+    // Not a single line on the bank, not even two that cancel out.
+    const { rows } = await admin.query<{ lines: number }>(
+      "select count(*)::int as lines from journal_lines where tenant_id = $1 and account = '1200'",
+      [north.id],
+    )
+
+    expect(rows[0]?.lines).toBe(0)
     expect(await one(id)).toMatchObject({ openCents: 0, payments: [{ cashNumber: 2 }] })
   })
 

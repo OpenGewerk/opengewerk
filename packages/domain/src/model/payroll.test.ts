@@ -154,7 +154,7 @@ describe('the payroll lines of a month', () => {
     ])
   })
 
-  it('keep two rates of a supplement apart, and the taxed part of the allowance', () => {
+  it('keep two rates of a supplement apart, two shares free of tax too, and the taxed part of the allowance', () => {
     const daysAway = [
       { on: day('2026-10-05'), paidCents: 2_000, taxFreeCents: 1_400 },
       { on: day('2026-10-06'), paidCents: 1_000, taxFreeCents: 1_000 },
@@ -170,12 +170,19 @@ describe('the payroll lines of a month', () => {
           { kind: 'night', basisPoints: 3_000, taxFreeBasisPoints: 2_500, minutes: 10 },
         ],
         daysAway,
-      }).map((each) => [each.kind, each.basisPoints, each.minutes, each.cents]),
+      }).map((each) => [
+        each.kind,
+        each.basisPoints,
+        each.taxFreeBasisPoints,
+        each.minutes,
+        each.cents,
+      ]),
     ).toEqual([
-      ['night', 2_500, 90, 0],
-      ['night', 3_000, 10, 0],
-      ['allowance_free', null, 0, 2_400],
-      ['allowance_taxed', null, 0, 600],
+      ['night', 2_500, 2_500, 60, 0],
+      ['night', 2_500, 0, 30, 0],
+      ['night', 3_000, 2_500, 10, 0],
+      ['allowance_free', null, null, 0, 2_400],
+      ['allowance_taxed', null, null, 0, 600],
     ])
   })
 })
@@ -184,6 +191,7 @@ const of = (kind: PayrollLine['kind'], change: Partial<PayrollLine> = {}): Payro
   kind,
   on: null,
   basisPoints: null,
+  taxFreeBasisPoints: null,
   minutes: 0,
   halfDays: 0,
   cents: 0,
@@ -314,6 +322,29 @@ describe('the file for LODAS', () => {
     ])
   })
 
+  it('tells a difference as the rounded month now less the rounded month that went out', () => {
+    // 61 minutes went out as 1,02 hours; 62 are 1,03, so one minute more adds 0,01.
+    const later = {
+      ...anna,
+      lines: [],
+      corrections: [
+        {
+          month: '2026-10',
+          salaried: false,
+          lines: [of('work', { minutes: 1 })],
+          now: [of('work', { minutes: 62 })],
+        },
+      ],
+    }
+    const [lodas] = payrollFiles(settings, '2026-11', [later])
+    const [, wages] = payrollFiles({ ...settings, program: 'lohn_und_gehalt' }, '2026-11', [later])
+    const [table] = payrollFiles({ ...settings, program: 'csv' }, '2026-11', [later])
+
+    expect(lodas?.text).toContain('2;01.11.2026;01.10.2026;1001;440;1;0,01;\r\n')
+    expect(wages?.text).toContain('1001;;;440;;;0,01;;;;;\r\n')
+    expect(table?.text).toContain(';Nachtrag;440;Arbeitszeit;;0,01;;;;\r\n')
+  })
+
   it('tells the days off of a salary without hours, and no record it does not use', () => {
     const [file] = payrollFiles(settings, '2026-11', [
       { ...anna, salaried: true, lines: anna.lines.slice(1, 3), corrections: [] },
@@ -323,6 +354,27 @@ describe('the file for LODAS', () => {
     expect(file?.text.split('\r\n').filter((each) => each.startsWith('1;01.'))).toEqual([
       '1;01.11.2026;1001;;71;1,5;',
     ])
+  })
+
+  it('tells leave for further education with its hours to a wage, and not to a salary', () => {
+    const course = of('education_leave', { on: day('2026-11-10'), minutes: 480, halfDays: 2 })
+    const types = { ...settings, wageTypes: { ...settings.wageTypes, education_leave: 455 } }
+    const files = (salaried: boolean, program: PayrollSettings['program']) =>
+      payrollFiles({ ...types, program }, '2026-11', [
+        { ...anna, salaried, lines: [course], corrections: [] },
+      ])
+        .map((each) => each.text)
+        .join('')
+
+    expect(files(false, 'lodas')).toContain('1;01.11.2026;1001;455;1;8,00;')
+    expect(files(true, 'lodas')).not.toContain(';455;')
+    expect(files(false, 'lohn_und_gehalt')).toContain('1001;;;455;;;8,00;')
+    expect(files(true, 'lohn_und_gehalt')).not.toContain(';455;')
+    expect(
+      payrollGaps({ ...settings, wageTypes: {} }, [
+        { ...anna, salaried: true, lines: [course], corrections: [] },
+      ]),
+    ).toEqual([])
   })
 })
 
@@ -386,9 +438,9 @@ describe('the table', () => {
     expect(rows).toHaveLength(10)
     // The Saturday of a sickness, without hours.
     expect(rows.filter((each) => each.includes('Krankheit'))).toHaveLength(2)
-    expect(rows[1]).toBe('1001;"\'-1+Anna; Weber";11/2026;;440;Arbeitszeit;;160,17;;;')
-    expect(rows[5]).toBe('1001;"\'-1+Anna; Weber";11/2026;;442;Zuschlag Nacht;;3,50;;;25,00')
-    expect(rows[7]).toBe('1001;"\'-1+Anna; Weber";10/2026;Nachtrag;440;Arbeitszeit;;-8,00;;;')
+    expect(rows[1]).toBe('1001;"\'-1+Anna; Weber";11/2026;;440;Arbeitszeit;;160,17;;;;')
+    expect(rows[5]).toBe('1001;"\'-1+Anna; Weber";11/2026;;442;Zuschlag Nacht;;3,50;;;25,00;')
+    expect(rows[7]).toBe('1001;"\'-1+Anna; Weber";10/2026;Nachtrag;440;Arbeitszeit;;-8,00;;;;')
   })
 })
 
@@ -438,6 +490,31 @@ describe('what is missing before a month goes out', () => {
       expect.stringContaining('Zuschlag Nacht steht mit mehreren Sätzen darin (25 %, 30 %)'),
     ])
     expect(payrollNotes({ ...settings, program: 'csv' }, [two])).toEqual([])
+  })
+
+  it('is no share of two kinds of supplement on one kind of pay, nor two shares free of tax', () => {
+    const night = of('night', { basisPoints: 2_500, taxFreeBasisPoints: 2_500, minutes: 60 })
+    const sunday = of('sunday', { basisPoints: 5_000, taxFreeBasisPoints: 5_000, minutes: 60 })
+    const shared = { ...settings, wageTypes: { ...settings.wageTypes, sunday: 442 } }
+
+    expect(payrollNotes(settings, [{ ...anna, lines: [night, sunday] }])).toEqual([])
+    expect(payrollNotes(shared, [{ ...anna, lines: [night, sunday] }])).toEqual([
+      expect.stringContaining(
+        'Zuschlag Nacht und Zuschlag Sonntag stehen mit mehreren Sätzen darin (25 %, 50 %)',
+      ),
+      expect.stringContaining(
+        'Zuschlag Nacht und Zuschlag Sonntag stehen mit verschiedenen steuerfreien Anteilen darin (25 %, 50 %)',
+      ),
+    ])
+    expect(
+      payrollNotes(settings, [
+        { ...anna, lines: [night, { ...night, taxFreeBasisPoints: 0, minutes: 30 }] },
+      ]),
+    ).toEqual([
+      expect.stringContaining(
+        'Zuschlag Nacht steht mit verschiedenen steuerfreien Anteilen darin (0 %, 25 %)',
+      ),
+    ])
   })
 
   it('is a day that is none off any more, which the calendar of Lohn und Gehalt cannot be told', () => {

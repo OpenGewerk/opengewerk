@@ -627,5 +627,6 @@ describe('the particulars of an invoice (section 14 (4) UStG)', () => {
     ])
     expect(missingParticulars(shown, 25_000, [{ tax: 'reverse_charge' }])).toHaveLength(4)
     expect(missingParticulars(shown, 25_000, [{ tax: 'eu_standard' }])).toHaveLength(4)
+    expect(missingParticulars(shown, 25_000, [{ tax: 'eu_zero' }])).toHaveLength(4)
   })
 })

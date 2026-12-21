@@ -331,6 +331,63 @@ describe('a holiday', () => {
     ])
   })
 
+  it('count the time at the business as none away, where it is the first place of work of the person', async () => {
+    await recorded('jonas', '2026-04-14 06:00', '2026-04-14 10:00', { jobId: null })
+    await recorded('jonas', '2026-04-14 10:00', '2026-04-14 15:00')
+
+    const april = async () =>
+      ((await month('2026-04')).person?.daysAway ?? []).map((each) => each.on)
+
+    // Not said yet, the business is: five hours at the site are not more than eight.
+    expect(await april()).toEqual([])
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+    expect(await april()).toEqual(['2026-04-14'])
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: true })
+    expect(await april()).toEqual([])
+  })
+
+  it('count a shift past midnight for both of its days at a place, for the three months there', async () => {
+    const site = await planted(
+      `insert into sites (tenant_id, customer_id, designation)
+         select tenant_id, id, 'Umspannwerk Nord' from customers where tenant_id = $1 limit 1`,
+      [north.id],
+    )
+    const works = await planted(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+         select tenant_id, customer_id, id, 'project', 'Schaltanlage tauschen' from sites where id = $1`,
+      [site],
+    )
+    const dayOf = (days: number) => new Date(Date.UTC(2026, 2, 2 + days)).toISOString().slice(0, 10)
+
+    // Monday and Wednesday from eight in the evening to six: four days there each week.
+    for (let week = 0; week < 18; week += 1) {
+      for (const offset of [0, 2]) {
+        const on = week * 7 + offset
+
+        await recorded('jonas', `${dayOf(on)} 20:00`, `${dayOf(on + 1)} 06:00`, { jobId: works })
+      }
+    }
+
+    const limited = async (of: string) =>
+      (
+        ((await month(of)).person?.daysAway ?? []) as unknown as {
+          on: string
+          limited: boolean
+        }[]
+      ).map((each) => [each.on, each.limited])
+
+    expect(await limited('2026-03')).not.toContainEqual([expect.any(String), true])
+    expect((await limited('2026-06')).filter(([on]) => String(on) > '2026-06-05')).toEqual([
+      ['2026-06-09', true],
+      ['2026-06-11', true],
+      ['2026-06-16', true],
+      ['2026-06-18', true],
+      ['2026-06-23', true],
+      ['2026-06-25', true],
+      ['2026-06-30', true],
+    ])
+  })
+
   it('and a late night pay what a holiday and a night pay, where their own is emptied', async () => {
     await set('wage.night_basis_points', 2_500, '2027-01-01')
     await set('wage.holiday_basis_points', 10_000, '2027-01-01')
@@ -371,6 +428,7 @@ describe('who may', () => {
     await call('get', '/wages/2026-10', 200, {}, reader)
     await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, reader)
     await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, technician)
+    await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, reader)
   })
 
   it('sees nobody of another business, and enters nothing there', async () => {

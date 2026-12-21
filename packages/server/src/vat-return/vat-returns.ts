@@ -120,6 +120,24 @@ async function filedIn(tx: TenantTransaction, year: number): Promise<readonly Fi
     .orderBy(asc(vatReturns.month))
 }
 
+/**
+ * Why a special prepayment from a day on is not taken, or null: a return of
+ * its year handed in set one off already, and stays as it was handed in.
+ * Asked under `lockVatSettings`, so that no filing comes in between.
+ */
+export async function prepaymentSetOffAlready(
+  tx: TenantTransaction,
+  from: IsoDate,
+): Promise<string | null> {
+  const year = Number(from.slice(0, 4))
+
+  return (await filedIn(tx, year)).some(
+    (row) => (row.figures as VatFigures).specialPrepaymentCents !== 0,
+  )
+    ? `Für ${String(year)} nicht mehr möglich: Eine vermerkte Voranmeldung hat sie schon angerechnet.`
+    : null
+}
+
 /** The day of the first booking there is, or null in an empty journal. */
 async function bookedSince(tx: TenantTransaction): Promise<IsoDate | null> {
   const [row] = await tx.select({ first: min(journalEntries.bookedOn) }).from(journalEntries)

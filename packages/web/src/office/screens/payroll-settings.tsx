@@ -189,6 +189,7 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
   const queries = useQueryClient()
   const [number, setNumber] = useState(shown(person.personnelNumber))
   const [salaried, setSalaried] = useState(person.salaried)
+  const [atBusiness, setAtBusiness] = useState(person.businessIsFirstWorkplace)
   const [problem, setProblem] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -208,7 +209,11 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
     setProblem(null)
 
     try {
-      await savePayrollPerson(person.personId, { personnelNumber: value, salaried })
+      await savePayrollPerson(person.personId, {
+        personnelNumber: value,
+        salaried,
+        businessIsFirstWorkplace: atBusiness,
+      })
       setSaved(true)
       void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
     } catch (error) {
@@ -254,6 +259,19 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
             }}
           />
           Gehalt statt Stundenlohn
+        </label>
+        <label className="flex min-h-control items-center gap-2 text-[14px]">
+          <input
+            type="checkbox"
+            className="size-4 accent-copper-solid"
+            checked={atBusiness}
+            disabled={busy}
+            onChange={(event) => {
+              setAtBusiness(event.target.checked)
+              setSaved(false)
+            }}
+          />
+          Erste Tätigkeitsstätte ist der Betrieb
         </label>
         <Button type="submit" disabled={busy}>
           Speichern

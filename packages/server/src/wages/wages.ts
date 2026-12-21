@@ -24,7 +24,15 @@ import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, sql } from 'dri
 
 import { holidaySettingOf, holidaysOf } from '../absences/absences.js'
 import { parameterHistory } from '../database/parameters.js'
-import { jobs, nightsAway, people, sites, timeEntries } from '../database/schema/index.js'
+import {
+  jobs,
+  nightsAway,
+  payrollLines,
+  payrollPeople,
+  people,
+  sites,
+  timeEntries,
+} from '../database/schema/index.js'
 
 /**
  * A month of wages as far as OpenGewerk knows it (#347, Feature-Gliederung
@@ -44,6 +52,8 @@ export interface PersonWages {
   readonly travelMinutes: number
   readonly supplements: readonly SupplementRow[]
   readonly daysAway: readonly AwayDay[]
+  /** Whether the business is the first place of work, as the days away were counted with it. */
+  readonly businessIsFirstWorkplace: boolean
   /** The nights away entered, each by the day it began, from the one before the month on. */
   readonly nights: readonly IsoDate[]
 }
@@ -138,11 +148,20 @@ async function visitsOf(
     on: IsoDate
     abroad: boolean
   }>(sql`
-    select distinct t.user_id, j.site_id, (t.started_at at time zone 'Europe/Berlin')::date::text as "on",
-           s.country <> 'DE' as abroad
+    select distinct t.user_id, j.site_id, d."on" as "on", s.country <> 'DE' as abroad
       from time_entries t
       join jobs j on j.tenant_id = t.tenant_id and j.id = t.job_id
       join sites s on s.tenant_id = j.tenant_id and s.id = j.site_id
+      -- Every day somebody worked there, a shift past midnight on both of its
+      -- days: the three days in a week count the days of work at the place.
+      cross join lateral (
+        select g::date::text as "on"
+          from generate_series(
+            (t.started_at at time zone 'Europe/Berlin')::date,
+            (coalesce(t.ended_at - interval '1 microsecond', t.started_at) at time zone 'Europe/Berlin')::date,
+            interval '1 day'
+          ) g
+      ) d
      where t.user_id in (${sql.join(
        userIds.map((id) => sql`${id}`),
        sql`, `,
@@ -169,12 +188,32 @@ export async function wageMonth(tx: TenantTransaction, month: string): Promise<W
   const days = daysOfMonth(month)
   const somebody = (
     await tx
-      .select({ id: people.id, name: people.name, userId: people.userId, leftOn: people.leftOn })
+      .select({
+        id: people.id,
+        name: people.name,
+        userId: people.userId,
+        leftOn: people.leftOn,
+        businessIsFirstWorkplace: payrollPeople.businessIsFirstWorkplace,
+      })
       .from(people)
+      .leftJoin(payrollPeople, eq(payrollPeople.personId, people.id))
       .where(and(isNull(people.deletedAt), isNotNull(people.userId)))
       .orderBy(asc(people.name), asc(people.id))
   ).filter((person) => person.leftOn === null || person.leftOn >= days.from)
   const userIds = somebody.flatMap((person) => (person.userId === null ? [] : [person.userId]))
+  // A month that went out keeps whether the business was the first place of
+  // work then, as it keeps the salary: its first line tells (#348).
+  const kept = new Map<string, boolean>()
+
+  for (const row of await tx
+    .select({ personId: payrollLines.personId, at: payrollLines.businessIsFirstWorkplace })
+    .from(payrollLines)
+    .where(eq(payrollLines.forMonth, days.from))
+    .orderBy(asc(payrollLines.id))) {
+    if (!kept.has(row.personId)) {
+      kept.set(row.personId, row.at)
+    }
+  }
   const setting = await holidaySettingOf(tx)
   const policyOn = await policiesOf(tx)
   const entries = new Map<string, WageEntry[]>()
@@ -272,6 +311,8 @@ export async function wageMonth(tx: TenantTransaction, month: string): Promise<W
     people: somebody.map((person) => {
       const own = entries.get(person.userId ?? '') ?? []
       const away = nights.get(person.id) ?? []
+      // Not said yet, the business is: the careful answer for what stays free of tax.
+      const atBusiness = kept.get(person.id) ?? person.businessIsFirstWorkplace ?? true
       const minutesOf = (kind: 'work' | 'travel') =>
         effectiveEntries(own)
           .filter((entry) => entry.kind === kind)
@@ -298,7 +339,9 @@ export async function wageMonth(tx: TenantTransaction, month: string): Promise<W
           days,
           policyOn,
           shippedRules,
+          atBusiness,
         ),
+        businessIsFirstWorkplace: atBusiness,
         nights: away,
       }
     }),

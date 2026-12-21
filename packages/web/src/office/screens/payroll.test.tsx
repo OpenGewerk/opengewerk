@@ -22,6 +22,7 @@ const line = (kind: string, change: object = {}) =>
     kind,
     on: null,
     basisPoints: null,
+    taxFreeBasisPoints: null,
     minutes: 0,
     halfDays: 0,
     cents: 0,
@@ -43,6 +44,7 @@ const open: PayrollMonth = {
       name: 'Jonas Monteur',
       personnelNumber: 1_001,
       salaried: false,
+      businessIsFirstWorkplace: true,
       balanceMinutes: 270,
       payoutMinutes: 0,
       lines: [
@@ -70,7 +72,15 @@ const setup: PayrollSetup = {
     clientNumber: null,
     wageTypes: { work: 440 },
   },
-  people: [{ personId: 'p-1', name: 'Jonas Monteur', personnelNumber: null, salaried: false }],
+  people: [
+    {
+      personId: 'p-1',
+      name: 'Jonas Monteur',
+      personnelNumber: null,
+      salaried: false,
+      businessIsFirstWorkplace: true,
+    },
+  ],
 }
 
 let calls: { readonly method: string; readonly path: string; readonly body: unknown }[]
@@ -145,6 +155,7 @@ describe('what a month tells the payroll', () => {
       kind: 'night',
       on: null,
       basisPoints: 2_500,
+      taxFreeBasisPoints: 2_500,
       minutes: -60,
       halfDays: 0,
       cents: 0,
@@ -153,6 +164,10 @@ describe('what a month tells the payroll', () => {
 
     expect(
       payrollTexts([line, { ...line, basisPoints: 5_000, minutes: 60, count: 1 }], true),
+    ).toEqual([expect.stringMatching(/^Zuschlag .* zu einem anderen Satz$/)])
+    // The same rate with another share free of tax is another line as well.
+    expect(
+      payrollTexts([line, { ...line, taxFreeBasisPoints: 0, minutes: 60, count: 1 }], true),
     ).toEqual([expect.stringMatching(/^Zuschlag .* zu einem anderen Satz$/)])
     expect(
       payrollTexts(
@@ -210,7 +225,9 @@ describe('what a month tells the payroll', () => {
     answers.set('/wages/2026-11', { month: '2026-11', policySet: true, state: 'DE-BW', people: [] })
     shown(<WagesScreen />)
     await screen.findByText(/Noch keine Mitarbeiterakte/)
-    expect(await screen.findByRole('button', { name: 'Monat übergeben' })).toBeTruthy()
+    expect(
+      (await screen.findByRole<HTMLButtonElement>('button', { name: 'Monat übergeben' })).disabled,
+    ).toBe(false)
     vi.useRealTimers()
   })
 
@@ -333,10 +350,20 @@ describe('the numbers of the payroll program', () => {
 
     await user.type(row.getByLabelText('Personalnummer'), '1001')
     await user.click(row.getByRole('checkbox', { name: 'Gehalt statt Stundenlohn' }))
+    // Set by itself, and taken off here: the person has no first place of work at the business.
+    expect(
+      row.getByRole<HTMLInputElement>('checkbox', {
+        name: 'Erste Tätigkeitsstätte ist der Betrieb',
+      }).checked,
+    ).toBe(true)
+    await user.click(row.getByRole('checkbox', { name: 'Erste Tätigkeitsstätte ist der Betrieb' }))
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     expect((await row.findByRole('status')).textContent).toBe('Gespeichert.')
     expect(sent().map((call) => [call.path, call.body])).toEqual([
-      ['/payroll/people/p-1', { personnelNumber: 1_001, salaried: true }],
+      [
+        '/payroll/people/p-1',
+        { personnelNumber: 1_001, salaried: true, businessIsFirstWorkplace: false },
+      ],
     ])
   })
 

@@ -77,6 +77,8 @@ export const payrollPeople = pgTable(
     personId: reference<'person'>('person_id').notNull(),
     personnelNumber: integer('personnel_number'),
     salaried: boolean('salaried').notNull().default(false),
+    /** Whether the business is the first place of work (section 9 (4) EStG): then the time there is none away. */
+    businessIsFirstWorkplace: boolean('business_is_first_workplace').notNull().default(true),
     ...timestamps,
     ...syncColumns,
   },
@@ -166,6 +168,8 @@ export const payrollLines = pgTable(
     kind: text('kind').$type<PayrollKind | 'person'>().notNull(),
     onDay: date('on_day'),
     basisPoints: integer('basis_points'),
+    /** What of it stays free of tax, beside what it pays. */
+    taxFreeBasisPoints: integer('tax_free_basis_points'),
     minutes: integer('minutes').notNull().default(0),
     halfDays: integer('half_days').notNull().default(0),
     amountCents: integer('amount_cents').notNull().default(0),
@@ -173,6 +177,8 @@ export const payrollLines = pgTable(
     count: integer('count').notNull(),
     /** How the person was paid when it went out, so that a change to it is none to this month. */
     salaried: boolean('salaried').notNull(),
+    /** Whether the business was the first place of work then, kept as the salary is. */
+    businessIsFirstWorkplace: boolean('business_is_first_workplace').notNull().default(true),
     /** The number the person had in the program then, for the same reason. */
     personnelNumber: integer('personnel_number'),
     ...timestamps,

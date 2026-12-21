@@ -22,6 +22,7 @@ import {
   isOwnTax,
 } from '@opengewerk/domain/incoming-invoice'
 import type { TenantTransaction } from '@opengewerk/platform-server'
+import { auditEntries } from '@opengewerk/platform-server/schema'
 import { and, asc, eq, gte, isNotNull, isNull, lte, or, type SQL, sql } from 'drizzle-orm'
 import { alias, type PgColumn } from 'drizzle-orm/pg-core'
 
@@ -161,10 +162,18 @@ async function issuedOf(
     bookings.filter((each) => each.cashAccounting === null).map((each) => each.id),
   )
   const lines = await linesOf(tx, untold)
+  // The first booking of each document, as a search would find it, looked up once.
+  const bookingOf = new Map<string, (typeof bookings)[number]>()
+
+  for (const each of bookings) {
+    if (each.documentId !== null && !bookingOf.has(each.documentId)) {
+      bookingOf.set(each.documentId, each)
+    }
+  }
 
   for (const row of rows) {
     const content = currentContent(row.content)
-    const booking = bookings.find((each) => each.documentId === row.id)
+    const booking = bookingOf.get(row.id)
     const told =
       booking === undefined
         ? null
@@ -325,7 +334,19 @@ export async function givenBackOf(
       ),
     )
     // Here and not below: a Date holds milliseconds, the database more.
-    .orderBy(asc(paymentAllocations.createdAt), asc(paymentAllocations.id))
+    // First its place in the log of the business, written under its chain and so
+    // in the order the writings happened: also for a row from before `asWritten`,
+    // whose time is the start of its transaction and may stand before one that
+    // went first. The first entry only, so that no row comes twice.
+    .orderBy(
+      sql`(select min(${auditEntries.sequence}) from ${auditEntries}
+            where ${auditEntries.tenantId} = ${paymentAllocations.tenantId}
+              and ${auditEntries.tableName} = 'payment_allocations'
+              and ${auditEntries.recordId} = ${paymentAllocations.id}
+              and ${auditEntries.operation} = 'insert') asc nulls last`,
+      asc(paymentAllocations.createdAt),
+      asc(paymentAllocations.id),
+    )
 
   for (const paymentId of paymentIds) {
     const own = rows.filter((row) => row.paymentId === paymentId)

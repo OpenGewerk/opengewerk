@@ -233,6 +233,7 @@ describe('the days away', () => {
       siteId: 's-1',
       on: new Date(entry.startedAt).toISOString().slice(0, 10) as IsoDate,
     })),
+    businessIsFirstWorkplace = true,
   ) =>
     awayDaysOf(
       entries,
@@ -241,6 +242,7 @@ describe('the days away', () => {
       october,
       () => ({ ...none, ...policy }),
       shippedRules,
+      businessIsFirstWorkplace,
     )
 
   it('are those of more than eight hours, breaks and gaps included', () => {
@@ -251,6 +253,43 @@ describe('the days away', () => {
         work(['2026-10-06', '12:30'], ['2026-10-06', '15:01']),
       ]),
     ).toMatchObject([{ on: '2026-10-06', minutes: 481, stay: 'none', allowanceCents: 1_400 }])
+    // At the business first and at a site then: the business is the first place of
+    // work, and only the five hours at the site count; it is none, and from home
+    // all nine (section 9 (4a) sentence 3 EStG).
+    const morning = [
+      work(['2026-10-06', '06:00'], ['2026-10-06', '10:00'], { jobId: null, siteId: null }),
+      work(['2026-10-06', '10:00'], ['2026-10-06', '15:00']),
+    ]
+
+    expect(away(morning)).toEqual([])
+    expect(away(morning, [], {}, undefined, false)).toMatchObject([
+      { on: '2026-10-06', minutes: 540 },
+    ])
+    // Back at the business in between, that time is none away either; a journey is.
+    expect(
+      away([
+        work(['2026-10-06', '06:00'], ['2026-10-06', '11:00']),
+        work(['2026-10-06', '11:00'], ['2026-10-06', '12:00'], { jobId: null, siteId: null }),
+        work(['2026-10-06', '12:00'], ['2026-10-06', '15:30'], {
+          jobId: null,
+          siteId: null,
+          kind: 'travel',
+        }),
+        work(['2026-10-06', '15:30'], ['2026-10-06', '16:00']),
+      ]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 540 }])
+    // The journey from the business to the site is away already.
+    expect(
+      away([
+        work(['2026-10-06', '06:00'], ['2026-10-06', '07:00'], { jobId: null, siteId: null }),
+        work(['2026-10-06', '07:00'], ['2026-10-06', '08:30'], {
+          jobId: null,
+          siteId: null,
+          kind: 'travel',
+        }),
+        work(['2026-10-06', '08:30'], ['2026-10-06', '16:00']),
+      ]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 540 }])
     // In the workshop all day, nobody was away.
     expect(
       away([work(['2026-10-06', '07:00'], ['2026-10-06', '17:00'], { jobId: null, siteId: null })]),

@@ -5,8 +5,10 @@
 -- numbers of the persons its files were written with: set otherwise later, the
 -- files of that month would no longer be the ones the tax firm has.
 --
--- A line is written once with its export. The application deletes lines with
--- the last month taken back and with the year of a person, and changes none.
+-- A line is written once with its export and changed never (no UPDATE). It
+-- goes with the month that went out last, when that is taken back, or with
+-- the year of its person under the deletion concept, and the database holds
+-- both: a trigger refuses every other delete, of a line and of a month.
 --
 -- **Fits the version before it**, which knows none of these tables.
 CREATE TABLE "overtime_payouts" (
@@ -54,11 +56,13 @@ CREATE TABLE "payroll_lines" (
 	"kind" text NOT NULL,
 	"on_day" date,
 	"basis_points" integer,
+	"tax_free_basis_points" integer,
 	"minutes" integer DEFAULT 0 NOT NULL,
 	"half_days" integer DEFAULT 0 NOT NULL,
 	"amount_cents" integer DEFAULT 0 NOT NULL,
 	"count" integer NOT NULL,
 	"salaried" boolean NOT NULL,
+	"business_is_first_workplace" boolean DEFAULT true NOT NULL,
 	"personnel_number" integer,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -79,6 +83,7 @@ CREATE TABLE "payroll_people" (
 	"person_id" uuid NOT NULL,
 	"personnel_number" integer,
 	"salaried" boolean DEFAULT false NOT NULL,
+	"business_is_first_workplace" boolean DEFAULT true NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"version" integer DEFAULT 1 NOT NULL,
@@ -161,4 +166,44 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON "payroll_settings" TO "opengewerk_app";-
 CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "payroll_settings"
 	FOR EACH ROW EXECUTE FUNCTION "record_change"();--> statement-breakpoint
 CREATE TRIGGER "stamp_sync_columns" BEFORE INSERT OR UPDATE ON "payroll_settings"
-	FOR EACH ROW EXECUTE FUNCTION "stamp_sync_columns"();
+	FOR EACH ROW EXECUTE FUNCTION "stamp_sync_columns"();--> statement-breakpoint
+CREATE FUNCTION "payroll_line_goes_with_its_month_or_year"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	-- Asked when the transaction ends (#348): its month went as well, which only
+	-- the last can, or the year of its person went under the deletion concept.
+	-- A line alone never goes, also not one of the last month.
+	IF NOT EXISTS (SELECT 1 FROM public.payroll_exports own WHERE own.id = old.export_id)
+	   OR public.staff_year_erasing(old.person_id, extract(year FROM old.for_month)::integer) THEN
+		RETURN NULL;
+	END IF;
+
+	RAISE EXCEPTION 'Eine Zeile für die Lohnabrechnung geht nur mit ihrem Monat, wenn er als letzter zurückgenommen wird, oder nach dem Löschkonzept mit dem Jahr ihrer Person.'
+		USING ERRCODE = 'OG001';
+END;
+$$;--> statement-breakpoint
+CREATE FUNCTION "payroll_export_goes_last_first"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	-- Only the month that went out last is taken back (#348).
+	IF NOT EXISTS (
+		SELECT 1 FROM public.payroll_exports later
+		 WHERE later.tenant_id = old.tenant_id AND later.month > old.month) THEN
+		RETURN old;
+	END IF;
+
+	RAISE EXCEPTION 'Zurücknehmen lässt sich nur der zuletzt übergebene Monat.'
+		USING ERRCODE = 'OG001';
+END;
+$$;--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION "payroll_line_goes_with_its_month_or_year"() FROM PUBLIC;--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION "payroll_export_goes_last_first"() FROM PUBLIC;--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER "payroll_lines_go_with_their_month_or_year" AFTER DELETE ON "payroll_lines"
+	DEFERRABLE INITIALLY DEFERRED
+	FOR EACH ROW EXECUTE FUNCTION "payroll_line_goes_with_its_month_or_year"();--> statement-breakpoint
+CREATE TRIGGER "payroll_exports_go_last_first" BEFORE DELETE ON "payroll_exports"
+	FOR EACH ROW EXECUTE FUNCTION "payroll_export_goes_last_first"();

@@ -24,10 +24,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   seine Dateien, wenn das Programm oder eine Personalnummer später wechselt. Was sich danach ändert, kommt als Nachtrag
   mit dem nächsten. Überstunden bleiben auf dem Zeitkonto, bis sie jemand auszahlt; dann verlassen sie es zum
   Monatsende. Programm, Lohnarten und Personalnummern stehen unter „Einstellungen“,
-  „Lohnabrechnung“. Einschränkung: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
-  eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen. Fällt in einem
+  „Lohnabrechnung“. Einschränkungen: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
+  eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen. Wird der Zugang
+  einer Akte nach einer Übergabe entfernt oder gewechselt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse
+  zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Fällt in einem
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
-  Kalender nicht leeren. Die Migration 0203
+  Kalender nicht leeren. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
+  zwei steuerfreie Anteile oder teilen sich zwei Zuschläge eine Lohnart, sagt es die Seite, und die CSV-Tabelle nennt
+  beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
+  bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
+  acht Jahre nach seinem Ende;
+  das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Die Migration 0203
   bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
   zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll.
 - Lohnvorbereitung: Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347). Unter „Lohnvorbereitung“ stehen
@@ -36,11 +43,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   heraussuchen. Wie viel der Betrieb zahlt, trägt er unter „Einstellungen“, „Lohnzuschläge“ ein, ab einem Tag und so,
   wie es der Arbeits- oder Tarifvertrag sagt. Was steuerfrei ist, steht mit Fundstelle in einem neuen Regelpaket (§ 3b
   und § 9 Abs. 4a EStG), auch die Grenze von drei Monaten am selben Ort. Übernachtungen trägt das Büro ein, denn aus
-  der Zeiterfassung gehen sie nicht hervor. Ob ein Tag Feiertag ist, sagt das Bundesland des Objekts. Einschränkungen:
+  der Zeiterfassung gehen sie nicht hervor. Ob ein Tag Feiertag ist, sagt das Bundesland des Objekts. Je Person steht
+  unter „Lohnabrechnung“, ob der Betrieb ihre erste Tätigkeitsstätte ist, vorbelegt mit Ja; dann zählt die Zeit dort
+  nicht als Abwesenheit. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
+  Tagen. Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
   nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
   Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
-  noch nicht. Die Migration 0202 bringt die Tabelle `nights_away`.
+  noch nicht. Die Migration 0202 bringt die Tabelle `nights_away` und läuft nach ihrer Rücknahme auch erneut.
 - Einkäufe in der EU mit der Steuer, die der Betrieb selbst schuldet (#1325). Eine Eingangsrechnung kennt jetzt
   „EU-Einkauf“ zu 19 % und 7 % für Ware und „EU-Leistung“ für Software, Werbung und Ähnliches. OpenGewerk bucht die
   Steuer auf beiden Seiten, als Schuld und als Vorsteuer, und beim Kleinunternehmer als Teil des Aufwands. In der
@@ -51,7 +61,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Rücknahme hält an, solange eine Rechnung eine davon hat. Einschränkung: Stehen Ware und Leistung auf einer Rechnung,
   zählt die Steuer für beide am Tag der Leistung, bei der Ware also höchstens einen Monat zu früh. Ware zum
   Nullsteuersatz, etwa für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert steht in
-  Kennzahl 90 der Voranmeldung (#1347).
+  Kennzahl 90 der Voranmeldung (#1347). Steht auf einer Rechnung nur solche Ware, zählt sie im Monat des Eingangs
+  statt im Monat, in dem die Steuer entsteht; die Grundlage kann so einen Monat zu spät stehen, Steuer fällt keine an
+  (#1349).
 - Eingangsrechnungen bar aus der Kasse bezahlen (#1324). Wer im Baumarkt Schrauben bar bezahlt, konnte die Rechnung
   bisher erfassen, aber nicht aus der Kasse bezahlen, und das Kassenbuch stimmte nicht mit der Kasse überein. Jetzt
   fragt die Zahlung, ob über die Bank oder bar bezahlt wurde, und das Kassenbuch bekommt die Zeile mit Lieferant und

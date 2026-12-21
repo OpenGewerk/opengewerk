@@ -8,6 +8,7 @@ export interface PayrollMember {
   readonly name: string
   readonly personnelNumber: number | null
   readonly salaried: boolean
+  readonly businessIsFirstWorkplace: boolean
 }
 
 export interface PayrollSetup {
@@ -52,7 +53,7 @@ export function savePayrollSettings(settings: PayrollSettings): Promise<unknown>
 
 export function savePayrollPerson(
   personId: string,
-  values: Pick<PayrollMember, 'personnelNumber' | 'salaried'>,
+  values: Pick<PayrollMember, 'personnelNumber' | 'salaried' | 'businessIsFirstWorkplace'>,
 ): Promise<unknown> {
   return request(`/payroll/people/${encodeURIComponent(personId)}`, {
     method: 'PUT',

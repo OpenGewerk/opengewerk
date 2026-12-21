@@ -10,6 +10,7 @@ import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/te
 import { heldOpen, untilWaiting } from '../database/test-locks.js'
 import { setPayout } from '../payroll/payroll.js'
 import { ApiModule } from './api.module.js'
+import { binary } from './test-binary.js'
 import { as, testIdentities as identities } from './test-identity.js'
 
 /**
@@ -28,6 +29,8 @@ type Body = Record<string, unknown>
 interface Line {
   kind: string
   on: string | null
+  basisPoints?: number | null
+  taxFreeBasisPoints?: number | null
   minutes: number
   halfDays: number
   count: number
@@ -116,16 +119,16 @@ async function business(
     person,
     call,
     /** Records a span of time, in the clock of Germany. */
-    async worked(from: string, until: string) {
+    async worked(from: string, until: string, jobId: string | null = null) {
       const client = await admin.connect()
 
       try {
         await client.query('begin')
         await client.query("select set_config('app.user_id', $1, true)", [user])
         await client.query(
-          `insert into time_entries (tenant_id, user_id, kind, started_at, ended_at)
-             values ($1, $2, 'work', $3::timestamp at time zone 'Europe/Berlin', $4::timestamp at time zone 'Europe/Berlin')`,
-          [id, user, from, until],
+          `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at)
+             values ($1, $2, 'work', $5, $3::timestamp at time zone 'Europe/Berlin', $4::timestamp at time zone 'Europe/Berlin')`,
+          [id, user, from, until, jobId],
         )
         await client.query('commit')
       } finally {
@@ -164,6 +167,17 @@ async function business(
     out: (of: string, status = 204) => call('post', `/payroll/months/${of}/export`, status),
     file: async (of: string, name: string) =>
       String((await call('get', `/payroll/months/${of}/files/${name}`, 200)).text).split('\r\n'),
+    /** A file as its bytes, for the code page it goes out in. */
+    bytes: async (of: string, name: string): Promise<Buffer> => {
+      const answer = await request(app.getHttpServer())
+        .get(`/payroll/months/${of}/files/${name}`)
+        .set('x-test-identity', owner)
+        .buffer(true)
+        .parse(binary)
+        .expect(200)
+
+      return answer.body as Buffer
+    },
   }
 }
 
@@ -214,6 +228,88 @@ describe('a change to how somebody is paid', () => {
 
     expect(person?.corrections).toEqual([])
     expect(short(person?.lines)).toEqual([['work', null, 21 * 480, 0]])
+  })
+
+  it('that went out keeps whether the business was the first place of work, as it keeps the salary', async () => {
+    const of = await business()
+    const planted = async (statement: string, values: unknown[]) =>
+      String((await admin.query<{ id: string }>(`${statement} returning id`, values)).rows[0]?.id)
+    const customer = await planted(
+      "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Berg')",
+      [of.id],
+    )
+    const site = await planted(
+      "insert into sites (tenant_id, customer_id, designation) values ($1, $2, 'Haus Berg')",
+      [of.id, customer],
+    )
+    const job = await planted(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+         values ($1, $2, $3, 'project', 'Zählerschrank erneuern')`,
+      [of.id, customer, site],
+    )
+
+    await of.call('post', '/settings/parameters', 201, {
+      key: 'wage.away_day_cents',
+      from: '2025-01-01',
+      value: 1_400,
+    })
+    // Four hours at the business and five at the site: away only without it.
+    await of.worked('2026-10-06 06:00', '2026-10-06 10:00')
+    await of.worked('2026-10-06 10:00', '2026-10-06 15:00', job)
+    await of.out('2026-10')
+    await of.call('put', `/payroll/people/${of.person}`, 204, {
+      personnelNumber: 1_001,
+      businessIsFirstWorkplace: false,
+    })
+    expect((await of.month('2026-11')).person?.corrections).toEqual([])
+  })
+
+  it('that went out stays in the database too: no line and no month goes but with the last', async () => {
+    const of = await business()
+
+    await of.out('2026-09')
+    await of.out('2026-10')
+
+    const september = `select id from payroll_exports where tenant_id = $1 and month = '2026-09-01'`
+
+    await expect(
+      admin.query(`delete from payroll_lines where export_id = (${september})`, [of.id]),
+    ).rejects.toThrow(/geht nur mit ihrem Monat/)
+    // A line of the last month alone does not go either.
+    await expect(
+      admin.query(
+        `delete from payroll_lines where id = (select id from payroll_lines where tenant_id = $1
+           and for_month = '2026-10-01' order by id limit 1)`,
+        [of.id],
+      ),
+    ).rejects.toThrow(/geht nur mit ihrem Monat/)
+    await expect(
+      admin.query(`delete from payroll_exports where id = (${september})`, [of.id]),
+    ).rejects.toThrow(/nur der zuletzt übergebene Monat/)
+    // The last one is taken back, lines and all, and then the one before.
+    await of.call('delete', '/payroll/months/2026-10/export', 204)
+    await of.call('delete', '/payroll/months/2026-09/export', 204)
+  })
+
+  it('keeps the share of a supplement free of tax with it, so that the month after tells nothing anew', async () => {
+    const of = await business()
+
+    await of.call('post', '/settings/parameters', 201, {
+      key: 'wage.night_basis_points',
+      from: '2025-01-01',
+      value: 3_000,
+    })
+    await of.call('put', '/payroll/settings', 204, {
+      ...numbers,
+      wageTypes: { ...numbers.wageTypes, night: 442 },
+    })
+    await of.worked('2026-10-06 20:00', '2026-10-06 22:00')
+    await of.out('2026-10')
+
+    expect(
+      (await of.month('2026-10')).person?.lines.find((each) => each.kind === 'night'),
+    ).toMatchObject({ basisPoints: 3_000, taxFreeBasisPoints: 2_500, minutes: 120 })
+    expect((await of.month('2026-11')).person?.corrections).toEqual([])
   })
 
   it('keeps the hours of a leave entered late for a month paid by the hour', async () => {
@@ -310,6 +406,11 @@ describe('a sickness', () => {
       '1001;12;K;451;8,00;1,00;;;;;;',
     ])
     expect(file.join('\n')).not.toContain(';U;')
+    // DATEV reads the code page of Windows: an umlaut is one byte there, not two.
+    const ini = await of.bytes('2026-11', 'OpenGewerk.ini')
+
+    expect(ini.includes(Buffer.from('Ausfallschl\xfcssel', 'latin1'))).toBe(true)
+    expect(ini.includes(Buffer.from('Ausfallschlüssel', 'utf8'))).toBe(false)
     // Told once, it is not told again.
     vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
     expect((await of.month('2026-12')).person?.corrections).toEqual([])
@@ -429,8 +530,13 @@ describe('the hours', () => {
 
     const second = payout('2026-10', 360, 422)
 
-    await untilWaiting(admin, second)
-    first.release()
+    // Let go also where the wait fails, so that no transaction stays open.
+    try {
+      await untilWaiting(admin, second)
+    } finally {
+      first.release()
+    }
+
     await first.done
     await second
   })

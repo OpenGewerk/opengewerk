@@ -156,6 +156,8 @@ describe('the wages of a month', () => {
     const person = within(await screen.findByRole('region', { name: 'Jonas Monteur' }))
     const user = userEvent.setup()
     const add = screen.getByRole('button', { name: 'Eintragen' })
+    const payrollReads = () =>
+      sent('GET').filter((call) => call.path.startsWith('/payroll/months/')).length
 
     await user.type(screen.getByLabelText('Anreise'), '2026-11-17')
     await user.type(screen.getByLabelText('Abreise'), '2026-11-17')
@@ -166,12 +168,18 @@ describe('the wages of a month', () => {
     expect(screen.getByRole('alert').textContent).toBe('Die Abreise liegt nach der Anreise.')
     await user.clear(screen.getByLabelText('Abreise'))
     await user.type(screen.getByLabelText('Abreise'), '2026-11-19')
+    const read = payrollReads()
+
     await user.click(add)
     await waitFor(() => {
       expect(sent('PUT').map((call) => call.path)).toEqual([
         '/wages/people/p-2/nights/2026-11-17',
         '/wages/people/p-2/nights/2026-11-18',
       ])
+    })
+    // A night changes the allowance, so what goes to the payroll is read anew.
+    await waitFor(() => {
+      expect(payrollReads()).toBeGreaterThan(read)
     })
     await user.click(
       await person.findByRole('button', { name: 'Übernachtung vom 10.11.2026 entfernen' }),
@@ -319,6 +327,11 @@ describe('what the business pays on top', () => {
     signedInAs(['settings.read'])
     shown(<WageSupplementsScreen />)
     expect((await screen.findByLabelText<HTMLInputElement>('Sonntag')).disabled).toBe(true)
+    expect(
+      screen.getByLabelText<HTMLInputElement>(
+        'Treffen mehrere Zuschläge zusammen, zählt nur der höchste',
+      ).disabled,
+    ).toBe(true)
     expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull()
   })
 })

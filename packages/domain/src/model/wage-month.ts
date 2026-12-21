@@ -486,6 +486,11 @@ export function mealLimitOver(
  * counts for the day with the greater part (sentence 3 no. 3), one with a
  * night away in it for each of its days. Which nights somebody spent away the
  * office says.
+ *
+ * Where the business is the first place of work of the person (section 9 (4)
+ * EStG, set for each person), the time there is no time away (section 9 (4a)
+ * sentence 3): an entry without a job that is no journey, before the first
+ * job or journey of a stretch, after the last, and in between.
  */
 export function awayDaysOf(
   entries: readonly WageEntry[],
@@ -494,6 +499,7 @@ export function awayDaysOf(
   days: { readonly from: IsoDate; readonly to: IsoDate },
   policyOn: (on: IsoDate) => WagePolicy,
   rules: RuleSet,
+  businessIsFirstWorkplace: boolean,
 ): AwayDay[] {
   const minutes = new Map<IsoDate, number>()
   const places = new Map<IsoDate, Map<string, number>>()
@@ -503,13 +509,30 @@ export function awayDaysOf(
       continue
     }
 
-    const shares = daysOf(stretch).map((on) => {
+    const at = (when: Date | string) => new Date(when).getTime()
+    const atBusiness = (entry: WageEntry) =>
+      businessIsFirstWorkplace && entry.jobId === null && entry.kind !== 'travel'
+    const out = stretch.entries.filter((entry) => !atBusiness(entry))
+    const away = {
+      start: Math.min(...out.map((entry) => at(entry.startedAt))),
+      end: Math.max(...out.map((entry) => at(entry.endedAt))),
+    }
+    const inside = stretch.entries.filter(
+      (entry) => atBusiness(entry) && entry.kind === 'work' && at(entry.startedAt) < away.end,
+    )
+    const shares = daysOf(away).map((on) => {
       const from = berlinInstant(on, 0).getTime()
       const until = berlinInstant(addDays(on, 1), 0).getTime()
       const within = (start: number, end: number) =>
         Math.max(0, Math.round((Math.min(end, until) - Math.max(start, from)) / minuteMs))
+      const there = inside.reduce(
+        (sum, entry) =>
+          sum +
+          within(Math.max(at(entry.startedAt), away.start), Math.min(at(entry.endedAt), away.end)),
+        0,
+      )
 
-      return { on, within, minutes: within(stretch.start, stretch.end) }
+      return { on, within, minutes: within(away.start, away.end) - there }
     })
     const most = shares.reduce((left, right) => (right.minutes > left.minutes ? right : left))
     const slept = shares.slice(0, -1).some((share) => nightsAway.has(share.on))

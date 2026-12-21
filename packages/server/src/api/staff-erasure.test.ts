@@ -2563,8 +2563,24 @@ describe('the file of somebody who left', () => {
         [key, north, dennis.person, `${String(year)}-03-10`],
       )
 
-      for (const table of ['payroll_lines', 'payroll_exports', 'overtime_payouts', 'nights_away']) {
-        await admin.query(`delete from ${table} where id = $1`, [key])
+      // In one transaction, as the application takes a month back: a line goes only with it.
+      const client = await admin.connect()
+
+      try {
+        await client.query('begin')
+
+        for (const table of [
+          'payroll_lines',
+          'payroll_exports',
+          'overtime_payouts',
+          'nights_away',
+        ]) {
+          await client.query(`delete from ${table} where id = $1`, [key])
+        }
+
+        await client.query('commit')
+      } finally {
+        client.release()
       }
     }
     // By table, so that none covers for another.

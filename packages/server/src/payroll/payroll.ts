@@ -81,6 +81,8 @@ export interface PayrollMember {
   readonly name: string
   readonly personnelNumber: number | null
   readonly salaried: boolean
+  /** Whether the business is the first place of work, for the days away. */
+  readonly businessIsFirstWorkplace: boolean
 }
 
 export interface PayrollSetup {
@@ -120,6 +122,7 @@ async function membersOf(
       deletedAt: people.deletedAt,
       personnelNumber: payrollPeople.personnelNumber,
       salaried: payrollPeople.salaried,
+      businessIsFirstWorkplace: payrollPeople.businessIsFirstWorkplace,
     })
     .from(people)
     .leftJoin(payrollPeople, eq(payrollPeople.personId, people.id))
@@ -131,18 +134,23 @@ async function membersOf(
         delivered.has(row.personId) ||
         (row.deletedAt === null && (row.leftOn === null || row.leftOn >= since)),
     )
-    .map((row) => ({ ...row, salaried: row.salaried ?? false }))
+    .map((row) => ({
+      ...row,
+      salaried: row.salaried ?? false,
+      businessIsFirstWorkplace: row.businessIsFirstWorkplace ?? true,
+    }))
 }
 
 export async function payrollSetup(tx: TenantTransaction, today: IsoDate): Promise<PayrollSetup> {
   return {
     settings: await settingsOf(tx),
     people: (await membersOf(tx, addDays(today, -400))).map(
-      ({ personId, name, personnelNumber, salaried }) => ({
+      ({ personId, name, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
         personId,
         name,
         personnelNumber,
         salaried,
+        businessIsFirstWorkplace,
       }),
     ),
   }
@@ -235,10 +243,26 @@ export async function setPayrollPerson(
   tx: TenantTransaction,
   tenantId: TenantId,
   personId: string,
-  input: { readonly personnelNumber?: unknown; readonly salaried?: unknown },
+  input: {
+    readonly personnelNumber?: unknown
+    readonly salaried?: unknown
+    readonly businessIsFirstWorkplace?: unknown
+  },
 ): Promise<void> {
   const person = await personHere(tx, personId)
   const number = input.personnelNumber ?? null
+
+  for (const [value, problem] of [
+    [input.salaried, 'Ob jemand Gehalt bekommt, ist ein Ja oder ein Nein.'],
+    [
+      input.businessIsFirstWorkplace,
+      'Ob der Betrieb die erste Tätigkeitsstätte ist, ist ein Ja oder ein Nein.',
+    ],
+  ] as const) {
+    if (value !== undefined && typeof value !== 'boolean') {
+      throw new PayrollRefused(problem)
+    }
+  }
 
   if (
     number !== null &&
@@ -262,7 +286,12 @@ export async function setPayrollPerson(
     throw new PayrollRefused(`Die Personalnummer ${String(number)} hat schon ${taken.name}.`)
   }
 
-  const values = { personnelNumber: number, salaried: input.salaried === true }
+  // Not said, the business is the first place of work: the careful answer for what stays free of tax.
+  const values = {
+    personnelNumber: number,
+    salaried: input.salaried === true,
+    businessIsFirstWorkplace: input.businessIsFirstWorkplace !== false,
+  }
 
   await tx
     .insert(payrollPeople)
@@ -313,6 +342,7 @@ const lineOf = (row: Kept & { readonly kind: PayrollLine['kind'] }): PayrollLine
   kind: row.kind,
   on: row.onDay as IsoDate | null,
   basisPoints: row.basisPoints,
+  taxFreeBasisPoints: row.taxFreeBasisPoints,
   minutes: row.minutes,
   halfDays: row.halfDays,
   cents: row.amountCents,
@@ -329,6 +359,8 @@ interface Worked {
   /** Everybody who was here in the month, also with nothing to tell. */
   readonly here: readonly Omit<PayrollMember, 'name'>[]
   readonly settings: PayrollSettings | null
+  /** Whether the business was the first place of work of somebody in a month, as it was counted. */
+  readonly firstWorkplaceIn: (personId: string, of: string) => boolean
 }
 
 /** The time of a month that belongs to no file, by its account. */
@@ -482,6 +514,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       name: member.name,
       personnelNumber: (ownRow ?? member).personnelNumber,
       salaried: salariedIn(month),
+      businessIsFirstWorkplace: member.businessIsFirstWorkplace,
       balanceMinutes: balance,
       payoutMinutes: payoutOf(member.personId, month),
       lines:
@@ -519,13 +552,22 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
   return {
     settings,
     people: listed,
+    firstWorkplaceIn: (personId, of) =>
+      wages.get(of)?.people.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
+      members.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
+      true,
     here: members
       .filter(
         (each) =>
           (each.joinedOn === null || each.joinedOn <= days.to) &&
           (each.leftOn === null || each.leftOn >= days.from),
       )
-      .map(({ personId, personnelNumber, salaried }) => ({ personId, personnelNumber, salaried })),
+      .map(({ personId, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
+        personId,
+        personnelNumber,
+        salaried,
+        businessIsFirstWorkplace,
+      })),
     view: {
       month,
       program: settings?.program ?? null,
@@ -601,7 +643,13 @@ export async function exportPayroll(
 ): Promise<void> {
   await holdExports(tx)
 
-  const { view, settings, people: listed, here } = await workedOut(tx, month, today)
+  const {
+    view,
+    settings,
+    people: listed,
+    here,
+    firstWorkplaceIn,
+  } = await workedOut(tx, month, today)
 
   if (view.exported !== null) {
     throw new PayrollRefused('Dieser Monat ist schon übergeben.')
@@ -634,6 +682,7 @@ export async function exportPayroll(
     kind: 'person',
     count: 1,
     salaried: member.salaried,
+    businessIsFirstWorkplace: firstWorkplaceIn(member.personId, month),
     personnelNumber: member.personnelNumber,
   }))
 
@@ -648,11 +697,13 @@ export async function exportPayroll(
           kind: line.kind,
           onDay: line.on,
           basisPoints: line.basisPoints,
+          taxFreeBasisPoints: line.taxFreeBasisPoints,
           minutes: line.minutes,
           halfDays: line.halfDays,
           amountCents: line.cents,
           count: line.count,
           salaried: each.salaried,
+          businessIsFirstWorkplace: firstWorkplaceIn(person.personId, each.month),
           personnelNumber: person.personnelNumber,
         })),
       )
