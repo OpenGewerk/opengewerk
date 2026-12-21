@@ -81,6 +81,8 @@ export interface PayrollMember {
   readonly name: string
   readonly personnelNumber: number | null
   readonly salaried: boolean
+  /** Whether the business is the first place of work, for the days away. */
+  readonly businessIsFirstWorkplace: boolean
 }
 
 export interface PayrollSetup {
@@ -120,6 +122,7 @@ async function membersOf(
       deletedAt: people.deletedAt,
       personnelNumber: payrollPeople.personnelNumber,
       salaried: payrollPeople.salaried,
+      businessIsFirstWorkplace: payrollPeople.businessIsFirstWorkplace,
     })
     .from(people)
     .leftJoin(payrollPeople, eq(payrollPeople.personId, people.id))
@@ -131,18 +134,23 @@ async function membersOf(
         delivered.has(row.personId) ||
         (row.deletedAt === null && (row.leftOn === null || row.leftOn >= since)),
     )
-    .map((row) => ({ ...row, salaried: row.salaried ?? false }))
+    .map((row) => ({
+      ...row,
+      salaried: row.salaried ?? false,
+      businessIsFirstWorkplace: row.businessIsFirstWorkplace ?? true,
+    }))
 }
 
 export async function payrollSetup(tx: TenantTransaction, today: IsoDate): Promise<PayrollSetup> {
   return {
     settings: await settingsOf(tx),
     people: (await membersOf(tx, addDays(today, -400))).map(
-      ({ personId, name, personnelNumber, salaried }) => ({
+      ({ personId, name, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
         personId,
         name,
         personnelNumber,
         salaried,
+        businessIsFirstWorkplace,
       }),
     ),
   }
@@ -235,7 +243,11 @@ export async function setPayrollPerson(
   tx: TenantTransaction,
   tenantId: TenantId,
   personId: string,
-  input: { readonly personnelNumber?: unknown; readonly salaried?: unknown },
+  input: {
+    readonly personnelNumber?: unknown
+    readonly salaried?: unknown
+    readonly businessIsFirstWorkplace?: unknown
+  },
 ): Promise<void> {
   const person = await personHere(tx, personId)
   const number = input.personnelNumber ?? null
@@ -262,7 +274,12 @@ export async function setPayrollPerson(
     throw new PayrollRefused(`Die Personalnummer ${String(number)} hat schon ${taken.name}.`)
   }
 
-  const values = { personnelNumber: number, salaried: input.salaried === true }
+  // Not said, the business is the first place of work: the careful answer for what stays free of tax.
+  const values = {
+    personnelNumber: number,
+    salaried: input.salaried === true,
+    businessIsFirstWorkplace: input.businessIsFirstWorkplace !== false,
+  }
 
   await tx
     .insert(payrollPeople)
@@ -483,6 +500,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       name: member.name,
       personnelNumber: (ownRow ?? member).personnelNumber,
       salaried: salariedIn(month),
+      businessIsFirstWorkplace: member.businessIsFirstWorkplace,
       balanceMinutes: balance,
       payoutMinutes: payoutOf(member.personId, month),
       lines:
@@ -526,7 +544,12 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
           (each.joinedOn === null || each.joinedOn <= days.to) &&
           (each.leftOn === null || each.leftOn >= days.from),
       )
-      .map(({ personId, personnelNumber, salaried }) => ({ personId, personnelNumber, salaried })),
+      .map(({ personId, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
+        personId,
+        personnelNumber,
+        salaried,
+        businessIsFirstWorkplace,
+      })),
     view: {
       month,
       program: settings?.program ?? null,

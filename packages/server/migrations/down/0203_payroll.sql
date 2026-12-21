@@ -20,4 +20,6 @@ DROP TABLE "payroll_lines";--> statement-breakpoint
 DROP TABLE "payroll_exports";--> statement-breakpoint
 DROP TABLE "overtime_payouts";--> statement-breakpoint
 DROP TABLE "payroll_people";--> statement-breakpoint
-DROP TABLE "payroll_settings";
+DROP TABLE "payroll_settings";--> statement-breakpoint
+DROP FUNCTION IF EXISTS "payroll_line_goes_with_its_month_or_year"();--> statement-breakpoint
+DROP FUNCTION IF EXISTS "payroll_export_goes_last_first"();

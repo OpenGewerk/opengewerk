@@ -188,8 +188,20 @@ describe('the numbers of the payroll', () => {
     expect(await call('get', '/payroll/settings', 200)).toEqual({
       settings: { ...settings, clientNumber: null },
       people: [
-        { personId: jonas, name: 'Jonas Monteur', personnelNumber: null, salaried: false },
-        { personId: lena, name: 'Lena Planung', personnelNumber: null, salaried: false },
+        {
+          personId: jonas,
+          name: 'Jonas Monteur',
+          personnelNumber: null,
+          salaried: false,
+          businessIsFirstWorkplace: true,
+        },
+        {
+          personId: lena,
+          name: 'Lena Planung',
+          personnelNumber: null,
+          salaried: false,
+          businessIsFirstWorkplace: true,
+        },
       ],
     })
   })

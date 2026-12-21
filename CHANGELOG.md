@@ -18,7 +18,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   „Lohnabrechnung“. Einschränkung: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
   eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen. Fällt in einem
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
-  Kalender nicht leeren. Die Migration 0203
+  Kalender nicht leeren. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
+  zwei steuerfreie Anteile oder teilen sich zwei Zuschläge eine Lohnart, sagt es die Seite, und die CSV-Tabelle nennt
+  beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
+  bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage, bis das Jahr nach acht Jahren gelöscht wird;
+  das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Die Migration 0203
   bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
   zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll.
 - Lohnvorbereitung: Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347). Unter „Lohnvorbereitung“ stehen
@@ -27,11 +31,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   heraussuchen. Wie viel der Betrieb zahlt, trägt er unter „Einstellungen“, „Lohnzuschläge“ ein, ab einem Tag und so,
   wie es der Arbeits- oder Tarifvertrag sagt. Was steuerfrei ist, steht mit Fundstelle in einem neuen Regelpaket (§ 3b
   und § 9 Abs. 4a EStG), auch die Grenze von drei Monaten am selben Ort. Übernachtungen trägt das Büro ein, denn aus
-  der Zeiterfassung gehen sie nicht hervor. Ob ein Tag Feiertag ist, sagt das Bundesland des Objekts. Einschränkungen:
+  der Zeiterfassung gehen sie nicht hervor. Ob ein Tag Feiertag ist, sagt das Bundesland des Objekts. Je Person steht
+  unter „Lohnabrechnung“, ob der Betrieb ihre erste Tätigkeitsstätte ist, vorbelegt mit Ja; dann zählt die Zeit dort
+  nicht als Abwesenheit. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
+  Tagen. Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
   nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
   Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
-  noch nicht. Die Migration 0202 bringt die Tabelle `nights_away`.
+  noch nicht. Die Migration 0202 bringt die Tabelle `nights_away` und läuft nach ihrer Rücknahme auch erneut.
 - Einkäufe in der EU mit der Steuer, die der Betrieb selbst schuldet (#1325). Eine Eingangsrechnung kennt jetzt
   „EU-Einkauf“ zu 19 % und 7 % für Ware und „EU-Leistung“ für Software, Werbung und Ähnliches. OpenGewerk bucht die
   Steuer auf beiden Seiten, als Schuld und als Vorsteuer, und beim Kleinunternehmer als Teil des Aufwands. In der

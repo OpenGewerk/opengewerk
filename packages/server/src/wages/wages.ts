@@ -24,7 +24,14 @@ import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, sql } from 'dri
 
 import { holidaySettingOf, holidaysOf } from '../absences/absences.js'
 import { parameterHistory } from '../database/parameters.js'
-import { jobs, nightsAway, people, sites, timeEntries } from '../database/schema/index.js'
+import {
+  jobs,
+  nightsAway,
+  payrollPeople,
+  people,
+  sites,
+  timeEntries,
+} from '../database/schema/index.js'
 
 /**
  * A month of wages as far as OpenGewerk knows it (#347, Feature-Gliederung
@@ -178,8 +185,15 @@ export async function wageMonth(tx: TenantTransaction, month: string): Promise<W
   const days = daysOfMonth(month)
   const somebody = (
     await tx
-      .select({ id: people.id, name: people.name, userId: people.userId, leftOn: people.leftOn })
+      .select({
+        id: people.id,
+        name: people.name,
+        userId: people.userId,
+        leftOn: people.leftOn,
+        businessIsFirstWorkplace: payrollPeople.businessIsFirstWorkplace,
+      })
       .from(people)
+      .leftJoin(payrollPeople, eq(payrollPeople.personId, people.id))
       .where(and(isNull(people.deletedAt), isNotNull(people.userId)))
       .orderBy(asc(people.name), asc(people.id))
   ).filter((person) => person.leftOn === null || person.leftOn >= days.from)
@@ -307,6 +321,8 @@ export async function wageMonth(tx: TenantTransaction, month: string): Promise<W
           days,
           policyOn,
           shippedRules,
+          // Not said yet, the business is: the careful answer for what stays free of tax.
+          person.businessIsFirstWorkplace ?? true,
         ),
         nights: away,
       }

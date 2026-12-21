@@ -890,6 +890,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       person_id: 'Person',
       personnel_number: 'Personalnummer',
       salaried: 'Gehalt statt Stundenlohn',
+      business_is_first_workplace: 'Erste Tätigkeitsstätte ist der Betrieb',
     },
   },
   overtime_payouts: {

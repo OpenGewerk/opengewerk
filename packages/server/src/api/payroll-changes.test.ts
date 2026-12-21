@@ -230,6 +230,25 @@ describe('a change to how somebody is paid', () => {
     expect(short(person?.lines)).toEqual([['work', null, 21 * 480, 0]])
   })
 
+  it('that went out stays in the database too: no line and no month goes but with the last', async () => {
+    const of = await business()
+
+    await of.out('2026-09')
+    await of.out('2026-10')
+
+    const september = `select id from payroll_exports where tenant_id = $1 and month = '2026-09-01'`
+
+    await expect(
+      admin.query(`delete from payroll_lines where export_id = (${september})`, [of.id]),
+    ).rejects.toThrow(/nur mit dem zuletzt übergebenen Monat/)
+    await expect(
+      admin.query(`delete from payroll_exports where id = (${september})`, [of.id]),
+    ).rejects.toThrow(/nur der zuletzt übergebene Monat/)
+    // The last one is taken back, lines and all, and then the one before.
+    await of.call('delete', '/payroll/months/2026-10/export', 204)
+    await of.call('delete', '/payroll/months/2026-09/export', 204)
+  })
+
   it('keeps the share of a supplement free of tax with it, so that the month after tells nothing anew', async () => {
     const of = await business()
 

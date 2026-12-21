@@ -356,7 +356,12 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   nights_away: ofPerson('person_id', 'night_of'),
   // What went to the payroll about somebody (#348), and the number there.
   payroll_settings: business('program', 'adviser_number', 'client_number'),
-  payroll_people: ofPerson('person_id', 'personnel_number', 'salaried'),
+  payroll_people: ofPerson(
+    'person_id',
+    'personnel_number',
+    'salaried',
+    'business_is_first_workplace',
+  ),
   overtime_payouts: ofPerson('person_id', 'month', 'minutes'),
   payroll_exports: none,
   payroll_lines: ofPerson(

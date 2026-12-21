@@ -331,6 +331,21 @@ describe('a holiday', () => {
     ])
   })
 
+  it('count the time at the business as none away, where it is the first place of work of the person', async () => {
+    await recorded('jonas', '2026-04-14 06:00', '2026-04-14 10:00', { jobId: null })
+    await recorded('jonas', '2026-04-14 10:00', '2026-04-14 15:00')
+
+    const april = async () =>
+      ((await month('2026-04')).person?.daysAway ?? []).map((each) => each.on)
+
+    // Not said yet, the business is: five hours at the site are not more than eight.
+    expect(await april()).toEqual([])
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+    expect(await april()).toEqual(['2026-04-14'])
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: true })
+    expect(await april()).toEqual([])
+  })
+
   it('count a shift past midnight for both of its days at a place, for the three months there', async () => {
     const site = await planted(
       `insert into sites (tenant_id, customer_id, designation)

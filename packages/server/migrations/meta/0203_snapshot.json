@@ -22063,6 +22063,13 @@
           "notNull": true,
           "default": false
         },
+        "business_is_first_workplace": {
+          "name": "business_is_first_workplace",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",

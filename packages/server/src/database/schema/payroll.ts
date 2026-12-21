@@ -77,6 +77,8 @@ export const payrollPeople = pgTable(
     personId: reference<'person'>('person_id').notNull(),
     personnelNumber: integer('personnel_number'),
     salaried: boolean('salaried').notNull().default(false),
+    /** Whether the business is the first place of work (section 9 (4) EStG): then the time there is none away. */
+    businessIsFirstWorkplace: boolean('business_is_first_workplace').notNull().default(true),
     ...timestamps,
     ...syncColumns,
   },
