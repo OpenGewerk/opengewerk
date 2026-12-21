@@ -766,12 +766,12 @@ describe('the hours', () => {
     ).toBeGreaterThan(0)
   })
 
-  it('paid out of a month go out with it, before any later month', async () => {
+  it('paid out of a month go out with it, before any later month, and put right with the next', async () => {
     const of = await business({ from: '2026-09-28' })
-    const payout = (month: string, minutes: number, status = 204) =>
+    const payout = (month: string, minutes: number, status = 204, seen = 0) =>
       of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, {
         minutes,
-        seen: 0,
+        seen,
       })
 
     for (const day of ['28', '29', '30']) {
@@ -788,6 +788,18 @@ describe('the hours', () => {
       240,
       0,
     ])
+    // Put right after it went out: the next month takes the difference back, the
+    // month itself stays as it went out, and the hours are on the account again.
+    await payout('2026-09', 180, 204, 240)
+
+    const [september, october] = [await of.month('2026-09'), await of.month('2026-10')]
+
+    expect(short(september.person?.lines)).toContainEqual(['overtime', null, 240, 0])
+    expect(september.person?.payoutMinutes).toBe(180)
+    expect(october.person?.corrections.map((each) => [each.month, short(each.lines)])).toEqual([
+      ['2026-09', [['overtime', null, -60, 0]]],
+    ])
+    expect(september.person?.balanceMinutes).toBe(180)
   })
 
   it('paid out long after somebody left go out as well', async () => {
